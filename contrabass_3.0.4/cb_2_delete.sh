@@ -1,0 +1,242 @@
+#!/bin/bash
+#Contrabass 리소스 삭제 스크립트 (최신 세트만 삭제)
+
+
+# 현재 스크립트의 디렉토리를 기준으로 경로 고정
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 리소스를 DELETE 요청으로 삭제하고 결과에 따라 성공/실패 카운트를 집계하는 함수
+delete_and_count() {
+  local desc="$1"
+  local url="$2"
+  local data="$3"
+  local resp code succ failc
+  ((total++))  # 총 시도 횟수 증가
+
+  echo "$desc"
+
+  # DELETE 요청 실행
+  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
+
+  # 디버깅(250801)
+  echo "🔍 curl 요청 정보:"
+  echo "URL: $url"
+  echo "Payload: $data"
+ 
+  # 응답이 없거나 curl 실패 시 실패로 처리
+  if [[ -z "$resp" ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
+    echo ""
+    return
+  fi
+
+  # 응답에서 상태 코드와 성공/실패 카운트 파싱
+  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
+  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+
+  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
+  if (( succ >= 1 && failc == 0 )); then
+    ((success++))
+    echo "→ 삭제 성공: successCount=$succ"
+
+  # 2. 코드가 200 또는 COMMON_OK인 경우도 성공으로 간주
+  elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
+    ((success++))
+    echo "→ 삭제 성공: returnCode=$code"
+
+  # 3. 응답 구조가 없으면 실패로 처리
+  elif [[ -z "$code" && $succ -eq -1 && $failc -eq -1 ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 구조 없음 (실제 삭제 여부 확인 필요)" >&2
+    echo "🔍 실제 응답: $response" >&2
+
+  # 4. 위 조건에 해당하지 않으면 실패 처리
+  else
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    if [[ -n "$code" ]]; then
+      echo "❌ 삭제 실패: returnCode=$code, failedCount=$failc" >&2
+    else
+      echo "❌ 삭제 실패: successCount=$succ, failedCount=$failc" >&2
+    fi
+  fi
+
+  echo ""  # 출력 마무리 공백
+}
+
+delete_resources() {
+  local script_start_time="${1:-$(date +%s)}"
+  # 로그 파일 및 임시 env 파일 설정
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_2_delete.log"
+  local IDS_FILE="$SCRIPT_DIR/ids.env"
+  local TEMP_ENV_FILE="$SCRIPT_DIR/.latest_ids.env"
+
+  # 필수 환경 변수 확인
+  if [[ -z "$DOMAIN" || -z "$PROJECT_ID" ]]; then
+    echo "❌ 필수 환경 변수가 설정되지 않았습니다."
+    echo "   DOMAIN: $DOMAIN"
+    echo "   PROJECT_ID: $PROJECT_ID"
+    echo "   cb_common.sh가 제대로 로드되었는지 확인하세요."
+    echo ""
+    return 1
+  fi
+
+  # logs 디렉토리가 없으면 생성
+  mkdir -p "$(dirname "$LOG_FILE")"
+
+  # ⬇️ 구분선 출력
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "==================== New Delete Log Created ====================" >> "$LOG_FILE"
+  else
+    echo "" >> "$LOG_FILE"
+    echo "------------------------ New Delete Run ------------------------" >> "$LOG_FILE"
+  fi
+  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+  echo "" >> "$LOG_FILE"
+
+  # delete_resources 함수의 출력을 로그 파일과 화면에 동시 출력
+  exec 3>&1  # 원래 stdout을 fd 3에 백업
+  exec > >(tee -a "$LOG_FILE") 2>&1
+
+  # 통계용 카운터 및 실패 항목 배열
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  # ids.env 파일 존재 여부 확인
+  if [[ ! -f "$IDS_FILE" ]]; then
+    echo "⚠️ ids.env 없음. 먼저 생성하세요."
+    echo ""
+    return 1
+  fi
+
+  echo "📄 삭제 대상 리소스: 최신 생성된 항목 기준"
+  echo "----------------------------------------------------------------------"
+
+  # # ids.env 내에서 가장 마지막으로 생성된 export 블록만 추출
+  # 최신 블록의 export 줄만 정확히 추출
+  awk '
+    /^# Created at/ {
+      count++
+      block = ""
+    }
+    /^export/ || /^# Created at/ {
+      block = block $0 "\n"
+    }
+    END {
+      print block
+    }
+' "$IDS_FILE" > "$TEMP_ENV_FILE"
+
+
+  if [[ ! -s "$TEMP_ENV_FILE" ]]; then
+    echo "❌ 최신 리소스 정보를 찾을 수 없습니다. "
+    echo ""
+    return 1
+  fi
+
+  # 추출된 삭제 대상 리소스 ID 출력
+  echo "📋 추출된 삭제 대상 리소스 ID:"
+  echo "----------------------------------------------------------------------"
+  cat "$TEMP_ENV_FILE"
+  echo "----------------------------------------------------------------------"
+  
+  # ID 값들을 개별적으로 표시
+  echo "🔍 상세 ID 목록:"
+  while IFS='=' read -r key value; do
+    if [[ "$key" =~ ^export[[:space:]]+[A-Z_]+$ ]]; then
+      # export 제거하고 변수명만 추출
+      var_name=$(echo "$key" | sed 's/^export[[:space:]]*//')
+      echo "  $var_name: $value"
+    fi
+  done < "$TEMP_ENV_FILE"
+  echo ""
+
+  # 리소스 ID 환경 변수 로드
+  source "$TEMP_ENV_FILE"
+
+  # 삭제 대상 리소스 목록 (설명 | URL | 요청 body)
+  local deletes=(
+    "🗑️ [1] Instance 삭제: $SERVER_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [2] Subnet 삭제: $SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$SUBNET_ID\"]}"
+    "🗑️ [3] Network 삭제: $NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$NETWORK_ID\"]}"
+    "🗑️ [4] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [5] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [6] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [7] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [8] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
+    "🗑️ [9] Volume 삭제: $VOL_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$VOL_ID\"]}"
+    "🗑️ [10] Backup 삭제: $BACKUP_ID|$DOMAIN/block-storage/volumes/backups|{\"backupIds\":[\"$BACKUP_ID\"]}"
+  )
+
+  # 각 리소스에 대해 DELETE 요청 수행
+  for entry in "${deletes[@]}"; do
+    IFS='|' read -r desc url data <<<"$entry"
+    
+    # Instance 삭제는 특별 처리
+    if [[ "$data" == "INSTANCE_DELETE" ]]; then
+      # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
+      local instance_data="{\"serverIds\":[\"$SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+      delete_and_count "$desc" "$url" "$instance_data"
+    else
+      delete_and_count "$desc" "$url" "$data"
+    fi
+    
+    # 인스턴스 삭제 후 안정화를 위한 대기
+    [[ "$desc" == *"Instance"* ]] && { echo -n "⏳ 인스턴스 삭제 대기 중..."; sleep 10; echo " (10초 대기 완료)"; }
+
+    # 키페어 삭제 시 PEM 파일도 삭제
+    [[ "$desc" == *"Keypair"* ]] && rm -f "./${KEYPAIR_NAME}.pem"
+  done
+
+  # ids.env는 delete_all_resources용으로 보존
+  echo "→ ids.env 파일은 삭제되지 않고 보존됩니다."
+  echo
+
+  # 성공률 계산 및 요약 정보 출력
+  if (( total > 0 )); then
+    success_rate=$(( success * 100 / total ))
+    total_line=$(printf "%-15s : %2d ( ** Success Rate: %d%%)" "Total" "$total" "$success_rate")
+  else
+    total_line=$(printf "%-15s : %2d" "Total" "$total")
+  fi
+
+  # 수행시간 계산
+  local script_end_time=$(date +%s)
+  local elapsed=$((script_end_time - script_start_time))
+  
+  # 수행시간을 시:분:초 형식으로 변환
+  local hours=$((elapsed / 3600))
+  local minutes=$(((elapsed % 3600) / 60))
+  local seconds=$((elapsed % 60))
+
+  echo "=🗑️ Contrabass Resource Deletion Test Summary ========================="
+  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
+  printf "%-15s : %02d:%02d:%02d\n" "Elapsed Time" "$hours" "$minutes" "$seconds"
+  echo "$total_line"
+  printf "%-15s : %2d\n" "Passed"      "$success"
+  printf "%-15s : %2d\n" "Failed"      "$fail"
+
+  # 실패한 항목 목록 출력
+  if (( fail > 0 )); then
+    echo ""
+    echo "❌ Failed Test Items:"
+    for step in "${failed_steps[@]}"; do
+      echo " - $step"
+    done
+  fi
+  echo "======================================================================="
+
+  # 임시 env 파일 삭제
+  rm -f "$TEMP_ENV_FILE"
+
+  # 원래 stdout으로 복원
+  exec 1>&3 3>&-
+}
+
+# 메인 실행부 추가 (주석 처리 - cb_main.sh에서 호출)
+# script_start_time=$(date +%s)
+# delete_resources "$script_start_time"
