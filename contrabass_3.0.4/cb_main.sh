@@ -48,6 +48,13 @@ EOF
   source "$SCRIPT_DIR/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
   source "$SCRIPT_DIR/cb_1_create.sh"
+  source "$SCRIPT_DIR/cb_create_preconditions.sh"
+  source "$SCRIPT_DIR/cb_create_nova.sh"
+  source "$SCRIPT_DIR/cb_create_cinder.sh"
+  source "$SCRIPT_DIR/cb_create_neutron.sh"
+  source "$SCRIPT_DIR/cb_create_keystone.sh"
+  source "$SCRIPT_DIR/cb_create_swift.sh"
+  source "$SCRIPT_DIR/cb_create_octavia.sh"
   source "$SCRIPT_DIR/cb_2_delete.sh"
   source "$SCRIPT_DIR/cb_3_delete_all.sh"
 

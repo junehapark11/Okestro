@@ -52,12 +52,12 @@ if [[ -f "$ENV_FILE" ]]; then
 
   case "$(echo "$ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" in
     auth)
-      if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && -n "$COOKIE" ]]; then
+      if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && -n "$COOKIE_HEADER" ]]; then
         echo "✅ 환경 변수 로딩 완료: env.sh"
         echo "   - ENVIRONMENT: $ENVIRONMENT"
         echo ""
       else
-        echo "❌ [Auth] 환경에서 DOMAIN, PROJECT_ID, COOKIE가 모두 필요합니다."
+        echo "❌ [Auth] 환경에서 DOMAIN, PROJECT_ID, COOKIE_HEADER가 모두 필요합니다."
         echo ""
         exit 1
       fi
@@ -97,8 +97,8 @@ CURL_OPTS=(
 )
 
 # 쿠키가 설정되어 있으면 헤더에 추가
-if [[ -n "$COOKIE" ]]; then
-  CURL_OPTS+=(-H "Cookie: $COOKIE")
+if [[ -n "$COOKIE_HEADER" ]]; then
+  CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
 fi
 
 # =============================================================================

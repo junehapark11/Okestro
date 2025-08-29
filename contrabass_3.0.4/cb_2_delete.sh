@@ -158,18 +158,30 @@ delete_resources() {
   # 리소스 ID 환경 변수 로드
   source "$TEMP_ENV_FILE"
 
-  # 삭제 대상 리소스 목록 (설명 | URL | 요청 body)
+  # 새로운 변수명들을 기존 변수명으로 매핑
+  local NETWORK_ID="$DHCP_NETWORK_ID"
+  local SUBNET_ID="$DHCP_SUBNET_ID"
+  local VOL_ID="$VOLUME_GROUP_ID"
+  local BACKUP_ID=""
+  local SERVER_ID=""
+
+  # 삭제 대상 리소스 목록 (의존성 순서 고려)
   local deletes=(
-    "🗑️ [1] Instance 삭제: $SERVER_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [2] Subnet 삭제: $SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$SUBNET_ID\"]}"
-    "🗑️ [3] Network 삭제: $NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$NETWORK_ID\"]}"
-    "🗑️ [4] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
-    "🗑️ [5] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    "🗑️ [6] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
-    "🗑️ [7] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
-    "🗑️ [8] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
-    "🗑️ [9] Volume 삭제: $VOL_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$VOL_ID\"]}"
-    "🗑️ [10] Backup 삭제: $BACKUP_ID|$DOMAIN/block-storage/volumes/backups|{\"backupIds\":[\"$BACKUP_ID\"]}"
+    "🗑️ [1] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
+    "🗑️ [2] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
+    "🗑️ [3] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [5] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [5-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
+    "🗑️ [6] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
+    "🗑️ [7] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
+    "🗑️ [8] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
+    "🗑️ [9] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [10] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
+    "🗑️ [10-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
+    "🗑️ [11] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
+    "🗑️ [11-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
+    "🗑️ [12] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -181,6 +193,21 @@ delete_resources() {
       # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
       local instance_data="{\"serverIds\":[\"$SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
       delete_and_count "$desc" "$url" "$instance_data"
+    # 라우터 인터페이스 제거는 PUT 요청으로 처리
+    elif [[ "$desc" == *"Interface 제거"* ]]; then
+      ((total++))  # 총 시도 횟수 증가
+      local resp
+      resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$url" -d "$data")
+      local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+      if [[ "$return_code" == "200" ]]; then
+        ((success++))
+        echo "→ $desc 성공"
+      else
+        ((fail++))
+        failed_steps+=("$desc")
+        echo "❌ $desc 실패: $return_code" >&2
+      fi
+      echo ""
     else
       delete_and_count "$desc" "$url" "$data"
     fi
