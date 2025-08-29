@@ -164,24 +164,34 @@ delete_resources() {
   local VOL_ID="$VOLUME_GROUP_ID"
   local BACKUP_ID=""
   local SERVER_ID=""
+  
+  # Nova 모듈에서 생성된 인스턴스들 확인
+  if [[ -n "$SERVER_ID1" ]]; then
+    echo "🔍 Nova 인스턴스 발견: SERVER_ID1 = $SERVER_ID1"
+  fi
+  if [[ -n "$SERVER_ID2" ]]; then
+    echo "🔍 Nova 인스턴스 발견: SERVER_ID2 = $SERVER_ID2"
+  fi
 
   # 삭제 대상 리소스 목록 (의존성 순서 고려)
   local deletes=(
-    "🗑️ [1] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
-    "🗑️ [2] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
-    "🗑️ [3] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
-    "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    "🗑️ [5] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
-    "🗑️ [5-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
-    "🗑️ [6] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
-    "🗑️ [7] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
-    "🗑️ [8] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
-    "🗑️ [9] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
-    "🗑️ [10] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
-    "🗑️ [10-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
-    "🗑️ [11] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
-    "🗑️ [11-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
-    "🗑️ [12] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
+    "🗑️ [1] Instance 1 삭제 (DHCP): $SERVER_ID1|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [2] Instance 2 삭제 (STATIC): $SERVER_ID2|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [3] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
+    "🗑️ [4] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
+    "🗑️ [5] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [6] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [7] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [7-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
+    "🗑️ [8] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
+    "🗑️ [9] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
+    "🗑️ [10] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
+    "🗑️ [11] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [12] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
+    "🗑️ [12-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
+    "🗑️ [13] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
+    "🗑️ [13-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
+    "🗑️ [14] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -190,8 +200,18 @@ delete_resources() {
     
     # Instance 삭제는 특별 처리
     if [[ "$data" == "INSTANCE_DELETE" ]]; then
+      # 인스턴스 ID 추출 (desc에서 ID 추출)
+      local instance_id=""
+      if [[ "$desc" == *"Instance 1"* ]]; then
+        instance_id="$SERVER_ID1"
+      elif [[ "$desc" == *"Instance 2"* ]]; then
+        instance_id="$SERVER_ID2"
+      else
+        instance_id="$SERVER_ID"  # 기존 호환성
+      fi
+      
       # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
-      local instance_data="{\"serverIds\":[\"$SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+      local instance_data="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
       delete_and_count "$desc" "$url" "$instance_data"
     # 라우터 인터페이스 제거는 PUT 요청으로 처리
     elif [[ "$desc" == *"Interface 제거"* ]]; then

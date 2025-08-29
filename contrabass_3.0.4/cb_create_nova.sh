@@ -1,6 +1,6 @@
 #!/bin/bash
 # Contrabass 3.0.4 Nova 리소스 생성 스크립트
-# - Instance 생성 및 관리
+# - Instance 생성 및 관리 (DHCP/STATIC IP)
 
 # 현재 파일이 위치한 디렉터리 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,69 +43,82 @@ create_nova_resources() {
   }
 
   TS=$(date +%Y%m%d%H%M%S)
-  INSTANCE_NAME="304bqa-instance-$TS"
+  INSTANCE_NAME1="304bqa-instance-dhcp-$TS"
+  INSTANCE_NAME2="304bqa-instance-static-$TS"
   
   # 대기 시간 설정 (초 단위)
-  INSTANCE_WAIT_TIMEOUT=60  # 12회 × 5초 = 60초
+  INSTANCE_WAIT_TIMEOUT=90  # 18회 × 5초 = 90초
   INSTANCE_WAIT_INTERVAL=5
 
   # 사전조건 확인
-  if [[ -z "$FLAVOR_ID" || -z "$NETWORK_ID" || -z "$SG_ID" || -z "$KEYPAIR_NAME" || -z "$VOLUME_TYPE_ID" ]]; then
+  if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$STATIC_NETWORK_ID" || -z "$SG_ID" || -z "$VOLUME_TYPE_ID" || -z "$PORT_ID" ]]; then
     echo "❌ 사전조건이 충족되지 않았습니다."
     echo "   다음 리소스들이 필요합니다:"
     echo "   - FLAVOR_ID: $FLAVOR_ID"
-    echo "   - NETWORK_ID: $NETWORK_ID"
+    echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
+    echo "   - STATIC_NETWORK_ID: $STATIC_NETWORK_ID"
     echo "   - SG_ID: $SG_ID"
-    echo "   - KEYPAIR_NAME: $KEYPAIR_NAME"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
+    echo "   - PORT_ID: $PORT_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
     return 1
   fi
 
-  # 1. 인스턴스 생성
-  create_instance() {
+  # 1. 인스턴스 생성 (DHCP)
+  create_instance_dhcp() {
     local resp
-    resp=$(safe_curl "Instance 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(safe_curl "Instance 생성 (DHCP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
-        "name": "'"$INSTANCE_NAME"'",
+        "name": "'"$INSTANCE_NAME1"'",
         "description": "",
-        "imageRef": "'"$IMAGE_ID"'",
+        "imageRef": "",
         "flavorRef": "'"$FLAVOR_ID"'",
-        "networks": [{"uuid": "'"$NETWORK_ID"'"}],
-        "security_groups": [{"name": "'"$SG_NAME"'"}],
-        "key_name": "'"$KEYPAIR_NAME"'",
-        "blockDeviceMappingV2": [{
-          "volumeSize": 12,
-          "volumeType": "'"$VOLUME_TYPE_ID"'",
-          "deleteOnTermination": true,
-          "destinationType": "volume",
-          "sourceType": "image",
-          "uuid": "'"$IMAGE_ID"'",
-          "bootIndex": 0
-        }],
-        "userData": "",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 12,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
-      }
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
     }') || return 1
 
-    SERVER_ID=$(safe_jq '.data.server.id' "$resp") || return 1
-    echo "→ Instance ID: $SERVER_ID"
-    SERVER_ID="$SERVER_ID"
-    [[ -n "$SERVER_ID" && "$SERVER_ID" != "null" ]]
+    SERVER_ID1=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ DHCP Instance ID: $SERVER_ID1"
+    SERVER_ID1="$SERVER_ID1"
+    [[ -n "$SERVER_ID1" && "$SERVER_ID1" != "null" ]]
   }
 
-  # 2. 인스턴스 ACTIVE 상태 대기
-  wait_instance_active() {
+  # 2. 인스턴스 1 ACTIVE 상태 대기
+  wait_instance1_active() {
     local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
-    echo -n "⏳ 인스턴스 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    echo -n "⏳ Instance 1 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -116,35 +129,278 @@ create_nova_resources() {
     echo " [$status]"
 
     if [[ "$status" == "ACTIVE" ]]; then
-      echo "→ 인스턴스 준비 완료"
+      echo "→ Instance 1 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ 인스턴스 상태 비정상: $status (${INSTANCE_WAIT_TIMEOUT}초 타임아웃)"
+      echo "❌ Instance 1 상태 비정상: $status (${INSTANCE_WAIT_TIMEOUT}초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # 3. 인스턴스 1 상세조회 확인
+  get_instance1_details() {
+    local resp
+    resp=$(safe_curl "Instance 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1") || return 1
+
+    local instance_name=$(safe_jq '.data.server.name' "$resp")
+    local status=$(safe_jq '.data.server.status' "$resp")
+    local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
+    
+    echo "→ Instance 1 상세정보:"
+    echo "  - Name: $instance_name"
+    echo "  - Status: $status"
+    echo "  - Flavor ID: $flavor_id"
+    
+    [[ -n "$instance_name" && "$instance_name" != "null" ]]
+  }
+
+  # 3. 인스턴스 생성 (수동 IP)
+  create_instance_static() {
+    local resp
+    resp=$(safe_curl "Instance 생성 (STATIC IP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$INSTANCE_NAME2"'",
+        "description": "자동화테스트",
+        "imageRef": "",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$STATIC_NETWORK_ID"'",
+            "port": "'"$PORT_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 10,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd\n",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+
+    SERVER_ID2=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ STATIC Instance ID: $SERVER_ID2"
+    SERVER_ID2="$SERVER_ID2"
+    [[ -n "$SERVER_ID2" && "$SERVER_ID2" != "null" ]]
+  }
+
+  # 5. 인스턴스 2 ACTIVE 상태 대기
+  wait_instance2_active() {
+    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
+    echo -n "⏳ Instance 2 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep $INSTANCE_WAIT_INTERVAL
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID2" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo "→ Instance 2 준비 완료 (ACTIVE)"
+      return 0
+    else
+      echo "❌ Instance 2 상태 비정상: $status (${INSTANCE_WAIT_TIMEOUT}초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # 6. 인스턴스2 상세 조회
+  get_instance2_details() {
+    local resp
+    resp=$(safe_curl "Instance 2 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID2") || return 1
+
+    local instance_name=$(safe_jq '.data.server.name' "$resp")
+    local status=$(safe_jq '.data.server.status' "$resp")
+    local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
+    
+    echo "→ Instance 2 상세정보:"
+    echo "  - Name: $instance_name"
+    echo "  - Status: $status"
+    echo "  - Flavor ID: $flavor_id"
+    
+    [[ -n "$instance_name" && "$instance_name" != "null" ]]
+  }
+
+  # 7. 인스턴스 목록 조회 (최근 10개 추출)
+  get_instance_list() {
+    local resp
+    
+    # 프로젝트 ID를 포함한 URL로 시도
+    local url="$DOMAIN/compute/servers"
+    if [[ -n "$PROJECT_ID" ]]; then
+      url="$DOMAIN/compute/servers?projectId=$PROJECT_ID"
+    fi
+    
+    echo "🔍 인스턴스 목록 조회 URL: $url"
+    resp=$(safe_curl "Instance 목록 조회" "${CURL_OPTS[@]}" -X GET "$url") || return 1
+
+    # HTTP & returnCode 검증
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    echo "→ returnCode: $return_code"
+    
+    if [[ "$return_code" != "200" ]]; then
+      echo "❌ 인스턴스 목록 조회 실패 (returnCode: $return_code)"
+      return 1
+    fi
+    
+    # 데이터 배열 추출 (Postman 코드 참고)
+    local instances=$(safe_jq '.data' "$resp")
+    local total_count=$(safe_jq '.data | length' "$resp")
+    echo "→ 총 인스턴스 개수: $total_count"
+    
+    if [[ "$total_count" == "null" || "$total_count" == "0" ]]; then
+      echo "⚠️ 인스턴스 목록이 비어있습니다."
+      return 1
+    fi
+    
+    # 생성일(createdAt) 기준 내림차순 정렬 후 상위 10개 추출
+    echo "🔍 최근 10개 인스턴스 목록:"
+    local top10_instances=$(echo "$resp" | jq -r '
+      .data 
+      | sort_by(.createdAt // 0) 
+      | reverse 
+      | .[0:10] 
+      | to_entries[] 
+      | "\(.key + 1)|\(.value.id)|\(.value.name // "(이름 없음)")|\(.value.status // "unknown")|\(.value.createdAt // "unknown")"
+    ')
+    
+    local count=0
+    local instance1_found=false
+    local instance2_found=false
+    
+    echo "🔍 생성된 인스턴스 검색:"
+    echo "   - SERVER_ID1: $SERVER_ID1"
+    echo "   - SERVER_ID2: $SERVER_ID2"
+    echo ""
+    
+    # 최근 10개 인스턴스 모두 출력
+    while IFS='|' read -r index instance_id instance_name instance_status created_at; do
+      ((count++))
+      echo "  [$index] ID: $instance_id | Name: $instance_name | Status: $instance_status | Created: $created_at"
+      
+      if [[ "$instance_id" == "$SERVER_ID1" ]]; then
+        instance1_found=true
+        echo "    ✓ Instance 1 (DHCP) 발견!"
+      elif [[ "$instance_id" == "$SERVER_ID2" ]]; then
+        instance2_found=true
+        echo "    ✓ Instance 2 (STATIC) 발견!"
+      fi
+    done <<< "$top10_instances"
+    
+    echo ""
+    echo "📋 최근 10개 인스턴스 요약:"
+    echo "   - 총 조회된 인스턴스: $total_count개"
+    echo "   - 최근 10개 표시: $count개"
+    
+    echo ""
+    echo "📊 최근 10개 인스턴스 중 생성된 인스턴스 확인 결과:"
+    echo "   - Instance 1 (DHCP): $instance1_found"
+    echo "   - Instance 2 (STATIC): $instance2_found"
+    
+    if [[ "$instance1_found" == "true" && "$instance2_found" == "true" ]]; then
+      echo "✅ 모든 생성된 인스턴스가 최근 10개 목록에서 확인됨"
+      return 0
+    else
+      echo "❌ 일부 인스턴스가 최근 10개 목록에서 찾을 수 없음"
+      return 1
+    fi
+  }
+
+  # 8. 웹콘솔 접근 동작 확인
+  create_remote_console() {
+    # 먼저 인스턴스 상태 확인
+    echo "🔍 웹콘솔 생성 전 인스턴스 상태 확인:"
+    local status_resp
+    status_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+    local instance_status=$(echo "$status_resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+    echo "   - Instance 1 Status: $instance_status"
+    
+    if [[ "$instance_status" != "ACTIVE" ]]; then
+      echo "❌ 인스턴스가 ACTIVE 상태가 아닙니다. 웹콘솔 생성 불가."
+      return 1
+    fi
+    
+    local resp
+    local url="$DOMAIN/compute/servers/$SERVER_ID1/remote-consoles"
+    echo "🔍 웹콘솔 생성 URL: $url"
+    
+    resp=$(safe_curl "웹콘솔 접근 생성" "${CURL_OPTS[@]}" -X POST "$url" -d '{
+      "remote_console": {
+        "protocol": "vnc",
+        "type": "novnc"
+      }
+    }') || return 1
+
+    # 디버깅: 응답 구조 확인
+    echo "🔍 웹콘솔 API 응답:"
+    echo "$resp" | jq '.' | head -10
+    
+    local console_url=$(safe_jq '.data.remote_console.url' "$resp")
+    local console_type=$(safe_jq '.data.remote_console.type' "$resp")
+    local console_protocol=$(safe_jq '.data.remote_console.protocol' "$resp")
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 웹콘솔 정보:"
+    echo "  - Return Code: $return_code"
+    echo "  - Type: $console_type"
+    echo "  - Protocol: $console_protocol"
+    echo "  - URL: $console_url"
+    
+    if [[ "$return_code" == "200" ]]; then
+      echo "✅ 웹콘솔 생성 성공 (returnCode: $return_code)"
+      return 0
+    else
+      echo "❌ 웹콘솔 생성 실패 (returnCode: $return_code)"
+      echo "   가능한 원인:"
+      echo "   1. 인스턴스에 VNC 서비스가 활성화되지 않음"
+      echo "   2. API 엔드포인트가 잘못됨"
+      echo "   3. 요청 바디 구조가 잘못됨"
+      echo "   4. 권한 문제"
       return 1
     fi
   }
 
   # Nova 리소스 생성 함수 순차 실행
-  try_step "🖥️ [1] Instance 생성" create_instance
-
-  # 인스턴스 생성이 성공한 경우에만 ACTIVE 상태 대기
-  if [[ -n "$SERVER_ID" && "$SERVER_ID" != "null" ]]; then
-    try_step "⏳ [2] 인스턴스 ACTIVE 대기" wait_instance_active
-  else
-    echo "➡️ ⏳ [2] 인스턴스 ACTIVE 대기"
-    echo "⚠️ 인스턴스 생성 실패로 인스턴스 ACTIVE 대기 스킵"
-    echo ""
-    ((total++))
-    ((fail++))
-    failed_steps+=("⏳ [2] 인스턴스 ACTIVE 대기")
-  fi
+  try_step "🖥️ [1] Instance 생성 (DHCP)" create_instance_dhcp
+  try_step "⏳ [2] Instance 1 ACTIVE 대기" wait_instance1_active
+  try_step "📋 [3] Instance 1 상세조회" get_instance1_details
+  try_step "🖥️ [4] Instance 생성 (STATIC IP)" create_instance_static
+  try_step "⏳ [5] Instance 2 ACTIVE 대기" wait_instance2_active
+  try_step "📋 [6] Instance 2 상세조회" get_instance2_details
+  try_step "📋 [7] Instance 목록 조회" get_instance_list
+  try_step "🖥️ [8] 웹콘솔 접근 생성" create_remote_console
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
   echo "----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Nova resources created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
-export SERVER_ID=$SERVER_ID
+export SERVER_ID1=$SERVER_ID1
+export SERVER_ID2=$SERVER_ID2
+export INSTANCE_NAME1=$INSTANCE_NAME1
+export INSTANCE_NAME2=$INSTANCE_NAME2
 EOF
 
   echo

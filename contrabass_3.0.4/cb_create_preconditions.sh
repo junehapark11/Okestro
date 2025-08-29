@@ -363,6 +363,33 @@ create_preconditions() {
     [[ -n "$VOLUME_GROUP_ID" && "$VOLUME_GROUP_ID" != "null" ]]
   }
 
+  # 10. 이미지 메타데이터 추가 (qemu 활성화)
+  add_image_metadata() {
+    local resp
+    resp=$(safe_curl "이미지 메타데이터 추가 (qemu 활성화)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/images/${IMAGE_ID2}/metadata" -d '{
+      "metadata": {
+        "hw_require_fsfreeze": "yes",
+        "hw_qemu_guest_agent": "yes",
+        "os": "Ubuntu",
+        "description": "",
+        "os_version": "22.04",
+        "project_id": "'"$PROJECT_ID"'"
+      }
+    }') || return 1
+
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    if [[ "$return_code" == "200" ]]; then
+      echo "→ 이미지 메타데이터 추가 완료 (qemu 활성화)"
+      echo "  - hw_require_fsfreeze: yes"
+      echo "  - hw_qemu_guest_agent: yes"
+      echo "  - os: Ubuntu 22.04"
+      return 0
+    else
+      echo "❌ 이미지 메타데이터 추가 실패"
+      return 1
+    fi
+  }
+
   # 각 사전조건 리소스 생성 함수 순차 실행
   try_step "🔨 [1] Volume Type 생성" create_volume_type
   try_step "🔐 [2] Keypair 생성" create_keypair
@@ -380,6 +407,7 @@ create_preconditions() {
   try_step "🔌 [8] STATIC Port 생성" create_static_port
   try_step "📦 [9] Volume Group Type 생성" create_volume_group_type
   try_step "📦 [9-1] Volume Group 생성" create_volume_group
+  try_step "🖼️ [10] 이미지 메타데이터 추가 (qemu 활성화)" add_image_metadata
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"

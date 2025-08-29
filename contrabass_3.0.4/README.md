@@ -1,7 +1,7 @@
 # 🎯 Contrabass 3.0.4 Automation Script
 
 > **제품 버전**: Contrabass 3.0.4  
-> **스크립트 버전**: v2.0.0  
+> **스크립트 버전**: v1.0.1  
 > **목적**: Contrabass 3.0.4 테스트 자동화 (모듈화 버전)
 
 ## 📚 목차
@@ -143,8 +143,13 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 - **Volume Group Type**: 볼륨 그룹 타입
 - **Volume Group**: 볼륨 그룹
 
-#### **2. Nova**
-- **Instance**: 가상 머신 인스턴스
+#### **2. Nova** ✅
+- **Instance 1 (DHCP)**: DHCP 네트워크를 사용한 인스턴스 생성
+- **Instance 2 (STATIC)**: STATIC 네트워크와 포트를 사용한 인스턴스 생성
+- **Instance 상세조회**: 각 인스턴스의 상태 및 정보 확인
+- **Instance 목록 조회**: 최근 10개 인스턴스 목록 확인
+- **웹콘솔 생성**: VNC 프로토콜을 사용한 원격 접근
+- **ACTIVE 상태 대기**: 인스턴스가 완전히 준비될 때까지 대기 (90초)
 
 #### **3. Cinder**
 - **Volume**: 블록 스토리지 볼륨
@@ -170,21 +175,23 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 의존성을 고려한 삭제 순서로 리소스 충돌을 방지합니다:
 
 ```bash
-1. Volume Group 삭제
-2. Volume Group Type 삭제
-3. VolumeType 삭제
-4. Keypair 삭제
-5. Flavor 삭제
-6. Migration Flavor 삭제
-7. STATIC Port 삭제
-8. Router STATIC Interface 제거
-9. Router DHCP Interface 제거
-10. Router 삭제
-11. DHCP Subnet 삭제
-12. STATIC Subnet 삭제
-13. DHCP Network 삭제
-14. STATIC Network 삭제
-15. Security Group 삭제
+1. Instance 1 삭제 (DHCP)
+2. Instance 2 삭제 (STATIC)
+3. Volume Group 삭제
+4. Volume Group Type 삭제
+5. VolumeType 삭제
+6. Keypair 삭제
+7. Flavor 삭제
+8. Migration Flavor 삭제
+9. STATIC Port 삭제
+10. Router STATIC Interface 제거
+11. Router DHCP Interface 제거
+12. Router 삭제
+13. DHCP Subnet 삭제
+14. STATIC Subnet 삭제
+15. DHCP Network 삭제
+16. STATIC Network 삭제
+17. Security Group 삭제
 ```
 
 ### 📊 삭제 통계
@@ -203,6 +210,7 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 ```bash
 # 로그 확인
 tail -f logs/cb_create_preconditions.log
+tail -f logs/cb_create_nova.log
 tail -f logs/cb_2_delete.log
 ls -lh logs/
 ```
@@ -258,6 +266,7 @@ sudo yum install -y jq
 ```bash
 # 상세 로그 확인
 tail -f logs/cb_create_preconditions.log
+tail -f logs/cb_create_nova.log
 tail -f logs/cb_2_delete.log
 
 # ids.env 파일 확인
@@ -271,11 +280,16 @@ env | grep -E "(DOMAIN|COOKIE_HEADER|PROJECT_ID)"
 
 ## 📈 변경 이력
 
-### v2.0.0 (2024-12-19)
+### v1.0.1 (2024-12-19)
 - ✅ **모듈화된 리소스 생성 스크립트 추가**
   - 사전조건, Nova, Cinder, Neutron, Keystone, Swift, Octavia 모듈 분리
+- ✅ **Nova 모듈 작성중**
+  - DHCP/STATIC 인스턴스 생성 및 관리
+  - 인스턴스 상세조회 및 목록 조회
+  - 웹콘솔 생성 및 ACTIVE 상태 대기 (90초)
 - ✅ **삭제 스크립트 최적화**
-  - 의존성 순서 고려한 삭제 순서 개선
+  - Nova 인스턴스 삭제 추가 (DHCP/STATIC)
+  - 의존성 순서 고려한 삭제 순서 개선 (총 17단계)
   - API 필드명 수정 (`volumeGroupIds`, `volumeGroupTypeIds`)
   - 삭제 통계 카운터 수정
 - ✅ **인증 시스템 개선**
