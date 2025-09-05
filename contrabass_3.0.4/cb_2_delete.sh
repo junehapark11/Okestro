@@ -172,26 +172,31 @@ delete_resources() {
   if [[ -n "$SERVER_ID2" ]]; then
     echo "🔍 Nova 인스턴스 발견: SERVER_ID2 = $SERVER_ID2"
   fi
+  if [[ -n "$SERVER_ID3" ]]; then
+    echo "🔍 Nova 인스턴스 발견: SERVER_ID3 = $SERVER_ID3"
+  fi
 
   # 삭제 대상 리소스 목록 (의존성 순서 고려)
   local deletes=(
     "🗑️ [1] Instance 1 삭제 (DHCP): $SERVER_ID1|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [2] Instance 2 삭제 (STATIC): $SERVER_ID2|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [3] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
-    "🗑️ [4] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
-    "🗑️ [5] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
-    "🗑️ [6] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    "🗑️ [7] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
-    "🗑️ [7-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
-    "🗑️ [8] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
-    "🗑️ [9] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
-    "🗑️ [10] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
-    "🗑️ [11] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
-    "🗑️ [12] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
-    "🗑️ [12-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
-    "🗑️ [13] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
-    "🗑️ [13-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
-    "🗑️ [14] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
+    "🗑️ [3] Instance 3 삭제 (NONSTOP): $SERVER_ID3|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [4] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
+    "🗑️ [5] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
+    "🗑️ [6] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [7] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [8] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [8-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
+    "🗑️ [8-2] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
+    "🗑️ [9] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
+    "🗑️ [10] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
+    "🗑️ [11] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
+    "🗑️ [12] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [13] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
+    "🗑️ [13-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
+    "🗑️ [14] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
+    "🗑️ [14-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
+    "🗑️ [15] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -206,6 +211,8 @@ delete_resources() {
         instance_id="$SERVER_ID1"
       elif [[ "$desc" == *"Instance 2"* ]]; then
         instance_id="$SERVER_ID2"
+      elif [[ "$desc" == *"Instance 3"* ]]; then
+        instance_id="$SERVER_ID3"
       else
         instance_id="$SERVER_ID"  # 기존 호환성
       fi

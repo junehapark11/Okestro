@@ -42,19 +42,21 @@ create_nova_resources() {
     echo ""
   }
 
-  TS=$(date +%Y%m%d%H%M%S)
-  INSTANCE_NAME1="304bqa-instance-dhcp-$TS"
-  INSTANCE_NAME2="304bqa-instance-static-$TS"
+  TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
+  INSTANCE_NAME1="304bqa-dhcp-qemu-$TS"      # 27자 (30자 이하)
+  INSTANCE_NAME2="304bqa-static-$TS"    # 23자 (30자 이하)
+  INSTANCE_NAME3="304bqa-nonstop-$TS"   # 24자 (30자 이하)
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=90  # 18회 × 5초 = 90초
   INSTANCE_WAIT_INTERVAL=5
 
   # 사전조건 확인
-  if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$STATIC_NETWORK_ID" || -z "$SG_ID" || -z "$VOLUME_TYPE_ID" || -z "$PORT_ID" ]]; then
+  if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$STATIC_NETWORK_ID" || -z "$SG_ID" || -z "$VOLUME_TYPE_ID" || -z "$PORT_ID" || -z "$MIG_FLAVOR_ID" ]]; then
     echo "❌ 사전조건이 충족되지 않았습니다."
     echo "   다음 리소스들이 필요합니다:"
     echo "   - FLAVOR_ID: $FLAVOR_ID"
+    echo "   - MIG_FLAVOR_ID: $MIG_FLAVOR_ID"
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - STATIC_NETWORK_ID: $STATIC_NETWORK_ID"
     echo "   - SG_ID: $SG_ID"
@@ -73,7 +75,7 @@ create_nova_resources() {
       "server": {
         "name": "'"$INSTANCE_NAME1"'",
         "description": "",
-        "imageRef": "",
+        "imageRef": "'"$IMAGE_ID2"'",
         "flavorRef": "'"$FLAVOR_ID"'",
         "networks": [
           {
@@ -92,7 +94,7 @@ create_nova_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID"'",
+            "uuid": "'"$IMAGE_ID2"'",
             "bootIndex": 0
           }
         ],
@@ -146,15 +148,40 @@ create_nova_resources() {
     local status=$(safe_jq '.data.server.status' "$resp")
     local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
     
+    # hostName 추출 (무중단 인스턴스 설정용)
+    INSTANCE1_HOST_NAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp")
+    
     echo "→ Instance 1 상세정보:"
     echo "  - Name: $instance_name"
     echo "  - Status: $status"
     echo "  - Flavor ID: $flavor_id"
+    echo "  - Host Name: $INSTANCE1_HOST_NAME"
     
     [[ -n "$instance_name" && "$instance_name" != "null" ]]
   }
 
-  # 3. 인스턴스 생성 (수동 IP)
+  # 6. 인스턴스 3 상세조회 확인
+  get_instance3_details() {
+    local resp
+    resp=$(safe_curl "Instance 3 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID3") || return 1
+
+    local instance_name=$(safe_jq '.data.server.name' "$resp")
+    local status=$(safe_jq '.data.server.status' "$resp")
+    local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
+    
+    # hostName 추출 (무중단 인스턴스 설정용)
+    INSTANCE3_HOST_NAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp")
+    
+    echo "→ Instance 3 상세정보:"
+    echo "  - Name: $instance_name"
+    echo "  - Status: $status"
+    echo "  - Flavor ID: $flavor_id"
+    echo "  - Host Name: $INSTANCE3_HOST_NAME"
+    
+    [[ -n "$instance_name" && "$instance_name" != "null" ]]
+  }
+
+  # 7. 인스턴스 생성 (수동 IP)
   create_instance_static() {
     local resp
     resp=$(safe_curl "Instance 생성 (STATIC IP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -198,6 +225,76 @@ create_nova_resources() {
     echo "→ STATIC Instance ID: $SERVER_ID2"
     SERVER_ID2="$SERVER_ID2"
     [[ -n "$SERVER_ID2" && "$SERVER_ID2" != "null" ]]
+  }
+
+  # 3. 인스턴스 생성 (무중단 테스트용)
+  create_instance_nonstop() {
+    local resp
+    resp=$(safe_curl "Instance 생성 (NONSTOP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$INSTANCE_NAME3"'",
+        "description": "무중단 테스트",
+        "imageRef": "'"$IMAGE_ID2"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 12,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+
+    SERVER_ID3=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ Instance 3 ID: $SERVER_ID3"
+    SERVER_ID3="$SERVER_ID3"
+    [[ -n "$SERVER_ID3" && "$SERVER_ID3" != "null" ]]
+  }
+
+  # 4. 인스턴스 3 ACTIVE 상태 대기
+  wait_instance3_active() {
+    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
+    echo -n "⏳ Instance 3 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep $INSTANCE_WAIT_INTERVAL
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID3" 2>/dev/null)
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      echo -n "."
+      if [[ "$status" == "ACTIVE" ]]; then
+        echo " [완료]"
+        echo "→ Instance 3이 ACTIVE 상태로 변경됨"
+        return 0
+      elif [[ "$status" == "ERROR" ]]; then
+        echo " [오류]"
+        echo "❌ Instance 3 생성 중 오류 발생"
+        return 1
+      fi
+    done
+    echo " [타임아웃]"
+    echo "⚠️ Instance 3 ACTIVE 상태 대기 타임아웃 (${INSTANCE_WAIT_TIMEOUT}초)"
+    return 1
   }
 
   # 5. 인스턴스 2 ACTIVE 상태 대기
@@ -382,6 +479,209 @@ create_nova_resources() {
     fi
   }
 
+  # 9. 인스턴스 사양 변경 (Instance 1을 마이그레이션 플레이버로 변경)
+  resize_instance1() {
+    # 사전조건에서 생성한 마이그레이션 플레이버 ID 확인
+    if [[ -z "$MIG_FLAVOR_ID" ]]; then
+      echo "❌ 마이그레이션 플레이버 ID가 없습니다. 사전조건을 먼저 실행해주세요."
+      return 1
+    fi
+
+    local resp
+    resp=$(safe_curl "Instance 1 사양 변경" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID1/action/resize" -d '{
+      "resize": {
+        "flavorRef": "'"$MIG_FLAVOR_ID"'",
+        "nonStopResize": false,
+        "providerId": "'"$PROJECT_ID"'",
+        "hostName": "'"$INSTANCE1_HOST_NAME"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 인스턴스 사양 변경 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - 기존 Flavor: $FLAVOR_ID"
+    echo "  - 새 Flavor: $MIG_FLAVOR_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 인스턴스 사양 변경 요청 성공"
+      return 0
+    else
+      echo "❌ 인스턴스 사양 변경 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # 10. 인스턴스 사양 변경 후 상태 확인
+  check_instance1_resize_status() {
+    local max_attempts=12  # 60초 대기 (5초 × 12회)
+    echo -n "⏳ 인스턴스 사양 변경 상태 확인 (최대 60초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+              resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+      
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      
+      # 사양 변경이 완료되면 ACTIVE 상태로 돌아옴
+      if [[ "$status" == "ACTIVE" ]]; then
+        echo " [완료]"
+        echo "→ 인스턴스 사양 변경 완료"
+        return 0
+      elif [[ "$status" == "VERIFY_RESIZE" ]]; then
+        echo " [확인 필요]"
+        echo "→ 인스턴스 사양 변경 완료, 확인 단계"
+        return 0
+      elif [[ "$status" == "ERROR" ]]; then
+        echo " [오류]"
+        echo "❌ 인스턴스 사양 변경 중 오류 발생"
+        return 1
+      fi
+    done
+    
+    echo " [타임아웃]"
+    echo "⚠️ 인스턴스 사양 변경 상태 확인 타임아웃 (60초)"
+    return 1
+  }
+
+  # 11. 인스턴스 사양 변경 후 ACTIVE 상태 대기 (RESIZE → VERIFY_RESIZE → ACTIVE)
+  wait_instance1_resize_to_active() {
+    local max_attempts=120  # 600초 대기 (5초 × 120회)
+    echo -n "⏳ 인스턴스 사양 변경 후 ACTIVE 상태 대기 (최대 600초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+      
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      
+      # RESIZE → VERIFY_RESIZE → ACTIVE 상태 변화 추적
+      if [[ "$status" == "ACTIVE" ]]; then
+        echo " [완료]"
+        echo "→ 인스턴스가 ACTIVE 상태로 복구됨"
+        echo "⏳ ACTIVE 상태 안정화를 위해 60초 대기..."
+        sleep 60
+        echo "→ 60초 대기 완료, 다음 단계 진행"
+        return 0
+      elif [[ "$status" == "ERROR" ]]; then
+        echo " [오류]"
+        echo "❌ 인스턴스 사양 변경 중 오류 발생"
+        return 1
+      elif [[ "$status" == "VERIFY_RESIZE" ]]; then
+        echo -n " [VERIFY_RESIZE]"
+        # VERIFY_RESIZE 상태에서는 계속 대기 (ACTIVE로 변경될 때까지)
+      elif [[ "$status" == "RESIZE" ]]; then
+        echo -n " [RESIZE]"
+        # RESIZE 상태에서는 계속 대기
+      fi
+    done
+    
+    echo " [타임아웃]"
+    echo "⚠️ 인스턴스 ACTIVE 상태 대기 타임아웃 (600초)"
+    return 1
+  }
+
+  # 12. 무중단 인스턴스 설정 후 안정화 대기
+  wait_nonstop_instance_stabilization() {
+    echo "⏳ 무중단 인스턴스 설정 후 안정화를 위해 90초 대기..."
+    sleep 90
+    echo "→ 90초 대기 완료, 무중단 인스턴스 설정이 안정화됨"
+    return 0
+  }
+
+  # 13. 무중단 인스턴스 설정 (ON)
+  enable_nonstop_instance() {
+    # hostName이 추출되지 않은 경우 기본값 사용
+    if [[ -z "$INSTANCE3_HOST_NAME" || "$INSTANCE3_HOST_NAME" == "null" ]]; then
+      echo "⚠️ hostName이 추출되지 않아 기본값 'allinone01' 사용"
+      INSTANCE3_HOST_NAME="allinone01"
+    fi
+    
+    local resp
+    resp=$(safe_curl "무중단 인스턴스 설정 (ON)" "${CURL_OPTS[@]}" -X PUT "$DOMAIN/compute/servers/$SERVER_ID3" -d '{
+      "server": {
+        "id": "'"$SERVER_ID3"'",
+        "name": "'"$INSTANCE_NAME3"'",
+        "description": ""
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "changeMaxResources": true,
+      "maxResources": {
+        "maxCpu": "12",
+        "maxMemory": "16384",
+        "hostName": "'"$INSTANCE3_HOST_NAME"'",
+        "providerId": "'"$PROVIDER_ID"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 무중단 인스턴스 설정 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Max CPU: 12"
+    echo "  - Max Memory: 16384 MB"
+    echo "  - Host Name: $INSTANCE3_HOST_NAME"
+    echo "  - Provider ID: $PROVIDER_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 무중단 인스턴스 설정 성공"
+      return 0
+    else
+      echo "❌ 무중단 인스턴스 설정 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # 12. 무중단 인스턴스 변경 (nonStopResize: true)
+  nonstop_resize_instance3() {
+    # 사전조건에서 생성한 무중단 인스턴스용 플레이버 ID 확인
+    if [[ -z "$NONSTOP_FLAVOR_ID" ]]; then
+      echo "❌ 무중단 인스턴스용 플레이버 ID가 없습니다. 사전조건을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "무중단 인스턴스 변경" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID3/action/resize" -d '{
+      "resize": {
+        "flavorRef": "'"$NONSTOP_FLAVOR_ID"'",
+        "nonStopResize": true,
+        "flavorCpu": "8",
+        "flavorMemory": "8192",
+        "providerId": "'"$PROVIDER_ID"'",
+        "hostName": "'"$INSTANCE3_HOST_NAME"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 무중단 인스턴스 변경 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Flavor Ref: $NONSTOP_FLAVOR_ID"
+    echo "  - Non-Stop Resize: true"
+    echo "  - Flavor CPU: 8"
+    echo "  - Flavor Memory: 8192 MB"
+    echo "  - Provider ID: $PROVIDER_ID"
+    echo "  - Host Name: $INSTANCE3_HOST_NAME"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 무중단 인스턴스 변경 요청 성공"
+      return 0
+    else
+      echo "❌ 무중단 인스턴스 변경 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
   # Nova 리소스 생성 함수 순차 실행
   try_step "🖥️ [1] Instance 생성 (DHCP)" create_instance_dhcp
   try_step "⏳ [2] Instance 1 ACTIVE 대기" wait_instance1_active
@@ -391,6 +691,15 @@ create_nova_resources() {
   try_step "📋 [6] Instance 2 상세조회" get_instance2_details
   try_step "📋 [7] Instance 목록 조회" get_instance_list
   try_step "🖥️ [8] 웹콘솔 접근 생성" create_remote_console
+  try_step "⚙️ [9] Instance 1 사양 변경 (마이그레이션 플레이버)" resize_instance1
+  try_step "⏳ [10] Instance 1 사양 변경 상태 확인" check_instance1_resize_status
+  try_step "⏳ [11] Instance 1 RESIZE → ACTIVE 대기" wait_instance1_resize_to_active
+  try_step "🖥️ [12] Instance 생성 (NONSTOP)" create_instance_nonstop
+  try_step "⏳ [13] Instance 3 ACTIVE 대기" wait_instance3_active
+  try_step "📋 [14] Instance 3 상세조회" get_instance3_details
+  try_step "🔄 [15] 무중단 인스턴스 설정 (ON)" enable_nonstop_instance
+  try_step "⏳ [16] 무중단 인스턴스 설정 안정화 대기 (90초)" wait_nonstop_instance_stabilization
+  try_step "🚀 [17] 무중단 인스턴스 변경 (nonStopResize: true)" nonstop_resize_instance3
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
@@ -399,8 +708,10 @@ create_nova_resources() {
   cat >> "$IDS_FILE" <<EOF
 export SERVER_ID1=$SERVER_ID1
 export SERVER_ID2=$SERVER_ID2
+export SERVER_ID3=$SERVER_ID3
 export INSTANCE_NAME1=$INSTANCE_NAME1
 export INSTANCE_NAME2=$INSTANCE_NAME2
+export INSTANCE_NAME3=$INSTANCE_NAME3
 EOF
 
   echo

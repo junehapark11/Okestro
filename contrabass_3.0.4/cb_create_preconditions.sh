@@ -42,11 +42,12 @@ create_preconditions() {
     echo ""
   }
 
-  TS=$(date +%Y%m%d%H%M%S)
+  TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   VOLUME_TYPE_NAME="304bqa-volume_type-$TS"
   KEYPAIR_NAME="304bqa-my-keypair-$TS"
   FLAVOR_NAME="304bqa-flavor-$TS"
-  MIG_FLAVOR_NAME="304bqa-migration-flavor-$TS"
+  MIG_FLAVOR_NAME="304bqa-mig-flavor-$TS"
+  NONSTOP_FLAVOR_NAME="304bqa-nonstop-flavor-$TS"
   DHCP_NETWORK_NAME="304bqa-dhcp-net-$TS"
   DHCP_SUBNET_NAME="304bqa-dhcp-subnet-$TS"
   STATIC_NETWORK_NAME="304bqa-static-net-$TS"
@@ -54,7 +55,7 @@ create_preconditions() {
   SG_NAME="304bqa-security-group-$TS"
   ROUTER_NAME="304bqa-router-$TS"
   PORT_NAME="304bqa-static-port-$TS"
-  VOLUME_GROUP_TYPE_NAME="304bqa-volgroup-type-$TS"
+  VOLUME_GROUP_TYPE_NAME="304bqa-vg-type-$TS"
   VOLUME_GROUP_NAME="304bqa-volgroup-$TS"
 
   # 1. 볼륨 타입 생성 (멀티어태치 지원)
@@ -101,7 +102,7 @@ create_preconditions() {
   create_flavor() {
     local resp
     resp=$(safe_curl "Flavor 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
-      "flavor":{"name":"'"$FLAVOR_NAME"'","description":"","vcpus":2,"ram":4096,"disk":0,"ephemeral":0,"checked":false}
+      "flavor":{"name":"'"$FLAVOR_NAME"'","description":"","vcpus":4,"ram":4096,"disk":0,"ephemeral":0,"checked":false}
     }') || return 1
 
     FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp") || return 1
@@ -114,13 +115,26 @@ create_preconditions() {
   create_migration_flavor() {
     local resp
     resp=$(safe_curl "Migration Flavor 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
-      "flavor":{"name":"'"$MIG_FLAVOR_NAME"'","description":"","vcpus":4,"ram":8192,"disk":0,"ephemeral":0,"checked":false}
+      "flavor":{"name":"'"$MIG_FLAVOR_NAME"'","description":"","vcpus":12,"ram":12288,"disk":0,"ephemeral":0,"checked":false}
     }') || return 1
 
     MIG_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp") || return 1
     echo "→ Migration Flavor ID: $MIG_FLAVOR_ID"
     MIG_FLAVOR_ID="$MIG_FLAVOR_ID"
     [[ -n "$MIG_FLAVOR_ID" && "$MIG_FLAVOR_ID" != "null" ]]
+  }
+
+  # 3-2. 무중단 인스턴스용 플레이버 생성
+  create_nonstop_flavor() {
+    local resp
+    resp=$(safe_curl "Non-Stop Flavor 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
+      "flavor":{"name":"'"$NONSTOP_FLAVOR_NAME"'","description":"","vcpus":8,"ram":8192,"disk":0,"ephemeral":0,"checked":false}
+    }') || return 1
+
+    NONSTOP_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp") || return 1
+    echo "→ Non-Stop Flavor ID: $NONSTOP_FLAVOR_ID"
+    NONSTOP_FLAVOR_ID="$NONSTOP_FLAVOR_ID"
+    [[ -n "$NONSTOP_FLAVOR_ID" && "$NONSTOP_FLAVOR_ID" != "null" ]]
   }
 
   # 4. DHCP 네트워크 생성
@@ -395,6 +409,7 @@ create_preconditions() {
   try_step "🔐 [2] Keypair 생성" create_keypair
   try_step "⚙️ [3] Flavor 생성" create_flavor
   try_step "⚙️ [3-1] Migration Flavor 생성" create_migration_flavor
+  try_step "⚙️ [3-2] Non-Stop Flavor 생성" create_nonstop_flavor
   try_step "🌐 [4] DHCP Network 생성" create_dhcp_network
   try_step "🌐 [4-1] STATIC Network 생성" create_static_network
   try_step "📡 [5] DHCP Subnet 생성" create_dhcp_subnet
@@ -421,6 +436,8 @@ export FLAVOR_ID=$FLAVOR_ID
 export FLAVOR_NAME=$FLAVOR_NAME
 export MIG_FLAVOR_ID=$MIG_FLAVOR_ID
 export MIG_FLAVOR_NAME=$MIG_FLAVOR_NAME
+export NONSTOP_FLAVOR_ID=$NONSTOP_FLAVOR_ID
+export NONSTOP_FLAVOR_NAME=$NONSTOP_FLAVOR_NAME
 export DHCP_NETWORK_ID=$DHCP_NETWORK_ID
 export DHCP_NETWORK_NAME=$DHCP_NETWORK_NAME
 export STATIC_NETWORK_ID=$STATIC_NETWORK_ID
