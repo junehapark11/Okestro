@@ -156,6 +156,7 @@ delete_all_resources() {
       if [[ "$should_delay" == "true" && "$deletion_success" == "true" ]]; then
         local delay_time=5
         [[ "$name" == "Instance" ]] && delay_time=10
+        [[ "$name" == "Volume Snapshot" || "$name" == "Snapshot for Snapshot Volume" ]] && delay_time=8
         echo -n "⏳ ${name} 삭제 대기 중..."; sleep $delay_time; echo
       fi
 
@@ -232,6 +233,19 @@ delete_all_resources() {
     delete_attempt "Security Group" "$SG_ID" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}" "false"
     
     delete_attempt "Volume" "$VOL_ID" "$DOMAIN/block-storage/volumes" "{\"volumeIds\":[\"$VOL_ID\"]}" "true"
+    
+    # 일반 볼륨 스냅샷 삭제
+    if [[ -n "$VOLUME_SNAPSHOT_ID" && "$VOLUME_SNAPSHOT_ID" != "" ]]; then
+      delete_attempt "Volume Snapshot" "$VOLUME_SNAPSHOT_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$VOLUME_SNAPSHOT_ID\"]}" "true"
+    fi
+    
+    # 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제
+    if [[ -n "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" && "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" != "" ]]; then
+      delete_attempt "Snapshot for Snapshot Volume" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}" "true"
+    fi
+    
+    delete_attempt "Instance1 Volume" "$INSTANCE1_VOLUME_ID" "$DOMAIN/block-storage/volumes" "{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}" "true"
+    
     
     # Backup은 조회와 삭제 API가 다를 수 있으므로 별도 처리
     if [[ -n "$BACKUP_ID" && "$BACKUP_ID" != "null" ]]; then

@@ -41,11 +41,27 @@ delete_and_count() {
   if (( succ >= 1 && failc == 0 )); then
     ((success++))
     echo "→ 삭제 성공: successCount=$succ"
+    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
+    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
+      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
+      sleep 8
+    else
+      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
+      sleep 3
+    fi
 
   # 2. 코드가 200 또는 COMMON_OK인 경우도 성공으로 간주
   elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
     ((success++))
     echo "→ 삭제 성공: returnCode=$code"
+    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
+    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
+      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
+      sleep 8
+    else
+      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
+      sleep 3
+    fi
 
   # 3. 응답 구조가 없으면 실패로 처리
   elif [[ -z "$code" && $succ -eq -1 && $failc -eq -1 ]]; then
@@ -181,22 +197,29 @@ delete_resources() {
     "🗑️ [1] Instance 1 삭제 (DHCP): $SERVER_ID1|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [2] Instance 2 삭제 (STATIC): $SERVER_ID2|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [3] Instance 3 삭제 (NONSTOP): $SERVER_ID3|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [4] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
-    "🗑️ [5] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
-    "🗑️ [6] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
-    "🗑️ [7] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    "🗑️ [8] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
-    "🗑️ [8-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
-    "🗑️ [8-2] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
-    "🗑️ [9] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
-    "🗑️ [10] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
-    "🗑️ [11] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
-    "🗑️ [12] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
-    "🗑️ [13] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
-    "🗑️ [13-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
-    "🗑️ [14] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
-    "🗑️ [14-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
-    "🗑️ [15] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
+    "🗑️ [4] 볼륨 스냅샷 인스턴스 삭제: $VOL_SNAP_SERVER_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [5] 스냅샷 인스턴스 삭제: $SNAP_SERVER_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
+    "🗑️ [7] 볼륨 스냅샷 삭제: $VOLUME_SNAPSHOT_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$VOLUME_SNAPSHOT_ID\"]}"
+    "🗑️ [7-1] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
+    "🗑️ [7-2] Instance 1 볼륨 삭제: $INSTANCE1_VOLUME_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}"
+    "🗑️ [8] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
+    "🗑️ [9] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
+    "🗑️ [10] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [11] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [12] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [12-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
+    "🗑️ [12-2] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
+    "🗑️ [13] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
+    "🗑️ [13-1] 추가 STATIC Port 삭제: $ADDITIONAL_PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"
+    "🗑️ [14] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
+    "🗑️ [15] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
+    "🗑️ [16] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [17] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
+    "🗑️ [17-1] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
+    "🗑️ [18] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
+    "🗑️ [18-1] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
+    "🗑️ [19] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -213,6 +236,10 @@ delete_resources() {
         instance_id="$SERVER_ID2"
       elif [[ "$desc" == *"Instance 3"* ]]; then
         instance_id="$SERVER_ID3"
+      elif [[ "$desc" == *"볼륨 스냅샷 인스턴스"* ]]; then
+        instance_id="$VOL_SNAP_SERVER_ID"
+      elif [[ "$desc" == *"스냅샷 인스턴스"* ]]; then
+        instance_id="$SNAP_SERVER_ID"
       else
         instance_id="$SERVER_ID"  # 기존 호환성
       fi
