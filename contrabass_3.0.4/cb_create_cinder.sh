@@ -59,17 +59,580 @@ create_cinder_resources() {
   fi
 
 
-  # [1] Cinder용 DHCP 인스턴스 생성
+  # [1] Cinder용 볼륨 QoS 생성
+  create_cinder_volume_qos() {
+    local TS=$(date +%y%m%d%H%M)
+    local CINDER_QOS_NAME="304bqa-cinder-qos-$TS"
+    
+    echo "🔍 QoS 생성 요청 정보:"
+    echo "  - URL: $DOMAIN/block-storage/volumes/volume-type-qos"
+    echo "  - Name: $CINDER_QOS_NAME"
+    echo "  - Consumer: front-end"
+    
+    local resp
+    resp=$(safe_curl "Cinder용 볼륨 QoS 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type-qos" -d '{
+      "qos_specs": {
+        "name": "'"$CINDER_QOS_NAME"'",
+        "consumer": "front-end"
+      }
+    }') || {
+      echo "❌ QoS 생성 API 호출 실패"
+      return 1
+    }
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    # 디버깅을 위한 응답 출력
+    echo "🔍 QoS 생성 응답: $resp"
+    
+    # 실제 응답 구조에 맞게 수정: data.qosSpecs (대문자 S)
+    local qos_id qos_name qos_consumer
+    qos_id=$(safe_jq '.data.qosSpecs.id' "$resp")
+    qos_name=$(safe_jq '.data.qosSpecs.name' "$resp")
+    qos_consumer=$(safe_jq '.data.qosSpecs.consumer' "$resp")
+    
+    echo "→ Cinder용 볼륨 QoS 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - QoS ID: $qos_id"
+    echo "  - QoS Name: $qos_name"
+    echo "  - QoS Consumer: $qos_consumer"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      if [[ -n "$qos_id" && "$qos_id" != "null" ]]; then
+        echo "✅ Cinder용 볼륨 QoS 생성 성공"
+        # QoS ID를 전역 변수에 저장
+        CINDER_QOS_ID="$qos_id"
+        CINDER_QOS_NAME="$qos_name"
+        echo "🔍 저장된 QoS ID: $CINDER_QOS_ID"
+        echo "🔍 저장된 QoS Name: $CINDER_QOS_NAME"
+        return 0
+      else
+        echo "❌ QoS 생성은 성공했지만 ID를 추출할 수 없습니다"
+        echo "🔍 추출된 QoS ID: '$qos_id'"
+        return 1
+      fi
+    else
+      echo "❌ Cinder용 볼륨 QoS 생성 실패 (returnCode: $return_code)"
+      echo "🔍 응답 내용: $resp"
+      return 1
+    fi
+  }
+
+  # [2] Cinder용 볼륨 QoS 메타데이터 추가
+  add_cinder_volume_qos_metadata() {
+    # QoS ID 확인
+    if [[ -z "$CINDER_QOS_ID" ]]; then
+      echo "❌ Cinder QoS ID가 없습니다. Cinder QoS 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "Cinder용 볼륨 QoS 메타데이터 추가" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type-qos-meta" -d '{
+      "qosId": "'"$CINDER_QOS_ID"'",
+      "qosSpecs": {
+        "read_iops_sec": "100",
+        "write_iops_sec": "100"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    # 디버깅을 위한 응답 출력
+    echo "🔍 QoS 메타데이터 추가 응답: $resp"
+    
+    echo "→ Cinder용 볼륨 QoS 메타데이터 추가 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - QoS ID: $CINDER_QOS_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 볼륨 QoS 메타데이터 추가 성공"
+      return 0
+    else
+      echo "❌ Cinder용 볼륨 QoS 메타데이터 추가 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [3] Cinder용 QoS 볼륨 타입 생성
+  create_cinder_qos_volume_type() {
+    local TS=$(date +%y%m%d%H%M)
+    local CINDER_QOS_VOLUME_TYPE_NAME="304bqa-cinder-qos-voltype-$TS"
+    
+    local resp
+    resp=$(safe_curl "Cinder용 QoS 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
+      "volumeType": {
+        "name": "'"$CINDER_QOS_VOLUME_TYPE_NAME"'",
+        "description": "",
+        "osVolumeTypeAccessIsPublic": true,
+        "extraSpecs": {}
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_type_id=$(safe_jq '.data.volumeType.id' "$resp")
+    local volume_type_name=$(safe_jq '.data.volumeType.name' "$resp")
+    
+    echo "→ Cinder용 QoS 볼륨 타입 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume Type ID: $volume_type_id"
+    echo "  - Volume Type Name: $volume_type_name"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 QoS 볼륨 타입 생성 성공"
+      # 볼륨 타입 ID를 전역 변수에 저장
+      CINDER_QOS_VOLUME_TYPE_ID="$volume_type_id"
+      CINDER_QOS_VOLUME_TYPE_NAME="$volume_type_name"
+      return 0
+    else
+      echo "❌ Cinder용 QoS 볼륨 타입 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [4] Cinder용 볼륨 타입과 QoS 연결
+  associate_cinder_volume_type_with_qos() {
+    # QoS ID와 볼륨 타입 ID 확인
+    if [[ -z "$CINDER_QOS_ID" ]]; then
+      echo "❌ Cinder QoS ID가 없습니다. Cinder QoS 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    if [[ -z "$CINDER_QOS_VOLUME_TYPE_ID" ]]; then
+      echo "❌ Cinder QoS 볼륨 타입 ID가 없습니다. Cinder QoS 볼륨 타입 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "Cinder용 볼륨 타입과 QoS 연결" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/volume-type-qos/$CINDER_QOS_ID/associate?volumeTypeId=$CINDER_QOS_VOLUME_TYPE_ID") || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ Cinder용 볼륨 타입과 QoS 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - QoS ID: $CINDER_QOS_ID"
+    echo "  - Volume Type ID: $CINDER_QOS_VOLUME_TYPE_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 볼륨 타입과 QoS 연결 성공"
+      return 0
+    else
+      echo "❌ Cinder용 볼륨 타입과 QoS 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [5] QoS specs 연동 볼륨 타입을 사용한 볼륨 생성
+  create_qos_volume() {
+    local TS=$(date +%y%m%d%H%M)
+    local QOS_VOLUME_NAME="304bqa-qos-volume-$TS"
+    
+    # QoS 볼륨 타입 ID 확인
+    if [[ -z "$CINDER_QOS_VOLUME_TYPE_ID" ]]; then
+      echo "❌ Cinder QoS 볼륨 타입 ID가 없습니다. Cinder QoS 볼륨 타입 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "QoS specs 연동 볼륨 타입을 사용한 볼륨 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$QOS_VOLUME_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "size": 10,
+        "volumeTypeId": "'"$CINDER_QOS_VOLUME_TYPE_ID"'",
+        "imageId": "'"$IMAGE_ID2"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id' "$resp")
+    local volume_name=$(safe_jq '.data.volume.name' "$resp")
+    local volume_size=$(safe_jq '.data.volume.size' "$resp")
+    local volume_status=$(safe_jq '.data.volume.status' "$resp")
+    
+    echo "→ QoS specs 연동 볼륨 타입을 사용한 볼륨 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $volume_id"
+    echo "  - Volume Name: $volume_name"
+    echo "  - Volume Size: $volume_size GB"
+    echo "  - Volume Status: $volume_status"
+    echo "  - Volume Type ID: $CINDER_QOS_VOLUME_TYPE_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ QoS specs 연동 볼륨 타입을 사용한 볼륨 생성 성공"
+      # 볼륨 ID를 전역 변수에 저장
+      QOS_VOLUME_ID="$volume_id"
+      QOS_VOLUME_NAME="$volume_name"
+      return 0
+    else
+      echo "❌ QoS specs 연동 볼륨 타입을 사용한 볼륨 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [6] QoS용 DHCP 인스턴스 생성
+  create_qos_dhcp_instance() {
+    local TS=$(date +%y%m%d%H%M)
+    local QOS_INSTANCE_NAME="304bqa-qos-$TS"
+    
+    local resp
+    resp=$(safe_curl "QoS용 DHCP 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$QOS_INSTANCE_NAME"'",
+        "description": "",
+        "imageRef": "'"$IMAGE_ID"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 20,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_name=$(safe_jq '.data.server.name' "$resp")
+    local server_status=$(safe_jq '.data.server.status' "$resp")
+    
+    echo "→ QoS용 DHCP 인스턴스 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Server ID: $server_id"
+    echo "  - Server Name: $server_name"
+    echo "  - Server Status: $server_status"
+    echo "  - Image ID: $IMAGE_ID"
+    echo "  - Flavor ID: $FLAVOR_ID"
+    echo "  - Network ID: $DHCP_NETWORK_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ QoS용 DHCP 인스턴스 생성 성공"
+      # QoS 인스턴스 ID를 전역 변수에 저장
+      QOS_SERVER_ID="$server_id"
+      QOS_INSTANCE_NAME="$server_name"
+      return 0
+    else
+      echo "❌ QoS용 DHCP 인스턴스 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [7] QoS 인스턴스 ACTIVE 상태 대기
+  wait_qos_instance_active() {
+    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    echo -n "⏳ QoS 인스턴스 ACTIVE 상태 대기 (최대 90초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$QOS_SERVER_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo "→ QoS 인스턴스 준비 완료 (ACTIVE)"
+      return 0
+    else
+      echo "❌ QoS 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [8] QoS 볼륨 AVAILABLE 상태 대기
+  wait_qos_volume_available() {
+    local max_attempts=24  # 120초 대기 (5초 × 24회)
+    echo -n "⏳ QoS 볼륨 AVAILABLE 상태 대기 (최대 120초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "available" ]]; then
+      echo "→ QoS 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ QoS 볼륨 상태 비정상: $status (120초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [9] QoS 볼륨을 인스턴스에 연결
+  attach_qos_volume_to_instance() {
+    # QoS 볼륨 ID와 인스턴스 ID 확인
+    if [[ -z "$QOS_VOLUME_ID" ]]; then
+      echo "❌ QoS 볼륨 ID가 없습니다. QoS 볼륨 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    if [[ -z "$QOS_SERVER_ID" ]]; then
+      echo "❌ QoS 인스턴스 ID가 없습니다. QoS 인스턴스 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "QoS 볼륨을 인스턴스에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID/server/$QOS_SERVER_ID/action/attach-server" -d '{}') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ QoS 볼륨을 인스턴스에 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $QOS_VOLUME_ID"
+    echo "  - Instance ID: $QOS_SERVER_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ QoS 볼륨을 인스턴스에 연결 성공"
+      
+      # 볼륨이 in-use 상태가 될 때까지 대기
+      echo "⏳ 볼륨이 in-use 상태가 될 때까지 대기 중..."
+      local max_attempts=24  # 120초 대기 (5초 × 24회)
+      for i in $(seq 1 $max_attempts); do
+        sleep 5
+        local volume_resp volume_status
+        volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID" 2>/dev/null)
+        volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        
+        echo -n "."
+        [[ "$volume_status" == "in-use" ]] && break
+      done
+      echo " [$volume_status]"
+      
+      if [[ "$volume_status" == "in-use" ]]; then
+        echo "✅ QoS 볼륨이 in-use 상태로 변경됨 (인스턴스 연결 완료)"
+        return 0
+      else
+        echo "❌ QoS 볼륨 상태가 in-use로 변경되지 않음: $volume_status (120초 타임아웃)"
+        return 1
+      fi
+    else
+      echo "❌ QoS 볼륨을 인스턴스에 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [10] Cinder용 공유 가능 볼륨 타입 생성
+  create_cinder_shared_volume_type() {
+    local TS=$(date +%y%m%d%H%M)
+    local CINDER_VOLUME_TYPE_NAME="304bqa-cinder-shared-voltype-$TS"
+    
+    local resp
+    resp=$(safe_curl "Cinder용 공유 가능 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
+      "volumeType": {
+        "name": "'"$CINDER_VOLUME_TYPE_NAME"'",
+        "description": "test",
+        "osVolumeTypeAccessIsPublic": true,
+        "extraSpecs": {
+          "multiattach": "<is> True"
+        }
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_type_id=$(safe_jq '.data.volumeType.id' "$resp")
+    local volume_type_name=$(safe_jq '.data.volumeType.name' "$resp")
+    local multiattach=$(safe_jq '.data.volumeType.extraSpecs.multiattach' "$resp")
+    
+    echo "→ Cinder용 공유 가능 볼륨 타입 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume Type ID: $volume_type_id"
+    echo "  - Volume Type Name: $volume_type_name"
+    echo "  - Multiattach: $multiattach"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 공유 가능 볼륨 타입 생성 성공"
+      # 볼륨 타입 ID를 전역 변수에 저장
+      CINDER_VOLUME_TYPE_ID="$volume_type_id"
+      CINDER_VOLUME_TYPE_NAME="$volume_type_name"
+      return 0
+    else
+      echo "❌ Cinder용 공유 가능 볼륨 타입 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+
+  # [3] Cinder용 DHCP 인스턴스 1 생성
+  create_cinder_dhcp_instance1() {
+    local TS=$(date +%y%m%d%H%M)
+    local CINDER_INSTANCE_NAME1="304bqa-shared1-$TS"
+    
+    local resp
+    resp=$(safe_curl "Cinder용 DHCP 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$CINDER_INSTANCE_NAME1"'",
+        "description": "",
+        "imageRef": "'"$IMAGE_ID"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 20,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": false,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'"
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_name=$(safe_jq '.data.server.name' "$resp")
+    local server_status=$(safe_jq '.data.server.status' "$resp")
+    
+    echo "→ Cinder용 DHCP 인스턴스 1 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Server ID: $server_id"
+    echo "  - Server Name: $server_name"
+    echo "  - Server Status: $server_status"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 DHCP 인스턴스 1 생성 성공"
+      # 인스턴스 ID를 전역 변수에 저장
+      CINDER_SERVER_ID1="$server_id"
+      CINDER_INSTANCE_NAME1="$server_name"
+      return 0
+    else
+      echo "❌ Cinder용 DHCP 인스턴스 1 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [4] Cinder용 DHCP 인스턴스 2 생성
+  create_cinder_dhcp_instance2() {
+    local TS=$(date +%y%m%d%H%M)
+    local CINDER_INSTANCE_NAME2="304bqa-shared2-$TS"
+    
+    local resp
+    resp=$(safe_curl "Cinder용 DHCP 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$CINDER_INSTANCE_NAME2"'",
+        "description": "",
+        "imageRef": "'"$IMAGE_ID"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 20,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": false,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'"
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_name=$(safe_jq '.data.server.name' "$resp")
+    local server_status=$(safe_jq '.data.server.status' "$resp")
+    
+    echo "→ Cinder용 DHCP 인스턴스 2 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Server ID: $server_id"
+    echo "  - Server Name: $server_name"
+    echo "  - Server Status: $server_status"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder용 DHCP 인스턴스 2 생성 성공"
+      # 인스턴스 ID를 전역 변수에 저장
+      CINDER_SERVER_ID2="$server_id"
+      CINDER_INSTANCE_NAME2="$server_name"
+      return 0
+    else
+      echo "❌ Cinder용 DHCP 인스턴스 2 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [5] Cinder용 DHCP 인스턴스 생성 (기존 함수명 변경)
   create_cinder_dhcp_instance() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_INSTANCE_NAME="304bqa-cinder-dhcp-$TS"
+    local CINDER_INSTANCE_NAME="304bqa-snap-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 DHCP 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$CINDER_INSTANCE_NAME"'",
         "description": "",
-        "imageRef": "'"$IMAGE_ID2"'",
+        "imageRef": "'"$IMAGE_ID"'",
         "flavorRef": "'"$FLAVOR_ID"'",
         "networks": [
           {
@@ -112,7 +675,7 @@ create_cinder_resources() {
     echo "  - Server ID: $server_id"
     echo "  - Server Name: $server_name"
     echo "  - Server Status: $server_status"
-    echo "  - Image ID: $IMAGE_ID2"
+    echo "  - Image ID: $IMAGE_ID"
     echo "  - Flavor ID: $FLAVOR_ID"
     echo "  - Network ID: $DHCP_NETWORK_ID"
     
@@ -154,7 +717,223 @@ create_cinder_resources() {
     fi
   }
 
-  # [2] Cinder 인스턴스 상세조회 (볼륨 ID 조회)
+  # [2.1] Cinder 인스턴스 1 ACTIVE 상태 대기
+  wait_cinder_instance1_active() {
+    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    echo -n "⏳ Cinder 인스턴스 1 ACTIVE 상태 대기 (최대 90초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID1" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo "→ Cinder 인스턴스 1 준비 완료 (ACTIVE)"
+      return 0
+    else
+      echo "❌ Cinder 인스턴스 1 상태 비정상: $status (90초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [2.2] Cinder 인스턴스 2 ACTIVE 상태 대기
+  wait_cinder_instance2_active() {
+    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    echo -n "⏳ Cinder 인스턴스 2 ACTIVE 상태 대기 (최대 90초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID2" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo "→ Cinder 인스턴스 2 준비 완료 (ACTIVE)"
+      return 0
+    else
+      echo "❌ Cinder 인스턴스 2 상태 비정상: $status (90초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [2.3] 공유 가능 볼륨 생성 (인스턴스 연결용)
+  create_shared_volume_for_instances() {
+    local TS=$(date +%y%m%d%H%M)
+    local SHARED_VOLUME_NAME="304bqa-cinder-shared-vol-$TS"
+    
+    local resp
+    resp=$(safe_curl "공유 가능 볼륨 생성 (인스턴스 연결용)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$SHARED_VOLUME_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "size": 10,
+        "volumeTypeId": "'"$CINDER_VOLUME_TYPE_ID"'",
+        "imageId": "'"$IMAGE_ID2"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id' "$resp")
+    local volume_name=$(safe_jq '.data.volume.name' "$resp")
+    local volume_size=$(safe_jq '.data.volume.size' "$resp")
+    local volume_status=$(safe_jq '.data.volume.status' "$resp")
+    
+    echo "→ 공유 가능 볼륨 생성 결과 (인스턴스 연결용):"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $volume_id"
+    echo "  - Volume Name: $volume_name"
+    echo "  - Volume Size: $volume_size GB"
+    echo "  - Volume Status: $volume_status"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 공유 가능 볼륨 생성 성공 (인스턴스 연결용)"
+      # 볼륨 ID를 전역 변수에 저장
+      SHARED_VOLUME_FOR_INSTANCES_ID="$volume_id"
+      SHARED_VOLUME_FOR_INSTANCES_NAME="$volume_name"
+      return 0
+    else
+      echo "❌ 공유 가능 볼륨 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [2.4] 공유 가능 볼륨 AVAILABLE 상태 대기
+  wait_shared_volume_available() {
+    local max_attempts=24  # 120초 대기 (5초 × 24회)
+    echo -n "⏳ 공유 가능 볼륨 AVAILABLE 상태 대기 (최대 120초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "available" ]]; then
+      echo "→ 공유 가능 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ 공유 가능 볼륨 상태 비정상: $status (120초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [2.5] 공유 가능 볼륨을 인스턴스 1에 연결
+  attach_shared_volume_to_instance1() {
+    local resp
+    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 1에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_SERVER_ID1/action/attach-server" -d '{}') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 공유 가능 볼륨을 인스턴스 1에 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $SHARED_VOLUME_FOR_INSTANCES_ID"
+    echo "  - Instance ID: $CINDER_SERVER_ID1"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 공유 가능 볼륨을 인스턴스 1에 연결 성공"
+      
+      # 볼륨이 in-use 상태가 될 때까지 대기
+      echo "⏳ 볼륨이 in-use 상태가 될 때까지 대기 중..."
+      local max_attempts=24  # 120초 대기 (5초 × 24회)
+      for i in $(seq 1 $max_attempts); do
+        sleep 5
+        local volume_resp volume_status
+        volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
+        volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        
+        echo -n "."
+        [[ "$volume_status" == "in-use" ]] && break
+      done
+      echo " [$volume_status]"
+      
+      if [[ "$volume_status" == "in-use" ]]; then
+        echo "✅ 볼륨이 in-use 상태로 변경됨 (인스턴스 1 연결 완료)"
+        return 0
+      else
+        echo "❌ 볼륨 상태가 in-use로 변경되지 않음: $volume_status (120초 타임아웃)"
+        return 1
+      fi
+    else
+      echo "❌ 공유 가능 볼륨을 인스턴스 1에 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [2.6] 공유 가능 볼륨을 인스턴스 2에 연결
+  attach_shared_volume_to_instance2() {
+    # 먼저 볼륨 상태를 확인하여 in-use 상태인지 확인
+    echo "🔍 볼륨 상태 확인 중..."
+    local volume_resp volume_status
+    volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
+    volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+    
+    echo "→ 현재 볼륨 상태: $volume_status"
+    
+    if [[ "$volume_status" != "in-use" ]]; then
+      echo "❌ 볼륨이 in-use 상태가 아닙니다. 현재 상태: $volume_status"
+      echo "   인스턴스 1 연결이 완료된 후 다시 시도해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 2에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_SERVER_ID2/action/attach-server" -d '{}') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 공유 가능 볼륨을 인스턴스 2에 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $SHARED_VOLUME_FOR_INSTANCES_ID"
+    echo "  - Instance ID: $CINDER_SERVER_ID2"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 공유 가능 볼륨을 인스턴스 2에 연결 성공"
+      
+      # 볼륨이 여전히 in-use 상태인지 확인 (공유 가능 볼륨은 여러 인스턴스에 연결 가능)
+      echo "⏳ 볼륨 공유 연결 상태 확인 중..."
+      sleep 5
+      local final_volume_resp final_volume_status
+      final_volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
+      final_volume_status=$(echo "$final_volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo "→ 최종 볼륨 상태: $final_volume_status"
+      
+      if [[ "$final_volume_status" == "in-use" ]]; then
+        echo "✅ 공유 가능 볼륨이 두 인스턴스에 성공적으로 연결됨"
+        return 0
+      else
+        echo "⚠️ 볼륨 상태가 예상과 다름: $final_volume_status"
+        return 1
+      fi
+    else
+      echo "❌ 공유 가능 볼륨을 인스턴스 2에 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [3] Cinder 인스턴스 상세조회 (볼륨 ID 조회)
   get_cinder_instance_details() {
     local resp
     resp=$(safe_curl "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID") || return 1
@@ -178,7 +957,7 @@ create_cinder_resources() {
   # [2] Cinder용 DHCP 인스턴스의 볼륨 스냅샷 생성
   create_cinder_volume_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local VOLUME_SNAPSHOT_NAME="304bqa-cinder-dhcp-$TS-vol-snap"
+    local VOLUME_SNAPSHOT_NAME="304bqa-snap-$TS-vol-snap"
     
     # Cinder 인스턴스의 볼륨 ID 확인
     if [[ -z "$CINDER_VOLUME_ID" ]]; then
@@ -224,7 +1003,7 @@ create_cinder_resources() {
   # [3] Cinder 볼륨 스냅샷으로부터 인스턴스 생성
   create_instance_from_cinder_volume_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_VOL_SNAP_INSTANCE_NAME="304bqa-cinder-vol-snap-$TS"
+    local CINDER_VOL_SNAP_INSTANCE_NAME="304bqa-vol-snap-$TS"
     
     # Cinder 볼륨 스냅샷 ID 확인
     if [[ -z "$CINDER_VOLUME_SNAPSHOT_ID" ]]; then
@@ -320,18 +1099,52 @@ create_cinder_resources() {
   }
 
   # Cinder 리소스 생성 함수 순차 실행
-  try_step "🖥️ [1] Cinder용 DHCP 인스턴스 생성" create_cinder_dhcp_instance
-  try_step "⏳ [2] Cinder 인스턴스 ACTIVE 대기" wait_cinder_instance_active
-  try_step "📋 [3] Cinder 인스턴스 상세조회" get_cinder_instance_details
-  try_step "💾 [4] Cinder용 DHCP 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
-  try_step "🖥️ [5] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_cinder_volume_snapshot
-  try_step "⏳ [6] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
+  try_step "💾 [1] Cinder용 공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
+  try_step "🖥️ [2] Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
+  try_step "⏳ [3] Cinder 인스턴스 1 ACTIVE 대기" wait_cinder_instance1_active
+  try_step "🖥️ [4] Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2
+  try_step "⏳ [5] Cinder 인스턴스 2 ACTIVE 대기" wait_cinder_instance2_active
+  try_step "💾 [6] 공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances
+  try_step "⏳ [7] 공유 가능 볼륨 AVAILABLE 상태 대기" wait_shared_volume_available
+  try_step "🔗 [8] 공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
+  try_step "🔗 [9] 공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
+  try_step "🖥️ [10] Cinder용 DHCP 인스턴스 생성 (기존)" create_cinder_dhcp_instance
+  try_step "⏳ [11] Cinder 인스턴스 ACTIVE 대기" wait_cinder_instance_active
+  try_step "📋 [12] Cinder 인스턴스 상세조회" get_cinder_instance_details
+  try_step "💾 [13] Cinder용 DHCP 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
+  try_step "🖥️ [14] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_cinder_volume_snapshot
+  try_step "⏳ [15] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
+  try_step "💾 [16] Cinder용 볼륨 QoS 생성" create_cinder_volume_qos
+  try_step "💾 [17] Cinder용 볼륨 QoS 메타데이터 추가" add_cinder_volume_qos_metadata
+  try_step "💾 [18] Cinder용 QoS 볼륨 타입 생성" create_cinder_qos_volume_type
+  try_step "🔗 [19] Cinder용 볼륨 타입과 QoS 연결" associate_cinder_volume_type_with_qos
+  try_step "💾 [20] QoS specs 연동 볼륨 타입을 사용한 볼륨 생성" create_qos_volume
+  try_step "⏳ [21] QoS 볼륨 AVAILABLE 상태 대기" wait_qos_volume_available
+  try_step "🖥️ [22] QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
+  try_step "⏳ [23] QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
+  try_step "🔗 [24] QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Cinder resources created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
+export CINDER_QOS_ID=$CINDER_QOS_ID
+export CINDER_QOS_NAME=$CINDER_QOS_NAME
+export CINDER_QOS_VOLUME_TYPE_ID=$CINDER_QOS_VOLUME_TYPE_ID
+export CINDER_QOS_VOLUME_TYPE_NAME=$CINDER_QOS_VOLUME_TYPE_NAME
+export QOS_VOLUME_ID=$QOS_VOLUME_ID
+export QOS_VOLUME_NAME=$QOS_VOLUME_NAME
+export QOS_SERVER_ID=$QOS_SERVER_ID
+export QOS_INSTANCE_NAME=$QOS_INSTANCE_NAME
+export CINDER_VOLUME_TYPE_ID=$CINDER_VOLUME_TYPE_ID
+export CINDER_VOLUME_TYPE_NAME=$CINDER_VOLUME_TYPE_NAME
+export SHARED_VOLUME_FOR_INSTANCES_ID=$SHARED_VOLUME_FOR_INSTANCES_ID
+export SHARED_VOLUME_FOR_INSTANCES_NAME=$SHARED_VOLUME_FOR_INSTANCES_NAME
+export CINDER_SERVER_ID1=$CINDER_SERVER_ID1
+export CINDER_INSTANCE_NAME1=$CINDER_INSTANCE_NAME1
+export CINDER_SERVER_ID2=$CINDER_SERVER_ID2
+export CINDER_INSTANCE_NAME2=$CINDER_INSTANCE_NAME2
 export CINDER_SERVER_ID=$CINDER_SERVER_ID
 export CINDER_INSTANCE_NAME=$CINDER_INSTANCE_NAME
 export CINDER_VOLUME_ID=$CINDER_VOLUME_ID

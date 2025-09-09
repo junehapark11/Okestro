@@ -77,7 +77,7 @@ create_nova_resources() {
       "server": {
         "name": "'"$INSTANCE_NAME1"'",
         "description": "",
-        "imageRef": "'"$IMAGE_ID2"'",
+        "imageRef": "'"$IMAGE_ID"'",
         "flavorRef": "'"$FLAVOR_ID"'",
         "networks": [
           {
@@ -96,7 +96,7 @@ create_nova_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -1059,17 +1059,17 @@ create_nova_resources() {
           "flavorRef": "'"$FLAVOR_ID"'",
           "networks": [ { "uuid": "'"$DHCP_NETWORK_ID"'" } ],
           "securityGroups": [ { "name": "'"$SG_NAME"'" } ],
-          "blockDeviceMappingV2": [
-            {
-              "volumeSize": 10,
-              "volumeType": "'"$VOLUME_TYPE_ID"'",
-              "deleteOnTermination": true,
-              "destinationType": "volume",
-              "sourceType": "image",
-              "uuid": "'"$IMAGE_ID2"'",
-              "bootIndex": 0
-            }
-          ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 10,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID"'",
+            "bootIndex": 0
+          }
+        ],
           "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
           "osDcfDiskConfig": "AUTO",
           "configDrive": false,

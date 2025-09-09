@@ -95,7 +95,15 @@ delete_cinder_resources() {
   local delete_items=(
     "🗑️ [1] Cinder 볼륨 스냅샷 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_VOL_SNAP_SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [2] Cinder 볼륨 스냅샷|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$CINDER_VOLUME_SNAPSHOT_ID\"],\"projectId\":\"$PROJECT_ID\"}"
-    "🗑️ [3] Cinder 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [3] QoS 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$QOS_SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [4] Cinder 인스턴스 2|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_SERVER_ID2\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [5] Cinder 인스턴스 1|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_SERVER_ID1\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [6] Cinder 인스턴스 (기존)|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_SERVER_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [7] QoS 볼륨|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$QOS_VOLUME_ID\"]}"
+    "🗑️ [8] 공유 가능 볼륨 (인스턴스 연결용)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$SHARED_VOLUME_FOR_INSTANCES_ID\"]}"
+    "🗑️ [9] Cinder QoS 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_QOS_VOLUME_TYPE_ID\"]}"
+    "🗑️ [10] Cinder 공유 가능 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_VOLUME_TYPE_ID\"]}"
+    "🗑️ [11] Cinder 볼륨 QoS|$DOMAIN/block-storage/volumes/volume-type-qos|{\"qosIds\":[\"$CINDER_QOS_ID\"]}"
   )
 
   # 삭제 실행
@@ -103,9 +111,65 @@ delete_cinder_resources() {
     IFS='|' read -r desc url data <<< "$item"
     
     # ID가 비어있거나 null인 경우 스킵
-    if [[ "$desc" == *"Cinder 인스턴스"* && (-z "$CINDER_SERVER_ID" || "$CINDER_SERVER_ID" == "null") ]]; then
+    if [[ "$desc" == *"QoS 인스턴스"* && (-z "$QOS_SERVER_ID" || "$QOS_SERVER_ID" == "null") ]]; then
       echo "➡️ $desc"
-      echo "⚠️ Cinder 인스턴스 ID가 없어서 스킵"
+      echo "⚠️ QoS 인스턴스 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 인스턴스 1"* && (-z "$CINDER_SERVER_ID1" || "$CINDER_SERVER_ID1" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder 인스턴스 1 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 인스턴스 2"* && (-z "$CINDER_SERVER_ID2" || "$CINDER_SERVER_ID2" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder 인스턴스 2 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 인스턴스 (기존)"* && (-z "$CINDER_SERVER_ID" || "$CINDER_SERVER_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder 인스턴스 (기존) ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"QoS 볼륨"* && (-z "$QOS_VOLUME_ID" || "$QOS_VOLUME_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ QoS 볼륨 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"공유 가능 볼륨 (인스턴스 연결용)"* && (-z "$SHARED_VOLUME_FOR_INSTANCES_ID" || "$SHARED_VOLUME_FOR_INSTANCES_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ 공유 가능 볼륨 (인스턴스 연결용) ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder QoS 볼륨 타입"* && (-z "$CINDER_QOS_VOLUME_TYPE_ID" || "$CINDER_QOS_VOLUME_TYPE_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder QoS 볼륨 타입 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 공유 가능 볼륨 타입"* && (-z "$CINDER_VOLUME_TYPE_ID" || "$CINDER_VOLUME_TYPE_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder 공유 가능 볼륨 타입 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 볼륨 QoS"* && (-z "$CINDER_QOS_ID" || "$CINDER_QOS_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ Cinder 볼륨 QoS ID가 없어서 스킵"
       echo ""
       ((total++))
       ((success++))
