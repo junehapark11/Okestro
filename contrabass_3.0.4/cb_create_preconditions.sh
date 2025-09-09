@@ -55,6 +55,7 @@ create_preconditions() {
   SG_NAME="304bqa-security-group-$TS"
   ROUTER_NAME="304bqa-router-$TS"
   PORT_NAME="304bqa-static-port-$TS"
+  ADDITIONAL_PORT_NAME="304bqa-add-port-$TS"
   VOLUME_GROUP_TYPE_NAME="304bqa-vg-type-$TS"
   VOLUME_GROUP_NAME="304bqa-volgroup-$TS"
 
@@ -341,6 +342,30 @@ create_preconditions() {
     [[ -n "$PORT_ID" && "$PORT_ID" != "null" ]]
   }
 
+  # 8-1. 추가 STATIC 포트 생성 (인스턴스 1 네트워크 추가용)
+  create_additional_static_port() {
+    local resp
+    resp=$(safe_curl "추가 STATIC Port 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/network/ports" -d '{
+      "port": {
+        "name": "'"$ADDITIONAL_PORT_NAME"'",
+        "description": "Additional port for Instance 1 network attachment",
+        "networkId": "'"$STATIC_NETWORK_ID"'",
+        "projectId": "'"$PROJECT_ID"'",
+        "bindingVnicType": "normal",
+        "fixedIps": [{"subnetId": "'"$STATIC_SUBNET_ID"'"}],
+        "portSecurityEnabled": true,
+        "securityGroups": ["'"$SG_ID"'"]
+      }
+    }') || return 1
+
+    ADDITIONAL_PORT_ID=$(safe_jq '.data.id' "$resp") || return 1
+    local port_ip=$(safe_jq '.data.fixedIps[0].ipAddress' "$resp")
+    echo "→ 추가 STATIC Port ID: $ADDITIONAL_PORT_ID"
+    echo "→ 추가 STATIC Port IP: $port_ip"
+    ADDITIONAL_PORT_ID="$ADDITIONAL_PORT_ID"
+    [[ -n "$ADDITIONAL_PORT_ID" && "$ADDITIONAL_PORT_ID" != "null" ]]
+  }
+
   # 9. 볼륨 그룹 타입 생성
   create_volume_group_type() {
     local resp
@@ -420,13 +445,14 @@ create_preconditions() {
   try_step "🔗 [7-1] DHCP 서브넷을 라우터에 연결" connect_dhcp_subnet_to_router
   try_step "🔗 [7-2] STATIC 서브넷을 라우터에 연결" connect_static_subnet_to_router
   try_step "🔌 [8] STATIC Port 생성" create_static_port
+  try_step "🔌 [8-1] 추가 STATIC Port 생성" create_additional_static_port
   try_step "📦 [9] Volume Group Type 생성" create_volume_group_type
   try_step "📦 [9-1] Volume Group 생성" create_volume_group
   try_step "🖼️ [10] 이미지 메타데이터 추가 (qemu 활성화)" add_image_metadata
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
-  echo "----------------------------------------------------------------------" >> "$IDS_FILE"
+  echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Enhanced Preconditions created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
 export VOLUME_TYPE_ID=$VOLUME_TYPE_ID
@@ -452,6 +478,8 @@ export ROUTER_ID=$ROUTER_ID
 export ROUTER_NAME=$ROUTER_NAME
 export PORT_ID=$PORT_ID
 export PORT_NAME=$PORT_NAME
+export ADDITIONAL_PORT_ID=$ADDITIONAL_PORT_ID
+export ADDITIONAL_PORT_NAME=$ADDITIONAL_PORT_NAME
 export VOLUME_GROUP_TYPE_ID=$VOLUME_GROUP_TYPE_ID
 export VOLUME_GROUP_TYPE_NAME=$VOLUME_GROUP_TYPE_NAME
 export VOLUME_GROUP_ID=$VOLUME_GROUP_ID

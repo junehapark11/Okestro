@@ -1,7 +1,7 @@
 # 🎯 Contrabass 3.0.4 Automation Script
 
 > **제품 버전**: Contrabass 3.0.4  
-> **스크립트 버전**: v1.0.1  
+> **스크립트 버전**: v1.0.2  
 > **목적**: Contrabass 3.0.4 테스트 자동화 (모듈화 버전)
 
 ## 📚 목차
@@ -149,11 +149,23 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 - **Instance 상세조회**: 각 인스턴스의 상태 및 정보 확인
 - **Instance 목록 조회**: 최근 10개 인스턴스 목록 확인
 - **웹콘솔 생성**: VNC 프로토콜을 사용한 원격 접근
-- **ACTIVE 상태 대기**: 인스턴스가 완전히 준비될 때까지 대기 (90초)
+- **Instance 사양 변경**: 마이그레이션 플레이버로 리사이즈
+- **네트워크 추가**: 인스턴스에 추가 네트워크 연결
+- **Instance 스냅샷**: 인스턴스 스냅샷 생성 및 스냅샷으로부터 인스턴스 생성
+- **Instance 3 (NONSTOP)**: 무중단 인스턴스 생성 및 무중단 리사이즈 테스트
+- **볼륨 스냅샷 조회**: 인스턴스 스냅샷 생성 후 자동 생성된 볼륨 스냅샷 조회
+- **배치 그룹 기능**:
+  - **호스트 개수 조회**: 컴퓨트 호스트 개수 확인
+  - **배치 그룹 생성**: Anti-affinity 정책을 가진 서버 그룹 생성
+  - **배치 인스턴스 생성**: 호스트 개수+1 개의 인스턴스를 배치 그룹에 생성
+  - **Anti-affinity 정책 검증**: 마지막 인스턴스가 ERROR 상태가 되는지 확인
+- **ACTIVE 상태 대기**: 모든 인스턴스가 완전히 준비될 때까지 대기 (90초)
 
-#### **3. Cinder**
-- **Volume**: 블록 스토리지 볼륨
-- **Backup**: 볼륨 백업
+#### **3. Cinder** ✅
+- **Cinder용 DHCP 인스턴스**: Cinder 테스트용 인스턴스 생성
+- **볼륨 스냅샷 생성**: Cinder 인스턴스의 볼륨 스냅샷 생성
+- **볼륨 스냅샷 인스턴스**: 볼륨 스냅샷으로부터 인스턴스 생성
+- **ACTIVE 상태 대기**: 모든 인스턴스가 완전히 준비될 때까지 대기
 
 #### **4. Neutron**
 - **Router Interface**: 라우터 인터페이스 연결
@@ -174,16 +186,30 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 ### 🔄 최적화된 삭제 순서
 의존성을 고려한 삭제 순서로 리소스 충돌을 방지합니다:
 
+#### **Nova 리소스 삭제 순서:**
 ```bash
 1. Instance 1 삭제 (DHCP)
 2. Instance 2 삭제 (STATIC)
-3. Volume Group 삭제
-4. Volume Group Type 삭제
-5. VolumeType 삭제
-6. Keypair 삭제
-7. Flavor 삭제
-8. Migration Flavor 삭제
-9. STATIC Port 삭제
+3. Instance 3 삭제 (NONSTOP)
+4. 스냅샷 인스턴스 삭제
+5. 배치 그룹 인스턴스들 삭제 (ERROR 상태 포함)
+6. 인스턴스 스냅샷 삭제
+7. 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제
+8. Instance 1 볼륨 삭제
+9. 배치 그룹 삭제
+```
+
+#### **사전조건 리소스 삭제 순서:**
+```bash
+1. Volume Group 삭제
+2. Volume Group Type 삭제
+3. VolumeType 삭제
+4. Keypair 삭제
+5. Flavor 삭제
+6. Migration Flavor 삭제
+7. Non-Stop Flavor 삭제
+8. STATIC Port 삭제
+9. 추가 STATIC Port 삭제
 10. Router STATIC Interface 제거
 11. Router DHCP Interface 제거
 12. Router 삭제
@@ -192,6 +218,13 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 15. DHCP Network 삭제
 16. STATIC Network 삭제
 17. Security Group 삭제
+```
+
+#### **Cinder 리소스 삭제 순서:**
+```bash
+1. Cinder 볼륨 스냅샷 인스턴스 삭제
+2. Cinder 볼륨 스냅샷 삭제
+3. Cinder 인스턴스 삭제
 ```
 
 ### 📊 삭제 통계
@@ -280,6 +313,27 @@ env | grep -E "(DOMAIN|COOKIE_HEADER|PROJECT_ID)"
 
 ## 📈 변경 이력
 
+### v1.0.2 (2025-01-09)
+- ✅ **Nova 스크립트에 배치 그룹 기능 통합**
+  - 호스트 개수 조회 기능 추가
+  - Anti-affinity 정책을 가진 배치 그룹 생성
+  - 호스트 개수+1 개의 인스턴스 생성 및 정책 검증
+  - ERROR 상태 인스턴스 처리 로직 추가
+- ✅ **Nova 삭제 스크립트에 배치 그룹 삭제 기능 통합**
+  - 배치 그룹 인스턴스들 일괄 삭제 (ERROR 상태 포함)
+  - 배치 그룹 삭제 기능 추가
+  - JSON 배열 처리 및 특별한 삭제 로직 구현
+- ✅ **Cinder 스크립트 기능 완성**
+  - Cinder용 DHCP 인스턴스 생성
+  - 볼륨 스냅샷 생성 및 스냅샷으로부터 인스턴스 생성
+  - ACTIVE 상태 대기 로직 추가
+- ✅ **메뉴 구조 개선**
+  - 별도 배치 그룹 메뉴 제거
+  - Nova 스크립트에 통합된 배치 그룹 기능으로 단순화
+- ✅ **파일 구조 정리**
+  - 별도 배치 그룹 스크립트 파일들 제거
+  - 더 깔끔한 모듈 구조
+
 ### v1.0.1 (2024-12-19)
 - ✅ **모듈화된 리소스 생성 스크립트 추가**
   - 사전조건, Nova, Cinder, Neutron, Keystone, Swift, Octavia 모듈 분리
@@ -331,4 +385,4 @@ chmod +x main.sh
 ## 🧾 작성자
 
 - 사업수행1본부/사업품질팀/사업QA파트
-- **최신 업데이트**: 2024-12-19
+- **최신 업데이트**: 2025-01-09

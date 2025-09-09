@@ -677,123 +677,7 @@ create_nova_resources() {
     fi
   }
 
-  # 17. 인스턴스 1 볼륨 스냅샷 생성
-  create_instance1_volume_snapshot() {
-    local TS=$(date +%y%m%d%H%M)
-    local VOLUME_SNAPSHOT_NAME="304bqa-dhcp-qemu-$TS-autovolumensap"
-    
-    # 인스턴스 1의 볼륨 ID 확인
-    if [[ -z "$INSTANCE1_VOLUME_ID" ]]; then
-      echo "❌ 인스턴스 1의 볼륨 ID가 없습니다. 인스턴스 상세 조회를 먼저 실행해주세요."
-      return 1
-    fi
-    
-    local resp
-    resp=$(safe_curl "인스턴스 1 볼륨 스냅샷 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/snapshots" -d '{
-      "snapshot": {
-        "name": "'"$VOLUME_SNAPSHOT_NAME"'",
-        "description": "",
-        "volumeId": "'"$INSTANCE1_VOLUME_ID"'",
-        "force": true
-      }
-    }') || return 1
 
-    local return_code
-    return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_snapshot_id=$(safe_jq '.data.snapshot.id' "$resp")
-    local volume_snapshot_name=$(safe_jq '.data.snapshot.name' "$resp")
-    local volume_snapshot_status=$(safe_jq '.data.snapshot.status' "$resp")
-    local volume_id=$(safe_jq '.data.snapshot.volumeId' "$resp")
-    
-    echo "→ 인스턴스 1 볼륨 스냅샷 생성 결과:"
-    echo "  - Return Code: $return_code"
-    echo "  - Volume Snapshot ID: $volume_snapshot_id"
-    echo "  - Volume Snapshot Name: $volume_snapshot_name"
-    echo "  - Volume Snapshot Status: $volume_snapshot_status"
-    echo "  - Source Volume ID: $volume_id"
-    
-    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
-      echo "✅ 인스턴스 1 볼륨 스냅샷 생성 성공"
-      # 볼륨 스냅샷 ID를 전역 변수에 저장
-      VOLUME_SNAPSHOT_ID="$volume_snapshot_id"
-      return 0
-    else
-      echo "❌ 인스턴스 1 볼륨 스냅샷 생성 실패 (returnCode: $return_code)"
-      return 1
-    fi
-  }
-
-  # 18. 볼륨 스냅샷으로부터 인스턴스 생성
-  create_instance_from_volume_snapshot() {
-    local TS=$(date +%y%m%d%H%M)
-    local VOL_SNAP_INSTANCE_NAME="304bqa-dhcp-qemu-$TS-from-vol-snap"
-    
-    # 볼륨 스냅샷 ID 확인
-    if [[ -z "$VOLUME_SNAPSHOT_ID" ]]; then
-      echo "❌ 볼륨 스냅샷 ID가 없습니다. 볼륨 스냅샷 생성을 먼저 실행해주세요."
-      return 1
-    fi
-    
-    local resp
-    resp=$(safe_curl "볼륨 스냅샷으로부터 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
-      "server": {
-        "name": "'"$VOL_SNAP_INSTANCE_NAME"'",
-        "description": "",
-        "flavorRef": "'"$FLAVOR_ID"'",
-        "networks": [
-          {
-            "uuid": "'"$DHCP_NETWORK_ID"'"
-          }
-        ],
-        "securityGroups": [
-          {
-            "name": "'"$SG_ID"'"
-          }
-        ],
-        "blockDeviceMappingV2": [
-          {
-            "deleteOnTermination": true,
-            "destinationType": "volume",
-            "sourceType": "snapshot",
-            "uuid": "'"$VOLUME_SNAPSHOT_ID"'",
-            "bootIndex": 0
-          }
-        ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
-        "osDcfDiskConfig": "AUTO",
-        "configDrive": true,
-        "tags": []
-      },
-      "projectId": "'"$PROJECT_ID"'",
-      "osSchedulerHints": {}
-    }') || return 1
-
-    local return_code
-    return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
-    local server_name=$(safe_jq '.data.server.name' "$resp")
-    local server_status=$(safe_jq '.data.server.status' "$resp")
-    
-    echo "→ 볼륨 스냅샷으로부터 인스턴스 생성 결과:"
-    echo "  - Return Code: $return_code"
-    echo "  - Server ID: $server_id"
-    echo "  - Server Name: $server_name"
-    echo "  - Server Status: $server_status"
-    echo "  - Source Volume Snapshot ID: $VOLUME_SNAPSHOT_ID"
-    echo "  - Flavor ID: $FLAVOR_ID"
-    echo "  - Network ID: $DHCP_NETWORK_ID"
-    
-    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
-      echo "✅ 볼륨 스냅샷으로부터 인스턴스 생성 성공"
-      # 볼륨 스냅샷 인스턴스 ID를 전역 변수에 저장
-      VOL_SNAP_SERVER_ID="$server_id"
-      VOL_SNAP_INSTANCE_NAME="$server_name"
-      return 0
-    else
-      echo "❌ 볼륨 스냅샷으로부터 인스턴스 생성 실패 (returnCode: $return_code)"
-      return 1
-    fi
-  }
 
   # 19. 스냅샷으로부터 인스턴스 생성
   create_instance_from_snapshot() {
@@ -1065,6 +949,259 @@ create_nova_resources() {
     return 0
   }
 
+  # [26] 호스트 개수 조회
+  get_compute_hosts_count() {
+    local resp
+    resp=$(safe_curl "호스트 개수 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/hypervisors/compute-hosts") || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    if [[ "$return_code" != "200" ]]; then
+      echo "❌ 호스트 개수 조회 실패 (returnCode: $return_code)"
+      echo "→ API 응답: $resp"
+      return 1
+    fi
+
+    # 호스트 개수 계산
+    local hosts_count
+    hosts_count=$(jq -r '.data | length' <<<"$resp" 2>/dev/null || echo "0")
+    
+    echo "→ 호스트 개수 조회 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - 호스트 개수: $hosts_count"
+    
+    # 호스트 상세 정보 출력 (선택사항)
+    if [[ "$hosts_count" -gt 0 ]]; then
+      echo "  - 호스트 목록:"
+      jq -r '.data[] | "    - " + (.hostname // .id // "Unknown")' <<<"$resp" 2>/dev/null || echo "    - 호스트 정보 파싱 실패"
+    fi
+    
+    # 호스트 개수를 전역 변수에 저장
+    HOSTS_COUNT="$hosts_count"
+    echo "✅ 호스트 개수 조회 성공 (저장된 호스트 개수: $HOSTS_COUNT)"
+    return 0
+  }
+
+  # [27] 배치 그룹 생성
+  create_server_group() {
+    local TS=$(date +%y%m%d%H%M)
+    local BATCH_GROUP_NAME="304bqa-batch-group-$TS"
+    
+    local resp
+    resp=$(safe_curl "배치 그룹 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/server-groups" -d '{
+      "server_group": {
+        "name": "'"$BATCH_GROUP_NAME"'",
+        "policy": "anti-affinity",
+        "projectId": "'"$PROJECT_ID"'",
+        "rules": {}
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local server_group_id=$(safe_jq '.data.id' "$resp")
+    local server_group_name=$(safe_jq '.data.name' "$resp")
+    local server_group_policy=$(safe_jq '.data.policy' "$resp")
+    
+    echo "→ 배치 그룹 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Server Group ID: $server_group_id"
+    echo "  - Server Group Name: $server_group_name"
+    echo "  - Policy: $server_group_policy"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 배치 그룹 생성 성공"
+      # 배치 그룹 ID를 전역 변수에 저장
+      BATCH_GROUP_ID="$server_group_id"
+      BATCH_GROUP_NAME="$server_group_name"
+      return 0
+    else
+      echo "❌ 배치 그룹 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [28] 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증
+  create_instance_in_batch_group() {
+    # 사전조건 확인
+    if [[ -z "$BATCH_GROUP_ID" ]]; then
+      echo "❌ 배치 그룹 ID가 없습니다. 배치 그룹을 먼저 생성해주세요."
+      return 1
+    fi
+    
+    if [[ -z "$HOSTS_COUNT" || "$HOSTS_COUNT" -eq 0 ]]; then
+      echo "❌ 호스트 개수가 0입니다. 호스트 개수를 먼저 조회해주세요."
+      return 1
+    fi
+    
+    local instances_to_create=$((HOSTS_COUNT + 1))
+    local BATCH_INSTANCE_IDS=()
+    local BATCH_INSTANCE_NAMES=()
+    
+    echo "→ 배치 그룹 인스턴스 생성 시작:"
+    echo "  - 호스트 개수: $HOSTS_COUNT"
+    echo "  - 생성할 인스턴스 개수: $instances_to_create (호스트 개수 + 1)"
+    echo "  - 배치 그룹 ID: $BATCH_GROUP_ID"
+    
+    # 호스트 개수+1 개만큼 인스턴스 생성
+    for i in $(seq 1 $instances_to_create); do
+      local BATCH_INSTANCE_NAME="304bqa-batch-$TS-$i"
+      
+      echo "  - [$i/$instances_to_create] 인스턴스 생성 중: $BATCH_INSTANCE_NAME"
+      
+      local resp
+      resp=$(safe_curl "[$i/$instances_to_create] 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+        "server": {
+          "name": "'"$BATCH_INSTANCE_NAME"'",
+          "description": "",
+          "imageRef": "",
+          "flavorRef": "'"$FLAVOR_ID"'",
+          "networks": [ { "uuid": "'"$DHCP_NETWORK_ID"'" } ],
+          "securityGroups": [ { "name": "'"$SG_NAME"'" } ],
+          "blockDeviceMappingV2": [
+            {
+              "volumeSize": 10,
+              "volumeType": "'"$VOLUME_TYPE_ID"'",
+              "deleteOnTermination": true,
+              "destinationType": "volume",
+              "sourceType": "image",
+              "uuid": "'"$IMAGE_ID2"'",
+              "bootIndex": 0
+            }
+          ],
+          "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+          "osDcfDiskConfig": "AUTO",
+          "configDrive": false,
+          "tags": []
+        },
+        "projectId": "'"$PROJECT_ID"'",
+        "osSchedulerHints": {
+          "group": "'"$BATCH_GROUP_ID"'"
+        }
+      }') || {
+        echo "❌ [$i/$instances_to_create] 인스턴스 생성 실패"
+        return 1
+      }
+
+      local return_code
+      return_code=$(safe_jq '.returnCode' "$resp")
+      local server_id=$(safe_jq '.data.server.id' "$resp")
+      local server_name=$(safe_jq '.data.server.name' "$resp")
+      local server_status=$(safe_jq '.data.server.status' "$resp")
+      
+      if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+        echo "    ✅ [$i/$instances_to_create] 인스턴스 생성 성공: $server_id"
+        BATCH_INSTANCE_IDS+=("$server_id")
+        BATCH_INSTANCE_NAMES+=("$server_name")
+        
+        # 호스트 개수+1번째 인스턴스인 경우 ERROR 상태 확인
+        if [[ $i -eq $instances_to_create ]]; then
+          echo "    🔍 [$i/$instances_to_create] 마지막 인스턴스 ERROR 상태 확인 중..."
+          if check_instance_error_state "$server_id" "$BATCH_INSTANCE_NAME"; then
+            echo "    ✅ anti-affinity 정책 검증 성공: 호스트 개수($HOSTS_COUNT)를 초과하는 인스턴스가 ERROR 상태로 변경됨"
+            break
+          else
+            echo "    ❌ anti-affinity 정책 검증 실패: 마지막 인스턴스가 ERROR 상태가 되지 않았습니다"
+            return 1
+          fi
+        else
+          # 일반 인스턴스는 ACTIVE 상태로 변경되는지 확인
+          echo "    ⏳ [$i/$instances_to_create] 인스턴스 ACTIVE 상태 대기 중..."
+          if wait_instance_active "$server_id" "$BATCH_INSTANCE_NAME"; then
+            echo "    ✅ [$i/$instances_to_create] 인스턴스 ACTIVE 상태 확인 완료"
+          else
+            echo "    ❌ [$i/$instances_to_create] 인스턴스 ACTIVE 상태 확인 실패"
+            return 1
+          fi
+        fi
+      else
+        echo "    ⚠️ [$i/$instances_to_create] 인스턴스 생성 실패 (returnCode: $return_code)"
+        echo "    → 이는 anti-affinity 정책에 의한 예상된 동작입니다."
+        
+        # 호스트 개수+1번째 인스턴스에서 API 호출 자체가 실패하면 정상 (anti-affinity 정책 검증)
+        if [[ $i -eq $instances_to_create ]]; then
+          echo "    ✅ anti-affinity 정책 검증 성공: 호스트 개수($HOSTS_COUNT)를 초과하는 인스턴스 생성이 API 레벨에서 차단됨"
+          break
+        else
+          echo "    ❌ 예상치 못한 에러: $i번째 인스턴스에서 실패"
+          return 1
+        fi
+      fi
+    done
+    
+    # 전역 변수에 저장 (첫 번째 인스턴스 정보를 메인 변수에 저장)
+    BATCH_INSTANCE_ID="${BATCH_INSTANCE_IDS[0]}"
+    BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAMES[0]}"
+    
+    # 모든 인스턴스 ID를 쉼표로 구분하여 저장 (삭제용)
+    BATCH_ALL_INSTANCE_IDS=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
+      
+    local successful_instances=${#BATCH_INSTANCE_IDS[@]}
+    echo "✅ 배치 그룹 anti-affinity 정책 테스트 완료"
+    echo "  - 시도한 인스턴스 개수: $instances_to_create (호스트 개수 + 1)"
+    echo "  - 성공적으로 생성된 인스턴스 개수: $successful_instances"
+    echo "  - 생성된 인스턴스 ID들: ${BATCH_INSTANCE_IDS[*]}"
+    echo "  - anti-affinity 정책이 정상적으로 작동하여 호스트 개수를 초과하는 인스턴스 생성이 차단됨"
+    return 0
+  }
+
+  # 인스턴스 ACTIVE 상태 대기 함수
+  wait_instance_active() {
+    local instance_id="$1"
+    local instance_name="$2"
+    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    
+    for j in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(safe_curl "인스턴스 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$instance_id" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+    
+    if [[ "$status" == "ACTIVE" ]]; then
+      return 0
+    else
+      echo "    ❌ 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # 인스턴스 ERROR 상태 확인 함수
+  check_instance_error_state() {
+    local instance_id="$1"
+    local instance_name="$2"
+    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    
+    for j in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(safe_curl "인스턴스 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$instance_id" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
+      
+      echo -n "."
+      # ERROR 상태가 되면 성공으로 처리
+      [[ "$status" == "ERROR" ]] && break
+    done
+    echo " [$status]"
+    
+    if [[ "$status" == "ERROR" ]]; then
+      echo "    ✅ 인스턴스가 ERROR 상태로 변경됨 (Anti-affinity 정책 위반)"
+      return 0
+    else
+      echo "    ❌ 인스턴스가 ERROR 상태가 되지 않음: $status (90초 타임아웃)"
+      return 1
+    fi
+  }
+
 
   # Nova 리소스 생성 함수 순차 실행
   try_step "🖥️ [1] Instance 생성 (DHCP)" create_instance_dhcp
@@ -1079,9 +1216,7 @@ create_nova_resources() {
   try_step "⏳ [10] Instance 1 사양 변경 상태 확인" check_instance1_resize_status
   try_step "⏳ [11] Instance 1 RESIZE → ACTIVE 대기" wait_instance1_resize_to_active
   try_step "🔗 [12] 인스턴스 1에 네트워크 추가" attach_network_to_instance1
-  try_step "💾 [13] 인스턴스 1 볼륨 스냅샷 생성" create_instance1_volume_snapshot
-  try_step "📸 [14] 인스턴스 1 스냅샷 생성" create_instance1_snapshot
-  try_step "🖥️ [15] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_volume_snapshot
+  try_step "📸 [13] 인스턴스 1 스냅샷 생성" create_instance1_snapshot
   try_step "🖥️ [16] 스냅샷으로부터 인스턴스 생성" create_instance_from_snapshot
   try_step "🖥️ [17] Instance 생성 (NONSTOP)" create_instance_nonstop
   try_step "⏳ [18] Instance 3 ACTIVE 대기" wait_instance3_active
@@ -1092,10 +1227,13 @@ create_nova_resources() {
   try_step "⏳ [23] 무중단 인스턴스 변경 1차 후 안정화 대기 (60초)" wait_nonstop_resize1_stabilization
   try_step "🚀 [24] 무중단 인스턴스 변경 2차 (무중단 플레이버로 감소)" nonstop_resize_instance3_to_nonstop
   try_step "🔍 [25] 인스턴스 스냅샷 생성 후 자동 생성된 볼륨 스냅샷 조회" find_latest_volume_snapshot
+  try_step "🖥️ [26] 호스트 개수 조회" get_compute_hosts_count
+  try_step "👥 [27] 배치 그룹 생성" create_server_group
+  try_step "🖥️ [28] 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증" create_instance_in_batch_group
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
-  echo "----------------------------------------------------------------------" >> "$IDS_FILE"
+  echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Nova resources created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
 export SERVER_ID1=$SERVER_ID1
@@ -1112,6 +1250,12 @@ export SNAPSHOT_ID=$SNAPSHOT_ID
 export VOLUME_SNAPSHOT_ID=$VOLUME_SNAPSHOT_ID
 export INSTANCE1_VOLUME_ID=$INSTANCE1_VOLUME_ID
 export SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
+export BATCH_GROUP_ID=$BATCH_GROUP_ID
+export BATCH_GROUP_NAME=$BATCH_GROUP_NAME
+export BATCH_INSTANCE_ID=$BATCH_INSTANCE_ID
+export BATCH_INSTANCE_NAME=$BATCH_INSTANCE_NAME
+export BATCH_ALL_INSTANCE_IDS=$BATCH_ALL_INSTANCE_IDS
+export HOSTS_COUNT=$HOSTS_COUNT
 EOF
 
   echo

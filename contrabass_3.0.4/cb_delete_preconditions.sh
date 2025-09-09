@@ -1,0 +1,237 @@
+#!/bin/bash
+# Contrabass 사전조건 리소스 삭제 스크립트
+# cb_2_delete.sh와 동일한 구조로 사전조건 리소스만 삭제
+
+# 현재 스크립트 기준 경로 설정
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 공통 함수 로드
+source "$SCRIPT_DIR/cb_common.sh"
+
+delete_and_count() {
+  local desc="$1"
+  local url="$2"
+  local data="$3"
+  local resp code succ failc
+  ((total++))  # 총 시도 횟수 증가
+
+  echo "$desc"
+
+  # DELETE 요청 실행
+  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
+
+  # 디버깅(250801)
+  echo "🔍 curl 요청 정보:"
+  echo "URL: $url"
+  echo "Payload: $data"
+ 
+  # 응답이 없거나 curl 실패 시 실패로 처리
+  if [[ -z "$resp" ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
+    echo ""
+    return
+  fi
+
+  # 응답에서 상태 코드와 성공/실패 카운트 파싱
+  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
+  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+
+  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
+  if (( succ >= 1 && failc == 0 )); then
+    ((success++))
+    echo "→ 삭제 성공: successCount=$succ"
+    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
+    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
+      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
+      sleep 8
+    else
+      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
+      sleep 3
+    fi
+
+  # 2. 코드가 200 또는 COMMON_OK인 경우도 성공으로 간주
+  elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
+    ((success++))
+    echo "→ 삭제 성공: returnCode=$code"
+    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
+    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
+      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
+      sleep 8
+    else
+      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
+      sleep 3
+    fi
+
+  # 3. 응답 구조가 없으면 실패로 처리
+  elif [[ -z "$code" && $succ -eq -1 && $failc -eq -1 ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 구조 없음 (실제 삭제 여부 확인 필요)" >&2
+    echo "🔍 실제 응답: $response" >&2
+
+  # 4. 위 조건에 해당하지 않으면 실패 처리
+  else
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    if [[ -n "$code" ]]; then
+      echo "❌ 삭제 실패: returnCode=$code, failedCount=$failc" >&2
+    else
+      echo "❌ 삭제 실패: successCount=$succ, failedCount=$failc" >&2
+    fi
+  fi
+
+  echo ""  # 출력 마무리 공백
+}
+
+delete_preconditions_resources() {
+  local script_start_time="${1:-$(date +%s)}"
+  # 파일명 및 로그 설정
+  IDS_FILE="$SCRIPT_DIR/ids.env"
+  LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_preconditions.log"
+
+  # logs 디렉토리가 없으면 생성
+  mkdir -p "$(dirname "$LOG_FILE")"
+
+  # 로그 파일 초기화 또는 분리선 추가
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "==================== New Preconditions Delete Log Created ====================" >> "$LOG_FILE"
+  else
+    echo "" >> "$LOG_FILE"
+    echo "-------------------- New Preconditions Delete Run --------------------" >> "$LOG_FILE"
+  fi
+  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+  echo "" >> "$LOG_FILE"
+
+  # delete_preconditions_resources 함수의 출력을 로그 파일과 화면에 동시 출력
+  exec 3>&1  # 원래 stdout을 fd 3에 백업
+  exec > >(tee -a "$LOG_FILE") 2>&1
+
+  # 필수 파일 존재 확인
+  if [[ ! -f "$IDS_FILE" ]]; then
+    echo "❌ ids.env 파일이 존재하지 않습니다."
+    return 1
+  fi
+
+  echo "🧹 사전조건 리소스 삭제 시작"
+  echo "----------------------------------------------------------------------"
+
+  # 통계 변수 초기화
+  total=0
+  success=0
+  fail=0
+  failed_steps=()
+
+  # ids.env 파일에서 변수들 로드
+  source "$IDS_FILE"
+
+  # 사전조건 리소스 삭제 대상 목록
+  local deletes=(
+    "🗑️ [1] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
+    "🗑️ [2] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
+    "🗑️ [3] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+    "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
+    "🗑️ [5] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
+    "🗑️ [6] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
+    "🗑️ [7] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
+    "🗑️ [8] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
+    "🗑️ [9] 추가 STATIC Port 삭제: $ADDITIONAL_PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"
+    "🗑️ [10] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
+    "🗑️ [11] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
+    "🗑️ [12] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
+    "🗑️ [13] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
+    "🗑️ [14] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
+    "🗑️ [15] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
+    "🗑️ [16] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
+    "🗑️ [17] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
+  )
+
+  # 각 리소스에 대해 DELETE 요청 수행
+  for entry in "${deletes[@]}"; do
+    IFS='|' read -r desc url data <<<"$entry"
+    
+    # 라우터 인터페이스 제거는 PUT 요청으로 처리
+    if [[ "$desc" == *"Interface 제거"* ]]; then
+      ((total++))  # 총 시도 횟수 증가
+      local resp
+      resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$url" -d "$data")
+      local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+      if [[ "$return_code" == "200" ]]; then
+        ((success++))
+        echo "→ $desc 성공"
+      else
+        ((fail++))
+        failed_steps+=("$desc")
+        echo "❌ $desc 실패: $return_code" >&2
+      fi
+      echo ""
+    else
+      delete_and_count "$desc" "$url" "$data"
+    fi
+    
+    # 키페어 삭제 시 PEM 파일도 삭제
+    [[ "$desc" == *"Keypair"* ]] && rm -f "./${KEYPAIR_NAME}.pem"
+  done
+
+  # stdout 복원
+  exec 1>&3 3>&-
+
+  # 최종 결과 출력
+  local script_end_time=$(date +%s)
+  local elapsed=$((script_end_time - script_start_time))
+  local hours=$((elapsed / 3600))
+  local minutes=$(((elapsed % 3600) / 60))
+  local seconds=$((elapsed % 60))
+  local elapsed_time=$(printf "%02d:%02d:%02d" $hours $minutes $seconds)
+
+  echo
+  echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
+  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
+  echo "Elapsed Time    : $elapsed_time"
+  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
+  echo "Passed          : $success"
+  echo "Failed          : $fail"
+
+  if [[ ${#failed_steps[@]} -gt 0 ]]; then
+    echo
+    echo "❌ Failed Items:"
+    for step in "${failed_steps[@]}"; do
+      echo " - $step"
+    done
+  fi
+  echo "======================================================================="
+  echo
+
+  # 로그 파일에도 결과 기록
+  {
+    echo ""
+    echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
+    echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "Elapsed Time    : $elapsed_time"
+    echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
+    echo "Passed          : $success"
+    echo "Failed          : $fail"
+    if [[ ${#failed_steps[@]} -gt 0 ]]; then
+      echo
+      echo "❌ Failed Items:"
+      for step in "${failed_steps[@]}"; do
+        echo " - $step"
+      done
+    fi
+    echo "======================================================================="
+  } >> "$LOG_FILE"
+
+  # 성공률이 100%이면 0, 아니면 1 반환
+  if [[ $fail -eq 0 ]]; then
+    return 0
+  else
+    return 1
+  fi
+}
+
+# 스크립트가 직접 실행된 경우에만 함수 호출
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  delete_preconditions_resources
+fi

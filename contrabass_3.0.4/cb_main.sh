@@ -47,6 +47,15 @@ EOF
   export ENVIRONMENT
   source "$SCRIPT_DIR/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
+  
+  # ids.env 파일 로드 (사전조건 변수들)
+  if [[ -f "$SCRIPT_DIR/ids.env" ]]; then
+    source "$SCRIPT_DIR/ids.env"
+    echo "✅ ids.env 파일이 로드되었습니다."
+  else
+    echo "⚠️ ids.env 파일이 존재하지 않습니다."
+  fi
+  
   source "$SCRIPT_DIR/cb_1_create.sh"
   source "$SCRIPT_DIR/cb_create_preconditions.sh"
   source "$SCRIPT_DIR/cb_create_nova.sh"
@@ -57,6 +66,9 @@ EOF
   source "$SCRIPT_DIR/cb_create_octavia.sh"
   source "$SCRIPT_DIR/cb_2_delete.sh"
   source "$SCRIPT_DIR/cb_3_delete_all.sh"
+  source "$SCRIPT_DIR/cb_delete_preconditions.sh"
+  source "$SCRIPT_DIR/cb_delete_nova.sh"
+  source "$SCRIPT_DIR/cb_delete_cinder.sh"
 
   # ────────────────────────────────────────────────
   # Step 3: Contrabass 작업 메뉴 루프
@@ -71,10 +83,9 @@ EOF
 
  1) Create Resources
  2) Delete Resources
- 3) Delete All Resources
- 4) Clear ids.env
- 5) Back
- 0) [←] Return to Main Menu 
+ 3) Clear ids.env
+ 4) Back
+ 0) Exit Test
 ----------------------------------------------------------------------
 EOF
 
@@ -87,16 +98,50 @@ EOF
         create_resources "$script_start_time" 
         ;;
       2) 
-        script_start_time=$(date +%s)
-        delete_resources "$script_start_time" 
+        # Delete Resources 하위 메뉴
+        while true; do
+          cat <<EOF
+----------------------------------------------------------------------
+▶ MAIN MENU > CONTRABASS 3.0.4 TEST > Select Env > $ENVIRONMENT MODE > Delete Resources
+
+ 1) Delete All Resources
+ 2) Delete Preconditions Only
+ 3) Delete Nova Only
+ 4) Delete Cinder Only
+ 5) Back
+ 0) Exit Test
+----------------------------------------------------------------------
+EOF
+          read -rp "Select Delete Option > " delete_choice
+          echo ""
+          
+          case "$delete_choice" in
+            1) 
+              script_start_time=$(date +%s)
+              delete_all_resources "$script_start_time" 
+              ;;
+            2) 
+              script_start_time=$(date +%s)
+              delete_preconditions_resources "$script_start_time" 
+              ;;
+            3) 
+              script_start_time=$(date +%s)
+              delete_nova_resources "$script_start_time" 
+              ;;
+            4) 
+              script_start_time=$(date +%s)
+              delete_cinder_resources "$script_start_time" 
+              ;;
+            5) 
+              break ;;  # 상위 메뉴로 돌아가기
+            0) exit 0 ;;  # 스크립트 종료
+            *) echo "❌ Invalid input." ;;
+          esac
+        done
         ;;
-      3) 
-        script_start_time=$(date +%s)
-        delete_all_resources "$script_start_time" 
-        ;;
-      4) clear_ids_env ;;
-      5) return 0 ;;  # Select Env로 다시 진입
-      0) return 2 ;;  # main.sh로 복귀
+      3) clear_ids_env ;;
+      4) return 0 ;;  # Select Env로 다시 진입
+      0) exit 0 ;;  # 스크립트 종료
       *) echo "❌ Invalid input." ;;
     esac
   done

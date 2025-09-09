@@ -35,7 +35,8 @@ create_resources() {
  5) Keystone
  6) Swift
  7) Octavia
- 0) Back
+ 8) Back
+ 0) Exit Test
 ----------------------------------------------------------------------
 EOF
 
@@ -64,8 +65,11 @@ EOF
       7) 
         create_octavia_resources "$script_start_time"
         ;;
-      0) 
+      8) 
         return 0
+        ;;
+      0) 
+        exit 0
         ;;
       *) 
         echo "❌ Invalid input."
