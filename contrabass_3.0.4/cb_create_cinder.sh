@@ -346,8 +346,8 @@ create_cinder_resources() {
 
   # [7] QoS 인스턴스 ACTIVE 상태 대기
   wait_qos_instance_active() {
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
-    echo -n "⏳ QoS 인스턴스 ACTIVE 상태 대기 (최대 90초)"
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
+    echo -n "⏳ QoS 인스턴스 ACTIVE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -365,7 +365,7 @@ create_cinder_resources() {
       echo "→ QoS 인스턴스 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ QoS 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      echo "❌ QoS 인스턴스 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }
@@ -693,8 +693,8 @@ create_cinder_resources() {
 
   # [1.5] Cinder 인스턴스 ACTIVE 상태 대기
   wait_cinder_instance_active() {
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
-    echo -n "⏳ Cinder 인스턴스 ACTIVE 상태 대기 (최대 90초)"
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
+    echo -n "⏳ Cinder 인스턴스 ACTIVE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -712,15 +712,15 @@ create_cinder_resources() {
       echo "→ Cinder 인스턴스 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ Cinder 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      echo "❌ Cinder 인스턴스 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }
 
   # [2.1] Cinder 인스턴스 1 ACTIVE 상태 대기
   wait_cinder_instance1_active() {
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
-    echo -n "⏳ Cinder 인스턴스 1 ACTIVE 상태 대기 (최대 90초)"
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
+    echo -n "⏳ Cinder 인스턴스 1 ACTIVE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -738,15 +738,15 @@ create_cinder_resources() {
       echo "→ Cinder 인스턴스 1 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ Cinder 인스턴스 1 상태 비정상: $status (90초 타임아웃)"
+      echo "❌ Cinder 인스턴스 1 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }
 
   # [2.2] Cinder 인스턴스 2 ACTIVE 상태 대기
   wait_cinder_instance2_active() {
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
-    echo -n "⏳ Cinder 인스턴스 2 ACTIVE 상태 대기 (최대 90초)"
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
+    echo -n "⏳ Cinder 인스턴스 2 ACTIVE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -764,7 +764,7 @@ create_cinder_resources() {
       echo "→ Cinder 인스턴스 2 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ Cinder 인스턴스 2 상태 비정상: $status (90초 타임아웃)"
+      echo "❌ Cinder 인스턴스 2 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }
@@ -1074,8 +1074,8 @@ create_cinder_resources() {
 
   # [2.5] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 상태 대기
   wait_cinder_vol_snap_instance_active() {
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
-    echo -n "⏳ Cinder 볼륨 스냅샷 인스턴스 ACTIVE 상태 대기 (최대 90초)"
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
+    echo -n "⏳ Cinder 볼륨 스냅샷 인스턴스 ACTIVE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -1093,7 +1093,7 @@ create_cinder_resources() {
       echo "→ Cinder 볼륨 스냅샷 인스턴스 준비 완료 (ACTIVE)"
       return 0
     else
-      echo "❌ Cinder 볼륨 스냅샷 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      echo "❌ Cinder 볼륨 스냅샷 인스턴스 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }

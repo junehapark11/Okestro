@@ -86,6 +86,35 @@ delete_and_count() {
   echo ""  # 출력 마무리 공백
 }
 
+# 볼륨 상태 확인 및 AVAILABLE 상태 대기 함수
+wait_volume_available() {
+  local volume_id="$1"
+  local max_attempts=60  # 5분 대기 (60회 × 5초)
+  local interval=5
+  
+  echo "⏳ 볼륨 상태 확인 중... (최대 5분)"
+  for i in $(seq 1 $max_attempts); do
+    sleep $interval
+    local resp status
+    resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
+    
+    # JSON 파싱 시도, 실패 시 빈 문자열 반환
+    status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+    
+    echo -n "."
+    if [[ "$status" == "available" ]]; then
+      echo " [AVAILABLE]"
+      return 0
+    elif [[ "$status" == "error" ]]; then
+      echo " [ERROR]"
+      return 1
+    fi
+  done
+  
+  echo " [TIMEOUT]"
+  return 1
+}
+
 delete_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
   # 파일명 및 로그 설정
@@ -145,8 +174,8 @@ delete_nova_resources() {
     "🗑️ [5] 배치 그룹 인스턴스들 삭제: $BATCH_ALL_INSTANCE_IDS|$DOMAIN/compute/servers|{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
     "🗑️ [7] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
-    "🗑️ [8] Instance 1 볼륨 삭제: $INSTANCE1_VOLUME_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}"
-    "🗑️ [9] 배치 그룹 삭제: $BATCH_GROUP_ID|$DOMAIN/compute/server-groups|{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
+    "🗑️ [7-1] 인스턴스 스냅샷 원본 볼륨 삭제: $SNAPSHOT_SOURCE_VOLUME_ID|$DOMAIN/block-storage/volumes|VOLUME_DELETE"
+    "🗑️ [8] 배치 그룹 삭제: $BATCH_GROUP_ID|$DOMAIN/compute/server-groups|{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -179,6 +208,33 @@ delete_nova_resources() {
       else
         echo "➡️ $desc"
         echo "⚠️ 배치 그룹 인스턴스 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+        continue
+      fi
+    elif [[ "$data" == "VOLUME_DELETE" ]]; then
+      # 볼륨 삭제는 특별 처리 (상태 확인 후 삭제)
+      local volume_id=""
+      if [[ "$desc" == *"인스턴스 스냅샷 원본 볼륨"* ]]; then
+        volume_id="$SNAPSHOT_SOURCE_VOLUME_ID"
+      fi
+      
+      if [[ -n "$volume_id" && "$volume_id" != "null" ]]; then
+        echo "🔍 볼륨 상태 확인: $volume_id"
+        if wait_volume_available "$volume_id"; then
+          echo "✅ 볼륨이 AVAILABLE 상태로 변경됨, 삭제 진행"
+          local volume_data="{\"volumeIds\":[\"$volume_id\"]}"
+          delete_and_count "$desc" "$url" "$volume_data"
+        else
+          echo "❌ 볼륨이 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 볼륨 ID가 없어서 스킵"
         echo ""
         ((total++))
         ((success++))

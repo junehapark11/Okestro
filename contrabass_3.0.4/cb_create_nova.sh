@@ -48,7 +48,7 @@ create_nova_resources() {
   INSTANCE_NAME3="304bqa-nonstop-$TS"   # 24자 (30자 이하)
   
   # 대기 시간 설정 (초 단위)
-  INSTANCE_WAIT_TIMEOUT=90  # 18회 × 5초 = 90초
+  INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
   INSTANCE_WAIT_INTERVAL=5
 
   # 사전조건 확인
@@ -682,7 +682,7 @@ create_nova_resources() {
   # 19. 스냅샷으로부터 인스턴스 생성
   create_instance_from_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local SNAP_INSTANCE_NAME="snap-304bqa-dhcp-qemu-$TS"
+    SNAP_INSTANCE_NAME="snap-304bqa-dhcp-qemu-$TS"
     
     # 스냅샷 ID 확인
     if [[ -z "$SNAPSHOT_ID" ]]; then
@@ -756,9 +756,9 @@ create_nova_resources() {
 
   # 20. 무중단 인스턴스 설정 후 안정화 대기
   wait_nonstop_instance_stabilization() {
-    echo "⏳ 무중단 인스턴스 설정 후 안정화를 위해 90초 대기..."
-    sleep 90
-    echo "→ 90초 대기 완료, 무중단 인스턴스 설정이 안정화됨"
+    echo "⏳ 무중단 인스턴스 설정 후 안정화를 위해 150초 대기..."
+    sleep 150
+    echo "→ 150초 대기 완료, 무중단 인스턴스 설정이 안정화됨"
     return 0
   }
 
@@ -911,37 +911,91 @@ create_nova_resources() {
     fi
 
     # data가 배열인지 객체인지 확인
-    local snapshots_data
-    snapshots_data=$(jq -r '.data' <<<"$resp" 2>/dev/null)
-    
-    # data가 배열인 경우와 객체인 경우 모두 처리
     local latest_snapshot
-    if echo "$snapshots_data" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    local data_type
+    
+    if [[ "$JSON_PARSER" == "python" ]]; then
+      data_type=$(echo "$resp" | python3 -c "import json, sys; data = json.load(sys.stdin); print(type(data.get('data', [])).__name__)")
+    else
+      data_type=$(safe_jq '.data | type' "$resp")
+    fi
+    
+    if [[ "$data_type" == "list" || "$data_type" == "array" ]]; then
       # data가 배열인 경우
-      latest_snapshot=$(jq -r '.data | sort_by(.createdAt) | reverse | .[0]' <<<"$resp" 2>/dev/null)
+      if [[ "$JSON_PARSER" == "python" ]]; then
+        # Python 버전에서는 가장 최근 스냅샷을 직접 추출
+        latest_snapshot=$(echo "$resp" | python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+if isinstance(data.get('data'), list):
+    snapshots = data.get('data', [])
+else:
+    snapshots = []
+if snapshots:
+    # createdAt 기준으로 정렬하여 가장 최근 것 선택
+    latest = max(snapshots, key=lambda x: x.get('createdAt', 0))
+    print(json.dumps(latest))
+else:
+    print('null')
+")
+      else
+        # jq 버전
+        latest_snapshot=$(echo "$resp" | jq -r '.data | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+      fi
     else
       # data가 객체이고 snapshots 배열을 포함하는 경우
-      latest_snapshot=$(jq -r '.data.snapshots | sort_by(.createdAt) | reverse | .[0]' <<<"$resp" 2>/dev/null)
+      if [[ "$JSON_PARSER" == "python" ]]; then
+        # Python 버전에서는 가장 최근 스냅샷을 직접 추출
+        latest_snapshot=$(echo "$resp" | python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+if isinstance(data.get('data'), dict):
+    snapshots = data.get('data', {}).get('snapshots', [])
+else:
+    snapshots = []
+if snapshots:
+    # createdAt 기준으로 정렬하여 가장 최근 것 선택
+    latest = max(snapshots, key=lambda x: x.get('createdAt', 0))
+    print(json.dumps(latest))
+else:
+    print('null')
+")
+      else
+        # jq 버전
+        latest_snapshot=$(echo "$resp" | jq -r '.data.snapshots | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+      fi
     fi
     
     if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
-      SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$(jq -r '.id' <<<"$latest_snapshot" 2>/dev/null)
-      local snapshot_name=$(jq -r '.name' <<<"$latest_snapshot" 2>/dev/null)
-      local snapshot_status=$(jq -r '.status' <<<"$latest_snapshot" 2>/dev/null)
-      local volume_id=$(jq -r '.volumeId' <<<"$latest_snapshot" 2>/dev/null)
-      local snapshot_size=$(jq -r '.size' <<<"$latest_snapshot" 2>/dev/null)
-      local created_at=$(jq -r '.createdAt' <<<"$latest_snapshot" 2>/dev/null)
+      if [[ "$JSON_PARSER" == "python" ]]; then
+        # Python 버전에서는 직접 추출
+        SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('id', ''))")
+        local snapshot_name=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('name', ''))")
+        local snapshot_status=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('status', ''))")
+        SNAPSHOT_SOURCE_VOLUME_ID=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('volumeId', ''))")
+        local snapshot_size=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('size', ''))")
+        local created_at=$(echo "$latest_snapshot" | python3 -c "import json, sys; data = json.load(sys.stdin); print(data.get('createdAt', ''))")
+      else
+        # jq 버전에서는 safe_jq 사용
+        SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$(safe_jq '.id' "$latest_snapshot")
+        local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
+        local snapshot_status=$(safe_jq '.status' "$latest_snapshot")
+        SNAPSHOT_SOURCE_VOLUME_ID=$(safe_jq '.volumeId' "$latest_snapshot")
+        local snapshot_size=$(safe_jq '.size' "$latest_snapshot")
+        local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+      fi
       
       echo "→ 가장 최근 볼륨 스냅샷 발견:"
       echo "  - ID: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID"
       echo "  - 이름: $snapshot_name"
       echo "  - 상태: $snapshot_status"
-      echo "  - 원본 볼륨 ID: $volume_id"
+      echo "  - 원본 볼륨 ID: $SNAPSHOT_SOURCE_VOLUME_ID"
       echo "  - 크기(GB): $snapshot_size"
       echo "  - 생성일: $created_at"
       echo "✅ 가장 최근 볼륨 스냅샷 조회 성공"
     else
       SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=""
+      SNAPSHOT_SOURCE_VOLUME_ID=""
       echo "→ 볼륨 스냅샷 없음"
       echo "✅ 가장 최근 볼륨 스냅샷 조회 완료"
     fi
@@ -986,7 +1040,7 @@ create_nova_resources() {
   # [27] 배치 그룹 생성
   create_server_group() {
     local TS=$(date +%y%m%d%H%M)
-    local BATCH_GROUP_NAME="304bqa-batch-group-$TS"
+    BATCH_GROUP_NAME="304bqa-batch-group-$TS"
     
     local resp
     resp=$(safe_curl "배치 그룹 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/server-groups" -d '{
@@ -1046,7 +1100,7 @@ create_nova_resources() {
     
     # 호스트 개수+1 개만큼 인스턴스 생성
     for i in $(seq 1 $instances_to_create); do
-      local BATCH_INSTANCE_NAME="304bqa-batch-$TS-$i"
+      BATCH_INSTANCE_NAME="304bqa-batch-$TS-$i"
       
       echo "  - [$i/$instances_to_create] 인스턴스 생성 중: $BATCH_INSTANCE_NAME"
       
@@ -1095,6 +1149,17 @@ create_nova_resources() {
         BATCH_INSTANCE_IDS+=("$server_id")
         BATCH_INSTANCE_NAMES+=("$server_name")
         
+        # 즉시 전역 변수 업데이트 (생성된 인스턴스 ID 저장)
+        if [[ ${#BATCH_INSTANCE_IDS[@]} -gt 0 ]]; then
+          BATCH_INSTANCE_ID="${BATCH_INSTANCE_IDS[0]}"
+          BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAMES[0]}"
+          BATCH_ALL_INSTANCE_IDS=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
+          echo "    🔧 전역 변수 업데이트:"
+          echo "      - BATCH_INSTANCE_ID: $BATCH_INSTANCE_ID"
+          echo "      - BATCH_INSTANCE_NAME: $BATCH_INSTANCE_NAME"
+          echo "      - BATCH_ALL_INSTANCE_IDS: $BATCH_ALL_INSTANCE_IDS"
+        fi
+        
         # 호스트 개수+1번째 인스턴스인 경우 ERROR 상태 확인
         if [[ $i -eq $instances_to_create ]]; then
           echo "    🔍 [$i/$instances_to_create] 마지막 인스턴스 ERROR 상태 확인 중..."
@@ -1103,6 +1168,7 @@ create_nova_resources() {
             break
           else
             echo "    ❌ anti-affinity 정책 검증 실패: 마지막 인스턴스가 ERROR 상태가 되지 않았습니다"
+            # 실패해도 생성된 인스턴스 ID는 저장되어 있음
             return 1
           fi
         else
@@ -1112,6 +1178,7 @@ create_nova_resources() {
             echo "    ✅ [$i/$instances_to_create] 인스턴스 ACTIVE 상태 확인 완료"
           else
             echo "    ❌ [$i/$instances_to_create] 인스턴스 ACTIVE 상태 확인 실패"
+            # 실패해도 생성된 인스턴스 ID는 저장되어 있음
             return 1
           fi
         fi
@@ -1131,11 +1198,22 @@ create_nova_resources() {
     done
     
     # 전역 변수에 저장 (첫 번째 인스턴스 정보를 메인 변수에 저장)
-    BATCH_INSTANCE_ID="${BATCH_INSTANCE_IDS[0]}"
-    BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAMES[0]}"
-    
-    # 모든 인스턴스 ID를 쉼표로 구분하여 저장 (삭제용)
-    BATCH_ALL_INSTANCE_IDS=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
+    if [[ ${#BATCH_INSTANCE_IDS[@]} -gt 0 ]]; then
+      BATCH_INSTANCE_ID="${BATCH_INSTANCE_IDS[0]}"
+      BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAMES[0]}"
+      
+      # 모든 인스턴스 ID를 쉼표로 구분하여 저장 (삭제용)
+      BATCH_ALL_INSTANCE_IDS=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
+      echo "🔧 최종 전역 변수 설정:"
+      echo "  - BATCH_INSTANCE_ID: $BATCH_INSTANCE_ID"
+      echo "  - BATCH_INSTANCE_NAME: $BATCH_INSTANCE_NAME"
+      echo "  - BATCH_ALL_INSTANCE_IDS: $BATCH_ALL_INSTANCE_IDS"
+    else
+      BATCH_INSTANCE_ID=""
+      BATCH_INSTANCE_NAME=""
+      BATCH_ALL_INSTANCE_IDS=""
+      echo "⚠️ 생성된 인스턴스가 없어서 전역 변수를 비웁니다"
+    fi
       
     local successful_instances=${#BATCH_INSTANCE_IDS[@]}
     echo "✅ 배치 그룹 anti-affinity 정책 테스트 완료"
@@ -1143,14 +1221,20 @@ create_nova_resources() {
     echo "  - 성공적으로 생성된 인스턴스 개수: $successful_instances"
     echo "  - 생성된 인스턴스 ID들: ${BATCH_INSTANCE_IDS[*]}"
     echo "  - anti-affinity 정책이 정상적으로 작동하여 호스트 개수를 초과하는 인스턴스 생성이 차단됨"
-    return 0
+    
+    # 생성된 인스턴스가 있으면 성공으로 처리
+    if [[ $successful_instances -gt 0 ]]; then
+      return 0
+    else
+      return 1
+    fi
   }
 
   # 인스턴스 ACTIVE 상태 대기 함수
   wait_instance_active() {
     local instance_id="$1"
     local instance_name="$2"
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
     
     for j in $(seq 1 $max_attempts); do
       sleep 5
@@ -1168,7 +1252,7 @@ create_nova_resources() {
     if [[ "$status" == "ACTIVE" ]]; then
       return 0
     else
-      echo "    ❌ 인스턴스 상태 비정상: $status (90초 타임아웃)"
+      echo "    ❌ 인스턴스 상태 비정상: $status (150초 타임아웃)"
       return 1
     fi
   }
@@ -1177,7 +1261,7 @@ create_nova_resources() {
   check_instance_error_state() {
     local instance_id="$1"
     local instance_name="$2"
-    local max_attempts=18  # 90초 대기 (5초 × 18회)
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
     
     for j in $(seq 1 $max_attempts); do
       sleep 5
@@ -1197,7 +1281,7 @@ create_nova_resources() {
       echo "    ✅ 인스턴스가 ERROR 상태로 변경됨 (Anti-affinity 정책 위반)"
       return 0
     else
-      echo "    ❌ 인스턴스가 ERROR 상태가 되지 않음: $status (90초 타임아웃)"
+      echo "    ❌ 인스턴스가 ERROR 상태가 되지 않음: $status (150초 타임아웃)"
       return 1
     fi
   }
@@ -1222,7 +1306,7 @@ create_nova_resources() {
   try_step "⏳ [18] Instance 3 ACTIVE 대기" wait_instance3_active
   try_step "📋 [19] Instance 3 상세조회" get_instance3_details
   try_step "🔄 [20] 무중단 인스턴스 설정 (ON)" enable_nonstop_instance
-  try_step "⏳ [21] 무중단 인스턴스 설정 안정화 대기 (90초)" wait_nonstop_instance_stabilization
+  try_step "⏳ [21] 무중단 인스턴스 설정 안정화 대기 (150초)" wait_nonstop_instance_stabilization
   try_step "🚀 [22] 무중단 인스턴스 변경 1차 (마이그레이션 플레이버로 증가)" nonstop_resize_instance3_to_migration
   try_step "⏳ [23] 무중단 인스턴스 변경 1차 후 안정화 대기 (60초)" wait_nonstop_resize1_stabilization
   try_step "🚀 [24] 무중단 인스턴스 변경 2차 (무중단 플레이버로 감소)" nonstop_resize_instance3_to_nonstop
@@ -1230,6 +1314,7 @@ create_nova_resources() {
   try_step "🖥️ [26] 호스트 개수 조회" get_compute_hosts_count
   try_step "👥 [27] 배치 그룹 생성" create_server_group
   try_step "🖥️ [28] 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증" create_instance_in_batch_group
+  try_step "🎮 [29] 인스턴스 제어 테스트 (Soft Reboot → Hard Reboot → Shutdown)" test_instance_control
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
@@ -1240,16 +1325,17 @@ export SERVER_ID1=$SERVER_ID1
 export SERVER_ID2=$SERVER_ID2
 export SERVER_ID3=$SERVER_ID3
 export SNAP_SERVER_ID=$SNAP_SERVER_ID
-export VOL_SNAP_SERVER_ID=$VOL_SNAP_SERVER_ID
+export VOL_SNAP_SERVER_ID=${VOL_SNAP_SERVER_ID:-}
 export INSTANCE_NAME1=$INSTANCE_NAME1
 export INSTANCE_NAME2=$INSTANCE_NAME2
 export INSTANCE_NAME3=$INSTANCE_NAME3
 export SNAP_INSTANCE_NAME=$SNAP_INSTANCE_NAME
-export VOL_SNAP_INSTANCE_NAME=$VOL_SNAP_INSTANCE_NAME
+export VOL_SNAP_INSTANCE_NAME=${VOL_SNAP_INSTANCE_NAME:-}
 export SNAPSHOT_ID=$SNAPSHOT_ID
-export VOLUME_SNAPSHOT_ID=$VOLUME_SNAPSHOT_ID
+export VOLUME_SNAPSHOT_ID=${VOLUME_SNAPSHOT_ID:-}
 export INSTANCE1_VOLUME_ID=$INSTANCE1_VOLUME_ID
 export SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
+export SNAPSHOT_SOURCE_VOLUME_ID=${SNAPSHOT_SOURCE_VOLUME_ID:-}
 export BATCH_GROUP_ID=$BATCH_GROUP_ID
 export BATCH_GROUP_NAME=$BATCH_GROUP_NAME
 export BATCH_INSTANCE_ID=$BATCH_INSTANCE_ID
@@ -1299,4 +1385,252 @@ EOF
   
   # 완료 후 잠시 대기
   read -rp "Press Enter to continue..."
+}
+
+# =============================================================================
+# 인스턴스 제어 기능 (Soft Reboot → Hard Reboot → Shutdown)
+# =============================================================================
+
+# 인스턴스 상태 확인 함수
+check_instance_status() {
+  local server_id="$1"
+  local max_attempts=60  # 5분 대기 (60회 × 5초)
+  local interval=5
+  
+  echo "⏳ 인스턴스 상태 확인 중... (최대 5분)"
+  for i in $(seq 1 $max_attempts); do
+    local resp status
+    resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$server_id" 2>/dev/null)
+    status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+    
+    echo -n "."
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo " [ACTIVE]"
+      return 0
+    elif [[ "$status" == "ERROR" ]]; then
+      echo " [ERROR]"
+      return 1
+    fi
+    
+    sleep $interval
+  done
+  
+  echo " [TIMEOUT]"
+  return 1
+}
+
+# Soft Reboot 함수
+soft_reboot_instance() {
+  local server_id="$1"
+  echo "🔄 Soft Reboot 실행 중..."
+  
+  local resp
+  resp=$(safe_curl "Soft Reboot" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$server_id/action/reboot/soft" -d '{
+    "reboot": {
+      "type": "SOFT"
+    }
+  }') || return 1
+  
+  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+    echo "✅ Soft Reboot 요청 성공"
+    
+    # ACTIVE 상태로 복구 대기
+    if check_instance_status "$server_id"; then
+      echo "✅ Soft Reboot 완료 - 인스턴스가 ACTIVE 상태로 복구됨"
+      return 0
+    else
+      echo "❌ Soft Reboot 후 ACTIVE 상태 복구 실패"
+      return 1
+    fi
+  else
+    echo "❌ Soft Reboot 실패 (returnCode: $return_code)"
+    return 1
+  fi
+}
+
+# Hard Reboot 함수
+hard_reboot_instance() {
+  local server_id="$1"
+  echo "🔄 Hard Reboot 실행 중..."
+  
+  local resp
+  resp=$(safe_curl "Hard Reboot" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$server_id/action/reboot/hard" -d '{
+    "reboot": {
+      "type": "HARD"
+    }
+  }') || return 1
+  
+  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+    echo "✅ Hard Reboot 요청 성공"
+    
+    # ACTIVE 상태로 복구 대기
+    if check_instance_status "$server_id"; then
+      echo "✅ Hard Reboot 완료 - 인스턴스가 ACTIVE 상태로 복구됨"
+      return 0
+    else
+      echo "❌ Hard Reboot 후 ACTIVE 상태 복구 실패"
+      return 1
+    fi
+  else
+    echo "❌ Hard Reboot 실패 (returnCode: $return_code)"
+    return 1
+  fi
+}
+
+# Shutdown 함수
+shutdown_instance() {
+  local server_id="$1"
+  echo "🛑 Shutdown 실행 중..."
+  
+  local resp
+  resp=$(safe_curl "Shutdown" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$server_id/action/stop" -d '{
+    "pause": {}
+  }') || return 1
+  
+  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+    echo "✅ Shutdown 요청 성공"
+    
+    # SHUTOFF 상태 확인
+    echo "⏳ Shutdown 완료 대기 중..."
+    local max_attempts=30  # 2.5분 대기
+    local interval=5
+    
+    for i in $(seq 1 $max_attempts); do
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$server_id" 2>/dev/null)
+      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      if [[ "$status" == "SHUTOFF" ]]; then
+        echo " [SHUTOFF]"
+        echo "✅ Shutdown 완료 - 인스턴스가 SHUTOFF 상태로 변경됨"
+        return 0
+      fi
+      
+      sleep $interval
+    done
+    
+    echo " [TIMEOUT]"
+    echo "⚠️ Shutdown 완료 확인 시간 초과"
+    return 1
+  else
+    echo "❌ Shutdown 실패 (returnCode: $return_code)"
+    return 1
+  fi
+}
+
+# 인스턴스 제어 테스트 메인 함수
+test_instance_control() {
+  local script_start_time=$(date +%s)
+  
+  echo ""
+  echo "🎮 인스턴스 제어 테스트 시작"
+  echo "======================================================================"
+  echo "대상 인스턴스: SERVER_ID1 (DHCP)"
+  echo "인스턴스 ID: $SERVER_ID1"
+  echo "인스턴스 이름: $INSTANCE_NAME1"
+  echo ""
+  
+  # 사전 조건 확인
+  if [[ -z "$SERVER_ID1" || "$SERVER_ID1" == "null" ]]; then
+    echo "❌ SERVER_ID1이 설정되지 않았습니다."
+    return 1
+  fi
+  
+  # 현재 인스턴스 상태 확인
+  echo "🔍 현재 인스턴스 상태 확인:"
+  local resp
+  resp=$(safe_curl "인스턴스 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1") || return 1
+  
+  local current_status=$(safe_jq '.data.server.status' "$resp")
+  local instance_name=$(safe_jq '.data.server.name' "$resp")
+  
+  echo "  - 인스턴스 이름: $instance_name"
+  echo "  - 현재 상태: $current_status"
+  echo ""
+  
+  if [[ "$current_status" != "ACTIVE" ]]; then
+    echo "⚠️ 인스턴스가 ACTIVE 상태가 아닙니다. 제어 테스트를 건너뜁니다."
+    return 1
+  fi
+  
+  local control_total=0 control_success=0 control_fail=0
+  local -a control_failed_steps=()
+  
+  # 1. Soft Reboot 테스트
+  echo "🔄 [1/3] Soft Reboot 테스트"
+  echo "----------------------------------------------------------------------"
+  ((control_total++))
+  if soft_reboot_instance "$SERVER_ID1"; then
+    ((control_success++))
+    echo "✅ Soft Reboot 테스트 성공"
+  else
+    ((control_fail++))
+    control_failed_steps+=("Soft Reboot 테스트")
+    echo "❌ Soft Reboot 테스트 실패"
+  fi
+  echo ""
+  
+  # 2. Hard Reboot 테스트
+  echo "🔄 [2/3] Hard Reboot 테스트"
+  echo "----------------------------------------------------------------------"
+  ((control_total++))
+  if hard_reboot_instance "$SERVER_ID1"; then
+    ((control_success++))
+    echo "✅ Hard Reboot 테스트 성공"
+  else
+    ((control_fail++))
+    control_failed_steps+=("Hard Reboot 테스트")
+    echo "❌ Hard Reboot 테스트 실패"
+  fi
+  echo ""
+  
+  # 3. Shutdown 테스트
+  echo "🛑 [3/3] Shutdown 테스트"
+  echo "----------------------------------------------------------------------"
+  ((control_total++))
+  if shutdown_instance "$SERVER_ID1"; then
+    ((control_success++))
+    echo "✅ Shutdown 테스트 성공"
+  else
+    ((control_fail++))
+    control_failed_steps+=("Shutdown 테스트")
+    echo "❌ Shutdown 테스트 실패"
+  fi
+  echo ""
+  
+  # 제어 테스트 결과 요약
+  local script_end_time=$(date +%s)
+  local elapsed=$((script_end_time - script_start_time))
+  local hours=$((elapsed / 3600))
+  local minutes=$(((elapsed % 3600) / 60))
+  local seconds=$((elapsed % 60))
+  
+  echo "🎮 인스턴스 제어 테스트 완료"
+  echo "======================================================================"
+  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
+  printf "%-15s : %02d:%02d:%02d\n" "Elapsed Time" "$hours" "$minutes" "$seconds"
+  printf "%-15s : %2d\n" "Total" "$control_total"
+  printf "%-15s : %2d\n" "Passed" "$control_success"
+  printf "%-15s : %2d\n" "Failed" "$control_fail"
+  
+  if (( control_fail > 0 )); then
+    echo ""
+    echo "❌ Failed Control Tests:"
+    for step in "${control_failed_steps[@]}"; do
+      echo " - $step"
+    done
+  fi
+  echo "======================================================================"
+  echo ""
+  
+  # 성공률 반환
+  if [[ $control_fail -eq 0 ]]; then
+    return 0
+  else
+    return 1
+  fi
 }

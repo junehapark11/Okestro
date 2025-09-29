@@ -193,7 +193,7 @@ create_preconditions() {
         "cidr": "172.16.0.0/24",
         "gatewayIp": "172.16.0.1",
         "enableDhcp": true,
-        "allocationPools": [{"start": "172.16.0.100", "end": "172.16.0.200"}],
+        "allocationPools": [{"start": "172.16.0.2", "end": "172.16.0.200"}],
         "dnsNameservers": ["8.8.8.8"],
         "hostRoutes": []
       }

@@ -5,6 +5,13 @@
 # 현재 스크립트의 디렉토리를 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# 세션 로그 설정 함수
+setup_delete_session_log() {
+  local session_dir=$(create_session_log_dir "delete")
+  log_session_start "$session_dir" "Resource Deletion"
+  echo "$session_dir"
+}
+
 # 리소스를 DELETE 요청으로 삭제하고 결과에 따라 성공/실패 카운트를 집계하는 함수
 delete_and_count() {
   local desc="$1"
@@ -202,7 +209,7 @@ delete_resources() {
     "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
     "🗑️ [7] 볼륨 스냅샷 삭제: $VOLUME_SNAPSHOT_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$VOLUME_SNAPSHOT_ID\"]}"
     "🗑️ [7-1] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
-    "🗑️ [7-2] Instance 1 볼륨 삭제: $INSTANCE1_VOLUME_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}"
+    "🗑️ [7-2] 인스턴스 스냅샷 원본 볼륨 삭제: $SNAPSHOT_SOURCE_VOLUME_ID|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$SNAPSHOT_SOURCE_VOLUME_ID\"]}"
     "🗑️ [8] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
     "🗑️ [9] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
     "🗑️ [10] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
@@ -210,6 +217,9 @@ delete_resources() {
     "🗑️ [12] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
     "🗑️ [12-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
     "🗑️ [12-2] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
+    "🗑️ [13] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE"
+    "🗑️ [14] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [15] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [13] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
     "🗑️ [13-1] 추가 STATIC Port 삭제: $ADDITIONAL_PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"
     "🗑️ [14] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"

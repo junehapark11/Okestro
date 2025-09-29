@@ -1,0 +1,191 @@
+#!/bin/bash
+# Contrabass Octavia 리소스 삭제 스크립트
+# cb_2_delete.sh와 동일한 구조로 Octavia 리소스만 삭제
+
+# 현재 스크립트 기준 경로 설정
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 공통 함수 로드
+source "$SCRIPT_DIR/cb_common.sh"
+
+delete_and_count() {
+  local desc="$1"
+  local url="$2"
+  local data="$3"
+  local resp code succ failc
+  ((total++))  # 총 시도 횟수 증가
+
+  echo "$desc"
+
+  # DELETE 요청 실행
+  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
+
+  # 디버깅
+  echo "🔍 curl 요청 정보:"
+  echo "URL: $url"
+  echo "Payload: $data"
+ 
+  # 응답이 없거나 curl 실패 시 실패로 처리
+  if [[ -z "$resp" ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
+    echo ""
+    return
+  fi
+
+  # 응답에서 상태 코드와 성공/실패 카운트 파싱
+  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
+  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+
+  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
+  if (( succ >= 1 && failc == 0 )); then
+    ((success++))
+    echo "→ 삭제 성공: successCount=$succ"
+    echo ""
+    return
+  fi
+
+  # 2. 실패 조건: 실패 카운트 ≥ 1
+  if (( failc >= 1 )); then
+    ((fail++))
+    failed_steps+=("$desc")
+    echo "❌ 삭제 실패: failedCount=$failc" >&2
+    echo "   응답: $resp" >&2
+    echo ""
+    return
+  fi
+
+  # 3. 기타 경우: HTTP 상태 코드로 판단
+  case "$code" in
+    "200"|"204")
+      ((success++))
+      echo "→ 삭제 성공: HTTP $code"
+      ;;
+    "404")
+      ((success++))
+      echo "→ 삭제 성공: 이미 삭제됨 (404)"
+      ;;
+    *)
+      ((fail++))
+      failed_steps+=("$desc")
+      echo "❌ 삭제 실패: HTTP $code" >&2
+      echo "   응답: $resp" >&2
+      ;;
+  esac
+
+  echo ""
+}
+
+delete_octavia_resources() {
+  local script_start_time="${1:-$(date +%s)}"
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_octavia.log"
+
+  mkdir -p "$(dirname "$LOG_FILE")"
+
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+  else
+    echo "" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+  fi
+  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+
+  exec 3>&1
+  exec > >(tee -a "$LOG_FILE") 2>&1
+
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  echo "🗑️ [Octavia] 리소스 삭제 시작"
+  echo "📅 삭제 시간: $(date '+%Y-%m-%d %H:%M:%S')"
+  echo ""
+
+  # 삭제 대상 리소스 목록 (의존성 순서 고려)
+  local deletes=()
+  
+  # 로드밸런서 ID가 있으면 삭제 목록에 추가
+  if [[ -n "$LOAD_BALANCER_ID" && "$LOAD_BALANCER_ID" != "null" && "$LOAD_BALANCER_ID" != "" ]]; then
+    deletes+=("🗑️ [1] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE")
+  else
+    echo "⚠️ 로드밸런서 ID가 없어 로드밸런서 삭제를 건너뜁니다."
+  fi
+  
+  # 인스턴스 삭제 목록 추가 (Nova 스크립트와 동일한 방식)
+  deletes+=("🗑️ [2] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
+  deletes+=("🗑️ [3] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
+
+  # 각 리소스에 대해 DELETE 요청 수행
+  for entry in "${deletes[@]}"; do
+    IFS='|' read -r desc url data <<<"$entry"
+    
+    # Instance 삭제는 특별 처리 (Nova 스크립트와 동일)
+    if [[ "$data" == "INSTANCE_DELETE" ]]; then
+      # 인스턴스 ID 추출 (desc에서 ID 추출)
+      local instance_id=""
+      if [[ "$desc" == *"Octavia 인스턴스 1"* ]]; then
+        instance_id="$OCTAVIA_INSTANCE1_ID"
+      elif [[ "$desc" == *"Octavia 인스턴스 2"* ]]; then
+        instance_id="$OCTAVIA_INSTANCE2_ID"
+      fi
+      
+      # ID가 비어있으면 건너뛰기
+      if [[ -z "$instance_id" || "$instance_id" == "null" ]]; then
+        echo "⚠️ $desc - ID가 없어 건너뜁니다."
+        continue
+      fi
+      
+      # 인스턴스 삭제 페이로드 생성
+      local delete_payload="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+      delete_and_count "$desc" "$url" "$delete_payload"
+    else
+      # 로드밸런서 삭제는 특별한 페이로드 필요
+      if [[ "$desc" == *"로드밸런서 삭제"* ]]; then
+        local lb_delete_payload="{\"loadbalancerIds\":[\"$LOAD_BALANCER_ID\"]}"
+        delete_and_count "$desc" "$url" "$lb_delete_payload"
+      else
+        # 기타 리소스는 일반 DELETE
+        delete_and_count "$desc" "$url" "$data"
+      fi
+    fi
+  done
+
+  # ============================================================================
+  # 최종 결과 출력
+  # ============================================================================
+
+  exec >&3 3>&-
+
+  local script_end_time=$(date +%s)
+  local duration=$((script_end_time - script_start_time))
+
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo "  🎯 OCTAVIA 리소스 삭제 완료"
+  echo ""
+  echo "  📊 실행 결과:"
+  echo "    ✅ 성공: $success/$total"
+  echo "    ❌ 실패: $fail/$total"
+  echo "  ⏱️  총 소요 시간: ${duration}초"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+  if [[ $fail -gt 0 ]]; then
+    echo ""
+    echo "❌ 실패한 항목들:"
+    for step in "${failed_steps[@]}"; do
+      echo "   • $step"
+    done
+    echo ""
+    echo "Press Enter to continue..."
+    read -r
+    return 1
+  else
+    echo ""
+    echo "🎉 모든 Octavia 리소스가 성공적으로 삭제되었습니다!"
+    echo ""
+    echo "Press Enter to continue..."
+    read -r
+    return 0
+  fi
+}

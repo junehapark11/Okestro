@@ -1,6 +1,7 @@
 #!/bin/bash
-# Contrabass 3.0.4 Octavia 리소스 생성 스크립트
-# - 로드밸런서, 리스너, 풀 생성 및 관리 (플레이스홀더)
+# Contrabass 3.0.4 Octavia (Load Balancer) 리소스 생성 스크립트
+# - 이미지2를 사용하는 인스턴스 두 개 생성
+# - 로드밸런서 생성 및 설정
 
 # 현재 파일이 위치한 디렉터리 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,19 +24,401 @@ create_octavia_resources() {
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
 
-  echo "⚖️ Octavia 리소스 생성 기능은 아직 구현되지 않았습니다."
-  echo ""
-  echo "예정된 기능:"
-  echo "  - 로드밸런서 생성"
-  echo "  - 리스너 생성"
-  echo "  - 풀 생성"
-  echo "  - 멤버 추가"
-  echo "  - 헬스체크 설정"
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  try_step() {
+    local step_desc="$1"
+    shift
+    echo "➡️ $step_desc"
+    ((total++))
+
+    if "$@"; then
+      ((success++))
+    else
+      ((fail++))
+      failed_steps+=("$step_desc")
+    fi
+
+    echo ""
+  }
+
+  TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
+  OCTAVIA_INSTANCE1_NAME="304bqa-lb1-$TS"      # 20자
+  OCTAVIA_INSTANCE2_NAME="304bqa-lb2-$TS"      # 20자
+  LB_NAME="304bqa-lb-$TS"                      # 17자
+  
+  # 대기 시간 설정 (초 단위)
+  INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
+  max_attempts=60
+
+  # [1] Octavia 인스턴스 1 생성 (DHCP)
+  create_octavia_instance1() {
+    local resp
+    resp=$(safe_curl "Octavia 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$OCTAVIA_INSTANCE1_NAME"'",
+        "imageRef": "'"$IMAGE_ID2"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 12,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+
+    OCTAVIA_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ Octavia Instance 1 ID: $OCTAVIA_INSTANCE1_ID"
+    OCTAVIA_INSTANCE1_ID="$OCTAVIA_INSTANCE1_ID"
+    [[ -n "$OCTAVIA_INSTANCE1_ID" && "$OCTAVIA_INSTANCE1_ID" != "null" ]]
+  }
+
+  # [2] Octavia 인스턴스 1 ACTIVE 상태 대기
+  wait_octavia_instance1_active() {
+    local attempt=0
+    echo "⏳ Octavia 인스턴스 1이 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    
+    while [[ $attempt -lt $max_attempts ]]; do
+      ((attempt++))
+      
+      local resp=$(safe_curl "인스턴스 1 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
+      local status=$(safe_jq '.data.server.status' "$resp")
+      
+      echo "   시도 $attempt/$max_attempts - 상태: $status"
+      
+      if [[ "$status" == "ACTIVE" ]]; then
+        echo "✅ Octavia 인스턴스 1이 ACTIVE 상태가 되었습니다!"
+        return 0
+      elif [[ "$status" == "ERROR" ]]; then
+        echo "❌ Octavia 인스턴스 1이 ERROR 상태입니다!"
+        return 1
+      fi
+      
+      sleep 5
+    done
+    
+    echo "❌ Octavia 인스턴스 1이 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
+    return 1
+  }
+
+  # [3] Octavia 인스턴스 2 생성 (DHCP)
+  create_octavia_instance2() {
+    local resp
+    resp=$(safe_curl "Octavia 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$OCTAVIA_INSTANCE2_NAME"'",
+        "imageRef": "'"$IMAGE_ID2"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 12,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID2"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+
+    OCTAVIA_INSTANCE2_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ Octavia Instance 2 ID: $OCTAVIA_INSTANCE2_ID"
+    OCTAVIA_INSTANCE2_ID="$OCTAVIA_INSTANCE2_ID"
+    [[ -n "$OCTAVIA_INSTANCE2_ID" && "$OCTAVIA_INSTANCE2_ID" != "null" ]]
+  }
+
+  # [4] Octavia 인스턴스 2 ACTIVE 상태 대기
+  wait_octavia_instance2_active() {
+    local attempt=0
+    echo "⏳ Octavia 인스턴스 2가 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    
+    while [[ $attempt -lt $max_attempts ]]; do
+      ((attempt++))
+      
+      local resp=$(safe_curl "인스턴스 2 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID")
+      local status=$(safe_jq '.data.server.status' "$resp")
+      
+      echo "   시도 $attempt/$max_attempts - 상태: $status"
+      
+      if [[ "$status" == "ACTIVE" ]]; then
+        echo "✅ Octavia 인스턴스 2가 ACTIVE 상태가 되었습니다!"
+        return 0
+      elif [[ "$status" == "ERROR" ]]; then
+        echo "❌ Octavia 인스턴스 2가 ERROR 상태입니다!"
+        return 1
+      fi
+      
+      sleep 5
+    done
+    
+    echo "❌ Octavia 인스턴스 2가 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
+    return 1
+  }
+
+  # [5] 인스턴스 IP 주소 조회
+  get_octavia_instance_ips() {
+    echo "🔍 Octavia 인스턴스 IP 주소 조회 중..."
+    
+    # 인스턴스 1 IP 조회
+    local resp1=$(safe_curl "인스턴스 1 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
+    OCTAVIA_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp1")
+    
+    # 인스턴스 2 IP 조회
+    local resp2=$(safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID")
+    OCTAVIA_INSTANCE2_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp2")
+    
+    echo "→ 인스턴스 1 IP: $OCTAVIA_INSTANCE1_IP"
+    echo "→ 인스턴스 2 IP: $OCTAVIA_INSTANCE2_IP"
+    
+    [[ -n "$OCTAVIA_INSTANCE1_IP" && "$OCTAVIA_INSTANCE1_IP" != "null" ]] && \
+    [[ -n "$OCTAVIA_INSTANCE2_IP" && "$OCTAVIA_INSTANCE2_IP" != "null" ]]
+  }
+
+  # [6] 로드밸런서 생성
+  create_load_balancer() {
+    local resp
+    local TS=$(date +%y%m%d%H%M)
+    local LISTENER_NAME="304bqa-lb-listener-$TS"
+    local POOL_NAME="304bqa-lb-pool-$TS"
+    local HEALTH_MONITOR_NAME="304bqa-lb-health-$TS"
+    
+    resp=$(safe_curl "로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
+      "loadBalancerCreateRequest": {
+        "loadbalancer": {
+          "name": "'"$LB_NAME"'",
+          "description": "",
+          "adminStateUp": true,
+          "vipSubnetId": "'"$DHCP_SUBNET_ID"'",
+          "vipNetworkId": "'"$DHCP_NETWORK_ID"'",
+          "projectId": "'"$PROJECT_ID"'",
+          "tags": ["threshold:true"]
+        }
+      },
+      "listenerCreateRequest": {
+        "listener": {
+          "name": "'"$LISTENER_NAME"'",
+          "description": "",
+          "protocol": "HTTP",
+          "adminStateUp": true,
+          "protocolPort": 80,
+          "connectionLimit": -1,
+          "timeoutClientData": 50000,
+          "timeoutTcpInspect": 0,
+          "timeoutMemberConnect": 5000,
+          "timeoutMemberData": 50000,
+          "allowedCidrs": []
+        }
+      },
+      "poolCreateRequest": {
+        "pool": {
+          "name": "'"$POOL_NAME"'",
+          "lbAlgorithm": "ROUND_ROBIN",
+          "protocol": "HTTP",
+          "description": "",
+          "adminStateUp": true,
+          "tlsEnabled": false,
+          "tlsCiphers": ""
+        }
+      },
+      "poolMemberCreateRequest": {
+        "members": [
+          {
+            "name": "lb1-member",
+            "weight": 1,
+            "adminStateUp": true,
+            "address": "'"$OCTAVIA_INSTANCE1_IP"'",
+            "protocolPort": "80",
+            "backup": true,
+            "instanceId": "'"$OCTAVIA_INSTANCE1_ID"'"
+          },
+          {
+            "name": "lb2-member",
+            "weight": 1,
+            "adminStateUp": true,
+            "address": "'"$OCTAVIA_INSTANCE2_IP"'",
+            "protocolPort": "80",
+            "backup": true,
+            "instanceId": "'"$OCTAVIA_INSTANCE2_ID"'"
+          }
+        ]
+      },
+      "healthMonitorCreateRequest": {
+        "healthMonitor": {
+          "name": "'"$HEALTH_MONITOR_NAME"'",
+          "type": "HTTP",
+          "adminStateUp": true,
+          "maxRetries": 3,
+          "maxRetriesDown": 3,
+          "delay": 5,
+          "timeout": 5
+        }
+      },
+      "createPoolMemberInstance": {
+        "server": {
+          "name": "'"$OCTAVIA_INSTANCE1_NAME"'",
+          "description": "",
+          "availabilityZone": "nova",
+          "hypervisorHostname": "allinone01",
+          "flavorRef": "'"$FLAVOR_ID"'",
+          "networks": [{"uuid": "'"$DHCP_NETWORK_ID"'"}],
+          "securityGroups": [{"name": "'"$SECURITY_GROUP_NAME"'"}],
+          "userData": "IyEvYmluL2Jhc2gKZWNobyAicm9vdDpjbG91ZDEyMzQiIHwgY2hwYXNzd2Q=",
+          "osDcfDiskConfig": "AUTO",
+          "configDrive": "True",
+          "tags": [],
+          "imageRef": "'"$IMAGE_ID2"'",
+          "blockDeviceMappingV2": []
+        },
+        "sourceId": "'"$OCTAVIA_INSTANCE1_ID"'"
+      },
+      "createPoolMemberVolume": [],
+      "scalePolicy": {
+        "scaleIn": {
+          "durationMinutes": 2,
+          "avgCpuUsage": 30,
+          "instanceCount": 1
+        },
+        "scaleOut": {
+          "durationMinutes": 2,
+          "avgCpuUsage": 50,
+          "instanceCount": 3
+        }
+      }
+    }') || return 1
+
+    # 디버깅: API 응답 출력
+    echo "🔍 로드밸런서 생성 API 응답:"
+    echo "$resp" | jq '.' 2>/dev/null || echo "$resp"
+    echo ""
+
+    LOAD_BALANCER_ID=$(safe_jq '.data.loadbalancer.id // .data.id // .loadbalancer.id // .id' "$resp") || return 1
+    echo "→ Load Balancer ID: $LOAD_BALANCER_ID"
+    LOAD_BALANCER_ID="$LOAD_BALANCER_ID"
+    [[ -n "$LOAD_BALANCER_ID" && "$LOAD_BALANCER_ID" != "null" ]]
+  }
+
+  # ============================================================================
+  # 실행 단계
+  # ============================================================================
+
+  echo "🚀 [Octavia] 리소스 생성 시작"
+  echo "📅 생성 시간: $(date '+%Y-%m-%d %H:%M:%S')"
   echo ""
 
-  # 원래 stdout으로 복원
-  exec 1>&3 3>&-
+  try_step "📦 [1] Octavia 인스턴스 1 생성 (DHCP)" create_octavia_instance1
+  try_step "⏳ [2] Octavia 인스턴스 1 ACTIVE 대기" wait_octavia_instance1_active
+  try_step "📦 [3] Octavia 인스턴스 2 생성 (DHCP)" create_octavia_instance2
+  try_step "⏳ [4] Octavia 인스턴스 2 ACTIVE 대기" wait_octavia_instance2_active
+  try_step "🔍 [5] 인스턴스 IP 주소 조회" get_octavia_instance_ips
+  try_step "⚖️ [6] 로드밸런서 생성" create_load_balancer
+
+  # ============================================================================
+  # 결과 저장
+  # ============================================================================
+
+  echo "📝 ids.env 파일에 리소스 ID 저장 중..."
   
-  # 완료 후 잠시 대기
-  read -rp "Press Enter to continue..."
+  # 변수 값 확인 및 디버깅
+  echo "🔍 저장 전 변수 값 확인:"
+  echo "  LOAD_BALANCER_ID: '$LOAD_BALANCER_ID'"
+  echo "  LB_NAME: '$LB_NAME'"
+  echo "  OCTAVIA_INSTANCE1_ID: '$OCTAVIA_INSTANCE1_ID'"
+  echo "  OCTAVIA_INSTANCE2_ID: '$OCTAVIA_INSTANCE2_ID'"
+  
+  echo "" >> "$IDS_FILE"
+  echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
+  echo "# Octavia resources created at $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE1_ID=$OCTAVIA_INSTANCE1_ID" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE1_NAME=$OCTAVIA_INSTANCE1_NAME" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE2_ID=$OCTAVIA_INSTANCE2_ID" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE2_NAME=$OCTAVIA_INSTANCE2_NAME" >> "$IDS_FILE"
+  echo "export LOAD_BALANCER_ID=$LOAD_BALANCER_ID" >> "$IDS_FILE"
+  echo "export LB_NAME=$LB_NAME" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE1_IP=$OCTAVIA_INSTANCE1_IP" >> "$IDS_FILE"
+  echo "export OCTAVIA_INSTANCE2_IP=$OCTAVIA_INSTANCE2_IP" >> "$IDS_FILE"
+
+  # ============================================================================
+  # 최종 결과 출력
+  # ============================================================================
+
+  exec >&3 3>&-
+
+  local script_end_time=$(date +%s)
+  local duration=$((script_end_time - script_start_time))
+
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo "  🎯 OCTAVIA 리소스 생성 완료"
+  echo ""
+  echo "  📊 실행 결과:"
+  echo "    ✅ 성공: $success/$total"
+  echo "    ❌ 실패: $fail/$total"
+  echo "  ⏱️  총 소요 시간: ${duration}초"
+  echo ""
+  echo "  📋 생성된 리소스:"
+  echo "    🖥️  Octavia 인스턴스 1: $OCTAVIA_INSTANCE1_NAME ($OCTAVIA_INSTANCE1_ID)"
+  echo "    🖥️  Octavia 인스턴스 2: $OCTAVIA_INSTANCE2_NAME ($OCTAVIA_INSTANCE2_ID)"
+  echo "    ⚖️  로드밸런서: $LB_NAME ($LOAD_BALANCER_ID)"
+  echo "    🌐 백엔드 IP: $OCTAVIA_INSTANCE1_IP, $OCTAVIA_INSTANCE2_IP"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+  if [[ $fail -gt 0 ]]; then
+    echo ""
+    echo "❌ 실패한 단계들:"
+    for step in "${failed_steps[@]}"; do
+      echo "   • $step"
+    done
+    echo ""
+    echo "Press Enter to continue..."
+    read -r
+    return 1
+  else
+    echo ""
+    echo "🎉 모든 Octavia 리소스가 성공적으로 생성되었습니다!"
+    echo ""
+    echo "Press Enter to continue..."
+    read -r
+    return 0
+  fi
 }

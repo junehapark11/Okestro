@@ -198,15 +198,43 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 
 ## 📝 로그 관리
 
-- 위치: `logs/`
-- 명명: 실행 스크립트명과 동일
+### **🆕 세션별 타임스탬프 로그 시스템**
+
+**각 실행 세션마다 타임스탬프 기반으로 별도 로그 디렉토리가 생성됩니다:**
+
+```
+logs/sessions/
+├── 2025-09-26_11-30-45_create/
+│   ├── session.log              # 세션 전체 정보
+│   ├── cb_create_preconditions.log
+│   ├── cb_create_nova.log
+│   └── cb_create_cinder.log
+├── 2025-09-26_11-35-20_delete/
+│   ├── session.log
+│   └── cb_2_delete.log
+└── archive/                     # 기존 로그 파일들
+    ├── cb_1_create.log
+    └── cb_2_delete.log
+```
+
+### **📁 로그 구조**
+
+- **`session.log`**: 세션 시작/종료 정보, 전체 요약
+- **`{script_name}.log`**: 각 스크립트별 상세 로그
+- **타임스탬프**: `YYYY-MM-DD_HH-MM-SS` 형식
+
+### **🔍 로그 확인 방법**
 
 ```bash
-# 로그 확인
-tail -f logs/cb_create_preconditions.log
-tail -f logs/cb_create_nova.log
-tail -f logs/cb_create_cinder.log
-tail -f logs/cb_2_delete.log
+# 최신 생성 세션 로그 확인
+ls -la logs/sessions/ | tail -5
+
+# 특정 세션 로그 확인
+tail -f logs/sessions/2025-09-26_11-30-45_create/session.log
+tail -f logs/sessions/2025-09-26_11-30-45_create/cb_create_nova.log
+
+# 모든 세션 로그 검색
+find logs/sessions -name "*.log" -exec grep -l "ERROR" {} \;
 ls -lh logs/
 ```
 

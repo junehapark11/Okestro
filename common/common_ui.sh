@@ -47,6 +47,54 @@ icon() {
 }
 # ================================
 
+# ============================================
+# 📝 Session-based Logging Functions
+# ============================================
+
+# 세션별 로그 디렉토리 생성
+create_session_log_dir() {
+  local session_type="$1"  # create, delete, preconditions, etc.
+  local timestamp=$(date +"%Y-%m-%d_%H-%M-%S")
+  local session_dir="logs/sessions/${timestamp}_${session_type}"
+  
+  mkdir -p "$session_dir"
+  echo "$session_dir"
+}
+
+# 세션 로그 파일 경로 설정
+set_session_log_file() {
+  local session_dir="$1"
+  local script_name="$2"
+  echo "${session_dir}/${script_name}.log"
+}
+
+# 세션 시작 로그 기록
+log_session_start() {
+  local session_dir="$1"
+  local session_type="$2"
+  local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
+  
+  echo "===========================================" >> "${session_dir}/session.log"
+  echo "🚀 Session Started: ${session_type}" >> "${session_dir}/session.log"
+  echo "📅 Timestamp: ${timestamp}" >> "${session_dir}/session.log"
+  echo "📁 Session Directory: ${session_dir}" >> "${session_dir}/session.log"
+  echo "===========================================" >> "${session_dir}/session.log"
+  echo ""
+}
+
+# 세션 종료 로그 기록
+log_session_end() {
+  local session_dir="$1"
+  local session_type="$2"
+  local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
+  
+  echo "" >> "${session_dir}/session.log"
+  echo "===========================================" >> "${session_dir}/session.log"
+  echo "🏁 Session Ended: ${session_type}" >> "${session_dir}/session.log"
+  echo "📅 Timestamp: ${timestamp}" >> "${session_dir}/session.log"
+  echo "===========================================" >> "${session_dir}/session.log"
+}
+
 # 공통 UI 헤더 출력 함수
 print_header() {
   local menu_path="$1"

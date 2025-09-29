@@ -1,52 +1,25 @@
 #!/bin/bash
 # CONTRABASS 3.0.4 환경에 대한 메인 흐름 함수
-# - 환경(Auth / Noauth) 선택
 # - env.sh 및 기능 모듈 로딩
 # - 자원 생성/삭제 메뉴 제공
-# - return 값으로 상위 흐름 제어 가능 (0: Select Env 재시작, 1: Main Menu로 복귀, 2: 종료)
+# - return 값으로 상위 흐름 제어 가능 (0: 재시작, 1: Main Menu로 복귀, 2: 종료)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
 contrabass_main() {
-  local ENVIRONMENT=""
-
-    # ────────────────────────────────────────────────
-  # Step 1: 환경 선택 (Auth or Noauth)
-  # - 선택 전까지 반복
-  # - '0' 입력 시 main.sh로 돌아가기 (return 1)
   # ────────────────────────────────────────────────
-  while [[ -z "$ENVIRONMENT" ]]; do
-    cat <<EOF
-----------------------------------------------------------------------
-▶ MAIN MENU > CONTRABASS 3.0.4 TEST > Select Env
-
- 1) Auth (Cookie Required)
- 2) NoAuth (Bypass Mode)
- 0) Back
-----------------------------------------------------------------------
-EOF
-
-    read -rp "Select Env > " env_choice
-    echo ""
-
-    case "$env_choice" in
-      1) ENVIRONMENT="Auth" ;;
-      2) ENVIRONMENT="Noauth" ;;
-      0) return 1 ;;  # main.sh로 돌아가기
-      *) echo "❌ Invalid input." ;;
-    esac
-  done
-
-  # ────────────────────────────────────────────────
-  # Step 2: 환경변수 및 기능 모듈 로딩
+  # 환경변수 및 기능 모듈 로딩
   # - env.sh에서 DOMAIN, COOKIE 등 설정
   # - 각 기능별 리소스 모듈 로딩
   # ────────────────────────────────────────────────
 
-  export ENVIRONMENT
   source "$SCRIPT_DIR/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
+  
+  # 세션 로그 디렉토리 생성
+  SESSION_DIR=$(create_session_log_dir "main")
+  log_session_start "$SESSION_DIR" "Contrabass Main Menu"
   
   # ids.env 파일 로드 (사전조건 변수들)
   if [[ -f "$SCRIPT_DIR/ids.env" ]]; then
@@ -69,6 +42,7 @@ EOF
   source "$SCRIPT_DIR/cb_delete_preconditions.sh"
   source "$SCRIPT_DIR/cb_delete_nova.sh"
   source "$SCRIPT_DIR/cb_delete_cinder.sh"
+  source "$SCRIPT_DIR/cb_delete_octavia.sh"
 
   # ────────────────────────────────────────────────
   # Step 3: Contrabass 작업 메뉴 루프
@@ -108,7 +82,8 @@ EOF
  2) Delete Preconditions Only
  3) Delete Nova Only
  4) Delete Cinder Only
- 5) Back
+ 5) Delete Octavia Only
+ 6) Back
  0) Exit Test
 ----------------------------------------------------------------------
 EOF
@@ -133,6 +108,10 @@ EOF
               delete_cinder_resources "$script_start_time" 
               ;;
             5) 
+              script_start_time=$(date +%s)
+              delete_octavia_resources "$script_start_time" 
+              ;;
+            6) 
               break ;;  # 상위 메뉴로 돌아가기
             0) exit 0 ;;  # 스크립트 종료
             *) echo "❌ Invalid input." ;;

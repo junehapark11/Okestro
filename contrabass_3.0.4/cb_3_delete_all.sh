@@ -6,6 +6,13 @@
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# 세션 로그 설정 함수
+setup_delete_all_session_log() {
+  local session_dir=$(create_session_log_dir "delete_all")
+  log_session_start "$session_dir" "Complete Resource Deletion"
+  echo "$session_dir"
+}
+
 delete_all_resources() {
   local script_start_time="${1:-$(date +%s)}"
   # 파일명 및 로그 설정
