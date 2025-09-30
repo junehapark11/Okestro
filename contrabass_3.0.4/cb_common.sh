@@ -90,8 +90,11 @@ safe_curl() {
   local desc="$1"
   shift
 
+  # 📌 CURL_PATH 환경변수 사용 (설정되지 않은 경우 기본값 'curl')
+  local curl_cmd="${CURL_PATH:-curl}"
+
   local http_response http_code http_body
-  http_response=$(curl -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
+  http_response=$($curl_cmd -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
   http_code=$(tail -n1 <<<"$http_response")
   http_body=$(sed '$d' <<<"$http_response")
 

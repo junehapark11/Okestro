@@ -18,12 +18,9 @@ select_json_parser() {
 [ JSON PARSER SELECTION ]
 
  1) jq Version
-     📋 필요사항: curl, jq (시스템 설치)
+     📋 필요사항: curl, jq (시스템 설치 또는 프로젝트 바이너리)
      🔧 설치: brew install jq (macOS) / apt install jq (Ubuntu)
-     
- 2) Python Version  
-     📋 필요사항: curl, Python3
-     🔧 설치: brew install python3 (macOS) / apt install python3 (Ubuntu)
+     📦 또는 프로젝트 jq 바이너리 자동 사용
      
  0) Exit
 -----------------------------------------------------------------------------------
@@ -32,7 +29,7 @@ EOF
     case "$parser" in
       1)
         # jq 버전 - curl 설치 확인
-        if ! command -v curl &> /dev/null; then
+        if ! check_curl; then
           echo "❌ curl이 설치되지 않았습니다."
           echo "🔧 설치 방법:"
           echo "   macOS: brew install curl"
@@ -40,9 +37,6 @@ EOF
           echo "   CentOS/RHEL: sudo yum install -y curl"
           read -rp "Press Enter to continue..." _
           continue
-        else
-          echo "✅ curl detected at: $(command -v curl)"
-          echo "📦 Version: $(curl --version | head -n1)"
         fi
         
         if ! check_jq; then
@@ -62,48 +56,6 @@ EOF
         JSON_PARSER="jq"
         JQ_PATH="jq"
         return 0
-        ;;
-      2)
-        # Python 버전 - curl 설치 확인
-        if ! command -v curl &> /dev/null; then
-          echo "❌ curl이 설치되지 않았습니다."
-          echo "🔧 설치 방법:"
-          echo "   macOS: brew install curl"
-          echo "   Ubuntu/Debian: sudo apt install -y curl"
-          echo "   CentOS/RHEL: sudo yum install -y curl"
-          echo "   Windows: winget install curl.curl"
-          read -rp "Press Enter to continue..." _
-          continue
-        else
-          echo "✅ curl detected at: $(command -v curl)"
-          echo "📦 Version: $(curl --version | head -n1)"
-        fi
-        
-        # Python 설치 확인
-        if command -v python3 &> /dev/null; then
-          echo "✅ Python3 detected at: $(command -v python3)"
-          echo "📦 Version: $(python3 --version)"
-          echo ""
-          read -rp "Press Enter to continue..." _
-          JSON_PARSER="python"
-          return 0
-        elif command -v python &> /dev/null; then
-          echo "✅ Python detected at: $(command -v python)"
-          echo "📦 Version: $(python --version)"
-          echo ""
-          read -rp "Press Enter to continue..." _
-          JSON_PARSER="python"
-          return 0
-        else
-          echo "❌ Python이 설치되지 않았습니다."
-          echo "🔧 설치 방법:"
-          echo "   macOS: brew install python3"
-          echo "   Ubuntu/Debian: sudo apt install -y python3"
-          echo "   CentOS/RHEL: sudo yum install -y python3"
-          echo "   Windows: winget install Python.Python.3"
-          read -rp "Press Enter to continue..." _
-          continue
-        fi
         ;;
       0) return 100 ;;  # Exit
       *) echo "❌ Invalid input."; sleep 1 ;;
