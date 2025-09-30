@@ -94,7 +94,8 @@ safe_curl() {
   local curl_cmd="${CURL_PATH:-curl}"
 
   local http_response http_code http_body
-  http_response=$($curl_cmd -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
+  local curl_opts="${CURL_OPTS:-}"
+  http_response=$($curl_cmd $curl_opts -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
   http_code=$(tail -n1 <<<"$http_response")
   http_body=$(sed '$d' <<<"$http_response")
 
