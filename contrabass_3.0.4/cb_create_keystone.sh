@@ -313,10 +313,11 @@ create_keystone_resources() {
         fi
       done
       
-      resp=$(safe_curl "첫 번째 인스턴스 상태 확인" "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers/$QUOTA_INSTANCE1_ID")
+      resp=$(curl "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers/$QUOTA_INSTANCE1_ID" 2>/dev/null)
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
       
-      echo -n "."
+      # 디버깅: 상태 확인 로그
+      echo -n " [상태:$status]"
       [[ "$status" == "ACTIVE" ]] && break
     done
     echo " [$status]"
@@ -466,7 +467,7 @@ create_keystone_resources() {
   echo "Failed          : $fail"
 
   if [[ $fail -gt 0 ]]; then
-    echo ""
+  echo ""
     echo "❌ Failed Test Items:"
     for step in "${failed_steps[@]}"; do
       echo " - $step"

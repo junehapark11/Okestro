@@ -188,8 +188,9 @@ delete_keystone_resources() {
   echo "🗑️ Keystone 프로젝트 쿼터 제한 테스트 리소스 삭제 시작"
   echo ""
 
-  try_step "쿼터 테스트 인스턴스 삭제" delete_quota_instances
-  try_step "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
+        try_step "쿼터 테스트 인스턴스 삭제" delete_quota_instances
+        echo -n "⏳ 인스턴스 삭제 후 안정화 대기 중..."; sleep 15; echo " (15초 대기 완료)"
+        try_step "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
   try_step "쿼터 테스트 프로젝트 삭제" delete_quota_project
   try_step "삭제 확인" verify_deletion
 
