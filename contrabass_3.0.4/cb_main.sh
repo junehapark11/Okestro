@@ -43,6 +43,7 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_delete_nova.sh"
   source "$SCRIPT_DIR/cb_delete_cinder.sh"
   source "$SCRIPT_DIR/cb_delete_octavia.sh"
+  source "$SCRIPT_DIR/cb_delete_keystone.sh"
 
   # ────────────────────────────────────────────────
   # Step 3: Contrabass 작업 메뉴 루프
@@ -83,7 +84,8 @@ EOF
  3) Delete Nova Only
  4) Delete Cinder Only
  5) Delete Octavia Only
- 6) Back
+ 6) Delete Keystone Only
+ 7) Back
  0) Exit Test
 ----------------------------------------------------------------------
 EOF
@@ -112,6 +114,10 @@ EOF
               delete_octavia_resources "$script_start_time" 
               ;;
             6) 
+              script_start_time=$(date +%s)
+              delete_keystone_resources "$script_start_time" 
+              ;;
+            7) 
               break ;;  # 상위 메뉴로 돌아가기
             0) exit 0 ;;  # 스크립트 종료
             *) echo "❌ Invalid input." ;;

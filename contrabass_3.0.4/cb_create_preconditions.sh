@@ -147,7 +147,7 @@ create_preconditions() {
         "description": "",
         "projectId": "'"$PROJECT_ID"'",
         "availabilityZoneHints": [],
-        "shared": false,
+        "shared": true,
         "routerExternal": false,
         "portSecurityEnabled": true
       }
@@ -168,7 +168,7 @@ create_preconditions() {
         "description": "",
         "projectId": "'"$PROJECT_ID"'",
         "availabilityZoneHints": [],
-        "shared": false,
+        "shared": true,
         "routerExternal": false,
         "portSecurityEnabled": true
       }
