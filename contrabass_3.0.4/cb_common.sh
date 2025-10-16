@@ -1,12 +1,18 @@
 #!/bin/bash
 #Contrabass 3.0.4 공통 함수/설정
 
+# 중복 로딩 방지
+if [[ "${CB_COMMON_LOADED:-}" == "true" ]]; then
+  return 0 2>/dev/null || exit 0
+fi
+export CB_COMMON_LOADED="true"
+
 # # 현재 스크립트 위치 기준으로 env.sh 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$SCRIPT_DIR/env.sh"
 
 # 공통 함수들 로드 (safe_parse_json 함수 포함)
-source "$(dirname "$SCRIPT_DIR")/../common/common_check.sh"
+source "$(dirname "$SCRIPT_DIR")/common/common_check.sh"
 
 # =============================================================================
 # 환경 변수 로딩 (env.sh) 및 필수 값 유효성 검사
@@ -53,11 +59,11 @@ source "$(dirname "$SCRIPT_DIR")/../common/common_check.sh"
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
 
-  if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && -n "$COOKIE_HEADER" ]]; then
+  if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && (-n "$COOKIE_HEADER" || -n "$ACCESS_TOKEN") ]]; then
     echo "✅ 환경 변수 로딩 완료: env.sh"
     echo ""
   else
-    echo "❌ DOMAIN, PROJECT_ID, COOKIE_HEADER가 모두 필요합니다."
+    echo "❌ DOMAIN, PROJECT_ID, (COOKIE_HEADER 또는 ACCESS_TOKEN)이 필요합니다."
     echo ""
     exit 1
   fi
@@ -78,8 +84,10 @@ CURL_OPTS=(
   -H "X-Provider-Id: $PROVIDER_ID"
 )
 
-# 쿠키가 설정되어 있으면 헤더에 추가
-if [[ -n "$COOKIE_HEADER" ]]; then
+# 인증 헤더 추가
+if [[ -n "$ACCESS_TOKEN" ]]; then
+  CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+elif [[ -n "$COOKIE_HEADER" ]]; then
   CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
 fi
 

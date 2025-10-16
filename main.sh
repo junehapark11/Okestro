@@ -21,6 +21,8 @@ select_json_parser() {
      📋 필요사항: curl, jq (시스템 설치 또는 프로젝트 바이너리)
      🔧 설치: brew install jq (macOS) / apt install jq (Ubuntu)
      📦 또는 프로젝트 jq 바이너리 자동 사용
+     $(check_curl_status)
+     $(check_jq_status)
      
  0) Exit
 -----------------------------------------------------------------------------------
@@ -28,31 +30,19 @@ EOF
     read -rp "Select> " parser
     case "$parser" in
       1)
-        # jq 버전 - curl 설치 확인
-        if ! check_curl; then
-          echo "❌ curl이 설치되지 않았습니다."
+        # jq 버전 - 의존성 확인
+        if ! check_curl || ! check_jq; then
+          echo "❌ 필요한 도구가 설치되지 않았습니다."
           echo "🔧 설치 방법:"
-          echo "   macOS: brew install curl"
-          echo "   Ubuntu/Debian: sudo apt install -y curl"
-          echo "   CentOS/RHEL: sudo yum install -y curl"
-          read -rp "Press Enter to continue..." _
-          continue
-        fi
-        
-        if ! check_jq; then
-          echo "❌ 시스템에 jq가 설치되지 않았습니다."
-          echo "🔧 설치 방법:"
-          echo "   macOS: brew install jq"
-          echo "   Ubuntu/Debian: sudo apt install -y jq"
-          echo "   CentOS/RHEL: sudo yum install -y jq"
+          echo "   macOS: brew install curl jq"
+          echo "   Ubuntu/Debian: sudo apt install -y curl jq"
+          echo "   CentOS/RHEL: sudo yum install -y curl jq"
           read -rp "Press Enter to continue..." _
           continue
         fi
         
         echo "✅ jq 선택됨"
         echo "📦 경로: jq"
-        echo ""
-        read -rp "Press Enter to continue..." _
         JSON_PARSER="jq"
         JQ_PATH="jq"
         return 0

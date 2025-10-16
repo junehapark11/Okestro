@@ -76,6 +76,29 @@ check_curl() {
   return 0
 }
 
+# 상태 표시 함수들
+check_curl_status() {
+  local curl_cmd="${CURL_PATH:-curl}"
+  if command -v "$curl_cmd" &> /dev/null; then
+    echo "     ✅ curl: $($curl_cmd --version | head -n1 | cut -d' ' -f1-2)"
+  elif [[ -f "./curl-linux-x86_64" ]]; then
+    echo "     ✅ curl: 프로젝트 바이너리 사용"
+  else
+    echo "     ❌ curl: 설치되지 않음"
+  fi
+}
+
+check_jq_status() {
+  local jq_cmd="${JQ_PATH:-jq}"
+  if command -v "$jq_cmd" &> /dev/null; then
+    echo "     ✅ jq: $($jq_cmd --version)"
+  elif [[ -f "./jq" ]]; then
+    echo "     ✅ jq: 프로젝트 바이너리 사용"
+  else
+    echo "     ❌ jq: 설치되지 않음"
+  fi
+}
+
 # JSON 파싱 함수 (jq만 지원)
 safe_parse_json() {
   local filter="$1"
