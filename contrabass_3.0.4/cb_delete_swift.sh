@@ -1,0 +1,165 @@
+#!/bin/bash
+# Contrabass Swift 리소스 삭제 스크립트
+# Swift 백업/복원/인스턴스 리소스 삭제
+
+# 현재 스크립트 기준 경로 설정
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 공통 함수 로드
+source "$SCRIPT_DIR/cb_common.sh"
+
+delete_and_count() {
+  local desc="$1"
+  local url="$2"
+  local data="$3"
+  local resp code succ failc
+  ((total++))  # 총 시도 횟수 증가
+
+  echo "$desc"
+
+  # DELETE 요청 실행
+  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
+
+  # 디버깅
+  echo "🔍 curl 요청 정보:"
+  echo "URL: $url"
+  echo "Payload: $data"
+ 
+  # 응답이 없거나 curl 실패 시 실패로 처리
+  if [[ -z "$resp" ]]; then
+    ((fail++))
+    failed_steps+=("$desc")  # 실패 항목 기록
+    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
+    echo ""
+    return
+  fi
+
+  # 응답에서 상태 코드와 성공/실패 카운트 파싱
+  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
+  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+
+  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
+  if (( succ >= 1 && failc == 0 )); then
+    ((success++))
+    echo "→ 삭제 성공: successCount=$succ"
+    # 비동기 처리 완료 대기
+    echo "⏳ 비동기 처리 완료 대기 중... (5초)"
+    sleep 5
+  # 2. 부분 성공: 성공 카운트 ≥ 1, 실패 > 0
+  elif (( succ >= 1 && failc > 0 )); then
+    ((success++))
+    echo "→ 부분 삭제 성공: successCount=$succ, failedCount=$failc"
+    echo "⏳ 비동기 처리 완료 대기 중... (5초)"
+    sleep 5
+  # 3. 실패: 성공 카운트 0 또는 -1
+  else
+    ((fail++))
+    failed_steps+=("$desc")
+    echo "❌ 삭제 실패: successCount=$succ, failedCount=$failc" >&2
+  fi
+
+  echo ""
+}
+
+# Swift 리소스 삭제 함수
+delete_swift_resources() {
+  local script_start_time="${1:-$(date +%s)}"
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_swift.log"
+
+  mkdir -p "$(dirname "$LOG_FILE")"
+
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+  else
+    echo "" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+  fi
+  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+
+  exec 3>&1
+  exec > >(tee -a "$LOG_FILE") 2>&1
+
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  # ids.env 파일 로드
+  if [[ -f "$SCRIPT_DIR/ids.env" ]]; then
+    source "$SCRIPT_DIR/ids.env"
+    echo "✅ ids.env 파일이 로드되었습니다."
+  else
+    echo "⚠️ ids.env 파일이 존재하지 않습니다."
+  fi
+
+  echo "🗑️ Swift 리소스 삭제 시작"
+  echo ""
+
+  # [1] 볼륨 백업 스케줄 삭제
+  if [[ -n "$SWIFT_BACKUP_SCHEDULE_ID" ]]; then
+    delete_and_count "볼륨 백업 스케줄 삭제" \
+      "$DOMAIN/block-storage/volumes/backups-schedule" \
+      "{\"scheduleIds\":[\"$SWIFT_BACKUP_SCHEDULE_ID\"]}"
+  else
+    echo "⚠️ 삭제할 백업 스케줄이 없음"
+    echo ""
+  fi
+
+  # [2] 볼륨 백업 삭제 (수동 백업)
+  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
+    delete_and_count "볼륨 백업 삭제 (수동 백업)" \
+      "$DOMAIN/block-storage/volumes/backups" \
+      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
+  else
+    echo "⚠️ 삭제할 수동 백업이 없음"
+    echo ""
+  fi
+
+  # [3] 복원된 인스턴스 삭제
+  if [[ -n "$SWIFT_RESTORED_INSTANCE_ID" ]]; then
+    delete_and_count "복원된 인스턴스 삭제" \
+      "$DOMAIN/compute/servers" \
+      "{\"serverIds\":[\"$SWIFT_RESTORED_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  else
+    echo "⚠️ 삭제할 복원된 인스턴스가 없음"
+    echo ""
+  fi
+
+  # [4] Swift 원본 인스턴스 삭제
+  if [[ -n "$SWIFT_INSTANCE_ID" ]]; then
+    delete_and_count "Swift 원본 인스턴스 삭제" \
+      "$DOMAIN/compute/servers" \
+      "{\"serverIds\":[\"$SWIFT_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  else
+    echo "⚠️ 삭제할 Swift 원본 인스턴스가 없음"
+    echo ""
+  fi
+
+  # 결과 요약
+  local script_end_time=$(date +%s)
+  local elapsed=$((script_end_time - script_start_time))
+  local hours=$((elapsed / 3600))
+  local minutes=$(((elapsed % 3600) / 60))
+  local seconds=$((elapsed % 60))
+
+  # stdout 복원
+  exec 1>&3 3>&-
+
+  # 최종 결과 출력
+  echo ""
+  echo "=🗑️ Swift 리소스 삭제 요약 ==================="
+  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
+  echo "Elapsed Time    : $(printf "%02d:%02d:%02d" $hours $minutes $seconds)"
+  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%"
+  echo "Passed          :  $success"
+  echo "Failed          :  $fail"
+  echo ""
+
+  if [[ $fail -gt 0 ]]; then
+    echo "❌ Failed Test Items:"
+    for step in "${failed_steps[@]}"; do
+      echo " - $step"
+    done
+  fi
+  echo "======================================================================"
+  read -rp "Press Enter to continue..."
+}
