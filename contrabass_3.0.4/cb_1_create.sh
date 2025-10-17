@@ -31,8 +31,8 @@ create_resources() {
 
  1) 사전조건 (Prerequisites)
  2) Nova
- 3) Cinder
- 4) Neutron
+ 3) Nova2
+ 4) Cinder
  5) Keystone
  6) Swift
  7) Octavia
@@ -52,10 +52,10 @@ EOF
         create_nova_resources "$script_start_time"
         ;;
       3) 
-        create_cinder_resources "$script_start_time"
+        create_nova_resources "$script_start_time"
         ;;
       4) 
-        create_neutron_resources "$script_start_time"
+        create_cinder_resources "$script_start_time"
         ;;
       5) 
         create_keystone_resources "$script_start_time"
