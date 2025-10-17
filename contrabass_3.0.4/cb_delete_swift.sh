@@ -65,7 +65,8 @@ delete_and_count() {
 # Swift 리소스 삭제 함수
 delete_swift_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_swift.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_swift_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
@@ -104,17 +105,7 @@ delete_swift_resources() {
     echo ""
   fi
 
-  # [2] 볼륨 백업 삭제 (수동 백업)
-  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
-    delete_and_count "볼륨 백업 삭제 (수동 백업)" \
-      "$DOMAIN/block-storage/volumes/backups" \
-      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
-  else
-    echo "⚠️ 삭제할 수동 백업이 없음"
-    echo ""
-  fi
-
-  # [3] 복원된 인스턴스 삭제
+  # [2] 복원된 인스턴스 삭제
   if [[ -n "$SWIFT_RESTORED_INSTANCE_ID" ]]; then
     delete_and_count "복원된 인스턴스 삭제" \
       "$DOMAIN/compute/servers" \
@@ -124,13 +115,35 @@ delete_swift_resources() {
     echo ""
   fi
 
-  # [4] Swift 원본 인스턴스 삭제
+  # [3] Swift 원본 인스턴스 삭제
   if [[ -n "$SWIFT_INSTANCE_ID" ]]; then
     delete_and_count "Swift 원본 인스턴스 삭제" \
       "$DOMAIN/compute/servers" \
       "{\"serverIds\":[\"$SWIFT_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   else
     echo "⚠️ 삭제할 Swift 원본 인스턴스가 없음"
+    echo ""
+  fi
+
+  # [4] 볼륨 백업 삭제 (수동 백업)
+  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
+    echo "⏳ 자동 백업 삭제 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"
+    delete_and_count "볼륨 백업 삭제 (수동 백업)" \
+      "$DOMAIN/block-storage/volumes/backups" \
+      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
+  else
+    echo "⚠️ 삭제할 수동 백업이 없음"
+    echo ""
+  fi
+
+  # [5] 복원된 볼륨 삭제
+  if [[ -n "$SWIFT_RESTORED_VOLUME_ID" ]]; then
+    echo "⏳ 백업 삭제 후 안정화 대기 중..."; sleep 5; echo " (5초 대기 완료)"
+    delete_and_count "복원된 볼륨 삭제" \
+      "$DOMAIN/block-storage/volumes" \
+      "{\"volumeIds\":[\"$SWIFT_RESTORED_VOLUME_ID\"]}"
+  else
+    echo "⚠️ 삭제할 복원된 볼륨이 없음"
     echo ""
   fi
 

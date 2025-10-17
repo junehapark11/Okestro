@@ -17,9 +17,6 @@ contrabass_main() {
   source "$SCRIPT_DIR/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
   
-  # 세션 로그 디렉토리 생성
-  SESSION_DIR=$(create_session_log_dir "main")
-  log_session_start "$SESSION_DIR" "Contrabass Main Menu"
   
   # ids.env 파일 로드 (사전조건 변수들)
   if [[ -f "$SCRIPT_DIR/ids.env" ]]; then

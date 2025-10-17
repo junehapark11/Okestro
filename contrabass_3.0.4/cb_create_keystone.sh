@@ -8,7 +8,8 @@ IDS_FILE="$SCRIPT_DIR/ids.env"
 
 create_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_keystone.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_keystone_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
@@ -299,7 +300,6 @@ create_keystone_resources() {
   wait_first_instance_active() {
     local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
     echo -n "⏳ 첫 번째 인스턴스 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
@@ -314,10 +314,11 @@ create_keystone_resources() {
       done
       
       resp=$(curl "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers/$QUOTA_INSTANCE1_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
       
-      # 디버깅: 상태 확인 로그
-      echo -n " [상태:$status]"
+      echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
     done
     echo " [$status]"

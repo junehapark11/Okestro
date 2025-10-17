@@ -84,6 +84,17 @@ CURL_OPTS=(
   -H "X-Provider-Id: $PROVIDER_ID"
 )
 
+# =============================================================================
+# JSON 파서 설정 (로컬 jq가 있으면 사용, 없으면 프로젝트 jq 사용)
+# =============================================================================
+if [[ -n "$JQ_PATH" ]]; then
+  JQ_CMD="$JQ_PATH"
+elif command -v jq >/dev/null 2>&1; then
+  JQ_CMD="jq"
+else
+  JQ_CMD="./jq"
+fi
+
 # 인증 헤더 추가
 if [[ -n "$ACCESS_TOKEN" ]]; then
   CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
@@ -140,6 +151,7 @@ safe_curl() {
 # safe_jq(): jq 필터 안전 실행 (하위 호환성을 위해 유지)
 # =============================================================================
 safe_jq() {
-  # 공통 파싱 함수 사용
-  safe_parse_json "$1" "$2"
+  local filter="$1"
+  local input="$2"
+  echo "$input" | $JQ_CMD -r "$filter" 2>/dev/null || echo ""
 }

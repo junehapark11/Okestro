@@ -5,12 +5,6 @@
 # 현재 스크립트의 디렉토리를 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 세션 로그 설정 함수
-setup_delete_session_log() {
-  local session_dir=$(create_session_log_dir "delete")
-  log_session_start "$session_dir" "Resource Deletion"
-  echo "$session_dir"
-}
 
 # 리소스를 DELETE 요청으로 삭제하고 결과에 따라 성공/실패 카운트를 집계하는 함수
 delete_and_count() {

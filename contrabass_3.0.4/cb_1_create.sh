@@ -18,12 +18,6 @@ clear_ids_env() {
   fi
 }
 
-# 세션 로그 설정 함수
-setup_create_session_log() {
-  local session_dir=$(create_session_log_dir "create")
-  log_session_start "$session_dir" "Resource Creation"
-  echo "$session_dir"
-}
 
 # 새로운 create_resources 함수 - 서브메뉴 제공
 create_resources() {

@@ -8,7 +8,8 @@ IDS_FILE="$SCRIPT_DIR/ids.env"
 
 create_swift_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_swift.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_swift_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
@@ -93,7 +94,11 @@ create_swift_resources() {
             "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
-        ]
+        ],
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
       }
     }')
     
@@ -186,8 +191,8 @@ create_swift_resources() {
     fi
   }
 
-  # [4] 볼륨 백업 스케줄링 생성
-  create_volume_backup_schedule() {
+          # [4] 볼륨 증분백업 스케줄링 생성
+          create_volume_backup_schedule() {
     # ids.env에서 SWIFT_VOLUME_ID 로드
     if [[ -f "$IDS_FILE" ]]; then
       source "$IDS_FILE"
@@ -199,8 +204,8 @@ create_swift_resources() {
     fi
     
     # 현재 시간에서 2분 후로 설정
-    local current_hour=$(date +%H)
-    local current_minute=$(date +%M)
+    local current_hour=$(date +%-H)  # 앞의 0 제거
+    local current_minute=$(date +%-M)  # 앞의 0 제거
     local backup_minute=$((current_minute + 2))
     local backup_hour=$current_hour
     
@@ -220,25 +225,29 @@ create_swift_resources() {
     
     
     local resp
-    resp=$(safe_curl "볼륨 백업 스케줄링 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/backups-schedule" -d '{
-      "backup": {
-        "name": "'"$backup_name"'",
-        "description": "Swift 볼륨 백업 스케줄링 (현재 시간 + 2분)",
-        "enabled": true,
-        "days": [
-          "MON",
-          "TUE", 
-          "WED",
-          "THU",
-          "FRI",
-          "SAT",
-          "SUN"
-        ],
-        "hour": '"$backup_hour"',
-        "minute": '"$backup_minute"',
-        "volumeId": "'"$SWIFT_VOLUME_ID"'"
-      }
-    }')
+            resp=$(safe_curl "볼륨 백업 스케줄링 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/backups-schedule" -d '{
+              "backup": {
+                "name": "'"$backup_name"'",
+                "description": "Swift 볼륨 증분백업 스케줄링 (현재 시간 + 2분)",
+                "volumeId": "'"$SWIFT_VOLUME_ID"'",
+                "incremental": true,
+                "backupCount": 5,
+                "hour": '"$backup_hour"',
+                "minute": '"$backup_minute"',
+                "days": [
+                  "MON",
+                  "TUE", 
+                  "WED",
+                  "THU",
+                  "FRI",
+                  "SAT",
+                  "SUN"
+                ],
+                "enabled": true,
+                "projectId": "'"$PROJECT_ID"'",
+                "providerId": "'"$PROVIDER_ID"'"
+              }
+            }')
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
@@ -256,10 +265,11 @@ create_swift_resources() {
     else
       echo "❌ 볼륨 백업 스케줄링 생성 실패"
       return 1
-    fi
-  }
+            fi
+          }
 
-  # [5] 볼륨 백업 생성
+
+          # [6] 볼륨 백업 생성
   create_volume_backup() {
     # ids.env에서 SWIFT_VOLUME_ID 로드
     if [[ -f "$IDS_FILE" ]]; then
@@ -382,7 +392,7 @@ create_swift_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\\necho \\\"root:cloud1234\\\" | chpasswd",
+        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -451,11 +461,11 @@ create_swift_resources() {
   echo "인스턴스명: $SWIFT_INSTANCE_NAME"
   echo ""
 
-  try_step "Swift 백업용 인스턴스 생성" create_swift_instance
-  try_step "Swift 백업용 인스턴스 ACTIVE 대기" wait_swift_instance_active
-  try_step "인스턴스 볼륨 ID 조회" get_instance_volume_id
-  try_step "볼륨 백업 스케줄링 생성" create_volume_backup_schedule
-  try_step "볼륨 백업 생성" create_volume_backup
+          try_step "Swift 백업용 인스턴스 생성" create_swift_instance
+          try_step "Swift 백업용 인스턴스 ACTIVE 대기" wait_swift_instance_active
+          try_step "인스턴스 볼륨 ID 조회" get_instance_volume_id
+          try_step "볼륨 증분백업 스케줄링 생성" create_volume_backup_schedule
+          try_step "볼륨 백업 생성" create_volume_backup
   
   # 백업 생성 후 복원 전 10초 대기
   echo "⏳ 백업 생성 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"

@@ -119,7 +119,8 @@ delete_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
   # 파일명 및 로그 설정
   IDS_FILE="$SCRIPT_DIR/ids.env"
-  LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_nova.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_nova_${TIMESTAMP}.log"
 
   # logs 디렉토리가 없으면 생성
   mkdir -p "$(dirname "$LOG_FILE")"

@@ -11,7 +11,8 @@ source "$SCRIPT_DIR/cb_common.sh"
 
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_keystone.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_delete_keystone_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 

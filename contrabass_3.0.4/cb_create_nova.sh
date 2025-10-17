@@ -8,7 +8,8 @@ IDS_FILE="$SCRIPT_DIR/ids.env"
 
 create_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_nova.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_nova_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
