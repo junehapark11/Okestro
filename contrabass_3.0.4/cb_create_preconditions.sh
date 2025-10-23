@@ -44,21 +44,21 @@ create_preconditions() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  VOLUME_TYPE_NAME="304bqa-volume_type-$TS"
-  KEYPAIR_NAME="304bqa-my-keypair-$TS"
-  FLAVOR_NAME="304bqa-flavor-$TS"
-  MIG_FLAVOR_NAME="304bqa-mig-flavor-$TS"
-  NONSTOP_FLAVOR_NAME="304bqa-nonstop-flavor-$TS"
-  DHCP_NETWORK_NAME="304bqa-dhcp-net-$TS"
-  DHCP_SUBNET_NAME="304bqa-dhcp-subnet-$TS"
-  STATIC_NETWORK_NAME="304bqa-static-net-$TS"
-  STATIC_SUBNET_NAME="304bqa-static-subnet-$TS"
-  SG_NAME="304bqa-security-group-$TS"
-  ROUTER_NAME="304bqa-router-$TS"
-  PORT_NAME="304bqa-static-port-$TS"
-  ADDITIONAL_PORT_NAME="304bqa-add-port-$TS"
-  VOLUME_GROUP_TYPE_NAME="304bqa-vg-type-$TS"
-  VOLUME_GROUP_NAME="304bqa-volgroup-$TS"
+  VOLUME_TYPE_NAME="304-volume_type-$TS"
+  KEYPAIR_NAME="304-my-keypair-$TS"
+  FLAVOR_NAME="304-flavor-$TS"
+  MIG_FLAVOR_NAME="304-mig-flavor-$TS"
+  NONSTOP_FLAVOR_NAME="304-nonstop-flavor-$TS"
+  DHCP_NETWORK_NAME="304-dhcp-net-$TS"
+  DHCP_SUBNET_NAME="304-dhcp-subnet-$TS"
+  STATIC_NETWORK_NAME="304-static-net-$TS"
+  STATIC_SUBNET_NAME="304-static-subnet-$TS"
+  SG_NAME="304-security-group-$TS"
+  ROUTER_NAME="304-router-$TS"
+  PORT_NAME="304-static-port-$TS"
+  ADDITIONAL_PORT_NAME="304-add-port-$TS"
+  VOLUME_GROUP_TYPE_NAME="304-vg-type-$TS"
+  VOLUME_GROUP_NAME="304-volgroup-$TS"
 
   # 1. 볼륨 타입 생성 (멀티어태치 지원)
   create_volume_type() {

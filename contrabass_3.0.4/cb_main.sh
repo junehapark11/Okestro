@@ -68,10 +68,37 @@ EOF
 
     case "$choice" in
       1) 
+        # 토큰 갱신 후 자원 생성
+        echo "🔄 [TOKEN] Refreshing before Create Resources..."
+        if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+          echo "✅ 토큰 갱신 성공"
+        else
+          echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+          if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+            echo "✅ 새로운 토큰 발급 성공"
+          else
+            echo "❌ 토큰 발급도 실패, Create Resources를 건너뜀"
+            continue
+          fi
+        fi
         script_start_time=$(date +%s)
         create_resources "$script_start_time" 
         ;;
       2) 
+        # 토큰 갱신 후 자원 삭제
+        echo "🔄 [TOKEN] Refreshing before Delete Resources..."
+        if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+          echo "✅ 토큰 갱신 성공"
+        else
+          echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+          if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+            echo "✅ 새로운 토큰 발급 성공"
+          else
+            echo "❌ 토큰 발급도 실패, Delete Resources를 건너뜀"
+            continue
+          fi
+        fi
+        clear
         # Delete Resources 하위 메뉴
         while true; do
           cat <<EOF

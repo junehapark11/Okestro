@@ -6,7 +6,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
-create_nova_resources() {
+create_nova2_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_nova2_${TIMESTAMP}.log"
@@ -44,7 +44,7 @@ create_nova_resources() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  INSTANCE_NAME1="304bqa-nova2-$TS"      # 20자 (30자 이하)
+  INSTANCE_NAME1="304-nova2-$TS"      # 20자 (30자 이하)
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
@@ -192,7 +192,7 @@ create_nova_resources() {
   # [4] 인스턴스 복제
   replicate_instance() {
     local TS=$(date +%y%m%d%H%M)
-    local REPLICATE_INSTANCE_NAME="304bqa-nova2-${TS}_copy"
+    local REPLICATE_INSTANCE_NAME="304-nova2-${TS}_copy"
     
     local resp
     resp=$(safe_curl "인스턴스 복제" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID1/replication?providerId=$PROVIDER_ID&autoDelete=true" -d '{

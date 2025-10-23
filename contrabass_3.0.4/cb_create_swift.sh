@@ -44,7 +44,7 @@ create_swift_resources() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  SWIFT_INSTANCE_NAME="304bqa-swift-backup-$TS"      # 30자 이하
+  SWIFT_INSTANCE_NAME="304-swift-backup-$TS"      # 30자 이하
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
@@ -365,7 +365,7 @@ create_swift_resources() {
       return 1
     fi
     
-    local restored_instance_name="304bqa-restored-instance-$(date +%H%M%S)"
+    local restored_instance_name="304-restored-instance-$(date +%H%M%S)"
     
     local resp
     resp=$(safe_curl "복원된 볼륨으로 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{

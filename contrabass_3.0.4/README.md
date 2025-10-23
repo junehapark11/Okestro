@@ -349,9 +349,9 @@ env | grep -E "(DOMAIN|COOKIE_HEADER|PROJECT_ID)"
     - 인스턴스 볼륨 스냅샷 생성
     - 스냅샷으로부터 새 인스턴스 생성
   - **인스턴스 명명 규칙 개선**:
-    - `304bqa-shared1-{TS}`, `304bqa-shared2-{TS}` (공유 볼륨 테스트용)
-    - `304bqa-snap-{TS}` (스냅샷 테스트용)
-    - `304bqa-qos-{TS}` (QoS 테스트용)
+    - `304-shared1-{TS}`, `304-shared2-{TS}` (공유 볼륨 테스트용)
+    - `304-snap-{TS}` (스냅샷 테스트용)
+    - `304-qos-{TS}` (QoS 테스트용)
   - **삭제 스크립트 최적화**:
     - QoS 관련 리소스 삭제 순서 추가
     - 의존성 고려한 11단계 삭제 프로세스

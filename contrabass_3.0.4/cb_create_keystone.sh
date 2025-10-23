@@ -44,10 +44,10 @@ create_keystone_resources() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  PROJECT_NAME="304bqa-quota-test-$TS"
-  INSTANCE_NAME1="304bqa-quota-inst1-$TS"
-  INSTANCE_NAME2="304bqa-quota-inst2-$TS"
-  SG_NAME="304bqa-quota-sg-$TS"
+  PROJECT_NAME="304-quota-test-$TS"
+  INSTANCE_NAME1="304-quota-inst1-$TS"
+  INSTANCE_NAME2="304-quota-inst2-$TS"
+  SG_NAME="304-quota-sg-$TS"
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)

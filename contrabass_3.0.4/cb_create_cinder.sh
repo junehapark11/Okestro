@@ -62,7 +62,7 @@ create_cinder_resources() {
   # [1] Cinder용 볼륨 QoS 생성
   create_cinder_volume_qos() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_QOS_NAME="304bqa-cinder-qos-$TS"
+    local CINDER_QOS_NAME="304-cinder-qos-$TS"
     
     echo "🔍 QoS 생성 요청 정보:"
     echo "  - URL: $DOMAIN/block-storage/volumes/volume-type-qos"
@@ -158,7 +158,7 @@ create_cinder_resources() {
   # [3] Cinder용 QoS 볼륨 타입 생성
   create_cinder_qos_volume_type() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_QOS_VOLUME_TYPE_NAME="304bqa-cinder-qos-voltype-$TS"
+    local CINDER_QOS_VOLUME_TYPE_NAME="304-cinder-qos-voltype-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 QoS 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
@@ -228,7 +228,7 @@ create_cinder_resources() {
   # [5] QoS specs 연동 볼륨 타입을 사용한 볼륨 생성
   create_qos_volume() {
     local TS=$(date +%y%m%d%H%M)
-    local QOS_VOLUME_NAME="304bqa-qos-volume-$TS"
+    local QOS_VOLUME_NAME="304-qos-volume-$TS"
     
     # QoS 볼륨 타입 ID 확인
     if [[ -z "$CINDER_QOS_VOLUME_TYPE_ID" ]]; then
@@ -278,7 +278,7 @@ create_cinder_resources() {
   # [6] QoS용 DHCP 인스턴스 생성
   create_qos_dhcp_instance() {
     local TS=$(date +%y%m%d%H%M)
-    local QOS_INSTANCE_NAME="304bqa-qos-$TS"
+    local QOS_INSTANCE_NAME="304-qos-$TS"
     
     local resp
     resp=$(safe_curl "QoS용 DHCP 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -453,7 +453,7 @@ create_cinder_resources() {
   # [10] Cinder용 공유 가능 볼륨 타입 생성
   create_cinder_shared_volume_type() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_VOLUME_TYPE_NAME="304bqa-cinder-shared-voltype-$TS"
+    local CINDER_VOLUME_TYPE_NAME="304-cinder-shared-voltype-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 공유 가능 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
@@ -495,7 +495,7 @@ create_cinder_resources() {
   # [3] Cinder용 DHCP 인스턴스 1 생성
   create_cinder_dhcp_instance1() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_INSTANCE_NAME1="304bqa-shared1-$TS"
+    local CINDER_INSTANCE_NAME1="304-shared1-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 DHCP 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -560,7 +560,7 @@ create_cinder_resources() {
   # [4] Cinder용 DHCP 인스턴스 2 생성
   create_cinder_dhcp_instance2() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_INSTANCE_NAME2="304bqa-shared2-$TS"
+    local CINDER_INSTANCE_NAME2="304-shared2-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 DHCP 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -625,7 +625,7 @@ create_cinder_resources() {
   # [5] Cinder용 DHCP 인스턴스 생성 (기존 함수명 변경)
   create_cinder_dhcp_instance() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_INSTANCE_NAME="304bqa-snap-$TS"
+    local CINDER_INSTANCE_NAME="304-snap-$TS"
     
     local resp
     resp=$(safe_curl "Cinder용 DHCP 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -772,7 +772,7 @@ create_cinder_resources() {
   # [2.3] 공유 가능 볼륨 생성 (인스턴스 연결용)
   create_shared_volume_for_instances() {
     local TS=$(date +%y%m%d%H%M)
-    local SHARED_VOLUME_NAME="304bqa-cinder-shared-vol-$TS"
+    local SHARED_VOLUME_NAME="304-cinder-shared-vol-$TS"
     
     local resp
     resp=$(safe_curl "공유 가능 볼륨 생성 (인스턴스 연결용)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
@@ -957,7 +957,7 @@ create_cinder_resources() {
   # [2] Cinder용 DHCP 인스턴스의 볼륨 스냅샷 생성
   create_cinder_volume_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local VOLUME_SNAPSHOT_NAME="304bqa-snap-$TS-vol-snap"
+    local VOLUME_SNAPSHOT_NAME="304-snap-$TS-vol-snap"
     
     # Cinder 인스턴스의 볼륨 ID 확인
     if [[ -z "$CINDER_VOLUME_ID" ]]; then
@@ -1003,7 +1003,7 @@ create_cinder_resources() {
   # [3] Cinder 볼륨 스냅샷으로부터 인스턴스 생성
   create_instance_from_cinder_volume_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local CINDER_VOL_SNAP_INSTANCE_NAME="304bqa-vol-snap-$TS"
+    local CINDER_VOL_SNAP_INSTANCE_NAME="304-vol-snap-$TS"
     
     # Cinder 볼륨 스냅샷 ID 확인
     if [[ -z "$CINDER_VOLUME_SNAPSHOT_ID" ]]; then

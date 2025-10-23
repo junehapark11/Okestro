@@ -72,6 +72,7 @@ while true; do
 CONTRABASS 3.0.4 AUTOMATION MENU >
 
  1) CONTRABASS 3.0.4
+ 2) Request Token
  0) Exit TEST
 ----------------------------------------------------------------------
 EOF
@@ -89,6 +90,16 @@ EOF
           esac
         done
         cd ..
+        ;;
+      2)
+        clear
+        echo "🔑 [INFO] Running Token Issue Script..."
+        bash ./contrabass_3.0.4/cb_token_issue.sh >/dev/tty
+        echo ""
+        echo "✅ 토큰 발급 절차 완료. 메뉴로 돌아갑니다..."
+        sleep 1
+        clear
+        continue
         ;;
       0)
         echo "🔚 Exiting Test"

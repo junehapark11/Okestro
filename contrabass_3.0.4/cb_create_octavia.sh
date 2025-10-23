@@ -44,9 +44,9 @@ create_octavia_resources() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  OCTAVIA_INSTANCE1_NAME="304bqa-lb1-$TS"      # 20자
-  OCTAVIA_INSTANCE2_NAME="304bqa-lb2-$TS"      # 20자
-  LB_NAME="304bqa-lb-$TS"                      # 17자
+  OCTAVIA_INSTANCE1_NAME="304-lb1-$TS"      # 20자
+  OCTAVIA_INSTANCE2_NAME="304-lb2-$TS"      # 20자
+  LB_NAME="304-lb-$TS"                      # 17자
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
@@ -219,9 +219,9 @@ create_octavia_resources() {
   create_load_balancer() {
     local resp
     local TS=$(date +%y%m%d%H%M)
-    local LISTENER_NAME="304bqa-lb-listener-$TS"
-    local POOL_NAME="304bqa-lb-pool-$TS"
-    local HEALTH_MONITOR_NAME="304bqa-lb-health-$TS"
+    local LISTENER_NAME="304-lb-listener-$TS"
+    local POOL_NAME="304-lb-pool-$TS"
+    local HEALTH_MONITOR_NAME="304-lb-health-$TS"
     
     resp=$(safe_curl "로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
       "loadBalancerCreateRequest": {

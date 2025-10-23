@@ -30,9 +30,50 @@ create_nova_resources() {
   try_step() {
     local step_desc="$1"
     shift
+    echo ""
     echo "➡️ $step_desc"
+    echo "──────────────────────────────────────────────────────────"
     ((total++))
 
+    # 💡 STEP 1: 토큰 자동 갱신
+    echo "🔄 [TOKEN] Refreshing before this step..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+      echo "✅ 토큰 갱신 성공"
+    else
+      echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+      if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+        echo "✅ 새로운 토큰 발급 성공"
+      else
+        echo "❌ 토큰 발급도 실패, 이 단계를 건너뜀"
+        ((fail++))
+        failed_steps+=("$step_desc")
+        echo "──────────────────────────────────────────────────────────"
+        echo ""
+        return 1
+      fi
+    fi
+    
+    # 💡 STEP 2: 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 💡 STEP 3: 토큰 유효성 확인
+    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
+      if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+        source "$SCRIPT_DIR/env.sh"
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+      else
+        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
+        ((fail++))
+        failed_steps+=("$step_desc")
+        echo "──────────────────────────────────────────────────────────"
+        echo ""
+        return 1
+      fi
+    fi
+
+    # 💡 STEP 4: 실제 단계 함수 실행
     if "$@"; then
       ((success++))
     else
@@ -40,13 +81,14 @@ create_nova_resources() {
       failed_steps+=("$step_desc")
     fi
 
+    echo "──────────────────────────────────────────────────────────"
     echo ""
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  INSTANCE_NAME1="304bqa-dhcp-qemu-$TS"      # 27자 (30자 이하)
-  INSTANCE_NAME2="304bqa-static-$TS"    # 23자 (30자 이하)
-  INSTANCE_NAME3="304bqa-nonstop-$TS"   # 24자 (30자 이하)
+  INSTANCE_NAME1="304-dhcp-qemu-$TS"      # 27자 (30자 이하)
+  INSTANCE_NAME2="304-static-$TS"    # 23자 (30자 이하)
+  INSTANCE_NAME3="304-nonstop-$TS"   # 24자 (30자 이하)
   
   # 대기 시간 설정 (초 단위)
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
@@ -637,7 +679,7 @@ create_nova_resources() {
   # 16. 인스턴스 1 스냅샷 생성
   create_instance1_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    local SNAPSHOT_NAME="snapshot-304bqa-dhcp-qemu-$TS"
+    local SNAPSHOT_NAME="snapshot-304-dhcp-qemu-$TS"
     
     local resp
     resp=$(safe_curl "인스턴스 1 스냅샷 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/snapshots" -d '{
@@ -683,7 +725,7 @@ create_nova_resources() {
   # 19. 스냅샷으로부터 인스턴스 생성
   create_instance_from_snapshot() {
     local TS=$(date +%y%m%d%H%M)
-    SNAP_INSTANCE_NAME="snap-304bqa-dhcp-qemu-$TS"
+    SNAP_INSTANCE_NAME="snap-304-dhcp-qemu-$TS"
     
     # 스냅샷 ID 확인
     if [[ -z "$SNAPSHOT_ID" ]]; then
@@ -1041,7 +1083,7 @@ else:
   # [27] 배치 그룹 생성
   create_server_group() {
     local TS=$(date +%y%m%d%H%M)
-    BATCH_GROUP_NAME="304bqa-batch-group-$TS"
+    BATCH_GROUP_NAME="304-batch-group-$TS"
     
     local resp
     resp=$(safe_curl "배치 그룹 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/server-groups" -d '{
@@ -1101,7 +1143,7 @@ else:
     
     # 호스트 개수+1 개만큼 인스턴스 생성
     for i in $(seq 1 $instances_to_create); do
-      BATCH_INSTANCE_NAME="304bqa-batch-$TS-$i"
+      BATCH_INSTANCE_NAME="304-batch-$TS-$i"
       
       echo "  - [$i/$instances_to_create] 인스턴스 생성 중: $BATCH_INSTANCE_NAME"
       
@@ -1398,6 +1440,24 @@ check_instance_status() {
   local max_attempts=60  # 5분 대기 (60회 × 5초)
   local interval=5
   
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before status check..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+    echo "✅ 토큰 갱신 성공"
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      echo "✅ 새로운 토큰 발급 성공"
+    else
+      echo "❌ 토큰 발급도 실패, 상태 확인을 건너뜀"
+      return 1
+    fi
+  fi
+  
+  # 최신 env 즉시 반영
+  source "$SCRIPT_DIR/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  
   echo "⏳ 인스턴스 상태 확인 중... (최대 5분)"
   for i in $(seq 1 $max_attempts); do
     local resp status
@@ -1423,6 +1483,25 @@ check_instance_status() {
 # Soft Reboot 함수
 soft_reboot_instance() {
   local server_id="$1"
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before soft reboot..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+    echo "✅ 토큰 갱신 성공"
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      echo "✅ 새로운 토큰 발급 성공"
+    else
+      echo "❌ 토큰 발급도 실패, soft reboot을 건너뜀"
+      return 1
+    fi
+  fi
+  
+  # 최신 env 즉시 반영
+  source "$SCRIPT_DIR/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  
   echo "🔄 Soft Reboot 실행 중..."
   
   local resp
@@ -1453,6 +1532,25 @@ soft_reboot_instance() {
 # Hard Reboot 함수
 hard_reboot_instance() {
   local server_id="$1"
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before hard reboot..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+    echo "✅ 토큰 갱신 성공"
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      echo "✅ 새로운 토큰 발급 성공"
+    else
+      echo "❌ 토큰 발급도 실패, hard reboot을 건너뜀"
+      return 1
+    fi
+  fi
+  
+  # 최신 env 즉시 반영
+  source "$SCRIPT_DIR/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  
   echo "🔄 Hard Reboot 실행 중..."
   
   local resp
@@ -1483,6 +1581,25 @@ hard_reboot_instance() {
 # Shutdown 함수
 shutdown_instance() {
   local server_id="$1"
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before shutdown..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+    echo "✅ 토큰 갱신 성공"
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      echo "✅ 새로운 토큰 발급 성공"
+    else
+      echo "❌ 토큰 발급도 실패, shutdown을 건너뜀"
+      return 1
+    fi
+  fi
+  
+  # 최신 env 즉시 반영
+  source "$SCRIPT_DIR/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  
   echo "🛑 Shutdown 실행 중..."
   
   local resp
@@ -1526,6 +1643,36 @@ shutdown_instance() {
 # 인스턴스 제어 테스트 메인 함수
 test_instance_control() {
   local script_start_time=$(date +%s)
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before instance control test..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+    echo "✅ 토큰 갱신 성공"
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      echo "✅ 새로운 토큰 발급 성공"
+    else
+      echo "❌ 토큰 발급도 실패, 인스턴스 제어 테스트를 건너뜀"
+      return 1
+    fi
+  fi
+  
+  # 최신 env 즉시 반영
+  source "$SCRIPT_DIR/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  
+  # 토큰 유효성 확인
+  if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+    echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      source "$SCRIPT_DIR/env.sh"
+      export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    else
+      echo "❌ 토큰 발급 실패, 인스턴스 제어 테스트를 건너뜀"
+      return 1
+    fi
+  fi
   
   echo ""
   echo "🎮 인스턴스 제어 테스트 시작"

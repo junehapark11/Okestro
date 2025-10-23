@@ -52,7 +52,7 @@ EOF
         create_nova_resources "$script_start_time"
         ;;
       3) 
-        create_nova_resources "$script_start_time"
+        create_nova2_resources "$script_start_time"
         ;;
       4) 
         create_cinder_resources "$script_start_time"
