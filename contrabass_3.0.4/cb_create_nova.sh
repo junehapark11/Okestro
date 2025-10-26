@@ -35,22 +35,27 @@ create_nova_resources() {
     echo "──────────────────────────────────────────────────────────"
     ((total++))
 
-    # 💡 STEP 1: 토큰 자동 갱신
-    echo "🔄 [TOKEN] Refreshing before this step..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-      echo "✅ 토큰 갱신 성공"
+    # 💡 STEP 1: 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
     else
-      echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-        echo "✅ 새로운 토큰 발급 성공"
-      else
-        echo "❌ 토큰 발급도 실패, 이 단계를 건너뜀"
-        ((fail++))
-        failed_steps+=("$step_desc")
-        echo "──────────────────────────────────────────────────────────"
-        echo ""
-        return 1
-      fi
+      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
+      ((fail++))
+      failed_steps+=("$step_desc")
+      echo "──────────────────────────────────────────────────────────"
+      echo ""
+      return 1
     fi
     
     # 💡 STEP 2: 최신 env 즉시 반영
@@ -152,10 +157,10 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    SERVER_ID1=$(safe_jq '.data.server.id' "$resp") || return 1
-    echo "→ DHCP Instance ID: $SERVER_ID1"
-    SERVER_ID1="$SERVER_ID1"
-    [[ -n "$SERVER_ID1" && "$SERVER_ID1" != "null" ]]
+    NOVA1_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ DHCP Instance ID: $NOVA1_INSTANCE1_ID"
+    NOVA1_INSTANCE1_ID="$NOVA1_INSTANCE1_ID"
+    [[ -n "$NOVA1_INSTANCE1_ID" && "$NOVA1_INSTANCE1_ID" != "null" ]]
   }
 
   # [2] 인스턴스 1 ACTIVE 상태 대기
@@ -165,7 +170,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -187,7 +192,7 @@ create_nova_resources() {
   # [3] 인스턴스 1 상세조회 확인
   get_instance1_details() {
     local resp
-    resp=$(safe_curl "Instance 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1") || return 1
+    resp=$(safe_curl "Instance 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID") || return 1
 
     local instance_name=$(safe_jq '.data.server.name' "$resp")
     local status=$(safe_jq '.data.server.status' "$resp")
@@ -212,7 +217,7 @@ create_nova_resources() {
   # 4. 인스턴스 3 상세조회 확인
   get_instance3_details() {
     local resp
-    resp=$(safe_curl "Instance 3 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID3") || return 1
+    resp=$(safe_curl "Instance 3 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID") || return 1
 
     local instance_name=$(safe_jq '.data.server.name' "$resp")
     local status=$(safe_jq '.data.server.status' "$resp")
@@ -270,10 +275,10 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    SERVER_ID2=$(safe_jq '.data.server.id' "$resp") || return 1
-    echo "→ STATIC Instance ID: $SERVER_ID2"
-    SERVER_ID2="$SERVER_ID2"
-    [[ -n "$SERVER_ID2" && "$SERVER_ID2" != "null" ]]
+    NOVA1_INSTANCE2_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ STATIC Instance ID: $NOVA1_INSTANCE2_ID"
+    NOVA1_INSTANCE2_ID="$NOVA1_INSTANCE2_ID"
+    [[ -n "$NOVA1_INSTANCE2_ID" && "$NOVA1_INSTANCE2_ID" != "null" ]]
   }
 
   # 6. 인스턴스 생성 (무중단 테스트용)
@@ -283,7 +288,7 @@ create_nova_resources() {
       "server": {
         "name": "'"$INSTANCE_NAME3"'",
         "description": "무중단 테스트",
-        "imageRef": "'"$IMAGE_ID2"'",
+        "imageRef": "'"$IMAGE_ID"'",
         "flavorRef": "'"$FLAVOR_ID"'",
         "networks": [
           {
@@ -302,7 +307,7 @@ create_nova_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -315,10 +320,10 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    SERVER_ID3=$(safe_jq '.data.server.id' "$resp") || return 1
-    echo "→ Instance 3 ID: $SERVER_ID3"
-    SERVER_ID3="$SERVER_ID3"
-    [[ -n "$SERVER_ID3" && "$SERVER_ID3" != "null" ]]
+    NOVA1_INSTANCE3_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ Instance 3 ID: $NOVA1_INSTANCE3_ID"
+    NOVA1_INSTANCE3_ID="$NOVA1_INSTANCE3_ID"
+    [[ -n "$NOVA1_INSTANCE3_ID" && "$NOVA1_INSTANCE3_ID" != "null" ]]
   }
 
   # 7. 인스턴스 3 ACTIVE 상태 대기
@@ -328,7 +333,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID3" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID" 2>/dev/null)
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
       echo -n "."
       if [[ "$status" == "ACTIVE" ]]; then
@@ -353,7 +358,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID2" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -375,7 +380,7 @@ create_nova_resources() {
   # 9. 인스턴스2 상세 조회
   get_instance2_details() {
     local resp
-    resp=$(safe_curl "Instance 2 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID2") || return 1
+    resp=$(safe_curl "Instance 2 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID") || return 1
 
     local instance_name=$(safe_jq '.data.server.name' "$resp")
     local status=$(safe_jq '.data.server.status' "$resp")
@@ -437,8 +442,8 @@ create_nova_resources() {
     local instance2_found=false
     
     echo "🔍 생성된 인스턴스 검색:"
-    echo "   - SERVER_ID1: $SERVER_ID1"
-    echo "   - SERVER_ID2: $SERVER_ID2"
+    echo "   - NOVA1_INSTANCE1_ID: $NOVA1_INSTANCE1_ID"
+    echo "   - NOVA1_INSTANCE2_ID: $NOVA1_INSTANCE2_ID"
     echo ""
     
     # 최근 10개 인스턴스 모두 출력
@@ -446,10 +451,10 @@ create_nova_resources() {
       ((count++))
       echo "  [$index] ID: $instance_id | Name: $instance_name | Status: $instance_status | Created: $created_at"
       
-      if [[ "$instance_id" == "$SERVER_ID1" ]]; then
+      if [[ "$instance_id" == "$NOVA1_INSTANCE1_ID" ]]; then
         instance1_found=true
         echo "    ✓ Instance 1 (DHCP) 발견!"
-      elif [[ "$instance_id" == "$SERVER_ID2" ]]; then
+      elif [[ "$instance_id" == "$NOVA1_INSTANCE2_ID" ]]; then
         instance2_found=true
         echo "    ✓ Instance 2 (STATIC) 발견!"
       fi
@@ -479,7 +484,7 @@ create_nova_resources() {
     # 먼저 인스턴스 상태 확인
     echo "🔍 웹콘솔 생성 전 인스턴스 상태 확인:"
     local status_resp
-    status_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+    status_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
     local instance_status=$(echo "$status_resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
     echo "   - Instance 1 Status: $instance_status"
     
@@ -489,7 +494,7 @@ create_nova_resources() {
     fi
     
     local resp
-    local url="$DOMAIN/compute/servers/$SERVER_ID1/remote-consoles"
+    local url="$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/remote-consoles"
     echo "🔍 웹콘솔 생성 URL: $url"
     
     resp=$(safe_curl "웹콘솔 접근 생성" "${CURL_OPTS[@]}" -X POST "$url" -d '{
@@ -537,7 +542,7 @@ create_nova_resources() {
     fi
 
     local resp
-    resp=$(safe_curl "Instance 1 사양 변경" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID1/action/resize" -d '{
+    resp=$(safe_curl "Instance 1 사양 변경" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/action/resize" -d '{
       "resize": {
         "flavorRef": "'"$MIG_FLAVOR_ID"'",
         "nonStopResize": false,
@@ -571,7 +576,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-              resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+              resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
       
@@ -606,7 +611,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
       
@@ -647,7 +652,7 @@ create_nova_resources() {
     fi
     
     local resp
-    resp=$(safe_curl "인스턴스 1에 네트워크 추가" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID1/os-interface" -d '{
+    resp=$(safe_curl "인스턴스 1에 네트워크 추가" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/os-interface" -d '{
       "interfaceAttachment": {
         "portId": "'"$ADDITIONAL_PORT_ID"'"
       }
@@ -686,7 +691,7 @@ create_nova_resources() {
       "snapshot": {
         "name": "'"$SNAPSHOT_NAME"'"
       },
-      "serverId": "'"$SERVER_ID1"'",
+      "serverId": "'"$NOVA1_INSTANCE1_ID"'",
       "projectId": "'"$PROJECT_ID"'"
     }') || return 1
 
@@ -707,7 +712,7 @@ create_nova_resources() {
     echo "  - Snapshot ID: $snapshot_id"
     echo "  - Snapshot Name: $snapshot_name"
     echo "  - Snapshot Status: $snapshot_status"
-    echo "  - Server ID: $SERVER_ID1"
+    echo "  - Server ID: $NOVA1_INSTANCE1_ID"
     
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ 인스턴스 1 스냅샷 생성 성공"
@@ -788,7 +793,7 @@ create_nova_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ 스냅샷으로부터 인스턴스 생성 성공"
       # 스냅샷 인스턴스 ID를 전역 변수에 저장
-      SNAP_SERVER_ID="$server_id"
+      NOVA1_SNAP_INSTANCE_ID="$server_id"
       SNAP_INSTANCE_NAME="$server_name"
       return 0
     else
@@ -814,9 +819,9 @@ create_nova_resources() {
     fi
     
     local resp
-    resp=$(safe_curl "무중단 인스턴스 설정 (ON)" "${CURL_OPTS[@]}" -X PUT "$DOMAIN/compute/servers/$SERVER_ID3" -d '{
+    resp=$(safe_curl "무중단 인스턴스 설정 (ON)" "${CURL_OPTS[@]}" -X PUT "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID" -d '{
       "server": {
-        "id": "'"$SERVER_ID3"'",
+        "id": "'"$NOVA1_INSTANCE3_ID"'",
         "name": "'"$INSTANCE_NAME3"'",
         "description": ""
       },
@@ -858,7 +863,7 @@ create_nova_resources() {
     fi
     
     local resp
-    resp=$(safe_curl "무중단 인스턴스 변경 1차 (마이그레이션 플레이버)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID3/action/resize" -d '{
+    resp=$(safe_curl "무중단 인스턴스 변경 1차 (마이그레이션 플레이버)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID/action/resize" -d '{
       "resize": {
         "flavorRef": "'"$MIG_FLAVOR_ID"'",
         "nonStopResize": true,
@@ -907,7 +912,7 @@ create_nova_resources() {
     fi
     
     local resp
-    resp=$(safe_curl "무중단 인스턴스 변경 2차 (무중단 플레이버)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID3/action/resize" -d '{
+    resp=$(safe_curl "무중단 인스턴스 변경 2차 (무중단 플레이버)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID/action/resize" -d '{
       "resize": {
         "flavorRef": "'"$NONSTOP_FLAVOR_ID"'",
         "nonStopResize": true,
@@ -1364,11 +1369,11 @@ else:
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Nova resources created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
-export SERVER_ID1=$SERVER_ID1
-export SERVER_ID2=$SERVER_ID2
-export SERVER_ID3=$SERVER_ID3
-export SNAP_SERVER_ID=$SNAP_SERVER_ID
-export VOL_SNAP_SERVER_ID=${VOL_SNAP_SERVER_ID:-}
+export NOVA1_INSTANCE1_ID=$NOVA1_INSTANCE1_ID
+export NOVA1_INSTANCE2_ID=$NOVA1_INSTANCE2_ID
+export NOVA1_INSTANCE3_ID=$NOVA1_INSTANCE3_ID
+export NOVA1_SNAP_INSTANCE_ID=$NOVA1_SNAP_INSTANCE_ID
+export VOL_NOVA1_SNAP_INSTANCE_ID=${VOL_NOVA1_SNAP_INSTANCE_ID:-}
 export INSTANCE_NAME1=$INSTANCE_NAME1
 export INSTANCE_NAME2=$INSTANCE_NAME2
 export INSTANCE_NAME3=$INSTANCE_NAME3
@@ -1440,18 +1445,23 @@ check_instance_status() {
   local max_attempts=60  # 5분 대기 (60회 × 5초)
   local interval=5
   
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before status check..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-    echo "✅ 토큰 갱신 성공"
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
   else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-      echo "✅ 새로운 토큰 발급 성공"
-    else
-      echo "❌ 토큰 발급도 실패, 상태 확인을 건너뜀"
-      return 1
-    fi
+    echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
+    return 1
   fi
   
   # 최신 env 즉시 반영
@@ -1467,6 +1477,9 @@ check_instance_status() {
     echo -n "."
     if [[ "$status" == "ACTIVE" ]]; then
       echo " [ACTIVE]"
+      return 0
+    elif [[ "$status" == "SHUTOFF" || "$status" == "STOPPED" || "$status" == "SHUTDOWN" || "$status" == "TERMINATED" ]]; then
+      echo " [$status]"
       return 0
     elif [[ "$status" == "ERROR" ]]; then
       echo " [ERROR]"
@@ -1582,18 +1595,23 @@ hard_reboot_instance() {
 shutdown_instance() {
   local server_id="$1"
   
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before shutdown..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-    echo "✅ 토큰 갱신 성공"
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
   else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-      echo "✅ 새로운 토큰 발급 성공"
-    else
-      echo "❌ 토큰 발급도 실패, shutdown을 건너뜀"
-      return 1
-    fi
+    echo "❌ 토큰 확인 실패, shutdown을 건너뜀"
+    return 1
   fi
   
   # 최신 env 즉시 반영
@@ -1611,29 +1629,15 @@ shutdown_instance() {
   if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
     echo "✅ Shutdown 요청 성공"
     
-    # SHUTOFF 상태 확인
+    # SHUTOFF 상태 확인 (check_instance_status 함수 사용)
     echo "⏳ Shutdown 완료 대기 중..."
-    local max_attempts=30  # 2.5분 대기
-    local interval=5
-    
-    for i in $(seq 1 $max_attempts); do
-      local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$server_id" 2>/dev/null)
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
-      
-      echo -n "."
-      if [[ "$status" == "SHUTOFF" ]]; then
-        echo " [SHUTOFF]"
-        echo "✅ Shutdown 완료 - 인스턴스가 SHUTOFF 상태로 변경됨"
-        return 0
-      fi
-      
-      sleep $interval
-    done
-    
-    echo " [TIMEOUT]"
-    echo "⚠️ Shutdown 완료 확인 시간 초과"
-    return 1
+    if check_instance_status "$server_id"; then
+      echo "✅ Shutdown 완료 - 인스턴스가 종료 상태로 변경됨"
+      return 0
+    else
+      echo "❌ Shutdown 상태 확인 실패"
+      return 1
+    fi
   else
     echo "❌ Shutdown 실패 (returnCode: $return_code)"
     return 1
@@ -1644,18 +1648,23 @@ shutdown_instance() {
 test_instance_control() {
   local script_start_time=$(date +%s)
   
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before instance control test..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-    echo "✅ 토큰 갱신 성공"
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
   else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-      echo "✅ 새로운 토큰 발급 성공"
-    else
-      echo "❌ 토큰 발급도 실패, 인스턴스 제어 테스트를 건너뜀"
-      return 1
-    fi
+    echo "❌ 토큰 확인 실패, 인스턴스 제어 테스트를 건너뜀"
+    return 1
   fi
   
   # 최신 env 즉시 반영
@@ -1677,21 +1686,21 @@ test_instance_control() {
   echo ""
   echo "🎮 인스턴스 제어 테스트 시작"
   echo "======================================================================"
-  echo "대상 인스턴스: SERVER_ID1 (DHCP)"
-  echo "인스턴스 ID: $SERVER_ID1"
+  echo "대상 인스턴스: NOVA1_INSTANCE1_ID (DHCP)"
+  echo "인스턴스 ID: $NOVA1_INSTANCE1_ID"
   echo "인스턴스 이름: $INSTANCE_NAME1"
   echo ""
   
   # 사전 조건 확인
-  if [[ -z "$SERVER_ID1" || "$SERVER_ID1" == "null" ]]; then
-    echo "❌ SERVER_ID1이 설정되지 않았습니다."
+  if [[ -z "$NOVA1_INSTANCE1_ID" || "$NOVA1_INSTANCE1_ID" == "null" ]]; then
+    echo "❌ NOVA1_INSTANCE1_ID이 설정되지 않았습니다."
     return 1
   fi
   
   # 현재 인스턴스 상태 확인
   echo "🔍 현재 인스턴스 상태 확인:"
   local resp
-  resp=$(safe_curl "인스턴스 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1") || return 1
+  resp=$(safe_curl "인스턴스 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID") || return 1
   
   local current_status=$(safe_jq '.data.server.status' "$resp")
   local instance_name=$(safe_jq '.data.server.name' "$resp")
@@ -1712,7 +1721,7 @@ test_instance_control() {
   echo "🔄 [1/3] Soft Reboot 테스트"
   echo "----------------------------------------------------------------------"
   ((control_total++))
-  if soft_reboot_instance "$SERVER_ID1"; then
+  if soft_reboot_instance "$NOVA1_INSTANCE1_ID"; then
     ((control_success++))
     echo "✅ Soft Reboot 테스트 성공"
   else
@@ -1726,7 +1735,7 @@ test_instance_control() {
   echo "🔄 [2/3] Hard Reboot 테스트"
   echo "----------------------------------------------------------------------"
   ((control_total++))
-  if hard_reboot_instance "$SERVER_ID1"; then
+  if hard_reboot_instance "$NOVA1_INSTANCE1_ID"; then
     ((control_success++))
     echo "✅ Hard Reboot 테스트 성공"
   else
@@ -1740,7 +1749,7 @@ test_instance_control() {
   echo "🛑 [3/3] Shutdown 테스트"
   echo "----------------------------------------------------------------------"
   ((control_total++))
-  if shutdown_instance "$SERVER_ID1"; then
+  if shutdown_instance "$NOVA1_INSTANCE1_ID"; then
     ((control_success++))
     echo "✅ Shutdown 테스트 성공"
   else

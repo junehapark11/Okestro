@@ -16,6 +16,44 @@ delete_and_count() {
   ((total++))  # 총 시도 횟수 증가
 
   echo "$desc"
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before delete..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
+    echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+      echo "✅ 새로운 토큰 발급 성공"
+      # 환경변수 재로드 (새로 발급된 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
+      ((fail++))
+      failed_steps+=("$desc")
+      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
+      echo ""
+      return
+    fi
+  fi
 
   # DELETE 요청 실행
   resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
@@ -105,16 +143,16 @@ delete_octavia_resources() {
   # 삭제 대상 리소스 목록 (의존성 순서 고려)
   local deletes=()
   
+  # 인스턴스 삭제 목록 추가 (Nova 스크립트와 동일한 방식)
+  deletes+=("🗑️ [1] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
+  deletes+=("🗑️ [2] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
+  
   # 로드밸런서 ID가 있으면 삭제 목록에 추가
   if [[ -n "$LOAD_BALANCER_ID" && "$LOAD_BALANCER_ID" != "null" && "$LOAD_BALANCER_ID" != "" ]]; then
-    deletes+=("🗑️ [1] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE")
+    deletes+=("🗑️ [3] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE")
   else
     echo "⚠️ 로드밸런서 ID가 없어 로드밸런서 삭제를 건너뜁니다."
   fi
-  
-  # 인스턴스 삭제 목록 추가 (Nova 스크립트와 동일한 방식)
-  deletes+=("🗑️ [2] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
-  deletes+=("🗑️ [3] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
 
   # 각 리소스에 대해 DELETE 요청 수행
   for entry in "${deletes[@]}"; do

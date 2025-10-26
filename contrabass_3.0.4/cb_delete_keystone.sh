@@ -53,6 +53,25 @@ delete_keystone_resources() {
 
   # [1] 쿼터 테스트 인스턴스 삭제
   delete_quota_instances() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+      return 1
+    fi
+    
     local resp
     local deleted_count=0
     
@@ -91,6 +110,25 @@ delete_keystone_resources() {
 
   # [2] 쿼터 테스트 보안 그룹 삭제
   delete_quota_security_group() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+      return 1
+    fi
+    
     local resp
     if [[ -n "$QUOTA_SG_ID" ]]; then
       # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
@@ -120,6 +158,25 @@ delete_keystone_resources() {
 
   # [3] 쿼터 테스트 프로젝트 삭제
   delete_quota_project() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+      return 1
+    fi
+    
     local resp
     if [[ -n "$QUOTA_PROJECT_ID" ]]; then
       resp=$(safe_curl "쿼터 테스트 프로젝트 삭제" "${CURL_OPTS[@]}" -X DELETE "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d "{\"projectIds\":[\"$QUOTA_PROJECT_ID\"]}")

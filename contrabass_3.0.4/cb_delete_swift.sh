@@ -16,6 +16,29 @@ delete_and_count() {
   ((total++))  # 총 시도 횟수 증가
 
   echo "$desc"
+  
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+    ((fail++))
+    failed_steps+=("$desc")
+    echo "❌ 삭제 실패: 토큰 확인 실패" >&2
+    echo ""
+    return
+  fi
 
   # DELETE 요청 실행
   resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
@@ -24,6 +47,8 @@ delete_and_count() {
   echo "🔍 curl 요청 정보:"
   echo "URL: $url"
   echo "Payload: $data"
+  echo "🔍 응답 내용:"
+  echo "$resp"
  
   # 응답이 없거나 curl 실패 시 실패로 처리
   if [[ -z "$resp" ]]; then
@@ -84,13 +109,7 @@ delete_swift_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  # ids.env 파일 로드
-  if [[ -f "$SCRIPT_DIR/ids.env" ]]; then
-    source "$SCRIPT_DIR/ids.env"
-    echo "✅ ids.env 파일이 로드되었습니다."
-  else
-    echo "⚠️ ids.env 파일이 존재하지 않습니다."
-  fi
+  # ids.env 파일은 이미 cb_main.sh에서 로드됨
 
   echo "🗑️ Swift 리소스 삭제 시작"
   echo ""
@@ -125,25 +144,25 @@ delete_swift_resources() {
     echo ""
   fi
 
-  # [4] 볼륨 백업 삭제 (수동 백업)
-  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
-    echo "⏳ 자동 백업 삭제 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"
-    delete_and_count "볼륨 백업 삭제 (수동 백업)" \
-      "$DOMAIN/block-storage/volumes/backups" \
-      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
-  else
-    echo "⚠️ 삭제할 수동 백업이 없음"
-    echo ""
-  fi
-
-  # [5] 복원된 볼륨 삭제
+  # [4] 복원된 볼륨 삭제
   if [[ -n "$SWIFT_RESTORED_VOLUME_ID" ]]; then
-    echo "⏳ 백업 삭제 후 안정화 대기 중..."; sleep 5; echo " (5초 대기 완료)"
+    echo "⏳ 인스턴스 삭제 후 안정화 대기 중..."; sleep 5; echo " (5초 대기 완료)"
     delete_and_count "복원된 볼륨 삭제" \
       "$DOMAIN/block-storage/volumes" \
       "{\"volumeIds\":[\"$SWIFT_RESTORED_VOLUME_ID\"]}"
   else
     echo "⚠️ 삭제할 복원된 볼륨이 없음"
+    echo ""
+  fi
+
+  # [5] 볼륨 백업 삭제 (수동 백업) - 마지막으로 이동
+  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
+    echo "⏳ 모든 리소스 삭제 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"
+    delete_and_count "볼륨 백업 삭제 (수동 백업)" \
+      "$DOMAIN/block-storage/volumes/backups" \
+      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
+  else
+    echo "⚠️ 삭제할 수동 백업이 없음"
     echo ""
   fi
 

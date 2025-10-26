@@ -51,7 +51,7 @@ create_cinder_resources() {
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - SG_NAME: $SG_NAME"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
-    echo "   - IMAGE_ID2: $IMAGE_ID2"
+    echo "   - IMAGE_ID2: $IMAGE_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
@@ -244,7 +244,7 @@ create_cinder_resources() {
         "ownerProjectId": "'"$PROJECT_ID"'",
         "size": 10,
         "volumeTypeId": "'"$CINDER_QOS_VOLUME_TYPE_ID"'",
-        "imageId": "'"$IMAGE_ID2"'"
+        "imageId": "'"$IMAGE_ID"'"
       }
     }') || return 1
 
@@ -277,6 +277,25 @@ create_cinder_resources() {
 
   # [6] QoS용 DHCP 인스턴스 생성
   create_qos_dhcp_instance() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
+      return 1
+    fi
+    
     local TS=$(date +%y%m%d%H%M)
     local QOS_INSTANCE_NAME="304-qos-$TS"
     
@@ -304,7 +323,7 @@ create_cinder_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -335,7 +354,7 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ QoS용 DHCP 인스턴스 생성 성공"
       # QoS 인스턴스 ID를 전역 변수에 저장
-      QOS_SERVER_ID="$server_id"
+      QOS_INSTANCE_ID="$server_id"
       QOS_INSTANCE_NAME="$server_name"
       return 0
     else
@@ -351,7 +370,7 @@ create_cinder_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$QOS_SERVER_ID" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$QOS_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -404,13 +423,13 @@ create_cinder_resources() {
       return 1
     fi
     
-    if [[ -z "$QOS_SERVER_ID" ]]; then
+    if [[ -z "$QOS_INSTANCE_ID" ]]; then
       echo "❌ QoS 인스턴스 ID가 없습니다. QoS 인스턴스 생성을 먼저 실행해주세요."
       return 1
     fi
     
     local resp
-    resp=$(safe_curl "QoS 볼륨을 인스턴스에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID/server/$QOS_SERVER_ID/action/attach-server" -d '{}') || return 1
+    resp=$(safe_curl "QoS 볼륨을 인스턴스에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID/server/$QOS_INSTANCE_ID/action/attach-server" -d '{}') || return 1
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -418,7 +437,7 @@ create_cinder_resources() {
     echo "→ QoS 볼륨을 인스턴스에 연결 결과:"
     echo "  - Return Code: $return_code"
     echo "  - Volume ID: $QOS_VOLUME_ID"
-    echo "  - Instance ID: $QOS_SERVER_ID"
+    echo "  - Instance ID: $QOS_INSTANCE_ID"
     
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ QoS 볼륨을 인스턴스에 연결 성공"
@@ -521,7 +540,7 @@ create_cinder_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -548,7 +567,7 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ Cinder용 DHCP 인스턴스 1 생성 성공"
       # 인스턴스 ID를 전역 변수에 저장
-      CINDER_SERVER_ID1="$server_id"
+      CINDER_INSTANCE_ID1="$server_id"
       CINDER_INSTANCE_NAME1="$server_name"
       return 0
     else
@@ -586,7 +605,7 @@ create_cinder_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -613,7 +632,7 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ Cinder용 DHCP 인스턴스 2 생성 성공"
       # 인스턴스 ID를 전역 변수에 저장
-      CINDER_SERVER_ID2="$server_id"
+      CINDER_INSTANCE_ID2="$server_id"
       CINDER_INSTANCE_NAME2="$server_name"
       return 0
     else
@@ -651,7 +670,7 @@ create_cinder_resources() {
             "deleteOnTermination": true,
             "destinationType": "volume",
             "sourceType": "image",
-            "uuid": "'"$IMAGE_ID2"'",
+            "uuid": "'"$IMAGE_ID"'",
             "bootIndex": 0
           }
         ],
@@ -682,7 +701,7 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ Cinder용 DHCP 인스턴스 생성 성공"
       # Cinder 인스턴스 ID를 전역 변수에 저장
-      CINDER_SERVER_ID="$server_id"
+      CINDER_INSTANCE_ID="$server_id"
       CINDER_INSTANCE_NAME="$server_name"
       return 0
     else
@@ -698,7 +717,7 @@ create_cinder_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -724,7 +743,7 @@ create_cinder_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID1" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID1" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -750,7 +769,7 @@ create_cinder_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID2" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID2" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -782,7 +801,7 @@ create_cinder_resources() {
         "ownerProjectId": "'"$PROJECT_ID"'",
         "size": 10,
         "volumeTypeId": "'"$CINDER_VOLUME_TYPE_ID"'",
-        "imageId": "'"$IMAGE_ID2"'"
+        "imageId": "'"$IMAGE_ID"'"
       }
     }') || return 1
 
@@ -841,7 +860,7 @@ create_cinder_resources() {
   # [2.5] 공유 가능 볼륨을 인스턴스 1에 연결
   attach_shared_volume_to_instance1() {
     local resp
-    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 1에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_SERVER_ID1/action/attach-server" -d '{}') || return 1
+    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 1에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID1/action/attach-server" -d '{}') || return 1
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -849,7 +868,7 @@ create_cinder_resources() {
     echo "→ 공유 가능 볼륨을 인스턴스 1에 연결 결과:"
     echo "  - Return Code: $return_code"
     echo "  - Volume ID: $SHARED_VOLUME_FOR_INSTANCES_ID"
-    echo "  - Instance ID: $CINDER_SERVER_ID1"
+    echo "  - Instance ID: $CINDER_INSTANCE_ID1"
     
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ 공유 가능 볼륨을 인스턴스 1에 연결 성공"
@@ -898,7 +917,7 @@ create_cinder_resources() {
     fi
     
     local resp
-    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 2에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_SERVER_ID2/action/attach-server" -d '{}') || return 1
+    resp=$(safe_curl "공유 가능 볼륨을 인스턴스 2에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID2/action/attach-server" -d '{}') || return 1
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -906,7 +925,7 @@ create_cinder_resources() {
     echo "→ 공유 가능 볼륨을 인스턴스 2에 연결 결과:"
     echo "  - Return Code: $return_code"
     echo "  - Volume ID: $SHARED_VOLUME_FOR_INSTANCES_ID"
-    echo "  - Instance ID: $CINDER_SERVER_ID2"
+    echo "  - Instance ID: $CINDER_INSTANCE_ID2"
     
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ 공유 가능 볼륨을 인스턴스 2에 연결 성공"
@@ -936,7 +955,7 @@ create_cinder_resources() {
   # [3] Cinder 인스턴스 상세조회 (볼륨 ID 조회)
   get_cinder_instance_details() {
     local resp
-    resp=$(safe_curl "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_SERVER_ID") || return 1
+    resp=$(safe_curl "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID") || return 1
 
     local instance_name=$(safe_jq '.data.server.name' "$resp")
     local status=$(safe_jq '.data.server.status' "$resp")
@@ -1063,7 +1082,7 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ Cinder 볼륨 스냅샷으로부터 인스턴스 생성 성공"
       # Cinder 볼륨 스냅샷 인스턴스 ID를 전역 변수에 저장
-      CINDER_VOL_SNAP_SERVER_ID="$server_id"
+      CINDER_VOL_SNAP_INSTANCE_ID="$server_id"
       CINDER_VOL_SNAP_INSTANCE_NAME="$server_name"
       return 0
     else
@@ -1079,7 +1098,7 @@ create_cinder_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_VOL_SNAP_SERVER_ID" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_VOL_SNAP_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -1135,21 +1154,21 @@ export CINDER_QOS_VOLUME_TYPE_ID=$CINDER_QOS_VOLUME_TYPE_ID
 export CINDER_QOS_VOLUME_TYPE_NAME=$CINDER_QOS_VOLUME_TYPE_NAME
 export QOS_VOLUME_ID=$QOS_VOLUME_ID
 export QOS_VOLUME_NAME=$QOS_VOLUME_NAME
-export QOS_SERVER_ID=$QOS_SERVER_ID
+export QOS_INSTANCE_ID=$QOS_INSTANCE_ID
 export QOS_INSTANCE_NAME=$QOS_INSTANCE_NAME
 export CINDER_VOLUME_TYPE_ID=$CINDER_VOLUME_TYPE_ID
 export CINDER_VOLUME_TYPE_NAME=$CINDER_VOLUME_TYPE_NAME
 export SHARED_VOLUME_FOR_INSTANCES_ID=$SHARED_VOLUME_FOR_INSTANCES_ID
 export SHARED_VOLUME_FOR_INSTANCES_NAME=$SHARED_VOLUME_FOR_INSTANCES_NAME
-export CINDER_SERVER_ID1=$CINDER_SERVER_ID1
+export CINDER_INSTANCE_ID1=$CINDER_INSTANCE_ID1
 export CINDER_INSTANCE_NAME1=$CINDER_INSTANCE_NAME1
-export CINDER_SERVER_ID2=$CINDER_SERVER_ID2
+export CINDER_INSTANCE_ID2=$CINDER_INSTANCE_ID2
 export CINDER_INSTANCE_NAME2=$CINDER_INSTANCE_NAME2
-export CINDER_SERVER_ID=$CINDER_SERVER_ID
+export CINDER_INSTANCE_ID=$CINDER_INSTANCE_ID
 export CINDER_INSTANCE_NAME=$CINDER_INSTANCE_NAME
 export CINDER_VOLUME_ID=$CINDER_VOLUME_ID
 export CINDER_VOLUME_SNAPSHOT_ID=$CINDER_VOLUME_SNAPSHOT_ID
-export CINDER_VOL_SNAP_SERVER_ID=$CINDER_VOL_SNAP_SERVER_ID
+export CINDER_VOL_SNAP_INSTANCE_ID=$CINDER_VOL_SNAP_INSTANCE_ID
 export CINDER_VOL_SNAP_INSTANCE_NAME=$CINDER_VOL_SNAP_INSTANCE_NAME
 EOF
 

@@ -7,6 +7,48 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 source ./common/common_ui.sh
 source ./common/common_check.sh
 
+# 스크립트 종료 시 토큰 데몬 자동 중지
+cleanup_on_exit() {
+    echo ""
+    echo "🛑 [TOKEN] Script exit detected, stopping token daemon..."
+    
+    # 현재 디렉토리 확인 후 적절한 경로로 이동
+    if [[ -d "contrabass_3.0.4" ]]; then
+        cd contrabass_3.0.4
+    fi
+    
+    if [[ -f "env.sh" ]]; then
+        source env.sh
+        if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
+            kill "$TOKEN_REFRESH_PID" 2>/dev/null
+            echo "✅ Token daemon stopped (PID: $TOKEN_REFRESH_PID)"
+        fi
+        rm -f token_daemon.pid
+    fi
+    
+    # 토큰 로그 정리
+    echo "🧹 [TOKEN] Cleaning up token logs..."
+    if [[ -f "../logs/token_refresh.log" ]]; then
+        rm -f "../logs/token_refresh.log"
+        echo "✅ Token refresh log cleaned"
+    fi
+    if [[ -f "../logs/token_daemon.log" ]]; then
+        rm -f "../logs/token_daemon.log"
+        echo "✅ Token daemon log cleaned"
+    fi
+    
+    # 원래 디렉토리로 복귀 (필요한 경우)
+    if [[ "$(basename "$(pwd)")" == "contrabass_3.0.4" ]]; then
+        cd ..
+    fi
+    
+    echo "🛑 [TOKEN] Cleanup completed"
+}
+
+# 종료 시그널 처리 (중복 실행 방지)
+trap 'cleanup_on_exit; exit 0' INT TERM
+trap cleanup_on_exit EXIT
+
 
 # JSON 파서 선택 함수
 select_json_parser() {
@@ -71,8 +113,7 @@ while true; do
 ----------------------------------------------------------------------
 CONTRABASS 3.0.4 AUTOMATION MENU >
 
- 1) CONTRABASS 3.0.4
- 2) Request Token
+ 1) CONTRABASS 3.0.4 (자동 토큰 관리)
  0) Exit TEST
 ----------------------------------------------------------------------
 EOF
@@ -80,6 +121,17 @@ EOF
     read -rp "Select> " main_choice
     case "$main_choice" in
       1)
+        clear
+        echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
+        
+        # 토큰 데몬 자동 시작
+        echo "🔄 [TOKEN] Starting automatic token management..."
+        cd contrabass_3.0.4
+        source env.sh
+        start_token_refresh_daemon
+        cd ..
+        
+        # Contrabass 3.0.4 실행
         cd contrabass_3.0.4
         while true; do
           contrabass_main
@@ -90,16 +142,24 @@ EOF
           esac
         done
         cd ..
-        ;;
-      2)
-        clear
-        echo "🔑 [INFO] Running Token Issue Script..."
-        bash ./contrabass_3.0.4/cb_token_issue.sh >/dev/tty
-        echo ""
-        echo "✅ 토큰 발급 절차 완료. 메뉴로 돌아갑니다..."
-        sleep 1
-        clear
-        continue
+        
+        # 토큰 데몬 자동 중지
+        echo "🛑 [TOKEN] Stopping token daemon..."
+        cd contrabass_3.0.4
+        source env.sh
+        stop_token_refresh_daemon
+        cd ..
+        
+    # 토큰 로그 정리
+    echo "🧹 [TOKEN] Cleaning up token logs..."
+    if [[ -f "logs/token_refresh.log" ]]; then
+        rm -f "logs/token_refresh.log"
+        echo "✅ Token refresh log cleaned"
+    fi
+    if [[ -f "logs/token_daemon.log" ]]; then
+        rm -f "logs/token_daemon.log"
+        echo "✅ Token daemon log cleaned"
+    fi
         ;;
       0)
         echo "🔚 Exiting Test"

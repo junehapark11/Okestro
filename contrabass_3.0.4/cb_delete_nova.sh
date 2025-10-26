@@ -17,6 +17,67 @@ delete_and_count() {
 
   echo "$desc"
 
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+    ((fail++))
+    failed_steps+=("$desc")
+    echo "❌ 삭제 실패: 토큰 확인 실패" >&2
+    echo ""
+    return
+  fi
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before delete..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
+    echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+      echo "✅ 새로운 토큰 발급 성공"
+      # 환경변수 재로드 (새로 발급된 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
+      ((fail++))
+      failed_steps+=("$desc")
+      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
+      echo ""
+      return
+    fi
+  fi
+
   # DELETE 요청 실행
   resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
 
@@ -24,6 +85,8 @@ delete_and_count() {
   echo "🔍 curl 요청 정보:"
   echo "URL: $url"
   echo "Payload: $data"
+  echo "🔍 응답 내용:"
+  echo "$resp"
  
   # 응답이 없거나 curl 실패 시 실패로 처리
   if [[ -z "$resp" ]]; then
@@ -168,10 +231,10 @@ delete_nova_resources() {
   fi
 
   local deletes=(
-    "🗑️ [1] Instance 1 삭제 (DHCP): $SERVER_ID1|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [2] Instance 2 삭제 (STATIC): $SERVER_ID2|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [3] Instance 3 삭제 (NONSTOP): $SERVER_ID3|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [4] 스냅샷 인스턴스 삭제: $SNAP_SERVER_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [1] Instance 1 삭제 (DHCP): $NOVA1_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [2] Instance 2 삭제 (STATIC): $NOVA1_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [3] Instance 3 삭제 (NONSTOP): $NOVA1_INSTANCE3_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [4] 스냅샷 인스턴스 삭제: $NOVA1_SNAP_INSTANCE_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [5] 배치 그룹 인스턴스들 삭제: $BATCH_ALL_INSTANCE_IDS|$DOMAIN/compute/servers|{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
     "🗑️ [7] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
@@ -188,15 +251,15 @@ delete_nova_resources() {
       # 인스턴스 ID 추출 (desc에서 ID 추출)
       local instance_id=""
       if [[ "$desc" == *"Instance 1"* ]]; then
-        instance_id="$SERVER_ID1"
+        instance_id="$NOVA1_INSTANCE1_ID"
       elif [[ "$desc" == *"Instance 2"* ]]; then
-        instance_id="$SERVER_ID2"
+        instance_id="$NOVA1_INSTANCE2_ID"
       elif [[ "$desc" == *"Instance 3"* ]]; then
-        instance_id="$SERVER_ID3"
+        instance_id="$NOVA1_INSTANCE3_ID"
       elif [[ "$desc" == *"스냅샷 인스턴스"* ]]; then
-        instance_id="$SNAP_SERVER_ID"
+        instance_id="$NOVA1_SNAP_INSTANCE_ID"
       else
-        instance_id="$SERVER_ID"  # 기존 호환성
+        instance_id="$INSTANCE_ID"  # 기존 호환성
       fi
       
       # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가

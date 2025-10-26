@@ -58,7 +58,7 @@ create_nova2_resources() {
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - SG_ID: $SG_ID"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
-    echo "   - IMAGE_ID: $IMAGE_ID"
+    echo "   - IMAGE_ID2: $IMAGE_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
@@ -67,6 +67,25 @@ create_nova2_resources() {
 
   # [1] 인스턴스 생성 (DHCP) - 스냅샷 자동생성 활성화
   create_instance_dhcp() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
+      return 1
+    fi
+    
     # 현재 시간에서 2분 후로 설정
     local current_hour=$(date +%-H)  # 앞의 0 제거
     local current_minute=$(date +%-M)  # 앞의 0 제거
@@ -132,10 +151,10 @@ create_nova2_resources() {
       }
     }') || return 1
 
-    SERVER_ID1=$(safe_jq '.data.server.id' "$resp") || return 1
-    echo "→ DHCP Instance ID: $SERVER_ID1"
-    SERVER_ID1="$SERVER_ID1"
-    [[ -n "$SERVER_ID1" && "$SERVER_ID1" != "null" ]]
+    NOVA2_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    echo "→ DHCP Instance ID: $NOVA2_INSTANCE1_ID"
+    NOVA2_INSTANCE1_ID="$NOVA2_INSTANCE1_ID"
+    [[ -n "$NOVA2_INSTANCE1_ID" && "$NOVA2_INSTANCE1_ID" != "null" ]]
   }
 
   # [2] 인스턴스 1 ACTIVE 상태 대기
@@ -145,7 +164,7 @@ create_nova2_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA2_INSTANCE1_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
       status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
@@ -167,7 +186,7 @@ create_nova2_resources() {
   # [3] 인스턴스 1 상세조회 확인
   get_instance1_details() {
     local resp
-    resp=$(safe_curl "Instance 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SERVER_ID1") || return 1
+    resp=$(safe_curl "Instance 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA2_INSTANCE1_ID") || return 1
 
     local instance_name=$(safe_jq '.data.server.name' "$resp")
     local status=$(safe_jq '.data.server.status' "$resp")
@@ -195,7 +214,7 @@ create_nova2_resources() {
     local REPLICATE_INSTANCE_NAME="304-nova2-${TS}_copy"
     
     local resp
-    resp=$(safe_curl "인스턴스 복제" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$SERVER_ID1/replication?providerId=$PROVIDER_ID&autoDelete=true" -d '{
+    resp=$(safe_curl "인스턴스 복제" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA2_INSTANCE1_ID/replication?providerId=$PROVIDER_ID&autoDelete=true" -d '{
       "server": {
         "name": "'"$REPLICATE_INSTANCE_NAME"'",
         "description": "'"$INSTANCE_NAME1"'의 복제 인스턴스",
@@ -243,8 +262,8 @@ create_nova2_resources() {
     echo "  - Status Code: $status_code"
     
     # 복제 인스턴스 ID 추출 시도 (응답 구조에 따라 다를 수 있음)
-    SERVER_ID2=$(safe_jq '.data.request.server.name' "$resp") || echo "null"
-    echo "→ 복제 인스턴스 이름: $SERVER_ID2"
+    NOVA2_INSTANCE2_ID=$(safe_jq '.data.request.server.name' "$resp") || echo "null"
+    echo "→ 복제 인스턴스 이름: $NOVA2_INSTANCE2_ID"
     
     # API 호출 성공 여부만 확인 (복제는 시간이 오래 걸리므로 ID 추출은 선택사항)
     if [[ "$return_code" == "200" && "$status_code" == "OK" ]]; then
@@ -272,8 +291,8 @@ create_nova2_resources() {
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Nova2 resources created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
-export SERVER_ID1=$SERVER_ID1
-export SERVER_ID2=$SERVER_ID2
+export NOVA2_INSTANCE1_ID=$NOVA2_INSTANCE1_ID
+export NOVA2_INSTANCE2_ID=$NOVA2_INSTANCE2_ID
 export INSTANCE_NAME1=$INSTANCE_NAME1
 export INSTANCE1_HOST_NAME=$INSTANCE1_HOST_NAME
 export INSTANCE1_VOLUME_ID=$INSTANCE1_VOLUME_ID

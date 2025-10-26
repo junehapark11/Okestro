@@ -16,6 +16,44 @@ delete_and_count() {
   ((total++))  # 총 시도 횟수 증가
 
   echo "$desc"
+  
+  # 토큰 갱신 로직 추가
+  echo "🔄 [TOKEN] Refreshing before delete..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
+    echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+      echo "✅ 새로운 토큰 발급 성공"
+      # 환경변수 재로드 (새로 발급된 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
+      ((fail++))
+      failed_steps+=("$desc")
+      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
+      echo ""
+      return
+    fi
+  fi
 
   # DELETE 요청 실행
   resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")

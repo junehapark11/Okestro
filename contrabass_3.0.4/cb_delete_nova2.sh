@@ -9,13 +9,7 @@ IDS_FILE="$SCRIPT_DIR/ids.env"
 # 공통 함수 로드
 source "$SCRIPT_DIR/cb_common.sh"
 
-# ids.env 파일 로드 (사전조건 변수들)
-if [[ -f "$IDS_FILE" ]]; then
-  source "$IDS_FILE"
-  echo "✅ ids.env 파일이 로드되었습니다."
-else
-  echo "⚠️ ids.env 파일이 존재하지 않습니다."
-fi
+# ids.env 파일은 이미 cb_main.sh에서 로드됨
 
 # =============================================================================
 # 전역 변수 및 카운터 초기화
@@ -36,6 +30,29 @@ delete_and_count() {
   ((total++))  # 총 시도 횟수 증가
 
   echo "➡️ $desc"
+  
+  # 스마트 토큰 관리
+  echo "🔄 [TOKEN] Checking token validity..."
+  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Authorization: Bearer $ACCESS_TOKEN"
+    )
+  else
+    echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
+    ((fail++))
+    failed_steps+=("$desc")
+    echo "❌ 삭제 실패: 토큰 확인 실패" >&2
+    echo ""
+    return
+  fi
 
   # DELETE 요청 실행
   resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
@@ -104,18 +121,18 @@ delete_nova2_resources() {
   echo "🗑️ Nova2 리소스 삭제 시작"
   echo ""
 
-  # [1] 복제 인스턴스 삭제 (SERVER_ID2)
-  if [[ -n "$SERVER_ID2" && "$SERVER_ID2" != "null" ]]; then
-    delete_and_count "복제 인스턴스 삭제" "$DOMAIN/compute/servers" "{\"serverIds\":[\"$SERVER_ID2\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  # [1] 복제 인스턴스 삭제 (NOVA2_INSTANCE2_ID)
+  if [[ -n "$NOVA2_INSTANCE2_ID" && "$NOVA2_INSTANCE2_ID" != "null" ]]; then
+    delete_and_count "복제 인스턴스 삭제" "$DOMAIN/compute/servers" "{\"serverIds\":[\"$NOVA2_INSTANCE2_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   else
-    echo "⚠️ 삭제할 복제 인스턴스가 없음 (SERVER_ID2: $SERVER_ID2)"
+    echo "⚠️ 삭제할 복제 인스턴스가 없음 (NOVA2_INSTANCE2_ID: $NOVA2_INSTANCE2_ID)"
   fi
 
-  # [2] 원본 인스턴스 삭제 (SERVER_ID1)
-  if [[ -n "$SERVER_ID1" && "$SERVER_ID1" != "null" ]]; then
-    delete_and_count "원본 인스턴스 삭제" "$DOMAIN/compute/servers" "{\"serverIds\":[\"$SERVER_ID1\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  # [2] 원본 인스턴스 삭제 (NOVA2_INSTANCE1_ID)
+  if [[ -n "$NOVA2_INSTANCE1_ID" && "$NOVA2_INSTANCE1_ID" != "null" ]]; then
+    delete_and_count "원본 인스턴스 삭제" "$DOMAIN/compute/servers" "{\"serverIds\":[\"$NOVA2_INSTANCE1_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   else
-    echo "⚠️ 삭제할 원본 인스턴스가 없음 (SERVER_ID1: $SERVER_ID1)"
+    echo "⚠️ 삭제할 원본 인스턴스가 없음 (NOVA2_INSTANCE1_ID: $NOVA2_INSTANCE1_ID)"
   fi
 
   # 결과 요약

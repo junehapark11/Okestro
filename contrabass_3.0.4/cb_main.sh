@@ -6,6 +6,63 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# =============================================================================
+# 토큰 갱신 데몬 관리 함수 (bearer 스타일)
+# =============================================================================
+
+# 토큰 갱신 데몬 시작
+start_token_refresh_daemon() {
+    # 이미 실행 중인 갱신 프로세스가 있으면 중복 실행 방지
+    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
+        echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
+        return 0
+    fi
+        
+    # 최초 토큰 발급
+    echo "🔑 토큰 최초 발급..."
+    bash "$SCRIPT_DIR/cb_token_refresh.sh" issue
+    
+    if [[ $? -eq 0 ]]; then
+        # env.sh 다시 로드 (새로 발급된 토큰 적용)
+        source "$SCRIPT_DIR/env.sh"
+        
+        # 백그라운드로 토큰 갱신 데몬 실행
+        nohup bash "$SCRIPT_DIR/cb_token_refresh.sh" daemon >/dev/null 2>&1 &
+        export TOKEN_REFRESH_PID=$!
+        
+        # PID 파일에 저장 (재시작 시 참조)
+        echo "$TOKEN_REFRESH_PID" > "$SCRIPT_DIR/token_daemon.pid"
+        
+        echo "✅ 토큰 자동 갱신 시작 (PID: $TOKEN_REFRESH_PID)"
+        echo "   - 갱신 주기: 480초 (8분)"
+    else
+        echo "❌ 토큰 발급 실패. 토큰 데몬을 사용할 수 없습니다."
+        return 1
+    fi
+}
+
+# 토큰 갱신 데몬 중지
+stop_token_refresh_daemon() {
+    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
+        kill "$TOKEN_REFRESH_PID" 2>/dev/null
+        echo "⏹️  토큰 자동 갱신 중지 (PID: $TOKEN_REFRESH_PID)"
+        unset TOKEN_REFRESH_PID
+        rm -f "$SCRIPT_DIR/token_daemon.pid"
+    fi
+    
+    # 토큰 데몬 중지 완료
+    
+    # 토큰 로그 정리
+    echo "🧹 [TOKEN] Cleaning up token logs..."
+    if [[ -f "$SCRIPT_DIR/../logs/token_refresh.log" ]]; then
+        rm -f "$SCRIPT_DIR/../logs/token_refresh.log"
+        echo "✅ Token refresh log cleaned"
+    fi
+    if [[ -f "$SCRIPT_DIR/../logs/token_daemon.log" ]]; then
+        rm -f "$SCRIPT_DIR/../logs/token_daemon.log"
+        echo "✅ Token daemon log cleaned"
+    fi
+}
 
 contrabass_main() {
   # ────────────────────────────────────────────────
@@ -69,35 +126,15 @@ EOF
     case "$choice" in
       1) 
         # 토큰 갱신 후 자원 생성
-        echo "🔄 [TOKEN] Refreshing before Create Resources..."
-        if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-          echo "✅ 토큰 갱신 성공"
-        else
-          echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-          if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-            echo "✅ 새로운 토큰 발급 성공"
-          else
-            echo "❌ 토큰 발급도 실패, Create Resources를 건너뜀"
-            continue
-          fi
-        fi
+        echo "🔄 [TOKEN] Starting token daemon before Create Resources..."
+        start_token_refresh_daemon
         script_start_time=$(date +%s)
         create_resources "$script_start_time" 
         ;;
       2) 
         # 토큰 갱신 후 자원 삭제
-        echo "🔄 [TOKEN] Refreshing before Delete Resources..."
-        if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
-          echo "✅ 토큰 갱신 성공"
-        else
-          echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-          if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
-            echo "✅ 새로운 토큰 발급 성공"
-          else
-            echo "❌ 토큰 발급도 실패, Delete Resources를 건너뜀"
-            continue
-          fi
-        fi
+        echo "🔄 [TOKEN] Starting token daemon before Delete Resources..."
+        start_token_refresh_daemon
         clear
         # Delete Resources 하위 메뉴
         while true; do

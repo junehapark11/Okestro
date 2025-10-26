@@ -62,6 +62,25 @@ create_preconditions() {
 
   # 1. 볼륨 타입 생성 (멀티어태치 지원)
   create_volume_type() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 볼륨 타입 생성을 건너뜀"
+      return 1
+    fi
+    
     local resp rc
     resp=$(safe_curl "Volume Type 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
       "volumeType": {
@@ -406,7 +425,7 @@ create_preconditions() {
   # 10. 이미지 메타데이터 추가 (qemu 활성화)
   add_image_metadata() {
     local resp
-    resp=$(safe_curl "이미지 메타데이터 추가 (qemu 활성화)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/images/${IMAGE_ID2}/metadata" -d '{
+    resp=$(safe_curl "이미지 메타데이터 추가 (qemu 활성화)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/images/${IMAGE_ID}/metadata" -d '{
       "metadata": {
         "hw_require_fsfreeze": "yes",
         "hw_qemu_guest_agent": "yes",

@@ -58,7 +58,7 @@ create_swift_resources() {
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - SG_ID: $SG_ID"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
-    echo "   - IMAGE_ID: $IMAGE_ID"
+    echo "   - IMAGE_ID2: $IMAGE_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
@@ -67,6 +67,25 @@ create_swift_resources() {
 
   # [1] Swift 백업용 인스턴스 생성
   create_swift_instance() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
+      return 1
+    fi
+    
     local resp
     resp=$(safe_curl "Swift 백업용 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {

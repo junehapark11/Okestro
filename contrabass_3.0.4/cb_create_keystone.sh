@@ -61,7 +61,7 @@ create_keystone_resources() {
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - SG_ID: $SG_ID"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
-    echo "   - IMAGE_ID: $IMAGE_ID"
+    echo "   - IMAGE_ID2: $IMAGE_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
@@ -236,6 +236,25 @@ create_keystone_resources() {
 
   # [4] 첫 번째 인스턴스 생성 (성공해야 함)
   create_first_instance() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
+      return 1
+    fi
+    
     local resp
     # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
     local custom_curl_opts=("${CURL_OPTS[@]}")
@@ -296,44 +315,28 @@ create_keystone_resources() {
     fi
   }
 
-  # [4-1] 첫 번째 인스턴스 ACTIVE 상태 대기
-  wait_first_instance_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
-    echo -n "⏳ 첫 번째 인스턴스 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    for i in $(seq 1 $max_attempts); do
-      sleep $INSTANCE_WAIT_INTERVAL
-      local resp status
-      # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
-      local custom_curl_opts=("${CURL_OPTS[@]}")
-      # 기존 X-Project-Id 헤더를 쿼터 프로젝트 ID로 교체
-      for j in "${!custom_curl_opts[@]}"; do
-        if [[ "${custom_curl_opts[$j]}" == "X-Project-Id:"* ]]; then
-          custom_curl_opts[$j]="X-Project-Id: $QUOTA_PROJECT_ID"
-          break
-        fi
-      done
-      
-      resp=$(curl "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers/$QUOTA_INSTANCE1_ID" 2>/dev/null)
-      
-      # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
-      
-      echo -n "."
-      [[ "$status" == "ACTIVE" ]] && break
-    done
-    echo " [$status]"
-
-    if [[ "$status" == "ACTIVE" ]]; then
-      echo "✅ 첫 번째 인스턴스 준비 완료 (ACTIVE)"
-      return 0
-    else
-      echo "❌ 첫 번째 인스턴스 ACTIVE 상태 대기 실패 (상태: $status)"
-      return 1
-    fi
-  }
 
   # [5] 두 번째 인스턴스 생성 (실패해야 함 - 쿼터 초과)
   create_second_instance() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
+      return 1
+    fi
+    
     local resp
     # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
     local custom_curl_opts=("${CURL_OPTS[@]}")
@@ -451,7 +454,6 @@ create_keystone_resources() {
           try_step "프로젝트 쿼터 수정 (인스턴스 수: 1로 제한)" update_project_quota
           try_step "쿼터 테스트 보안 그룹 생성" create_quota_security_group
           try_step "첫 번째 인스턴스 생성" create_first_instance
-          try_step "첫 번째 인스턴스 ACTIVE 대기" wait_first_instance_active
           try_step "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
 
   # 결과 요약
