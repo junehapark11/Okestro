@@ -31,8 +31,53 @@ create_octavia_resources() {
     local step_desc="$1"
     shift
     echo "➡️ $step_desc"
+    echo "──────────────────────────────────────────────────────────"
     ((total++))
 
+    # 💡 STEP 1: 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
+      ((fail++))
+      failed_steps+=("$step_desc")
+      echo "──────────────────────────────────────────────────────────"
+      echo ""
+      return 1
+    fi
+    
+    # 💡 STEP 2: 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 💡 STEP 3: 토큰 유효성 확인
+    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
+      if bash "$SCRIPT_DIR/cb_token_issue.sh" 2>/dev/null; then
+        source "$SCRIPT_DIR/env.sh"
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+      else
+        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
+        ((fail++))
+        failed_steps+=("$step_desc")
+        echo "──────────────────────────────────────────────────────────"
+        echo ""
+        return 1
+      fi
+    fi
+
+    # 💡 STEP 4: 실제 단계 함수 실행
     if "$@"; then
       ((success++))
     else
@@ -40,6 +85,7 @@ create_octavia_resources() {
       failed_steps+=("$step_desc")
     fi
 
+    echo "──────────────────────────────────────────────────────────"
     echo ""
   }
 
@@ -117,28 +163,29 @@ create_octavia_resources() {
 
   # [2] Octavia 인스턴스 1 ACTIVE 상태 대기
   wait_octavia_instance1_active() {
-    local attempt=0
-    echo "⏳ Octavia 인스턴스 1이 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
+    echo -n "⏳ Octavia 인스턴스 1이 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
     
-    while [[ $attempt -lt $max_attempts ]]; do
-      ((attempt++))
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(safe_curl "인스턴스 1 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID" 2>/dev/null)
+      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
       
-      local resp=$(safe_curl "인스턴스 1 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
-      local status=$(safe_jq '.data.server.status' "$resp")
-      
-      echo "   시도 $attempt/$max_attempts - 상태: $status"
+      echo -n "."
       
       if [[ "$status" == "ACTIVE" ]]; then
+        echo " [ACTIVE]"
         echo "✅ Octavia 인스턴스 1이 ACTIVE 상태가 되었습니다!"
         return 0
       elif [[ "$status" == "ERROR" ]]; then
+        echo " [ERROR]"
         echo "❌ Octavia 인스턴스 1이 ERROR 상태입니다!"
         return 1
       fi
-      
-      sleep 5
     done
     
+    echo " [TIMEOUT]"
     echo "❌ Octavia 인스턴스 1이 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
     return 1
   }
@@ -208,28 +255,29 @@ create_octavia_resources() {
 
   # [4] Octavia 인스턴스 2 ACTIVE 상태 대기
   wait_octavia_instance2_active() {
-    local attempt=0
-    echo "⏳ Octavia 인스턴스 2가 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
+    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
+    echo -n "⏳ Octavia 인스턴스 2가 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
     
-    while [[ $attempt -lt $max_attempts ]]; do
-      ((attempt++))
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(safe_curl "인스턴스 2 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID" 2>/dev/null)
+      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
       
-      local resp=$(safe_curl "인스턴스 2 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID")
-      local status=$(safe_jq '.data.server.status' "$resp")
-      
-      echo "   시도 $attempt/$max_attempts - 상태: $status"
+      echo -n "."
       
       if [[ "$status" == "ACTIVE" ]]; then
+        echo " [ACTIVE]"
         echo "✅ Octavia 인스턴스 2가 ACTIVE 상태가 되었습니다!"
         return 0
       elif [[ "$status" == "ERROR" ]]; then
+        echo " [ERROR]"
         echo "❌ Octavia 인스턴스 2가 ERROR 상태입니다!"
         return 1
       fi
-      
-      sleep 5
     done
     
+    echo " [TIMEOUT]"
     echo "❌ Octavia 인스턴스 2가 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
     return 1
   }

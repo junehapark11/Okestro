@@ -31,8 +31,53 @@ create_keystone_resources() {
     local step_desc="$1"
     shift
     echo "➡️ $step_desc"
+    echo "──────────────────────────────────────────────────────────"
     ((total++))
 
+    # 💡 STEP 1: 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
+      ((fail++))
+      failed_steps+=("$step_desc")
+      echo "──────────────────────────────────────────────────────────"
+      echo ""
+      return 1
+    fi
+    
+    # 💡 STEP 2: 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 💡 STEP 3: 토큰 유효성 확인
+    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
+      if bash "$SCRIPT_DIR/cb_token_issue.sh" 2>/dev/null; then
+        source "$SCRIPT_DIR/env.sh"
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+      else
+        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
+        ((fail++))
+        failed_steps+=("$step_desc")
+        echo "──────────────────────────────────────────────────────────"
+        echo ""
+        return 1
+      fi
+    fi
+
+    # 💡 STEP 4: 실제 단계 함수 실행
     if "$@"; then
       ((success++))
     else
@@ -40,6 +85,7 @@ create_keystone_resources() {
       failed_steps+=("$step_desc")
     fi
 
+    echo "──────────────────────────────────────────────────────────"
     echo ""
   }
 
@@ -72,6 +118,14 @@ create_keystone_resources() {
   if [[ -f "$IDS_FILE" ]]; then
     source "$IDS_FILE"
     echo "✅ 사전조건 리소스 ID 로드 완료"
+    
+    # 중복 저장된 QUOTA_PROJECT_ID 중 마지막 값만 사용
+    if [[ -f "$IDS_FILE" ]]; then
+      QUOTA_PROJECT_ID=$(grep "^export QUOTA_PROJECT_ID=" "$IDS_FILE" | tail -1 | cut -d'"' -f2)
+      QUOTA_PROJECT_NAME=$(grep "^export QUOTA_PROJECT_NAME=" "$IDS_FILE" | tail -1 | cut -d'"' -f2)
+      echo "🔍 최신 프로젝트 ID 사용: $QUOTA_PROJECT_ID"
+      echo "🔍 최신 프로젝트 이름: $QUOTA_PROJECT_NAME"
+    fi
   else
     echo "❌ ids.env 파일이 없습니다. 사전조건을 먼저 실행해주세요."
     return 1
@@ -79,6 +133,25 @@ create_keystone_resources() {
 
   # [1] 보안 그룹 생성
   create_quota_security_group() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 보안 그룹 생성을 건너뜀"
+      return 1
+    fi
+    
     local resp
     # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
     local custom_curl_opts=("${CURL_OPTS[@]}")
@@ -196,6 +269,25 @@ create_keystone_resources() {
 
   # [3] 프로젝트 쿼터 수정 (인스턴스 수를 1로 제한)
   update_project_quota() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 쿼터 수정을 건너뜀"
+      return 1
+    fi
+    
     local resp
     # 쿼터 수정 API 엔드포인트를 PUT 방식으로 시도 (실제 수동 테스트 결과 기반)
     resp=$(safe_curl "프로젝트 쿼터 수정" "${CURL_OPTS[@]}" -X PUT "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota" -d '{

@@ -31,12 +31,11 @@ create_resources() {
 
  1) 사전조건 (Prerequisites)
  2) Nova
- 3) Nova2
- 4) Cinder
- 5) Keystone
- 6) Swift
- 7) Octavia
- 8) Back
+ 3) Cinder
+ 4) Keystone
+ 5) Swift
+ 6) Octavia
+ 7) Back
  0) Exit Test
 ----------------------------------------------------------------------
 EOF
@@ -52,21 +51,18 @@ EOF
         create_nova_resources "$script_start_time"
         ;;
       3) 
-        create_nova2_resources "$script_start_time"
-        ;;
-      4) 
         create_cinder_resources "$script_start_time"
         ;;
-      5) 
+      4) 
         create_keystone_resources "$script_start_time"
         ;;
-      6) 
+      5) 
         create_swift_resources "$script_start_time"
         ;;
-      7) 
+      6) 
         create_octavia_resources "$script_start_time"
         ;;
-      8) 
+      7) 
         return 0
         ;;
       0) 

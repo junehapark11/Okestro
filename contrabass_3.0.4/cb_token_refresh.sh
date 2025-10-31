@@ -67,6 +67,17 @@ get_token_expiry() {
 # 토큰 만료 시간 확인 및 필요시 갱신
 # =============================================================================
 ensure_valid_token() {
+    # 환경 변수 재로드 (최신 상태 확인)
+    if [[ -f "$ENV_FILE" ]]; then
+        source "$ENV_FILE"
+    fi
+    
+    # COOKIE_HEADER만 있는 경우 토큰 갱신 건너뛰기
+    if [[ -n "$COOKIE_HEADER" && -z "$ACCESS_TOKEN" ]]; then
+        log_token "DEBUG" "✅ COOKIE_HEADER 인증 모드: 토큰 갱신 불필요"
+        return 0
+    fi
+    
     # 현재 토큰이 없으면 발급
     if [[ -z "$ACCESS_TOKEN" ]]; then
         log_token "INFO" "🔑 ACCESS_TOKEN이 없습니다. 토큰 발급 중..."

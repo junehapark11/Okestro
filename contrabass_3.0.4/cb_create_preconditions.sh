@@ -31,8 +31,53 @@ create_preconditions() {
     local step_desc="$1"
     shift
     echo "➡️ $step_desc"
+    echo "──────────────────────────────────────────────────────────"
     ((total++))
 
+    # 💡 STEP 1: 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Authorization: Bearer $ACCESS_TOKEN"
+      )
+    else
+      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
+      ((fail++))
+      failed_steps+=("$step_desc")
+      echo "──────────────────────────────────────────────────────────"
+      echo ""
+      return 1
+    fi
+    
+    # 💡 STEP 2: 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 💡 STEP 3: 토큰 유효성 확인
+    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
+      if bash "$SCRIPT_DIR/cb_token_issue.sh" 2>/dev/null; then
+        source "$SCRIPT_DIR/env.sh"
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+      else
+        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
+        ((fail++))
+        failed_steps+=("$step_desc")
+        echo "──────────────────────────────────────────────────────────"
+        echo ""
+        return 1
+      fi
+    fi
+
+    # 💡 STEP 4: 실제 단계 함수 실행
     if "$@"; then
       ((success++))
     else
@@ -40,6 +85,7 @@ create_preconditions() {
       failed_steps+=("$step_desc")
     fi
 
+    echo "──────────────────────────────────────────────────────────"
     echo ""
   }
 
