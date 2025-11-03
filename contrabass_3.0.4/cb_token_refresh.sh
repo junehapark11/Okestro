@@ -426,7 +426,7 @@ if [[ "$HTTP_CODE" != "200" ]]; then
   case "$HTTP_CODE" in
     401|403)
       echo "⚠️ [WARN] Refresh Token이 만료되었습니다. 새로운 토큰 발급을 시도합니다."
-      if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         echo "✅ [SUCCESS] 새로운 토큰 발급 성공"
         return 0
       else

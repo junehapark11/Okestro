@@ -55,18 +55,35 @@ delete_keystone_resources() {
   delete_quota_instances() {
     # 스마트 토큰 관리
     echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
+        -H "Cookie: $COOKIE_HEADER"
       )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
       return 1
@@ -112,18 +129,35 @@ delete_keystone_resources() {
   delete_quota_security_group() {
     # 스마트 토큰 관리
     echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
+        -H "Cookie: $COOKIE_HEADER"
       )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
       return 1
@@ -160,18 +194,35 @@ delete_keystone_resources() {
   delete_quota_project() {
     # 스마트 토큰 관리
     echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
+        -H "Cookie: $COOKIE_HEADER"
       )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
       return 1

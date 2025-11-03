@@ -41,14 +41,19 @@ create_nova_resources() {
       echo "✅ 토큰 상태 확인 완료"
       # 환경변수 재로드 (최신 토큰 반영)
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
       )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
       ((fail++))
@@ -63,9 +68,12 @@ create_nova_resources() {
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
-    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+    # COOKIE_HEADER가 있으면 토큰 발급 생략
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$SCRIPT_DIR/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else
@@ -1447,18 +1455,35 @@ check_instance_status() {
   
   # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
     source "$SCRIPT_DIR/env.sh"
-    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
       -H "Content-Type: application/json"
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Authorization: Bearer $ACCESS_TOKEN"
+      -H "Cookie: $COOKIE_HEADER"
     )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
     return 1
@@ -1499,12 +1524,54 @@ soft_reboot_instance() {
   
   # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before soft reboot..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Cookie: $COOKIE_HEADER"
+    )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
     echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       echo "✅ 새로운 토큰 발급 성공"
+      # 환경변수 재로드 (새로 발급된 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 발급도 실패, soft reboot을 건너뜀"
       return 1
@@ -1548,12 +1615,54 @@ hard_reboot_instance() {
   
   # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before hard reboot..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh"; then
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+      -H "Cookie: $COOKIE_HEADER"
+    )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
     echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       echo "✅ 새로운 토큰 발급 성공"
+      # 환경변수 재로드 (새로 발급된 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 발급도 실패, hard reboot을 건너뜀"
       return 1
@@ -1597,18 +1706,35 @@ shutdown_instance() {
   
   # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
     source "$SCRIPT_DIR/env.sh"
-    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
       -H "Content-Type: application/json"
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Authorization: Bearer $ACCESS_TOKEN"
+      -H "Cookie: $COOKIE_HEADER"
     )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 확인 실패, shutdown을 건너뜀"
     return 1
@@ -1650,18 +1776,35 @@ test_instance_control() {
   
   # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
     source "$SCRIPT_DIR/env.sh"
-    # CURL_OPTS 업데이트 (최신 토큰 반영)
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
       -H "Content-Type: application/json"
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Authorization: Bearer $ACCESS_TOKEN"
+      -H "Cookie: $COOKIE_HEADER"
     )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+    echo "✅ 토큰 상태 확인 완료"
+    # 환경변수 재로드 (최신 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 확인 실패, 인스턴스 제어 테스트를 건너뜀"
     return 1
@@ -1672,9 +1815,12 @@ test_instance_control() {
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   # 토큰 유효성 확인
-  if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+  # COOKIE_HEADER가 있으면 토큰 발급 생략
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+  elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
     echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_issue.sh"; then
+    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       source "$SCRIPT_DIR/env.sh"
       export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     else
@@ -1831,14 +1977,19 @@ create_nova2_simple_instance() {
       echo "✅ 토큰 상태 확인 완료"
       # 환경변수 재로드 (최신 토큰 반영)
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
       )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
       ((fail++))
@@ -1853,9 +2004,12 @@ create_nova2_simple_instance() {
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
-    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+    # COOKIE_HEADER가 있으면 토큰 발급 생략
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_issue.sh" 2>/dev/null; then
+      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$SCRIPT_DIR/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else

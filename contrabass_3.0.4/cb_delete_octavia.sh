@@ -19,32 +19,54 @@ delete_and_count() {
   
   # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before delete..."
-  if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
+  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$COOKIE_HEADER" ]]; then
+    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
     source "$SCRIPT_DIR/env.sh"
-    # CURL_OPTS 업데이트
+    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
       -H "Content-Type: application/json"
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Authorization: Bearer $ACCESS_TOKEN"
+      -H "Cookie: $COOKIE_HEADER"
     )
+  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
+    echo "✅ 토큰 갱신 성공"
+    # 환경변수 재로드 (업데이트된 토큰 반영)
+    source "$SCRIPT_DIR/env.sh"
+    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: $PROJECT_ID"
+      -H "X-Provider-Id: $PROVIDER_ID"
+    )
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "$COOKIE_HEADER" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
   else
     echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       echo "✅ 새로운 토큰 발급 성공"
       # 환경변수 재로드 (새로 발급된 토큰 반영)
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
       )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
       ((fail++))

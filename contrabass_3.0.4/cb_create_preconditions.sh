@@ -40,14 +40,19 @@ create_preconditions() {
       echo "✅ 토큰 상태 확인 완료"
       # 환경변수 재로드 (최신 토큰 반영)
       source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
       )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
       ((fail++))
@@ -62,9 +67,12 @@ create_preconditions() {
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
-    if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
+    # COOKIE_HEADER가 있으면 토큰 발급 생략
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_issue.sh" 2>/dev/null; then
+      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$SCRIPT_DIR/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else
@@ -108,25 +116,6 @@ create_preconditions() {
 
   # 1. 볼륨 타입 생성 (멀티어태치 지원)
   create_volume_type() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
-      )
-    else
-      echo "❌ 토큰 확인 실패, 볼륨 타입 생성을 건너뜀"
-      return 1
-    fi
-    
     local resp rc
     resp=$(safe_curl "Volume Type 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
       "volumeType": {
