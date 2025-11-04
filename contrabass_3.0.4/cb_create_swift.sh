@@ -14,12 +14,11 @@ create_swift_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -121,24 +120,8 @@ create_swift_resources() {
 
   # [1] Swift 백업용 인스턴스 생성
   create_swift_instance() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
-      )
-    else
-      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
-      return 1
-    fi
+    # try_step에서 이미 토큰 관리 및 CURL_OPTS 설정을 수행하므로
+    # 내부 토큰 관리 로직 제거 (COOKIE_HEADER 모드 지원을 위해)
     
     local resp
     resp=$(safe_curl "Swift 백업용 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -384,6 +367,99 @@ create_swift_resources() {
     fi
   }
 
+  # [5.5] 볼륨 백업 AVAILABLE 상태 대기
+  wait_backup_available() {
+    # ids.env에서 SWIFT_BACKUP_ID 로드
+    if [[ -f "$IDS_FILE" ]]; then
+      source "$IDS_FILE"
+    fi
+    
+    if [[ -z "$SWIFT_BACKUP_ID" ]]; then
+      echo "❌ SWIFT_BACKUP_ID가 설정되지 않았습니다."
+      return 1
+    fi
+    
+    # 스마트 토큰 관리 (함수 시작 시)
+    echo "🔄 [TOKEN] Checking token validity..."
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Cookie: $COOKIE_HEADER"
+      )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
+    else
+      echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
+      return 1
+    fi
+    
+    # 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 백업 대기 시간 설정
+    local BACKUP_WAIT_TIMEOUT=600  # 10분 (볼륨 크기에 따라 조정)
+    local BACKUP_WAIT_INTERVAL=5   # 5초마다 확인
+    
+    local max_attempts=$((BACKUP_WAIT_TIMEOUT / BACKUP_WAIT_INTERVAL))
+    echo -n "⏳ 볼륨 백업 AVAILABLE 상태 대기 (최대 ${BACKUP_WAIT_TIMEOUT}초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep $BACKUP_WAIT_INTERVAL
+      local resp status
+      
+      # 백업 목록 조회 API 호출
+      resp=$(safe_curl "백업 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/backups")
+      
+      # 특정 백업 ID의 상태 추출
+      status=$(echo "$resp" | jq -r ".data[] | select(.id == \"$SWIFT_BACKUP_ID\") | .status" 2>/dev/null || echo "")
+      
+      echo -n "."
+      
+      # 상태가 available이면 성공
+      [[ "$status" == "available" ]] && break
+      
+      # 에러 상태 체크
+      if [[ "$status" == "error" ]]; then
+        echo " [$status]"
+        echo "❌ 볼륨 백업이 에러 상태입니다: $status"
+        return 1
+      fi
+    done
+    
+    echo " [$status]"
+    
+    if [[ "$status" == "available" ]]; then
+      echo "✅ 볼륨 백업 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ 볼륨 백업 AVAILABLE 상태 대기 실패 (상태: $status)"
+      return 1
+    fi
+  }
+
   # [6] 볼륨 백업 복원
   restore_volume_backup() {
     # ids.env에서 SWIFT_BACKUP_ID 로드
@@ -422,6 +498,99 @@ create_swift_resources() {
       fi
     else
       echo "❌ 볼륨 백업 복원 실패"
+      return 1
+    fi
+  }
+
+  # [6.5] 복원된 볼륨 AVAILABLE 상태 대기
+  wait_restored_volume_available() {
+    # ids.env에서 SWIFT_RESTORED_VOLUME_ID 로드
+    if [[ -f "$IDS_FILE" ]]; then
+      source "$IDS_FILE"
+    fi
+    
+    if [[ -z "$SWIFT_RESTORED_VOLUME_ID" ]]; then
+      echo "❌ SWIFT_RESTORED_VOLUME_ID가 설정되지 않았습니다."
+      return 1
+    fi
+    
+    # 스마트 토큰 관리 (함수 시작 시)
+    echo "🔄 [TOKEN] Checking token validity..."
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Cookie: $COOKIE_HEADER"
+      )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
+    else
+      echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
+      return 1
+    fi
+    
+    # 최신 env 즉시 반영
+    source "$SCRIPT_DIR/env.sh"
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    
+    # 볼륨 대기 시간 설정
+    local VOLUME_WAIT_TIMEOUT=600  # 10분 (볼륨 크기에 따라 조정)
+    local VOLUME_WAIT_INTERVAL=5   # 5초마다 확인
+    
+    local max_attempts=$((VOLUME_WAIT_TIMEOUT / VOLUME_WAIT_INTERVAL))
+    echo -n "⏳ 복원된 볼륨 AVAILABLE 상태 대기 (최대 ${VOLUME_WAIT_TIMEOUT}초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep $VOLUME_WAIT_INTERVAL
+      local resp status
+      
+      # 볼륨 개별 조회 API 호출
+      resp=$(safe_curl "볼륨 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SWIFT_RESTORED_VOLUME_ID")
+      
+      # 볼륨 상태 추출
+      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      
+      # 상태가 available이면 성공
+      [[ "$status" == "available" ]] && break
+      
+      # 에러 상태 체크
+      if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
+        echo " [$status]"
+        echo "❌ 복원된 볼륨이 에러 상태입니다: $status"
+        return 1
+      fi
+    done
+    
+    echo " [$status]"
+    
+    if [[ "$status" == "available" ]]; then
+      echo "✅ 복원된 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ 복원된 볼륨 AVAILABLE 상태 대기 실패 (상태: $status)"
       return 1
     fi
   }
@@ -539,14 +708,10 @@ create_swift_resources() {
           try_step "인스턴스 볼륨 ID 조회" get_instance_volume_id
           try_step "볼륨 증분백업 스케줄링 생성" create_volume_backup_schedule
           try_step "볼륨 백업 생성" create_volume_backup
-  
-  # 백업 생성 후 복원 전 10초 대기
-  echo "⏳ 백업 생성 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"
+          try_step "볼륨 백업 AVAILABLE 대기" wait_backup_available
   
   try_step "볼륨 백업 복원" restore_volume_backup
-  
-  # 볼륨 복원 후 인스턴스 생성 전 15초 대기
-  echo "⏳ 볼륨 복원 후 안정화 대기 중..."; sleep 15; echo " (15초 대기 완료)"
+          try_step "복원된 볼륨 AVAILABLE 대기" wait_restored_volume_available
   
   try_step "복원된 볼륨으로 인스턴스 생성" create_instance_from_restored_volume
   try_step "복원된 인스턴스 ACTIVE 대기" wait_restored_instance_active
