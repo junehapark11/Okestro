@@ -113,12 +113,11 @@ delete_swift_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1

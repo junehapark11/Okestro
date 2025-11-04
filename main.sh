@@ -7,12 +7,26 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 source ./common/common_ui.sh
 source ./common/common_check.sh
 
+# 토큰 로그 파일 삭제 함수 (간단 버전)
+cleanup_token_logs() {
+    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ -f "$script_dir/logs/token_refresh.log" ]]; then
+        rm -f "$script_dir/logs/token_refresh.log"
+    fi
+    if [[ -f "$script_dir/logs/token_daemon.log" ]]; then
+        rm -f "$script_dir/logs/token_daemon.log"
+    fi
+}
+
 # 스크립트 종료 시 토큰 데몬 자동 중지
 cleanup_on_exit() {
     echo ""
     echo "🛑 [TOKEN] Script exit detected, stopping token daemon..."
     
     # 현재 디렉토리 확인 후 적절한 경로로 이동
+    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    cd "$script_dir"
+    
     if [[ -d "contrabass_3.0.4" ]]; then
         cd contrabass_3.0.4
     fi
@@ -26,22 +40,11 @@ cleanup_on_exit() {
         rm -f token_daemon.pid
     fi
     
+    cd "$script_dir"
+    
     # 토큰 로그 정리
     echo "🧹 [TOKEN] Cleaning up token logs..."
-    if [[ -f "../logs/token_refresh.log" ]]; then
-        rm -f "../logs/token_refresh.log"
-        echo "✅ Token refresh log cleaned"
-    fi
-    if [[ -f "../logs/token_daemon.log" ]]; then
-        rm -f "../logs/token_daemon.log"
-        echo "✅ Token daemon log cleaned"
-    fi
-    
-    # 원래 디렉토리로 복귀 (필요한 경우)
-    if [[ "$(basename "$(pwd)")" == "contrabass_3.0.4" ]]; then
-        cd ..
-    fi
-    
+    cleanup_token_logs
     echo "🛑 [TOKEN] Cleanup completed"
 }
 
@@ -150,19 +153,14 @@ EOF
         stop_token_refresh_daemon
         cd ..
         
-    # 토큰 로그 정리
-    echo "🧹 [TOKEN] Cleaning up token logs..."
-    if [[ -f "logs/token_refresh.log" ]]; then
-        rm -f "logs/token_refresh.log"
-        echo "✅ Token refresh log cleaned"
-    fi
-    if [[ -f "logs/token_daemon.log" ]]; then
-        rm -f "logs/token_daemon.log"
-        echo "✅ Token daemon log cleaned"
-    fi
+        # 토큰 로그 정리
+        echo "🧹 [TOKEN] Cleaning up token logs..."
+        cleanup_token_logs
         ;;
       0)
         echo "🔚 Exiting Test"
+        # 종료 전 로그 파일 정리
+        cleanup_on_exit
         break 2
         ;;
       *)

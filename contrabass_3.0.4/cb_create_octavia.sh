@@ -14,12 +14,11 @@ create_octavia_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -108,25 +107,6 @@ create_octavia_resources() {
 
   # [1] Octavia 인스턴스 1 생성 (DHCP)
   create_octavia_instance1() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
-      )
-    else
-      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
-      return 1
-    fi
-    
     local resp
     resp=$(safe_curl "Octavia 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
@@ -200,25 +180,6 @@ create_octavia_resources() {
 
   # [3] Octavia 인스턴스 2 생성 (DHCP)
   create_octavia_instance2() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
-      )
-    else
-      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
-      return 1
-    fi
-    
     local resp
     resp=$(safe_curl "Octavia 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {

@@ -1,7 +1,7 @@
 # 🎯 Contrabass 3.0.4 Automation Script
 
 > **제품 버전**: Contrabass 3.0.4  
-> **스크립트 버전**: v1.0.3  
+> **스크립트 버전**: v2.0  
 > **목적**: Contrabass 3.0.4 테스트 자동화 (모듈화 버전)
 
 ## 📚 목차
@@ -11,19 +11,19 @@
 - [환경 설정](#환경-설정)
 - [실행 방법](#실행-방법)
 - [주요 기능](#주요-기능)
-- [모듈화된 리소스 생성](#모듈화된-리소스-생성)
+- [모듈별 리소스 생성](#모듈별-리소스-생성)
 - [리소스 삭제](#리소스-삭제)
 - [로그 관리](#로그-관리)
 - [사전 준비 사항](#사전-준비-사항)
 - [문제 해결 가이드](#문제-해결-가이드)
-- [변경 이력](#변경-이력)
 
 ---
 
 ## 🎯 개요
 
 Contrabass 3.0.4 서비스 설치 후 QA api 자동화 테스트 도구입니다.  
-**모듈화된 구조**로 각 OpenStack 서비스별 리소스 생성을 독립적으로 관리할 수 있습니다.
+**모듈화된 구조**로 각 OpenStack 서비스별 리소스 생성을 독립적으로 관리할 수 있습니다.  
+설치팀은 QA 투입 전 이 스크립트를 통해 설치 누락, 서비스 비정상 여부를 사전에 확인할 수 있습니다.
 
 ---
 
@@ -31,30 +31,38 @@ Contrabass 3.0.4 서비스 설치 후 QA api 자동화 테스트 도구입니다
 
 ```
 contrabass-3.0.4-automation/
-├── main.sh                     # 전체 실행 진입점
-├── common/                     # 공통 기능 모듈
-│   ├── common_check.sh         # 환경 확인 (jq 등)
-│   └── common_ui.sh            # UI 및 출력
-├── contrabass_3.0.4/           # Contrabass 3.0.4 모듈
-│   ├── env.sh                  # 환경변수 설정
-│   ├── env.sh.template         # 환경변수 템플릿
-│   ├── cb_common.sh            # 공통 함수 (인증 처리)
-│   ├── cb_main.sh              # 메뉴 인터페이스
-│   ├── cb_1_create.sh          # 리소스 생성 메뉴 허브
-│   ├── cb_create_preconditions.sh  # 사전조건 리소스 생성
-│   ├── cb_create_nova.sh       # Nova 리소스 생성
-│   ├── cb_create_cinder.sh     # Cinder 리소스 생성
-│   ├── cb_create_neutron.sh    # Neutron 리소스 생성
-│   ├── cb_create_keystone.sh   # Keystone 리소스 생성
-│   ├── cb_create_swift.sh      # Swift 리소스 생성
-│   ├── cb_create_octavia.sh    # Octavia 리소스 생성
-│   ├── cb_2_delete.sh          # 리소스 삭제 (최적화)
-│   ├── cb_3_delete_all.sh      # 전체 삭제
-│   ├── ids.env                 # 생성된 리소스 ID 저장
-│   └── README.md               # Contrabass 문서
-├── logs/                       # 로그 디렉토리
-├── jq                          # jq 유틸리티
-└── README.md                   # 이 파일
+├── main.sh                              # 전체 실행 진입점
+├── common/                              # 공통 기능 모듈
+│   ├── common_check.sh                  # 환경 확인 (jq 등)
+│   └── common_ui.sh                    # UI 및 출력
+├── contrabass_3.0.4/                    # Contrabass 3.0.4 모듈
+│   ├── env.sh                           # 환경변수 설정
+│   ├── env.sh.template                  # 환경변수 템플릿
+│   ├── ids.env                          # 생성된 리소스 ID 저장
+│   ├── cb_common.sh                     # 공통 함수 (인증 처리)
+│   ├── cb_token_refresh.sh              # 토큰 관리 스크립트
+│   ├── cb_main.sh                        # 메뉴 인터페이스
+│   ├── cb_1_create.sh                    # 리소스 생성 메뉴 허브
+│   ├── cb_2_delete.sh                    # 리소스 삭제 (최신 세트)
+│   ├── cb_3_delete_all.sh                # 전체 리소스 삭제
+│   ├── cb_create_preconditions.sh        # 사전조건 리소스 생성
+│   ├── cb_create_nova.sh                 # Nova 리소스 생성
+│   ├── cb_create_cinder.sh               # Cinder 리소스 생성
+│   ├── cb_create_keystone.sh             # Keystone 리소스 생성
+│   ├── cb_create_swift.sh                # Swift 리소스 생성
+│   ├── cb_create_octavia.sh             # Octavia 리소스 생성
+│   ├── cb_delete_preconditions.sh        # 사전조건 리소스 삭제
+│   ├── cb_delete_nova.sh                 # Nova 리소스 삭제
+│   ├── cb_delete_cinder.sh               # Cinder 리소스 삭제
+│   ├── cb_delete_keystone.sh             # Keystone 리소스 삭제
+│   ├── cb_delete_swift.sh                # Swift 리소스 삭제
+│   ├── cb_delete_octavia.sh              # Octavia 리소스 삭제
+│   └── README.md                         # 이 파일
+└── logs/                                 # 로그 디렉토리
+    ├── cb_create_preconditions_*.log
+    ├── cb_create_nova_*.log
+    ├── cb_create_cinder_*.log
+    └── ...
 ```
 
 ---
@@ -68,18 +76,32 @@ contrabass-3.0.4-automation/
 # 환경 파일 작성
 cp contrabass_3.0.4/env.sh.template contrabass_3.0.4/env.sh    # env.sh.template을 env.sh로 복사
 vim contrabass_3.0.4/env.sh                                     # 해당 파일에서 환경별 확인된 변수 값 설정
-
-# 필수 변수
-DOMAIN="https://304test.console.cmp.okestro.cloud/v1/contrabass/admin"
-COOKIE_HEADER="_oauth2_proxy=..."  # 최신 쿠키 값
-PROJECT_ID="549c3e5a9fad48b8bcca3755ebc17cfe"        # 테스트 프로젝트 ID
-IMAGE_ID="0b1ba322-04b2-4217-901f-279b50f09947"      # 인스턴스 생성 시 사용할 이미지 ID
-PROVIDER_ID="your-provider-id"                        # 프로바이더 ID
 ```
 
-**환경 모드 설정 (Auth / Noauth):**
-- 🔐 **Auth**: 인증 필요 (OAuth 쿠키) - 실제 테스트 환경
-- 🧪 **Noauth**: 로컬 테스트용 (인증 우회) - 개발/디버깅용
+### 필수 환경 변수
+```bash
+DOMAIN="https://304test.console.cmp.okestro.cloud/v1/contrabass/admin"
+PROJECT_ID="549c3e5a9fad48b8bcca3755ebc17cfe"
+PROVIDER_ID="your-provider-id"
+IMAGE_ID="0b1ba322-04b2-4217-901f-279b50f09947"
+```
+
+### 인증 모드 설정
+스크립트는 두 가지 인증 모드를 지원합니다:
+
+1. **COOKIE_HEADER 모드** (권장)
+   ```bash
+   export COOKIE_HEADER="_oauth2_proxy=..."
+   ```
+   - OAuth 쿠키 기반 인증
+
+2. **ACCESS_TOKEN 모드**
+   ```bash
+   export ACCESS_TOKEN="..."
+   export REFRESH_TOKEN="..."
+   ```
+   - Bearer 토큰 기반 인증
+   - 자동 토큰 갱신 지원
 
 ---
 
@@ -91,19 +113,20 @@ chmod +x main.sh
 ./main.sh
 ```
 
-스크립트는 `main.sh`를 통해 실행되며, 메인 메뉴에서 Contrabass 3.0.4 TEST를 선택해 진입합니다.
+스크립트는 `main.sh`를 통해 실행되며, 메인 메뉴에서 **Contrabass 3.0.4 TEST**를 선택해 진입합니다.
 
 ---
 
 ## 🛠️ 주요 기능
 
+### 메인 메뉴
 ```bash
 CONTRABASS 3.0.4 AUTOMATION MENU >
  1) CONTRABASS 3.0.4 TEST
  0) Exit TEST
 ```
 
-**Contrabass 3.0.4 메뉴:**
+### Contrabass 3.0.4 서브메뉴
 ```bash
 1. Create Resources     # 모듈화된 리소스 생성
 2. Delete Resources     # 최적화된 리소스 삭제
@@ -112,27 +135,26 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 0. Exit                 # 종료
 ```
 
----
-
-## 📦 모듈화된 리소스 생성
-
-### 🔧 Create Resources 메뉴
+### Create Resources 메뉴
 ```bash
-1) 사전조건 (Prerequisites)
-2) Nova
-3) Cinder
-4) Neutron
-5) Keystone
-6) Swift
-7) Octavia
+1) 사전조건 (Prerequisites)  # Volume Type, Keypair, Flavor, Network 등
+2) Nova                      # 인스턴스 생성, 배치 그룹, 스냅샷 등
+3) Cinder                    # QoS, 공유 볼륨, 스냅샷 테스트
+4) Keystone                  # 프로젝트 쿼터 제한 테스트
+5) Swift                     # 볼륨 백업 및 복원 테스트
+6) Octavia                   # 로드밸런서 생성 및 관리
 0) Back
 ```
 
-### 🎯 각 모듈별 생성 리소스
+---
 
-#### **1. 사전조건 (Prerequisites)**
-- **Volume Type**: Multi-attach 지원
-- **Keypair**: SSH 키페어
+## 📦 모듈별 리소스 생성
+
+### 1. 사전조건 (Prerequisites) ✅
+
+**생성 리소스:**
+- **Volume Type**: Multi-attach 지원 볼륨 타입
+- **Keypair**: SSH 키페어 생성
 - **Flavor**: 기본 인스턴스 타입
 - **Migration Flavor**: 마이그레이션용 인스턴스 타입
 - **DHCP Network/Subnet**: 자동 IP 할당 네트워크
@@ -143,7 +165,11 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 - **Volume Group Type**: 볼륨 그룹 타입
 - **Volume Group**: 볼륨 그룹
 
-#### **2. Nova** ✅
+---
+
+### 2. Nova ✅
+
+**생성 리소스:**
 - **Instance 1 (DHCP)**: DHCP 네트워크를 사용한 인스턴스 생성
 - **Instance 2 (STATIC)**: STATIC 네트워크와 포트를 사용한 인스턴스 생성
 - **Instance 상세조회**: 각 인스턴스의 상태 및 정보 확인
@@ -155,53 +181,90 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 - **Instance 3 (NONSTOP)**: 무중단 인스턴스 생성 및 무중단 리사이즈 테스트
 - **볼륨 스냅샷 조회**: 인스턴스 스냅샷 생성 후 자동 생성된 볼륨 스냅샷 조회
 - **배치 그룹 기능**:
-  - **호스트 개수 조회**: 컴퓨트 호스트 개수 확인
-  - **배치 그룹 생성**: Anti-affinity 정책을 가진 서버 그룹 생성
-  - **배치 인스턴스 생성**: 호스트 개수+1 개의 인스턴스를 배치 그룹에 생성
-  - **Anti-affinity 정책 검증**: 마지막 인스턴스가 ERROR 상태가 되는지 확인
-- **ACTIVE 상태 대기**: 모든 인스턴스가 완전히 준비될 때까지 대기 (90초)
+  - 호스트 개수 조회: 컴퓨트 호스트 개수 확인
+  - 배치 그룹 생성: Anti-affinity 정책을 가진 서버 그룹 생성
+  - 배치 인스턴스 생성: 호스트 개수+1 개의 인스턴스를 배치 그룹에 생성
+  - Anti-affinity 정책 검증: 마지막 인스턴스가 ERROR 상태가 되는지 확인
+- **인스턴스 제어 테스트**: Soft Reboot, Hard Reboot, Shutdown 기능 테스트
+- **ACTIVE 상태 대기**: 모든 인스턴스가 완전히 준비될 때까지 대기
 
-#### **3. Cinder** ✅
+---
+
+### 3. Cinder ✅
+
+**생성 리소스:**
 - **QoS 관리**:
-  - **볼륨 QoS 생성**: QoS specs 생성 (read_iops_sec=100, write_iops_sec=100)
-  - **QoS 메타데이터 추가**: QoS에 성능 제한 설정 추가
-  - **QoS 볼륨 타입 생성**: QoS가 적용된 볼륨 타입 생성
-  - **볼륨 타입과 QoS 연결**: 볼륨 타입에 QoS 정책 연결
+  - 볼륨 QoS 생성: QoS specs 생성 (read_iops_sec=100, write_iops_sec=100)
+  - QoS 메타데이터 추가: QoS에 성능 제한 설정 추가
+  - QoS 볼륨 타입 생성: QoS가 적용된 볼륨 타입 생성
+  - 볼륨 타입과 QoS 연결: 볼륨 타입에 QoS 정책 연결
+  - QoS 볼륨 생성: QoS specs이 적용된 볼륨 생성
+  - QoS 테스트 호스트: QoS 볼륨을 연결할 인스턴스 생성
+  - QoS 볼륨 연결: QoS 볼륨을 인스턴스에 연결하여 성능 제한 테스트
 - **공유 볼륨 테스트**:
-  - **공유 가능 볼륨 타입**: Multi-attach 지원 볼륨 타입 생성
-  - **공유 볼륨 생성**: 인스턴스 연결용 공유 볼륨 생성
-  - **공유 호스트 1/2**: 공유 볼륨을 연결할 두 개의 인스턴스 생성
-  - **볼륨 연결**: 동일 볼륨을 두 인스턴스에 동시 연결 테스트
+  - 공유 가능 볼륨 타입: Multi-attach 지원 볼륨 타입 생성
+  - 공유 볼륨 생성: 인스턴스 연결용 공유 볼륨 생성
+  - 공유 호스트 1/2: 공유 볼륨을 연결할 두 개의 인스턴스 생성
+  - 볼륨 연결: 동일 볼륨을 두 인스턴스에 동시 연결 테스트
 - **볼륨 스냅샷 테스트**:
-  - **스냅샷 소스 인스턴스**: 볼륨 스냅샷 생성을 위한 인스턴스
-  - **볼륨 스냅샷 생성**: 인스턴스 볼륨의 스냅샷 생성
-  - **스냅샷 인스턴스**: 볼륨 스냅샷으로부터 새 인스턴스 생성
-- **QoS 볼륨 테스트**:
-  - **QoS 볼륨 생성**: QoS specs이 적용된 볼륨 생성
-  - **QoS 테스트 호스트**: QoS 볼륨을 연결할 인스턴스 생성
-  - **QoS 볼륨 연결**: QoS 볼륨을 인스턴스에 연결하여 성능 제한 테스트
+  - 스냅샷 소스 인스턴스: 볼륨 스냅샷 생성을 위한 인스턴스
+  - 볼륨 스냅샷 생성: 인스턴스 볼륨의 스냅샷 생성
+  - 스냅샷 인스턴스: 볼륨 스냅샷으로부터 새 인스턴스 생성
 - **상태 대기**: 모든 인스턴스와 볼륨이 완전히 준비될 때까지 대기
 
-#### **4. Neutron**
-- **Router Interface**: 라우터 인터페이스 연결
+---
 
-#### **5. Keystone** ⚠️
-- **미구현**: 향후 개발 예정
+### 4. Keystone ✅
 
-#### **6. Swift** ⚠️
-- **미구현**: 향후 개발 예정
+**생성 리소스:**
+- **보안 그룹 생성**: 쿼터 테스트용 보안 그룹 생성
+- **프로젝트 생성**: 쿼터 제한 테스트용 프로젝트 생성
+- **프로젝트 쿼터 조회**: 현재 프로젝트의 쿼터 정보 확인
+- **프로젝트 쿼터 수정**: 인스턴스 수를 1로 제한
+- **첫 번째 인스턴스 생성**: 쿼터 내에서 인스턴스 생성 (성공해야 함)
+- **두 번째 인스턴스 생성**: 쿼터 초과 시도 (실패해야 함)
+- **생성된 인스턴스 확인**: 쿼터 제한이 올바르게 작동하는지 검증
 
-#### **7. Octavia** ⚠️
-- **미구현**: 향후 개발 예정
+---
+
+### 5. Swift ✅
+
+**생성 리소스:**
+- **Swift 백업용 인스턴스 생성**: 백업 테스트용 인스턴스 생성
+- **인스턴스 ACTIVE 대기**: 백업용 인스턴스가 준비될 때까지 대기
+- **인스턴스 볼륨 ID 조회**: 백업할 볼륨 ID 확인
+- **볼륨 백업 생성**: 수동 백업 생성
+- **볼륨 백업 AVAILABLE 상태 대기**: 백업이 완료될 때까지 대기 (최대 10분)
+- **볼륨 백업 복원**: 백업으로부터 볼륨 복원
+- **복원된 볼륨 AVAILABLE 상태 대기**: 복원된 볼륨이 준비될 때까지 대기 (최대 10분)
+- **복원된 볼륨으로 인스턴스 생성**: 복원된 볼륨을 사용한 인스턴스 생성
+- **복원된 인스턴스 ACTIVE 대기**: 복원된 인스턴스가 준비될 때까지 대기
+
+---
+
+### 6. Octavia ✅
+
+**생성 리소스:**
+- **Octavia 인스턴스 1 생성 (DHCP)**: 로드밸런서 백엔드용 인스턴스 1
+- **Octavia 인스턴스 1 ACTIVE 대기**: 인스턴스 1이 준비될 때까지 대기
+- **Octavia 인스턴스 2 생성 (DHCP)**: 로드밸런서 백엔드용 인스턴스 2
+- **Octavia 인스턴스 2 ACTIVE 대기**: 인스턴스 2가 준비될 때까지 대기
+- **인스턴스 IP 주소 조회**: 두 인스턴스의 IP 주소 확인
+- **로드밸런서 생성**: 
+  - 리스너 생성 (HTTP, 포트 80)
+  - 풀 생성 (ROUND_ROBIN 알고리즘)
+  - 풀 멤버 생성 (두 인스턴스 연결)
+  - 헬스 모니터 생성 (HTTP 타입)
+  - 스케일 정책 설정
 
 ---
 
 ## 🗑️ 리소스 삭제
 
-### 🔄 최적화된 삭제 순서
-의존성을 고려한 삭제 순서로 리소스 충돌을 방지합니다:
+### 최적화된 삭제 순서
+의존성을 고려한 삭제 순서로 리소스 충돌을 방지합니다.
 
-#### **Nova 리소스 삭제 순서:**
+#### Nova 리소스 삭제 순서
 ```bash
 1. Instance 1 삭제 (DHCP)
 2. Instance 2 삭제 (STATIC)
@@ -210,10 +273,25 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 5. 배치 그룹 인스턴스들 삭제 (ERROR 상태 포함)
 6. 인스턴스 스냅샷 삭제
 7. 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제
-9. 배치 그룹 삭제
+8. 배치 그룹 삭제
 ```
 
-#### **사전조건 리소스 삭제 순서:**
+#### Cinder 리소스 삭제 순서
+```bash
+1. Cinder 볼륨 스냅샷 인스턴스 삭제
+2. Cinder 볼륨 스냅샷 삭제
+3. QoS 인스턴스 삭제
+4. Cinder 인스턴스 2 삭제 (공유 호스트 2)
+5. Cinder 인스턴스 1 삭제 (공유 호스트 1)
+6. Cinder 인스턴스 삭제 (스냅샷 소스)
+7. QoS 볼륨 삭제
+8. 공유 가능 볼륨 삭제 (인스턴스 연결용)
+9. Cinder QoS 볼륨 타입 삭제
+10. Cinder 공유 가능 볼륨 타입 삭제
+11. Cinder 볼륨 QoS 삭제
+```
+
+#### 사전조건 리소스 삭제 순서
 ```bash
 1. Volume Group 삭제
 2. Volume Group Type 삭제
@@ -234,24 +312,31 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 17. Security Group 삭제
 ```
 
-#### **Cinder 리소스 삭제 순서:**
+#### Keystone 리소스 삭제 순서
 ```bash
-1. Cinder 볼륨 스냅샷 인스턴스 삭제
-2. Cinder 볼륨 스냅샷 삭제
-3. QoS 인스턴스 삭제
-4. Cinder 인스턴스 2 삭제 (공유 호스트 2)
-5. Cinder 인스턴스 1 삭제 (공유 호스트 1)
-6. Cinder 인스턴스 삭제 (스냅샷 소스)
-7. QoS 볼륨 삭제
-8. 공유 가능 볼륨 삭제 (인스턴스 연결용)
-9. Cinder QoS 볼륨 타입 삭제
-10. Cinder 공유 가능 볼륨 타입 삭제
-11. Cinder 볼륨 QoS 삭제
+1. 쿼터 테스트 인스턴스 삭제
+2. 쿼터 테스트 보안 그룹 삭제
+3. 쿼터 테스트 프로젝트 삭제
 ```
 
-### 📊 삭제 통계
+#### Swift 리소스 삭제 순서
+```bash
+1. 복원된 인스턴스 삭제
+2. 복원된 볼륨 삭제
+3. 볼륨 백업 삭제
+4. Swift 백업용 인스턴스 삭제
+```
+
+#### Octavia 리소스 삭제 순서
+```bash
+1. Octavia 인스턴스 1 삭제
+2. Octavia 인스턴스 2 삭제
+3. 로드밸런서 삭제
+```
+
+### 삭제 통계
 - **Total**: 시도한 리소스 총 개수
-- **Passed**: 성공한 리소스 개수
+- **Success**: 성공한 리소스 개수
 - **Failed**: 실패한 리소스 개수
 - **Success Rate**: 성공률 (%)
 
@@ -259,22 +344,34 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 
 ## 📝 로그 관리
 
-- 위치: `logs/`
-- 명명: 실행 스크립트명과 동일
+### 로그 파일 위치
+- 위치: `logs/` 디렉토리
+- 명명 규칙: `cb_{create|delete}_{module}_{timestamp}.log`
+  - 예: `cb_create_nova_251104_1106.log`
+  - 예: `cb_delete_cinder_251104_1203.log`
 
+### 로그 형식
 ```bash
-# 로그 확인
-tail -f logs/cb_create_preconditions.log
-tail -f logs/cb_create_nova.log
-tail -f logs/cb_2_delete.log
-ls -lh logs/
-```
-
-**로그 파일 형식:**
-```
+========================== New Log Created [251104_1106] ===========================
 ➡️ 🔨 [1] Volume Type 생성
+──────────────────────────────────────────────────────────
+🔄 [TOKEN] Checking token validity...
+✅ 토큰 상태 확인 완료
 → 결과코드: COMMON_OK
 → ID: vol-type-xxxxxx
+──────────────────────────────────────────────────────────
+```
+
+### 로그 확인 방법
+```bash
+# 실시간 로그 확인
+tail -f logs/cb_create_nova_*.log
+
+# 최근 로그 파일 확인
+ls -lth logs/ | head -10
+
+# 특정 로그 파일 내용 확인
+cat logs/cb_create_preconditions_*.log
 ```
 
 ---
@@ -293,10 +390,8 @@ ls -lh logs/
 # Ubuntu/Debian
 sudo apt install -y jq
 
-# CentOS/RHEL
-sudo yum install -y jq
-
-# 또는 main.sh와 동일한 경로에 jq 바이너리 파일 위치
+# macOS
+brew install jq
 ```
 
 ---
@@ -308,107 +403,12 @@ sudo yum install -y jq
 | `'jq' is not installed` 에러 | `jq`가 설치되지 않았거나 경로에 없음 → 설치 또는 바이너리 위치 확인 |
 | 로그 미생성                   | `logs/` 디렉터리 생성 여부 및 파일 쓰기 권한 확인             |
 | 리소스 삭제 실패             | `ids.env` 파일 존재 여부 확인 → 1번 리소스 생성 후 삭제 시도   |
-| API 401/403 오류             | `COOKIE_HEADER`, `PROJECT_ID` 값 만료 또는 오타 → 최신값으로 갱신   |
-| 볼륨 관련 삭제 실패          | API 필드명 확인 (`volumeGroupIds`, `volumeGroupTypeIds`) |
+| API 401/403 오류             | `COOKIE_HEADER` 또는 `ACCESS_TOKEN` 값 만료 또는 오타 → 최신값으로 갱신   |
+| 로드밸런서 삭제 실패          | 로드밸런서가 `ACTIVE` 상태인지 확인 → `PENDING_*` 상태에서는 삭제 불가 |
 
 **일반적인 문제:**
-1. **인증 실패**: `COOKIE_HEADER` 값 확인 및 갱신
+1. **인증 실패**: `COOKIE_HEADER` 또는 `ACCESS_TOKEN` 값 확인 및 갱신
 2. **네트워크 오류**: `DOMAIN` URL 확인
-3. **리소스 충돌**: 네임스페이스/프로젝트 변경 또는 기존 리소스 정리
-4. **권한 부족**: Provider ID 확인
-
-**디버깅:**
-```bash
-# 상세 로그 확인
-tail -f logs/cb_create_preconditions.log
-tail -f logs/cb_create_nova.log
-tail -f logs/cb_2_delete.log
-
-# ids.env 파일 확인
-cat contrabass_3.0.4/ids.env
-
-# 환경 변수 확인
-env | grep -E "(DOMAIN|COOKIE_HEADER|PROJECT_ID)"
-```
-
----
-
-## 📈 변경 이력
-
-### v1.0.3 (2025-01-09)
-- ✅ **Cinder 스크립트 대폭 확장 및 완성**
-  - **QoS 관리 기능 추가**:
-    - 볼륨 QoS 생성 및 메타데이터 설정 (read_iops_sec=100, write_iops_sec=100)
-    - QoS 볼륨 타입 생성 및 연결
-    - QoS 볼륨 생성 및 인스턴스 연결 테스트
-  - **공유 볼륨 테스트 기능**:
-    - Multi-attach 지원 볼륨 타입 생성
-    - 공유 볼륨 생성 및 두 인스턴스에 동시 연결
-    - 공유 볼륨 상태 관리 (AVAILABLE → in-use)
-  - **볼륨 스냅샷 테스트 기능**:
-    - 인스턴스 볼륨 스냅샷 생성
-    - 스냅샷으로부터 새 인스턴스 생성
-  - **인스턴스 명명 규칙 개선**:
-    - `304-shared1-{TS}`, `304-shared2-{TS}` (공유 볼륨 테스트용)
-    - `304-snap-{TS}` (스냅샷 테스트용)
-    - `304-qos-{TS}` (QoS 테스트용)
-  - **삭제 스크립트 최적화**:
-    - QoS 관련 리소스 삭제 순서 추가
-    - 의존성 고려한 11단계 삭제 프로세스
-- ✅ **이미지 ID 사용 최적화**
-  - Nova 스크립트: NONSTOP 인스턴스만 IMAGE_ID2 사용, 나머지는 IMAGE_ID 사용
-  - Cinder 스크립트: 모든 인스턴스에서 IMAGE_ID 사용
-- ✅ **API 응답 구조 개선**
-  - QoS 생성 시 다양한 응답 구조 지원
-  - 디버깅 정보 강화
-
-### v1.0.2 (2025-01-09)
-- ✅ **Nova 스크립트에 배치 그룹 기능 통합**
-  - 호스트 개수 조회 기능 추가
-  - Anti-affinity 정책을 가진 배치 그룹 생성
-  - 호스트 개수+1 개의 인스턴스 생성 및 정책 검증
-  - ERROR 상태 인스턴스 처리 로직 추가
-- ✅ **Nova 삭제 스크립트에 배치 그룹 삭제 기능 통합**
-  - 배치 그룹 인스턴스들 일괄 삭제 (ERROR 상태 포함)
-  - 배치 그룹 삭제 기능 추가
-  - JSON 배열 처리 및 특별한 삭제 로직 구현
-- ✅ **Cinder 스크립트 기본 기능 완성**
-  - Cinder용 DHCP 인스턴스 생성
-  - 볼륨 스냅샷 생성 및 스냅샷으로부터 인스턴스 생성
-  - ACTIVE 상태 대기 로직 추가
-- ✅ **메뉴 구조 개선**
-  - 별도 배치 그룹 메뉴 제거
-  - Nova 스크립트에 통합된 배치 그룹 기능으로 단순화
-- ✅ **파일 구조 정리**
-  - 별도 배치 그룹 스크립트 파일들 제거
-  - 더 깔끔한 모듈 구조
-
-### v1.0.1 (2024-12-19)
-- ✅ **모듈화된 리소스 생성 스크립트 추가**
-  - 사전조건, Nova, Cinder, Neutron, Keystone, Swift, Octavia 모듈 분리
-- ✅ **Nova 모듈 작성중**
-  - DHCP/STATIC 인스턴스 생성 및 관리
-  - 인스턴스 상세조회 및 목록 조회
-  - 웹콘솔 생성 및 ACTIVE 상태 대기 (90초)
-- ✅ **삭제 스크립트 최적화**
-  - Nova 인스턴스 삭제 추가 (DHCP/STATIC)
-  - 의존성 순서 고려한 삭제 순서 개선 (총 17단계)
-  - API 필드명 수정 (`volumeGroupIds`, `volumeGroupTypeIds`)
-  - 삭제 통계 카운터 수정
-- ✅ **인증 시스템 개선**
-  - `COOKIE` → `COOKIE_HEADER` 변수명 통일
-  - Auth/Noauth 모드 지원
-- ✅ **사전조건 스크립트 기능 강화**
-  - Multi-attach volume type
-  - Migration flavor
-  - DHCP/STATIC 네트워크 및 서브넷
-  - Volume Group Type/Group
-- ✅ **Git 저장소 관리**
-  - GitHub 브랜치 생성 및 코드 관리
-
-### v1.0.0 (이전)
-- 기본 리소스 생성/삭제 기능
-- 단일 스크립트 구조
 
 ---
 
@@ -426,7 +426,7 @@ chmod +x main.sh
 # 3. 결과 로그(logs/*.log)를 확인하여 설치 상태 및 서비스 구성 점검
 ```
 
-이 스크립트는 사업QA파트의 콘트라베이스 3.0.4 버전의 자동화 테스트 스크립트입니다.
+이 스크립트는 사업QA파트의 콘트라베이스 3.0.4 버전의 자동화 테스트 스크립트입니다.  
 로그를 확인해 모든 테스트가 ✅ 통과했는지 확인하고, 서비스 상태를 다시 확인해 주세요.
 
 ---
@@ -434,4 +434,4 @@ chmod +x main.sh
 ## 🧾 작성자
 
 - 사업수행1본부/사업품질팀/사업QA파트
-- **최신 업데이트**: 2025-01-09 (v1.0.3)
+- **최신 업데이트**: 2025-11-04 (v2.0)

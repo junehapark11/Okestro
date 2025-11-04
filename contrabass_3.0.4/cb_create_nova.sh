@@ -14,12 +14,11 @@ create_nova_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -812,9 +811,9 @@ create_nova_resources() {
 
   # 20. 무중단 인스턴스 설정 후 안정화 대기
   wait_nonstop_instance_stabilization() {
-    echo "⏳ 무중단 인스턴스 설정 후 안정화를 위해 150초 대기..."
-    sleep 150
-    echo "→ 150초 대기 완료, 무중단 인스턴스 설정이 안정화됨"
+    echo "⏳ 무중단 인스턴스 설정 후 안정화를 위해 60초 대기..."
+    sleep 60
+    echo "→ 60초 대기 완료, 무중단 인스턴스 설정이 안정화됨"
     return 0
   }
 
@@ -1362,7 +1361,7 @@ else:
   try_step "⏳ [18] Instance 3 ACTIVE 대기" wait_instance3_active
   try_step "📋 [19] Instance 3 상세조회" get_instance3_details
   try_step "🔄 [20] 무중단 인스턴스 설정 (ON)" enable_nonstop_instance
-  try_step "⏳ [21] 무중단 인스턴스 설정 안정화 대기 (150초)" wait_nonstop_instance_stabilization
+  try_step "⏳ [21] 무중단 인스턴스 설정 안정화 대기 (60초)" wait_nonstop_instance_stabilization
   try_step "🚀 [22] 무중단 인스턴스 변경 1차 (마이그레이션 플레이버로 증가)" nonstop_resize_instance3_to_migration
   try_step "⏳ [23] 무중단 인스턴스 변경 1차 후 안정화 대기 (60초)" wait_nonstop_resize1_stabilization
   try_step "🚀 [24] 무중단 인스턴스 변경 2차 (무중단 플레이버로 감소)" nonstop_resize_instance3_to_nonstop
@@ -1951,12 +1950,11 @@ create_nova2_simple_instance() {
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1

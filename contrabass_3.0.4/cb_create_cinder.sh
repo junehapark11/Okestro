@@ -8,17 +8,17 @@ IDS_FILE="$SCRIPT_DIR/ids.env"
 
 create_cinder_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_cinder.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_cinder_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
   if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created ===========================" >> "$LOG_FILE"
+    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
   else
     echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run ---------------------------" >> "$LOG_FILE"
+    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -332,24 +332,8 @@ create_cinder_resources() {
 
   # [6] QoS용 DHCP 인스턴스 생성
   create_qos_dhcp_instance() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
-      # CURL_OPTS 업데이트 (최신 토큰 반영)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Authorization: Bearer $ACCESS_TOKEN"
-      )
-    else
-      echo "❌ 토큰 확인 실패, 인스턴스 생성을 건너뜀"
-      return 1
-    fi
+    # try_step에서 이미 토큰 관리 및 CURL_OPTS 설정을 수행하므로
+    # 내부 토큰 관리 로직 제거 (COOKIE_HEADER 모드 지원을 위해)
     
     local TS=$(date +%y%m%d%H%M)
     local QOS_INSTANCE_NAME="304-qos-$TS"
@@ -1182,10 +1166,10 @@ create_cinder_resources() {
   try_step "⏳ [7] 공유 가능 볼륨 AVAILABLE 상태 대기" wait_shared_volume_available
   try_step "🔗 [8] 공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
   try_step "🔗 [9] 공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
-  try_step "🖥️ [10] Cinder용 DHCP 인스턴스 생성 (기존)" create_cinder_dhcp_instance
-  try_step "⏳ [11] Cinder 인스턴스 ACTIVE 대기" wait_cinder_instance_active
-  try_step "📋 [12] Cinder 인스턴스 상세조회" get_cinder_instance_details
-  try_step "💾 [13] Cinder용 DHCP 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
+  try_step "🖥️ [10] Cinder용 볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance
+  try_step "⏳ [11] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_instance_active
+  try_step "📋 [12] Cinder 볼륨 스냅샷 인스턴스 상세조회" get_cinder_instance_details
+  try_step "💾 [13] 볼륨 스냅샷용 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
   try_step "🖥️ [14] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_cinder_volume_snapshot
   try_step "⏳ [15] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
   try_step "💾 [16] Cinder용 볼륨 QoS 생성" create_cinder_volume_qos
