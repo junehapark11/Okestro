@@ -13,6 +13,20 @@ ENV_FILE="${SCRIPT_DIR}/env.sh"
 LOG_FILE="${SCRIPT_DIR}/../logs/token_refresh.log"
 PID_FILE="${SCRIPT_DIR}/token_daemon.pid"
 
+# cb_common.sh 로드 (JQ_CMD 사용을 위해)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh" 2>/dev/null || {
+    # cb_common.sh가 없으면 기본 jq 경로 설정
+    if [[ -f "$SCRIPT_DIR/../jq" ]]; then
+      JQ_CMD="$SCRIPT_DIR/../jq"
+    elif command -v jq >/dev/null 2>&1; then
+      JQ_CMD="jq"
+    else
+      JQ_CMD="jq"  # 기본값
+    fi
+  }
+fi
+
 # 토큰 데몬 설정 (스크립트 내부 관리)
 TOKEN_REFRESH_INTERVAL=480  # 토큰 갱신 주기 (초, 기본 8분)
 TOKEN_DAEMON_LOG_FILE="${SCRIPT_DIR}/../logs/token_daemon.log"
@@ -55,7 +69,7 @@ get_token_expiry() {
     
     # JSON에서 exp 필드 추출
     local exp_time
-    if exp_time=$(echo "$padded_payload" | base64 -d 2>/dev/null | jq -r '.exp // 0' 2>/dev/null); then
+    if exp_time=$(echo "$padded_payload" | base64 -d 2>/dev/null | $JQ_CMD -r '.exp // 0' 2>/dev/null); then
         echo "$exp_time"
     else
         echo "0"
@@ -153,8 +167,8 @@ issue_token() {
     log_token "DEBUG" "   - HTTP 상태 코드: $http_code"
     
     if [[ "$http_code" =~ ^(200|201)$ ]]; then
-        local access_token=$(echo "$response_body" | jq -r '.data.accessToken // empty')
-        local refresh_token=$(echo "$response_body" | jq -r '.data.refreshToken // empty')
+        local access_token=$(echo "$response_body" | $JQ_CMD -r '.data.accessToken // empty')
+        local refresh_token=$(echo "$response_body" | $JQ_CMD -r '.data.refreshToken // empty')
         
         if [[ -n "$access_token" ]]; then
             # env.sh 파일 업데이트
@@ -198,8 +212,8 @@ refresh_token() {
     log_token "DEBUG" "   - HTTP 상태 코드: $http_code"
     
     if [[ "$http_code" =~ ^(200|201)$ ]]; then
-        local access_token=$(echo "$response_body" | jq -r '.data.accessToken // empty')
-        local refresh_token=$(echo "$response_body" | jq -r '.data.refreshToken // empty')
+        local access_token=$(echo "$response_body" | $JQ_CMD -r '.data.accessToken // empty')
+        local refresh_token=$(echo "$response_body" | $JQ_CMD -r '.data.refreshToken // empty')
         
         if [[ -n "$access_token" ]]; then
             # env.sh 파일 업데이트
@@ -459,8 +473,8 @@ fi
 # ───────────────────────────────────────────────
 # 4. 응답에서 토큰 추출
 # ───────────────────────────────────────────────
-ACCESS_TOKEN=$(echo "$RESPONSE" | jq -r '.data.accessToken // empty')
-REFRESH_TOKEN_NEW=$(echo "$RESPONSE" | jq -r '.data.refreshToken // empty')
+ACCESS_TOKEN=$(echo "$RESPONSE" | $JQ_CMD -r '.data.accessToken // empty')
+REFRESH_TOKEN_NEW=$(echo "$RESPONSE" | $JQ_CMD -r '.data.refreshToken // empty')
 
 if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "null" ]]; then
   echo "❌ [ERROR] ACCESS_TOKEN 추출 실패. 응답:"

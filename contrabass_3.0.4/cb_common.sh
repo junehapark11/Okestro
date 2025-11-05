@@ -91,8 +91,16 @@ if [[ -n "$JQ_PATH" ]]; then
   JQ_CMD="$JQ_PATH"
 elif command -v jq >/dev/null 2>&1; then
   JQ_CMD="jq"
-else
+elif [[ -f "$SCRIPT_DIR/../jq" ]]; then
+  # 프로젝트 루트의 jq 사용
+  JQ_CMD="$SCRIPT_DIR/../jq"
+  chmod +x "$JQ_CMD" 2>/dev/null
+elif [[ -f "./jq" ]]; then
   JQ_CMD="./jq"
+  chmod +x "$JQ_CMD" 2>/dev/null
+else
+  echo "⚠️  jq를 찾을 수 없습니다. JSON 파싱이 실패할 수 있습니다." >&2
+  JQ_CMD="jq"  # 기본값으로 설정 (실패하더라도 에러 메시지 확인 가능)
 fi
 
 # 인증 헤더 추가

@@ -7,6 +7,11 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+
 create_octavia_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_octavia.log"
@@ -143,7 +148,7 @@ create_octavia_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    OCTAVIA_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    OCTAVIA_INSTANCE1_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ Octavia Instance 1 ID: $OCTAVIA_INSTANCE1_ID"
     OCTAVIA_INSTANCE1_ID="$OCTAVIA_INSTANCE1_ID"
     [[ -n "$OCTAVIA_INSTANCE1_ID" && "$OCTAVIA_INSTANCE1_ID" != "null" ]]
@@ -216,7 +221,7 @@ create_octavia_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    OCTAVIA_INSTANCE2_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    OCTAVIA_INSTANCE2_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ Octavia Instance 2 ID: $OCTAVIA_INSTANCE2_ID"
     OCTAVIA_INSTANCE2_ID="$OCTAVIA_INSTANCE2_ID"
     [[ -n "$OCTAVIA_INSTANCE2_ID" && "$OCTAVIA_INSTANCE2_ID" != "null" ]]
@@ -384,7 +389,7 @@ create_octavia_resources() {
 
     # 디버깅: API 응답 출력
     echo "🔍 로드밸런서 생성 API 응답:"
-    echo "$resp" | jq '.' 2>/dev/null || echo "$resp"
+    echo "$resp" | $JQ_CMD '.' 2>/dev/null || echo "$resp"
     echo ""
 
     LOAD_BALANCER_ID=$(safe_jq '.data.loadbalancer.id // .data.id // .loadbalancer.id // .id' "$resp") || return 1

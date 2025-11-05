@@ -6,6 +6,9 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+source "$SCRIPT_DIR/cb_common.sh"
+
 create_preconditions() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -127,12 +130,13 @@ create_preconditions() {
       }
     }') || return 1
 
-    VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id' "$resp") || return 1
+    VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp") || return 1
     rc=$(safe_jq '.returnCode // .returnMessage' "$resp")
 
     echo "→ 결과코드: $rc"
     echo "→ Volume Type ID: $VOLUME_TYPE_ID"
     VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
+    [[ -n "$VOLUME_TYPE_ID" && "$VOLUME_TYPE_ID" != "null" && "$VOLUME_TYPE_ID" != "" ]]
   }
 
   # 2. 키페어 생성 및 개인키 저장
@@ -160,10 +164,10 @@ create_preconditions() {
       "flavor":{"name":"'"$FLAVOR_NAME"'","description":"","vcpus":4,"ram":4096,"disk":0,"ephemeral":0,"checked":false}
     }') || return 1
 
-    FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp") || return 1
+    FLAVOR_ID=$(safe_jq '.data.flavor.id // .data.id // .id' "$resp") || return 1
     echo "→ Flavor ID: $FLAVOR_ID"
     FLAVOR_ID="$FLAVOR_ID"
-    [[ -n "$FLAVOR_ID" && "$FLAVOR_ID" != "null" ]]
+    [[ -n "$FLAVOR_ID" && "$FLAVOR_ID" != "null" && "$FLAVOR_ID" != "" ]]
   }
 
   # 3-1. 마이그레이션용 플레이버 생성
@@ -207,10 +211,10 @@ create_preconditions() {
       }
     }') || return 1
 
-    DHCP_NETWORK_ID=$(safe_jq '.data.id' "$resp") || return 1
+    DHCP_NETWORK_ID=$(safe_jq '.data.id // .data.network.id // .id' "$resp") || return 1
     echo "→ DHCP Network ID: $DHCP_NETWORK_ID"
     DHCP_NETWORK_ID="$DHCP_NETWORK_ID"
-    [[ -n "$DHCP_NETWORK_ID" && "$DHCP_NETWORK_ID" != "null" ]]
+    [[ -n "$DHCP_NETWORK_ID" && "$DHCP_NETWORK_ID" != "null" && "$DHCP_NETWORK_ID" != "" ]]
   }
 
   # 4-1. STATIC 네트워크 생성
@@ -295,10 +299,10 @@ create_preconditions() {
       }
     }') || return 1
 
-    SG_ID=$(safe_jq '.data.securityGroup.id' "$resp") || return 1
+    SG_ID=$(safe_jq '.data.securityGroup.id // .data.id // .id' "$resp") || return 1
     echo "→ Security Group ID: $SG_ID"
     SG_ID="$SG_ID"
-    [[ -n "$SG_ID" && "$SG_ID" != "null" ]]
+    [[ -n "$SG_ID" && "$SG_ID" != "null" && "$SG_ID" != "" ]]
   }
 
   # 6-1. 보안 그룹 규칙 추가 (TCP 80 허용)
@@ -340,10 +344,10 @@ create_preconditions() {
       }
     }') || return 1
 
-    ROUTER_ID=$(safe_jq '.data.router.id' "$resp") || return 1
+    ROUTER_ID=$(safe_jq '.data.router.id // .data.id // .id' "$resp") || return 1
     echo "→ Router ID: $ROUTER_ID"
     ROUTER_ID="$ROUTER_ID"
-    [[ -n "$ROUTER_ID" && "$ROUTER_ID" != "null" ]]
+    [[ -n "$ROUTER_ID" && "$ROUTER_ID" != "null" && "$ROUTER_ID" != "" ]]
   }
 
   # 7-1. 라우터에 DHCP 서브넷 연결

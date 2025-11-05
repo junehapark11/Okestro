@@ -5,8 +5,10 @@
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 공통 함수 로드
-source "$SCRIPT_DIR/cb_common.sh"
+# 공통 함수 로드 (중복 로드 방지)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
 
 delete_and_count() {
   local desc="$1"
@@ -95,9 +97,9 @@ delete_and_count() {
   fi
 
   # 응답에서 상태 코드와 성공/실패 카운트 파싱
-  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
-  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
-  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+  failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
 
   # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
   if (( succ >= 1 && failc == 0 )); then
@@ -217,7 +219,7 @@ delete_preconditions_resources() {
       ((total++))  # 총 시도 횟수 증가
       local resp
       resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$url" -d "$data")
-      local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+      local return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty')
       if [[ "$return_code" == "200" ]]; then
         ((success++))
         echo "→ $desc 성공"

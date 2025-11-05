@@ -6,6 +6,11 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+
 create_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -197,7 +202,7 @@ create_keystone_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local sg_id=$(echo "$resp" | jq -r '.data.securityGroup.id // .securityGroup.id // .data.id // .id // empty')
+      local sg_id=$(echo "$resp" | $JQ_CMD -r '.data.securityGroup.id // .securityGroup.id // .data.id // .id // empty')
       if [[ -n "$sg_id" && "$sg_id" != "null" ]]; then
         echo "✅ 쿼터 테스트 보안 그룹 생성 성공: $sg_id"
         echo "export QUOTA_SG_ID=\"$sg_id\"" >> "$IDS_FILE"
@@ -208,7 +213,7 @@ create_keystone_resources() {
         return 0
       else
         echo "❌ 보안 그룹 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -233,7 +238,7 @@ create_keystone_resources() {
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
       # 프로젝트 생성 성공 시 응답에서 ID 추출
-      local project_id=$(echo "$resp" | jq -r '.data.project.id // .project.id // .data.id // .id // empty')
+      local project_id=$(echo "$resp" | $JQ_CMD -r '.data.project.id // .project.id // .data.id // .id // empty')
       if [[ -n "$project_id" && "$project_id" != "null" ]]; then
         echo "✅ 프로젝트 생성 성공: $project_id"
         echo "export QUOTA_PROJECT_ID=\"$project_id\"" >> "$IDS_FILE"
@@ -249,7 +254,7 @@ create_keystone_resources() {
         if [[ $? -eq 0 ]]; then
           echo "프로젝트 목록 응답: $list_resp"
           # 실제 API 응답 구조에 맞게 수정: .data[]
-          local found_project_id=$(echo "$list_resp" | jq -r --arg name "$PROJECT_NAME" '.data[]? | select(.name == $name) | .id // empty')
+          local found_project_id=$(echo "$list_resp" | $JQ_CMD -r --arg name "$PROJECT_NAME" '.data[]? | select(.name == $name) | .id // empty')
           
           if [[ -n "$found_project_id" && "$found_project_id" != "null" ]]; then
             echo "✅ 프로젝트 목록에서 찾음: $found_project_id"
@@ -261,7 +266,7 @@ create_keystone_resources() {
             return 0
           else
             echo "❌ 프로젝트 목록에서도 찾을 수 없습니다."
-            echo "응답 구조: $(echo "$list_resp" | jq '.')"
+            echo "응답 구조: $(echo "$list_resp" | $JQ_CMD '.')"
             return 1
           fi
         else
@@ -283,7 +288,7 @@ create_keystone_resources() {
     if [[ $? -eq 0 ]]; then
       echo "✅ 프로젝트 쿼터 조회 성공"
       echo "현재 쿼터 설정:"
-      echo "$resp" | jq '.'
+      echo "$resp" | $JQ_CMD '.'
       return 0
     else
       echo "❌ 프로젝트 쿼터 조회 실패"
@@ -448,7 +453,7 @@ create_keystone_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local instance_id=$(echo "$resp" | jq -r '.data.server.id // .server.id // .data.id // .id')
+      local instance_id=$(echo "$resp" | $JQ_CMD -r '.data.server.id // .server.id // .data.id // .id')
       if [[ "$instance_id" != "null" && -n "$instance_id" ]]; then
         echo "✅ 첫 번째 인스턴스 생성 성공: $instance_id"
         echo "export QUOTA_INSTANCE1_ID=\"$instance_id\"" >> "$IDS_FILE"
@@ -456,7 +461,7 @@ create_keystone_resources() {
         return 0
       else
         echo "❌ 첫 번째 인스턴스 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -550,7 +555,7 @@ create_keystone_resources() {
       echo "✅ 두 번째 인스턴스 생성 실패 (예상된 결과 - 쿼터 초과)"
       return 0
     else
-      local instance_id=$(echo "$resp" | jq -r '.server.id')
+      local instance_id=$(echo "$resp" | $JQ_CMD -r '.server.id')
       if [[ "$instance_id" != "null" && -n "$instance_id" ]]; then
         echo "⚠️ 두 번째 인스턴스 생성 성공 (예상과 다름): $instance_id"
         echo "export QUOTA_INSTANCE2_ID=\"$instance_id\"" >> "$IDS_FILE"
@@ -586,13 +591,13 @@ create_keystone_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "🔍 디버깅: API 응답:"
-      echo "$resp" | jq '.'
+      echo "$resp" | $JQ_CMD '.'
       
-      local instance_count=$(echo "$resp" | jq '.servers | length // 0')
+      local instance_count=$(echo "$resp" | $JQ_CMD '.servers | length // 0')
       echo "✅ 프로젝트 내 인스턴스 수: $instance_count"
       echo "인스턴스 목록:"
       if [[ $instance_count -gt 0 ]]; then
-        echo "$resp" | jq '.servers[] | {id: .id, name: .name, status: .status}'
+        echo "$resp" | $JQ_CMD '.servers[] | {id: .id, name: .name, status: .status}'
       else
         echo "인스턴스가 없습니다."
       fi

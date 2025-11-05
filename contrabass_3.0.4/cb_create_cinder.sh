@@ -6,6 +6,11 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+
 create_cinder_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -143,7 +148,7 @@ create_cinder_resources() {
     
     # 실제 응답 구조에 맞게 수정: data.qosSpecs (대문자 S)
     local qos_id qos_name qos_consumer
-    qos_id=$(safe_jq '.data.qosSpecs.id' "$resp")
+    qos_id=$(safe_jq '.data.qosSpecs.id // .data.id // .id' "$resp")
     qos_name=$(safe_jq '.data.qosSpecs.name' "$resp")
     qos_consumer=$(safe_jq '.data.qosSpecs.consumer' "$resp")
     
@@ -227,7 +232,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_type_id=$(safe_jq '.data.volumeType.id' "$resp")
+    local volume_type_id=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp")
     local volume_type_name=$(safe_jq '.data.volumeType.name' "$resp")
     
     echo "→ Cinder용 QoS 볼륨 타입 생성 결과:"
@@ -305,7 +310,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_id=$(safe_jq '.data.volume.id' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
     local volume_name=$(safe_jq '.data.volume.name' "$resp")
     local volume_size=$(safe_jq '.data.volume.size' "$resp")
     local volume_status=$(safe_jq '.data.volume.status' "$resp")
@@ -377,7 +382,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     local server_name=$(safe_jq '.data.server.name' "$resp")
     local server_status=$(safe_jq '.data.server.status' "$resp")
     
@@ -412,7 +417,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$QOS_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -438,7 +443,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "available" ]] && break
@@ -488,7 +493,7 @@ create_cinder_resources() {
         sleep 5
         local volume_resp volume_status
         volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID" 2>/dev/null)
-        volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        volume_status=$(echo "$volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
         
         echo -n "."
         [[ "$volume_status" == "in-use" ]] && break
@@ -527,7 +532,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_type_id=$(safe_jq '.data.volumeType.id' "$resp")
+    local volume_type_id=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp")
     local volume_type_name=$(safe_jq '.data.volumeType.name' "$resp")
     local multiattach=$(safe_jq '.data.volumeType.extraSpecs.multiattach' "$resp")
     
@@ -593,7 +598,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     local server_name=$(safe_jq '.data.server.name' "$resp")
     local server_status=$(safe_jq '.data.server.status' "$resp")
     
@@ -658,7 +663,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     local server_name=$(safe_jq '.data.server.name' "$resp")
     local server_status=$(safe_jq '.data.server.status' "$resp")
     
@@ -724,7 +729,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     local server_name=$(safe_jq '.data.server.name' "$resp")
     local server_status=$(safe_jq '.data.server.status' "$resp")
     
@@ -759,7 +764,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -785,7 +790,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID1" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -811,7 +816,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID2" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -846,7 +851,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_id=$(safe_jq '.data.volume.id' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
     local volume_name=$(safe_jq '.data.volume.name' "$resp")
     local volume_size=$(safe_jq '.data.volume.size' "$resp")
     local volume_status=$(safe_jq '.data.volume.status' "$resp")
@@ -880,7 +885,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "available" ]] && break
@@ -919,7 +924,7 @@ create_cinder_resources() {
         sleep 5
         local volume_resp volume_status
         volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
-        volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        volume_status=$(echo "$volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
         
         echo -n "."
         [[ "$volume_status" == "in-use" ]] && break
@@ -945,7 +950,7 @@ create_cinder_resources() {
     echo "🔍 볼륨 상태 확인 중..."
     local volume_resp volume_status
     volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
-    volume_status=$(echo "$volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+    volume_status=$(echo "$volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
     
     echo "→ 현재 볼륨 상태: $volume_status"
     
@@ -974,7 +979,7 @@ create_cinder_resources() {
       sleep 5
       local final_volume_resp final_volume_status
       final_volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
-      final_volume_status=$(echo "$final_volume_resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      final_volume_status=$(echo "$final_volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
       
       echo "→ 최종 볼륨 상태: $final_volume_status"
       
@@ -1035,7 +1040,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local volume_snapshot_id=$(safe_jq '.data.snapshot.id' "$resp")
+    local volume_snapshot_id=$(safe_jq '.data.snapshot.id // .data.id // .id' "$resp")
     local volume_snapshot_name=$(safe_jq '.data.snapshot.name' "$resp")
     local volume_snapshot_status=$(safe_jq '.data.snapshot.status' "$resp")
     local volume_id=$(safe_jq '.data.snapshot.volumeId' "$resp")
@@ -1105,7 +1110,7 @@ create_cinder_resources() {
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
-    local server_id=$(safe_jq '.data.server.id' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     local server_name=$(safe_jq '.data.server.name' "$resp")
     local server_status=$(safe_jq '.data.server.status' "$resp")
     
@@ -1140,7 +1145,7 @@ create_cinder_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_VOL_SNAP_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break

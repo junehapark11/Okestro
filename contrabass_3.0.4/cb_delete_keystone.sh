@@ -6,8 +6,10 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
-# cb_common.sh 로드
-source "$SCRIPT_DIR/cb_common.sh"
+# cb_common.sh 로드 (중복 로드 방지)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
 
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -260,7 +262,7 @@ delete_keystone_resources() {
       resp=$(safe_curl "쿼터 테스트 리소스 삭제 확인" "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID")
       
       if [[ $? -eq 0 ]]; then
-        local instance_count=$(echo "$resp" | jq '.servers | length // 0')
+        local instance_count=$(echo "$resp" | $JQ_CMD '.servers | length // 0')
         if [[ $instance_count -eq 0 ]]; then
           echo "✅ 모든 쿼터 테스트 인스턴스 삭제 확인됨"
           return 0

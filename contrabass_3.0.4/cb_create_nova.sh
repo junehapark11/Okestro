@@ -6,6 +6,13 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+# 주의: cb_main.sh를 통해 실행될 때는 이미 로드되어 있지만, 
+# 독립 실행 가능성을 위해 중복 로드를 방지하는 cb_common.sh의 로직을 활용
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+
 create_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -164,10 +171,10 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    NOVA1_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    NOVA1_INSTANCE1_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ DHCP Instance ID: $NOVA1_INSTANCE1_ID"
     NOVA1_INSTANCE1_ID="$NOVA1_INSTANCE1_ID"
-    [[ -n "$NOVA1_INSTANCE1_ID" && "$NOVA1_INSTANCE1_ID" != "null" ]]
+    [[ -n "$NOVA1_INSTANCE1_ID" && "$NOVA1_INSTANCE1_ID" != "null" && "$NOVA1_INSTANCE1_ID" != "" ]]
   }
 
   # [2] 인스턴스 1 ACTIVE 상태 대기
@@ -180,7 +187,7 @@ create_nova_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -282,7 +289,7 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    NOVA1_INSTANCE2_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    NOVA1_INSTANCE2_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ STATIC Instance ID: $NOVA1_INSTANCE2_ID"
     NOVA1_INSTANCE2_ID="$NOVA1_INSTANCE2_ID"
     [[ -n "$NOVA1_INSTANCE2_ID" && "$NOVA1_INSTANCE2_ID" != "null" ]]
@@ -327,7 +334,7 @@ create_nova_resources() {
       "osSchedulerHints": {}
     }') || return 1
 
-    NOVA1_INSTANCE3_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    NOVA1_INSTANCE3_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ Instance 3 ID: $NOVA1_INSTANCE3_ID"
     NOVA1_INSTANCE3_ID="$NOVA1_INSTANCE3_ID"
     [[ -n "$NOVA1_INSTANCE3_ID" && "$NOVA1_INSTANCE3_ID" != "null" ]]
@@ -341,7 +348,7 @@ create_nova_resources() {
       sleep $INSTANCE_WAIT_INTERVAL
       local resp status
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE3_ID" 2>/dev/null)
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       echo -n "."
       if [[ "$status" == "ACTIVE" ]]; then
         echo " [완료]"
@@ -368,7 +375,7 @@ create_nova_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -435,7 +442,7 @@ create_nova_resources() {
     
     # 생성일(createdAt) 기준 내림차순 정렬 후 상위 10개 추출
     echo "🔍 최근 10개 인스턴스 목록:"
-    local top10_instances=$(echo "$resp" | jq -r '
+    local top10_instances=$(echo "$resp" | $JQ_CMD -r '
       .data 
       | sort_by(.createdAt // 0) 
       | reverse 
@@ -492,7 +499,7 @@ create_nova_resources() {
     echo "🔍 웹콘솔 생성 전 인스턴스 상태 확인:"
     local status_resp
     status_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
-    local instance_status=$(echo "$status_resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+    local instance_status=$(echo "$status_resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
     echo "   - Instance 1 Status: $instance_status"
     
     if [[ "$instance_status" != "ACTIVE" ]]; then
@@ -513,7 +520,7 @@ create_nova_resources() {
 
     # 디버깅: 응답 구조 확인
     echo "🔍 웹콘솔 API 응답:"
-    echo "$resp" | jq '.' | head -10
+    echo "$resp" | $JQ_CMD '.' | head -10
     
     local console_url=$(safe_jq '.data.remote_console.url' "$resp")
     local console_type=$(safe_jq '.data.remote_console.type' "$resp")
@@ -585,7 +592,7 @@ create_nova_resources() {
       local resp status
               resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       
@@ -620,7 +627,7 @@ create_nova_resources() {
       local resp status
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       
@@ -704,7 +711,7 @@ create_nova_resources() {
 
     # 디버깅: API 응답 구조 확인
     echo "🔍 스냅샷 생성 API 응답:"
-    echo "$resp" | jq '.' | head -20
+    echo "$resp" | $JQ_CMD '.' | head -20
 
     local return_code
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -995,7 +1002,7 @@ else:
 ")
       else
         # jq 버전
-        latest_snapshot=$(echo "$resp" | jq -r '.data | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+        latest_snapshot=$(echo "$resp" | $JQ_CMD -r '.data | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
       fi
     else
       # data가 객체이고 snapshots 배열을 포함하는 경우
@@ -1017,7 +1024,7 @@ else:
 ")
       else
         # jq 버전
-        latest_snapshot=$(echo "$resp" | jq -r '.data.snapshots | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+        latest_snapshot=$(echo "$resp" | $JQ_CMD -r '.data.snapshots | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
       fi
     fi
     
@@ -1074,7 +1081,7 @@ else:
 
     # 호스트 개수 계산
     local hosts_count
-    hosts_count=$(jq -r '.data | length' <<<"$resp" 2>/dev/null || echo "0")
+    hosts_count=$($JQ_CMD -r '.data | length' <<<"$resp" 2>/dev/null || echo "0")
     
     echo "→ 호스트 개수 조회 결과:"
     echo "  - Return Code: $return_code"
@@ -1083,7 +1090,7 @@ else:
     # 호스트 상세 정보 출력 (선택사항)
     if [[ "$hosts_count" -gt 0 ]]; then
       echo "  - 호스트 목록:"
-      jq -r '.data[] | "    - " + (.hostname // .id // "Unknown")' <<<"$resp" 2>/dev/null || echo "    - 호스트 정보 파싱 실패"
+      $JQ_CMD -r '.data[] | "    - " + (.hostname // .id // "Unknown")' <<<"$resp" 2>/dev/null || echo "    - 호스트 정보 파싱 실패"
     fi
     
     # 호스트 개수를 전역 변수에 저장
@@ -1195,7 +1202,7 @@ else:
 
       local return_code
       return_code=$(safe_jq '.returnCode' "$resp")
-      local server_id=$(safe_jq '.data.server.id' "$resp")
+      local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
       local server_name=$(safe_jq '.data.server.name' "$resp")
       local server_status=$(safe_jq '.data.server.status' "$resp")
       
@@ -1496,7 +1503,7 @@ check_instance_status() {
   for i in $(seq 1 $max_attempts); do
     local resp status
     resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$server_id" 2>/dev/null)
-    status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+    status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
     
     echo -n "."
     if [[ "$status" == "ACTIVE" ]]; then
@@ -1590,7 +1597,7 @@ soft_reboot_instance() {
     }
   }') || return 1
   
-  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  local return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty')
   if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
     echo "✅ Soft Reboot 요청 성공"
     
@@ -1681,7 +1688,7 @@ hard_reboot_instance() {
     }
   }') || return 1
   
-  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  local return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty')
   if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
     echo "✅ Hard Reboot 요청 성공"
     
@@ -1750,7 +1757,7 @@ shutdown_instance() {
     "pause": {}
   }') || return 1
   
-  local return_code=$(echo "$resp" | jq -r '.returnCode // empty')
+  local return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty')
   if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
     echo "✅ Shutdown 요청 성공"
     
@@ -2140,7 +2147,7 @@ create_nova2_simple_instance() {
       }
     }') || return 1
 
-    NOVA2_INSTANCE1_ID=$(safe_jq '.data.server.id' "$resp") || return 1
+    NOVA2_INSTANCE1_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
     echo "→ DHCP Instance ID: $NOVA2_INSTANCE1_ID"
     NOVA2_INSTANCE1_ID="$NOVA2_INSTANCE1_ID"
     [[ -n "$NOVA2_INSTANCE1_ID" && "$NOVA2_INSTANCE1_ID" != "null" ]]
@@ -2156,7 +2163,7 @@ create_nova2_simple_instance() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA2_INSTANCE1_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -2239,7 +2246,7 @@ create_nova2_simple_instance() {
 
     # API 응답 상세 출력
     echo "🔍 복제 API 응답:"
-    echo "$resp" | jq '.' | head -30
+    echo "$resp" | $JQ_CMD '.' | head -30
     
     local return_code=$(safe_jq '.body.returnCode' "$resp")
     local return_message=$(safe_jq '.body.returnMessage' "$resp")

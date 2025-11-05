@@ -100,18 +100,18 @@ delete_all_resources() {
       # 각 리소스 타입별로 다른 응답 구조 처리
       if [[ "$name" == "Security Group" ]]; then
         # Security Group은 배열 형태로 응답이 오므로 해당 ID가 배열에 있는지 확인
-        exists=$(jq -r --arg target_id "$id" '.data[] | select(.id == $target_id) | .id // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r --arg target_id "$id" '.data[] | select(.id == $target_id) | .id // empty' <<<"$check" 2>/dev/null)
       elif [[ "$name" == "Instance" ]]; then
-        exists=$(jq -r '.data.server.id // .data.id // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r '.data.server.id // .data.id // empty' <<<"$check" 2>/dev/null)
       elif [[ "$name" == "Volume" ]]; then
-        exists=$(jq -r '.data.volume.id // .data.id // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r '.data.volume.id // .data.id // empty' <<<"$check" 2>/dev/null)
       elif [[ "$name" == "Keypair" ]]; then
         # Keypair는 name으로 조회하므로 name이 응답에 있는지 확인
-        exists=$(jq -r --arg target_name "$id" '.data[] | select(.name == $target_name) | .name // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r --arg target_name "$id" '.data[] | select(.name == $target_name) | .name // empty' <<<"$check" 2>/dev/null)
       elif [[ "$name" == "Backup" ]]; then
-        exists=$(jq -r '.data.backup.id // .data.id // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r '.data.backup.id // .data.id // empty' <<<"$check" 2>/dev/null)
       else
-        exists=$(jq -r '.data.id // empty' <<<"$check" 2>/dev/null)
+        exists=$($JQ_CMD -r '.data.id // empty' <<<"$check" 2>/dev/null)
       fi
 
       if [[ -z "$exists" ]]; then
@@ -123,9 +123,9 @@ delete_all_resources() {
       # 삭제 요청 실행
       echo "🗑️ $name 삭제 (세트 $set_index)"
       resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" --data "$body")
-      rc=$(jq -r '.returnCode // .returnMessage // empty' <<<"$resp")
-      succ=$(jq -r '.data.successCount // -1' <<<"$resp")
-      failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+      rc=$($JQ_CMD -r '.returnCode // .returnMessage // empty' <<<"$resp")
+      succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+      failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
 
       # 결과 판단 및 요약
       local deletion_success=false
@@ -176,9 +176,9 @@ delete_all_resources() {
         echo "🗑️ $name 삭제 (세트 $set_index)"
         resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" --data "$body")
         
-        rc=$(jq -r '.returnCode // .returnMessage // empty' <<<"$resp")
-        succ=$(jq -r '.data.successCount // -1' <<<"$resp")
-        failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+        rc=$($JQ_CMD -r '.returnCode // .returnMessage // empty' <<<"$resp")
+        succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+        failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
 
         # 결과 판단 및 요약
         if (( succ >= 1 && failc == 0 )); then

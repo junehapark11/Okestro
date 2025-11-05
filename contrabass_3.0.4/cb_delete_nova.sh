@@ -5,8 +5,10 @@
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 공통 함수 로드
-source "$SCRIPT_DIR/cb_common.sh"
+# 공통 함수 로드 (중복 로드 방지)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
 
 delete_and_count() {
   local desc="$1"
@@ -137,9 +139,9 @@ delete_and_count() {
   fi
 
   # 응답에서 상태 코드와 성공/실패 카운트 파싱
-  code=$(jq -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
-  succ=$(jq -r '.data.successCount // -1' <<<"$resp")
-  failc=$(jq -r '.data.failedCount  // -1' <<<"$resp")
+  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+  failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
 
   # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
   if (( succ >= 1 && failc == 0 )); then
@@ -201,7 +203,7 @@ wait_volume_available() {
     resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
     
     # JSON 파싱 시도, 실패 시 빈 문자열 반환
-    status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+    status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
     
     echo -n "."
     if [[ "$status" == "available" ]]; then
@@ -265,7 +267,7 @@ delete_nova_resources() {
   if [[ -n "$BATCH_ALL_INSTANCE_IDS" && "$BATCH_ALL_INSTANCE_IDS" != "null" ]]; then
     local batch_instance_ids_array=($(echo "$BATCH_ALL_INSTANCE_IDS" | tr ',' ' '))
     if [[ ${#batch_instance_ids_array[@]} -gt 0 ]]; then
-      batch_instance_ids_json=$(printf '%s\n' "${batch_instance_ids_array[@]}" | jq -R . | jq -s . | jq -c .)
+      batch_instance_ids_json=$(printf '%s\n' "${batch_instance_ids_array[@]}" | $JQ_CMD -R . | $JQ_CMD -s . | $JQ_CMD -c .)
     fi
   fi
 

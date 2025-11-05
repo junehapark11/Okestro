@@ -6,6 +6,11 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="$SCRIPT_DIR/ids.env"
 
+# cb_common.sh 로드 (공통 함수 및 설정)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+
 create_swift_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -160,7 +165,7 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local instance_id=$(echo "$resp" | jq -r '.data.server.id // .server.id // .data.id // .id')
+      local instance_id=$(echo "$resp" | $JQ_CMD -r '.data.server.id // .server.id // .data.id // .id')
       if [[ "$instance_id" != "null" && -n "$instance_id" ]]; then
         echo "✅ Swift 백업용 인스턴스 생성 성공: $instance_id"
         echo "export SWIFT_INSTANCE_ID=\"$instance_id\"" >> "$IDS_FILE"
@@ -168,7 +173,7 @@ create_swift_resources() {
         return 0
       else
         echo "❌ Swift 백업용 인스턴스 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -197,7 +202,7 @@ create_swift_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SWIFT_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
@@ -231,14 +236,14 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       # 인스턴스의 볼륨 정보에서 첫 번째 볼륨 ID 추출
-      local volume_id=$(echo "$resp" | jq -r '.data.server.osExtendedVolumesVolumesAttached[0].id // empty' 2>/dev/null || echo "")
+      local volume_id=$(echo "$resp" | $JQ_CMD -r '.data.server.osExtendedVolumesVolumesAttached[0].id // empty' 2>/dev/null || echo "")
       if [[ -n "$volume_id" && "$volume_id" != "null" ]]; then
         echo "✅ 인스턴스 볼륨 ID 조회 성공: $volume_id"
         echo "export SWIFT_VOLUME_ID=\"$volume_id\"" >> "$IDS_FILE"
         return 0
       else
         echo "❌ 인스턴스 볼륨 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -307,7 +312,7 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local backup_schedule_id=$(echo "$resp" | jq -r '.data.backup.id // .backup.id // .data.id // .id' 2>/dev/null || echo "")
+      local backup_schedule_id=$(echo "$resp" | $JQ_CMD -r '.data.backup.id // .backup.id // .data.id // .id' 2>/dev/null || echo "")
       if [[ -n "$backup_schedule_id" && "$backup_schedule_id" != "null" ]]; then
         echo "✅ 볼륨 백업 스케줄링 생성 성공: $backup_schedule_id"
         echo "export SWIFT_BACKUP_SCHEDULE_ID=\"$backup_schedule_id\"" >> "$IDS_FILE"
@@ -315,7 +320,7 @@ create_swift_resources() {
         return 0
       else
         echo "❌ 백업 스케줄링 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -350,7 +355,7 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local backup_id=$(echo "$resp" | jq -r '.data.backup.id // .backup.id // .data.id // .id' 2>/dev/null || echo "")
+      local backup_id=$(echo "$resp" | $JQ_CMD -r '.data.backup.id // .backup.id // .data.id // .id' 2>/dev/null || echo "")
       if [[ -n "$backup_id" && "$backup_id" != "null" ]]; then
         echo "✅ 볼륨 백업 생성 성공: $backup_id"
         echo "export SWIFT_BACKUP_ID=\"$backup_id\"" >> "$IDS_FILE"
@@ -358,7 +363,7 @@ create_swift_resources() {
         return 0
       else
         echo "❌ 백업 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -434,7 +439,7 @@ create_swift_resources() {
       resp=$(safe_curl "백업 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/backups")
       
       # 특정 백업 ID의 상태 추출
-      status=$(echo "$resp" | jq -r ".data[] | select(.id == \"$SWIFT_BACKUP_ID\") | .status" 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$SWIFT_BACKUP_ID\") | .status" 2>/dev/null || echo "")
       
       echo -n "."
       
@@ -485,7 +490,7 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local restored_volume_id=$(echo "$resp" | jq -r '.data.restore.volumeId // .restore.volumeId // .data.volumeId // .volumeId' 2>/dev/null || echo "")
+      local restored_volume_id=$(echo "$resp" | $JQ_CMD -r '.data.restore.volumeId // .restore.volumeId // .data.volumeId // .volumeId' 2>/dev/null || echo "")
       if [[ -n "$restored_volume_id" && "$restored_volume_id" != "null" ]]; then
         echo "✅ 볼륨 백업 복원 성공: $restored_volume_id"
         echo "export SWIFT_RESTORED_VOLUME_ID=\"$restored_volume_id\"" >> "$IDS_FILE"
@@ -493,7 +498,7 @@ create_swift_resources() {
         return 0
       else
         echo "❌ 복원된 볼륨 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -569,7 +574,7 @@ create_swift_resources() {
       resp=$(safe_curl "볼륨 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SWIFT_RESTORED_VOLUME_ID")
       
       # 볼륨 상태 추출
-      status=$(echo "$resp" | jq -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       
@@ -645,7 +650,7 @@ create_swift_resources() {
     
     if [[ $? -eq 0 ]]; then
       echo "API 응답: $resp"
-      local restored_instance_id=$(echo "$resp" | jq -r '.data.server.id // .server.id // .data.id // .id' 2>/dev/null || echo "")
+      local restored_instance_id=$(echo "$resp" | $JQ_CMD -r '.data.server.id // .server.id // .data.id // .id' 2>/dev/null || echo "")
       if [[ -n "$restored_instance_id" && "$restored_instance_id" != "null" ]]; then
         echo "✅ 복원된 볼륨으로 인스턴스 생성 성공: $restored_instance_id"
         echo "export SWIFT_RESTORED_INSTANCE_ID=\"$restored_instance_id\"" >> "$IDS_FILE"
@@ -653,7 +658,7 @@ create_swift_resources() {
         return 0
       else
         echo "❌ 복원된 인스턴스 ID 추출 실패"
-        echo "응답 구조: $(echo "$resp" | jq '.')"
+        echo "응답 구조: $(echo "$resp" | $JQ_CMD '.')"
         return 1
       fi
     else
@@ -682,7 +687,7 @@ create_swift_resources() {
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$SWIFT_RESTORED_INSTANCE_ID" 2>/dev/null)
       
       # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | jq -r '.data.server.status // empty' 2>/dev/null || echo "")
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
       echo -n "."
       [[ "$status" == "ACTIVE" ]] && break
