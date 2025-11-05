@@ -1307,14 +1307,23 @@ else:
       status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
       
       echo -n "."
-      [[ "$status" == "ACTIVE" ]] && break
+      
+      # ACTIVE 상태면 성공
+      if [[ "$status" == "ACTIVE" ]]; then
+        break
+      # ERROR 상태면 즉시 실패
+      elif [[ "$status" == "ERROR" ]]; then
+        echo " [ERROR]"
+        echo "    ❌ 인스턴스 생성 중 오류 발생 (상태: ERROR)"
+        return 1
+      fi
     done
     echo " [$status]"
     
     if [[ "$status" == "ACTIVE" ]]; then
       return 0
     else
-      echo "    ❌ 인스턴스 상태 비정상: $status (150초 타임아웃)"
+      echo "    ❌ 인스턴스 상태 비정상: $status (300초 타임아웃)"
       return 1
     fi
   }

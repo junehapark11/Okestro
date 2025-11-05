@@ -394,6 +394,65 @@ sudo apt install -y jq
 brew install jq
 ```
 
+### 🪟 폐쇄망 Windows 환경에서 실행하기
+
+Windows 환경에서 이 프로젝트를 실행하려면 WSL(Windows Subsystem for Linux)이 필요합니다.  
+폐쇄망 환경에서도 WSL을 설치할 수 있도록 필요한 파일을 미리 준비해야 합니다.
+
+#### 📦 사전 준비 
+
+1. **Git Bash 포터블 버전**
+2. **WSL2 커널 업데이트 패키지**
+3. **Debian rootfs (bash, curl 포함)**
+
+#### 🔧 폐쇄망 Windows PC에서 설치
+
+##### 1단계: WSL 기능 활성화
+
+**방법 A: PowerShell (관리자 권한)**
+```powershell
+dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart
+dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart
+Restart-Computer
+```
+
+**방법 B: GUI**
+1. 제어판 → 프로그램 및 기능 → Windows 기능 켜기/끄기
+2. 다음 항목 체크:
+   - `Linux용 Windows 하위 시스템` (Windows Subsystem for Linux)
+   - `가상 머신 플랫폼` (Virtual Machine Platform)
+3. 확인 → 재부팅
+
+##### 2단계: WSL2 커널 업데이트 설치
+
+재부팅 후, 관리자 권한 PowerShell에서:
+```powershell
+msiexec /i wsl_update_x64.msi
+wsl --set-default-version 2
+```
+
+##### 3단계: Debian 설치
+
+Git Bash를 관리자 권한으로 실행 후:
+```bash
+# 설치 경로 생성
+mkdir -p /c/WSL/Debian
+
+# Debian 가져오기
+wsl --import Debian /c/WSL/Debian /c/Users/사용자명/Desktop/wsl/debian-rootfs-final.tar.gz
+```
+
+##### 4단계: WSL 실행 및 프로젝트 실행
+
+```bash
+# Git Bash에서
+wsl -d Debian
+
+# WSL Debian에서
+cd /mnt/c/Users/사용자명/Desktop/contrabass-3.0.4-automation
+chmod +x main.sh contrabass_3.0.4/*.sh jq curl-linux-x86_64
+./main.sh
+```
 ---
 
 ## 🛠️ 문제 해결 가이드
