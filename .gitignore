@@ -33,3 +33,6 @@ Thumbs.db
 # Backup files
 *.bak
 *.backup
+
+# Local documentation (로컬 전용 문서)
+코드구조와동작로직.md
