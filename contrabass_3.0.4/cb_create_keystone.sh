@@ -235,7 +235,10 @@ create_keystone_resources() {
       }
     }')
     
-    if [[ $? -eq 0 ]]; then
+    local curl_exit_code=$?
+    local http_code="${SAFE_CURL_HTTP_CODE:-}"
+    
+    if [[ $curl_exit_code -eq 0 ]]; then
       echo "API 응답: $resp"
       # 프로젝트 생성 성공 시 응답에서 ID 추출
       local project_id=$(echo "$resp" | $JQ_CMD -r '.data.project.id // .project.id // .data.id // .id // empty')
@@ -243,36 +246,58 @@ create_keystone_resources() {
         echo "✅ 프로젝트 생성 성공: $project_id"
         echo "export QUOTA_PROJECT_ID=\"$project_id\"" >> "$IDS_FILE"
         echo "export QUOTA_PROJECT_NAME=\"$PROJECT_NAME\"" >> "$IDS_FILE"
+        # 전역 변수로 설정
+        export QUOTA_PROJECT_ID="$project_id"
+        export QUOTA_PROJECT_NAME="$PROJECT_NAME"
         return 0
       else
         # 응답이 비어있거나 ID가 없는 경우 프로젝트 목록에서 찾기
-        
-        # 프로젝트 목록 조회하여 생성된 프로젝트 찾기
         local list_resp
         list_resp=$(safe_curl "프로젝트 목록 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000")
         
         if [[ $? -eq 0 ]]; then
           echo "프로젝트 목록 응답: $list_resp"
-          # 실제 API 응답 구조에 맞게 수정: .data[]
           local found_project_id=$(echo "$list_resp" | $JQ_CMD -r --arg name "$PROJECT_NAME" '.data[]? | select(.name == $name) | .id // empty')
           
           if [[ -n "$found_project_id" && "$found_project_id" != "null" ]]; then
             echo "✅ 프로젝트 목록에서 찾음: $found_project_id"
             echo "export QUOTA_PROJECT_ID=\"$found_project_id\"" >> "$IDS_FILE"
             echo "export QUOTA_PROJECT_NAME=\"$PROJECT_NAME\"" >> "$IDS_FILE"
-            # 전역 변수로 설정
             export QUOTA_PROJECT_ID="$found_project_id"
             export QUOTA_PROJECT_NAME="$PROJECT_NAME"
             return 0
           else
             echo "❌ 프로젝트 목록에서도 찾을 수 없습니다."
-            echo "응답 구조: $(echo "$list_resp" | $JQ_CMD '.')"
             return 1
           fi
         else
           echo "❌ 프로젝트 목록 조회 실패"
           return 1
         fi
+      fi
+    elif [[ "$http_code" == "409" ]]; then
+      # 409 Conflict: 프로젝트가 이미 존재하는 경우, 기존 프로젝트를 찾아서 사용
+      echo "⚠️ 프로젝트가 이미 존재합니다 (409). 기존 프로젝트를 찾는 중..."
+      local list_resp
+      list_resp=$(safe_curl "프로젝트 목록 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000")
+      
+      if [[ $? -eq 0 ]]; then
+        local found_project_id=$(echo "$list_resp" | $JQ_CMD -r --arg name "$PROJECT_NAME" '.data[]? | select(.name == $name) | .id // empty')
+        
+        if [[ -n "$found_project_id" && "$found_project_id" != "null" ]]; then
+          echo "✅ 기존 프로젝트를 찾았습니다: $found_project_id"
+          echo "export QUOTA_PROJECT_ID=\"$found_project_id\"" >> "$IDS_FILE"
+          echo "export QUOTA_PROJECT_NAME=\"$PROJECT_NAME\"" >> "$IDS_FILE"
+          export QUOTA_PROJECT_ID="$found_project_id"
+          export QUOTA_PROJECT_NAME="$PROJECT_NAME"
+          return 0
+        else
+          echo "❌ 기존 프로젝트를 찾을 수 없습니다."
+          return 1
+        fi
+      else
+        echo "❌ 프로젝트 목록 조회 실패"
+        return 1
       fi
     else
       echo "❌ 프로젝트 생성 실패"
@@ -282,6 +307,44 @@ create_keystone_resources() {
 
   # [2] 프로젝트 쿼터 조회
   get_project_quota() {
+    # 스마트 토큰 관리
+    echo "🔄 [TOKEN] Checking token validity..."
+    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+    if [[ -n "$COOKIE_HEADER" ]]; then
+      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      # 쿼터 조회는 쿼터 테스트용 프로젝트 ID를 사용해야 함
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $QUOTA_PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+        -H "Cookie: $COOKIE_HEADER"
+      )
+    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+      echo "✅ 토큰 상태 확인 완료"
+      # 환경변수 재로드 (최신 토큰 반영)
+      source "$SCRIPT_DIR/env.sh"
+      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      # 쿼터 조회는 쿼터 테스트용 프로젝트 ID를 사용해야 함
+      CURL_OPTS=(
+        -ks
+        -H "Content-Type: application/json"
+        -H "X-Project-Id: $QUOTA_PROJECT_ID"
+        -H "X-Provider-Id: $PROVIDER_ID"
+      )
+      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
+      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+      elif [[ -n "$COOKIE_HEADER" ]]; then
+        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      fi
+    else
+      echo "❌ 토큰 확인 실패, 쿼터 조회를 건너뜀"
+      return 1
+    fi
+    
     local resp
     resp=$(safe_curl "프로젝트 쿼터 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota?providerId=$PROVIDER_ID")
     
@@ -305,10 +368,11 @@ create_keystone_resources() {
       echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$SCRIPT_DIR/env.sh"
       # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      # 쿼터 수정은 쿼터 테스트용 프로젝트 ID를 사용해야 함
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Project-Id: $QUOTA_PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
         -H "Cookie: $COOKIE_HEADER"
       )
@@ -317,10 +381,11 @@ create_keystone_resources() {
       # 환경변수 재로드 (최신 토큰 반영)
       source "$SCRIPT_DIR/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
+      # 쿼터 수정은 쿼터 테스트용 프로젝트 ID를 사용해야 함
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
+        -H "X-Project-Id: $QUOTA_PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
       # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가

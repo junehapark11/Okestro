@@ -163,33 +163,3 @@ safe_jq() {
   local input="$2"
   echo "$input" | $JQ_CMD -r "$filter" 2>/dev/null || echo ""
 }
-
-# =============================================================================
-# cleanup_tokens(): 스크립트 종료 시 토큰 정리 함수
-# =============================================================================
-cleanup_tokens() {
-  # COOKIE_HEADER만 사용하는 경우 토큰 정리 건너뛰기
-  if [[ -n "$COOKIE_HEADER" && -z "$ACCESS_TOKEN" ]]; then
-    return 0
-  fi
-  
-  # env.sh 파일이 존재하고 토큰이 있는 경우만 정리
-  if [[ -f "$ENV_FILE" ]]; then
-    # ACCESS_TOKEN 정리
-    if grep -q '^export ACCESS_TOKEN=' "$ENV_FILE"; then
-      if sed -i.bak '/^export ACCESS_TOKEN=/s/=.*/=""/' "$ENV_FILE" 2>/dev/null; then
-        rm -f "$ENV_FILE.bak"
-      fi
-    fi
-    
-    # REFRESH_TOKEN 정리
-    if grep -q '^export REFRESH_TOKEN=' "$ENV_FILE"; then
-      if sed -i.bak '/^export REFRESH_TOKEN=/s/=.*/=""/' "$ENV_FILE" 2>/dev/null; then
-        rm -f "$ENV_FILE.bak"
-      fi
-    fi
-  fi
-}
-
-# 스크립트 종료 시 자동으로 토큰 정리 (EXIT 트랩 설정)
-trap 'cleanup_tokens' EXIT

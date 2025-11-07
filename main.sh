@@ -132,10 +132,14 @@ EOF
         cd contrabass_3.0.4
         source env.sh
         start_token_refresh_daemon
+        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+        source env.sh
         cd ..
         
         # Contrabass 3.0.4 실행
         cd contrabass_3.0.4
+        # contrabass_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+        source env.sh
         while true; do
           contrabass_main
           rc=$?

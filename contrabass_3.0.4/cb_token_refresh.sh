@@ -13,18 +13,44 @@ ENV_FILE="${SCRIPT_DIR}/env.sh"
 LOG_FILE="${SCRIPT_DIR}/../logs/token_refresh.log"
 PID_FILE="${SCRIPT_DIR}/token_daemon.pid"
 
+# JQ_CMD 변수 초기화 (set -u 때문에 필수)
+JQ_CMD=""
+
 # cb_common.sh 로드 (JQ_CMD 사용을 위해)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh" 2>/dev/null || {
     # cb_common.sh가 없으면 기본 jq 경로 설정
-    if [[ -f "$SCRIPT_DIR/../jq" ]]; then
-      JQ_CMD="$SCRIPT_DIR/../jq"
-    elif command -v jq >/dev/null 2>&1; then
+    # 시스템의 jq를 먼저 확인 (macOS/Linux 호환)
+    if command -v jq >/dev/null 2>&1; then
       JQ_CMD="jq"
+    elif [[ -f "$SCRIPT_DIR/../jq" ]]; then
+      # 프로젝트 루트의 jq가 실행 가능한지 확인
+      if "$SCRIPT_DIR/../jq" --version >/dev/null 2>&1; then
+        JQ_CMD="$SCRIPT_DIR/../jq"
+      else
+        JQ_CMD="jq"  # 실행 불가능하면 시스템 jq 사용 시도
+      fi
     else
       JQ_CMD="jq"  # 기본값
     fi
   }
+fi
+
+# JQ_CMD가 여전히 설정되지 않았으면 기본값 설정
+if [[ -z "${JQ_CMD:-}" ]]; then
+  # 시스템의 jq를 먼저 확인 (macOS/Linux 호환)
+  if command -v jq >/dev/null 2>&1; then
+    JQ_CMD="jq"
+  elif [[ -f "$SCRIPT_DIR/../jq" ]]; then
+    # 프로젝트 루트의 jq가 실행 가능한지 확인
+    if "$SCRIPT_DIR/../jq" --version >/dev/null 2>&1; then
+      JQ_CMD="$SCRIPT_DIR/../jq"
+    else
+      JQ_CMD="jq"  # 실행 불가능하면 시스템 jq 사용 시도
+    fi
+  else
+    JQ_CMD="jq"  # 기본값
+  fi
 fi
 
 # 토큰 데몬 설정 (스크립트 내부 관리)
@@ -252,14 +278,23 @@ update_env_file() {
     
     # ACCESS_TOKEN 업데이트
     if grep -q '^export ACCESS_TOKEN=' "$ENV_FILE"; then
-        # sed를 사용한 안전한 업데이트
-        if sed -i.bak "s/^export ACCESS_TOKEN=.*/export ACCESS_TOKEN=\"$access_token\"/" "$ENV_FILE"; then
-            rm -f "$ENV_FILE.bak"  # sed 백업 파일 삭제
-            log_token "DEBUG" "   - ACCESS_TOKEN 업데이트 성공"
+        # sed를 사용한 안전한 업데이트 (macOS/Linux 호환)
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            if sed -i '' "s|^export ACCESS_TOKEN=.*|export ACCESS_TOKEN=\"$access_token\"|" "$ENV_FILE"; then
+                log_token "DEBUG" "   - ACCESS_TOKEN 업데이트 성공"
+            else
+                log_token "ERROR" "❌ ACCESS_TOKEN 업데이트 실패, 백업에서 복구"
+                mv "$ENV_FILE.backup" "$ENV_FILE"
+                return 1
+            fi
         else
-            log_token "ERROR" "❌ ACCESS_TOKEN 업데이트 실패, 백업에서 복구"
-            mv "$ENV_FILE.backup" "$ENV_FILE"
-            return 1
+            if sed -i "s|^export ACCESS_TOKEN=.*|export ACCESS_TOKEN=\"$access_token\"|" "$ENV_FILE"; then
+                log_token "DEBUG" "   - ACCESS_TOKEN 업데이트 성공"
+            else
+                log_token "ERROR" "❌ ACCESS_TOKEN 업데이트 실패, 백업에서 복구"
+                mv "$ENV_FILE.backup" "$ENV_FILE"
+                return 1
+            fi
         fi
     else
         echo "export ACCESS_TOKEN=\"$access_token\"" >> "$ENV_FILE"
@@ -268,14 +303,23 @@ update_env_file() {
     # REFRESH_TOKEN 업데이트 (값이 있는 경우만)
     if [[ -n "$refresh_token" ]]; then
         if grep -q '^export REFRESH_TOKEN=' "$ENV_FILE"; then
-            # sed를 사용한 안전한 업데이트
-            if sed -i.bak "s/^export REFRESH_TOKEN=.*/export REFRESH_TOKEN=\"$refresh_token\"/" "$ENV_FILE"; then
-                rm -f "$ENV_FILE.bak"  # sed 백업 파일 삭제
-                log_token "DEBUG" "   - REFRESH_TOKEN 업데이트 성공"
+            # sed를 사용한 안전한 업데이트 (macOS/Linux 호환)
+            if [[ "$(uname -s)" == "Darwin" ]]; then
+                if sed -i '' "s|^export REFRESH_TOKEN=.*|export REFRESH_TOKEN=\"$refresh_token\"|" "$ENV_FILE"; then
+                    log_token "DEBUG" "   - REFRESH_TOKEN 업데이트 성공"
+                else
+                    log_token "ERROR" "❌ REFRESH_TOKEN 업데이트 실패, 백업에서 복구"
+                    mv "$ENV_FILE.backup" "$ENV_FILE"
+                    return 1
+                fi
             else
-                log_token "ERROR" "❌ REFRESH_TOKEN 업데이트 실패, 백업에서 복구"
-                mv "$ENV_FILE.backup" "$ENV_FILE"
-                return 1
+                if sed -i "s|^export REFRESH_TOKEN=.*|export REFRESH_TOKEN=\"$refresh_token\"|" "$ENV_FILE"; then
+                    log_token "DEBUG" "   - REFRESH_TOKEN 업데이트 성공"
+                else
+                    log_token "ERROR" "❌ REFRESH_TOKEN 업데이트 실패, 백업에서 복구"
+                    mv "$ENV_FILE.backup" "$ENV_FILE"
+                    return 1
+                fi
             fi
         else
             echo "export REFRESH_TOKEN=\"$refresh_token\"" >> "$ENV_FILE"
