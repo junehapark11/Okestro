@@ -14,7 +14,8 @@ fi
 
 create_octavia_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_octavia.log"
+  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="$SCRIPT_DIR/../logs/cb_create_octavia_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 
