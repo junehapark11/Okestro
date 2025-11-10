@@ -275,12 +275,14 @@ delete_nova_resources() {
     "🗑️ [1] Instance 1 삭제 (DHCP): $NOVA1_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [2] Instance 2 삭제 (STATIC): $NOVA1_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [3] Instance 3 삭제 (NONSTOP): $NOVA1_INSTANCE3_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [4] 스냅샷 인스턴스 삭제: $NOVA1_SNAP_INSTANCE_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [5] 배치 그룹 인스턴스들 삭제: $BATCH_ALL_INSTANCE_IDS|$DOMAIN/compute/servers|{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-    "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
-    "🗑️ [7] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
-    "🗑️ [7-1] 인스턴스 스냅샷 원본 볼륨 삭제: $SNAPSHOT_SOURCE_VOLUME_ID|$DOMAIN/block-storage/volumes|VOLUME_DELETE"
-    "🗑️ [8] 배치 그룹 삭제: $BATCH_GROUP_ID|$DOMAIN/compute/server-groups|{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
+    "🗑️ [4] Instance 4 삭제 (BACKUP): $NOVA1_INSTANCE4_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [5] 스냅샷 인스턴스 삭제: $NOVA1_SNAP_INSTANCE_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [6] 배치 그룹 인스턴스들 삭제: $BATCH_ALL_INSTANCE_IDS|$DOMAIN/compute/servers|{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [7] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
+    "🗑️ [8] 백업 스케줄 스냅샷 삭제: $BACKUP_SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$BACKUP_SNAPSHOT_ID\"]}"
+    "🗑️ [9] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
+    "🗑️ [9-1] 인스턴스 스냅샷 원본 볼륨 삭제: $SNAPSHOT_SOURCE_VOLUME_ID|$DOMAIN/block-storage/volumes|VOLUME_DELETE"
+    "🗑️ [10] 배치 그룹 삭제: $BATCH_GROUP_ID|$DOMAIN/compute/server-groups|{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
   )
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -297,6 +299,8 @@ delete_nova_resources() {
         instance_id="$NOVA1_INSTANCE2_ID"
       elif [[ "$desc" == *"Instance 3"* ]]; then
         instance_id="$NOVA1_INSTANCE3_ID"
+      elif [[ "$desc" == *"Instance 4"* ]]; then
+        instance_id="$NOVA1_INSTANCE4_ID"
       elif [[ "$desc" == *"스냅샷 인스턴스"* ]]; then
         instance_id="$NOVA1_SNAP_INSTANCE_ID"
       else
@@ -306,6 +310,18 @@ delete_nova_resources() {
       # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
       local instance_data="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
       delete_and_count "$desc" "$url" "$instance_data"
+    elif [[ "$desc" == *"백업 스케줄 스냅샷"* ]]; then
+      # 백업 스케줄 스냅샷 삭제는 특별 처리
+      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
+        delete_and_count "$desc" "$url" "$data"
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 백업 스케줄 스냅샷 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+        continue
+      fi
     elif [[ "$desc" == *"배치 그룹 인스턴스들"* ]]; then
       # 배치 그룹 인스턴스들 삭제는 특별 처리
       if [[ -n "$BATCH_ALL_INSTANCE_IDS" && "$BATCH_ALL_INSTANCE_IDS" != "null" ]]; then
