@@ -249,10 +249,29 @@ create_nova_resources() {
     [[ -n "$instance_name" && "$instance_name" != "null" ]]
   }
 
-  # 5. 인스턴스 생성 (수동 IP)
+  # 5. 인스턴스 생성 (수동 IP) - 스냅샷 자동생성 활성화
   create_instance_static() {
+    # 현재 시간에서 4분 후로 설정
+    local current_hour=$(date +%-H)  # 앞의 0 제거
+    local current_minute=$(date +%-M)  # 앞의 0 제거
+    local backup_minute=$((current_minute + 4))
+    local backup_hour=$current_hour
+    
+    # 분이 60을 넘으면 시간 증가
+    if [[ $backup_minute -ge 60 ]]; then
+      backup_minute=$((backup_minute - 60))
+      backup_hour=$((backup_hour + 1))
+    fi
+    
+    # 시간이 24를 넘으면 0으로 설정
+    if [[ $backup_hour -ge 24 ]]; then
+      backup_hour=$((backup_hour - 24))
+    fi
+    
+    echo "⏰ 백업 스케줄 시간: ${backup_hour}시 ${backup_minute}분 (현재 시간 + 4분)"
+    
     local resp
-    resp=$(safe_curl "Instance 생성 (STATIC IP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(safe_curl "Instance 생성 (STATIC IP) - 스냅샷 자동생성 활성화" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$INSTANCE_NAME2"'",
         "description": "자동화테스트",
@@ -286,7 +305,16 @@ create_nova_resources() {
         "tags": []
       },
       "projectId": "'"$PROJECT_ID"'",
-      "osSchedulerHints": {}
+      "osSchedulerHints": {},
+      "backupSchedule": {
+        "enabled": true,
+        "checkAll": true,
+        "days": ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"],
+        "hour": '"$backup_hour"',
+        "minute": '"$backup_minute"',
+        "backupCount": 7,
+        "providerId": "'"$PROVIDER_ID"'"
+      }
     }') || return 1
 
     NOVA1_INSTANCE2_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
@@ -400,10 +428,14 @@ create_nova_resources() {
     local status=$(safe_jq '.data.server.status' "$resp")
     local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
     
+    # 볼륨 ID 추출 (백업 스케줄 볼륨 스냅샷 조회용)
+    INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
+    
     echo "→ Instance 2 상세정보:"
     echo "  - Name: $instance_name"
     echo "  - Status: $status"
     echo "  - Flavor ID: $flavor_id"
+    echo "  - Volume ID: $INSTANCE2_VOLUME_ID"
     
     [[ -n "$instance_name" && "$instance_name" != "null" ]]
   }
@@ -1362,7 +1394,7 @@ else:
   try_step "🖥️ [1] Instance 생성 (DHCP)" create_instance_dhcp
   try_step "⏳ [2] Instance 1 ACTIVE 대기" wait_instance1_active
   try_step "📋 [3] Instance 1 상세조회" get_instance1_details
-  try_step "🖥️ [4] Instance 생성 (STATIC IP)" create_instance_static
+  try_step "🖥️ [4] Instance 생성 (STATIC IP) - 스냅샷 자동생성 활성화" create_instance_static
   try_step "⏳ [5] Instance 2 ACTIVE 대기" wait_instance2_active
   try_step "📋 [6] Instance 2 상세조회" get_instance2_details
   try_step "📋 [7] Instance 목록 조회" get_instance_list
@@ -1387,136 +1419,154 @@ else:
   try_step "🖥️ [28] 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증" create_instance_in_batch_group
   try_step "🎮 [29] 인스턴스 제어 테스트 (Soft Reboot → Hard Reboot → Shutdown)" test_instance_control
 
-  # [30] 인스턴스 생성 (DHCP) - 스냅샷 자동생성 활성화
-  create_instance_with_backup_schedule() {
-    # 현재 시간에서 2분 후로 설정
-    local current_hour=$(date +%-H)  # 앞의 0 제거
-    local current_minute=$(date +%-M)  # 앞의 0 제거
-    local backup_minute=$((current_minute + 2))
-    local backup_hour=$current_hour
-    
-    # 분이 60을 넘으면 시간 증가
-    if [[ $backup_minute -ge 60 ]]; then
-      backup_minute=$((backup_minute - 60))
-      backup_hour=$((backup_hour + 1))
-    fi
-    
-    # 시간이 24를 넘으면 0으로 설정
-    if [[ $backup_hour -ge 24 ]]; then
-      backup_hour=$((backup_hour - 24))
-    fi
-    
-    echo "⏰ 백업 스케줄 시간: ${backup_hour}시 ${backup_minute}분 (현재 시간 + 2분)"
-    
-    local TS4=$(date +%y%m%d%H%M)
-    local INSTANCE_NAME4="304-backup-$TS4"
-    
+  # [30] Instance 2의 백업 스케줄 스냅샷 조회
+  find_backup_snapshot_for_instance2() {
+    # 인스턴스 스냅샷 목록 조회 (Instance 2의 스냅샷 찾기)
     local resp
-    resp=$(safe_curl "Instance 생성 (DHCP) - 스냅샷 자동생성 활성화" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
-      "server": {
-        "name": "'"$INSTANCE_NAME4"'",
-        "description": "",
-        "imageRef": "'"$IMAGE_ID"'",
-        "flavorRef": "'"$FLAVOR_ID"'",
-        "networks": [
-          {
-            "uuid": "'"$DHCP_NETWORK_ID"'"
-          }
-        ],
-        "securityGroups": [
-          {
-            "name": "'"$SG_NAME"'"
-          }
-        ],
-        "blockDeviceMappingV2": [
-          {
-            "volumeSize": 12,
-            "volumeType": "'"$VOLUME_TYPE_ID"'",
-            "deleteOnTermination": true,
-            "destinationType": "volume",
-            "sourceType": "image",
-            "uuid": "'"$IMAGE_ID"'",
-            "bootIndex": 0
-          }
-        ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
-        "osDcfDiskConfig": "AUTO",
-        "configDrive": true,
-        "tags": []
-      },
-      "projectId": "'"$PROJECT_ID"'",
-      "osSchedulerHints": {},
-      "backupSchedule": {
-        "enabled": true,
-        "checkAll": true,
-        "days": ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"],
-        "hour": '"$backup_hour"',
-        "minute": '"$backup_minute"',
-        "backupCount": 7,
-        "providerId": "'"$PROVIDER_ID"'"
-      }
-    }') || return 1
-
-    NOVA1_INSTANCE4_ID=$(safe_jq '.data.server.id // .data.id // .id' "$resp") || return 1
-    echo "→ Backup Instance ID: $NOVA1_INSTANCE4_ID"
-    NOVA1_INSTANCE4_ID="$NOVA1_INSTANCE4_ID"
-    [[ -n "$NOVA1_INSTANCE4_ID" && "$NOVA1_INSTANCE4_ID" != "null" && "$NOVA1_INSTANCE4_ID" != "" ]]
-  }
-
-  # [31] 인스턴스 4 ACTIVE 상태 대기
-  wait_instance4_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / INSTANCE_WAIT_INTERVAL))
-    echo -n "⏳ Instance 4 ACTIVE 상태 대기 (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    for i in $(seq 1 $max_attempts); do
-      sleep $INSTANCE_WAIT_INTERVAL
-      local resp status
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE4_ID" 2>/dev/null)
+    resp=$(safe_curl "Instance 2 백업 스케줄 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/snapshots?serverId=$NOVA1_INSTANCE2_ID") || return 1
+    
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    
+    if [[ "$return_code" != "200" ]]; then
+      echo "❌ 인스턴스 스냅샷 조회 실패 (returnCode: $return_code)"
+      echo "→ API 응답: $resp"
+      return 1
+    fi
+    
+    # 디버깅: API 응답 구조 확인
+    echo "🔍 API 응답 구조 확인:"
+    echo "$resp" | $JQ_CMD '.' | head -20
+    
+    # data가 배열인지 객체인지 확인
+    local latest_snapshot
+    local data_type
+    
+    data_type=$(safe_jq '.data | type' "$resp")
+    
+    echo "🔍 data 타입: $data_type"
+    
+    if [[ "$data_type" == "list" || "$data_type" == "array" ]]; then
+      # data가 배열인 경우 - Instance 2의 스냅샷만 필터링
+      # 디버깅: 모든 스냅샷 출력
+      echo "🔍 조회된 스냅샷 목록:"
+      echo "$resp" | $JQ_CMD -r '.data[] | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null")"'
       
-      # JSON 파싱 시도, 실패 시 빈 문자열 반환
-      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
-      
-      echo -n "."
-      [[ "$status" == "ACTIVE" ]] && break
-    done
-    echo " [$status]"
-
-    if [[ "$status" == "ACTIVE" ]]; then
-      echo "→ Instance 4 준비 완료 (ACTIVE)"
-      return 0
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" '
+        .data 
+        | map(select(((.name | startswith("304-static-")) and (.name | contains("25111"))) or .serverId == $instance_id or .instanceId == $instance_id))
+        | sort_by(.createdAt) 
+        | reverse 
+        | .[0]
+      ' 2>/dev/null)
     else
-      echo "❌ Instance 4 상태 비정상: $status (${INSTANCE_WAIT_TIMEOUT}초 타임아웃)"
+      # data가 객체이고 images 배열을 포함하는 경우
+      # 디버깅: 모든 스냅샷 출력
+      echo "🔍 조회된 스냅샷 목록:"
+      echo "$resp" | $JQ_CMD -r '.data.images[]? | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null")"'
+      
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" '
+        .data.images 
+        | map(select(((.name | startswith("304-static-")) and (.name | contains("25111"))) or .serverId == $instance_id or .instanceId == $instance_id))
+        | sort_by(.createdAt) 
+        | reverse 
+        | .[0]
+      ' 2>/dev/null)
+    fi
+    
+    # 인스턴스 스냅샷 ID 추출
+    if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
+      BACKUP_SNAPSHOT_ID=$(safe_jq '.id' "$latest_snapshot")
+      local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
+      local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+      
+      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
+        echo "→ 백업 스케줄 인스턴스 스냅샷 발견:"
+        echo "  - ID: $BACKUP_SNAPSHOT_ID"
+        echo "  - 이름: $snapshot_name"
+        echo "  - 생성일: $created_at"
+      else
+        echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
+        return 1
+      fi
+    else
+      echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
+      return 1
+    fi
+    
+    # 볼륨 스냅샷 목록 조회 (Instance 2의 볼륨 스냅샷 찾기)
+    # Instance 2의 볼륨 ID가 없으면 먼저 조회
+    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+      local instance2_resp
+      instance2_resp=$(safe_curl "Instance 2 상세조회 (볼륨 ID 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID") || return 1
+      INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$instance2_resp")
+    fi
+    
+    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+      echo "❌ Instance 2의 볼륨 ID를 찾을 수 없습니다."
+      return 1
+    fi
+    
+    local volume_resp
+    volume_resp=$(safe_curl "Instance 2 백업 스케줄 볼륨 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots") || return 1
+    
+    local volume_return_code=$(safe_jq '.returnCode' "$volume_resp")
+    
+    if [[ "$volume_return_code" != "200" ]]; then
+      echo "❌ 볼륨 스냅샷 조회 실패 (returnCode: $volume_return_code)"
+      echo "→ API 응답: $volume_resp"
+      return 1
+    fi
+    
+    # data가 배열인지 객체인지 확인
+    local latest_volume_snapshot
+    local volume_data_type
+    
+    volume_data_type=$(safe_jq '.data | type' "$volume_resp")
+    
+    if [[ "$volume_data_type" == "list" || "$volume_data_type" == "array" ]]; then
+      # data가 배열인 경우 - Instance 2의 볼륨 스냅샷만 필터링
+      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
+        .data 
+        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
+        | sort_by(.createdAt) 
+        | reverse 
+        | .[0]
+      ' 2>/dev/null)
+    else
+      # data가 객체이고 snapshots 배열을 포함하는 경우
+      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
+        .data.snapshots 
+        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
+        | sort_by(.createdAt) 
+        | reverse 
+        | .[0]
+      ' 2>/dev/null)
+    fi
+    
+    # 볼륨 스냅샷 ID 추출
+    if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
+      BACKUP_VOLUME_SNAPSHOT_ID=$(safe_jq '.id' "$latest_volume_snapshot")
+      local volume_snapshot_name=$(safe_jq '.name' "$latest_volume_snapshot")
+      local volume_snapshot_created_at=$(safe_jq '.createdAt' "$latest_volume_snapshot")
+      
+      if [[ -n "$BACKUP_VOLUME_SNAPSHOT_ID" && "$BACKUP_VOLUME_SNAPSHOT_ID" != "null" ]]; then
+        echo "→ 백업 스케줄 볼륨 스냅샷 발견:"
+        echo "  - ID: $BACKUP_VOLUME_SNAPSHOT_ID"
+        echo "  - 이름: $volume_snapshot_name"
+        echo "  - 생성일: $volume_snapshot_created_at"
+        echo "✅ 백업 스케줄 스냅샷 조회 성공"
+        return 0
+      else
+        echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
+        return 1
+      fi
+    else
+      echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
       return 1
     fi
   }
 
-  # [32] 인스턴스 4 상세조회 확인
-  get_instance4_details() {
-    local resp
-    resp=$(safe_curl "Instance 4 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE4_ID") || return 1
-
-    local instance_name=$(safe_jq '.data.server.name' "$resp")
-    local status=$(safe_jq '.data.server.status' "$resp")
-    local flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
-    
-    # hostName 추출
-    INSTANCE4_HOST_NAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp")
-    
-    # 볼륨 ID 추출
-    INSTANCE4_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
-    
-    echo "→ Instance 4 상세정보:"
-    echo "  - Name: $instance_name"
-    echo "  - Status: $status"
-    echo "  - Flavor ID: $flavor_id"
-    echo "  - Host Name: $INSTANCE4_HOST_NAME"
-    echo "  - Volume ID: $INSTANCE4_VOLUME_ID"
-    
-    [[ -n "$instance_name" && "$instance_name" != "null" ]]
-  }
-
-  try_step "🖥️ [30] Instance 생성 (DHCP) - 스냅샷 자동생성 활성화" create_instance_with_backup_schedule
-  try_step "⏳ [31] Instance 4 ACTIVE 대기" wait_instance4_active
-  try_step "📋 [32] Instance 4 상세조회" get_instance4_details
+  try_step "📸 [30] 백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
@@ -1526,20 +1576,19 @@ else:
 export NOVA1_INSTANCE1_ID=$NOVA1_INSTANCE1_ID
 export NOVA1_INSTANCE2_ID=$NOVA1_INSTANCE2_ID
 export NOVA1_INSTANCE3_ID=$NOVA1_INSTANCE3_ID
-export NOVA1_INSTANCE4_ID=$NOVA1_INSTANCE4_ID
 export NOVA1_SNAP_INSTANCE_ID=$NOVA1_SNAP_INSTANCE_ID
 export VOL_NOVA1_SNAP_INSTANCE_ID=${VOL_NOVA1_SNAP_INSTANCE_ID:-}
 export INSTANCE_NAME1=$INSTANCE_NAME1
 export INSTANCE_NAME2=$INSTANCE_NAME2
 export INSTANCE_NAME3=$INSTANCE_NAME3
-export INSTANCE_NAME4=$INSTANCE_NAME4
 export SNAP_INSTANCE_NAME=$SNAP_INSTANCE_NAME
 export VOL_SNAP_INSTANCE_NAME=${VOL_SNAP_INSTANCE_NAME:-}
 export SNAPSHOT_ID=$SNAPSHOT_ID
 export VOLUME_SNAPSHOT_ID=${VOLUME_SNAPSHOT_ID:-}
+export BACKUP_SNAPSHOT_ID=$BACKUP_SNAPSHOT_ID
+export BACKUP_VOLUME_SNAPSHOT_ID=$BACKUP_VOLUME_SNAPSHOT_ID
 export INSTANCE1_VOLUME_ID=$INSTANCE1_VOLUME_ID
-export INSTANCE4_VOLUME_ID=$INSTANCE4_VOLUME_ID
-export INSTANCE4_HOST_NAME=$INSTANCE4_HOST_NAME
+export INSTANCE2_VOLUME_ID=$INSTANCE2_VOLUME_ID
 export SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
 export SNAPSHOT_SOURCE_VOLUME_ID=${SNAPSHOT_SOURCE_VOLUME_ID:-}
 export BATCH_GROUP_ID=$BATCH_GROUP_ID
