@@ -129,6 +129,34 @@ delete_and_count() {
   echo ""
 }
 
+wait_volume_available() {
+  local volume_id="$1"
+  local max_attempts=60  # 5분 대기 (60회 × 5초)
+  local interval=5
+  
+  echo "⏳ 볼륨 상태 확인 중... (최대 5분)"
+  for i in $(seq 1 $max_attempts); do
+    sleep $interval
+    local resp status
+    resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
+    
+    # JSON 파싱 시도, 실패 시 빈 문자열 반환
+    status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+    
+    echo -n "."
+    if [[ "$status" == "available" ]]; then
+      echo " [AVAILABLE]"
+      return 0
+    elif [[ "$status" == "error" ]]; then
+      echo " [ERROR]"
+      return 1
+    fi
+  done
+  
+  echo " [TIMEOUT]"
+  return 1
+}
+
 delete_cinder_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -161,11 +189,13 @@ delete_cinder_resources() {
     "🗑️ [4] Cinder 인스턴스 2|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_INSTANCE_ID2\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [5] Cinder 인스턴스 1|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_INSTANCE_ID1\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [6] Cinder 인스턴스 (기존)|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-    "🗑️ [7] QoS 볼륨|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$QOS_VOLUME_ID\"]}"
-    "🗑️ [8] 공유 가능 볼륨 (인스턴스 연결용)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$SHARED_VOLUME_FOR_INSTANCES_ID\"]}"
-    "🗑️ [9] Cinder QoS 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_QOS_VOLUME_TYPE_ID\"]}"
-    "🗑️ [10] Cinder 공유 가능 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_VOLUME_TYPE_ID\"]}"
-    "🗑️ [11] Cinder 볼륨 QoS|$DOMAIN/block-storage/volumes/volume-type-qos|{\"qosIds\":[\"$CINDER_QOS_ID\"]}"
+    "🗑️ [7] Cinder 인스턴스용 볼륨 1|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_VOLUME1_ID\"]}"
+    "🗑️ [8] Cinder 인스턴스용 볼륨 2|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_VOLUME2_ID\"]}"
+    "🗑️ [9] QoS 볼륨|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$QOS_VOLUME_ID\"]}"
+    "🗑️ [10] 공유 가능 볼륨 (인스턴스 연결용)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$SHARED_VOLUME_FOR_INSTANCES_ID\"]}"
+    "🗑️ [11] Cinder QoS 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_QOS_VOLUME_TYPE_ID\"]}"
+    "🗑️ [12] Cinder 공유 가능 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_VOLUME_TYPE_ID\"]}"
+    "🗑️ [13] Cinder 볼륨 QoS|$DOMAIN/block-storage/volumes/volume-type-qos|{\"qosIds\":[\"$CINDER_QOS_ID\"]}"
   )
 
   # 삭제 실행
@@ -249,6 +279,50 @@ delete_cinder_resources() {
       echo ""
       ((total++))
       ((success++))
+      continue
+    elif [[ "$desc" == *"Cinder 인스턴스용 볼륨 1"* ]]; then
+      # 볼륨 1 삭제는 특별 처리 (상태 확인 후 삭제)
+      if [[ -n "$CINDER_VOLUME1_ID" && "$CINDER_VOLUME1_ID" != "null" ]]; then
+        echo "🔍 볼륨 1 상태 확인: $CINDER_VOLUME1_ID"
+        if wait_volume_available "$CINDER_VOLUME1_ID"; then
+          echo "✅ 볼륨 1이 AVAILABLE 상태로 변경됨, 삭제 진행"
+          local volume_data="{\"volumeIds\":[\"$CINDER_VOLUME1_ID\"]}"
+          delete_and_count "$desc" "$url" "$volume_data"
+        else
+          echo "❌ 볼륨 1이 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 볼륨 1 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+      fi
+      continue
+    elif [[ "$desc" == *"Cinder 인스턴스용 볼륨 2"* ]]; then
+      # 볼륨 2 삭제는 특별 처리 (상태 확인 후 삭제)
+      if [[ -n "$CINDER_VOLUME2_ID" && "$CINDER_VOLUME2_ID" != "null" ]]; then
+        echo "🔍 볼륨 2 상태 확인: $CINDER_VOLUME2_ID"
+        if wait_volume_available "$CINDER_VOLUME2_ID"; then
+          echo "✅ 볼륨 2가 AVAILABLE 상태로 변경됨, 삭제 진행"
+          local volume_data="{\"volumeIds\":[\"$CINDER_VOLUME2_ID\"]}"
+          delete_and_count "$desc" "$url" "$volume_data"
+        else
+          echo "❌ 볼륨 2가 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 볼륨 2 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+      fi
       continue
     fi
     

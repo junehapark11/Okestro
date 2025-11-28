@@ -996,6 +996,272 @@ create_cinder_resources() {
     fi
   }
 
+  # [2.7] Cinder 인스턴스용 볼륨 1 생성
+  create_volume1_for_cinder_instance() {
+    local TS=$(date +%y%m%d%H%M)
+    local VOLUME1_NAME="304-vol1-$TS"
+    
+    # VOLUME_TYPE_ID 확인
+    if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
+      echo "❌ VOLUME_TYPE_ID가 없습니다. 사전조건 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "Cinder 인스턴스용 볼륨 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$VOLUME1_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "availabilityZone": "nova",
+        "size": 10,
+        "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
+    local volume_name=$(safe_jq '.data.volume.name' "$resp")
+    local volume_size=$(safe_jq '.data.volume.size' "$resp")
+    local volume_status=$(safe_jq '.data.volume.status' "$resp")
+    
+    echo "→ Cinder 인스턴스용 볼륨 1 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $volume_id"
+    echo "  - Volume Name: $volume_name"
+    echo "  - Volume Size: $volume_size GB"
+    echo "  - Volume Status: $volume_status"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder 인스턴스용 볼륨 1 생성 성공"
+      # 볼륨 ID를 전역 변수에 저장
+      CINDER_VOLUME1_ID="$volume_id"
+      CINDER_VOLUME1_NAME="$volume_name"
+      return 0
+    else
+      echo "❌ Cinder 인스턴스용 볼륨 1 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [2.8] Cinder 인스턴스용 볼륨 2 생성
+  create_volume2_for_cinder_instance() {
+    local TS=$(date +%y%m%d%H%M)
+    local VOLUME2_NAME="304-vol2-$TS"
+    
+    # VOLUME_TYPE_ID 확인
+    if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
+      echo "❌ VOLUME_TYPE_ID가 없습니다. 사전조건 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "Cinder 인스턴스용 볼륨 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$VOLUME2_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "availabilityZone": "nova",
+        "size": 10,
+        "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
+      }
+    }') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local volume_id=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
+    local volume_name=$(safe_jq '.data.volume.name' "$resp")
+    local volume_size=$(safe_jq '.data.volume.size' "$resp")
+    local volume_status=$(safe_jq '.data.volume.status' "$resp")
+    
+    echo "→ Cinder 인스턴스용 볼륨 2 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $volume_id"
+    echo "  - Volume Name: $volume_name"
+    echo "  - Volume Size: $volume_size GB"
+    echo "  - Volume Status: $volume_status"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ Cinder 인스턴스용 볼륨 2 생성 성공"
+      # 볼륨 ID를 전역 변수에 저장
+      CINDER_VOLUME2_ID="$volume_id"
+      CINDER_VOLUME2_NAME="$volume_name"
+      return 0
+    else
+      echo "❌ Cinder 인스턴스용 볼륨 2 생성 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [2.9] 볼륨 1 AVAILABLE 상태 대기
+  wait_volume1_available() {
+    if [[ -z "$CINDER_VOLUME1_ID" || "$CINDER_VOLUME1_ID" == "null" ]]; then
+      echo "❌ CINDER_VOLUME1_ID가 없습니다."
+      return 1
+    fi
+    
+    local max_attempts=24  # 120초 대기 (5초 × 24회)
+    echo -n "⏳ 볼륨 1 AVAILABLE 상태 대기 (최대 120초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_VOLUME1_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "available" ]]; then
+      echo "→ 볼륨 1 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ 볼륨 1 상태 비정상: $status (120초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [2.10] 볼륨 2 AVAILABLE 상태 대기
+  wait_volume2_available() {
+    if [[ -z "$CINDER_VOLUME2_ID" || "$CINDER_VOLUME2_ID" == "null" ]]; then
+      echo "❌ CINDER_VOLUME2_ID가 없습니다."
+      return 1
+    fi
+    
+    local max_attempts=24  # 120초 대기 (5초 × 24회)
+    echo -n "⏳ 볼륨 2 AVAILABLE 상태 대기 (최대 120초)"
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_VOLUME2_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+
+    if [[ "$status" == "available" ]]; then
+      echo "→ 볼륨 2 준비 완료 (AVAILABLE)"
+      return 0
+    else
+      echo "❌ 볼륨 2 상태 비정상: $status (120초 타임아웃)"
+      return 1
+    fi
+  }
+
+  # [2.11] 볼륨 1을 Cinder 인스턴스에 연결
+  attach_volume1_to_cinder_instance() {
+    if [[ -z "$CINDER_INSTANCE_ID" || "$CINDER_INSTANCE_ID" == "null" ]]; then
+      echo "❌ CINDER_INSTANCE_ID가 없습니다. Cinder용 DHCP 인스턴스를 먼저 생성해주세요."
+      return 1
+    fi
+    
+    if [[ -z "$CINDER_VOLUME1_ID" || "$CINDER_VOLUME1_ID" == "null" ]]; then
+      echo "❌ CINDER_VOLUME1_ID가 없습니다. 볼륨 1을 먼저 생성해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "볼륨 1을 Cinder 인스턴스에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME1_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 볼륨 1을 Cinder 인스턴스에 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $CINDER_VOLUME1_ID"
+    echo "  - Instance ID: $CINDER_INSTANCE_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 볼륨 1을 Cinder 인스턴스에 연결 성공"
+      
+      # 볼륨이 in-use 상태가 될 때까지 대기
+      echo "⏳ 볼륨 1이 in-use 상태가 될 때까지 대기 중..."
+      local max_attempts=24  # 120초 대기 (5초 × 24회)
+      for i in $(seq 1 $max_attempts); do
+        sleep 5
+        local volume_resp volume_status
+        volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_VOLUME1_ID" 2>/dev/null)
+        volume_status=$(echo "$volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        
+        echo -n "."
+        [[ "$volume_status" == "in-use" ]] && break
+      done
+      echo " [$volume_status]"
+      
+      if [[ "$volume_status" == "in-use" ]]; then
+        echo "✅ 볼륨 1이 in-use 상태로 변경됨 (인스턴스 연결 완료)"
+        return 0
+      else
+        echo "❌ 볼륨 1 상태가 in-use로 변경되지 않음: $volume_status (120초 타임아웃)"
+        return 1
+      fi
+    else
+      echo "❌ 볼륨 1을 Cinder 인스턴스에 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
+  # [2.12] 볼륨 2를 Cinder 인스턴스에 연결
+  attach_volume2_to_cinder_instance() {
+    if [[ -z "$CINDER_INSTANCE_ID" || "$CINDER_INSTANCE_ID" == "null" ]]; then
+      echo "❌ CINDER_INSTANCE_ID가 없습니다. Cinder용 DHCP 인스턴스를 먼저 생성해주세요."
+      return 1
+    fi
+    
+    if [[ -z "$CINDER_VOLUME2_ID" || "$CINDER_VOLUME2_ID" == "null" ]]; then
+      echo "❌ CINDER_VOLUME2_ID가 없습니다. 볼륨 2를 먼저 생성해주세요."
+      return 1
+    fi
+    
+    local resp
+    resp=$(safe_curl "볼륨 2를 Cinder 인스턴스에 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME2_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}') || return 1
+
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    
+    echo "→ 볼륨 2를 Cinder 인스턴스에 연결 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $CINDER_VOLUME2_ID"
+    echo "  - Instance ID: $CINDER_INSTANCE_ID"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 볼륨 2를 Cinder 인스턴스에 연결 성공"
+      
+      # 볼륨이 in-use 상태가 될 때까지 대기
+      echo "⏳ 볼륨 2가 in-use 상태가 될 때까지 대기 중..."
+      local max_attempts=24  # 120초 대기 (5초 × 24회)
+      for i in $(seq 1 $max_attempts); do
+        sleep 5
+        local volume_resp volume_status
+        volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_VOLUME2_ID" 2>/dev/null)
+        volume_status=$(echo "$volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        
+        echo -n "."
+        [[ "$volume_status" == "in-use" ]] && break
+      done
+      echo " [$volume_status]"
+      
+      if [[ "$volume_status" == "in-use" ]]; then
+        echo "✅ 볼륨 2가 in-use 상태로 변경됨 (인스턴스 연결 완료)"
+        return 0
+      else
+        echo "❌ 볼륨 2 상태가 in-use로 변경되지 않음: $volume_status (120초 타임아웃)"
+        return 1
+      fi
+    else
+      echo "❌ 볼륨 2를 Cinder 인스턴스에 연결 실패 (returnCode: $return_code)"
+      return 1
+    fi
+  }
+
   # [3] Cinder 인스턴스 상세조회 (볼륨 ID 조회)
   get_cinder_instance_details() {
     local resp
@@ -1173,6 +1439,12 @@ create_cinder_resources() {
   try_step "🔗 [9] 공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
   try_step "🖥️ [10] Cinder용 볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance
   try_step "⏳ [11] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_instance_active
+  try_step "💾 [11-1] Cinder 인스턴스용 볼륨 1 생성" create_volume1_for_cinder_instance
+  try_step "⏳ [11-2] 볼륨 1 AVAILABLE 상태 대기" wait_volume1_available
+  try_step "💾 [11-3] Cinder 인스턴스용 볼륨 2 생성" create_volume2_for_cinder_instance
+  try_step "⏳ [11-4] 볼륨 2 AVAILABLE 상태 대기" wait_volume2_available
+  try_step "🔗 [11-5] 볼륨 1을 Cinder 인스턴스에 연결" attach_volume1_to_cinder_instance
+  try_step "🔗 [11-6] 볼륨 2를 Cinder 인스턴스에 연결" attach_volume2_to_cinder_instance
   try_step "📋 [12] Cinder 볼륨 스냅샷 인스턴스 상세조회" get_cinder_instance_details
   try_step "💾 [13] 볼륨 스냅샷용 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
   try_step "🖥️ [14] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_cinder_volume_snapshot
@@ -1214,6 +1486,10 @@ export CINDER_VOLUME_ID=$CINDER_VOLUME_ID
 export CINDER_VOLUME_SNAPSHOT_ID=$CINDER_VOLUME_SNAPSHOT_ID
 export CINDER_VOL_SNAP_INSTANCE_ID=$CINDER_VOL_SNAP_INSTANCE_ID
 export CINDER_VOL_SNAP_INSTANCE_NAME=$CINDER_VOL_SNAP_INSTANCE_NAME
+export CINDER_VOLUME1_ID=$CINDER_VOLUME1_ID
+export CINDER_VOLUME1_NAME=$CINDER_VOLUME1_NAME
+export CINDER_VOLUME2_ID=$CINDER_VOLUME2_ID
+export CINDER_VOLUME2_NAME=$CINDER_VOLUME2_NAME
 EOF
 
   echo
