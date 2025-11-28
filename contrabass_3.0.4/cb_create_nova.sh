@@ -431,11 +431,17 @@ create_nova_resources() {
     # 볼륨 ID 추출 (백업 스케줄 볼륨 스냅샷 조회용)
     INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
     
+    # Instance 2 생성 시간 저장 (자동 스냅샷 필터링용)
+    INSTANCE2_CREATED_AT=$(safe_jq '.data.server.createdAt // .data.server.created // empty' "$resp")
+    
     echo "→ Instance 2 상세정보:"
     echo "  - Name: $instance_name"
     echo "  - Status: $status"
     echo "  - Flavor ID: $flavor_id"
     echo "  - Volume ID: $INSTANCE2_VOLUME_ID"
+    if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
+      echo "  - Created At: $INSTANCE2_CREATED_AT"
+    fi
     
     [[ -n "$instance_name" && "$instance_name" != "null" ]]
   }
@@ -1004,6 +1010,12 @@ create_nova_resources() {
       return 1
     fi
 
+    # Instance 1의 볼륨 ID 확인 (인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷은 Instance 1의 볼륨에서 생성됨)
+    if [[ -z "$INSTANCE1_VOLUME_ID" || "$INSTANCE1_VOLUME_ID" == "null" ]]; then
+      echo "❌ Instance 1의 볼륨 ID가 없습니다. Instance 1 상세조회를 먼저 실행해주세요."
+      return 1
+    fi
+
     # data가 배열인지 객체인지 확인
     local latest_snapshot
     local data_type
@@ -1014,15 +1026,18 @@ create_nova_resources() {
       data_type=$(safe_jq '.data | type' "$resp")
     fi
     
+    echo "🔍 Instance 1 볼륨 ID로 필터링: $INSTANCE1_VOLUME_ID"
+    
     if [[ "$data_type" == "list" || "$data_type" == "array" ]]; then
-      # data가 배열인 경우
+      # data가 배열인 경우 - Instance 1의 볼륨 스냅샷만 필터링
       if [[ "$JSON_PARSER" == "python" ]]; then
-        # Python 버전에서는 가장 최근 스냅샷을 직접 추출
+        # Python 버전에서는 Instance 1의 볼륨 ID로 필터링
         latest_snapshot=$(echo "$resp" | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
+volume_id = '$INSTANCE1_VOLUME_ID'
 if isinstance(data.get('data'), list):
-    snapshots = data.get('data', [])
+    snapshots = [s for s in data.get('data', []) if s.get('volumeId') == volume_id or (s.get('name', '').startswith('snapshot for snapshot-304-dhcp-'))]
 else:
     snapshots = []
 if snapshots:
@@ -1033,18 +1048,25 @@ else:
     print('null')
 ")
       else
-        # jq 버전
-        latest_snapshot=$(echo "$resp" | $JQ_CMD -r '.data | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+        # jq 버전 - Instance 1의 볼륨 ID로 필터링
+        latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg volume_id "$INSTANCE1_VOLUME_ID" '
+          .data 
+          | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for snapshot-304-dhcp-"))))
+          | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
+          | reverse 
+          | .[0]
+        ' 2>/dev/null)
       fi
     else
       # data가 객체이고 snapshots 배열을 포함하는 경우
       if [[ "$JSON_PARSER" == "python" ]]; then
-        # Python 버전에서는 가장 최근 스냅샷을 직접 추출
+        # Python 버전에서는 Instance 1의 볼륨 ID로 필터링
         latest_snapshot=$(echo "$resp" | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
+volume_id = '$INSTANCE1_VOLUME_ID'
 if isinstance(data.get('data'), dict):
-    snapshots = data.get('data', {}).get('snapshots', [])
+    snapshots = [s for s in data.get('data', {}).get('snapshots', []) if s.get('volumeId') == volume_id or (s.get('name', '').startswith('snapshot for snapshot-304-dhcp-'))]
 else:
     snapshots = []
 if snapshots:
@@ -1055,8 +1077,14 @@ else:
     print('null')
 ")
       else
-        # jq 버전
-        latest_snapshot=$(echo "$resp" | $JQ_CMD -r '.data.snapshots | sort_by(.createdAt) | reverse | .[0]' 2>/dev/null)
+        # jq 버전 - Instance 1의 볼륨 ID로 필터링
+        latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg volume_id "$INSTANCE1_VOLUME_ID" '
+          .data.snapshots 
+          | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for snapshot-304-dhcp-"))))
+          | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
+          | reverse 
+          | .[0]
+        ' 2>/dev/null)
       fi
     fi
     
@@ -1449,12 +1477,49 @@ else:
       # data가 배열인 경우 - Instance 2의 스냅샷만 필터링
       # 디버깅: 모든 스냅샷 출력
       echo "🔍 조회된 스냅샷 목록:"
-      echo "$resp" | $JQ_CMD -r '.data[] | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null")"'
+      echo "$resp" | $JQ_CMD -r '.data[] | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
       
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" '
+      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
+      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
+      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
+        instance_created_at=""
+      fi
+      
+      echo "🔍 필터링 조건:"
+      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
+      if [[ -n "$instance_created_at" ]]; then
+        echo "  - Instance 2 생성 시간: $instance_created_at"
+      else
+        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
+      fi
+      
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
         .data 
-        | map(select(((.name | startswith("304-static-")) and (.name | contains("25111"))) or .serverId == $instance_id or .instanceId == $instance_id))
-        | sort_by(.createdAt) 
+        | map(select(
+          # 이름이 "304-static-"으로 시작하고
+          (.name | startswith("304-static-")) and
+          (
+            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
+            (.serverId == $instance_id or .instanceId == $instance_id) or
+            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
+            (($instance_created_at != "") and (.createdAt != null) and (
+              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
+              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
+                # ISO 8601 형식: 문자열 비교
+                .createdAt > $instance_created_at
+              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
+                # 숫자 형식: 숫자 비교
+                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+              else
+                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
+                false
+              end
+            )) or
+            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
+            (($instance_created_at == "") or (.createdAt == null))
+          )
+        ))
+        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
         | reverse 
         | .[0]
       ' 2>/dev/null)
@@ -1462,12 +1527,49 @@ else:
       # data가 객체이고 images 배열을 포함하는 경우
       # 디버깅: 모든 스냅샷 출력
       echo "🔍 조회된 스냅샷 목록:"
-      echo "$resp" | $JQ_CMD -r '.data.images[]? | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null")"'
+      echo "$resp" | $JQ_CMD -r '.data.images[]? | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
       
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" '
+      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
+      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
+      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
+        instance_created_at=""
+      fi
+      
+      echo "🔍 필터링 조건:"
+      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
+      if [[ -n "$instance_created_at" ]]; then
+        echo "  - Instance 2 생성 시간: $instance_created_at"
+      else
+        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
+      fi
+      
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
         .data.images 
-        | map(select(((.name | startswith("304-static-")) and (.name | contains("25111"))) or .serverId == $instance_id or .instanceId == $instance_id))
-        | sort_by(.createdAt) 
+        | map(select(
+          # 이름이 "304-static-"으로 시작하고
+          (.name | startswith("304-static-")) and
+          (
+            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
+            (.serverId == $instance_id or .instanceId == $instance_id) or
+            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
+            (($instance_created_at != "") and (.createdAt != null) and (
+              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
+              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
+                # ISO 8601 형식: 문자열 비교
+                .createdAt > $instance_created_at
+              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
+                # 숫자 형식: 숫자 비교
+                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+              else
+                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
+                false
+              end
+            )) or
+            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
+            (($instance_created_at == "") or (.createdAt == null))
+          )
+        ))
+        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
         | reverse 
         | .[0]
       ' 2>/dev/null)
@@ -1478,18 +1580,28 @@ else:
       BACKUP_SNAPSHOT_ID=$(safe_jq '.id' "$latest_snapshot")
       local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
       local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+      local snapshot_server_id=$(safe_jq '.serverId // "null"' "$latest_snapshot")
+      local snapshot_instance_id=$(safe_jq '.instanceId // "null"' "$latest_snapshot")
       
       if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
         echo "→ 백업 스케줄 인스턴스 스냅샷 발견:"
         echo "  - ID: $BACKUP_SNAPSHOT_ID"
         echo "  - 이름: $snapshot_name"
         echo "  - 생성일: $created_at"
+        echo "  - serverId: $snapshot_server_id"
+        echo "  - instanceId: $snapshot_instance_id"
+        if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
+          echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
+        fi
       else
         echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
         return 1
       fi
     else
       echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
+      if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
+        echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
+      fi
       return 1
     fi
     
