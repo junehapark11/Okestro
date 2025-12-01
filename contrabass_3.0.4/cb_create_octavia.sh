@@ -378,12 +378,12 @@ create_octavia_resources() {
         "scaleIn": {
           "durationMinutes": 2,
           "avgCpuUsage": 30,
-          "instanceCount": 1
+          "instanceCount": 2
         },
         "scaleOut": {
           "durationMinutes": 2,
           "avgCpuUsage": 50,
-          "instanceCount": 3
+          "instanceCount": 5
         }
       }
     }') || return 1
