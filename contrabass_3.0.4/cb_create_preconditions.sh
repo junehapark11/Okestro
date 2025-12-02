@@ -397,6 +397,11 @@ create_preconditions() {
     echo "→ STATIC Port ID: $PORT_ID"
     echo "→ STATIC Port IP: $port_ip"
     PORT_ID="$PORT_ID"
+    
+    # ★★★ 반드시 함수 내부에 있어야 함 ★★★
+    STATIC_PORT_IP="$port_ip"
+    export STATIC_PORT_IP
+    
     [[ -n "$PORT_ID" && "$PORT_ID" != "null" ]]
   }
 
@@ -422,6 +427,36 @@ create_preconditions() {
     echo "→ 추가 STATIC Port IP: $port_ip"
     ADDITIONAL_PORT_ID="$ADDITIONAL_PORT_ID"
     [[ -n "$ADDITIONAL_PORT_ID" && "$ADDITIONAL_PORT_ID" != "null" ]]
+  }
+
+  # 8-2. STATIC 포트 IP를 기반으로 NextHop 생성
+  add_static_route_to_router() {
+    [[ -z "$STATIC_PORT_IP" ]] && echo "❌ STATIC_PORT_IP 비어 있음" && return 1
+    [[ -z "$ROUTER_ID" ]] && echo "❌ ROUTER_ID 비어 있음" && return 1
+
+    local resp
+    resp=$(safe_curl "라우터에 Static Route 추가" "${CURL_OPTS[@]}" \
+      -X PUT "$DOMAIN/network/routers/${ROUTER_ID}/add-extraroutes" -d '{
+        "router": {
+          "routes": [{
+            "destination": "100.100.100.100/24",
+            "nexthop": "'"$STATIC_PORT_IP"'"
+          }]
+        }
+      }') || return 1
+
+    # ⚠️ 여기 jq 직접 사용
+    local code
+    code=$(echo "$resp" | jq -r '.returnCode // .status // empty')
+
+    if [[ "$code" == "200" || "$code" == 200 || "$code" == "COMMON_OK" ]]; then
+      echo "✅ Static Route 추가 성공"
+      return 0
+    else
+      echo "⚠️ 응답 내용: $resp"
+      echo "❌ Static Route 추가 실패 (code: $code)"
+      return 1
+    fi
   }
 
   # 9. 볼륨 그룹 타입 생성
@@ -504,6 +539,7 @@ create_preconditions() {
   try_step "🔗 [7-2] STATIC 서브넷을 라우터에 연결" connect_static_subnet_to_router
   try_step "🔌 [8] STATIC Port 생성" create_static_port
   try_step "🔌 [8-1] 추가 STATIC Port 생성" create_additional_static_port
+  try_step "➡️ [8-2] STATIC 포트 IP 기반 Static Route 추가" add_static_route_to_router
   try_step "📦 [9] Volume Group Type 생성" create_volume_group_type
   try_step "📦 [9-1] Volume Group 생성" create_volume_group
   try_step "🖼️ [10] 이미지 메타데이터 추가 (qemu 활성화)" add_image_metadata
@@ -536,6 +572,7 @@ export ROUTER_ID=$ROUTER_ID
 export ROUTER_NAME=$ROUTER_NAME
 export PORT_ID=$PORT_ID
 export PORT_NAME=$PORT_NAME
+export STATIC_PORT_IP=$STATIC_PORT_IP
 export ADDITIONAL_PORT_ID=$ADDITIONAL_PORT_ID
 export ADDITIONAL_PORT_NAME=$ADDITIONAL_PORT_NAME
 export VOLUME_GROUP_TYPE_ID=$VOLUME_GROUP_TYPE_ID

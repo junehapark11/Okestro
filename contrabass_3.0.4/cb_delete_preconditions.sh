@@ -148,6 +148,43 @@ delete_and_count() {
   echo ""  # 출력 마무리 공백
 }
 
+## 라우터 정적경로 설정 해제 (put으로 설정되어, 따로 정의됨)
+remove_static_route_from_router() {
+  ((total++))  # 🔁 총 시도 횟수 증가
+
+  echo "🚫 [0] Static Route 삭제"
+
+  [[ -z "$ROUTER_ID" ]] && echo "❌ ROUTER_ID 비어 있음" && ((fail++)) && failed_steps+=("Static Route 삭제") && return 1
+  [[ -z "$STATIC_PORT_IP" ]] && echo "❌ STATIC_PORT_IP 비어 있음" && ((fail++)) && failed_steps+=("Static Route 삭제") && return 1
+
+  local resp
+  resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" -d '{
+    "router": {
+      "routes": [{
+        "destination": "100.100.100.100/24",
+        "nexthop": "'"$STATIC_PORT_IP"'"
+      }]
+    }
+  }')
+
+  local code
+  code=$(echo "$resp" | jq -r '.returnCode // .status // empty')
+
+  if [[ "$code" == "200" || "$code" == 200 || "$code" == "COMMON_OK" ]]; then
+    ((success++))
+    echo "✅ Static Route 삭제 성공 (returnCode=$code)"
+    echo "⏳ 비동기 처리 완료 대기 중... (3초)"
+    sleep 3
+    return 0
+  else
+    ((fail++))
+    failed_steps+=("Static Route 삭제")
+    echo "⚠️ 응답 내용: $resp"
+    echo "❌ Static Route 삭제 실패 (code: $code)"
+    return 1
+  fi
+}
+
 delete_preconditions_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -189,6 +226,10 @@ delete_preconditions_resources() {
 
   # ids.env 파일에서 변수들 로드
   source "$IDS_FILE"
+
+  # Static Route 삭제 (다른 리소스보다 먼저 실행)
+  echo "🚫 [0] Static Route 삭제 시작"
+  remove_static_route_from_router
 
   # 사전조건 리소스 삭제 대상 목록
   local deletes=(
