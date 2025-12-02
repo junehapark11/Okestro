@@ -257,13 +257,21 @@ create_octavia_resources() {
     return 1
   }
 
-  # [5] 인스턴스 IP 주소 조회
+  # [5] 인스턴스 메타데이터 조회
   get_octavia_instance_ips() {
-    echo "🔍 Octavia 인스턴스 IP 주소 조회 중..."
+    echo "🔍 Octavia 인스턴스 IP 주소 및 메타데이터 조회 중..."
     
-    # 인스턴스 1 IP 조회
-    local resp1=$(safe_curl "인스턴스 1 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
+    # 인스턴스 1 상세 조회
+    local resp1=$(safe_curl "인스턴스 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
+    
+    # IP 주소
     OCTAVIA_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp1")
+    
+    # Availability Zone 조회 (인스턴스 1에서 추출)
+    OCTAVIA_AVAILABILITY_ZONE=$(safe_jq '.data.server.osExtAzAvailabilityZone' "$resp1")
+    
+    # Hypervisor Hostname 조회 (인스턴스 1에서 추출)
+    OCTAVIA_HYPERVISOR_HOSTNAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp1")
     
     # 인스턴스 2 IP 조회
     local resp2=$(safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID")
@@ -271,6 +279,19 @@ create_octavia_resources() {
     
     echo "→ 인스턴스 1 IP: $OCTAVIA_INSTANCE1_IP"
     echo "→ 인스턴스 2 IP: $OCTAVIA_INSTANCE2_IP"
+    echo "→ Availability Zone: $OCTAVIA_AVAILABILITY_ZONE"
+    echo "→ Hypervisor Hostname: $OCTAVIA_HYPERVISOR_HOSTNAME"
+    
+    # Fallback: 환경변수에서 기본값 사용 (API 조회 실패 시)
+    if [[ -z "$OCTAVIA_AVAILABILITY_ZONE" || "$OCTAVIA_AVAILABILITY_ZONE" == "null" ]]; then
+      OCTAVIA_AVAILABILITY_ZONE="${AVAILABILITY_ZONE:-nova01}"
+      echo "⚠️ Availability Zone을 API에서 조회하지 못해 기본값 사용: $OCTAVIA_AVAILABILITY_ZONE"
+    fi
+    
+    if [[ -z "$OCTAVIA_HYPERVISOR_HOSTNAME" || "$OCTAVIA_HYPERVISOR_HOSTNAME" == "null" ]]; then
+      OCTAVIA_HYPERVISOR_HOSTNAME="${HYPERVISOR_HOSTNAME:-rack4-6-con2}"
+      echo "⚠️ Hypervisor Hostname을 API에서 조회하지 못해 기본값 사용: $OCTAVIA_HYPERVISOR_HOSTNAME"
+    fi
     
     [[ -n "$OCTAVIA_INSTANCE1_IP" && "$OCTAVIA_INSTANCE1_IP" != "null" ]] && \
     [[ -n "$OCTAVIA_INSTANCE2_IP" && "$OCTAVIA_INSTANCE2_IP" != "null" ]]
@@ -359,8 +380,8 @@ create_octavia_resources() {
         "server": {
           "name": "'"$OCTAVIA_INSTANCE1_NAME"'",
           "description": "",
-          "availabilityZone": "nova",
-          "hypervisorHostname": "allinone01",
+          "availabilityZone": "'"$OCTAVIA_AVAILABILITY_ZONE"'",
+          "hypervisorHostname": "'"$OCTAVIA_HYPERVISOR_HOSTNAME"'",
           "flavorRef": "'"$FLAVOR_ID"'",
           "networks": [{"uuid": "'"$DHCP_NETWORK_ID"'"}],
           "securityGroups": [{"name": "'"$SECURITY_GROUP_NAME"'"}],
