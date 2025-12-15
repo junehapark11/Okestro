@@ -101,6 +101,9 @@ EOF
 # Contrabass 3.0.4 함수 불러오기
 source ./contrabass_3.0.4/cb_main.sh
 
+# BF 3.0.4.33 함수 불러오기
+source ./BF_3.0.4.33/bf_main.sh
+
 # ─────────────────────────────────────────────────────────────
 # 메인 루프: 1) JSON 파서 → 2) Contrabass 메뉴
 # ─────────────────────────────────────────────────────────────
@@ -117,6 +120,7 @@ while true; do
 CONTRABASS 3.0.4 AUTOMATION MENU >
 
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
+ 2) BF 3.0.4 (기능 테스트)
  0) Exit TEST
 ----------------------------------------------------------------------
 EOF
@@ -160,6 +164,20 @@ EOF
         # 토큰 로그 정리
         echo "🧹 [TOKEN] Cleaning up token logs..."
         cleanup_token_logs
+        ;;
+      2)
+        clear
+        echo "🚀 [INFO] Running BF 3.0.4 Test..."
+        cd BF_3.0.4.33
+        while true; do
+          bf_main
+          rc=$?
+          case "$rc" in
+            0) break ;;    # Back to MAIN MENU
+            *) break ;;
+          esac
+        done
+        cd ..
         ;;
       0)
         echo "🔚 Exiting Test"

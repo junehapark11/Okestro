@@ -199,7 +199,7 @@ EOF
         done
         ;;
       3) clear_ids_env ;;
-      4) return 0 ;;  # Select Env로 다시 진입
+      4) return 1 ;;  # Main Menu로 돌아가기
       0) 
         # 종료 전 토큰 로그 파일 정리
         if [[ -f "$SCRIPT_DIR/../logs/token_refresh.log" ]]; then
