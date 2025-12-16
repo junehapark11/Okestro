@@ -755,7 +755,6 @@ create_nova_resources() {
     return_code=$(safe_jq '.returnCode' "$resp")
     local snapshot_id=$(safe_jq '.data.imageId' "$resp")  # Contrabass 3.0.4에서는 imageId로 반환
     local snapshot_name="$SNAPSHOT_NAME"  # 요청한 이름 사용
-    local snapshot_status="creating"  # 스냅샷은 생성 중 상태로 가정
     
     echo "🔍 스냅샷 ID 추출: $snapshot_id"
     
@@ -763,7 +762,6 @@ create_nova_resources() {
     echo "  - Return Code: $return_code"
     echo "  - Snapshot ID: $snapshot_id"
     echo "  - Snapshot Name: $snapshot_name"
-    echo "  - Snapshot Status: $snapshot_status"
     echo "  - Server ID: $NOVA1_INSTANCE1_ID"
     
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
@@ -777,7 +775,55 @@ create_nova_resources() {
     fi
   }
 
-
+  # 17. 인스턴스 스냅샷(이미지) 상태 확인 및 AVAILABLE 대기
+  wait_snapshot_available() {
+    # 스냅샷 ID 확인
+    if [[ -z "$SNAPSHOT_ID" ]]; then
+      echo "❌ 스냅샷 ID가 없습니다. 스냅샷 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local max_attempts=120  # 600초 대기 (5초 × 120회)
+    echo -n "⏳ 인스턴스 스냅샷 AVAILABLE 상태 대기 (최대 600초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      
+      # 이미지(스냅샷) 상태 조회 API 호출 (safe_curl 사용하지 않고 직접 호출 - 상태 확인용)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images/$SNAPSHOT_ID" 2>/dev/null)
+      
+      # JSON 파싱 시도, 실패 시 빈 문자열 반환
+      # OpenStack 이미지 API 응답 구조: .data.image.status 또는 .data.status
+      status=$(echo "$resp" | $JQ_CMD -r '.data.image.status // .data.status // empty' 2>/dev/null || echo "")
+      
+      echo -n "."
+      
+      # 상태가 active이면 성공 (OpenStack 이미지 상태는 'active'가 'available'과 동일)
+      if [[ "$status" == "active" || "$status" == "ACTIVE" ]]; then
+        echo " [ACTIVE]"
+        echo "→ 인스턴스 스냅샷 준비 완료 (ACTIVE/AVAILABLE)"
+        return 0
+      fi
+      
+      # 에러 상태 체크
+      if [[ "$status" == "error" || "$status" == "ERROR" || "$status" == "killed" || "$status" == "KILLED" ]]; then
+        echo " [$status]"
+        echo "❌ 인스턴스 스냅샷이 에러 상태입니다: $status"
+        # 디버깅: 응답 내용 출력
+        echo "→ API 응답:"
+        echo "$resp" | $JQ_CMD '.' | head -20
+        return 1
+      fi
+    done
+    
+    echo " [TIMEOUT]"
+    echo "❌ 인스턴스 스냅샷 AVAILABLE 상태 대기 실패 (상태: $status, 600초 타임아웃)"
+    # 디버깅: 최종 응답 내용 출력
+    echo "→ 최종 API 응답:"
+    echo "$resp" | $JQ_CMD '.' | head -20
+    return 1
+  }
 
   # 19. 스냅샷으로부터 인스턴스 생성
   create_instance_from_snapshot() {
@@ -1432,6 +1478,7 @@ else:
   try_step "⏳ [11] Instance 1 RESIZE → ACTIVE 대기" wait_instance1_resize_to_active
   try_step "🔗 [12] 인스턴스 1에 네트워크 추가" attach_network_to_instance1
   try_step "📸 [13] 인스턴스 1 스냅샷 생성" create_instance1_snapshot
+  try_step "⏳ [14] 인스턴스 스냅샷 AVAILABLE 상태 대기" wait_snapshot_available
   try_step "🖥️ [16] 스냅샷으로부터 인스턴스 생성" create_instance_from_snapshot
   try_step "🖥️ [17] Instance 생성 (NONSTOP)" create_instance_nonstop
   try_step "⏳ [18] Instance 3 ACTIVE 대기" wait_instance3_active

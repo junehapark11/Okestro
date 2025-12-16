@@ -1329,6 +1329,60 @@ create_cinder_resources() {
     fi
   }
 
+  # [2.5] Cinder 볼륨 스냅샷 AVAILABLE 상태 대기
+  wait_cinder_volume_snapshot_available() {
+    # 볼륨 스냅샷 ID 확인
+    if [[ -z "$CINDER_VOLUME_SNAPSHOT_ID" ]]; then
+      echo "❌ 볼륨 스냅샷 ID가 없습니다. 볼륨 스냅샷 생성을 먼저 실행해주세요."
+      return 1
+    fi
+    
+    local max_attempts=120  # 600초 대기 (5초 × 120회)
+    echo -n "⏳ Cinder 볼륨 스냅샷 AVAILABLE 상태 대기 (최대 600초)"
+    
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      local resp status
+      
+      # 볼륨 스냅샷 목록 조회 API 호출 (Swift 스크립트의 백업 상태 확인 방식과 동일)
+      resp=$(safe_curl "볼륨 스냅샷 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots")
+      
+      # 특정 스냅샷 ID의 상태 추출
+      status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$CINDER_VOLUME_SNAPSHOT_ID\") | .status" 2>/dev/null || echo "")
+      
+      # data가 배열이 아닌 경우 (객체인 경우) 처리
+      if [[ -z "$status" || "$status" == "null" ]]; then
+        status=$(echo "$resp" | $JQ_CMD -r ".data.snapshots[]? | select(.id == \"$CINDER_VOLUME_SNAPSHOT_ID\") | .status" 2>/dev/null || echo "")
+      fi
+      
+      echo -n "."
+      
+      # 상태가 available이면 성공
+      if [[ "$status" == "available" ]]; then
+        echo " [AVAILABLE]"
+        echo "→ Cinder 볼륨 스냅샷 준비 완료 (AVAILABLE)"
+        return 0
+      fi
+      
+      # 에러 상태 체크
+      if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
+        echo " [$status]"
+        echo "❌ Cinder 볼륨 스냅샷이 에러 상태입니다: $status"
+        # 디버깅: 응답 내용 출력
+        echo "→ API 응답:"
+        echo "$resp" | $JQ_CMD '.' | head -30
+        return 1
+      fi
+    done
+    
+    echo " [TIMEOUT]"
+    echo "❌ Cinder 볼륨 스냅샷 AVAILABLE 상태 대기 실패 (상태: $status, 600초 타임아웃)"
+    # 디버깅: 최종 응답 내용 출력
+    echo "→ 최종 API 응답:"
+    echo "$resp" | $JQ_CMD '.' | head -30
+    return 1
+  }
+
   # [3] Cinder 볼륨 스냅샷으로부터 인스턴스 생성
   create_instance_from_cinder_volume_snapshot() {
     local TS=$(date +%y%m%d%H%M)
@@ -1447,6 +1501,7 @@ create_cinder_resources() {
   try_step "🔗 [11-6] 볼륨 2를 Cinder 인스턴스에 연결" attach_volume2_to_cinder_instance
   try_step "📋 [12] Cinder 볼륨 스냅샷 인스턴스 상세조회" get_cinder_instance_details
   try_step "💾 [13] 볼륨 스냅샷용 인스턴스의 볼륨 스냅샷 생성" create_cinder_volume_snapshot
+  try_step "⏳ [13-1] Cinder 볼륨 스냅샷 AVAILABLE 상태 대기" wait_cinder_volume_snapshot_available
   try_step "🖥️ [14] 볼륨 스냅샷으로부터 인스턴스 생성" create_instance_from_cinder_volume_snapshot
   try_step "⏳ [15] Cinder 볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
   try_step "💾 [16] Cinder용 볼륨 QoS 생성" create_cinder_volume_qos
