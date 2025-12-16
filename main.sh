@@ -167,8 +167,21 @@ EOF
         ;;
       2)
         clear
-        echo "🚀 [INFO] Running BF 3.0.4 Test..."
+        echo "🚀 [INFO] Running BF 3.0.4.33 Test with Auto Token Management..."
+        
+        # 토큰 데몬 자동 시작
+        echo "🔄 [TOKEN] Starting automatic token management..."
         cd BF_3.0.4.33
+        source env.sh
+        start_token_refresh_daemon
+        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+        source env.sh
+        cd ..
+        
+        # BF 3.0.4.33 실행
+        cd BF_3.0.4.33
+        # bf_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+        source env.sh
         while true; do
           bf_main
           rc=$?
@@ -177,6 +190,13 @@ EOF
             *) break ;;
           esac
         done
+        cd ..
+        
+        # 토큰 데몬 자동 중지
+        echo "🛑 [TOKEN] Stopping token daemon..."
+        cd BF_3.0.4.33
+        source env.sh
+        stop_token_refresh_daemon
         cd ..
         ;;
       0)

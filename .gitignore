@@ -36,3 +36,7 @@ Thumbs.db
 
 # Local documentation (로컬 전용 문서)
 코드구조와동작로직.md
+
+# Swagger API 문서 (참고용, 커밋 제외)
+BF_Swagger_API-*/
+*swagger*
