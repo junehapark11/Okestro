@@ -51,10 +51,19 @@ start_token_refresh_daemon() {
 
 # 토큰 갱신 데몬 중지
 stop_token_refresh_daemon() {
+    # PID 파일에서 PID 읽기 (환경변수가 없을 경우 대비)
+    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$BF_SCRIPT_DIR/token_daemon.pid" ]]; then
+        TOKEN_REFRESH_PID=$(cat "$BF_SCRIPT_DIR/token_daemon.pid" 2>/dev/null)
+    fi
+    
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         kill "$TOKEN_REFRESH_PID" 2>/dev/null
         echo "⏹️  토큰 자동 갱신 중지 (PID: $TOKEN_REFRESH_PID)"
         unset TOKEN_REFRESH_PID
+    fi
+    
+    # PID 파일 삭제 (프로세스 실행 여부와 관계없이)
+    if [[ -f "$BF_SCRIPT_DIR/token_daemon.pid" ]]; then
         rm -f "$BF_SCRIPT_DIR/token_daemon.pid"
     fi
     
@@ -69,6 +78,14 @@ stop_token_refresh_daemon() {
         echo "✅ Token daemon log cleaned"
     fi
 }
+
+# 스크립트 종료 시 자동 정리 (EXIT trap)
+cleanup_on_exit() {
+    stop_token_refresh_daemon
+}
+
+# EXIT trap 등록 (스크립트 종료 시 자동으로 cleanup_on_exit 호출)
+trap cleanup_on_exit EXIT
 
 bf_main() {
   # BF 전용 환경변수 로드
@@ -1088,7 +1105,7 @@ test_admin_login() {
     local resp http_code http_body
     
     # 테스트용 역할명 (기존에 존재하지 않는 이름 사용)
-    local test_role_name="BQA_TEST_ROLE_$(date +%Y%m%d%H%M%S)"
+    local test_role_name="BQA_TEST_ROLE_$(date +%y%m%d)"
     
     # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/role/check/$test_role_name"
@@ -1149,7 +1166,7 @@ test_admin_login() {
     local resp http_code http_body
     
     # 테스트용 역할명 (타임스탬프 포함하여 고유성 보장)
-    local test_role_name="qa_admin_$(date +%Y%m%d%H%M%S)"
+    local test_role_name="qa_admin_$(date +%y%m%d)"
     local test_role_description="admin권한"
     
     # Contrabass env.sh에서 PROVIDER_ID 가져오기
@@ -1306,7 +1323,7 @@ EOF
         echo "  ✅ Provider: $provider_id"
         echo "  ✅ Tenant 개수: $tenant_count (모두 MANAGE 권한)"
         # 생성된 roleId를 전역 변수로 저장 (나중에 수정/삭제 테스트에 사용)
-        export CREATED_ROLE_ID="$role_id"
+        export CREATED_ADMIN_ROLE_ID="$role_id"
         return 0
       else
         echo "  ⚠️ 역할 생성은 성공했지만 roleId를 찾을 수 없습니다."
@@ -1327,7 +1344,7 @@ EOF
     local resp http_code http_body
     
     # user 역할명 (타임스탬프 포함하여 고유성 보장)
-    local test_role_name="qa_user_$(date +%Y%m%d%H%M%S)"
+    local test_role_name="qa_user_$(date +%y%m%d)"
     local test_role_description=""
     
     # Contrabass env.sh에서 PROVIDER_ID 가져오기
@@ -1500,6 +1517,398 @@ EOF
     fi
   }
 
+  # 역할 수정 테스트 함수
+  test_role_update() {
+    local resp http_code http_body
+    
+    # 생성한 역할의 roleId 확인
+    if [[ -z "${CREATED_ADMIN_ROLE_ID:-}" ]]; then
+      echo "❌ 수정할 역할이 없습니다. 먼저 역할을 생성하세요."
+      return 1
+    fi
+    
+    local role_id="$CREATED_ADMIN_ROLE_ID"
+    
+    # 수정할 역할명 (접미사 추가)
+    local original_role_name="qa_admin_$(date +%y%m%d)"
+    local updated_role_name="${original_role_name}_updated"
+    local updated_role_description="admin권한 (수정됨)"
+    
+    # Contrabass env.sh에서 PROVIDER_ID 가져오기
+    local contrabass_env="$BF_SCRIPT_DIR/../contrabass_3.0.4/env.sh"
+    local provider_id=""
+    
+    if [[ -f "$contrabass_env" ]]; then
+      source "$contrabass_env"
+      provider_id="${PROVIDER_ID:-}"
+    fi
+    
+    # PROVIDER_ID가 없으면 실패
+    if [[ -z "$provider_id" ]]; then
+      echo "❌ PROVIDER_ID가 설정되지 않았습니다. contrabass_3.0.4/env.sh를 확인하세요."
+      return 1
+    fi
+    
+    echo "→ 수정할 Role ID: $role_id"
+    echo "→ 수정할 Provider ID: $provider_id"
+    
+    # ACCESS_TOKEN 확인
+    if [[ -z "$ACCESS_TOKEN" ]]; then
+      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+      return 1
+    fi
+    
+    # CONTRABASS providers API를 호출하여 해당 provider의 모든 tenant 가져오기
+    echo "→ CONTRABASS providers API 호출 중..."
+    local providers_url="$BF_DOMAIN/api/solution/providers/CONTRABASS"
+    local curl_cmd="${CURL_PATH:-curl}"
+    local providers_resp=$($curl_cmd -s -w '\n%{http_code}' \
+      -X GET "$providers_url" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" \
+      -k -L 2>/dev/null)
+    
+    local providers_http_code=$(tail -n1 <<<"$providers_resp")
+    local providers_http_body=$(sed '$d' <<<"$providers_resp")
+    
+    if [[ "$providers_http_code" -lt 200 || "$providers_http_code" -ge 300 ]]; then
+      echo "❌ HTTP 실패 (CONTRABASS providers 조회): 코드 $providers_http_code" >&2
+      echo "   → 응답 내용:" >&2
+      echo "$providers_http_body" | head -20 | sed 's/^/     /' >&2
+      return 1
+    fi
+    
+    # 해당 provider 찾기
+    local provider_count=$(safe_jq '.data[0].providers | length' "$providers_http_body")
+    local target_provider_index=-1
+    local i=0
+    
+    while [[ $i -lt $provider_count ]]; do
+      local current_provider_id=$(safe_jq ".data[0].providers[$i].providerId" "$providers_http_body")
+      if [[ "$current_provider_id" == "$provider_id" ]]; then
+        target_provider_index=$i
+        break
+      fi
+      ((i++))
+    done
+    
+    if [[ $target_provider_index -eq -1 ]]; then
+      echo "❌ Provider ID '$provider_id'를 찾을 수 없습니다."
+      return 1
+    fi
+    
+    # 해당 provider의 모든 tenant 가져오기
+    local tenant_count=$(safe_jq ".data[0].providers[$target_provider_index].tenants | length" "$providers_http_body")
+    
+    if [[ -z "$tenant_count" || "$tenant_count" == "null" || "$tenant_count" == "0" ]]; then
+      echo "❌ 해당 provider에 연결된 tenant가 없습니다."
+      return 1
+    fi
+    
+    echo "→ 발견된 Tenant 개수: $tenant_count"
+    
+    # tenantDatas 배열 생성 (MANAGE 권한 유지)
+    local tenant_datas=""
+    local j=0
+    while [[ $j -lt $tenant_count ]]; do
+      local tenant_id=$(safe_jq ".data[0].providers[$target_provider_index].tenants[$j].tenantId" "$providers_http_body")
+      local tenant_name=$(safe_jq ".data[0].providers[$target_provider_index].tenants[$j].tenantName" "$providers_http_body")
+      
+      if [[ -n "$tenant_id" && "$tenant_id" != "null" ]]; then
+        echo "  - Tenant $((j+1)): $tenant_id ($tenant_name)"
+        
+        if [[ -n "$tenant_datas" ]]; then
+          tenant_datas="${tenant_datas},"
+        fi
+        tenant_datas="${tenant_datas}{\"tenantId\":\"$tenant_id\",\"tenantRole\":\"MANAGE\"}"
+      fi
+      
+      ((j++))
+    done
+    
+    # BF API 엔드포인트 생성
+    local bf_api_url="$BF_DOMAIN/api/role/$role_id"
+    
+    echo "→ API URL: $bf_api_url"
+    echo "→ 수정할 Role Name: $updated_role_name"
+    echo "→ Role Description: $updated_role_description"
+    
+    # 요청 본문 생성
+    local request_body=$(cat <<EOF
+{
+  "roleName": "$updated_role_name",
+  "roleDescription": "$updated_role_description",
+  "providerDatas": [
+    {
+      "providerId": "$provider_id",
+      "solutionType": "CONTRABASS",
+      "tenantDatas": [
+        $tenant_datas
+      ]
+    }
+  ]
+}
+EOF
+)
+    
+    echo "→ 요청 본문:"
+    echo "$request_body" | head -30 | sed 's/^/     /'
+    
+    # PUT 요청 (인증 헤더 필요)
+    resp=$($curl_cmd -s -w '\n%{http_code}' \
+      -X PUT "$bf_api_url" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" \
+      -d "$request_body" \
+      -k -L 2>/dev/null)
+    
+    http_code=$(tail -n1 <<<"$resp")
+    http_body=$(sed '$d' <<<"$resp")
+    
+    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
+      echo "❌ HTTP 실패 (역할 수정): 코드 $http_code" >&2
+      echo "   → 응답 내용:" >&2
+      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+      return 1
+    fi
+    
+    resp="$http_body"
+    
+    # 응답 검증
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    local updated_role_id=$(safe_jq '.data.roleId // ""' "$resp")
+    local updated_role_name_result=$(safe_jq '.data.roleName // ""' "$resp")
+    
+    echo "→ 결과코드: $return_code"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
+      echo "→ 역할 수정 성공"
+      if [[ -n "$updated_role_id" && "$updated_role_id" != "null" ]]; then
+        echo "  ✅ Role ID: $updated_role_id"
+        echo "  ✅ Role Name: $updated_role_name_result"
+        echo "  ✅ Provider: $provider_id"
+        echo "  ✅ Tenant 개수: $tenant_count (모두 MANAGE 권한)"
+        return 0
+      else
+        echo "  ⚠️ 역할 수정은 성공했지만 roleId를 찾을 수 없습니다."
+        echo "→ 응답 본문:"
+        echo "$resp" | head -30
+        return 0
+      fi
+    else
+      echo "❌ 역할 수정 실패"
+      echo "→ 응답 본문:"
+      echo "$resp" | head -20
+      return 1
+    fi
+  }
+
+  # 역할 부여 테스트 함수 (admin 역할)
+  test_role_assign_admin() {
+    local resp http_code http_body
+    
+    # 부여할 Role ID (생성한 admin 역할)
+    local target_role_id="${CREATED_ADMIN_ROLE_ID:-}"
+    
+    if [[ -z "$target_role_id" ]]; then
+      echo "❌ 부여할 Role ID (CREATED_ADMIN_ROLE_ID)가 설정되지 않았습니다. 역할 생성을 먼저 실행하세요."
+      return 1
+    fi
+    
+    # 부여받을 계정 ID
+    local admin_user_id="${BF_ADMIN_USER_ID:-}"
+    
+    if [[ -z "$admin_user_id" ]]; then
+      echo "❌ 부여받을 계정 ID (BF_ADMIN_USER_ID)가 설정되지 않았습니다. env.sh를 확인하세요."
+      return 1
+    fi
+    
+    # BF API 엔드포인트 생성
+    local bf_api_url="$BF_DOMAIN/api/role/user/$target_role_id"
+    
+    echo "→ API URL: $bf_api_url"
+    echo "→ 부여할 Role ID: $target_role_id"
+    echo "→ 부여받을 계정 ID: $admin_user_id"
+    
+    # ACCESS_TOKEN 확인
+    if [[ -z "$ACCESS_TOKEN" ]]; then
+      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+      return 1
+    fi
+    
+    # 요청 본문 생성
+    local request_body=$(cat <<EOF
+{
+  "userIds": ["$admin_user_id"]
+}
+EOF
+)
+    
+    echo "→ 요청 본문:"
+    echo "$request_body" | sed 's/^/     /'
+    
+    # POST 요청 (인증 헤더 필요)
+    local curl_cmd="${CURL_PATH:-curl}"
+    resp=$($curl_cmd -s -w '\n%{http_code}' \
+      -X POST "$bf_api_url" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" \
+      -d "$request_body" \
+      -k -L 2>/dev/null)
+    
+    http_code=$(tail -n1 <<<"$resp")
+    http_body=$(sed '$d' <<<"$resp")
+    
+    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
+      echo "❌ HTTP 실패 (admin 역할 부여): 코드 $http_code" >&2
+      echo "   → 응답 내용:" >&2
+      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+      return 1
+    fi
+    
+    resp="$http_body"
+    
+    # 응답 검증
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    local user_count=$(safe_jq '.data | length' "$resp")
+    
+    echo "→ 결과코드: $return_code"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
+      echo "→ admin 역할 부여 성공"
+      if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
+        echo "  ✅ 부여된 계정 개수: $user_count"
+        
+        # 부여된 계정 정보 출력
+        local i=0
+        while [[ $i -lt $user_count ]]; do
+          local user_id=$(safe_jq ".data[$i].userId" "$resp")
+          local user_name=$(safe_jq ".data[$i].userName" "$resp")
+          local granted_at=$(safe_jq ".data[$i].grantedAt" "$resp")
+          
+          echo "  - 계정 $((i+1)):"
+          echo "    User ID: $user_id"
+          if [[ -n "$user_name" && "$user_name" != "null" ]]; then
+            echo "    User Name: $user_name"
+          fi
+          if [[ -n "$granted_at" && "$granted_at" != "null" ]]; then
+            echo "    부여 시간: $granted_at"
+          fi
+          ((i++))
+        done
+      fi
+      return 0
+    else
+      echo "❌ admin 역할 부여 실패"
+      echo "→ 응답 본문:"
+      echo "$resp" | head -20
+      return 1
+    fi
+  }
+
+  # 역할 부여 테스트 함수 (user 역할)
+  test_role_assign_user() {
+    local resp http_code http_body
+    
+    # 부여할 Role ID (생성한 user 역할)
+    local target_role_id="${CREATED_USER_ROLE_ID:-}"
+    
+    if [[ -z "$target_role_id" ]]; then
+      echo "❌ 부여할 Role ID (CREATED_USER_ROLE_ID)가 설정되지 않았습니다. 역할 생성을 먼저 실행하세요."
+      return 1
+    fi
+    
+    # 부여받을 계정 ID
+    local user_user_id="${BF_USER_USER_ID:-}"
+    
+    if [[ -z "$user_user_id" ]]; then
+      echo "❌ 부여받을 계정 ID (BF_USER_USER_ID)가 설정되지 않았습니다. env.sh를 확인하세요."
+      return 1
+    fi
+    
+    # BF API 엔드포인트 생성
+    local bf_api_url="$BF_DOMAIN/api/role/user/$target_role_id"
+    
+    echo "→ API URL: $bf_api_url"
+    echo "→ 부여할 Role ID: $target_role_id"
+    echo "→ 부여받을 계정 ID: $user_user_id"
+    
+    # ACCESS_TOKEN 확인
+    if [[ -z "$ACCESS_TOKEN" ]]; then
+      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+      return 1
+    fi
+    
+    # 요청 본문 생성
+    local request_body=$(cat <<EOF
+{
+  "userIds": ["$user_user_id"]
+}
+EOF
+)
+    
+    echo "→ 요청 본문:"
+    echo "$request_body" | sed 's/^/     /'
+    
+    # POST 요청 (인증 헤더 필요)
+    local curl_cmd="${CURL_PATH:-curl}"
+    resp=$($curl_cmd -s -w '\n%{http_code}' \
+      -X POST "$bf_api_url" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" \
+      -d "$request_body" \
+      -k -L 2>/dev/null)
+    
+    http_code=$(tail -n1 <<<"$resp")
+    http_body=$(sed '$d' <<<"$resp")
+    
+    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
+      echo "❌ HTTP 실패 (user 역할 부여): 코드 $http_code" >&2
+      echo "   → 응답 내용:" >&2
+      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+      return 1
+    fi
+    
+    resp="$http_body"
+    
+    # 응답 검증
+    local return_code=$(safe_jq '.returnCode' "$resp")
+    local user_count=$(safe_jq '.data | length' "$resp")
+    
+    echo "→ 결과코드: $return_code"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
+      echo "→ user 역할 부여 성공"
+      if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
+        echo "  ✅ 부여된 계정 개수: $user_count"
+        
+        # 부여된 계정 정보 출력
+        local i=0
+        while [[ $i -lt $user_count ]]; do
+          local user_id=$(safe_jq ".data[$i].userId" "$resp")
+          local user_name=$(safe_jq ".data[$i].userName" "$resp")
+          local granted_at=$(safe_jq ".data[$i].grantedAt" "$resp")
+          
+          echo "  - 계정 $((i+1)):"
+          echo "    User ID: $user_id"
+          if [[ -n "$user_name" && "$user_name" != "null" ]]; then
+            echo "    User Name: $user_name"
+          fi
+          if [[ -n "$granted_at" && "$granted_at" != "null" ]]; then
+            echo "    부여 시간: $granted_at"
+          fi
+          ((i++))
+        done
+      fi
+      return 0
+    else
+      echo "❌ user 역할 부여 실패"
+      echo "→ 응답 본문:"
+      echo "$resp" | head -20
+      return 1
+    fi
+  }
+
   # 테스트 실행
   try_step "🔐 [1] 관리자 로그인 확인" test_login_api
   try_step "👤 [2] 마이페이지 조회" test_my_page_api
@@ -1514,6 +1923,9 @@ EOF
   try_step "🔍 [11] 역할명 중복 확인" test_role_name_check
   try_step "➕ [12] 역할 생성 (admin)" test_role_create
   try_step "👤 [13] 역할 생성 (user)" test_role_create_user
+  try_step "✏️ [14] 역할 수정" test_role_update
+  try_step "🎁 [15] 역할 부여 (admin)" test_role_assign_admin
+  try_step "🎁 [16] 역할 부여 (user)" test_role_assign_user
 
   # 결과 요약
   echo
