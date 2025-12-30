@@ -7,9 +7,9 @@ if [[ "${CB_COMMON_LOADED:-}" == "true" ]]; then
 fi
 export CB_COMMON_LOADED="true"
 
-# # 현재 스크립트 위치 기준으로 env.sh 경로 고정
+# # 현재 스크립트 위치 기준으로 env.sh 경로 고정 (common 디렉토리 사용)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="$SCRIPT_DIR/env.sh"
+ENV_FILE="$(dirname "$SCRIPT_DIR")/common/env.sh"
 
 # 공통 함수들 로드 (safe_parse_json 함수 포함)
 source "$(dirname "$SCRIPT_DIR")/common/common_check.sh"

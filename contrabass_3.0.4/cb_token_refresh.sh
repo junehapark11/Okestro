@@ -9,7 +9,7 @@ set +e  # 오류나도 종료하지 않음
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="${SCRIPT_DIR}/env.sh"
+ENV_FILE="$(dirname "$SCRIPT_DIR")/common/env.sh"
 LOG_FILE="${SCRIPT_DIR}/../logs/token_refresh.log"
 PID_FILE="${SCRIPT_DIR}/token_daemon.pid"
 
@@ -122,7 +122,7 @@ ensure_valid_token() {
     if [[ -z "$ACCESS_TOKEN" ]]; then
         log_token "INFO" "🔑 ACCESS_TOKEN이 없습니다. 토큰 발급 중..."
         if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-            source "$SCRIPT_DIR/env.sh"
+            source "$(dirname "$SCRIPT_DIR")/common/env.sh"
             log_token "INFO" "✅ 토큰 발급 완료"
             return 0
         else
@@ -145,13 +145,13 @@ ensure_valid_token() {
     if [[ $time_left -lt 180 ]]; then
         log_token "INFO" "🔄 토큰 만료 예정 (${time_left}초), 갱신 중..."
         if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-            source "$SCRIPT_DIR/env.sh"
+            source "$(dirname "$SCRIPT_DIR")/common/env.sh"
             log_token "INFO" "✅ 토큰 갱신 완료"
             return 0
         else
             log_token "WARN" "⚠️ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
             if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-                source "$SCRIPT_DIR/env.sh"
+                source "$(dirname "$SCRIPT_DIR")/common/env.sh"
                 log_token "INFO" "✅ 새로운 토큰 발급 완료"
                 return 0
             else

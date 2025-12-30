@@ -27,12 +27,8 @@ cleanup_on_exit() {
     local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     cd "$script_dir"
     
-    if [[ -d "contrabass_3.0.4" ]]; then
-        cd contrabass_3.0.4
-    fi
-    
-    if [[ -f "env.sh" ]]; then
-        source env.sh
+    if [[ -f "$script_dir/common/env.sh" ]]; then
+        source "$script_dir/common/env.sh"
         if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
             kill "$TOKEN_REFRESH_PID" 2>/dev/null
             echo "✅ Token daemon stopped (PID: $TOKEN_REFRESH_PID)"
@@ -133,17 +129,15 @@ EOF
         
         # 토큰 데몬 자동 시작
         echo "🔄 [TOKEN] Starting automatic token management..."
-        cd contrabass_3.0.4
-        source env.sh
+        source ./common/env.sh
         start_token_refresh_daemon
         # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
-        source env.sh
-        cd ..
+        source ./common/env.sh
         
         # Contrabass 3.0.4 실행
         cd contrabass_3.0.4
         # contrabass_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
-        source env.sh
+        source ../common/env.sh
         while true; do
           contrabass_main
           rc=$?
@@ -156,10 +150,9 @@ EOF
         
         # 토큰 데몬 자동 중지
         echo "🛑 [TOKEN] Stopping token daemon..."
-        cd contrabass_3.0.4
-        source env.sh
-        stop_token_refresh_daemon
         cd ..
+        source ./common/env.sh
+        stop_token_refresh_daemon
         
         # 토큰 로그 정리
         echo "🧹 [TOKEN] Cleaning up token logs..."
@@ -171,17 +164,15 @@ EOF
         
         # 토큰 데몬 자동 시작
         echo "🔄 [TOKEN] Starting automatic token management..."
-        cd BF_3.0.4.33
-        source env.sh
+        source ./common/env.sh
         start_token_refresh_daemon
         # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
-        source env.sh
-        cd ..
+        source ./common/env.sh
         
         # BF 3.0.4.33 실행
         cd BF_3.0.4.33
         # bf_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
-        source env.sh
+        source ../common/env.sh
         while true; do
           bf_main
           rc=$?
@@ -194,10 +185,9 @@ EOF
         
         # 토큰 데몬 자동 중지
         echo "🛑 [TOKEN] Stopping token daemon..."
-        cd BF_3.0.4.33
-        source env.sh
-        stop_token_refresh_daemon
         cd ..
+        source ./common/env.sh
+        stop_token_refresh_daemon
         ;;
       0)
         echo "🔚 Exiting Test"

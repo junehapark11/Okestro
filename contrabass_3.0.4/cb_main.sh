@@ -24,7 +24,7 @@ start_token_refresh_daemon() {
     
     if [[ $? -eq 0 ]]; then
         # env.sh 다시 로드 (새로 발급된 토큰 적용)
-        source "$SCRIPT_DIR/env.sh"
+        source "$(dirname "$SCRIPT_DIR")/common/env.sh"
         
         # 백그라운드로 토큰 갱신 데몬 실행
         nohup bash "$SCRIPT_DIR/cb_token_refresh.sh" daemon >/dev/null 2>&1 &
@@ -71,7 +71,7 @@ contrabass_main() {
   # - 각 기능별 리소스 모듈 로딩
   # ────────────────────────────────────────────────
 
-  source "$SCRIPT_DIR/env.sh"
+  source "$(dirname "$SCRIPT_DIR")/common/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
   
   
