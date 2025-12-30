@@ -100,6 +100,11 @@ source ./contrabass_3.0.4/cb_main.sh
 # BF 3.0.4.33 함수 불러오기
 source ./BF_3.0.4.33/bf_main.sh
 
+# Ceph SDS+ 함수 불러오기
+if [[ -f "./ceph_sds_plus/ceph_main.sh" ]]; then
+  source ./ceph_sds_plus/ceph_main.sh
+fi
+
 # ─────────────────────────────────────────────────────────────
 # 메인 루프: 1) JSON 파서 → 2) Contrabass 메뉴
 # ─────────────────────────────────────────────────────────────
@@ -113,10 +118,11 @@ while true; do
 
     cat <<EOF
 ----------------------------------------------------------------------
-CONTRABASS 3.0.4 AUTOMATION MENU >
+API AUTOMATION MENU >
 
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
  2) BF 3.0.4 (기능 테스트)
+ 3) Ceph SDS+ (스토리지 테스트)
  0) Exit TEST
 ----------------------------------------------------------------------
 EOF
@@ -188,6 +194,51 @@ EOF
         cd ..
         source ./common/env.sh
         stop_token_refresh_daemon
+        ;;
+      3)
+        clear
+        echo "🚀 [INFO] Running Ceph SDS+ Test with Auto Token Management..."
+        
+        if [[ ! -f "./ceph_sds_plus/ceph_main.sh" ]]; then
+          echo "❌ Ceph SDS+ 모듈이 없습니다."
+          read -rp "Press Enter to continue..." _
+          continue
+        fi
+        
+        # 토큰 데몬 자동 시작
+        echo "🔄 [TOKEN] Starting automatic token management..."
+        source ./common/env.sh
+        # Ceph 전용 토큰 데몬 시작 (CEPH_DOMAIN 사용)
+        cd ceph_sds_plus
+        start_token_refresh_daemon
+        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+        source ../common/env.sh
+        cd ..
+        
+        # Ceph SDS+ 실행
+        cd ceph_sds_plus
+        # ceph_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+        source ../common/env.sh
+        while true; do
+          ceph_main
+          rc=$?
+          case "$rc" in
+            0) continue ;;   # Back to Select Env
+            1|2) break ;;    # Back to MAIN MENU
+          esac
+        done
+        cd ..
+        
+        # 토큰 데몬 자동 중지
+        echo "🛑 [TOKEN] Stopping token daemon..."
+        cd ceph_sds_plus
+        source ../common/env.sh
+        stop_token_refresh_daemon
+        cd ..
+        
+        # 토큰 로그 정리
+        echo "🧹 [TOKEN] Cleaning up token logs..."
+        cleanup_token_logs
         ;;
       0)
         echo "🔚 Exiting Test"
