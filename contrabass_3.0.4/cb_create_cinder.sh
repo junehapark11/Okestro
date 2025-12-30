@@ -44,7 +44,7 @@ create_cinder_resources() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
       echo "✅ 토큰 상태 확인 완료"
       # 환경변수 재로드 (최신 토큰 반영)
-      source "$SCRIPT_DIR/env.sh"
+      source "$(dirname "$SCRIPT_DIR")/common/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
@@ -68,7 +68,7 @@ create_cinder_resources() {
     fi
     
     # 💡 STEP 2: 최신 env 즉시 반영
-    source "$SCRIPT_DIR/env.sh"
+    source "$(dirname "$SCRIPT_DIR")/common/env.sh"
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
@@ -78,7 +78,7 @@ create_cinder_resources() {
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-        source "$SCRIPT_DIR/env.sh"
+        source "$(dirname "$SCRIPT_DIR")/common/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
