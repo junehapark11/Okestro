@@ -4,7 +4,8 @@
 # - 자원 생성/삭제 메뉴 제공
 # - return 값으로 상위 흐름 제어 가능 (0: 재시작, 1: Main Menu로 복귀, 2: 종료)
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Contrabass 모듈의 스크립트 디렉토리 (다른 모듈과 충돌 방지를 위해 함수 내에서 재설정)
+CB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # =============================================================================
 # 토큰 갱신 데몬 관리 함수 (bearer 스타일)
@@ -12,6 +13,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 토큰 갱신 데몬 시작
 start_contrabass_token_daemon() {
+    # Contrabass 모듈의 SCRIPT_DIR 재설정 (다른 모듈에 의해 덮어씌워진 경우 대비)
+    local SCRIPT_DIR="$CB_SCRIPT_DIR"
+    
     # 이미 실행 중인 갱신 프로세스가 있으면 중복 실행 방지
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
@@ -44,6 +48,9 @@ start_contrabass_token_daemon() {
 
 # 토큰 갱신 데몬 중지
 stop_contrabass_token_daemon() {
+    # Contrabass 모듈의 SCRIPT_DIR 재설정 (다른 모듈에 의해 덮어씌워진 경우 대비)
+    local SCRIPT_DIR="$CB_SCRIPT_DIR"
+    
     # PID 파일에서 PID 읽기 (환경변수가 없을 경우 대비)
     if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$SCRIPT_DIR/../logs/token_daemon_contrabass.pid" ]]; then
         TOKEN_REFRESH_PID=$(cat "$SCRIPT_DIR/../logs/token_daemon_contrabass.pid" 2>/dev/null)
@@ -80,6 +87,9 @@ contrabass_main() {
   # - env.sh에서 DOMAIN, COOKIE 등 설정
   # - 각 기능별 리소스 모듈 로딩
   # ────────────────────────────────────────────────
+  
+  # Contrabass 모듈의 SCRIPT_DIR 재설정 (다른 모듈에 의해 덮어씌워진 경우 대비)
+  SCRIPT_DIR="$CB_SCRIPT_DIR"
 
   source "$(dirname "$SCRIPT_DIR")/common/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
