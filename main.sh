@@ -2,20 +2,49 @@
 
 # Contrabass 3.0.4 Automation Script
 # 현재 스크립트의 디렉토리로 이동
-cd "$(dirname "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export SCRIPT_DIR
+cd "$SCRIPT_DIR"
 
 source ./common/common_ui.sh
 source ./common/common_check.sh
 
 # 토큰 로그 파일 삭제 함수 (간단 버전)
 cleanup_token_logs() {
-    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -f "$script_dir/logs/token_refresh.log" ]]; then
-        rm -f "$script_dir/logs/token_refresh.log"
+    # SCRIPT_DIR 환경변수를 우선 사용, 없으면 BASH_SOURCE[0] 사용, 그것도 없으면 현재 디렉토리
+    local script_dir="${SCRIPT_DIR:-}"
+    if [[ -z "$script_dir" ]]; then
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" 2>/dev/null || script_dir="$(pwd)"
     fi
-    if [[ -f "$script_dir/logs/token_daemon.log" ]]; then
-        rm -f "$script_dir/logs/token_daemon.log"
-    fi
+    
+    # 로그 파일 삭제 (여러 경로 시도)
+    for log_file in \
+        "$script_dir/logs/token_refresh.log" \
+        "$script_dir/logs/token_daemon.log" \
+        "$(pwd)/logs/token_refresh.log" \
+        "$(pwd)/logs/token_daemon.log" \
+        "/Users/geonwoo/Desktop/contrabass-3.0.4-automation/logs/token_refresh.log" \
+        "/Users/geonwoo/Desktop/contrabass-3.0.4-automation/logs/token_daemon.log"; do
+        if [[ -f "$log_file" ]]; then
+            rm -f "$log_file" 2>/dev/null && echo "✅ Log file removed: $log_file" || true
+        fi
+    done
+    
+    # PID 파일 삭제 (여러 경로 시도)
+    for pid_file in \
+        "$script_dir/logs/token_daemon_contrabass.pid" \
+        "$script_dir/logs/token_daemon_bf.pid" \
+        "$script_dir/logs/token_daemon_ceph.pid" \
+        "$(pwd)/logs/token_daemon_contrabass.pid" \
+        "$(pwd)/logs/token_daemon_bf.pid" \
+        "$(pwd)/logs/token_daemon_ceph.pid" \
+        "/Users/geonwoo/Desktop/contrabass-3.0.4-automation/logs/token_daemon_contrabass.pid" \
+        "/Users/geonwoo/Desktop/contrabass-3.0.4-automation/logs/token_daemon_bf.pid" \
+        "/Users/geonwoo/Desktop/contrabass-3.0.4-automation/logs/token_daemon_ceph.pid"; do
+        if [[ -f "$pid_file" ]]; then
+            rm -f "$pid_file" 2>/dev/null && echo "✅ PID file removed: $pid_file" || true
+        fi
+    done
 }
 
 # 스크립트 종료 시 토큰 데몬 자동 중지
@@ -23,20 +52,50 @@ cleanup_on_exit() {
     echo ""
     echo "🛑 [TOKEN] Script exit detected, stopping token daemon..."
     
-    # 현재 디렉토리 확인 후 적절한 경로로 이동
-    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    cd "$script_dir"
-    
-    if [[ -f "$script_dir/common/env.sh" ]]; then
-        source "$script_dir/common/env.sh"
-        if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
-            kill "$TOKEN_REFRESH_PID" 2>/dev/null
-            echo "✅ Token daemon stopped (PID: $TOKEN_REFRESH_PID)"
-        fi
-        rm -f token_daemon.pid
+    # SCRIPT_DIR 환경변수 우선 사용 (스크립트 시작 시 설정됨)
+    local script_dir="${SCRIPT_DIR:-}"
+    if [[ -z "$script_dir" ]]; then
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" 2>/dev/null || script_dir="$(pwd)"
     fi
     
-    cd "$script_dir"
+    local pid_file
+    local pid
+    
+    # 모든 가능한 경로에서 PID 파일 찾기 및 삭제
+    for test_dir in "$script_dir" "$(pwd)" "/Users/geonwoo/Desktop/contrabass-3.0.4-automation"; do
+        # Contrabass 토큰 데몬 종료
+        pid_file="$test_dir/logs/token_daemon_contrabass.pid"
+        if [[ -f "$pid_file" ]]; then
+            pid=$(cat "$pid_file" 2>/dev/null | tr -d '[:space:]')
+            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null
+                echo "✅ Contrabass token daemon stopped (PID: $pid)"
+            fi
+            rm -f "$pid_file" 2>/dev/null && echo "✅ Contrabass PID file removed: $pid_file" || true
+        fi
+        
+        # BF 토큰 데몬 종료
+        pid_file="$test_dir/logs/token_daemon_bf.pid"
+        if [[ -f "$pid_file" ]]; then
+            pid=$(cat "$pid_file" 2>/dev/null | tr -d '[:space:]')
+            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null
+                echo "✅ BF token daemon stopped (PID: $pid)"
+            fi
+            rm -f "$pid_file" 2>/dev/null && echo "✅ BF PID file removed: $pid_file" || true
+        fi
+        
+        # Ceph 토큰 데몬 종료
+        pid_file="$test_dir/logs/token_daemon_ceph.pid"
+        if [[ -f "$pid_file" ]]; then
+            pid=$(cat "$pid_file" 2>/dev/null | tr -d '[:space:]')
+            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null
+                echo "✅ Ceph token daemon stopped (PID: $pid)"
+            fi
+            rm -f "$pid_file" 2>/dev/null && echo "✅ Ceph PID file removed: $pid_file" || true
+        fi
+    done
     
     # 토큰 로그 정리
     echo "🧹 [TOKEN] Cleaning up token logs..."
@@ -105,6 +164,10 @@ if [[ -f "./ceph_sds_plus/ceph_main.sh" ]]; then
   source ./ceph_sds_plus/ceph_main.sh
 fi
 
+# 모든 모듈 로드 후 cleanup_on_exit trap 재설정 (BF 모듈의 trap이 덮어쓴 경우 대비)
+trap 'cleanup_on_exit; exit 0' INT TERM
+trap cleanup_on_exit EXIT
+
 # ─────────────────────────────────────────────────────────────
 # 메인 루프: 1) JSON 파서 → 2) Contrabass 메뉴
 # ─────────────────────────────────────────────────────────────
@@ -136,7 +199,7 @@ EOF
         # 토큰 데몬 자동 시작
         echo "🔄 [TOKEN] Starting automatic token management..."
         source ./common/env.sh
-        start_token_refresh_daemon
+        start_contrabass_token_daemon
         # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
         source ./common/env.sh
         
@@ -158,7 +221,7 @@ EOF
         echo "🛑 [TOKEN] Stopping token daemon..."
         cd ..
         source ./common/env.sh
-        stop_token_refresh_daemon
+        stop_contrabass_token_daemon
         
         # 토큰 로그 정리
         echo "🧹 [TOKEN] Cleaning up token logs..."
@@ -171,7 +234,7 @@ EOF
         # 토큰 데몬 자동 시작
         echo "🔄 [TOKEN] Starting automatic token management..."
         source ./common/env.sh
-        start_token_refresh_daemon
+        start_bf_token_daemon
         # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
         source ./common/env.sh
         
@@ -193,7 +256,7 @@ EOF
         echo "🛑 [TOKEN] Stopping token daemon..."
         cd ..
         source ./common/env.sh
-        stop_token_refresh_daemon
+        stop_bf_token_daemon
         ;;
       3)
         clear
@@ -210,7 +273,7 @@ EOF
         source ./common/env.sh
         # Ceph 전용 토큰 데몬 시작 (CEPH_DOMAIN 사용)
         cd ceph_sds_plus
-        start_token_refresh_daemon
+        start_ceph_token_daemon
         # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
         source ../common/env.sh
         cd ..
@@ -233,7 +296,7 @@ EOF
         echo "🛑 [TOKEN] Stopping token daemon..."
         cd ceph_sds_plus
         source ../common/env.sh
-        stop_token_refresh_daemon
+        stop_ceph_token_daemon
         cd ..
         
         # 토큰 로그 정리

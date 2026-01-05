@@ -11,7 +11,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$(dirname "$SCRIPT_DIR")/common/env.sh"
 LOG_FILE="${SCRIPT_DIR}/../logs/token_refresh.log"
-PID_FILE="${SCRIPT_DIR}/token_daemon.pid"
+PID_FILE="${SCRIPT_DIR}/../logs/token_daemon_contrabass.pid"
 
 # JQ_CMD 변수 초기화 (set -u 때문에 필수)
 JQ_CMD=""

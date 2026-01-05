@@ -12,7 +12,7 @@ set -u
 SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 ENV_FILE="${SCRIPT_DIR}/../common/env.sh"  # 통합된 common/env.sh 사용
 LOG_FILE="${SCRIPT_DIR}/../logs/token_refresh.log"
-PID_FILE="${SCRIPT_DIR}/token_daemon.pid"
+PID_FILE="${SCRIPT_DIR}/../logs/token_daemon_ceph.pid"
 
 # JQ_CMD 설정 (항상 먼저 설정)
 if command -v jq >/dev/null 2>&1; then
@@ -96,7 +96,7 @@ ensure_valid_token() {
     # 현재 토큰이 없으면 발급
     if [[ -z "$ACCESS_TOKEN" ]]; then
         log_token "INFO" "🔑 ACCESS_TOKEN이 없습니다. 토큰 발급 중..."
-        if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+        if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
             source "$SCRIPT_DIR/../common/env.sh"
             log_token "INFO" "✅ 토큰 발급 완료"
             return 0
@@ -119,13 +119,13 @@ ensure_valid_token() {
     # 3분 이하 남으면 갱신
     if [[ $time_left -lt 180 ]]; then
         log_token "INFO" "🔄 토큰 만료 예정 (${time_left}초), 갱신 중..."
-        if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
+        if bash "$SCRIPT_DIR/ceph_token_refresh.sh" refresh; then
             source "$SCRIPT_DIR/../common/env.sh"
             log_token "INFO" "✅ 토큰 갱신 완료"
             return 0
         else
             log_token "WARN" "⚠️ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-            if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+            if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
                 source "$SCRIPT_DIR/../common/env.sh"
                 log_token "INFO" "✅ 새로운 토큰 발급 완료"
                 return 0
@@ -407,138 +407,3 @@ case "$MODE" in
         exit 1
         ;;
 esac
-
-# ───────────────────────────────────────────────
-# 1. env.sh 존재 여부 확인
-# ───────────────────────────────────────────────
-if [[ ! -f "$ENV_FILE" ]]; then
-  log_token_refresh "ERROR" "❌ env.sh 파일이 존재하지 않습니다. (${ENV_FILE})"
-  echo "❌ [ERROR] env.sh 파일이 존재하지 않습니다."
-  echo "   (${ENV_FILE})"
-  exit 1
-fi
-
-# ───────────────────────────────────────────────
-# 2. env.sh 로드 (CEPH_DOMAIN, REFRESH_TOKEN)
-# ───────────────────────────────────────────────
-source "$ENV_FILE"
-
-if [[ -z "${CEPH_DOMAIN:-}" ]]; then
-  echo "❌ [ERROR] CEPH_DOMAIN 값이 없습니다."
-  echo "   common/env.sh를 확인하세요."
-  exit 1
-fi
-
-# REFRESH_TOKEN이 없으면 최초 토큰 발급 시도
-if [[ -z "${REFRESH_TOKEN:-}" ]]; then
-  echo "⚠️ [WARN] REFRESH_TOKEN이 없습니다. 최초 토큰 발급을 시도합니다."
-  issue_token
-  # issue 후 env.sh 다시 로드
-  source "$ENV_FILE"
-  if [[ -z "${REFRESH_TOKEN:-}" ]]; then
-    echo "❌ [ERROR] 토큰 발급 후에도 REFRESH_TOKEN이 없습니다."
-    exit 1
-  fi
-fi
-
-# Ceph SDS+ → bootfactory 도메인 변환 (/v1 유지)
-BOOT_BASE="${CEPH_DOMAIN%/storage/ceph/api}/bootfactory"
-
-# ───────────────────────────────────────────────
-# 3. API 호출 (/token/extend)
-# ───────────────────────────────────────────────
-echo "🔐 [INFO] Refreshing tokens via:"
-echo "     POST ${BOOT_BASE}/api/token/extend"
-
-HTTP_RES=$(curl -skL -w "\n%{http_code}" \
-  -X POST "${BOOT_BASE}/api/token/extend" \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${REFRESH_TOKEN}" \
-  -d "{}")
-
-HTTP_CODE=$(echo "$HTTP_RES" | tail -n1)
-RESPONSE=$(echo "$HTTP_RES" | sed '$d')
-
-echo "──────────────────────────────────────────────"
-echo "HTTP_CODE: $HTTP_CODE"
-echo "──────────────────────────────────────────────"
-
-if [[ "$HTTP_CODE" != "200" ]]; then
-  echo "❌ [ERROR] 토큰 갱신 실패 (code=$HTTP_CODE)"
-  echo "$RESPONSE" | head -30
-  
-  # HTTP 상태 코드별 처리
-  case "$HTTP_CODE" in
-    401|403)
-      echo "⚠️ [WARN] Refresh Token이 만료되었습니다. 새로운 토큰 발급을 시도합니다."
-      issue_token
-      if [[ $? -eq 0 ]]; then
-        echo "✅ [SUCCESS] 새로운 토큰 발급 성공"
-        exit 0
-      else
-        echo "❌ [ERROR] 새로운 토큰 발급도 실패"
-        exit 1
-      fi
-      ;;
-    500|502|503|504)
-      echo "⚠️ [WARN] 서버 오류가 발생했습니다. 30초 후 재시도합니다."
-      sleep 30
-      # 재시도 로직 (최대 3회)
-      for i in {1..3}; do
-        echo "🔄 [RETRY] 토큰 갱신 재시도 ($i/3)..."
-        if refresh_token; then
-          echo "✅ [SUCCESS] 토큰 갱신 재시도 성공"
-          exit 0
-        fi
-        sleep 10
-      done
-      echo "❌ [ERROR] 토큰 갱신 재시도 모두 실패"
-      exit 1
-      ;;
-    *)
-      echo "❌ [ERROR] 알 수 없는 오류 (HTTP $HTTP_CODE)"
-      exit 1
-      ;;
-  esac
-fi
-
-# ───────────────────────────────────────────────
-# 4. 응답에서 토큰 추출
-# ───────────────────────────────────────────────
-ACCESS_TOKEN=$(echo "$RESPONSE" | $JQ_CMD -r '.data.accessToken // empty')
-REFRESH_TOKEN_NEW=$(echo "$RESPONSE" | $JQ_CMD -r '.data.refreshToken // empty')
-
-if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "null" ]]; then
-  echo "❌ [ERROR] ACCESS_TOKEN 추출 실패. 응답:"
-  echo "$RESPONSE" | head -50
-  exit 1
-fi
-
-# ───────────────────────────────────────────────
-# 5. env.sh 갱신
-# ───────────────────────────────────────────────
-# ACCESS_TOKEN 업데이트 - 임시 파일 사용으로 안전하게 처리
-awk -v token="$ACCESS_TOKEN" '
-  /^export ACCESS_TOKEN=/ { print "export ACCESS_TOKEN=\"" token "\""; next }
-  { print }
-' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
-
-if grep -q '^export REFRESH_TOKEN=' "$ENV_FILE"; then
-  # REFRESH_TOKEN 업데이트 - 임시 파일 사용으로 안전하게 처리
-  awk -v token="$REFRESH_TOKEN_NEW" '
-    /^export REFRESH_TOKEN=/ { print "export REFRESH_TOKEN=\"" token "\""; next }
-    { print }
-  ' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
-else
-  echo "export REFRESH_TOKEN=\"$REFRESH_TOKEN_NEW\"" >> "$ENV_FILE"
-fi
-
-# ───────────────────────────────────────────────
-# 6. 결과 출력
-# ───────────────────────────────────────────────
-echo "✅ [SUCCESS] Tokens refreshed successfully"
-echo "   ACCESS_TOKEN  → ${#ACCESS_TOKEN} chars"
-echo "   REFRESH_TOKEN → ${#REFRESH_TOKEN_NEW} chars"
-echo "──────────────────────────────────────────────"
-echo "🎯 [INFO] Script finished without forced exit"
-echo "──────────────────────────────────────────────"

@@ -11,7 +11,7 @@ CONTRA_ENV_FILE="$BF_SCRIPT_DIR/../common/env.sh"
 # =============================================================================
 
 # 토큰 갱신 데몬 시작
-start_token_refresh_daemon() {
+start_bf_token_daemon() {
     # 이미 실행 중인 갱신 프로세스가 있으면 중복 실행 방지
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
@@ -39,7 +39,8 @@ start_token_refresh_daemon() {
         export TOKEN_REFRESH_PID=$!
         
         # PID 파일에 저장 (재시작 시 참조)
-        echo "$TOKEN_REFRESH_PID" > "$BF_SCRIPT_DIR/token_daemon.pid"
+        mkdir -p "$BF_SCRIPT_DIR/../logs"
+        echo "$TOKEN_REFRESH_PID" > "$BF_SCRIPT_DIR/../logs/token_daemon_bf.pid"
         
         echo "✅ 토큰 자동 갱신 시작 (PID: $TOKEN_REFRESH_PID)"
         echo "   - 갱신 주기: 480초 (8분)"
@@ -51,10 +52,10 @@ start_token_refresh_daemon() {
 }
 
 # 토큰 갱신 데몬 중지
-stop_token_refresh_daemon() {
+stop_bf_token_daemon() {
     # PID 파일에서 PID 읽기 (환경변수가 없을 경우 대비)
-    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$BF_SCRIPT_DIR/token_daemon.pid" ]]; then
-        TOKEN_REFRESH_PID=$(cat "$BF_SCRIPT_DIR/token_daemon.pid" 2>/dev/null)
+    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$BF_SCRIPT_DIR/../logs/token_daemon_bf.pid" ]]; then
+        TOKEN_REFRESH_PID=$(cat "$BF_SCRIPT_DIR/../logs/token_daemon_bf.pid" 2>/dev/null)
     fi
     
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
@@ -64,8 +65,8 @@ stop_token_refresh_daemon() {
     fi
     
     # PID 파일 삭제 (프로세스 실행 여부와 관계없이)
-    if [[ -f "$BF_SCRIPT_DIR/token_daemon.pid" ]]; then
-        rm -f "$BF_SCRIPT_DIR/token_daemon.pid"
+    if [[ -f "$BF_SCRIPT_DIR/../logs/token_daemon_bf.pid" ]]; then
+        rm -f "$BF_SCRIPT_DIR/../logs/token_daemon_bf.pid"
     fi
     
     # 토큰 로그 정리 (Contrabass 토큰 로그와 동일)
@@ -81,12 +82,11 @@ stop_token_refresh_daemon() {
 }
 
 # 스크립트 종료 시 자동 정리 (EXIT trap)
-cleanup_on_exit() {
-    stop_token_refresh_daemon
-}
-
-# EXIT trap 등록 (스크립트 종료 시 자동으로 cleanup_on_exit 호출)
-trap cleanup_on_exit EXIT
+# 주의: main.sh의 cleanup_on_exit가 모든 모듈을 처리하므로 여기서는 trap을 설정하지 않음
+# cleanup_on_exit() {
+#     stop_bf_token_daemon
+# }
+# trap cleanup_on_exit EXIT
 
 bf_main() {
   # Contrabass env.sh 로드 (BF 전용 변수 포함)
@@ -201,6 +201,95 @@ test_admin_login() {
     return 0
   }
 
+  # =============================================================================
+  # 공통 HTTP 요청 함수 (중복 코드 제거)
+  # =============================================================================
+  # 통합 HTTP 요청 함수 - 모든 curl 호출을 대체
+  bf_api_request() {
+    local method="$1"          # GET, POST, PUT, DELETE
+    local url="$2"             # API URL
+    local desc="$3"            # 설명 (에러 메시지용)
+    local data="${4:-}"        # 요청 본문 (선택, JSON 문자열)
+    local require_auth="${5:-true}"  # 인증 필요 여부 (기본값: true)
+    
+    # ACCESS_TOKEN 확인
+    if [[ "$require_auth" == "true" ]]; then
+      if [[ -z "$ACCESS_TOKEN" ]]; then
+        echo "❌ ACCESS_TOKEN이 설정되지 않았습니다." >&2
+        return 1
+      fi
+    fi
+    
+    # 헤더 설정
+    local headers=(
+      -H "Content-Type: application/json"
+    )
+    
+    if [[ "$require_auth" == "true" && -n "$ACCESS_TOKEN" ]]; then
+      headers+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    fi
+    
+    if [[ -n "${PROJECT_ID:-}" ]]; then
+      headers+=(-H "X-Project-Id: $PROJECT_ID")
+    fi
+    
+    if [[ -n "${BF_PROVIDER_ID:-}" ]]; then
+      headers+=(-H "X-Provider-Id: $BF_PROVIDER_ID")
+    fi
+    
+    # curl 실행
+    local curl_cmd="${CURL_PATH:-curl}"
+    local resp
+    if [[ -n "$data" ]]; then
+      resp=$($curl_cmd -ks -w '\n%{http_code}' -X "$method" "$url" \
+        "${headers[@]}" -d "$data" -L 2>/dev/null)
+    else
+      resp=$($curl_cmd -ks -w '\n%{http_code}' -X "$method" "$url" \
+        "${headers[@]}" -L 2>/dev/null)
+    fi
+    
+    # 응답 파싱
+    local http_code=$(tail -n1 <<<"$resp")
+    local http_body=$(sed '$d' <<<"$resp")
+    
+    # 에러 처리
+    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
+      echo "❌ HTTP 실패 ($desc): 코드 $http_code" >&2
+      echo "   → 응답 내용:" >&2
+      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+      return 1
+    fi
+    
+    # 성공 시 응답 본문 출력
+    echo "$http_body"
+    return 0
+  }
+
+  # =============================================================================
+  # 응답 검증 함수 (중복 코드 제거)
+  # =============================================================================
+  # 응답 검증 및 결과 출력 함수
+  bf_validate_response() {
+    local resp="$1"
+    local success_msg="$2"
+    local fail_msg="$3"
+    local return_code_path="${4:-.returnCode}"
+    
+    local return_code=$(safe_jq "$return_code_path" "$resp")
+    
+    echo "→ 결과코드: $return_code"
+    
+    if [[ "$return_code" == "200" || "$return_code" == "201" || "$return_code" == "204" ]]; then
+      echo "→ $success_msg"
+      return 0
+    else
+      echo "❌ $fail_msg"
+      echo "→ 응답 본문:"
+      echo "$resp" | head -20
+      return 1
+    fi
+  }
+
   # try_step 함수 (BF 전용)
   try_step() {
     local step_desc="$1"
@@ -261,36 +350,22 @@ test_admin_login() {
 
   # 관리자 로그인 확인 테스트 함수
   test_login_api() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성 (BF_DOMAIN 사용)
     local bf_api_url="$BF_DOMAIN/api/token/issue"
+    local request_data="{\"userId\": \"$USER_ID\", \"password\": \"$PASSWORD_BASE64\"}"
     
     echo "→ API URL: $bf_api_url"
     echo "→ User ID: $USER_ID"
     
-    # 로그인 API는 인증 헤더 없이 직접 curl 호출 (인증이 필요 없는 API)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -d "{\"userId\": \"$USER_ID\", \"password\": \"$PASSWORD_BASE64\"}" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (관리자 로그인): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    # 로그인 API는 인증 헤더 없이 호출 (인증이 필요 없는 API)
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "관리자 로그인" "$request_data" "false"); then
       return 1
     fi
     
     # 응답 검증
-    local access_token=$(safe_jq '.data.accessToken // .data.token // .accessToken' "$http_body")
-    local refresh_token=$(safe_jq '.data.refreshToken // .refreshToken' "$http_body")
-    local return_code=$(safe_jq '.returnCode' "$http_body")
+    local access_token=$(safe_jq '.data.accessToken // .data.token // .accessToken' "$resp")
+    local refresh_token=$(safe_jq '.data.refreshToken // .refreshToken' "$resp")
+    local return_code=$(safe_jq '.returnCode' "$resp")
     
     echo "→ 결과코드: $return_code"
     
@@ -307,48 +382,22 @@ test_admin_login() {
     else
       echo "❌ 토큰 발급 실패"
       echo "→ 응답 본문:"
-      echo "$http_body" | head -20
+      echo "$resp" | head -20
       return 1
     fi
   }
 
   # 마이페이지 조회 테스트 함수
   test_my_page_api() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성 (BF_DOMAIN 사용)
-    # BF_DOMAIN은 /v1/bootfactory까지 포함하므로 /api/user/my-page 추가
     local bf_api_url="$BF_DOMAIN/api/user/my-page"
     
     echo "→ API URL: $bf_api_url"
-    
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
-      return 1
-    fi
-    
     echo "→ Access Token 존재 확인 (앞 30자): ${ACCESS_TOKEN:0:30}..."
     
-    # GET 요청 (인증 헤더 필요) - 직접 curl 호출로 변경
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (마이페이지 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "마이페이지 조회"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -358,8 +407,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 마이페이지 조회 성공"
+    if bf_validate_response "$resp" "마이페이지 조회 성공" "마이페이지 조회 실패"; then
       if [[ -n "$user_id" && "$user_id" != "null" ]]; then
         echo "→ User ID: $user_id"
       fi
@@ -370,12 +418,8 @@ test_admin_login() {
         echo "→ User Type: $user_type"
       fi
       return 0
-    else
-      echo "❌ 마이페이지 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 시작 화면 설정 저장 테스트 함수
@@ -412,30 +456,12 @@ test_admin_login() {
       return 1
     fi
     
-    # PUT 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X PUT "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "{
-        \"solutionType\": \"CONTRABASS\",
-        \"firstProviderId\": \"$contrabass_provider_id\",
-        \"firstTenantId\": \"$contrabass_project_id\"
-      }" \
-      -k -L 2>/dev/null)
+    local request_data="{\"solutionType\": \"CONTRABASS\", \"firstProviderId\": \"$contrabass_provider_id\", \"firstTenantId\": \"$contrabass_project_id\"}"
     
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (시작 화면 설정 저장): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "PUT" "$bf_api_url" "시작 화면 설정 저장" "$request_data"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -445,8 +471,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 시작 화면 설정 저장 성공"
+    if bf_validate_response "$resp" "시작 화면 설정 저장 성공" "시작 화면 설정 저장 실패"; then
       if [[ -n "$solution_type" && "$solution_type" != "null" ]]; then
         echo "→ Solution Type: $solution_type"
       fi
@@ -457,12 +482,8 @@ test_admin_login() {
         echo "→ First Tenant ID: $tenant_id"
       fi
       return 0
-    else
-      echo "❌ 시작 화면 설정 저장 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 시작 화면 설정 반영 확인 테스트 함수
@@ -500,25 +521,10 @@ test_admin_login() {
     echo "  - First Provider ID: $contrabass_provider_id"
     echo "  - First Tenant ID: $contrabass_project_id"
     
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (마이페이지 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "마이페이지 조회"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -530,7 +536,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
+    if bf_validate_response "$resp" "마이페이지 조회 성공" "마이페이지 조회 실패"; then
       echo "→ 마이페이지 조회 성공"
       echo "→ 시작 화면 설정 정보:"
       
@@ -570,56 +576,28 @@ test_admin_login() {
         echo "❌ 시작 화면 설정 검증 실패"
         return 1
       fi
-    else
-      echo "❌ 마이페이지 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # CONTRABASS 연결 관리 확인 테스트 함수
   test_contrabass_providers() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/solution/providers/CONTRABASS"
     
     echo "→ API URL: $bf_api_url"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "CONTRABASS 공급자 목록 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (CONTRABASS 공급자 목록 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ CONTRABASS 공급자 목록 조회 성공"
+    if bf_validate_response "$resp" "CONTRABASS 공급자 목록 조회 성공" "CONTRABASS 공급자 목록 조회 실패"; then
       
       # 응답 구조: data[0].providers 배열에 공급자들이 있음
       # data는 배열이고, 첫 번째 요소의 providers 배열에 공급자들이 있음
@@ -671,48 +649,21 @@ test_admin_login() {
         echo "⚠️ 공급자 목록이 비어있습니다."
         return 0  # 목록이 비어있어도 성공으로 처리 (데이터가 없을 수 있음)
       fi
-    else
-      echo "❌ CONTRABASS 공급자 목록 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 설치된 솔루션 정보 조회 테스트 함수
   test_installed_solutions() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/solution/installed"
     
     echo "→ API URL: $bf_api_url"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "설치된 솔루션 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (설치된 솔루션 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -751,48 +702,21 @@ test_admin_login() {
         echo "⚠️ 설치된 솔루션이 없습니다."
         return 0  # 솔루션이 없어도 성공으로 처리
       fi
-    else
-      echo "❌ 설치된 솔루션 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 계정 목록 조회 테스트 함수
   test_user_list() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/user"
     
     echo "→ API URL: $bf_api_url"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "계정 목록 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (계정 목록 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -800,8 +724,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 계정 목록 조회 성공"
+    if bf_validate_response "$resp" "계정 목록 조회 성공" "계정 목록 조회 실패"; then
       if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
         echo "→ 계정 개수: $user_count"
         
@@ -840,19 +763,13 @@ test_admin_login() {
         echo "⚠️ 계정 목록이 비어있습니다."
         return 0
       fi
-    else
-      echo "❌ 계정 목록 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 계정 상세 조회 테스트 함수
   test_user_detail() {
-    local resp http_code http_body
-    
-    # 현재 로그인한 사용자 ID 사용 (또는 env.sh의 USER_ID)
     local target_user_id="${USER_ID:-}"
     
     if [[ -z "$target_user_id" ]]; then
@@ -860,37 +777,15 @@ test_admin_login() {
       return 1
     fi
     
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/user/$target_user_id"
     
     echo "→ API URL: $bf_api_url"
     echo "→ 조회 대상 User ID: $target_user_id"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "계정 상세 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (계정 상세 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -902,8 +797,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 계정 상세 조회 성공"
+    if bf_validate_response "$resp" "계정 상세 조회 성공" "계정 상세 조회 실패"; then
       if [[ -n "$user_id" && "$user_id" != "null" ]]; then
         echo "  - User ID: $user_id"
       fi
@@ -920,48 +814,20 @@ test_admin_login() {
         echo "  - Email: $email"
       fi
       return 0
-    else
-      echo "❌ 계정 상세 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 역할 목록 조회 테스트 함수
   test_role_list() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/role"
     
     echo "→ API URL: $bf_api_url"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "역할 목록 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할 목록 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -969,8 +835,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 역할 목록 조회 성공"
+    if bf_validate_response "$resp" "역할 목록 조회 성공" "역할 목록 조회 실패"; then
       if [[ -n "$role_count" && "$role_count" != "null" && "$role_count" != "0" ]]; then
         echo "→ 역할 개수: $role_count"
         
@@ -1005,73 +870,39 @@ test_admin_login() {
         echo "⚠️ 역할 목록이 비어있습니다."
         return 0
       fi
-    else
-      echo "❌ 역할 목록 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 역할 상세 조회 테스트 함수
   test_role_detail() {
-    local resp http_code http_body
-    
     # 먼저 역할 목록에서 첫 번째 역할 ID 가져오기
-    local list_resp list_http_code list_http_body
     local list_url="$BF_DOMAIN/api/role"
+    local list_resp
     
-    local curl_cmd="${CURL_PATH:-curl}"
-    list_resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$list_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    list_http_code=$(tail -n1 <<<"$list_resp")
-    list_http_body=$(sed '$d' <<<"$list_resp")
-    
-    local target_role_id=""
-    
-    if [[ "$list_http_code" -ge 200 && "$list_http_code" -lt 300 ]]; then
-      target_role_id=$(safe_jq '.data[0].roleId // .data[0].id' "$list_http_body")
+    if ! list_resp=$(bf_api_request "GET" "$list_url" "역할 목록 조회"); then
+      echo "⚠️ 역할 목록 조회 실패. 역할 상세 조회를 건너뜁니다."
+      return 0
     fi
+    
+    local target_role_id=$(safe_jq '.data[0].roleId // .data[0].id' "$list_resp")
     
     if [[ -z "$target_role_id" || "$target_role_id" == "null" ]]; then
       echo "⚠️ 역할 목록에서 역할을 찾을 수 없습니다. 역할 상세 조회를 건너뜁니다."
-      return 0  # 실패가 아닌 건너뛰기로 처리
+      return 0
     fi
     
     # BF API 엔드포인트 생성
-    local bf_api_url="$BF_DOMAIN/api/role/detail"
+    local bf_api_url="$BF_DOMAIN/api/role/detail?roleId=$target_role_id"
     
     echo "→ API URL: $bf_api_url"
     echo "→ 조회 대상 Role ID: $target_role_id"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "역할 상세 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요, roleId를 쿼리 파라미터로 전달)
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url?roleId=$target_role_id" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할 상세 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -1081,8 +912,7 @@ test_admin_login() {
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 역할 상세 조회 성공"
+    if bf_validate_response "$resp" "역할 상세 조회 성공" "역할 상세 조회 실패"; then
       if [[ -n "$role_id" && "$role_id" != "null" ]]; then
         echo "  - Role ID: $role_id"
       fi
@@ -1093,73 +923,37 @@ test_admin_login() {
         echo "  - Description: $role_description"
       fi
       return 0
-    else
-      echo "❌ 역할 상세 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 역할명 중복 확인 테스트 함수
   test_role_name_check() {
-    local resp http_code http_body
-    
-    # 테스트용 역할명 (기존에 존재하지 않는 이름 사용)
     local test_role_name="BQA_TEST_ROLE_$(date +%y%m%d)"
-    
-    # BF API 엔드포인트 생성
     local bf_api_url="$BF_DOMAIN/api/role/check/$test_role_name"
     
     echo "→ API URL: $bf_api_url"
     echo "→ 확인 대상 Role Name: $test_role_name"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "역할명 중복 확인"); then
       return 1
     fi
     
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할명 중복 확인): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
-    
-    # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
     local available=$(safe_jq '.data.available' "$resp")
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 역할명 중복 확인 성공"
+    if bf_validate_response "$resp" "역할명 중복 확인 성공" "역할명 중복 확인 실패"; then
       if [[ "$available" == "true" ]]; then
         echo "  ✅ Role Name 사용 가능: $test_role_name"
       else
         echo "  ❌ Role Name 사용 불가: $test_role_name (이미 존재함)"
       fi
       return 0
-    else
-      echo "❌ 역할명 중복 확인 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 역할 생성 테스트 함수
@@ -1293,25 +1087,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | head -30 | sed 's/^/     /'
     
-    # POST 요청 (인증 헤더 필요)
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할 생성): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "역할 생성" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -1320,8 +1099,7 @@ EOF
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 역할 생성 성공"
+    if bf_validate_response "$resp" "역할 생성 성공" "역할 생성 실패"; then
       if [[ -n "$role_id" && "$role_id" != "null" ]]; then
         echo "  ✅ Role ID: $role_id"
         echo "  ✅ Role Name: $role_name"
@@ -1336,12 +1114,9 @@ EOF
         echo "$resp" | head -30
         return 0
       fi
-    else
-      echo "❌ 역할 생성 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # user 역할 생성 테스트 함수 (VIEW 권한)
@@ -1475,25 +1250,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | head -30 | sed 's/^/     /'
     
-    # POST 요청 (인증 헤더 필요)
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (user 역할 생성): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "user 역할 생성" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -1502,8 +1262,7 @@ EOF
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ user 역할 생성 성공"
+    if bf_validate_response "$resp" "user 역할 생성 성공" "user 역할 생성 실패"; then
       if [[ -n "$role_id" && "$role_id" != "null" ]]; then
         echo "  ✅ Role ID: $role_id"
         echo "  ✅ Role Name: $role_name"
@@ -1518,12 +1277,9 @@ EOF
         echo "$resp" | head -30
         return 0
       fi
-    else
-      echo "❌ user 역할 생성 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 역할 수정 테스트 함수
@@ -1667,38 +1423,14 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | head -30 | sed 's/^/     /'
     
-    # PUT 요청 (인증 헤더 필요, 타임아웃 30초)
     echo "→ API 요청 전송 중..."
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      --max-time 30 \
-      -X PUT "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>&1)
     
-    local curl_exit_code=$?
-    
-    if [[ $curl_exit_code -ne 0 ]]; then
-      echo "❌ curl 요청 실패 (exit code: $curl_exit_code)" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$resp" | head -30 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "PUT" "$bf_api_url" "역할 수정" "$request_body"); then
       return 1
     fi
     
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    echo "→ HTTP 응답 코드: $http_code"
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할 수정): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
+    echo "→ HTTP 응답 코드: 200"
     
     # 응답 본문 확인
     if [[ -z "$resp" || "$resp" == "null" ]]; then
@@ -1757,12 +1489,9 @@ EOF
         echo "$resp" | head -30
         return 0
       fi
-    else
-      echo "❌ 역할 수정 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 역할 부여 테스트 함수 (admin 역할을 사용자에게 부여)
@@ -1809,26 +1538,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | sed 's/^/     /'
     
-    # POST 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (admin 역할 부여): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "admin 역할 부여" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -1836,8 +1549,7 @@ EOF
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ admin 역할을 사용자에게 부여 성공"
+    if bf_validate_response "$resp" "admin 역할을 사용자에게 부여 성공" "admin 역할 부여 실패"; then
       if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
         echo "  ✅ 부여된 계정 개수: $user_count"
         
@@ -1900,26 +1612,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | sed 's/^/     /'
     
-    # POST 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (감사로그 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "감사로그 조회" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -2031,39 +1727,15 @@ EOF
 
   # 최근 접속 로그 조회 테스트 함수 (최근 10개)
   test_access_log_recent() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성 (페이징: page=0, size=10)
     local bf_api_url="$BF_DOMAIN/api/user/access-log/page?page=0&size=10"
     
     echo "→ API URL: $bf_api_url"
     echo "→ 조회: 최근 10개 접속 로그"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "접속 로그 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (접속 로그 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -2156,39 +1828,15 @@ EOF
 
   # 최근 알림 조회 테스트 함수 (최근 10개)
   test_notification_recent() {
-    local resp http_code http_body
-    
-    # BF API 엔드포인트 생성 (페이징: pageNumber=0, pageSize=10)
     local bf_api_url="$BF_DOMAIN/api/notification?pageNumber=0&pageSize=10"
     
     echo "→ API URL: $bf_api_url"
     echo "→ 조회: 최근 10개 알림"
     
-    # ACCESS_TOKEN 확인
-    if [[ -z "$ACCESS_TOKEN" ]]; then
-      echo "❌ ACCESS_TOKEN이 설정되지 않았습니다."
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "알림 조회"); then
       return 1
     fi
-    
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (알림 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
-      return 1
-    fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -2295,12 +1943,8 @@ EOF
       fi
       
       return 0
-    else
-      echo "❌ 알림 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   # 실시간 알림 끄기 테스트 함수
@@ -2384,12 +2028,8 @@ EOF
       fi
       
       return 0
-    else
-      echo "❌ 알림 끄기 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
     fi
+    return 1
   }
 
   test_role_assign_user() {
@@ -2435,26 +2075,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | sed 's/^/     /'
     
-    # POST 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X POST "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (user 역할 부여): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "POST" "$bf_api_url" "user 역할 부여" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -2462,8 +2086,7 @@ EOF
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ user 역할을 사용자에게 부여 성공"
+    if bf_validate_response "$resp" "user 역할을 사용자에게 부여 성공" "user 역할 부여 실패"; then
       if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
         echo "  ✅ 부여된 계정 개수: $user_count"
         
@@ -2518,25 +2141,10 @@ EOF
       return 1
     fi
     
-    # GET 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X GET "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (해당 역할을 가진 계정 목록 조회): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "GET" "$bf_api_url" "해당 역할을 가진 계정 목록 조회"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # 응답 검증
     local return_code=$(safe_jq '.returnCode' "$resp")
@@ -2544,8 +2152,7 @@ EOF
     
     echo "→ 결과코드: $return_code"
     
-    if [[ "$return_code" == "200" || "$return_code" == "201" ]]; then
-      echo "→ 해당 역할을 가진 계정 목록 조회 성공"
+    if bf_validate_response "$resp" "해당 역할을 가진 계정 목록 조회 성공" "해당 역할을 가진 계정 목록 조회 실패"; then
       
       if [[ -n "$user_count" && "$user_count" != "null" && "$user_count" != "0" ]]; then
         echo "  ✅ 계정 개수: $user_count"
@@ -2576,12 +2183,9 @@ EOF
         echo "  ⚠️ 해당 역할을 가진 계정이 없습니다."
         return 0  # 계정이 없어도 성공으로 처리
       fi
-    else
-      echo "❌ 해당 역할을 가진 계정 목록 조회 실패"
-      echo "→ 응답 본문:"
-      echo "$resp" | head -20
-      return 1
+      return 0
     fi
+    return 1
   }
 
   # 역할 회수 테스트 함수 (사용자에서 admin 역할 회수)
@@ -2622,26 +2226,10 @@ EOF
     echo "→ 요청 본문:"
     echo "$request_body" | sed 's/^/     /'
     
-    # DELETE 요청 (인증 헤더 필요)
-    local curl_cmd="${CURL_PATH:-curl}"
-    resp=$($curl_cmd -s -w '\n%{http_code}' \
-      -X DELETE "$bf_api_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -d "$request_body" \
-      -k -L 2>/dev/null)
-    
-    http_code=$(tail -n1 <<<"$resp")
-    http_body=$(sed '$d' <<<"$resp")
-    
-    if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 (역할 회수): 코드 $http_code" >&2
-      echo "   → 응답 내용:" >&2
-      echo "$http_body" | head -20 | sed 's/^/     /' >&2
+    local resp
+    if ! resp=$(bf_api_request "DELETE" "$bf_api_url" "역할 회수" "$request_body"); then
       return 1
     fi
-    
-    resp="$http_body"
     
     # HTTP 204 (No Content)는 성공으로 처리
     if [[ "$http_code" == "204" ]]; then

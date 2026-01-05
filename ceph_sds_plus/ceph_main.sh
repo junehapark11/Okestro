@@ -12,7 +12,7 @@ source "$CEPH_SCRIPT_DIR/../common/common_ui.sh"
 # =============================================================================
 
 # 토큰 갱신 데몬 시작
-start_token_refresh_daemon() {
+start_ceph_token_daemon() {
     # 이미 실행 중인 갱신 프로세스가 있으면 중복 실행 방지
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
@@ -32,7 +32,8 @@ start_token_refresh_daemon() {
         export TOKEN_REFRESH_PID=$!
         
         # PID 파일에 저장 (재시작 시 참조)
-        echo "$TOKEN_REFRESH_PID" > "$CEPH_SCRIPT_DIR/token_daemon.pid"
+        mkdir -p "$CEPH_SCRIPT_DIR/../logs"
+        echo "$TOKEN_REFRESH_PID" > "$CEPH_SCRIPT_DIR/../logs/token_daemon_ceph.pid"
         
         echo "✅ 토큰 자동 갱신 시작 (PID: $TOKEN_REFRESH_PID)"
         echo "   - 갱신 주기: 480초 (8분)"
@@ -43,12 +44,21 @@ start_token_refresh_daemon() {
 }
 
 # 토큰 갱신 데몬 중지
-stop_token_refresh_daemon() {
+stop_ceph_token_daemon() {
+    # PID 파일에서 PID 읽기 (환경변수가 없을 경우 대비)
+    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$CEPH_SCRIPT_DIR/../logs/token_daemon_ceph.pid" ]]; then
+        TOKEN_REFRESH_PID=$(cat "$CEPH_SCRIPT_DIR/../logs/token_daemon_ceph.pid" 2>/dev/null)
+    fi
+    
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         kill "$TOKEN_REFRESH_PID" 2>/dev/null
         echo "⏹️  토큰 자동 갱신 중지 (PID: $TOKEN_REFRESH_PID)"
         unset TOKEN_REFRESH_PID
-        rm -f "$CEPH_SCRIPT_DIR/token_daemon.pid"
+    fi
+    
+    # PID 파일 삭제 (프로세스 실행 여부와 관계없이)
+    if [[ -f "$CEPH_SCRIPT_DIR/../logs/token_daemon_ceph.pid" ]]; then
+        rm -f "$CEPH_SCRIPT_DIR/../logs/token_daemon_ceph.pid"
     fi
     
     # 토큰 로그 정리
