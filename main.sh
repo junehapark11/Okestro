@@ -103,11 +103,6 @@ cleanup_on_exit() {
     echo "🛑 [TOKEN] Cleanup completed"
 }
 
-# 종료 시그널 처리 (중복 실행 방지)
-trap 'cleanup_on_exit; exit 0' INT TERM
-trap cleanup_on_exit EXIT
-
-
 # JSON 파서 선택 함수
 select_json_parser() {
   while true; do
@@ -219,13 +214,8 @@ EOF
         
         # 토큰 데몬 자동 중지
         echo "🛑 [TOKEN] Stopping token daemon..."
-        cd ..
         source ./common/env.sh
         stop_contrabass_token_daemon
-        
-        # 토큰 로그 정리
-        echo "🧹 [TOKEN] Cleaning up token logs..."
-        cleanup_token_logs
         ;;
       2)
         clear
@@ -254,7 +244,6 @@ EOF
         
         # 토큰 데몬 자동 중지
         echo "🛑 [TOKEN] Stopping token daemon..."
-        cd ..
         source ./common/env.sh
         stop_bf_token_daemon
         ;;
@@ -298,15 +287,9 @@ EOF
         source ../common/env.sh
         stop_ceph_token_daemon
         cd ..
-        
-        # 토큰 로그 정리
-        echo "🧹 [TOKEN] Cleaning up token logs..."
-        cleanup_token_logs
         ;;
       0)
         echo "🔚 Exiting Test"
-        # 종료 전 로그 파일 정리
-        cleanup_on_exit
         break 2
         ;;
       *)
