@@ -5,7 +5,9 @@ logs/
 # Environment files
 *.env
 env.sh
-ids.env
+# ids.env는 Git에 포함 (템플릿 파일)
+!ids.env
+!**/ids.env
 
 # Private keys
 *.pem
