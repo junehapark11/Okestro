@@ -90,8 +90,8 @@ CEPH SDS+ CREATE MENU >
  3) Object     - RGW 오브젝트 스토리지 관리
  4) File       - CephFS 파일 스토리지 관리
  5) Management - 관리 / 서비스 / 데몬 관리
- 
- b) Back
+ 6) Back
+ 0) Exit Test
 ======================================================================
 EOF
 
@@ -122,8 +122,11 @@ EOF
         create_management_resources
         read -rp "Press Enter to continue..." _
         ;;
-      b|B)
+      6)
         return 0
+        ;;
+      0)
+        exit 0
         ;;
       *)
         echo "❌ Invalid input."
@@ -150,8 +153,8 @@ CEPH SDS+ DELETE MENU >
  3) Object     - RGW 오브젝트 스토리지 관리
  4) File       - CephFS 파일 스토리지 관리
  5) Management - 관리 / 서비스 / 데몬 관리
- 
- b) Back
+ 6) Back
+ 0) Exit Test
 ======================================================================
 EOF
 
@@ -182,8 +185,11 @@ EOF
         delete_management_resources
         read -rp "Press Enter to continue..." _
         ;;
-      b|B)
+      6)
         return 0
+        ;;
+      0)
+        exit 0
         ;;
       *)
         echo "❌ Invalid input."
@@ -284,12 +290,10 @@ CEPH SDS+ TEST MENU >
 
  1) Create    - 리소스 생성
  2) Delete    - 리소스 삭제
-
  3) Show IDs  - 저장된 리소스 ID 보기
  4) Clear IDs - 저장된 리소스 ID 초기화
- 
- b) Back to MAIN MENU
- 0) Exit
+ 5) Back
+ 0) Exit Test
 ======================================================================
 EOF
 
@@ -311,7 +315,7 @@ EOF
         clear_ids_file
         read -rp "Press Enter to continue..." _
         ;;
-      b|B)
+      5)
         return 1  # Back to MAIN MENU
         ;;
       0)
