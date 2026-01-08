@@ -82,15 +82,8 @@ if [[ -f "$ENV_FILE" ]]; then
     export CLUSTER_ID="$CEPH_CLUSTER_ID"
   fi
   
-  # CEPH_RGW_DAEMON_NAME을 RGW_DAEMON_NAME으로 별칭 설정 (하위 호환성)
-  if [[ -n "${CEPH_RGW_DAEMON_NAME:-}" ]]; then
-    export RGW_DAEMON_NAME="$CEPH_RGW_DAEMON_NAME"
-  fi
-  
-  # CEPH_HOSTS를 별칭 설정 (하위 호환성)
-  if [[ -n "${CEPH_HOSTS:-}" ]]; then
-    export CEPH_HOSTS="$CEPH_HOSTS"
-  fi
+  # CEPH_RGW_DAEMON_NAME 제거됨: Object Storage 생성 시 버킷 리스트에서 자동 조회하여 선택
+  # CEPH_HOSTS 제거됨: CephFS 생성 시 호스트 목록 API에서 자동 조회
 else
   echo "⚠️ env.sh 파일이 존재하지 않습니다."
   echo ""
@@ -185,4 +178,40 @@ safe_jq() {
   local filter="$1"
   local input="$2"
   echo "$input" | $JQ_CMD -r "$filter" 2>/dev/null || echo ""
+}
+
+# =============================================================================
+# get_cluster_hosts(): 클러스터 호스트 목록 조회 (limit 파라미터 없이)
+# =============================================================================
+get_cluster_hosts() {
+  # JWT에서 sessionId 추출
+  local session_id
+  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
+  local padded_payload
+  case $((${#payload} % 4)) in
+      2) padded_payload="${payload}==" ;;
+      3) padded_payload="${payload}=" ;;
+      *) padded_payload="$payload" ;;
+  esac
+  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+  
+  # 호스트 목록 API 호출 (limit 파라미터 없이 - 전체 조회)
+  local host_list_resp
+  host_list_resp=$(curl -ks -X GET "$DOMAIN/cluster/host?provider=$PROVIDER_ID" \
+    -H "Content-Type: application/json" \
+    -H "X-Provider-Id: $PROVIDER_ID" \
+    -H "X-User-Id: $USER_ID" \
+    -H "X-Session-Id: $session_id" \
+    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
+  
+  # HTTP 에러 체크
+  if echo "$host_list_resp" | grep -q "curl:"; then
+    echo "❌ 호스트 목록 API 호출 실패" >&2
+    echo "   에러: $host_list_resp" >&2
+    return 1
+  fi
+  
+  # 응답 반환
+  echo "$host_list_resp"
+  return 0
 }

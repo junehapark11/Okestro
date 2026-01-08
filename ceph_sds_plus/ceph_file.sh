@@ -80,10 +80,50 @@ create_file_resources() {
   ((total++))
   
   local fs_name="bqa-fs-${TS}"
-  local hosts="${CEPH_HOSTS:-[\"ceph152\", \"ceph153\", \"ceph154\", \"ceph155\"]}"
+  
+  # 호스트 목록 동적 조회 (env.sh의 CEPH_HOSTS 대신 API로 조회)
+  echo "→ 호스트 목록 조회 중..."
+  local host_list_resp
+  if ! host_list_resp=$(get_cluster_hosts); then
+    ((fail++))
+    failed_steps+=("CephFS 파일시스템 생성 (호스트 목록 조회 실패)")
+    echo "❌ 호스트 목록 조회 실패"
+    return 1
+  fi
+  
+  # 호스트 이름 추출 및 JSON 배열로 변환
+  local -a hostnames=()
+  local host_count=$(echo "$host_list_resp" | $JQ_CMD '.data | length' 2>/dev/null || echo "0")
+  
+  if [[ "$host_count" -eq 0 ]]; then
+    ((fail++))
+    failed_steps+=("CephFS 파일시스템 생성 (호스트 없음)")
+    echo "❌ 조회된 호스트가 없습니다."
+    return 1
+  fi
+  
+  # 각 호스트의 hostname 추출
+  for ((i=0; i<host_count; i++)); do
+    local hostname=$(echo "$host_list_resp" | $JQ_CMD -r ".data[$i].hostname // empty" 2>/dev/null)
+    if [[ -n "$hostname" && "$hostname" != "null" ]]; then
+      hostnames+=("$hostname")
+    fi
+  done
+  
+  # JSON 배열 형식으로 변환
+  local hosts_json="["
+  for ((i=0; i<${#hostnames[@]}; i++)); do
+    if [[ $i -gt 0 ]]; then
+      hosts_json+=", "
+    fi
+    hosts_json+="\"${hostnames[$i]}\""
+  done
+  hosts_json+="]"
+  
+  local hosts="$hosts_json"
   
   echo "→ FileSystem Name: $fs_name"
-  echo "→ Hosts: $hosts"
+  echo "→ Hosts: $hosts (${#hostnames[@]}개 호스트)"
   
   local resp
   resp=$(curl -ks -X POST "$DOMAIN/file/fs?provider=$PROVIDER_ID" \

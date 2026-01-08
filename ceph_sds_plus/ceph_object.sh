@@ -12,6 +12,149 @@ if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
 fi
 
 # =============================================================================
+# RGW 데몬 선택 함수 (버킷 리스트에서 데몬 목록 조회)
+# =============================================================================
+select_rgw_daemon() {
+  local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+  
+  # 반환값을 저장할 전역 변수 (또는 함수 내부 변수로 처리)
+  local selected_daemon=""
+  
+  echo ""
+  echo "🔄 RGW 데몬 목록 조회 중..."
+  
+  # JWT에서 sessionId 추출
+  local session_id
+  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
+  local padded_payload
+  case $((${#payload} % 4)) in
+      2) padded_payload="${payload}==" ;;
+      3) padded_payload="${payload}=" ;;
+      *) padded_payload="$payload" ;;
+  esac
+  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+  
+  # RGW Gateway(데몬) 목록 API 호출
+  echo "   API: GET $DOMAIN/rgw/gateway/list?provider=$PROVIDER_ID"
+  local gateway_list_resp
+  gateway_list_resp=$(curl -ks -X GET "$DOMAIN/rgw/gateway/list?provider=$PROVIDER_ID" \
+    -H "Content-Type: application/json" \
+    -H "X-Provider-Id: $PROVIDER_ID" \
+    -H "X-User-Id: $USER_ID" \
+    -H "X-Session-Id: $session_id" \
+    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
+  
+  # HTTP 에러 체크
+  if echo "$gateway_list_resp" | grep -q "curl:"; then
+    echo "❌ API 호출 실패"
+    echo "   에러: $gateway_list_resp"
+    return 1
+  fi
+  
+  # 응답에서 고유한 daemonName 추출 (id 필드에 데몬 이름이 있음)
+  local -a daemon_names=()
+  local daemon_count
+  
+  # .data 배열이 있는지 확인
+  if echo "$gateway_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
+    # .data 배열의 각 요소에서 id 추출
+    local data_count=$(echo "$gateway_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
+    echo "   응답에 $data_count개의 Gateway 항목이 있습니다."
+    
+    # 각 항목에서 id 추출
+    for ((i=0; i<data_count; i++)); do
+      local daemon_id=$(echo "$gateway_list_resp" | $JQ_CMD -r ".data[$i].id // empty" 2>/dev/null)
+      if [[ -n "$daemon_id" && "$daemon_id" != "null" && "$daemon_id" != "" ]]; then
+        daemon_names+=("$daemon_id")
+      fi
+    done
+  fi
+  
+  # 중복 제거 및 정렬
+  if [[ ${#daemon_names[@]} -gt 0 ]]; then
+    # 배열을 정렬하고 중복 제거
+    local -a unique_daemons=()
+    for daemon in $(printf '%s\n' "${daemon_names[@]}" | sort -u); do
+      if [[ -n "$daemon" && "$daemon" != "null" ]]; then
+        unique_daemons+=("$daemon")
+      fi
+    done
+    daemon_names=("${unique_daemons[@]}")
+  fi
+  
+  daemon_count=${#daemon_names[@]}
+  
+  # 디버깅: 추출된 데몬 목록 확인
+  if [[ $daemon_count -gt 0 ]]; then
+    echo "   ✅ $daemon_count개의 데몬을 찾았습니다:"
+    for daemon in "${daemon_names[@]}"; do
+      echo "      - $daemon"
+    done
+  else
+    echo "   ⚠️  데몬 추출 실패"
+  fi
+  
+  if [[ $daemon_count -eq 0 ]]; then
+    echo "⚠️  조회된 RGW 데몬이 없습니다."
+    echo ""
+    echo "   전체 응답 내용:"
+    echo "$gateway_list_resp" | $JQ_CMD '.' 2>/dev/null || echo "$gateway_list_resp"
+    echo ""
+    echo "   가능한 원인:"
+    echo "   1. RGW Gateway가 존재하지 않음"
+    echo "   2. API 응답 구조가 예상과 다름"
+    echo ""
+    return 1
+  fi
+  
+  # 사용자에게 데몬 선택 메뉴 표시
+  echo ""
+  echo "┌────────────────────────────────────────────────────────────┐"
+  echo "│ 사용 가능한 RGW 데몬 목록                                  │"
+  echo "└────────────────────────────────────────────────────────────┘"
+  echo ""
+  
+  local i=1
+  for daemon in "${daemon_names[@]}"; do
+    printf " %2d) %s\n" "$i" "$daemon"
+    ((i++))
+  done
+  echo ""
+  printf "  0) 수동 입력\n"
+  echo ""
+  
+  while true; do
+    read -rp "RGW 데몬 선택 (1-$daemon_count 또는 0): " daemon_choice
+    
+    if [[ "$daemon_choice" == "0" ]]; then
+      read -rp "RGW 데몬 이름을 직접 입력하세요: " manual_daemon
+      if [[ -n "$manual_daemon" ]]; then
+        selected_daemon="$manual_daemon"
+        break
+      else
+        echo "❌ 입력이 비어있습니다."
+        continue
+      fi
+    elif [[ "$daemon_choice" =~ ^[0-9]+$ ]] && [[ "$daemon_choice" -ge 1 && "$daemon_choice" -le $daemon_count ]]; then
+      selected_daemon="${daemon_names[$((daemon_choice-1))]}"
+      break
+    else
+      echo "❌ 잘못된 선택입니다. 1-$daemon_count 또는 0을 입력하세요."
+    fi
+  done
+  
+  if [[ -n "$selected_daemon" ]]; then
+    echo "✅ 선택된 데몬: $selected_daemon"
+    # 전역 변수에 저장 (호출자가 사용할 수 있도록)
+    export SELECTED_RGW_DAEMON="$selected_daemon"
+    echo "$selected_daemon"
+    return 0
+  else
+    return 1
+  fi
+}
+
+# =============================================================================
 # Object 리소스 생성
 # =============================================================================
 create_object_resources() {
@@ -58,16 +201,36 @@ create_object_resources() {
     return 1
   fi
   
-  # RGW_DAEMON_NAME 체크
-  if [[ -z "$RGW_DAEMON_NAME" ]]; then
-    echo ""
-    echo "⚠️  [WARNING] RGW_DAEMON_NAME이 설정되지 않았습니다!"
-    echo "📝 env.sh 파일에서 RGW_DAEMON_NAME 값을 확인해주세요."
-    echo "   예: export RGW_DAEMON_NAME=\"152_rados.ceph152.lpcwjk\""
-    echo ""
-    exec 1>&3 3>&-
+  # 항상 버킷 리스트에서 데몬 선택 (env.sh의 RGW_DAEMON_NAME 무시)
+  # 표준 출력을 원래대로 복원 (메뉴 표시용)
+  exec 1>&3 3>&-
+  
+  # 표준 입력도 터미널로 보장 (사용자 입력을 받기 위해)
+  if [[ -t 1 ]] && [[ ! -t 0 ]]; then
+    exec < /dev/tty
+  fi
+  
+  # 데몬 선택 함수 직접 호출 (서브셸 사용 안 함 - 메뉴가 먼저 표시됨)
+  if ! select_rgw_daemon; then
+    echo "❌ RGW 데몬 선택이 취소되었습니다."
     return 1
   fi
+  
+  # 선택한 데몬을 RGW_DAEMON_NAME으로 설정
+  local selected_daemon="${SELECTED_RGW_DAEMON:-}"
+  if [[ -z "$selected_daemon" ]]; then
+    echo "❌ 선택된 데몬을 가져올 수 없습니다."
+    return 1
+  fi
+  
+  export RGW_DAEMON_NAME="$selected_daemon"
+  echo ""
+  echo "✅ 선택된 RGW 데몬: $RGW_DAEMON_NAME"
+  echo ""
+  
+  # 로그 파일로 다시 리다이렉트
+  exec 3>&1
+  exec > >(tee -a "$LOG_FILE") 2>&1
   
   # ─────────────────────────────────────────────────────────────
   # 1. RGW User 생성
@@ -81,7 +244,7 @@ create_object_resources() {
   local user_uid="bqa-object-user-${TS}"
   local display_name="bqa-${TS}"
   local email="bqa-${TS}@okestro.com"
-  local daemon_name="${RGW_DAEMON_NAME:-test.ceph153.larirr}"
+  local daemon_name="$RGW_DAEMON_NAME"
   
   echo "→ User UID: $user_uid"
   echo "→ Display Name: $display_name"
@@ -224,7 +387,7 @@ create_object_resources() {
     echo "❌ RGW Bucket 생성 실패: OBJECT_USER_UID가 없습니다."
   else
     local bucket_name="bqa-bucket-${TS}"
-    local daemon_name="${OBJECT_DAEMON_NAME:-${RGW_DAEMON_NAME:-152_rados.ceph152.lpcwjk}}"
+    local daemon_name="${OBJECT_DAEMON_NAME:-$RGW_DAEMON_NAME}"
     
     echo "→ Bucket Name: $bucket_name"
     echo "→ User UID: $OBJECT_USER_UID"
@@ -340,7 +503,7 @@ create_object_resources() {
     echo "──────────────────────────────────────────────────────────"
     ((total++))
     
-    local daemon_name="${OBJECT_DAEMON_NAME:-${RGW_DAEMON_NAME:-152_rados.ceph152.lpcwjk}}"
+    local daemon_name="${OBJECT_DAEMON_NAME:-$RGW_DAEMON_NAME}"
     
     echo "→ Bucket Name: $OBJECT_BUCKET_NAME"
     echo "→ Daemon Name: $daemon_name"
@@ -623,7 +786,7 @@ delete_object_resources() {
     echo "──────────────────────────────────────────────────────────"
     ((total++))
     
-    local daemon="${OBJECT_DAEMON_NAME:-${RGW_DAEMON_NAME:-152_rados.ceph152.lpcwjk}}"
+    local daemon="${OBJECT_DAEMON_NAME:-$RGW_DAEMON_NAME}"
     
     local bucket_resp bucket_http_code
     bucket_resp=$(curl -ks -w "\n%{http_code}" -X DELETE "$DOMAIN/rgw/bucket/$OBJECT_BUCKET_NAME?daemonName=$daemon&purgeObjects=true&provider=$PROVIDER_ID" \
