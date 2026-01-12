@@ -402,7 +402,7 @@ create_object_resources() {
       -H "Authorization: Bearer $ACCESS_TOKEN" \
       -d '{
       "daemonName": "'"$daemon_name"'",
-      "zonegroup": "default",
+      "zonegroup": "main_zgzg",
       "bucket": "'"$bucket_name"'",
       "uid": "'"$OBJECT_USER_UID"'",
       "lockEnabled": false,
@@ -414,26 +414,9 @@ create_object_resources() {
           "tagSet": []
         }
       },
-      "bucketPolicy": {
-        "Version": "2012-10-17",
-        "Statement": [
-          {
-            "Effect": "Allow",
-            "Principal": {
-              "AWS": "dashboard"
-            },
-            "Action": [
-              "s3:*"
-            ],
-            "Resource": [
-              "arn:aws:s3:::'"$bucket_name"'",
-              "arn:aws:s3:::'"$bucket_name"'/*"
-            ]
-          }
-        ]
-      },
+      "bucketPolicy": null,
       "cannedAcl": "private",
-      "replication": true,
+      "replication": false,
       "placementTarget": "default-placement",
       "lifecycle": null
     }')
