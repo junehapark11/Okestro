@@ -814,19 +814,26 @@ confirm_env_values() {
   fi
   
   echo ""
+  echo "💡 [1]: 확인 (설정 저장)"
+  echo "   [2]: 다시 입력"
+  echo "   [0]: 이전 메뉴로 돌아가기"
+  echo ""
   while true; do
-    read -rp "✨ 위 정보가 정확합니까? (y/n): " confirm_answer
+    echo -e -n "✨ ${CYAN}위 정보가 정확합니까? (1/2/0):${NC} "
+    read -r confirm_answer
     
-    if [[ "$confirm_answer" =~ ^[Yy]$ ]]; then
+    if [[ "$confirm_answer" == "1" ]]; then
       return 0
-    elif [[ "$confirm_answer" =~ ^[Nn]$ ]]; then
+    elif [[ "$confirm_answer" == "2" ]]; then
       echo ""
       echo "ℹ️ 환경 설정을 다시 시작합니다."
       echo ""
       sleep 1
       return 98
+    elif [[ "$confirm_answer" == "0" ]]; then
+      return 99
     else
-      echo -e "${RED}⚠️ 잘못된 입력입니다. y, n 중 하나를 입력해주세요.${NC}"
+      echo -e "${RED}⚠️ 잘못된 입력입니다. 1, 2, 0 중 하나를 입력해주세요.${NC}"
       sleep 1.5
       printf "\r\033[K"
     fi
