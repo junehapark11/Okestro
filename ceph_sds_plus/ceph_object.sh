@@ -21,7 +21,7 @@ select_rgw_daemon() {
   local selected_daemon=""
   
   echo ""
-  echo "🔄 RGW 데몬 목록 조회 중..."
+  echo "[INFO] RGW 데몬 목록 조회 중..."
   
   # JWT에서 sessionId 추출
   local session_id
@@ -86,16 +86,16 @@ select_rgw_daemon() {
   
   # 디버깅: 추출된 데몬 목록 확인
   if [[ $daemon_count -gt 0 ]]; then
-    echo "   ✅ $daemon_count개의 데몬을 찾았습니다:"
+    echo "   [OK] $daemon_count개의 데몬을 찾았습니다:"
     for daemon in "${daemon_names[@]}"; do
       echo "      - $daemon"
     done
   else
-    echo "   ⚠️  데몬 추출 실패"
+    echo "   [WARN] 데몬 추출 실패"
   fi
   
   if [[ $daemon_count -eq 0 ]]; then
-    echo "⚠️  조회된 RGW 데몬이 없습니다."
+    echo "[WARN] 조회된 RGW 데몬이 없습니다."
     echo ""
     echo "   전체 응답 내용:"
     echo "$gateway_list_resp" | $JQ_CMD '.' 2>/dev/null || echo "$gateway_list_resp"
@@ -144,7 +144,7 @@ select_rgw_daemon() {
   done
   
   if [[ -n "$selected_daemon" ]]; then
-    echo "✅ 선택된 데몬: $selected_daemon"
+    echo "[OK] 선택된 데몬: $selected_daemon"
     # 전역 변수에 저장 (호출자가 사용할 수 있도록)
     export SELECTED_RGW_DAEMON="$selected_daemon"
     echo "$selected_daemon"
@@ -181,7 +181,7 @@ create_object_resources() {
   
   # 토큰 발급
   echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
+  echo "[TOKEN] 토큰 발급 중..."
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
@@ -189,7 +189,7 @@ create_object_resources() {
   export PROVIDER_ID="$CEPH_PROVIDER_ID"
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
+    echo "[OK] 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
@@ -225,7 +225,7 @@ create_object_resources() {
   
   export RGW_DAEMON_NAME="$selected_daemon"
   echo ""
-  echo "✅ 선택된 RGW 데몬: $RGW_DAEMON_NAME"
+  echo "[OK] 선택된 RGW 데몬: $RGW_DAEMON_NAME"
   echo ""
   
   # 로그 파일로 다시 리다이렉트
@@ -296,7 +296,7 @@ create_object_resources() {
   
   if [[ "$return_code" == "200" || "$return_code" == "201" || "$return_message" == "COMMON_OK" || "$return_message" == "COMMON_CREATED" ]]; then
     ((success++))
-    echo "✅ RGW User 생성 성공: $user_uid"
+    echo "[OK] RGW User 생성 성공: $user_uid"
     OBJECT_USER_UID="$user_uid"
     OBJECT_DAEMON_NAME="$daemon_name"
   else
@@ -359,7 +359,7 @@ create_object_resources() {
   
   if [[ "$role_return_code" == "200" || "$role_return_code" == "201" || "$role_return_message" == "COMMON_OK" || "$role_return_message" == "COMMON_CREATED" ]]; then
     ((success++))
-    echo "✅ RGW User Role 생성 성공: $role_name"
+    echo "[OK] RGW User Role 생성 성공: $role_name"
     OBJECT_ROLE_NAME="$role_name"
   else
     ((fail++))
@@ -430,7 +430,7 @@ create_object_resources() {
     
     if [[ "$bucket_return_code" == "200" || "$bucket_return_code" == "201" || "$bucket_return_message" == "COMMON_OK" || "$bucket_return_message" == "COMMON_CREATED" ]]; then
       ((success++))
-      echo "✅ RGW Bucket 생성 성공: $bucket_name"
+      echo "[OK] RGW Bucket 생성 성공: $bucket_name"
       OBJECT_BUCKET_NAME="$bucket_name"
       
       # bucketId 추출 (lifecycle 설정에 필요)
@@ -459,7 +459,7 @@ create_object_resources() {
           OBJECT_BUCKET_ID="$bucket_id"
           echo "→ Bucket ID (조회): $bucket_id"
         else
-          echo "⚠️ Bucket ID를 가져올 수 없습니다."
+          echo "[WARN] Bucket ID를 가져올 수 없습니다."
           echo "→ 디버깅: 응답 구조 확인"
           echo "$bucket_resp" | $JQ_CMD '.' 2>/dev/null | head -20
         fi
@@ -508,7 +508,7 @@ create_object_resources() {
       if [[ -n "$OBJECT_BUCKET_ID" && "$OBJECT_BUCKET_ID" != "null" ]]; then
         echo "→ Bucket ID (조회): $OBJECT_BUCKET_ID"
       else
-        echo "⚠️ Bucket ID 조회 실패"
+        echo "[WARN] Bucket ID 조회 실패"
         echo "→ 디버깅: 응답 구조 확인"
         echo "$bucket_info_resp" | $JQ_CMD '.' 2>/dev/null | head -30
       fi
@@ -604,7 +604,7 @@ create_object_resources() {
       # 200, 204, COMMON_OK 모두 성공으로 처리
       if [[ "$lifecycle_http_code" == "200" || "$lifecycle_http_code" == "204" || "$lifecycle_return_code" == "200" || "$lifecycle_return_code" == "204" || "$lifecycle_return_code" == "COMMON_OK" || "$lifecycle_return_message" == "COMMON_OK" ]]; then
         ((success++))
-        echo "✅ RGW Bucket Lifecycle 설정 성공"
+        echo "[OK] RGW Bucket Lifecycle 설정 성공"
       else
         ((fail++))
         failed_steps+=("RGW Bucket Lifecycle 설정")
@@ -674,7 +674,7 @@ create_object_resources() {
   echo "→ OBJECT_ROLE_NAME=$OBJECT_ROLE_NAME"
   echo "→ OBJECT_BUCKET_NAME=$OBJECT_BUCKET_NAME"
   echo "→ OBJECT_BUCKET_ID=$OBJECT_BUCKET_ID"
-  echo "✅ ids.env 저장 완료"
+  echo "[OK] ids.env 저장 완료"
   
   # 결과 출력
   exec 1>&3 3>&-
@@ -727,7 +727,7 @@ delete_object_resources() {
   
   # 토큰 발급
   echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
+  echo "[TOKEN] 토큰 발급 중..."
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
@@ -735,7 +735,7 @@ delete_object_resources() {
   export PROVIDER_ID="$CEPH_PROVIDER_ID"
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
+    echo "[OK] 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
@@ -791,7 +791,7 @@ delete_object_resources() {
     
     if [[ "$bucket_return_code" == "200" || "$bucket_return_code" == "204" || "$bucket_http_code" == "204" || "$bucket_return_code" == "COMMON_OK" || "$bucket_return_message" == "COMMON_OK" ]]; then
       ((success++))
-      echo "✅ RGW Bucket 삭제 성공"
+      echo "[OK] RGW Bucket 삭제 성공"
       OBJECT_BUCKET_NAME=""
       OBJECT_BUCKET_ID=""
     else
@@ -803,7 +803,7 @@ delete_object_resources() {
       fi
     fi
   else
-    echo "⚠️ 삭제할 RGW Bucket이 없습니다."
+    echo "[WARN] 삭제할 RGW Bucket이 없습니다."
   fi
   
   # ─────────────────────────────────────────────────────────────
@@ -836,7 +836,7 @@ delete_object_resources() {
     
     if [[ "$role_return_code" == "200" || "$role_return_code" == "COMMON_OK" || "$role_return_message" == "COMMON_OK" ]]; then
       ((success++))
-      echo "✅ RGW User Role 삭제 성공"
+      echo "[OK] RGW User Role 삭제 성공"
       OBJECT_ROLE_NAME=""
     else
       ((fail++))
@@ -847,7 +847,7 @@ delete_object_resources() {
       fi
     fi
   else
-    echo "⚠️ 삭제할 RGW User Role이 없습니다."
+    echo "[WARN] 삭제할 RGW User Role이 없습니다."
   fi
   
   # ─────────────────────────────────────────────────────────────
@@ -882,7 +882,7 @@ delete_object_resources() {
     
     if [[ "$return_code" == "200" || "$return_code" == "COMMON_OK" || "$return_message" == "COMMON_OK" ]]; then
       ((success++))
-      echo "✅ RGW User 삭제 성공"
+      echo "[OK] RGW User 삭제 성공"
       OBJECT_USER_UID=""
       OBJECT_DAEMON_NAME=""
     else
@@ -894,7 +894,7 @@ delete_object_resources() {
       fi
     fi
   else
-    echo "⚠️ 삭제할 RGW User가 없습니다."
+    echo "[WARN] 삭제할 RGW User가 없습니다."
   fi
   
   # ids.env 업데이트 (삭제된 리소스 제거)

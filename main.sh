@@ -8,6 +8,7 @@ cd "$SCRIPT_DIR"
 
 source ./common/common_ui.sh
 source ./common/common_check.sh
+source ./common/config/env_setup.sh
 
 # 토큰 로그 파일 삭제 함수 (간단 버전)
 cleanup_token_logs() {
@@ -49,6 +50,12 @@ cleanup_token_logs() {
 
 # 스크립트 종료 시 토큰 데몬 자동 중지
 cleanup_on_exit() {
+    # 중복 실행 방지
+    if [[ "${CLEANUP_DONE:-false}" == "true" ]]; then
+        return 0
+    fi
+    export CLEANUP_DONE=true
+    
     echo ""
     echo "🛑 [TOKEN] Script exit detected, stopping token daemon..."
     
@@ -101,6 +108,7 @@ cleanup_on_exit() {
     echo "🧹 [TOKEN] Cleaning up token logs..."
     cleanup_token_logs
     echo "🛑 [TOKEN] Cleanup completed"
+    
 }
 
 # JSON 파서 선택 함수
@@ -160,8 +168,10 @@ if [[ -f "./ceph_sds_plus/ceph_main.sh" ]]; then
 fi
 
 # 모든 모듈 로드 후 cleanup_on_exit trap 재설정 (BF 모듈의 trap이 덮어쓴 경우 대비)
+# INT/TERM 시그널: cleanup 후 즉시 종료
 trap 'cleanup_on_exit; exit 0' INT TERM
-trap cleanup_on_exit EXIT
+# EXIT 시그널: cleanup만 실행 (정상 종료 시)
+trap 'if [[ "${CLEANUP_DONE:-false}" != "true" ]]; then cleanup_on_exit; fi' EXIT
 
 # ─────────────────────────────────────────────────────────────
 # 메인 루프: 1) JSON 파서 → 2) Contrabass 메뉴
@@ -172,7 +182,7 @@ while true; do
 
   while true; do
     clear
-    print_header "CONTRABASS 3.0.4 AUTOMATION"
+    print_header "CONTRABASS SDS+ MENU"
 
     cat <<EOF
 ----------------------------------------------------------------------
@@ -188,114 +198,181 @@ EOF
     read -rp "Select> " main_choice
     case "$main_choice" in
       1)
-        clear
-        echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
-        
-        # 토큰 데몬 자동 시작
-        echo "🔄 [TOKEN] Starting automatic token management..."
-        source ./common/env.sh
-        start_contrabass_token_daemon
-        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
-        source ./common/env.sh
-        
-        # Contrabass 3.0.4 실행
-        cd contrabass_3.0.4
-        # contrabass_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
-        source ../common/env.sh
-        while true; do
-          contrabass_main
-          rc=$?
-          case "$rc" in
-            0) continue ;;   # Back to Select Env
-            1|2) break ;;    # Back to MAIN MENU
-          esac
-        done
-        cd ..
-        
-        # 토큰 데몬 자동 중지
-        echo "🛑 [TOKEN] Stopping token daemon..."
-        source ./common/env.sh
-        stop_contrabass_token_daemon
+        PRODUCT="CONTRABASS"
         ;;
       2)
-        clear
-        echo "🚀 [INFO] Running BF 3.0.4.33 Test with Auto Token Management..."
-        
-        # 토큰 데몬 자동 시작
-        echo "🔄 [TOKEN] Starting automatic token management..."
-        source ./common/env.sh
-        start_bf_token_daemon
-        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
-        source ./common/env.sh
-        
-        # BF 3.0.4.33 실행
-        cd BF_3.0.4.33
-        # bf_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
-        source ../common/env.sh
-        while true; do
-          bf_main
-          rc=$?
-          case "$rc" in
-            0) break ;;    # Back to MAIN MENU
-            *) break ;;
-          esac
-        done
-        cd ..
-        
-        # 토큰 데몬 자동 중지
-        echo "🛑 [TOKEN] Stopping token daemon..."
-        source ./common/env.sh
-        stop_bf_token_daemon
+        PRODUCT="BF"
         ;;
       3)
-        clear
-        echo "🚀 [INFO] Running Ceph SDS+ Test with Auto Token Management..."
-        
-        if [[ ! -f "./ceph_sds_plus/ceph_main.sh" ]]; then
-          echo "❌ Ceph SDS+ 모듈이 없습니다."
-          read -rp "Press Enter to continue..." _
-          continue
-        fi
-        
-        # 토큰 데몬 자동 시작
-        echo "🔄 [TOKEN] Starting automatic token management..."
-        source ./common/env.sh
-        # Ceph 전용 토큰 데몬 시작 (CEPH_DOMAIN 사용)
-        cd ceph_sds_plus
-        start_ceph_token_daemon
-        # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
-        source ../common/env.sh
-        cd ..
-        
-        # Ceph SDS+ 실행
-        cd ceph_sds_plus
-        # ceph_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
-        source ../common/env.sh
-        while true; do
-          ceph_main
-          rc=$?
-          case "$rc" in
-            0) continue ;;   # Back to Select Env
-            1|2) break ;;    # Back to MAIN MENU
-          esac
-        done
-        cd ..
-        
-        # 토큰 데몬 자동 중지
-        echo "🛑 [TOKEN] Stopping token daemon..."
-        cd ceph_sds_plus
-        source ../common/env.sh
-        stop_ceph_token_daemon
-        cd ..
+        PRODUCT="Ceph"
         ;;
       0)
-        echo "🔚 Exiting Test"
-        break 2
+        echo "🔚 Exiting"
+        break
         ;;
       *)
         echo "❌ Invalid input."
         sleep 1
+        continue
         ;;
     esac
+    
+    # 환경변수 설정 메뉴
+    while true; do
+      clear
+      print_header "환경변수 설정"
+      echo "📍 제품: $PRODUCT ｜ 환경 설정"
+      echo ""
+      echo "1) 환경변수 설정 (새로 입력)"
+      echo "2) 기존 설정 사용"
+      echo "3) 현재 설정 확인"
+      echo "0) ❮❮ 뒤로가기"
+      echo ""
+      read -rp "Select> " env_setup_choice
+      
+      case "$env_setup_choice" in
+        1)
+          input_env_values "$PRODUCT"
+          input_result=$?
+          if [[ $input_result -eq 100 ]]; then
+            continue # 취소
+          elif [[ $input_result -eq 98 ]]; then
+            continue # 다시 시작
+          elif [[ $input_result -eq 99 ]]; then
+            break # 뒤로가기
+          elif [[ $input_result -eq 0 ]]; then
+            break # 성공 - 테스트 진행
+          else
+            # 예상치 못한 리턴 코드인 경우에도 계속 진행
+            echo "⚠️ 예상치 못한 리턴 코드: $input_result"
+            continue
+          fi
+          ;;
+        2)
+          break ;; # 기존 설정 사용 - 테스트 진행
+        3)
+          clear
+          print_header "현재 설정 확인"
+          echo "📍 제품: $PRODUCT ｜ 환경 설정"
+          echo ""
+          show_current_env "$PRODUCT"
+          echo ""
+          read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다. > " _
+          ;;
+        0)
+          break ;; # 뒤로가기
+        *)
+          echo "❌ Invalid input."
+          sleep 1
+          ;;
+      esac
+    done
+    
+    # 환경변수 설정이 완료되었거나 기존 설정을 사용하기로 한 경우 테스트 실행
+    if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]] || [[ "$env_setup_choice" == "2" ]]; then
+      case "$main_choice" in
+        1)
+          clear
+          echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
+          
+          # 토큰 데몬 자동 시작
+          echo "🔄 [TOKEN] Starting automatic token management..."
+          source ./common/env.sh
+          start_contrabass_token_daemon
+          # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+          source ./common/env.sh
+          
+          # Contrabass 3.0.4 실행
+          cd contrabass_3.0.4
+          # contrabass_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+          source ../common/env.sh
+          while true; do
+            contrabass_main
+            rc=$?
+            case "$rc" in
+              0) continue ;;   # Back to Select Env
+              1|2) break ;;    # Back to MAIN MENU
+            esac
+          done
+          cd ..
+          
+          # 토큰 데몬 자동 중지
+          echo "🛑 [TOKEN] Stopping token daemon..."
+          source ./common/env.sh
+          stop_contrabass_token_daemon
+          ;;
+        2)
+          clear
+          echo "🚀 [INFO] Running BF 3.0.4.33 Test with Auto Token Management..."
+          
+          # 토큰 데몬 자동 시작
+          echo "🔄 [TOKEN] Starting automatic token management..."
+          source ./common/env.sh
+          start_bf_token_daemon
+          # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+          source ./common/env.sh
+          
+          # BF 3.0.4.33 실행
+          cd BF_3.0.4.33
+          # bf_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+          source ../common/env.sh
+          while true; do
+            bf_main
+            rc=$?
+            case "$rc" in
+              0) break ;;    # Back to MAIN MENU
+              *) break ;;
+            esac
+          done
+          cd ..
+          
+          # 토큰 데몬 자동 중지
+          echo "🛑 [TOKEN] Stopping token daemon..."
+          source ./common/env.sh
+          stop_bf_token_daemon
+          ;;
+        3)
+          clear
+          echo "🚀 [INFO] Running Ceph SDS+ Test with Auto Token Management..."
+          
+          if [[ ! -f "./ceph_sds_plus/ceph_main.sh" ]]; then
+            echo "❌ Ceph SDS+ 모듈이 없습니다."
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          
+          # 토큰 데몬 자동 시작
+          echo "🔄 [TOKEN] Starting automatic token management..."
+          source ./common/env.sh
+          # Ceph 전용 토큰 데몬 시작 (CEPH_DOMAIN 사용)
+          cd ceph_sds_plus
+          start_ceph_token_daemon
+          # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+          source ../common/env.sh
+          cd ..
+          
+          # Ceph SDS+ 실행
+          cd ceph_sds_plus
+          # ceph_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
+          source ../common/env.sh
+          while true; do
+            ceph_main
+            rc=$?
+            case "$rc" in
+              0) continue ;;   # Back to Select Env
+              1|2) break ;;    # Back to MAIN MENU
+            esac
+          done
+          cd ..
+          
+          # 토큰 데몬 자동 중지
+          echo "🛑 [TOKEN] Stopping token daemon..."
+          cd ceph_sds_plus
+          source ../common/env.sh
+          stop_ceph_token_daemon
+          cd ..
+          ;;
+      esac
+    fi
   done
 done

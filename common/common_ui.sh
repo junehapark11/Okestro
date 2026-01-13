@@ -3,7 +3,7 @@
 # ============================================
 # 🔖 Script Metadata
 # ============================================
-SCRIPT_VERSION="2.0"
+SCRIPT_VERSION="3.0"
 AUTHOR_TEAM="BQA Team"
 # ============================================
 
@@ -102,7 +102,7 @@ print_header() {
   echo ""
   echo ""
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "  $(icon wrench) CONTRABASS 3.0.4 AUTOMATION"
+  echo "  $(icon wrench) CONTRABASS sds+ 3.0.4 AUTOMATION"
   echo ""
   echo "  $(icon version) Script Version : $SCRIPT_VERSION"
   echo "  $(icon author) Written by     : $AUTHOR_TEAM"
