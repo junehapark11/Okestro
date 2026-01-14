@@ -212,8 +212,12 @@ delete_resources() {
     "🗑️ [12-1] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
     "🗑️ [12-2] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
     "🗑️ [13] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE"
+    "🗑️ [13-1] Barbican 로드밸런서 삭제: $BARBICAN_LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE"
     "🗑️ [14] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
     "🗑️ [15] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [15-1] Barbican 인스턴스 1 삭제: $BARBICAN_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [15-2] Barbican 인스턴스 2 삭제: $BARBICAN_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
+    "🗑️ [15-3] SSL 인증서 Secret 삭제: $BARBICAN_SECRET_ID|$DOMAIN/key-manager/secret|SECRET_DELETE"
     "🗑️ [13] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
     "🗑️ [13-1] 추가 STATIC Port 삭제: $ADDITIONAL_PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"
     "🗑️ [14] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
@@ -244,6 +248,14 @@ delete_resources() {
         instance_id="$VOL_SNAP_SERVER_ID"
       elif [[ "$desc" == *"스냅샷 인스턴스"* ]]; then
         instance_id="$SNAP_SERVER_ID"
+      elif [[ "$desc" == *"Octavia 인스턴스 1"* ]]; then
+        instance_id="$OCTAVIA_INSTANCE1_ID"
+      elif [[ "$desc" == *"Octavia 인스턴스 2"* ]]; then
+        instance_id="$OCTAVIA_INSTANCE2_ID"
+      elif [[ "$desc" == *"Barbican 인스턴스 1"* ]]; then
+        instance_id="$BARBICAN_INSTANCE1_ID"
+      elif [[ "$desc" == *"Barbican 인스턴스 2"* ]]; then
+        instance_id="$BARBICAN_INSTANCE2_ID"
       else
         instance_id="$SERVER_ID"  # 기존 호환성
       fi
@@ -251,6 +263,38 @@ delete_resources() {
       # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
       local instance_data="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
       delete_and_count "$desc" "$url" "$instance_data"
+    # 로드밸런서 삭제는 특별한 페이로드 필요
+    elif [[ "$desc" == *"로드밸런서 삭제"* ]]; then
+      local lb_id=""
+      if [[ "$desc" == *"Barbican 로드밸런서"* ]]; then
+        lb_id="$BARBICAN_LOAD_BALANCER_ID"
+      elif [[ "$desc" == *"로드밸런서 삭제"* ]] && [[ "$desc" != *"Barbican"* ]]; then
+        lb_id="$LOAD_BALANCER_ID"
+      fi
+      
+      if [[ -z "$lb_id" || "$lb_id" == "null" ]]; then
+        echo "⚠️ $desc - ID가 없어 건너뜁니다."
+        continue
+      fi
+      
+      local lb_delete_payload="{\"loadbalancerIds\":[\"$lb_id\"]}"
+      delete_and_count "$desc" "$url" "$lb_delete_payload"
+    # Secret 삭제는 특별 처리 (API 문서: DELETE /key-manager/secret, Body: {"secretIds": ["string"]})
+    elif [[ "$data" == "SECRET_DELETE" ]]; then
+      local secret_id=""
+      if [[ "$desc" == *"SSL 인증서 Secret"* ]]; then
+        secret_id="$BARBICAN_SECRET_ID"
+      fi
+      
+      # ID가 비어있으면 건너뛰기
+      if [[ -z "$secret_id" || "$secret_id" == "null" ]]; then
+        echo "⚠️ $desc - ID가 없어 건너뜁니다."
+        continue
+      fi
+      
+      # Secret 삭제 페이로드 생성 (API 문서에 따름)
+      local secret_delete_payload="{\"secretIds\":[\"$secret_id\"]}"
+      delete_and_count "$desc" "$url" "$secret_delete_payload"
     # 라우터 인터페이스 제거는 PUT 요청으로 처리
     elif [[ "$desc" == *"Interface 제거"* ]]; then
       ((total++))  # 총 시도 횟수 증가

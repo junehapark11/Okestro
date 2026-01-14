@@ -110,12 +110,14 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_create_keystone.sh"
   source "$SCRIPT_DIR/cb_create_swift.sh"
   source "$SCRIPT_DIR/cb_create_octavia.sh"
+  source "$SCRIPT_DIR/cb_create_barbican.sh"
   source "$SCRIPT_DIR/cb_2_delete.sh"
   source "$SCRIPT_DIR/cb_3_delete_all.sh"
   source "$SCRIPT_DIR/cb_delete_preconditions.sh"
   source "$SCRIPT_DIR/cb_delete_nova.sh"
   source "$SCRIPT_DIR/cb_delete_cinder.sh"
   source "$SCRIPT_DIR/cb_delete_octavia.sh"
+  source "$SCRIPT_DIR/cb_delete_barbican.sh"
   source "$SCRIPT_DIR/cb_delete_keystone.sh"
   source "$SCRIPT_DIR/cb_delete_swift.sh"
 
@@ -165,9 +167,10 @@ EOF
  3) Delete Nova Only
  4) Delete Cinder Only
  5) Delete Octavia Only
- 6) Delete Keystone Only
- 7) Delete Swift Only
- 8) Back
+ 6) Delete Barbican Only
+ 7) Delete Keystone Only
+ 8) Delete Swift Only
+ 9) Back
  0) Exit Test
 ----------------------------------------------------------------------
 EOF
@@ -197,13 +200,17 @@ EOF
               ;;
             6) 
               script_start_time=$(date +%s)
-              delete_keystone_resources "$script_start_time" 
+              delete_barbican_resources "$script_start_time" 
               ;;
             7) 
               script_start_time=$(date +%s)
-              delete_swift_resources "$script_start_time" 
+              delete_keystone_resources "$script_start_time" 
               ;;
             8) 
+              script_start_time=$(date +%s)
+              delete_swift_resources "$script_start_time" 
+              ;;
+            9) 
               break ;;  # 상위 메뉴로 돌아가기
             0) 
               # 종료 전 토큰 로그 파일 정리
