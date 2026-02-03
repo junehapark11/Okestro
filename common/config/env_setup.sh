@@ -59,7 +59,7 @@ set_env_var() {
   local value="$2"
   
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    set_env_var "$key" "$value"
+    ENV_VARS[$key]="$value"
   else
     # 하위 버전 bash: 배열에서 찾아서 업데이트 또는 추가
     local found=false
@@ -86,7 +86,7 @@ get_env_var() {
   local key="$1"
   
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    get_env_var "$key"
+    echo "${ENV_VARS[$key]:-}"
   else
     # 하위 버전 bash: 배열에서 찾기
     local i=0
@@ -108,7 +108,8 @@ has_env_var() {
   local key="$1"
   
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    has_env_var "$key"
+    [[ -n "${ENV_VARS[$key]+x}" ]]
+    return $?
   else
     # 하위 버전 bash: 배열에서 찾기
     for name in "${ENV_VAR_NAMES[@]}"; do
@@ -125,7 +126,7 @@ has_env_var() {
 # =============================================================================
 get_all_env_var_keys() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    get_all_env_var_keys
+    echo "${!ENV_VARS[@]}"
   else
     # 하위 버전 bash: 배열에서 모든 키 반환
     echo "${ENV_VAR_NAMES[@]}"
@@ -151,9 +152,7 @@ get_required_vars_for_product() {
     vars+=("ACCESS_TOKEN")
     vars+=("USER_ID")
     vars+=("PASSWORD_BASE64")
-    vars+=("PROVIDER_ID")
-    vars+=("PROJECT_ID")
-    vars+=("IMAGE_ID")
+    # PROVIDER_ID, PROJECT_ID, IMAGE_ID는 4) 공급자/프로젝트/이미지 설정에서 설정
   elif [[ "$product" == "BF" ]]; then
     vars+=("BF_DOMAIN")
     vars+=("BF_PROVIDER_ID")
@@ -401,7 +400,7 @@ input_env_values() {
         return 98
       fi
       
-      return 0
+      return 97
     else
       echo -e "${RED}⚠️ 잘못된 입력입니다. 1, 2, 0 중 하나를 입력해주세요.${NC}"
       sleep 1.5

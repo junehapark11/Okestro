@@ -244,7 +244,9 @@ EOF
           elif [[ $input_result -eq 99 ]]; then
             break # 뒤로가기
           elif [[ $input_result -eq 0 ]]; then
-            break # 성공 - 테스트 진행
+            break # 성공 - 테스트 진행 (공급자/프로젝트/이미지 선택 진행)
+          elif [[ $input_result -eq 97 ]]; then
+            break # 기존 설정 유지 - 테스트 진행 (공급자 선택 없이 직행)
           else
             # 예상치 못한 리턴 코드인 경우에도 계속 진행
             echo "⚠️ 예상치 못한 리턴 코드: $input_result"
@@ -339,14 +341,15 @@ EOF
     done
     
     # 환경변수 설정이 완료되었거나 기존 설정을 사용하기로 한 경우 테스트 실행
-    if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]] || [[ "$env_setup_choice" == "2" ]]; then
+    # input_result 97 = 1) 새로 입력 선택 후 "기존 설정 유지" 선택 → 공급자/프로젝트/이미지 선택 없이 직행
+    if [[ "$env_setup_choice" == "1" && ($input_result -eq 0 || $input_result -eq 97) ]] || [[ "$env_setup_choice" == "2" ]]; then
       case "$main_choice" in
         1)
           clear
           echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
           
           source ./common/env.sh
-          # 1) 새로 입력 후에만 공급자/프로젝트/이미지 선택. 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
+          # 1) 새로 입력 후 [1] 새로운 설정 적용 선택 시에만 공급자/프로젝트/이미지 선택. [2] 기존 설정 유지 또는 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
           if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
             ENV_FILE="./common/env.sh"
             _write_env_var() {

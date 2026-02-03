@@ -1,0 +1,2 @@
+# Shell scripts: always LF (avoid bash\r in shebang on WSL/Linux)
+*.sh text eol=lf
