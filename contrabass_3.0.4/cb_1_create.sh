@@ -35,7 +35,8 @@ create_resources() {
  4) Keystone
  5) Swift
  6) Octavia
- 7) Back
+ 7) Barbican
+ 8) Back
  0) Exit Test
 ----------------------------------------------------------------------
 EOF
@@ -63,6 +64,16 @@ EOF
         create_octavia_resources "$script_start_time"
         ;;
       7) 
+        # Barbican SSL 인증서 업로드 스크립트 로드
+        if [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]]; then
+          source "$SCRIPT_DIR/cb_create_barbican.sh"
+          create_barbican_resources "$script_start_time"
+        else
+          echo "❌ cb_create_barbican.sh 파일을 찾을 수 없습니다."
+          sleep 2
+        fi
+        ;;
+      8) 
         return 0
         ;;
       0) 

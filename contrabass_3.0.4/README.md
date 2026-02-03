@@ -1,7 +1,7 @@
 # 🎯 Contrabass 3.0.4 Automation Script
 
 > **제품 버전**: Contrabass 3.0.4  
-> **스크립트 버전**: v3.0  
+> **스크립트 버전**: v3.1  
 > **목적**: Contrabass 3.0.4 테스트 자동화 (모듈화 버전)
 
 ## 📚 목차
@@ -51,12 +51,14 @@ contrabass-3.0.4-automation/
 │   ├── cb_create_keystone.sh             # Keystone 리소스 생성
 │   ├── cb_create_swift.sh                # Swift 리소스 생성
 │   ├── cb_create_octavia.sh             # Octavia 리소스 생성
+│   ├── cb_create_barbican.sh            # Barbican SSL 인증서 및 로드밸런서 생성
 │   ├── cb_delete_preconditions.sh        # 사전조건 리소스 삭제
 │   ├── cb_delete_nova.sh                 # Nova 리소스 삭제
 │   ├── cb_delete_cinder.sh               # Cinder 리소스 삭제
 │   ├── cb_delete_keystone.sh             # Keystone 리소스 삭제
 │   ├── cb_delete_swift.sh                # Swift 리소스 삭제
 │   ├── cb_delete_octavia.sh              # Octavia 리소스 삭제
+│   ├── cb_delete_barbican.sh             # Barbican 리소스 삭제
 │   └── README.md                         # 이 파일
 └── logs/                                 # 로그 디렉토리
     ├── cb_create_preconditions_*.log
@@ -143,6 +145,7 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 4) Keystone                  # 프로젝트 쿼터 제한 테스트
 5) Swift                     # 볼륨 백업 및 복원 테스트
 6) Octavia                   # 로드밸런서 생성 및 관리
+7) Barbican                  # SSL 인증서 업로드 및 SSL 로드밸런서 생성
 0) Back
 ```
 
@@ -259,6 +262,32 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 
 ---
 
+### 7. Barbican ✅
+
+**생성 리소스:**
+- **로컬 인증서 파일 확인**: `certificates/server.pfx` 파일 존재 및 크기 확인
+- **SSL 인증서 업로드 (Barbican)**: 
+  - 로컬 `certificates/server.pfx` 파일을 Barbican에 업로드
+  - Secret 생성 및 Secret ID/Ref 저장
+  - 만료일 설정 (현재 시간 + 1년)
+- **Barbican 인스턴스 1 생성 (DHCP)**: SSL 로드밸런서 백엔드용 인스턴스 1
+- **Barbican 인스턴스 1 ACTIVE 대기**: 인스턴스 1이 준비될 때까지 대기
+- **Barbican 인스턴스 2 생성 (DHCP)**: SSL 로드밸런서 백엔드용 인스턴스 2
+- **Barbican 인스턴스 2 ACTIVE 대기**: 인스턴스 2가 준비될 때까지 대기
+- **인스턴스 IP 주소 조회**: 두 인스턴스의 IP 주소 확인
+- **SSL 로드밸런서 생성 (TERMINATED_HTTPS)**: 
+  - 리스너 생성 (TERMINATED_HTTPS, 포트 443)
+  - SSL 인증서 연결 (`defaultTlsContainerRef` 사용)
+  - 풀 생성 (ROUND_ROBIN 알고리즘, HTTP 프로토콜)
+  - 풀 멤버 생성 (두 인스턴스 연결, 포트 80)
+  - 헬스 모니터 생성 (HTTP 타입)
+
+**사전 준비 사항:**
+- `certificates/server.pfx` 파일이 프로젝트 루트의 `certificates/` 디렉토리에 있어야 합니다.
+- 폐쇄망 환경에서는 인증서 파일을 미리 배치해야 합니다.
+
+---
+
 ## 🗑️ 리소스 삭제
 
 ### 최적화된 삭제 순서
@@ -332,6 +361,14 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 1. Octavia 인스턴스 1 삭제
 2. Octavia 인스턴스 2 삭제
 3. 로드밸런서 삭제
+```
+
+#### Barbican 리소스 삭제 순서
+```bash
+1. Barbican 인스턴스 1 삭제
+2. Barbican 인스턴스 2 삭제
+3. SSL 로드밸런서 삭제
+4. SSL 인증서 Secret 삭제
 ```
 
 ### 삭제 통계
@@ -493,4 +530,4 @@ chmod +x main.sh
 ## 🧾 작성자
 
 - 사업수행1본부/사업품질팀/사업QA파트
-- **최신 업데이트**: 2025-11-04 (v3.0)
+- **최신 업데이트**: 2026-01-14 (v3.1)
