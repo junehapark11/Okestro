@@ -73,9 +73,15 @@ contrabass-3.0.4-automation/
 │   ├── cb_2_delete.sh                # 리소스 삭제
 │   ├── cb_3_delete_all.sh            # 전체 삭제
 │   ├── cb_create_*.sh                # 각 서비스별 생성 스크립트
+│   │   ├── cb_create_barbican.sh     # Barbican SSL 인증서 및 로드밸런서 생성
+│   │   └── ...
 │   ├── cb_delete_*.sh                # 각 서비스별 삭제 스크립트
+│   │   ├── cb_delete_barbican.sh     # Barbican 리소스 삭제
+│   │   └── ...
 │   ├── cb_token_refresh.sh           # 토큰 관리
 │   ├── cb_common.sh                  # 공통 함수
+│   ├── certificates/                 # SSL 인증서 디렉토리
+│   │   └── server.pfx                # SSL 인증서 파일 (폐쇄망용)
 │   └── ids.env                       # 생성된 리소스 ID 저장
 ├── BF_3.0.4.33/                     # BF 3.0.4 모듈
 │   ├── bf_main.sh                    # BF 메인 스크립트
@@ -197,6 +203,7 @@ OpenStack 서비스 자동화 테스트 모듈입니다.
   - Keystone: 프로젝트 쿼터 제한
   - Swift: 볼륨 백업 및 복원
   - Octavia: 로드밸런서 생성
+  - Barbican: SSL 인증서 업로드 및 SSL 로드밸런서 생성 (TERMINATED_HTTPS)
 
 - **리소스 삭제**
   - 의존성 고려 자동 삭제 순서
