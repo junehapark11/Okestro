@@ -120,12 +120,31 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_delete_barbican.sh"
   source "$SCRIPT_DIR/cb_delete_keystone.sh"
   source "$SCRIPT_DIR/cb_delete_swift.sh"
+  source "$SCRIPT_DIR/cb_select_provider.sh"
+  source "$SCRIPT_DIR/cb_select_project.sh"
+  source "$SCRIPT_DIR/cb_select_image.sh"
+
+  # common/env.sh 경로 (선택 값 저장용)
+  CB_ENV_FILE="$(dirname "$SCRIPT_DIR")/common/env.sh"
+  _write_cb_env_var() {
+    local name="$1" val="$2"
+    [[ -z "$val" ]] && return 0
+    if grep -q "^export ${name}=" "$CB_ENV_FILE" 2>/dev/null; then
+      if [[ "$(uname -s)" == "Darwin" ]]; then
+        sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$CB_ENV_FILE" 2>/dev/null || true
+      else
+        sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$CB_ENV_FILE" 2>/dev/null || true
+      fi
+    else
+      echo "export ${name}=\"${val}\"" >> "$CB_ENV_FILE"
+    fi
+    source "$CB_ENV_FILE" 2>/dev/null || true
+  }
+
+  # PROVIDER_ID, PROJECT_ID, IMAGE_ID는 env.sh에 설정하여 사용 (토큰 데몬 등에서 필요)
 
   # ────────────────────────────────────────────────
   # Step 3: Contrabass 작업 메뉴 루프
-  # - 자원 생성/삭제 기능 선택
-  # - 5: Select Env로 돌아가기 (return 0)
-  # - 0: main.sh로 완전히 돌아가기 (return 2)
   # ────────────────────────────────────────────────
   while true; do
     cat <<EOF

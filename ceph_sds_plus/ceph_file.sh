@@ -42,16 +42,26 @@ create_file_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -382,8 +392,15 @@ create_file_resources() {
     echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
+    echo "# ====== Provider & Cluster ======"
+    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
+    echo ""
     echo "# ====== Management ======"
-    echo "export MGMT_DAEMON_NAME=\"${MGMT_DAEMON_NAME:-}\""
+    echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
+    echo "export MGMT_MDS_SERVICE_NAME=\"${MGMT_MDS_SERVICE_NAME:-}\""
+    echo "export MGMT_RGW_SERVICE_NAME=\"${MGMT_RGW_SERVICE_NAME:-}\""
     echo ""
     echo "# ====== Cluster ======"
     echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
@@ -471,16 +488,26 @@ delete_file_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -556,8 +583,15 @@ delete_file_resources() {
       echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
       echo ""
+      echo "# ====== Provider & Cluster ======"
+      echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+      echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+      echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
+      echo ""
       echo "# ====== Management ======"
-      echo "export MGMT_DAEMON_NAME=\"${MGMT_DAEMON_NAME:-}\""
+      echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
+      echo "export MGMT_MDS_SERVICE_NAME=\"${MGMT_MDS_SERVICE_NAME:-}\""
+      echo "export MGMT_RGW_SERVICE_NAME=\"${MGMT_RGW_SERVICE_NAME:-}\""
       echo ""
       echo "# ====== Cluster ======"
       echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""

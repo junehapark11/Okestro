@@ -226,6 +226,9 @@ EOF
       echo "1) 환경변수 설정 (새로 입력)"
       echo "2) 기존 설정 사용"
       echo "3) 현재 설정 확인"
+      if [[ "$PRODUCT" == "CONTRABASS" ]]; then
+        echo "4) 공급자 / 프로젝트 / 이미지 설정"
+      fi
       echo "0) ❮❮ 뒤로가기"
       echo ""
       read -rp "Select> " env_setup_choice
@@ -259,6 +262,73 @@ EOF
           echo ""
           read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다. > " _
           ;;
+        4)
+          if [[ "$PRODUCT" != "CONTRABASS" ]]; then
+            echo "❌ Invalid input."
+            sleep 1
+          else
+            # CONTRABASS: 공급자 → 프로젝트 → 이미지 선택 후 env.sh에 저장
+            # (토큰 발급은 하지 않음. cb_token_refresh는 PROJECT_ID/PROVIDER_ID를 요구해 4번 시점에는 없음)
+            source ./common/env.sh 2>/dev/null || true
+            ENV_FILE="./common/env.sh"
+            _write_env_var() {
+              local name="$1" val="$2"
+              [[ -z "$val" ]] && return 0
+              if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
+                if [[ "$(uname -s)" == "Darwin" ]]; then
+                  sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                else
+                  sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                fi
+              else
+                echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
+              fi
+              source "$ENV_FILE" 2>/dev/null || true
+            }
+            source ./contrabass_3.0.4/cb_select_provider.sh
+            source ./contrabass_3.0.4/cb_select_project.sh
+            source ./contrabass_3.0.4/cb_select_image.sh
+            echo ""
+            echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 저장됩니다)"
+            if ! select_contrabass_provider; then
+              echo "❌ 공급자 선택이 완료되지 않았습니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var PROVIDER_ID "$PROVIDER_ID"
+            echo "→ env.sh에 PROVIDER_ID 반영됨"
+            echo ""
+            echo "📌 2/3 프로젝트 선택"
+            select_contrabass_project
+            prc=$?
+            if [[ $prc -eq 2 ]]; then
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            if [[ $prc -ne 0 ]]; then
+              echo "❌ 프로젝트 선택이 완료되지 않았습니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var PROJECT_ID "$PROJECT_ID"
+            echo "→ env.sh에 PROJECT_ID 반영됨"
+            echo ""
+            echo "📌 3/3 이미지 선택"
+            if ! select_contrabass_image; then
+              if [[ ${?} -eq 2 ]]; then
+                read -rp "Press Enter to continue..." _
+                continue
+              fi
+              echo "❌ 이미지 선택이 완료되지 않았습니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var IMAGE_ID "$IMAGE_ID"
+            echo "→ env.sh에 IMAGE_ID 반영됨"
+            echo "✅ 공급자 / 프로젝트 / 이미지 설정이 완료되었습니다."
+            read -rp "Press Enter to continue..." _
+          fi
+          ;;
         0)
           break ;; # 뒤로가기
         *)
@@ -275,9 +345,69 @@ EOF
           clear
           echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
           
+          source ./common/env.sh
+          # 1) 새로 입력 후에만 공급자/프로젝트/이미지 선택. 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
+          if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
+            ENV_FILE="./common/env.sh"
+            _write_env_var() {
+              local name="$1" val="$2"
+              [[ -z "$val" ]] && return 0
+              if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
+                if [[ "$(uname -s)" == "Darwin" ]]; then
+                  sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                else
+                  sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                fi
+              else
+                echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
+              fi
+              source "$ENV_FILE"
+            }
+            source ./contrabass_3.0.4/cb_select_provider.sh
+            source ./contrabass_3.0.4/cb_select_project.sh
+            source ./contrabass_3.0.4/cb_select_image.sh
+            echo ""
+            echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
+            if ! select_contrabass_provider; then
+              echo "❌ 공급자 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var PROVIDER_ID "$PROVIDER_ID"
+            echo "→ env.sh에 PROVIDER_ID 반영됨"
+            echo ""
+            echo "📌 2/3 프로젝트 선택"
+            select_contrabass_project
+            prc=$?
+            if [[ $prc -eq 2 ]]; then
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            if [[ $prc -ne 0 ]]; then
+              echo "❌ 프로젝트 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var PROJECT_ID "$PROJECT_ID"
+            echo "→ env.sh에 PROJECT_ID 반영됨"
+            echo ""
+            echo "📌 3/3 이미지 선택"
+            if ! select_contrabass_image; then
+              rc=$?
+              if [[ $rc -eq 2 ]]; then
+                read -rp "Press Enter to continue..." _
+                continue
+              fi
+              echo "❌ 이미지 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var IMAGE_ID "$IMAGE_ID"
+            echo "→ env.sh에 IMAGE_ID 반영됨"
+            echo ""
+          fi
           # 토큰 데몬 자동 시작
           echo "🔄 [TOKEN] Starting automatic token management..."
-          source ./common/env.sh
           start_contrabass_token_daemon
           # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
           source ./common/env.sh

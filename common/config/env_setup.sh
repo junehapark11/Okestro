@@ -149,11 +149,10 @@ get_required_vars_for_product() {
     vars+=("DOMAIN")
     vars+=("COOKIE_HEADER")
     vars+=("ACCESS_TOKEN")
-    # REFRESH_TOKEN은 자동으로 입력되므로 제외
     vars+=("USER_ID")
     vars+=("PASSWORD_BASE64")
-    vars+=("PROJECT_ID")
     vars+=("PROVIDER_ID")
+    vars+=("PROJECT_ID")
     vars+=("IMAGE_ID")
   elif [[ "$product" == "BF" ]]; then
     vars+=("BF_DOMAIN")
@@ -349,7 +348,6 @@ input_env_values() {
   fi
   
   clear
-  # Location 설정
   local location_text="환경변수 설정"
   if [[ -n "$auth_mode" ]]; then
     if [[ "$auth_mode" == "COOKIE_HEADER" ]]; then
@@ -440,13 +438,12 @@ input_env_values() {
   if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
     local filtered_vars=()
     for var in "${vars[@]}"; do
-      # 선택한 모드의 변수만 포함
       if [[ "$auth_mode" == "COOKIE_HEADER" && "$var" == "ACCESS_TOKEN" ]]; then
-        continue  # ACCESS_TOKEN 제외
+        continue
       elif [[ "$auth_mode" == "ACCESS_TOKEN" && "$var" == "COOKIE_HEADER" ]]; then
-        continue  # COOKIE_HEADER 제외
+        continue
       else
-        filtered_vars+=("$var")  # 나머지는 모두 포함
+        filtered_vars+=("$var")
       fi
     done
     vars=("${filtered_vars[@]}")
@@ -661,11 +658,7 @@ input_env_values() {
   # Location 설정
   local complete_location="환경변수 입력 완료"
   if [[ -n "$auth_mode" ]]; then
-    if [[ "$auth_mode" == "COOKIE_HEADER" ]]; then
-      complete_location="COOKIE_HEADER 인증모드"
-    elif [[ "$auth_mode" == "ACCESS_TOKEN" ]]; then
-      complete_location="ACCESS_TOKEN 인증모드"
-    fi
+    [[ "$auth_mode" == "USER_PASSWORD" ]] && complete_location="CMP (ID/비밀번호)" || complete_location="BF (액세스 토큰)"
   fi
   print_header "$complete_location"
   echo "📍 제품: $product ｜ 환경 설정"

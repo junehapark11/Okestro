@@ -42,16 +42,26 @@ create_management_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -175,11 +185,149 @@ create_management_resources() {
   echo "──────────────────────────────────────────────────────────"
   ((total++))
   
+  # 사용 중인 RGW 포트 확인 (참고용으로만 표시)
+  echo ""
+  echo "[INFO] 사용 중인 RGW 포트 확인 중..."
+  local -a used_ports=()
+  local port_info_found=false
+  
+  # RGW Gateway 목록 API 호출하여 포트 정보 확인
+  local gateway_list_resp
+  gateway_list_resp=$(curl -ks -X GET "$DOMAIN/rgw/gateway/list?provider=$PROVIDER_ID" \
+    -H "Content-Type: application/json" \
+    -H "X-Provider-Id: $PROVIDER_ID" \
+    -H "X-User-Id: $USER_ID" \
+    -H "X-Session-Id: $session_id" \
+    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
+  
+  if ! echo "$gateway_list_resp" | grep -q "curl:"; then
+    # 응답에서 포트 정보 추출 (여러 필드명 시도)
+    if echo "$gateway_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
+      local data_count=$(echo "$gateway_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
+      echo "   → $data_count개의 RGW Gateway 발견"
+      
+      for ((i=0; i<data_count; i++)); do
+        # 여러 가능한 포트 필드명 시도
+        local port=$(echo "$gateway_list_resp" | $JQ_CMD -r ".data[$i].port // .data[$i].frontendPort // .data[$i].rgwPort // .data[$i].portNumber // .data[$i].servicePort // .data[$i].frontend_config.port // empty" 2>/dev/null)
+        if [[ -n "$port" && "$port" != "null" && "$port" != "" ]]; then
+          # 포트가 숫자인지 확인
+          if [[ "$port" =~ ^[0-9]+$ ]]; then
+            used_ports+=("$port")
+            port_info_found=true
+            echo "   → 사용 중인 포트 발견: $port"
+          fi
+        fi
+      done
+    fi
+  fi
+  
+  # 포트 정보를 찾지 못한 경우 다른 API 시도
+  if [[ "$port_info_found" == false ]]; then
+    # /cluster/service API로 RGW 서비스 목록 조회 시도
+    local service_list_resp
+    service_list_resp=$(curl -ks -X GET "$DOMAIN/cluster/service?provider=$PROVIDER_ID&serviceType=rgw" \
+      -H "Content-Type: application/json" \
+      -H "X-Provider-Id: $PROVIDER_ID" \
+      -H "X-User-Id: $USER_ID" \
+      -H "X-Session-Id: $session_id" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
+    
+    if ! echo "$service_list_resp" | grep -q "curl:"; then
+      if echo "$service_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
+        local service_count=$(echo "$service_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
+        if [[ $service_count -gt 0 ]]; then
+          echo "   → $service_count개의 RGW 서비스 발견"
+          
+          # 서비스 목록에서도 포트 정보 추출 시도
+          for ((i=0; i<service_count; i++)); do
+            local port=$(echo "$service_list_resp" | $JQ_CMD -r ".data[$i].port // .data[$i].spec.port // .data[$i].serviceSpec.port // empty" 2>/dev/null)
+            if [[ -n "$port" && "$port" != "null" && "$port" != "" && "$port" =~ ^[0-9]+$ ]]; then
+              used_ports+=("$port")
+              port_info_found=true
+              echo "   → 사용 중인 포트 발견: $port"
+            fi
+          done
+        fi
+      fi
+    fi
+  fi
+  
+  # 사용자로부터 포트 입력 받기
+  echo ""
+  echo "======================================================================"
+  echo "RGW 서비스 포트 설정"
+  echo "======================================================================"
+  echo ""
+  
+  if [[ "$port_info_found" == true && ${#used_ports[@]} -gt 0 ]]; then
+    echo "⚠️  사용 중인 포트: ${used_ports[*]}"
+    echo "   위 포트는 피해서 입력해주세요."
+    echo ""
+  else
+    echo "ℹ️  사용 중인 포트 정보를 확인할 수 없습니다."
+    echo "   포트 충돌을 피하기 위해 다른 포트를 사용하는 것을 권장합니다."
+    echo ""
+  fi
+  
+  local available_port=""
+  while true; do
+    read -rp "RGW 서비스 포트를 입력하세요 (기본값: 8080): " port_input
+    
+    # 입력이 없으면 기본값 사용
+    if [[ -z "$port_input" ]]; then
+      available_port="8080"
+      echo "   → 기본값 8080 사용"
+      break
+    fi
+    
+    # 숫자인지 확인
+    if [[ ! "$port_input" =~ ^[0-9]+$ ]]; then
+      echo "   ❌ 숫자만 입력 가능합니다."
+      continue
+    fi
+    
+    # 포트 범위 확인 (1-65535)
+    if [[ "$port_input" -lt 1 || "$port_input" -gt 65535 ]]; then
+      echo "   ❌ 포트는 1-65535 범위여야 합니다."
+      continue
+    fi
+    
+    # 사용 중인 포트인지 확인
+    local is_used=false
+    for used_port in "${used_ports[@]}"; do
+      if [[ "$used_port" == "$port_input" ]]; then
+        is_used=true
+        break
+      fi
+    done
+    
+    if [[ "$is_used" == true ]]; then
+      echo "   ⚠️  포트 $port_input는 이미 사용 중입니다."
+      read -rp "   그래도 사용하시겠습니까? (y/N): " confirm
+      if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        available_port="$port_input"
+        break
+      else
+        continue
+      fi
+    else
+      available_port="$port_input"
+      break
+    fi
+  done
+  
   local rgw_service_id="bqa-rgw-${TS}"
   local rgw_service_name="rgw.${rgw_service_id}"
   echo "→ Service ID: $rgw_service_id"
   echo "→ Service Name: $rgw_service_name"
+  echo "→ 입력한 포트: $available_port (참고: API가 포트를 자동 할당할 수 있음)"
+  echo ""
+  echo "[INFO] RGW 서비스 생성 중..."
+  echo "   참고: RGW 서비스 생성 API는 포트를 직접 지정하지 않습니다."
+  echo "   포트는 서비스 생성 후 Ceph가 자동으로 할당합니다."
+  echo ""
   
+  # RGW 서비스 생성 (포트 필드 없이 - API가 포트를 지원하지 않음)
   resp=$(curl -ks -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
     -H "Content-Type: application/json" \
     -H "X-Provider-Id: $PROVIDER_ID" \
@@ -237,6 +385,11 @@ create_management_resources() {
     echo "#!/bin/bash"
     echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
+    echo ""
+    echo "# ====== Provider & Cluster ======"
+    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
     echo ""
     echo "# ====== Management ======"
     echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
@@ -323,16 +476,26 @@ delete_management_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -480,12 +643,73 @@ delete_management_resources() {
   fi
   
   # ids.env 업데이트 (삭제된 리소스 제거)
+  # 주의: source "$IDS_FILE"를 다시 하지 않음 - 삭제 성공 후 비운 변수들이 다시 채워지는 것을 방지
   if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
+    # 기존 ids.env에서 다른 카테고리 값만 읽어오기 (Management는 현재 변수 값 사용)
+    local existing_provider_id=""
+    local existing_cluster_id=""
+    local existing_pool_name=""
+    local existing_ec_profile=""
+    local existing_erasure_pool=""
+    local existing_block_image=""
+    local existing_block_pool=""
+    local existing_block_snapshot=""
+    local existing_object_user=""
+    local existing_object_daemon=""
+    local existing_object_role=""
+    local existing_object_bucket=""
+    local existing_file_fs=""
+    
+    # 기존 파일에서 다른 카테고리 값 추출 (Management 제외)
+    if grep -q "SELECTED_PROVIDER_ID=" "$IDS_FILE"; then
+      existing_provider_id=$(grep "^export SELECTED_PROVIDER_ID=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "CEPH_CLUSTER_ID=" "$IDS_FILE"; then
+      existing_cluster_id=$(grep "^export CEPH_CLUSTER_ID=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "CLUSTER_POOL_NAME=" "$IDS_FILE"; then
+      existing_pool_name=$(grep "^export CLUSTER_POOL_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "CLUSTER_EC_PROFILE_NAME=" "$IDS_FILE"; then
+      existing_ec_profile=$(grep "^export CLUSTER_EC_PROFILE_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "CLUSTER_ERASURE_POOL_NAME=" "$IDS_FILE"; then
+      existing_erasure_pool=$(grep "^export CLUSTER_ERASURE_POOL_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "BLOCK_IMAGE_NAME=" "$IDS_FILE"; then
+      existing_block_image=$(grep "^export BLOCK_IMAGE_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "BLOCK_IMAGE_POOL=" "$IDS_FILE"; then
+      existing_block_pool=$(grep "^export BLOCK_IMAGE_POOL=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "BLOCK_SNAPSHOT_NAME=" "$IDS_FILE"; then
+      existing_block_snapshot=$(grep "^export BLOCK_SNAPSHOT_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "OBJECT_USER_UID=" "$IDS_FILE"; then
+      existing_object_user=$(grep "^export OBJECT_USER_UID=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "OBJECT_DAEMON_NAME=" "$IDS_FILE"; then
+      existing_object_daemon=$(grep "^export OBJECT_DAEMON_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "OBJECT_ROLE_NAME=" "$IDS_FILE"; then
+      existing_object_role=$(grep "^export OBJECT_ROLE_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "OBJECT_BUCKET_NAME=" "$IDS_FILE"; then
+      existing_object_bucket=$(grep "^export OBJECT_BUCKET_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    if grep -q "FILE_FS_NAME=" "$IDS_FILE"; then
+      existing_file_fs=$(grep "^export FILE_FS_NAME=" "$IDS_FILE" | sed 's/.*="\(.*\)"/\1/')
+    fi
+    
     {
       echo "#!/bin/bash"
       echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
+      echo ""
+      echo "# ====== Provider & Cluster ======"
+      echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-$existing_provider_id}\""
+      echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-$existing_provider_id}\""
+      echo "export CEPH_CLUSTER_ID=\"${existing_cluster_id}\""
       echo ""
       echo "# ====== Management ======"
       echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
@@ -493,24 +717,26 @@ delete_management_resources() {
       echo "export MGMT_RGW_SERVICE_NAME=\"${MGMT_RGW_SERVICE_NAME:-}\""
       echo ""
       echo "# ====== Cluster ======"
-      echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-      echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-      echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
+      echo "export CLUSTER_POOL_NAME=\"${existing_pool_name}\""
+      echo "export CLUSTER_EC_PROFILE_NAME=\"${existing_ec_profile}\""
+      echo "export CLUSTER_ERASURE_POOL_NAME=\"${existing_erasure_pool}\""
       echo ""
       echo "# ====== Block ======"
-      echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-      echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
-      echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
+      echo "export BLOCK_IMAGE_NAME=\"${existing_block_image}\""
+      echo "export BLOCK_IMAGE_POOL=\"${existing_block_pool}\""
+      echo "export BLOCK_SNAPSHOT_NAME=\"${existing_block_snapshot}\""
       echo ""
       echo "# ====== Object ======"
-      echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
-      echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
-      echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
-      echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
+      echo "export OBJECT_USER_UID=\"${existing_object_user}\""
+      echo "export OBJECT_DAEMON_NAME=\"${existing_object_daemon}\""
+      echo "export OBJECT_ROLE_NAME=\"${existing_object_role}\""
+      echo "export OBJECT_BUCKET_NAME=\"${existing_object_bucket}\""
       echo ""
       echo "# ====== File ======"
-      echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
+      echo "export FILE_FS_NAME=\"${existing_file_fs}\""
     } > "$IDS_FILE"
+    
+    echo "✅ ids.env 업데이트 완료 (삭제된 Management 리소스 제거됨)"
   fi
   
   # 결과 출력

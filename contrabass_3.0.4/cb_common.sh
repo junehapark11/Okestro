@@ -59,11 +59,11 @@ source "$(dirname "$SCRIPT_DIR")/common/common_check.sh"
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
 
-  if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && (-n "$COOKIE_HEADER" || -n "$ACCESS_TOKEN") ]]; then
+  if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && -n "$PROVIDER_ID" && (-n "$COOKIE_HEADER" || -n "$ACCESS_TOKEN") ]]; then
     echo "✅ 환경 변수 로딩 완료: env.sh"
     echo ""
   else
-    echo "❌ DOMAIN, PROJECT_ID, (COOKIE_HEADER 또는 ACCESS_TOKEN)이 필요합니다."
+    echo "❌ DOMAIN, PROJECT_ID, PROVIDER_ID, (COOKIE_HEADER 또는 ACCESS_TOKEN)이 필요합니다."
     echo ""
     exit 1
   fi

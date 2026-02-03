@@ -42,16 +42,26 @@ create_cluster_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -224,6 +234,11 @@ create_cluster_resources() {
     echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
+    echo "# ====== Provider & Cluster ======"
+    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
+    echo ""
     echo "# ====== Cluster ======"
     echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
     echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
@@ -231,12 +246,22 @@ create_cluster_resources() {
     echo ""
     echo "# ====== Block ======"
     echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
+    echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
+    echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
     echo ""
     echo "# ====== Object ======"
+    echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
+    echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
+    echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
     echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
+    echo "export OBJECT_BUCKET_ID=\"${OBJECT_BUCKET_ID:-}\""
     echo ""
     echo "# ====== File ======"
     echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
+    echo "export FILE_FS_ID=\"${FILE_FS_ID:-}\""
+    echo "export FILE_VOLGROUP_NAME=\"${FILE_VOLGROUP_NAME:-}\""
+    echo "export FILE_SUBVOL_NAME=\"${FILE_SUBVOL_NAME:-}\""
+    echo "export FILE_SNAPSHOT_NAME=\"${FILE_SNAPSHOT_NAME:-}\""
   } > "$IDS_FILE"
   
   echo "→ CLUSTER_POOL_NAME=$CLUSTER_POOL_NAME"
@@ -300,16 +325,26 @@ delete_cluster_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-

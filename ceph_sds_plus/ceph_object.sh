@@ -51,35 +51,62 @@ select_rgw_daemon() {
     return 1
   fi
   
-  # 응답에서 고유한 daemonName 추출 (id 필드에 데몬 이름이 있음)
+  # 응답에서 daemonName과 zonegroupName 추출 (id 필드에 데몬 이름이 있음)
   local -a daemon_names=()
+  local -a daemon_zonegroups=()  # zonegroupName 저장용 배열
   local daemon_count
   
   # .data 배열이 있는지 확인
   if echo "$gateway_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
-    # .data 배열의 각 요소에서 id 추출
+    # .data 배열의 각 요소에서 id와 zonegroupName 추출
     local data_count=$(echo "$gateway_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
     echo "   응답에 $data_count개의 Gateway 항목이 있습니다."
     
-    # 각 항목에서 id 추출
+    # 각 항목에서 id와 zonegroupName 추출
     for ((i=0; i<data_count; i++)); do
       local daemon_id=$(echo "$gateway_list_resp" | $JQ_CMD -r ".data[$i].id // empty" 2>/dev/null)
+      local zonegroup_name=$(echo "$gateway_list_resp" | $JQ_CMD -r ".data[$i].zonegroupName // empty" 2>/dev/null)
+      
       if [[ -n "$daemon_id" && "$daemon_id" != "null" && "$daemon_id" != "" ]]; then
         daemon_names+=("$daemon_id")
+        # zonegroupName이 없으면 빈 문자열로 저장
+        if [[ -z "$zonegroup_name" || "$zonegroup_name" == "null" ]]; then
+          zonegroup_name=""
+        fi
+        daemon_zonegroups+=("$zonegroup_name")
       fi
     done
   fi
   
-  # 중복 제거 및 정렬
+  # 중복 제거 및 정렬 (id와 zonegroupName을 함께 관리)
   if [[ ${#daemon_names[@]} -gt 0 ]]; then
-    # 배열을 정렬하고 중복 제거
+    # 배열을 정렬하고 중복 제거 (id 기준)
     local -a unique_daemons=()
-    for daemon in $(printf '%s\n' "${daemon_names[@]}" | sort -u); do
-      if [[ -n "$daemon" && "$daemon" != "null" ]]; then
+    local -a unique_zonegroups=()
+    local -a seen_ids=()
+    
+    for ((i=0; i<${#daemon_names[@]}; i++)); do
+      local daemon="${daemon_names[$i]}"
+      local zonegroup="${daemon_zonegroups[$i]}"
+      local is_duplicate=false
+      
+      # 중복 체크
+      for seen_id in "${seen_ids[@]}"; do
+        if [[ "$seen_id" == "$daemon" ]]; then
+          is_duplicate=true
+          break
+        fi
+      done
+      
+      if [[ "$is_duplicate" == false ]]; then
         unique_daemons+=("$daemon")
+        unique_zonegroups+=("$zonegroup")
+        seen_ids+=("$daemon")
       fi
     done
+    
     daemon_names=("${unique_daemons[@]}")
+    daemon_zonegroups=("${unique_zonegroups[@]}")
   fi
   
   daemon_count=${#daemon_names[@]}
@@ -87,8 +114,12 @@ select_rgw_daemon() {
   # 디버깅: 추출된 데몬 목록 확인
   if [[ $daemon_count -gt 0 ]]; then
     echo "   [OK] $daemon_count개의 데몬을 찾았습니다:"
-    for daemon in "${daemon_names[@]}"; do
-      echo "      - $daemon"
+    for ((i=0; i<daemon_count; i++)); do
+      local display_name="${daemon_names[$i]}"
+      if [[ -n "${daemon_zonegroups[$i]}" ]]; then
+        display_name="${daemon_names[$i]} (${daemon_zonegroups[$i]})"
+      fi
+      echo "      - $display_name"
     done
   else
     echo "   [WARN] 데몬 추출 실패"
@@ -107,7 +138,7 @@ select_rgw_daemon() {
     return 1
   fi
   
-  # 사용자에게 데몬 선택 메뉴 표시
+  # 사용자에게 데몬 선택 메뉴 표시 (zonegroupName 포함)
   echo ""
   echo "┌────────────────────────────────────────────────────────────┐"
   echo "│ 사용 가능한 RGW 데몬 목록                                  │"
@@ -115,9 +146,12 @@ select_rgw_daemon() {
   echo ""
   
   local i=1
-  for daemon in "${daemon_names[@]}"; do
-    printf " %2d) %s\n" "$i" "$daemon"
-    ((i++))
+  for ((i=0; i<daemon_count; i++)); do
+    local display_name="${daemon_names[$i]}"
+    if [[ -n "${daemon_zonegroups[$i]}" ]]; then
+      display_name="${daemon_names[$i]} (${daemon_zonegroups[$i]})"
+    fi
+    printf " %2d) %s\n" "$((i+1))" "$display_name"
   done
   echo ""
   printf "  0) 수동 입력\n"
@@ -130,13 +164,18 @@ select_rgw_daemon() {
       read -rp "RGW 데몬 이름을 직접 입력하세요: " manual_daemon
       if [[ -n "$manual_daemon" ]]; then
         selected_daemon="$manual_daemon"
+        # 수동 입력 시 zonegroupName은 빈 값
+        export SELECTED_ZONEGROUP_NAME=""
         break
       else
         echo "❌ 입력이 비어있습니다."
         continue
       fi
     elif [[ "$daemon_choice" =~ ^[0-9]+$ ]] && [[ "$daemon_choice" -ge 1 && "$daemon_choice" -le $daemon_count ]]; then
-      selected_daemon="${daemon_names[$((daemon_choice-1))]}"
+      local selected_index=$((daemon_choice-1))
+      selected_daemon="${daemon_names[$selected_index]}"
+      # 선택한 데몬의 zonegroupName 저장
+      export SELECTED_ZONEGROUP_NAME="${daemon_zonegroups[$selected_index]}"
       break
     else
       echo "❌ 잘못된 선택입니다. 1-$daemon_count 또는 0을 입력하세요."
@@ -144,7 +183,11 @@ select_rgw_daemon() {
   done
   
   if [[ -n "$selected_daemon" ]]; then
-    echo "[OK] 선택된 데몬: $selected_daemon"
+    local display_selected="$selected_daemon"
+    if [[ -n "$SELECTED_ZONEGROUP_NAME" ]]; then
+      display_selected="$selected_daemon ($SELECTED_ZONEGROUP_NAME)"
+    fi
+    echo "[OK] 선택된 데몬: $display_selected"
     # 전역 변수에 저장 (호출자가 사용할 수 있도록)
     export SELECTED_RGW_DAEMON="$selected_daemon"
     echo "$selected_daemon"
@@ -185,16 +228,26 @@ create_object_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "[OK] 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -224,8 +277,15 @@ create_object_resources() {
   fi
   
   export RGW_DAEMON_NAME="$selected_daemon"
+  # 선택한 데몬의 zonegroupName도 저장
+  local selected_zonegroup="${SELECTED_ZONEGROUP_NAME:-}"
+  export SELECTED_ZONEGROUP_NAME="$selected_zonegroup"
+  
   echo ""
   echo "[OK] 선택된 RGW 데몬: $RGW_DAEMON_NAME"
+  if [[ -n "$selected_zonegroup" ]]; then
+    echo "[OK] 선택된 Zonegroup: $selected_zonegroup"
+  fi
   echo ""
   
   # 로그 파일로 다시 리다이렉트
@@ -388,10 +448,16 @@ create_object_resources() {
   else
     local bucket_name="bqa-bucket-${TS}"
     local daemon_name="${OBJECT_DAEMON_NAME:-$RGW_DAEMON_NAME}"
+    # zonegroupName이 있으면 사용, 없으면 기본값 "default"
+    local zonegroup_name="${SELECTED_ZONEGROUP_NAME:-default}"
     
-    echo "→ Bucket Name: $bucket_name"
-    echo "→ User UID: $OBJECT_USER_UID"
-    echo "→ Daemon Name: $daemon_name"
+    echo ""
+    echo "📋 버킷 생성 정보:"
+    echo "   → Bucket Name: $bucket_name"
+    echo "   → User UID: $OBJECT_USER_UID"
+    echo "   → Daemon Name: $daemon_name"
+    echo "   → Zonegroup: $zonegroup_name"
+    echo ""
     
     local bucket_resp
     bucket_resp=$(curl -ks -X POST "$DOMAIN/rgw/bucket?provider=$PROVIDER_ID" \
@@ -402,7 +468,7 @@ create_object_resources() {
       -H "Authorization: Bearer $ACCESS_TOKEN" \
       -d '{
       "daemonName": "'"$daemon_name"'",
-      "zonegroup": "main_zgzg",
+      "zonegroup": "'"$zonegroup_name"'",
       "bucket": "'"$bucket_name"'",
       "uid": "'"$OBJECT_USER_UID"'",
       "lockEnabled": false,
@@ -521,6 +587,9 @@ create_object_resources() {
     else
       echo "→ Bucket ID: $OBJECT_BUCKET_ID"
       
+      # zonegroupName이 있으면 사용, 없으면 기본값 "default"
+      local zonegroup_name="${SELECTED_ZONEGROUP_NAME:-default}"
+      
       local lifecycle_resp lifecycle_http_code
       lifecycle_resp=$(curl -ks -w "\nHTTP_CODE:%{http_code}" -X PUT "$DOMAIN/rgw/bucket/$OBJECT_BUCKET_NAME?daemonName=$daemon_name&provider=$PROVIDER_ID" \
         -H "Content-Type: application/json" \
@@ -530,7 +599,7 @@ create_object_resources() {
         -H "Authorization: Bearer $ACCESS_TOKEN" \
         -d '{
         "daemonName": "'"$daemon_name"'",
-        "zonegroup": "default",
+        "zonegroup": "'"$zonegroup_name"'",
         "bucketId": "'"$OBJECT_BUCKET_ID"'",
         "uid": "'"$OBJECT_USER_UID"'",
         "versioningState": "Suspended",
@@ -648,6 +717,11 @@ create_object_resources() {
     echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
+    echo "# ====== Provider & Cluster ======"
+    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
+    echo ""
     echo "# ====== Cluster ======"
     echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
     echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
@@ -731,16 +805,26 @@ delete_object_resources() {
   source "$SCRIPT_DIR/../common/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 설정 (CEPH 스크립트용)
-  export PROVIDER_ID="$CEPH_PROVIDER_ID"
+  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  else
+    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+  fi
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "[OK] 토큰 발급 성공"
     source "$SCRIPT_DIR/../common/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
-    # CEPH_PROVIDER_ID를 PROVIDER_ID로 재설정 (source 후 덮어씌워진 경우 대비)
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
+    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
+    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    else
+      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    fi
   else
     echo "❌ 토큰 발급 실패"
     exec 1>&3 3>&-
@@ -904,6 +988,11 @@ delete_object_resources() {
       echo "#!/bin/bash"
       echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
+      echo ""
+      echo "# ====== Provider & Cluster ======"
+      echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
+      echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
+      echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
       echo ""
       echo "# ====== Cluster ======"
       echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""

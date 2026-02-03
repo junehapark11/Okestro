@@ -73,7 +73,11 @@ if [[ -f "$ENV_FILE" ]]; then
   export DOMAIN="$CEPH_DOMAIN"
   
   # CEPH_PROVIDER_ID를 PROVIDER_ID로 별칭 설정 (하위 호환성)
-  if [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
+  # 선택한 Provider ID가 있으면 우선 사용
+  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
+    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
+    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  elif [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
     export PROVIDER_ID="$CEPH_PROVIDER_ID"
   fi
   

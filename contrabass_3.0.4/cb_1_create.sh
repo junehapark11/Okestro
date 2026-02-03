@@ -45,7 +45,7 @@ EOF
     echo ""
 
     case "$resource_choice" in
-      1) 
+      1)
         create_preconditions "$script_start_time"
         ;;
       2) 
