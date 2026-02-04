@@ -43,7 +43,8 @@ get_var_icon() {
 # =============================================================================
 init_env_vars() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    declare -A ENV_VARS
+    # 전역 스코프로 생성해야 입력 값이 유지됨 (bash 4+)
+    declare -gA ENV_VARS
   else
     # 하위 버전 bash: 일반 배열 두 개 사용
     ENV_VAR_NAMES=()
