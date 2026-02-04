@@ -301,7 +301,12 @@ EOF
             source ./contrabass_3.0.4/cb_select_image.sh
             echo ""
             echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
-            if ! select_contrabass_provider; then
+            select_contrabass_provider
+            pvr=$?
+            if [[ $pvr -eq 2 ]]; then
+              continue
+            fi
+            if [[ $pvr -ne 0 ]]; then
               echo "❌ 공급자 선택이 필요합니다."
               read -rp "Press Enter to continue..." _
               continue
@@ -435,7 +440,12 @@ EOF
             }
             echo ""
             echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
-            if ! select_ceph_provider; then
+            select_ceph_provider
+            pvr=$?
+            if [[ $pvr -eq 2 ]]; then
+              continue
+            fi
+            if [[ $pvr -ne 0 ]]; then
               echo "❌ 공급자 선택이 필요합니다."
               read -rp "Press Enter to continue..." _
               continue

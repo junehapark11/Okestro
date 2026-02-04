@@ -147,12 +147,16 @@ select_contrabass_provider() {
   done
   echo ""
   printf "  0) 수동 입력\n"
+  printf "  b) 이전 메뉴로\n"
   echo ""
 
   local selected_provider selected_name
   while true; do
-    read -rp "공급자 선택 (1-$provider_count 또는 0): " provider_choice
+    read -rp "공급자 선택 (1-$provider_count / 0=수동입력 / b=이전메뉴): " provider_choice
 
+    if [[ "$provider_choice" == "b" || "$provider_choice" == "B" ]]; then
+      return 2
+    fi
     if [[ "$provider_choice" == "0" ]]; then
       read -rp "Provider ID를 직접 입력하세요: " manual_provider
       if [[ -n "$manual_provider" ]]; then
@@ -169,7 +173,7 @@ select_contrabass_provider() {
       selected_name="${provider_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 선택입니다. 1-$provider_count 또는 0을 입력하세요."
+      echo "❌ 잘못된 선택입니다. 1-$provider_count, 0, b 중 하나를 입력하세요."
     fi
   done
 
