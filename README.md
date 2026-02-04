@@ -127,7 +127,7 @@ export REFRESH_TOKEN="" # 자동 발급됨
 
 # Contrabass 설정
 export DOMAIN="https://tst.console.bf.okestro.cloud/v1/contrabass/admin"
-export PROJECT_ID="your-project-id"
+export PROJECT_ID="your-project-id"   # 아래 "공급자/프로젝트/이미지 선택"으로도 설정 가능
 export PROVIDER_ID="your-provider-id"
 export IMAGE_ID="your-image-id"
 
@@ -143,6 +143,25 @@ export CEPH_CLUSTER_ID="your-ceph-cluster-id"
 export CEPH_RGW_DAEMON_NAME="your-rgw-daemon-name"
 export CEPH_HOSTS='["host1", "host2", "host3"]'
 ```
+
+#### Contrabass: 공급자 / 프로젝트 / 이미지 선택 후 env.sh 자동 반영
+
+**1) 환경변수 설정 (새로 입력)** → **「새로운 설정을 적용하시겠습니까?」에서 [1] 새로운 설정 적용**을 선택하면,  
+스크립트가 **1/3 공급자 → 2/3 프로젝트 → 3/3 이미지** 순으로 목록을 조회·선택하고, 선택한 값을 **`common/env.sh`**에 자동으로 저장합니다.
+
+- **PROVIDER_ID**: 공급자 목록 API에서 선택한 값이 `env.sh`에 반영됨  
+- **PROJECT_ID**: 선택한 공급자 하위 프로젝트 목록에서 선택한 값이 반영됨  
+- **IMAGE_ID**: 이미지 목록에서 선택한 값이 반영됨  
+
+**사용 API**
+
+| 구분 | API | 비고 |
+|------|-----|------|
+| 공급자 목록 | `GET $DOMAIN/infra/provider` | 선택 시 PROVIDER_ID, PROVIDER_NAME 저장 |
+| 프로젝트 목록 | `GET $DOMAIN/provider/projects/role?page=0&size=2000` | 선택한 공급자의 `data[0].providers[].children[]` 사용. X-Project-Id 사전 불필요 |
+| 이미지 목록 | 이미지 조회 API | 선택 시 IMAGE_ID 저장 |
+
+**2) 기존 설정 사용** 또는 **새로 입력 후 [2] 기존 설정 유지**를 선택하면, 위 선택 단계 없이 `env.sh`에 이미 있는 값을 그대로 사용하고 Create/Delete 메뉴로 진행합니다.
 
 ### 3. 의존성 확인
 
