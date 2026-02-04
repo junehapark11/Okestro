@@ -322,7 +322,7 @@ input_env_values() {
       echo ""
       echo "  1) COOKIE HEADER 모드"
       echo "  2) ACCESS_TOKEN 모드"
-      echo "  0) 이전 메뉴로 돌아가기"
+      echo "  0) 이전항목으로 돌아가기"
       echo ""
       echo -e -n "✨ ${CYAN}선택 (1/2/0):${NC} "
       read -r mode_choice
@@ -369,7 +369,7 @@ input_env_values() {
   echo ""
   echo "💡 [1]: 새로운 설정 적용"
   echo "   [2]: 기존 설정 유지"
-  echo "   [0]: 이전 메뉴로 돌아가기"
+  echo "   [0]: 이전항목으로 돌아가기"
   echo ""
   
   while true; do
@@ -482,8 +482,9 @@ input_env_values() {
     return 1
   fi
   
-  # 각 변수 입력
+  # 각 변수 입력 (확인 화면에서 [0] 이전항목 시 마지막 변수 입력 화면으로 복귀하기 위해 외부 루프)
   local i=0
+  while true; do
   while [[ $i -lt ${#vars[@]} ]]; do
     local var="${vars[$i]}"
     local current_val=""
@@ -653,7 +654,7 @@ input_env_values() {
     fi
   done
   
-  # 마지막 변수 입력 완료 후 화면 정리
+  # 마지막 변수 입력 완료 후 확인 화면
   clear
   # Location 설정
   local complete_location="환경변수 입력 완료"
@@ -693,8 +694,14 @@ input_env_values() {
   if [[ $confirm_result -eq 99 ]]; then
     return 99
   fi
+  if [[ $confirm_result -eq 96 ]]; then
+    i=$((${#vars[@]} - 1))
+    [[ $i -lt 0 ]] && i=0
+    continue
+  fi
   
   return 0
+  done
 }
 
 # =============================================================================
@@ -812,7 +819,7 @@ confirm_env_values() {
   echo ""
   echo "💡 [1]: 확인 (설정 저장)"
   echo "   [2]: 다시 입력"
-  echo "   [0]: 이전 메뉴로 돌아가기"
+  echo "   [0]: 이전 입력항목으로 돌아가기"
   echo ""
   while true; do
     echo -e -n "✨ ${CYAN}위 정보가 정확합니까? (1/2/0):${NC} "
@@ -827,7 +834,7 @@ confirm_env_values() {
       sleep 1
       return 98
     elif [[ "$confirm_answer" == "0" ]]; then
-      return 99
+      return 96
     else
       echo -e "${RED}⚠️ 잘못된 입력입니다. 1, 2, 0 중 하나를 입력해주세요.${NC}"
       sleep 1.5

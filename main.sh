@@ -226,7 +226,7 @@ EOF
       echo "1) 환경변수 설정 (새로 입력)"
       echo "2) 기존 설정 사용"
       echo "3) 현재 설정 확인"
-      echo "0) ❮❮ 뒤로가기"
+      echo "0) ❮❮ 이전항목으로 돌아가기"
       echo ""
       read -rp "Select> " env_setup_choice
       
@@ -239,7 +239,7 @@ EOF
           elif [[ $input_result -eq 98 ]]; then
             continue # 다시 시작
           elif [[ $input_result -eq 99 ]]; then
-            break # 뒤로가기
+            break # 이전항목으로 돌아가기 → 제품 선택 메뉴로
           elif [[ $input_result -eq 0 ]]; then
             break # 성공 - 테스트 진행 (공급자/프로젝트/이미지 선택 진행)
           elif [[ $input_result -eq 97 ]]; then
@@ -262,7 +262,7 @@ EOF
           read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다. > " _
           ;;
         0)
-          break ;; # 뒤로가기
+          break ;; # 이전항목으로 돌아가기
         *)
           echo "❌ Invalid input."
           sleep 1

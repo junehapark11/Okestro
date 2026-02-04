@@ -392,7 +392,7 @@ select_ceph_provider() {
   done
   echo ""
   printf "  0) 수동 입력\n"
-  printf "  b) 이전 메뉴로\n"
+  printf "  b) 이전항목으로 돌아가기\n"
   echo ""
   
   local selected_provider=""
