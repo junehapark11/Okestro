@@ -159,8 +159,8 @@ EOF
 # Contrabass 3.0.4 함수 불러오기
 source ./contrabass_3.0.4/cb_main.sh
 
-# BF 3.0.4.33 함수 불러오기
-source ./BF_3.0.4.33/bf_main.sh
+# BF 3.0.4.23 함수 불러오기
+source ./BF_3.0.4.23/bf_main.sh
 
 # Ceph SDS+ 함수 불러오기
 if [[ -f "./ceph_sds_plus/ceph_main.sh" ]]; then
@@ -366,7 +366,7 @@ EOF
           ;;
         2)
           clear
-          echo "🚀 [INFO] Running BF 3.0.4.33 Test with Auto Token Management..."
+          echo "🚀 [INFO] Running BF 3.0.4.23 Test with Auto Token Management..."
           
           # 토큰 데몬 자동 시작
           echo "🔄 [TOKEN] Starting automatic token management..."
@@ -375,8 +375,8 @@ EOF
           # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
           source ./common/env.sh
           
-          # BF 3.0.4.33 실행
-          cd BF_3.0.4.33
+          # BF 3.0.4.23 실행
+          cd BF_3.0.4.23
           # bf_main 호출 전 env.sh 다시 로드 (최신 토큰 반영)
           source ../common/env.sh
           while true; do

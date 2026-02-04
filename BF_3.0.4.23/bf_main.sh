@@ -1,5 +1,5 @@
 #!/bin/bash
-# BF 3.0.4.33 기능 테스트 메인 스크립트
+# BF 3.0.4.23 기능 테스트 메인 스크립트
 # - Contrabass 스크립트 패턴 참고
 # - 관리자 로그인 확인 테스트 포함
 
@@ -118,7 +118,7 @@ bf_main() {
     clear
     cat <<EOF
 ----------------------------------------------------------------------
-▶ MAIN MENU > BF 3.0.4.33 TEST
+▶ MAIN MENU > BF 3.0.4.23 TEST
 
  1) Create Resources (기능 테스트 실행)
  2) Back
@@ -2324,7 +2324,7 @@ EOF
     total_line=$(printf "%-15s : %2d" "Total" "$total")
   fi
 
-  echo "=🛠️ BF 3.0.4.33 관리자 로그인 테스트 요약 ==================="
+  echo "=🛠️ BF 3.0.4.23 관리자 로그인 테스트 요약 ==================="
   echo "Timestamp       : $current_time"
   printf "%-15s : %02d:%02d:%02d\n" "Elapsed Time" "$hours" "$minutes" "$seconds"
   echo "$total_line"
