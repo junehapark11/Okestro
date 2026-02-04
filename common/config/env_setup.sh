@@ -819,7 +819,7 @@ confirm_env_values() {
   echo ""
   echo "💡 [1]: 확인 (설정 저장)"
   echo "   [2]: 다시 입력"
-  echo "   [0]: 이전 입력항목으로 돌아가기"
+  echo "   [0]: 이전 항목으로 돌아가기"
   echo ""
   while true; do
     echo -e -n "✨ ${CYAN}위 정보가 정확합니까? (1/2/0):${NC} "
