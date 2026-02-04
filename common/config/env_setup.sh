@@ -690,6 +690,9 @@ input_env_values() {
   if [[ $confirm_result -eq 98 ]]; then
     return 98
   fi
+  if [[ $confirm_result -eq 99 ]]; then
+    return 99
+  fi
   
   return 0
 }

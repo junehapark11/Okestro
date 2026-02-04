@@ -404,6 +404,47 @@ EOF
             continue
           fi
           
+          source ./common/env.sh
+          # 기존 설정 사용/유지 시 Provider 없으면 에러 후 환경설정으로 복귀 (선택 화면 없음)
+          if [[ "$env_setup_choice" != "1" || $input_result -ne 0 ]]; then
+            if [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
+              echo ""
+              echo "❌ Provider가 설정되지 않았습니다."
+              echo "   환경설정(1번)을 선택한 뒤, [1] 새로운 설정 적용을 통해 공급자(Provider)를 선택해주세요."
+              echo ""
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+          fi
+          # 1) 새로 입력 후 [1] 새로운 설정 적용 선택 시에만 공급자(Provider) 선택. [2] 기존 설정 유지 또는 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
+          if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
+            ENV_FILE="./common/env.sh"
+            _write_env_var() {
+              local name="$1" val="$2"
+              [[ -z "$val" ]] && return 0
+              if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
+                if [[ "$(uname -s)" == "Darwin" ]]; then
+                  sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                else
+                  sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                fi
+              else
+                echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
+              fi
+              source "$ENV_FILE"
+            }
+            echo ""
+            echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
+            if ! select_ceph_provider; then
+              echo "❌ 공급자 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID"
+            echo "→ env.sh에 CEPH_PROVIDER_ID 반영됨"
+            echo ""
+          fi
+          
           # 토큰 데몬 자동 시작
           echo "🔄 [TOKEN] Starting automatic token management..."
           source ./common/env.sh

@@ -650,138 +650,36 @@ ceph_main() {
   # 환경변수 로딩 (Provider 선택 전 기본 환경 변수만)
   source "$SCRIPT_DIR/../common/env.sh"
   
-  # Provider 선택 (무조건 선택 화면 표시)
-  clear
-  print_header "CEPH SDS+ - PROVIDER SELECTION"
-  
-  # 이전 Provider ID 초기화 (새로운 선택을 위해)
-  unset SELECTED_PROVIDER_ID
-  unset CEPH_PROVIDER_ID
-  unset PROVIDER_ID
-  
-  if ! select_ceph_provider; then
-    echo "❌ Provider 선택이 취소되었거나 유효하지 않습니다."
+  # 환경설정에서 이미 CEPH_PROVIDER_ID가 설정된 경우 선택 화면 건너뛰기 (Contrabass와 동일한 흐름)
+  if [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
+    export SELECTED_PROVIDER_ID="$CEPH_PROVIDER_ID"
+    export PROVIDER_ID="$CEPH_PROVIDER_ID"
     echo ""
-    echo "⚠️  유효한 Provider를 선택해주세요."
-    # 실패 시 환경 변수 초기화 (이전 값이 사용되지 않도록)
-    unset SELECTED_PROVIDER_ID
-    unset CEPH_PROVIDER_ID
-    unset PROVIDER_ID
+    echo "✅ env.sh에 설정된 Provider 사용: $CEPH_PROVIDER_ID"
+    echo ""
+  else
+    # Provider 미설정 시: 선택 화면 없이 에러만 표시 후 환경설정으로 복귀
+    clear
+    print_header "CEPH SDS+ - PROVIDER 미설정"
+    echo ""
+    echo "❌ Provider가 설정되지 않았습니다."
+    echo ""
+    echo "   환경설정을 통해 공급자(Provider)를 선택해주세요."
+    echo "   → 메인 메뉴에서 Ceph SDS+ 선택 후, 1) 환경변수 설정(새로 입력) → [1] 새로운 설정 적용"
+    echo ""
+    read -rp "Press Enter to continue..." _
     return 1
   fi
-  
-  echo ""
-  echo "✅ Provider 설정 완료: $SELECTED_PROVIDER_ID"
-  
-  # common/env.sh에 Provider ID 저장 (ceph_token_refresh.sh의 update_env_file 방식 참고)
-  local ENV_FILE="$SCRIPT_DIR/../common/env.sh"
-  if [[ -f "$ENV_FILE" ]]; then
-    # 백업 파일 생성
-    cp "$ENV_FILE" "$ENV_FILE.backup" 2>/dev/null || true
-    
-    # CEPH_PROVIDER_ID 업데이트
-    if grep -q '^export CEPH_PROVIDER_ID=' "$ENV_FILE"; then
-      # sed를 사용한 안전한 업데이트 (macOS/Linux 호환)
-      if [[ "$(uname -s)" == "Darwin" ]]; then
-        if sed -i '' "s|^export CEPH_PROVIDER_ID=.*|export CEPH_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\"|" "$ENV_FILE" 2>/dev/null; then
-          echo "💾 Provider ID가 common/env.sh에 업데이트되었습니다."
-        else
-          echo "⚠️ common/env.sh 업데이트 실패, 백업에서 복구"
-          mv "$ENV_FILE.backup" "$ENV_FILE" 2>/dev/null || true
-        fi
-      else
-        if sed -i "s|^export CEPH_PROVIDER_ID=.*|export CEPH_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\"|" "$ENV_FILE" 2>/dev/null; then
-          echo "💾 Provider ID가 common/env.sh에 업데이트되었습니다."
-        else
-          echo "⚠️ common/env.sh 업데이트 실패, 백업에서 복구"
-          mv "$ENV_FILE.backup" "$ENV_FILE" 2>/dev/null || true
-        fi
-      fi
-    else
-      # CEPH_PROVIDER_ID가 없으면 추가 (CEPH_DOMAIN 다음에)
-      if grep -q '^export CEPH_DOMAIN=' "$ENV_FILE"; then
-        # CEPH_DOMAIN 다음 줄에 추가
-        local temp_file
-        temp_file=$(mktemp 2>/dev/null || echo "/tmp/ceph_env_update_$$")
-        local added=false
-        while IFS= read -r line || [[ -n "$line" ]]; do
-          echo "$line"
-          if [[ "$line" =~ ^export[[:space:]]+CEPH_DOMAIN= ]] && [[ "$added" == false ]]; then
-            echo "export CEPH_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\""
-            added=true
-          fi
-        done < "$ENV_FILE" > "$temp_file"
-        mv "$temp_file" "$ENV_FILE" 2>/dev/null || true
-        echo "💾 Provider ID가 common/env.sh에 추가되었습니다."
-      else
-        # CEPH_DOMAIN도 없으면 파일 끝에 추가
-        echo "" >> "$ENV_FILE"
-        echo "# ───────────────────────────────────────────────" >> "$ENV_FILE"
-        echo "# Ceph SDS+ 전용 환경 변수" >> "$ENV_FILE"
-        echo "# ───────────────────────────────────────────────" >> "$ENV_FILE"
-        echo "export CEPH_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\"" >> "$ENV_FILE"
-        echo "💾 Provider ID가 common/env.sh에 추가되었습니다."
-      fi
-    fi
-    
-    # 백업 파일 삭제
-    rm -f "$ENV_FILE.backup" 2>/dev/null || true
-  fi
-  
-  # ids.env에도 Provider ID 저장
-  local IDS_FILE="$SCRIPT_DIR/ids.env"
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
-  fi
-  
-  # Provider ID를 ids.env에 저장
-  {
-    echo "#!/bin/bash"
-    echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
-    echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
-    echo ""
-    echo "# ====== Provider & Cluster ======"
-    echo "export SELECTED_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\""
-    echo "export CEPH_PROVIDER_ID=\"$SELECTED_PROVIDER_ID\""
-    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
-    echo ""
-    echo "# ====== Cluster ======"
-    echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-    echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-    echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
-    echo ""
-    echo "# ====== Block ======"
-    echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-    echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
-    echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
-    echo ""
-    echo "# ====== Object ======"
-    echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
-    echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
-    echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
-    echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
-    echo "export OBJECT_BUCKET_ID=\"${OBJECT_BUCKET_ID:-}\""
-    echo ""
-    echo "# ====== File ======"
-    echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
-    echo "export FILE_FS_ID=\"${FILE_FS_ID:-}\""
-    echo "export FILE_VOLGROUP_NAME=\"${FILE_VOLGROUP_NAME:-}\""
-    echo "export FILE_SUBVOL_NAME=\"${FILE_SUBVOL_NAME:-}\""
-    echo "export FILE_SNAPSHOT_NAME=\"${FILE_SNAPSHOT_NAME:-}\""
-  } > "$IDS_FILE"
-  
-  echo "💾 Provider ID가 ids.env에도 저장되었습니다."
-  
-  # 선택한 Provider ID를 전역 변수로 확실히 설정 (env.sh source 후에도 유지되도록)
-  export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  # 선택한 Provider ID를 전역 변수로 확실히 설정
+  export CEPH_PROVIDER_ID="${SELECTED_PROVIDER_ID:-$CEPH_PROVIDER_ID}"
+  export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
   
   # 환경변수 및 기능 모듈 로딩
   source "$SCRIPT_DIR/ceph_common.sh" 2>/dev/null || true
   
   # ceph_common.sh에서 env.sh를 source할 수 있으므로 다시 설정
-  export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  export PROVIDER_ID="$SELECTED_PROVIDER_ID"
+  export CEPH_PROVIDER_ID="${SELECTED_PROVIDER_ID:-$CEPH_PROVIDER_ID}"
+  export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
   source "$SCRIPT_DIR/ceph_cluster.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_management.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_block.sh" 2>/dev/null || true
