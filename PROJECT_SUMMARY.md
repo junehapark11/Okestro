@@ -67,7 +67,7 @@ contrabass-3.0.4-automation/
 │   ├── env.sh.template         # 환경변수 템플릿
 │   ├── cb_common.sh            # 공통 함수 (인증 처리)
 │   ├── cb_main.sh              # 메뉴 인터페이스
-│   ├── cb_1_create.sh          # 리소스 생성 메뉴 허브
+│   ├── cb_create_menu.sh          # 리소스 생성 메뉴 허브
 │   ├── cb_create_preconditions.sh  # 사전조건 리소스 생성
 │   ├── cb_create_nova.sh       # Nova 리소스 생성 (배치 그룹 포함)
 │   ├── cb_create_cinder.sh     # Cinder 리소스 생성 (QoS, 공유볼륨, 스냅샷)
@@ -75,8 +75,7 @@ contrabass-3.0.4-automation/
 │   ├── cb_create_keystone.sh   # Keystone 리소스 생성
 │   ├── cb_create_swift.sh      # Swift 리소스 생성
 │   ├── cb_create_octavia.sh    # Octavia 리소스 생성
-│   ├── cb_2_delete.sh          # 리소스 삭제 (최적화)
-│   ├── cb_3_delete_all.sh      # 전체 삭제
+│   ├── cb_delete_all.sh        # 전체 삭제
 │   ├── ids.env                 # 생성된 리소스 ID 저장
 │   └── README.md               # Contrabass 문서 (v1.0.3)
 ├── logs/                       # 로그 디렉토리
@@ -162,9 +161,9 @@ vim contrabass_3.0.4/env.sh  # 환경 변수 설정
 ### 스크립트 파일 상세
 - **메인**: main.sh
 - **공통**: common_check.sh, common_ui.sh
-- **Contrabass**: cb_main.sh, cb_common.sh, cb_1_create.sh
+- **Contrabass**: cb_main.sh, cb_common.sh, cb_create_menu.sh
 - **생성**: cb_create_preconditions.sh, cb_create_nova.sh, cb_create_cinder.sh, cb_create_neutron.sh, cb_create_keystone.sh, cb_create_swift.sh, cb_create_octavia.sh
-- **삭제**: cb_2_delete.sh, cb_3_delete_all.sh
+- **삭제**: cb_delete_all.sh, cb_delete_preconditions.sh, cb_delete_nova.sh, cb_delete_cinder.sh, cb_delete_octavia.sh, cb_delete_barbican.sh, cb_delete_keystone.sh, cb_delete_swift.sh
 
 ## 🔄 다음 단계
 

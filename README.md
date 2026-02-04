@@ -69,9 +69,9 @@ contrabass-3.0.4-automation/
 │   └── env.sh.template              # 환경 변수 템플릿
 ├── contrabass_3.0.4/                # Contrabass 3.0.4 모듈
 │   ├── cb_main.sh                   # 메인 메뉴
-│   ├── cb_1_create.sh                # 리소스 생성 메뉴
+│   ├── cb_create_menu.sh                # 리소스 생성 메뉴
 │   ├── cb_2_delete.sh                # 리소스 삭제
-│   ├── cb_3_delete_all.sh            # 전체 삭제
+│   ├── cb_delete_all.sh            # 전체 삭제
 │   ├── cb_create_*.sh                # 각 서비스별 생성 스크립트
 │   │   ├── cb_create_barbican.sh     # Barbican SSL 인증서 및 로드밸런서 생성
 │   │   └── ...

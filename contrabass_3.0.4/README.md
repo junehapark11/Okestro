@@ -42,9 +42,9 @@ contrabass-3.0.4-automation/
 │   ├── cb_common.sh                     # 공통 함수 (인증 처리)
 │   ├── cb_token_refresh.sh              # 토큰 관리 스크립트
 │   ├── cb_main.sh                        # 메뉴 인터페이스
-│   ├── cb_1_create.sh                    # 리소스 생성 메뉴 허브
+│   ├── cb_create_menu.sh                    # 리소스 생성 메뉴 허브
 │   ├── cb_2_delete.sh                    # 리소스 삭제 (최신 세트)
-│   ├── cb_3_delete_all.sh                # 전체 리소스 삭제
+│   ├── cb_delete_all.sh                # 전체 리소스 삭제
 │   ├── cb_create_preconditions.sh        # 사전조건 리소스 생성
 │   ├── cb_create_nova.sh                 # Nova 리소스 생성
 │   ├── cb_create_cinder.sh               # Cinder 리소스 생성
