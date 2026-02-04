@@ -69,9 +69,8 @@ contrabass-3.0.4-automation/
 │   └── env.sh.template              # 환경 변수 템플릿
 ├── contrabass_3.0.4/                # Contrabass 3.0.4 모듈
 │   ├── cb_main.sh                   # 메인 메뉴
-│   ├── cb_1_create.sh                # 리소스 생성 메뉴
-│   ├── cb_2_delete.sh                # 리소스 삭제
-│   ├── cb_3_delete_all.sh            # 전체 삭제
+│   ├── cb_create_menu.sh            # 리소스 생성 메뉴
+│   ├── cb_delete_all.sh             # 전체 삭제(작업중, 사용금지)
 │   ├── cb_create_*.sh                # 각 서비스별 생성 스크립트
 │   │   ├── cb_create_barbican.sh     # Barbican SSL 인증서 및 로드밸런서 생성
 │   │   └── ...
@@ -83,7 +82,7 @@ contrabass-3.0.4-automation/
 │   ├── certificates/                 # SSL 인증서 디렉토리
 │   │   └── server.pfx                # SSL 인증서 파일 (폐쇄망용)
 │   └── ids.env                       # 생성된 리소스 ID 저장
-├── BF_3.0.4.33/                     # BF 3.0.4 모듈
+├── BF_3.0.4.23/                     # BF 3.0.4 모듈
 │   ├── bf_main.sh                    # BF 메인 스크립트
 │   └── ...                           # BF 관련 스크립트
 ├── ceph_sds_plus/                    # Ceph SDS+ 모듈
@@ -225,8 +224,8 @@ OpenStack 서비스 자동화 테스트 모듈입니다.
   - Barbican: SSL 인증서 업로드 및 SSL 로드밸런서 생성 (TERMINATED_HTTPS)
 
 - **리소스 삭제**
-  - 의존성 고려 자동 삭제 순서
-  - 전체 리소스 일괄 삭제
+  - 전체 삭제: ids.env 기준 의존성 순서로 일괄 삭제(구현중))
+  - 항목별 삭제: 사전조건 / Nova / Cinder / Octavia / Barbican / Keystone / Swift 중 선택 삭제
 
 #### 메뉴 구조
 
@@ -234,8 +233,8 @@ OpenStack 서비스 자동화 테스트 모듈입니다.
 CONTRABASS 3.0.4 TEST MENU >
  1) Create Resources     # 리소스 생성
  2) Delete Resources     # 리소스 삭제
- 3) Delete All Resources # 전체 삭제
- 4) Clear ids.env        # ID 기록 초기화
+ 3) Clear ids.env        # ID 기록 초기화
+ 4) Back
  0) Exit
 ```
 
@@ -280,7 +279,7 @@ BootFactory 기능 테스트 모듈입니다.
 #### 메뉴 구조
 
 ```bash
-▶ MAIN MENU > BF 3.0.4.33 TEST
+▶ MAIN MENU > BF 3.0.4.23 TEST
  1) Create Resources (기능 테스트 실행)
  2) Back
  0) Exit Test
@@ -421,4 +420,4 @@ cat logs/ceph_object_create_20250130_143000.log
 
 ---
 
-**마지막 업데이트**: 2025-12-31
+**마지막 업데이트**: 2026-02-04
