@@ -5,6 +5,14 @@
 # 이 스크립트는 환경변수 설정 및 업데이트를 수행합니다.
 # =============================================================================
 
+# 이 스크립트가 위치한 디렉터리(common/config) → 프로젝트 루트 기준으로 env.sh 경로 고정
+# (cb_main.sh 등이 SCRIPT_DIR을 덮어써도 항상 프로젝트 루트/common/env.sh 사용)
+ENV_SETUP_SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+  ENV_SETUP_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+fi
+[[ -z "$ENV_SETUP_SCRIPT_DIR" ]] && ENV_SETUP_SCRIPT_DIR="$(pwd)"
+
 # =============================================================================
 # Bash 버전 및 기능 지원 확인
 # =============================================================================
@@ -135,8 +143,125 @@ get_all_env_var_keys() {
 }
 
 get_env_file_path() {
-  # contrabass-3.0.4-automation은 항상 common/env.sh 사용
-  echo "./common/env.sh"
+  # env.sh는 항상 프로젝트 루트의 common/env.sh (ENV_SETUP_SCRIPT_DIR = common/config 기준)
+  # SCRIPT_DIR은 cb_main.sh 등에서 contrabass_3.0.4로 덮어써질 수 있으므로 사용하지 않음
+  if [[ -n "${ENV_SETUP_SCRIPT_DIR:-}" ]]; then
+    local project_root
+    project_root="$(dirname "$(dirname "$ENV_SETUP_SCRIPT_DIR")")"
+    if [[ -n "$project_root" ]]; then
+      echo "$project_root/common/env.sh"
+      return
+    fi
+  fi
+  if [[ -n "${SCRIPT_DIR:-}" ]]; then
+    echo "$SCRIPT_DIR/common/env.sh"
+  else
+    echo "./common/env.sh"
+  fi
+}
+
+# =============================================================================
+# DOMAIN에서 베이스 URL 추출 (같은 베이스 가정: /v1 까지)
+# 예: https://tst.console.bf.okestro.cloud/v1/contrabass/admin → https://tst.console.bf.okestro.cloud/v1
+# =============================================================================
+get_domain_base() {
+  local domain="$1"
+  if [[ -n "$domain" && "$domain" == *"/v1/"* ]]; then
+    echo "${domain%%/v1/*}/v1"
+  else
+    echo ""
+  fi
+}
+
+# =============================================================================
+# 단일 변수를 env.sh에 즉시 반영 (한 항목 입력할 때마다 호출)
+# USER_ID, PASSWORD_BASE64는 인증 섹션(첫 번째 등장)만 갱신 (BF 섹션 등 중복 줄 무시)
+# =============================================================================
+write_single_var_to_env_file() {
+  local var_name="$1"
+  local env_file
+  env_file=$(get_env_file_path)
+  [[ ! -f "$env_file" ]] && return 1
+  local var_value
+  var_value=$(get_env_var "$var_name")
+  local tmpf
+  tmpf=$(mktemp)
+  local first_done=0
+  # USER_ID, PASSWORD_BASE64는 첫 번째 매칭만 교체 (인증 섹션만 반영)
+  if [[ "$var_name" == "USER_ID" || "$var_name" == "PASSWORD_BASE64" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ $first_done -eq 0 ]] && { [[ "$line" == export*${var_name}=* ]] || [[ "$line" == "export ${var_name}="* ]]; }; then
+        printf 'export %s="%s"\n' "$var_name" "$var_value"
+        first_done=1
+      else
+        echo "$line"
+      fi
+    done < "$env_file" > "$tmpf"
+  else
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == export*${var_name}=* ]] || [[ "$line" == "export ${var_name}="* ]]; then
+        printf 'export %s="%s"\n' "$var_name" "$var_value"
+      else
+        echo "$line"
+      fi
+    done < "$env_file" > "$tmpf"
+  fi
+  if ! mv "$tmpf" "$env_file" 2>/dev/null; then
+    rm -f "$tmpf"
+    return 1
+  fi
+  return 0
+}
+
+# =============================================================================
+# DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 env.sh에 즉시 반영 (CONTRABASS, DOMAIN 입력 직후 호출)
+# 베이스(예: https://tst.console.bf.okestro.cloud/v1)는 동일, 뒤에만 /bootfactory, /storage/ceph/api 로 설정
+# =============================================================================
+apply_domain_derived_to_env_file() {
+  local product="$1"
+  [[ "$product" != "CONTRABASS" ]] && return 0
+  local env_file
+  env_file=$(get_env_file_path)
+  [[ ! -f "$env_file" ]] && return 1
+  local domain_val
+  domain_val=$(get_env_var "DOMAIN")
+  [[ -z "$domain_val" ]] && return 0
+  local base
+  base=$(get_domain_base "$domain_val")
+  [[ -z "$base" ]] && return 0
+  set_env_var "BF_DOMAIN" "${base}/bootfactory"
+  set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
+  local bf_val="${base}/bootfactory"
+  local ceph_val="${base}/storage/ceph/api"
+  local tmpf
+  tmpf=$(mktemp)
+  local domain_line_count=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == export*BF_DOMAIN=* ]] || [[ "$line" == "export BF_DOMAIN="* ]]; then
+      printf 'export BF_DOMAIN="%s"\n' "$bf_val"
+    elif [[ "$line" == export*CEPH_DOMAIN=* ]] || [[ "$line" == "export CEPH_DOMAIN="* ]]; then
+      printf 'export CEPH_DOMAIN="%s"\n' "$ceph_val"
+    elif [[ "$line" =~ ^export[[:space:]]+DOMAIN= ]]; then
+      # 첫 번째 DOMAIN은 그대로, 두/세 번째는 BF_DOMAIN/CEPH_DOMAIN으로 치환 (과거 형식 호환)
+      if [[ $domain_line_count -eq 0 ]]; then
+        echo "$line"
+        ((domain_line_count++)) || true
+      elif [[ $domain_line_count -eq 1 ]]; then
+        printf 'export BF_DOMAIN="%s"\n' "$bf_val"
+        ((domain_line_count++)) || true
+      else
+        printf 'export CEPH_DOMAIN="%s"\n' "$ceph_val"
+        ((domain_line_count++)) || true
+      fi
+    else
+      echo "$line"
+    fi
+  done < "$env_file" > "$tmpf"
+  if ! mv "$tmpf" "$env_file" 2>/dev/null; then
+    rm -f "$tmpf"
+    return 1
+  fi
+  return 0
 }
 
 # =============================================================================
@@ -155,13 +280,13 @@ get_required_vars_for_product() {
     vars+=("PASSWORD_BASE64")
     # PROVIDER_ID, PROJECT_ID, IMAGE_ID는 4) 공급자/프로젝트/이미지 설정에서 설정
   elif [[ "$product" == "BF" ]]; then
-    vars+=("BF_DOMAIN")
+    # BF_DOMAIN은 CONTRABASS DOMAIN 입력 시 자동 설정됨 (common/env.sh에서 수동 수정 가능)
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
   elif [[ "$product" == "Ceph" ]]; then
-    vars+=("CEPH_DOMAIN")
-    vars+=("CEPH_PROVIDER_ID")
-    vars+=("CEPH_CLUSTER_ID")
+    # CEPH_DOMAIN은 CONTRABASS DOMAIN 입력 시 자동 설정됨
+    # CEPH_PROVIDER_ID, CEPH_CLUSTER_ID는 Ceph 테스트 실행 시 공급자 선택에서 설정됨 (env 설정에서 입력받지 않음)
+    :
   fi
   
   printf '%s\n' "${vars[@]}"
@@ -304,10 +429,10 @@ input_env_values() {
     echo ""
     echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: $env_file${NC}"
     echo ""
-    echo "💡 env.sh 파일을 생성해주세요."
+    echo "💡 common/env.sh 파일을 생성한 뒤 다시 시도해주세요."
     echo ""
-    echo "❌ 스크립트를 종료합니다."
-    exit 1
+    read -r -p "Enter 키를 누르면 메뉴로 돌아갑니다. "
+    return 100
   fi
   
   # CONTRABASS인 경우 먼저 인증 모드 선택
@@ -326,7 +451,7 @@ input_env_values() {
       echo ""
       echo -e -n "✨ ${CYAN}선택 (1/2/0):${NC} "
       read -r mode_choice
-      
+      mode_choice="${mode_choice//[[:space:]]/}"
       case "$mode_choice" in
         1)
           auth_mode="COOKIE_HEADER"
@@ -645,12 +770,36 @@ input_env_values() {
       [[ $i -lt 0 ]] && i=0
     elif [[ -n "$input" ]]; then
       set_env_var "$var" "$input"
+      write_single_var_to_env_file "$var"
       ((i++))
+      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
+        if apply_domain_derived_to_env_file "$product"; then
+          local base
+          base=$(get_domain_base "$(get_env_var "DOMAIN")")
+          echo ""
+          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (common/env.sh)"
+          echo "      • BF_DOMAIN: ${base}/bootfactory"
+          echo "      • CEPH_DOMAIN: ${base}/storage/ceph/api"
+          echo ""
+        fi
+      fi
     else
       if ! has_env_var "$var"; then
         set_env_var "$var" ""
       fi
+      write_single_var_to_env_file "$var"
       ((i++))
+      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
+        if apply_domain_derived_to_env_file "$product"; then
+          local base
+          base=$(get_domain_base "$(get_env_var "DOMAIN")")
+          echo ""
+          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (common/env.sh)"
+          echo "      • BF_DOMAIN: ${base}/bootfactory"
+          echo "      • CEPH_DOMAIN: ${base}/storage/ceph/api"
+          echo ""
+        fi
+      fi
     fi
   done
   
@@ -667,7 +816,23 @@ input_env_values() {
   echo "✅ 모든 변수 입력 완료"
   echo ""
   
+  # CONTRABASS: DOMAIN 입력 시 같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 설정
   local vars_list_all="${vars[*]}"
+  if [[ "$product" == "CONTRABASS" ]]; then
+    local domain_val
+    domain_val=$(get_env_var "DOMAIN")
+    if [[ -n "$domain_val" ]]; then
+      local base
+      base=$(get_domain_base "$domain_val")
+      if [[ -n "$base" ]]; then
+        set_env_var "BF_DOMAIN" "${base}/bootfactory"
+        set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
+        vars_list_all="${vars_list_all} BF_DOMAIN CEPH_DOMAIN"
+        echo "ℹ️  DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 자동 설정했습니다. (필요 시 common/env.sh에서 수정 가능)"
+        echo ""
+      fi
+    fi
+  fi
   
   if ! update_common_env "$product" "$vars_list_all"; then
     return 1
@@ -728,9 +893,8 @@ update_common_env() {
   local vars_to_update=()
   if [[ -n "$vars_list" ]]; then
     for var_name in $vars_list; do
-      if has_env_var "$var_name"; then
-        vars_to_update+=("$var_name")
-      fi
+      # vars_list에 포함된 변수는 모두 갱신 대상 (BF_DOMAIN/CEPH_DOMAIN 자동 설정값 반영)
+      vars_to_update+=("$var_name")
     done
   else
     for var_name in $(get_all_env_var_keys); do
@@ -741,7 +905,7 @@ update_common_env() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     local updated=false
     for var_name in "${vars_to_update[@]}"; do
-      if [[ "$line" =~ ^export[[:space:]]+${var_name}= ]]; then
+      if [[ "$line" =~ ^export[[:space:]]*${var_name}[[:space:]]*= ]]; then
         local var_value=$(get_env_var "$var_name")
         if [[ -n "$var_value" ]]; then
           printf "export %s=\"%s\"\n" "$var_name" "$var_value"
@@ -756,6 +920,25 @@ update_common_env() {
       echo "$line"
     fi
   done < "$env_file" > "$temp_file"
+  
+  # CONTRABASS: BF_DOMAIN/CEPH_DOMAIN이 갱신 대상이면 값이 반영되었는지 확인 후 없으면 추가
+  if [[ "$product" == "CONTRABASS" ]]; then
+    for var_name in BF_DOMAIN CEPH_DOMAIN; do
+      local var_value=$(get_env_var "$var_name")
+      if [[ -z "$var_value" ]]; then
+        continue
+      fi
+      if grep -q "^export[[:space:]]*${var_name}[[:space:]]*=" "$temp_file" 2>/dev/null; then
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+          sed -i '' "s|^export[[:space:]]*${var_name}[[:space:]]*=.*|export ${var_name}=\"${var_value}\"|" "$temp_file" 2>/dev/null || true
+        else
+          sed -i "s|^export[[:space:]]*${var_name}[[:space:]]*=.*|export ${var_name}=\"${var_value}\"|" "$temp_file" 2>/dev/null || true
+        fi
+      else
+        echo "export ${var_name}=\"${var_value}\"" >> "$temp_file"
+      fi
+    done
+  fi
   
   mv "$temp_file" "$env_file" 2>/dev/null || true
   

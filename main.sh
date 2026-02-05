@@ -8,7 +8,18 @@ cd "$SCRIPT_DIR"
 
 source ./common/common_ui.sh
 source ./common/common_check.sh
-source ./common/config/env_setup.sh
+# env_setup.sh: 반드시 main.sh 기준 절대 경로로 로드 (다른 스크립트가 SCRIPT_DIR을 덮어써도 무관)
+_LOAD_ENV_SETUP="${SCRIPT_DIR}/common/config/env_setup.sh"
+if [[ ! -f "$_LOAD_ENV_SETUP" ]]; then
+  echo "오류: env_setup.sh를 찾을 수 없습니다: $_LOAD_ENV_SETUP"
+  exit 1
+fi
+source "$_LOAD_ENV_SETUP"
+if ! declare -f input_env_values &>/dev/null || ! declare -f show_current_env &>/dev/null; then
+  echo "오류: env_setup.sh 로드 후 input_env_values/show_current_env가 없습니다. 경로: $_LOAD_ENV_SETUP"
+  exit 1
+fi
+unset _LOAD_ENV_SETUP
 
 # 토큰 로그 파일 삭제 함수 (간단 버전)
 cleanup_token_logs() {
@@ -217,7 +228,11 @@ EOF
         ;;
     esac
     
-    # 환경변수 설정 메뉴
+    # 환경변수 설정 메뉴 (Ceph는 1번 선택 시 공급자 선택만 진행)
+    # env_setup.sh 재로드 (cb_main.sh 등이 SCRIPT_DIR을 덮어쓰므로 PROJECT_ROOT 사용)
+    if [[ -f "${PROJECT_ROOT}/common/config/env_setup.sh" ]]; then
+      source "${PROJECT_ROOT}/common/config/env_setup.sh"
+    fi
     while true; do
       clear
       print_header "환경변수 설정"
@@ -228,30 +243,73 @@ EOF
       echo "3) 현재 설정 확인"
       echo "0) ❮❮ 이전항목으로 돌아가기"
       echo ""
-      read -rp "Select> " env_setup_choice
-      
+      printf "Select> "
+      read -r env_setup_choice
+      env_setup_choice="${env_setup_choice//[[:space:]]/}"
+      env_setup_choice="${env_setup_choice:0:1}"
+      [[ "$env_setup_choice" == "１" ]] && env_setup_choice="1"
+      [[ "$env_setup_choice" == "２" ]] && env_setup_choice="2"
+      [[ "$env_setup_choice" == "３" ]] && env_setup_choice="3"
+      [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
         1)
-          input_env_values "$PRODUCT"
-          input_result=$?
-          if [[ $input_result -eq 100 ]]; then
-            continue # 취소
-          elif [[ $input_result -eq 98 ]]; then
-            continue # 다시 시작
-          elif [[ $input_result -eq 99 ]]; then
-            break # 이전항목으로 돌아가기 → 제품 선택 메뉴로
-          elif [[ $input_result -eq 0 ]]; then
-            break # 성공 - 테스트 진행 (공급자/프로젝트/이미지 선택 진행)
-          elif [[ $input_result -eq 97 ]]; then
-            break # 기존 설정 유지 - 테스트 진행 (공급자 선택 없이 직행)
+          if [[ "$PRODUCT" == "Ceph" ]]; then
+            # Ceph: 환경변수 입력 대신 공급자 선택만 진행
+            source ./common/env.sh 2>/dev/null || true
+            ENV_FILE="./common/env.sh"
+            _write_env_var() {
+              local name="$1" val="$2"
+              [[ -z "$val" ]] && return 0
+              if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
+                if [[ "$(uname -s)" == "Darwin" ]]; then
+                  sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                else
+                  sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+                fi
+              else
+                echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
+              fi
+              source "$ENV_FILE"
+            }
+            echo ""
+            echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
+            select_ceph_provider
+            pvr=$?
+            if [[ $pvr -eq 2 ]]; then
+              continue
+            fi
+            if [[ $pvr -ne 0 ]]; then
+              echo "❌ 공급자 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _write_env_var CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID"
+            echo "→ env.sh에 CEPH_PROVIDER_ID 반영됨"
+            echo ""
+            input_result=0
+            break
           else
-            # 예상치 못한 리턴 코드인 경우에도 계속 진행
-            echo "⚠️ 예상치 못한 리턴 코드: $input_result"
-            continue
+            input_env_values "$PRODUCT"
+            input_result=$?
+            if [[ $input_result -eq 100 ]]; then
+              continue
+            elif [[ $input_result -eq 98 ]]; then
+              continue
+            elif [[ $input_result -eq 99 ]]; then
+              break
+            elif [[ $input_result -eq 0 ]]; then
+              break
+            elif [[ $input_result -eq 97 ]]; then
+              break
+            else
+              echo "⚠️ 예상치 못한 리턴 코드: $input_result"
+              continue
+            fi
           fi
           ;;
         2)
-          break ;; # 기존 설정 사용 - 테스트 진행
+          break
+          ;;
         3)
           clear
           print_header "현재 설정 확인"
@@ -262,9 +320,10 @@ EOF
           read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다. > " _
           ;;
         0)
-          break ;; # 이전항목으로 돌아가기
+          break
+          ;;
         *)
-          echo "❌ Invalid input."
+          echo "❌ Invalid input. (received: '${env_setup_choice}')"
           sleep 1
           ;;
       esac
@@ -273,6 +332,24 @@ EOF
     # 환경변수 설정이 완료되었거나 기존 설정을 사용하기로 한 경우 테스트 실행
     # input_result 97 = 1) 새로 입력 선택 후 "기존 설정 유지" 선택 → 공급자/프로젝트/이미지 선택 없이 직행
     if [[ "$env_setup_choice" == "1" && ($input_result -eq 0 || $input_result -eq 97) ]] || [[ "$env_setup_choice" == "2" ]]; then
+      # CONTRABASS 새로 입력 후: DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 env.sh에 반영 (같은 베이스 가정)
+      if [[ "$main_choice" == "1" && "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
+        source ./common/env.sh 2>/dev/null || true
+        if [[ -n "${DOMAIN:-}" && "$DOMAIN" == *"/v1/"* ]]; then
+          _base="${DOMAIN%%/v1/*}/v1"
+          _env_file="${SCRIPT_DIR:-.}/common/env.sh"
+          if [[ -f "$_env_file" ]]; then
+            if [[ "$(uname -s)" == "Darwin" ]]; then
+              sed -i '' "s|^export[[:space:]]*BF_DOMAIN[[:space:]]*=.*|export BF_DOMAIN=\"${_base}/bootfactory\"|" "$_env_file" 2>/dev/null || true
+              sed -i '' "s|^export[[:space:]]*CEPH_DOMAIN[[:space:]]*=.*|export CEPH_DOMAIN=\"${_base}/storage/ceph/api\"|" "$_env_file" 2>/dev/null || true
+            else
+              sed -i "s|^export[[:space:]]*BF_DOMAIN[[:space:]]*=.*|export BF_DOMAIN=\"${_base}/bootfactory\"|" "$_env_file" 2>/dev/null || true
+              sed -i "s|^export[[:space:]]*CEPH_DOMAIN[[:space:]]*=.*|export CEPH_DOMAIN=\"${_base}/storage/ceph/api\"|" "$_env_file" 2>/dev/null || true
+            fi
+          fi
+          unset _base _env_file
+        fi
+      fi
       case "$main_choice" in
         1)
           clear
@@ -312,7 +389,8 @@ EOF
               continue
             fi
             _write_env_var PROVIDER_ID "$PROVIDER_ID"
-            echo "→ env.sh에 PROVIDER_ID 반영됨"
+            _write_env_var BF_PROVIDER_ID "$PROVIDER_ID"
+            echo "→ env.sh에 PROVIDER_ID, BF_PROVIDER_ID 반영됨"
             echo ""
             echo "📌 2/3 프로젝트 선택"
             select_contrabass_project
@@ -410,51 +488,15 @@ EOF
           fi
           
           source ./common/env.sh
-          # 기존 설정 사용/유지 시 Provider 없으면 에러 후 환경설정으로 복귀 (선택 화면 없음)
-          if [[ "$env_setup_choice" != "1" || $input_result -ne 0 ]]; then
-            if [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
-              echo ""
-              echo "❌ Provider가 설정되지 않았습니다."
-              echo "   환경설정(1번)을 선택한 뒤, [1] 새로운 설정 적용을 통해 공급자(Provider)를 선택해주세요."
-              echo ""
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-          fi
-          # 1) 새로 입력 후 [1] 새로운 설정 적용 선택 시에만 공급자(Provider) 선택. [2] 기존 설정 유지 또는 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
-          if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
-            ENV_FILE="./common/env.sh"
-            _write_env_var() {
-              local name="$1" val="$2"
-              [[ -z "$val" ]] && return 0
-              if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
-                if [[ "$(uname -s)" == "Darwin" ]]; then
-                  sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
-                else
-                  sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
-                fi
-              else
-                echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
-              fi
-              source "$ENV_FILE"
-            }
+          # Ceph: 1) 새로 입력 시에는 이미 메뉴에서 공급자 선택함. 2) 기존 설정 사용 시 CEPH_PROVIDER_ID 필요
+          if [[ "$env_setup_choice" == "2" ]] && [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
             echo ""
-            echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
-            select_ceph_provider
-            pvr=$?
-            if [[ $pvr -eq 2 ]]; then
-              continue
-            fi
-            if [[ $pvr -ne 0 ]]; then
-              echo "❌ 공급자 선택이 필요합니다."
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            _write_env_var CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID"
-            echo "→ env.sh에 CEPH_PROVIDER_ID 반영됨"
+            echo "❌ CEPH_PROVIDER_ID가 설정되지 않았습니다."
+            echo "   1) 환경변수 설정 (새로 입력)을 선택한 뒤 공급자를 선택해주세요."
             echo ""
+            read -rp "Press Enter to continue..." _
+            continue
           fi
-          
           # 토큰 데몬 자동 시작
           echo "🔄 [TOKEN] Starting automatic token management..."
           source ./common/env.sh

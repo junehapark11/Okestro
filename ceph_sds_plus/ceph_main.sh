@@ -345,7 +345,7 @@ select_ceph_provider() {
   # .data 배열이 있는지 확인
   if echo "$provider_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
     local data_count=$(echo "$provider_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
-    echo "   응답에 $data_count개의 Provider 항목이 있습니다."
+    echo "   응답: Provider 항목 수 $data_count"
     
     # 각 항목에서 providerId와 clusterName 추출 (삭제되지 않은 것만)
     for ((i=0; i<data_count; i++)); do
