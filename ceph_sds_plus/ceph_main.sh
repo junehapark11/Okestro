@@ -85,7 +85,7 @@ create_menu() {
 ======================================================================
 CEPH SDS+ CREATE MENU >
 
- 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS, RGW)
+ 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS)
  2) Cluster    - 클러스터 / Pool 관리
  3) Block      - RBD 블록 스토리지 관리
  4) Object     - RGW 오브젝트 스토리지 관리
@@ -154,7 +154,7 @@ delete_menu() {
 ======================================================================
 CEPH SDS+ DELETE MENU >
 
- 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS, RGW)
+ 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS)
  2) Cluster    - 클러스터 / Pool 관리
  3) Block      - RBD 블록 스토리지 관리
  4) Object     - RGW 오브젝트 스토리지 관리
