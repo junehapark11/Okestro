@@ -356,6 +356,10 @@ EOF
           echo "🚀 [INFO] Running Contrabass 3.0.4 Test with Auto Token Management..."
           
           source ./common/env.sh
+          # 토큰 데몬을 공급자/프로젝트/이미지 선택 전에 먼저 시작 (선택 단계에서 유효한 토큰 사용)
+          echo "🔄 [TOKEN] Starting automatic token management..."
+          start_contrabass_token_daemon
+          source ./common/env.sh
           # 1) 새로 입력 후 [1] 새로운 설정 적용 선택 시에만 공급자/프로젝트/이미지 선택. [2] 기존 설정 유지 또는 2) 기존 설정 사용이면 건너뛰고 Create/Delete 화면으로 직행
           if [[ "$env_setup_choice" == "1" && $input_result -eq 0 ]]; then
             ENV_FILE="./common/env.sh"
@@ -422,10 +426,7 @@ EOF
             echo "→ env.sh에 IMAGE_ID 반영됨"
             echo ""
           fi
-          # 토큰 데몬 자동 시작
-          echo "🔄 [TOKEN] Starting automatic token management..."
-          start_contrabass_token_daemon
-          # 토큰 발급 후 env.sh 다시 로드 (업데이트된 ACCESS_TOKEN 반영)
+          # 토큰 데몬은 이미 선택 단계 전에 시작됨 (유효한 토큰 사용)
           source ./common/env.sh
           
           # Contrabass 3.0.4 실행
