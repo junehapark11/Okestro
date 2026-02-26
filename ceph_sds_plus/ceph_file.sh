@@ -285,7 +285,7 @@ create_file_resources() {
       "volName": "'"$FILE_FS_NAME"'",
       "groupName": "'"$group_to_use"'",
       "subvolName": "'"$subvol_name"'",
-      "size": 107374182400,
+      "size": 1073741824,
       "uid": "",
       "gid": "",
       "mode": "755",

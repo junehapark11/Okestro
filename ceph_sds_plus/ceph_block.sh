@@ -112,7 +112,7 @@ create_block_resources() {
     "poolName": "'"$pool_name"'",
     "namespace": null,
     "name": "'"$image_name"'",
-    "size": 10737418240,
+    "size": 1073741824,
     "configuration": {
       "rbdQosBpsLimit": null,
       "rbdQosIopsLimit": null,
