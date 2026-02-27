@@ -500,7 +500,7 @@ create_object_resources() {
       OBJECT_BUCKET_NAME="$bucket_name"
       
       # bucketId 추출 (lifecycle 설정에 필요)
-      # 응답 구조: .data.id 또는 .data.bucketId 또는 .id
+      # 응답 구조: data.id (예: "9a387580-3d82-4f1a-af4c-d4f1d5903382.175523681.3")
       local bucket_id
       bucket_id=$(echo "$bucket_resp" | $JQ_CMD -r '.data.id // .data.bucketId // .id // .bucketId // empty' 2>/dev/null)
       
@@ -508,26 +508,32 @@ create_object_resources() {
         OBJECT_BUCKET_ID="$bucket_id"
         echo "→ Bucket ID: $bucket_id"
       else
-        # 버킷 생성 응답에 bucketId가 없으면 조회로 가져오기
-        echo "→ Bucket ID를 응답에서 찾을 수 없어 조회 중..."
-        sleep 2
+        # 버킷 생성 응답에 bucketId가 없으면 조회로 가져오기 (owner 필수)
+        echo "→ Bucket ID를 응답에서 찾을 수 없어 조회 중... (owner=$OBJECT_USER_UID)"
+        sleep 3
+        local zonegroup_for_get="${SELECTED_ZONEGROUP_NAME:-default}"
         local bucket_info_resp
-        bucket_info_resp=$(curl -ks -X GET "$DOMAIN/rgw/bucket/$bucket_name?daemonName=$daemon_name&provider=$PROVIDER_ID" \
+        bucket_info_resp=$(curl -ks -G -X GET "$DOMAIN/rgw/bucket/$bucket_name" \
+          --data-urlencode "daemonName=$daemon_name" \
+          --data-urlencode "provider=$PROVIDER_ID" \
+          --data-urlencode "owner=$OBJECT_USER_UID" \
+          --data-urlencode "zonegroup=$zonegroup_for_get" \
           -H "Content-Type: application/json" \
           -H "X-Provider-Id: $PROVIDER_ID" \
           -H "X-User-Id: $USER_ID" \
           -H "X-Session-Id: $session_id" \
           -H "Authorization: Bearer $ACCESS_TOKEN")
         
-        # 조회 응답에서도 여러 경로로 시도
+        # 조회 응답: data.id (실제 조회 응답 구조)
         bucket_id=$(echo "$bucket_info_resp" | $JQ_CMD -r '.data.id // .data.bucketId // .id // .bucketId // empty' 2>/dev/null)
         if [[ -n "$bucket_id" && "$bucket_id" != "null" ]]; then
           OBJECT_BUCKET_ID="$bucket_id"
           echo "→ Bucket ID (조회): $bucket_id"
         else
           echo "[WARN] Bucket ID를 가져올 수 없습니다."
-          echo "→ 디버깅: 응답 구조 확인"
-          echo "$bucket_resp" | $JQ_CMD '.' 2>/dev/null | head -20
+          echo "→ 디버깅: 조회 응답 returnCode=$(echo "$bucket_info_resp" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null)"
+          echo "→ 응답 구조 (data.id 등 확인):"
+          echo "$bucket_info_resp" | $JQ_CMD '.' 2>/dev/null | head -25
         fi
       fi
     else
@@ -557,25 +563,35 @@ create_object_resources() {
     echo "→ Bucket Name: $OBJECT_BUCKET_NAME"
     echo "→ Daemon Name: $daemon_name"
     
-    # bucketId가 없으면 조회로 가져오기
+    # bucketId가 없으면 조회로 가져오기 (owner 필수 - API: CPH-500-1)
     if [[ -z "$OBJECT_BUCKET_ID" || "$OBJECT_BUCKET_ID" == "null" ]]; then
-      echo "→ Bucket ID 조회 중..."
+      echo "→ Bucket ID 조회 중... (owner=$OBJECT_USER_UID)"
+      if [[ -z "$OBJECT_USER_UID" ]]; then
+        echo "[WARN] OBJECT_USER_UID가 비어있습니다. Bucket 소유자 UID가 필요합니다."
+      fi
+      local zonegroup_for_get="${SELECTED_ZONEGROUP_NAME:-default}"
+      # -G: URL에 --data 파라미터 추가, --data-urlencode: 파라미터 인코딩 (owner 필수)
       local bucket_info_resp
-      bucket_info_resp=$(curl -ks -X GET "$DOMAIN/rgw/bucket/$OBJECT_BUCKET_NAME?daemonName=$daemon_name&provider=$PROVIDER_ID" \
+      bucket_info_resp=$(curl -ks -G -X GET "$DOMAIN/rgw/bucket/$OBJECT_BUCKET_NAME" \
+        --data-urlencode "daemonName=$daemon_name" \
+        --data-urlencode "provider=$PROVIDER_ID" \
+        --data-urlencode "owner=$OBJECT_USER_UID" \
+        --data-urlencode "zonegroup=$zonegroup_for_get" \
         -H "Content-Type: application/json" \
         -H "X-Provider-Id: $PROVIDER_ID" \
         -H "X-User-Id: $USER_ID" \
         -H "X-Session-Id: $session_id" \
         -H "Authorization: Bearer $ACCESS_TOKEN")
       
-      # 조회 응답에서 여러 경로로 bucketId 찾기
+      # 조회 응답: data.id
       OBJECT_BUCKET_ID=$(echo "$bucket_info_resp" | $JQ_CMD -r '.data.id // .data.bucketId // .id // .bucketId // empty' 2>/dev/null)
       
       if [[ -n "$OBJECT_BUCKET_ID" && "$OBJECT_BUCKET_ID" != "null" ]]; then
         echo "→ Bucket ID (조회): $OBJECT_BUCKET_ID"
       else
         echo "[WARN] Bucket ID 조회 실패"
-        echo "→ 디버깅: 응답 구조 확인"
+        echo "→ 디버깅: 조회 응답 returnCode=$(echo "$bucket_info_resp" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null)"
+        echo "→ 응답 구조 (data.id 등 확인):"
         echo "$bucket_info_resp" | $JQ_CMD '.' 2>/dev/null | head -30
       fi
     fi
@@ -1036,3 +1052,4 @@ delete_object_resources() {
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   echo "Usage: source this file and call create_object_resources or delete_object_resources"
 fi
+ 
