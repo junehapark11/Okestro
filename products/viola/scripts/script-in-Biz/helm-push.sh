@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# helm-push.sh
+# - config/images/helm 디렉토리의 Helm 차트(.tgz)를 Harbor(OCI) 레지스트리에 일괄 push
+# - 절차: helm registry login (–insecure) → 각 차트 helm push oci://<harbor>/<project> (–insecure-skip-tls-verify)
+
+set -euo pipefail
+
+# 프로젝트 루트 계산 및 환경 로드
+THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$THIS_DIR/../.." && pwd)"
+ENV_FILE="$PROJECT_ROOT/config/env.sh"
+if [[ -f "$ENV_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+else
+  echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE" 1>&2
+  exit 1
+fi
+
+print_usage() {
+  cat <<'EOF'
+사용 방법 (Biz 클러스터 노드, root 권한 권장)
+------------------------------------------------------------
+기본: config/images/helm/*.tgz 전부 push (프로젝트 기본 charts)
+  bash scripts/script-in-Biz/helm-push.sh
+
+프로젝트/레지스트리 지정:
+  bash scripts/script-in-Biz/helm-push.sh <project> [registry]
+  예) bash scripts/script-in-Biz/helm-push.sh charts bqa.harbor.okestro.cloud
+
+옵션 환경변수:
+  HARBOR_URL        # 우선 사용; 없으면 IMAGE_A에서 레지스트리 호스트 추출
+  HARBOR_USERNAME   # 기본 admin
+  HARBOR_PASSWORD   # 기본 Cloud1234
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  print_usage; exit 0
+fi
+
+# 필수 바이너리 확인
+require_cmd() { command -v "$1" >/dev/null 2>&1 || { echo "❌ $1 이(가) 설치되어 있지 않습니다." 1>&2; exit 1; }; }
+require_cmd helm
+
+# Harbor URL(호스트) 도출
+derive_harbor_host() {
+  if [[ -n "${2:-}" ]]; then echo "$2"; return 0; fi
+  if [[ -n "${HARBOR_URL:-}" ]]; then echo "$HARBOR_URL"; return 0; fi
+  if [[ -n "${IMAGE_A:-}" ]]; then
+    local from_image host
+    from_image="$IMAGE_A"
+    host="${from_image%%/*}"
+    if [[ -n "$host" && "$host" != "$from_image" ]]; then echo "$host"; return 0; fi
+  fi
+  read -r -p "Harbor URL(호스트)을 입력하세요 (예: bqa.harbor.okestro.cloud): " input_host
+  [[ -z "$input_host" ]] && { echo "❌ Harbor URL이 필요합니다." 1>&2; return 1; }
+  echo "$input_host"
+}
+
+# 기본값 설정
+DEFAULT_CHART_DIR="$PROJECT_ROOT/config/images/helm"
+PROJECT_NAME="${1:-charts}"
+HARBOR_HOST="$(derive_harbor_host "${PROJECT_NAME}" "${2:-}")" || exit 1
+HARBOR_USERNAME="${HARBOR_USERNAME:-admin}"
+HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
+
+SEPARATOR="------------------------------------------------------------"
+print_section() { echo "$SEPARATOR"; echo "$1"; echo "$SEPARATOR"; }
+
+# Helm 레지스트리 로그인
+print_section "[1] Helm 레지스트리 로그인"
+echo "host: $HARBOR_HOST, user: $HARBOR_USERNAME"
+helm registry login --insecure -u "$HARBOR_USERNAME" -p "$HARBOR_PASSWORD" "$HARBOR_HOST"
+echo "Login Succeeded"
+echo ""
+
+# 대상 차트 수집
+declare -a CHARTS=()
+if [[ -d "$DEFAULT_CHART_DIR" ]]; then
+  while IFS= read -r f; do CHARTS+=("$f"); done < <(find "$DEFAULT_CHART_DIR" -maxdepth 1 -type f -name '*.tgz' | sort)
+else
+  echo "❌ 차트 디렉토리를 찾을 수 없습니다: $DEFAULT_CHART_DIR" 1>&2
+  exit 1
+fi
+
+echo "[2] 처리 대상 차트 수: ${#CHARTS[@]} (dir: $DEFAULT_CHART_DIR, project: $PROJECT_NAME)"
+[[ ${#CHARTS[@]} -eq 0 ]] && { echo "⚠️ push할 차트(.tgz)가 없습니다."; exit 0; }
+
+# Push 루프
+idx=0
+for chart in "${CHARTS[@]}"; do
+  idx=$((idx+1))
+  echo ""; print_section "[파일 #$idx] $chart"
+  echo "[3] helm push → oci://$HARBOR_HOST/$PROJECT_NAME"
+  helm push "$chart" "oci://$HARBOR_HOST/$PROJECT_NAME" --insecure-skip-tls-verify
+  echo "[4] 완료: $chart"
+done
+
+echo ""; print_section "✅ 모든 Helm 차트 push 완료"

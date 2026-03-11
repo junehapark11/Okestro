@@ -1,0 +1,13 @@
+{
+    "value": {
+        "ruleName": "$CRITICAL_POINT_NAME",
+        "namespace": "$NAMESPACE",
+        "description":"",
+        "type": "MEM",
+        "targetValue": 2,
+        "inequality": "GT",
+        "thresholdValue": "50",
+        "userId":"$USER_ID", 
+        "userEmail": "$USER_EMAIL"
+    }
+}

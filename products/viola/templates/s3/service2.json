@@ -1,0 +1,26 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": "$SERVICE_2_NAME",
+            "labels": {
+                "app": "$DEPLOYMENT_2_NAME"
+            },
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "selector": {
+                "app": "$DEPLOYMENT_2_NAME"
+            },
+            "type": "$SERVICE_TYPE",
+            "ports": [
+                {
+                    "port": 80,
+                    "targetPort": 80,
+                    "nodePort": "$NODE_PORT_2"
+                }
+            ]
+        }
+    }
+}

@@ -1,0 +1,57 @@
+{
+    "value": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": "$DEPLOYMENT_2_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "replicas": 1,
+            "selector": {
+                "matchLabels": {
+                    "app": "service-mesh",
+                    "version": "v2"
+                }
+            },
+            "template": {
+                "metadata": {
+                    "labels": {
+                        "app": "service-mesh",
+                        "version": "v2"
+                    }
+                },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "$CONTAINER_NAME",
+                            "image": "$IMAGE_A",
+                            "ports": [
+                                {
+                                    "containerPort": 80
+                                }
+                            ],
+                            "volumeMounts": [
+                                {
+                                    "name": "html",
+                                    "mountPath": "/usr/share/nginx/html"
+                                }
+                            ]
+                        }
+                    ],
+                    "nodeSelector": {
+                        "kubernetes.io/hostname": "$WORKER_NODE_NAME"
+                    },
+                    "volumes": [
+                        {
+                            "name": "html",
+                            "configMap": {
+                                "name": "$CONFIG_2_NAME"
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

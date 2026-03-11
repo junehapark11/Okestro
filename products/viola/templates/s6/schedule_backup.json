@@ -1,0 +1,40 @@
+{
+    "name": "$SCHEDULE_BACKUP_NAME",
+    "backupType": "Namespace",
+    "retentionPeriod": "720h",
+    "backupResources": {
+        "namespaces": [
+            "$NAMESPACE"
+        ],
+        "resources": [
+            "configmaps",
+            "persistentvolumeclaims",
+            "pods",
+            "replicationcontrollers",
+            "secrets",
+            "serviceaccounts",
+            "services",
+            "deployments.apps",
+            "replicasets.apps",
+            "statefulsets.apps",
+            "daemonsets.apps",
+            "cronjobs.batch",
+            "jobs.batch",
+            "networkpolicies.networking.k8s.io",
+            "endpoints",
+            "events",
+            "ingresses.networking.k8s.io",
+            "horizontalpodautoscalers.autoscaling",
+            "poddisruptionbudgets.policy",
+            "endpointslices.discovery.k8s.io",
+            "resourcequotas",
+            "limitranges"
+        ],
+        "labels": {}
+    },
+    "hookConfig": {
+        "hooks": {}
+    },
+    "defaultVolumesToRestic": true,
+    "schedule": "$BACKUP_SCHEDULE"
+}

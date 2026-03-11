@@ -1,0 +1,6 @@
+{
+    "backupName": "$SCHEDULE_BACKUP_RESTORE_NAME",
+    "type": "Namespace",
+    "userId": "$USER_ID",
+    "userEmail": "$USER_EMAIL"
+}

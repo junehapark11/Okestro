@@ -1,0 +1,27 @@
+{
+    "value": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": "$JOB1_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "template": {
+                "metadata": {
+                    "name": "$JOB1_NAME"
+                },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "$CONTAINER_NAME",
+                            "image": "$IMAGE",
+                            "command": ["/bin/sh","-c","echo Hello from the kubernetes"]
+                        }
+                    ],
+                    "restartPolicy": "Never"
+                }
+            }
+        }
+    }
+}

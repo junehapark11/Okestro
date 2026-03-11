@@ -1,0 +1,13 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "$CONFIG_1_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "data": {
+            "index.html": "<html><body><h1>Hello, I'm v1!</h1></body></html>\n"
+        }
+    }
+}

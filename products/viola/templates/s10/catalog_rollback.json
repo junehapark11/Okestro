@@ -1,0 +1,5 @@
+{
+    "deployType":"helm",
+    "revision":"$ROLLBACK_REVISION",
+    "updatedBy":"$USER_NAME"
+}

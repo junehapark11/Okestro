@@ -1,0 +1,45 @@
+{
+    "value":{
+        "apiVersion":"apps/v1",
+        "kind":"Deployment",
+        "metadata":{
+            "name":"$DEPLOYMENT_INITIAL_NAME",
+            "namespace":"$NAMESPACE",
+            "labels":{
+                "app":"$DEPLOYMENT_INITIAL_NAME"
+            }
+        },
+        "spec":{
+            "replicas":1,
+            "selector":{
+                "matchLabels":{
+                    "app":"$DEPLOYMENT_INITIAL_NAME"
+                }
+            },
+            "template":{
+                "metadata":{
+                    "labels":{
+                        "app":"$DEPLOYMENT_INITIAL_NAME"
+                    }
+                },
+                "spec":{
+                    "containers":[
+                        {
+                            "name":"$CONTAINER_NAME",
+                            "image":"$IMAGE_A",
+                            "resources":{
+                                "requests":{
+                                    "cpu":"50m",
+                                    "memory":"64Mi"
+                                }
+                            },
+                            "env":[
+                                
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

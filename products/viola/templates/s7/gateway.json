@@ -1,0 +1,27 @@
+{
+    "value": {
+        "apiVersion": "networking.istio.io/v1beta1",
+        "kind": "Gateway",
+        "metadata": {
+            "name": "$GATEWAY_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "selector": {
+                "istio": "gateway"
+            },
+            "servers": [
+                {
+                    "port": {
+                        "number": 80,
+                        "name": "http",
+                        "protocol": "HTTP"
+                    },
+                    "hosts": [
+                        "*"
+                    ]
+                }
+            ]
+        }
+    }
+}

@@ -1,0 +1,14 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "$CONFIGMAP_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "labels": {},
+        "data": {
+            "backup": "$CONFIGMAP_NAME"
+        }
+    }
+}

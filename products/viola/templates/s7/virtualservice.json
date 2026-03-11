@@ -1,0 +1,45 @@
+{
+    "value": {
+        "apiVersion": "networking.istio.io/v1beta1",
+        "kind": "VirtualService",
+        "metadata": {
+            "name": "$VIRTUAL_SERVICE_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "gateways": [
+                "$GATEWAY_NAME"
+            ],
+            "hosts": [
+                "*"
+            ],
+            "http": [
+                {
+                    "match": [
+                        {
+                            "uri": {
+                                "prefix": "/"
+                            }
+                        }
+                    ],
+                    "route": [
+                        {
+                            "destination": {
+                                "host": "$SERVICE_NAME",
+                                "subset": "v1"
+                            },
+                            "weight": "$WEIGHT_1"
+                        },
+                        {
+                            "destination": {
+                                "host": "$SERVICE_NAME",
+                                "subset": "v2"
+                            },
+                            "weight": "$WEIGHT_2"
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+}

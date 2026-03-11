@@ -1,0 +1,9 @@
+# API Automation Test Suite - 버전 이력 (최신이 상단)
+
+# 형식: 버전번호    # 설명
+# MAJOR.MINOR.PATCH
+# MAJOR: 공통 모듈 구조 변/실행 구조 변경/config 구조 변경
+# MINOR: 기능 추가
+# PATCH: 버그 수정
+
+4.0.0    # SUITE 버전 통합 스크립트 도입

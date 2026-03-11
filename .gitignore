@@ -1,0 +1,27 @@
+# 공용 로그
+logs/
+*.log
+
+# docs 폴더 내 md 파일 (임시)
+docs/*.md
+
+# lib README
+lib/README.md
+
+# tools README
+tools/README.md
+
+# 각 제품 env.sh (민감 정보)
+products/*/config/env.sh
+products/*/config/env/env.sh
+env.sh
+
+# 각 제품 ids 파일 (생성/삭제 시 생성됨)
+products/*/config/ids/
+config/ids/
+
+# 공통 무시
+*.txt
+.DS_Store
+*.zip
+#*.tar.gz

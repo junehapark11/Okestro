@@ -1,0 +1,34 @@
+{
+    "value": {
+        "apiVersion": "apps/v1",
+        "kind": "DaemonSet",
+        "metadata": {
+            "name": "$DAEMONSET_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "selector": {
+                "matchLabels": {
+                    "app": "$DAEMONSET_NAME"
+                }
+            },
+            "template": {
+                "metadata": {
+                    "labels": {
+                        "app": "$DAEMONSET_NAME"
+                    }
+                },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "$CONTAINER_NAME",
+                            "image": "$IMAGE",
+                            "command": ["/bin/sh","-c"],
+                            "args": ["echo Hello from the daemonset && sleep infinity"]
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

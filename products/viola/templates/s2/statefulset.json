@@ -1,0 +1,67 @@
+{
+    "value":{
+        "apiVersion":"apps/v1",
+        "kind":"StatefulSet",
+        "metadata":{
+            "name":"$STATEFULSET_NAME",
+            "namespace":"$NAMESPACE"
+        },
+        "spec":{
+            "serviceName":"$STATEFULSET_NAME",
+            "replicas":2,
+            "selector":{
+                "matchLabels":{
+                    "app":"$STATEFULSET_NAME"
+                }
+            },
+            "template":{
+                "metadata":{
+                    "labels":{
+                        "app":"$STATEFULSET_NAME"
+                    }
+                },
+                "spec":{
+                    "containers":[
+                        {
+                            "name":"$CONTAINER_NAME",
+                            "image":"$IMAGE",
+                            "command":[
+                                "/bin/sh",
+                                "-c",
+                                "while true; do sleep 30; done"
+                            ],
+                            "volumeMounts":[
+                                {
+                                    "name":"$STATEFULSET_NAME",
+                                    "mountPath":"$MOUNT_PATH"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            },
+            "volumeClaimTemplates":[
+                {
+                    "metadata":{
+                        "name":"$STATEFULSET_NAME"
+                    },
+                    "spec":{
+                        "accessModes":[
+                            "ReadWriteMany"
+                        ],
+                        "storageClassName": "",
+                        "resources":{
+                            "requests":{
+                                "storage":"5Gi"
+                            }
+                        }
+                    }
+                }
+            ],
+            "persistentVolumeClaimRetentionPolicy": {
+                "whenDeleted": "Delete",
+                "whenScaled": "Retain"
+            }
+        }
+    }
+}

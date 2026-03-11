@@ -1,0 +1,68 @@
+{
+    "name": "$BACKUP_NAME",
+    "backupType": "Namespace",
+    "retentionPeriod": "",
+    "backupResources": {
+        "namespaces": [
+            "$NAMESPACE"
+        ],
+        "resources": [
+            "configmaps",
+            "persistentvolumeclaims",
+            "pods",
+            "replicationcontrollers",
+            "secrets",
+            "serviceaccounts",
+            "services",
+            "deployments.apps",
+            "replicasets.apps",
+            "statefulsets.apps",
+            "daemonsets.apps",
+            "cronjobs.batch",
+            "jobs.batch",
+            "networkpolicies.networking.k8s.io",
+            "endpoints",
+            "events",
+            "ingresses.networking.k8s.io",
+            "horizontalpodautoscalers.autoscaling",
+            "poddisruptionbudgets.policy",
+            "endpointslices.discovery.k8s.io",
+            "resourcequotas",
+            "limitranges"
+        ],
+        "labels": {}
+    },
+    "hookConfig": {
+        "hooks": {
+            "pre": {
+                "exec": {
+                    "hook": {
+                        "container": "my-container",
+                        "command": [
+                            "/bin/sh",
+                            "-c",
+                            "echo '백업 전 준비 작업 실행 중...'; sleep 5"
+                        ]
+                    }
+                },
+                "onError": "Fail",
+                "waitTimeout": "30s"
+            },
+            "post": {
+                "exec": {
+                    "hook": {
+                        "container": "my-container",
+                        "command": [
+                            "/bin/sh",
+                            "-c",
+                            "echo '백업 후 정리 작업 실행 중...'; sleep 5"
+                        ]
+                    }
+                },
+                "onError": "Continue",
+                "waitTimeout": "30s"
+            }
+        }
+    },
+    "defaultVolumesToRestic": true
+}

@@ -1,0 +1,21 @@
+{
+    "value": {
+        "kind": "PersistentVolume",
+        "apiVersion": "v1",
+        "metadata": {
+            "name": "$PV_NAME",
+            "labels": {
+                "type": "local"
+            }
+        },
+        "spec": {
+            "capacity": {
+                "storage": "$STORAGE_SIZE"
+            },
+            "accessModes": ["ReadWriteMany"],
+            "hostPath": {
+                "path": "$HOST_PATH"
+            }
+        }
+    }
+}

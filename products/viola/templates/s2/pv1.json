@@ -1,0 +1,23 @@
+{
+   "value":{
+      "apiVersion":"v1",
+      "kind":"PersistentVolume",
+      "metadata":{
+         "name":"$PV1_NAME",
+         "labels":{}
+      },
+      "spec":{
+         "capacity":{
+            "storage":"$STORAGE_SIZE"
+            },
+            "accessModes":["ReadWriteMany"],
+            "storageClassName": "",
+            "volumeMode":"Filesystem",
+            "persistentVolumeReclaimPolicy":"Retain",
+            "hostPath":{
+               "path":"$HOST_PATH",
+               "type":"DirectoryOrCreate"
+            }
+      }
+   }
+}

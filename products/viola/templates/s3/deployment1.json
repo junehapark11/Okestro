@@ -1,0 +1,41 @@
+{
+    "value": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": "$DEPLOYMENT_1_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "replicas": 1,
+            "selector": {
+                "matchLabels": {
+                    "app": "$DEPLOYMENT_1_NAME"
+                }
+            },
+            "template": {
+                "metadata": {
+                    "labels": {
+                        "app": "$DEPLOYMENT_1_NAME"
+                    }
+                },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "$CONTAINER_NAME",
+                            "image": "$IMAGE",
+                            "ports": [
+                                {
+                                    "containerPort": 80
+                                }
+                            ]
+                        }
+                    ],
+                    "nodeSelector": {
+                        "kubernetes.io/hostname": "$WORKER_NODE_NAME"
+                    }
+                }
+            }
+        }
+    }
+}

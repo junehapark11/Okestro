@@ -1,0 +1,50 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "$POD_NAME",
+            "namespace": "$NAMESPACE",
+            "labels": {
+                "gpu": "gpu-test"
+            }
+        },
+        "spec": {
+            "runtimeClassName": "nvidia",
+            "restartPolicy": "Never",
+            "nodeSelector": {
+                "kubernetes.io/hostname": "$WORKER_NODE_NAME"
+            },
+            "tolerations": [
+                {
+                    "key": "nvidia.com/gpu",
+                    "operator": "Exists",
+                    "effect": "NoSchedule"
+                }
+            ],
+            "containers": [
+                {
+                    "name": "gpu-burn",
+                    "image": "oguzpastirmaci/gpu-burn",
+                    "command": [
+                        "sh",
+                        "-c",
+                        "./gpu_burn 60 2>&1 | tee /tmp/gpu_burn.log; sleep infinity"
+                    ],
+                    "resources": {
+                        "requests": {
+                            "cpu": "500m",
+                            "memory": "1Gi",
+                            "$GPU_RESOURCE_TYPE": 1
+                        },
+                        "limits": {
+                            "cpu": "1",
+                            "memory": "2Gi",
+                            "$GPU_RESOURCE_TYPE": 1
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

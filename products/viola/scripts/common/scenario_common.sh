@@ -1,0 +1,301 @@
+#!/bin/bash
+# =============================================================================
+# K8s API 자동화 - 시나리오 공통 (헤더, 더미, 실패 수집)
+# - 호출 전에 SCRIPT_DIR, PROJECT_ROOT 가 설정되어 있어야 함.
+# =============================================================================
+
+# 공통 스크립트 로드
+source "$PROJECT_ROOT/scripts/common/curl_common.sh"
+source "$PROJECT_ROOT/scripts/common/timing.sh"
+source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
+source "$PROJECT_ROOT/scripts/common/logger.sh"
+
+# 더미 함수들 (오류 방지용, 외부 시스템 연동 시 대체됨)
+record_step_result() { return 0; }
+record_scenario_result() { return 0; }
+
+# 실패 정보 수집 함수 (create/delete 공통, 중복 실패 방지)
+# message가 JSON이면 .message 추출, 아니면 format_error_message_display로 정제 후 저장
+record_failure() {
+    local step_name="$1"
+    local http_code="$2"
+    local raw_message="$3"
+    local display_msg="$raw_message"
+
+    if [[ -n "$raw_message" && "$raw_message" != "null" ]]; then
+        if command -v jq >/dev/null 2>&1 && echo "$raw_message" | jq -e . >/dev/null 2>&1; then
+            local json_msg
+            json_msg=$(echo "$raw_message" | jq -r '.message // empty' 2>/dev/null)
+            if [[ -n "$json_msg" ]]; then
+                display_msg="$json_msg"
+            elif declare -f format_error_message_display >/dev/null 2>&1; then
+                display_msg=$(format_error_message_display "$raw_message")
+            fi
+        elif declare -f format_error_message_display >/dev/null 2>&1; then
+            display_msg=$(format_error_message_display "$raw_message")
+        fi
+    fi
+
+    # 중복 실패 방지
+    for existing_step in "${failed_steps[@]:-}"; do
+        if [[ "$existing_step" == "$step_name" ]]; then
+            return 0
+        fi
+    done
+
+    failed_steps+=("$step_name")
+    failed_http_codes+=("$http_code")
+    failed_messages+=("$display_msg")
+}
+
+# =============================================================================
+# 시나리오 시작 공통 (카운터·배열·로깅·타이머) — Create/Delete 공통
+# - 호출 후 step_count, success_count, failure_count, failed_steps, failed_http_codes, failed_messages 가 전역으로 설정됨.
+# - scenario_name: 시나리오 표시 이름
+# - log_suffix: 로그 파일명 접미 (예: scenario_1_create, scenario_1_delete)
+# - scenario_type: "create" | "delete" (로그 디렉터리·시작 메시지 구분)
+# =============================================================================
+start_scenario_common() {
+    local scenario_name="$1"
+    local log_suffix="$2"
+    local scenario_type="$3"
+
+    step_count=0
+    success_count=0
+    failure_count=0
+    failed_steps=()
+    failed_http_codes=()
+    failed_messages=()
+
+    local log_dir_var="LOG_CREATE_DIR"
+    [[ "$scenario_type" == "delete" ]] && log_dir_var="LOG_DELETE_DIR"
+    local log_dir="${!log_dir_var}"
+    [[ -z "$log_dir" ]] && log_dir="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/$([[ "$scenario_type" == "delete" ]] && echo "delete" || echo "create")"
+    local log_file
+    if [[ "$log_dir" = /* ]]; then
+        log_file="${log_dir}/${log_suffix}_${TIMESTAMP}.log"
+    else
+        log_file="${PROJECT_ROOT}/${log_dir}/${log_suffix}_${TIMESTAMP}.log"
+    fi
+    init_logging "$log_file" "$scenario_name"
+
+    if [[ "$scenario_type" == "create" ]]; then
+        echo -e "${BLUE}🚀 $scenario_name 시작${NC}"
+    else
+        echo -e "${BLUE}🗑️ $scenario_name 시작${NC}"
+    fi
+    start_scenario_timer "$scenario_name"
+}
+
+# =============================================================================
+# Create 시나리오용 리소스 ID 초기화·접두사 생성·저장
+# - 호출 후 resource_prefix 가 전역으로 설정됨.
+# - scenario_name: 시나리오 표시 이름 (ids.env 에 저장)
+# - resource_prefix_prefix: 리소스 접두사 앞부분 (예: bqa-s1 → bqa-s1-250305143012)
+# =============================================================================
+start_create_scenario_resources() {
+    local scenario_name="$1"
+    local resource_prefix_prefix="$2"
+
+    init_resource_ids
+    local timestamp
+    timestamp=$(date +%y%m%d%H%M%S)
+    resource_prefix="${resource_prefix_prefix}-${timestamp}"
+
+    save_resource_id "SCENARIO_NAME" "$scenario_name"
+    save_resource_id "RESOURCE_PREFIX" "$resource_prefix"
+    echo "" >> "$PROJECT_ROOT/config/ids/ids.env"
+    echo "=================================================="
+    echo ""
+}
+
+# =============================================================================
+# Delete: 리소스 타입 → API 엔드포인트 (공통)
+# - NAMESPACE 는 호출 전에 설정되어 있어야 함.
+# - 지원하지 않는 타입은 빈 문자열 출력 후 return 1.
+# =============================================================================
+get_delete_endpoint() {
+    local resource_type="$1"
+    local resource_name="$2"
+    case "$resource_type" in
+        ConfigMap) echo "/namespaces/$NAMESPACE/configmaps/$resource_name" ;;
+        Secret) echo "/namespaces/$NAMESPACE/secrets/$resource_name" ;;
+        PVC) echo "/namespaces/$NAMESPACE/persistentvolumeclaims/$resource_name" ;;
+        PV) echo "/persistentvolumes/$resource_name" ;;
+        ServiceAccount) echo "/namespaces/$NAMESPACE/serviceaccounts/$resource_name" ;;
+        Role) echo "/namespaces/$NAMESPACE/roles/$resource_name" ;;
+        RoleBinding) echo "/namespaces/$NAMESPACE/rolebindings/$resource_name" ;;
+        ResourceQuota) echo "/namespaces/$NAMESPACE/resourcequotas/$resource_name" ;;
+        Deployment) echo "/namespaces/$NAMESPACE/deployments/$resource_name" ;;
+        ClusterRole) echo "/clusterroles/$resource_name" ;;
+        ClusterRoleBinding) echo "/clusterrolebindings/$resource_name" ;;
+        CronJob) echo "/namespaces/$NAMESPACE/cronjobs/$resource_name" ;;
+        Job) echo "/namespaces/$NAMESPACE/jobs/$resource_name" ;;
+        DaemonSet) echo "/namespaces/$NAMESPACE/daemonsets/$resource_name" ;;
+        StatefulSet) echo "/namespaces/$NAMESPACE/statefulsets/$resource_name" ;;
+        Ingress) echo "/namespaces/$NAMESPACE/ingresses/$resource_name" ;;
+        Service) echo "/namespaces/$NAMESPACE/services/$resource_name" ;;
+        CriticalPoint) echo "/namespaces/$NAMESPACE/criticalpoints/$resource_name" ;;
+        NetworkPolicy*) echo "/namespaces/$NAMESPACE/networkpolicies/$resource_name" ;;
+        Gateway) echo "/namespaces/$NAMESPACE/gateways/$resource_name" ;;
+        VirtualService) echo "/namespaces/$NAMESPACE/virtualservices/$resource_name" ;;
+        DestinationRule) echo "/namespaces/$NAMESPACE/destinationrules/$resource_name" ;;
+        Pod) echo "/namespaces/$NAMESPACE/pods/$resource_name" ;;
+        Namespace) echo "/namespaces/$resource_name" ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+# =============================================================================
+# Delete: 단일 리소스 삭제 (엔드포인트 조회 → sleep 옵션 → DELETE → record)
+# - PVC/PV 삭제 전 대기 및 실패 시 1회 재시도 포함.
+# =============================================================================
+delete_single_resource() {
+    local resource_type="$1"
+    local resource_name="$2"
+    local step_name="$resource_type 삭제"
+
+    if [[ -z "$resource_name" ]]; then
+        echo -e "${RED}❌ $resource_type 이름이 지정되지 않았습니다.${NC}"
+        return 1
+    fi
+
+    local api_endpoint
+    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    if [[ -z "$api_endpoint" ]]; then
+        echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
+        return 1
+    fi
+
+    echo -e "${YELLOW}🗑️ $step_name: $resource_name${NC}"
+    start_step_timer "$step_name"
+
+    if [[ "$resource_type" == "PVC" ]]; then
+        echo "  >> PVC 삭제 전 20초 대기..."
+        sleep 20
+    elif [[ "$resource_type" == "PV" ]]; then
+        echo "  >> PV 삭제 전 20초 대기..."
+        sleep 20
+    fi
+
+    local timestamp_step
+    timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+    if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
+        return 0
+    fi
+
+    local delete_http_code="$LAST_FAILURE_HTTP_CODE"
+    local delete_message="$LAST_FAILURE_MESSAGE"
+
+    # PV/PVC: Bound 또는 Terminating 시 1회 재시도
+    if [[ "$resource_type" == "PV" || "$resource_type" == "PVC" ]]; then
+        if [[ "$resource_type" == "PV" && "$delete_message" == *"Bound"* ]] || \
+           [[ "$resource_type" == "PVC" && ("$delete_message" == *"Terminating"* || "$delete_message" == *"in use"*) ]]; then
+            echo "  >> 15초 대기 후 재시도..."
+            sleep 15
+            if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
+                record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
+                return 0
+            fi
+            delete_http_code="$LAST_FAILURE_HTTP_CODE"
+            delete_message="$LAST_FAILURE_MESSAGE"
+        fi
+    fi
+
+    record_failure "$step_name" "$delete_http_code" "$delete_message"
+    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$delete_http_code" "$delete_message" "$timestamp_step"
+    return 1
+}
+
+# =============================================================================
+# 결과 요약 출력 (Create/Delete 공통)
+# - failed_steps, failed_http_codes, failed_messages 는 호출 전에 채워져 있어야 함.
+# =============================================================================
+
+# 시나리오 결과 요약 출력: 소요시간 계산 + "총 단계/성공/실패/소요시간" + 실패 시 상세 목록 (단순 포맷)
+print_scenario_result() {
+    local scenario_name="$1"
+    local duration="$2"
+    local step_count="$3"
+    local success_count="$4"
+    local failure_count="$5"
+
+    local duration_int=${duration%.*}
+    [[ -z "$duration_int" ]] && duration_int=0
+    local minutes=$((duration_int / 60))
+    local seconds=$((duration_int % 60))
+    local time_display=""
+    if [[ $minutes -gt 0 ]]; then
+        time_display="${minutes}분 ${seconds}초"
+    else
+        time_display="${seconds}초"
+    fi
+
+    echo ""
+    echo "=================================================="
+    echo -e "${BLUE}📊 $scenario_name 결과:${NC}"
+    echo "   - 총 단계: $step_count"
+    echo "   - 성공: $success_count"
+    echo "   - 실패: $failure_count"
+    echo "   - 소요시간: $time_display"
+
+    if [[ "${failure_count:-0}" -gt 0 ]]; then
+        echo ""
+        echo -e "${RED}❌ 실패한 단계 상세 정보:${NC}"
+        for i in "${!failed_steps[@]}"; do
+            local step_name="${failed_steps[$i]}"
+            local http_code="${failed_http_codes[$i]}"
+            local message="${failed_messages[$i]}"
+            if [[ -n "$message" && "$message" != "null" ]]; then
+                echo "   - $step_name: HTTP $http_code - $message"
+            else
+                echo "   - $step_name: HTTP $http_code"
+            fi
+        done
+    fi
+    echo ""
+}
+
+# 시나리오 종료: 실패/완료 메시지, (Delete 시) ids.env 삭제, end_logging, return 0/1
+# success: 0=실패, 비0=성공
+# ids_env_remove: 비0이면 성공 시 ids.env 파일 삭제 (Delete 전용)
+finish_scenario_with_logging() {
+    local scenario_name="$1"
+    local success="$2"
+    local ids_env_remove="${3:-0}"
+
+    if [[ "$success" -eq 0 ]]; then
+        echo -e "${RED}❌ $scenario_name 실패${NC}"
+        echo ""
+        echo -e "${YELLOW}💡 viola UI 화면에서 다시 확인해주세요${NC}"
+        echo ""
+        echo "=================================================="
+        end_logging
+        return 1
+    fi
+
+    echo -e "${GREEN}✅ $scenario_name 완료${NC}"
+    echo ""
+
+    if [[ "$ids_env_remove" -ne 0 ]]; then
+        local ids_env_file="$PROJECT_ROOT/config/ids/ids.env"
+        if [[ -f "$ids_env_file" ]]; then
+            echo -e "${BLUE}🗑️ 리소스 ID 파일 삭제: $ids_env_file${NC}"
+            rm -f "$ids_env_file"
+            if [[ $? -eq 0 ]]; then
+                echo -e "${GREEN}✅ 리소스 ID 파일 삭제 완료${NC}"
+            else
+                echo -e "${YELLOW}⚠️ 리소스 ID 파일 삭제 실패${NC}"
+            fi
+        else
+            echo -e "${YELLOW}⚠️ 리소스 ID 파일이 존재하지 않음: $ids_env_file${NC}"
+        fi
+        echo ""
+    fi
+
+    echo "=================================================="
+    end_logging
+    return 0
+}

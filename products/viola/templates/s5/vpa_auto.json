@@ -1,0 +1,42 @@
+{
+    "value": {
+        "apiVersion": "autoscaling.k8s.io/v1",
+        "kind": "VerticalPodAutoscaler",
+        "metadata": {
+            "name": "$VPA_AUTO_NAME",
+            "namespace": "$NAMESPACE",
+            "labels": {
+                "app": "$DEPLOYMENT_AUTO_NAME"
+            }
+        },
+        "spec": {
+            "targetRef": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "$DEPLOYMENT_AUTO_NAME"
+            },
+            "updatePolicy": {
+                "updateMode": "Auto"
+            },
+            "resourcePolicy": {
+                "containerPolicies": [
+                    {
+                        "containerName": "nginx",
+                        "controlledResources": [
+                            "cpu",
+                            "memory"
+                        ],
+                        "minAllowed": {
+                            "cpu": "100m",
+                            "memory": "250Mi"
+                        },
+                        "maxAllowed": {
+                            "cpu": "500m",
+                            "memory": "500Mi"
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

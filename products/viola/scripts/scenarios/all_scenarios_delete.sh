@@ -1,0 +1,657 @@
+#!/bin/bash
+# =============================================================================
+# 전체 시나리오 삭제 스크립트
+# =============================================================================
+
+# 스크립트 디렉토리 찾기
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+cd "$PROJECT_ROOT"
+
+# 공통 스크립트 로드 (env.sh, curl_common, logger, resource_ids, timing 포함)
+source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+# HPA/VPA/Backup/BackupSchedule 삭제는 시나리오 4·5·6 delete 스크립트 함수 재사용
+# 시나리오 7 Istio 비활성화는 scenario_7_delete.sh disable_namespace_istio_injection 재사용
+source "$PROJECT_ROOT/scripts/scenarios/scenario_4_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/scenario_5_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/scenario_6_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/scenario_7_delete.sh"
+
+# =============================================================================
+# 전체 시나리오 삭제 함수
+# =============================================================================
+
+run_all_scenarios_delete() {
+    # 시작 시간 기록
+    local start_time=$(date +%s)
+    
+    # 로깅 시스템 초기화 (init_logging에서 이미 tee 리다이렉션 설정함)
+    local _log_dir="${LOG_DELETE_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/delete}"
+    [[ "$_log_dir" != /* ]] && _log_dir="$PROJECT_ROOT/$_log_dir"
+    local log_file="${_log_dir}/all_scenarios_delete_${TIMESTAMP}.log"
+    init_logging "$log_file" "잔여 리소스 전체 삭제"
+    
+    echo "🗑️ 잔여 리소스 전체 삭제 시작..."
+    echo ""
+    
+    local total_resources=0
+    local success_count=0
+    local failure_count=0
+    
+    # 실패 정보를 저장할 배열
+    declare -a failed_resources=()
+    declare -a failed_http_codes=()
+    declare -a failed_messages=()
+    
+    echo "📋 ids.env 및 backup 파일들에서 리소스 정보 수집 중..."
+    
+    # ids.env 파일들에서 리소스 정보 수집 (전역 배열)
+    declare -a all_resources=()
+    
+    # 현재 ids.env 파일 처리
+    if [[ -f "config/ids/ids.env" ]]; then
+        echo "📁 현재 ids.env 파일 처리 중..."
+        collect_resources_from_file "config/ids/ids.env" "현재" "$log_file"
+    fi
+    
+    # backup 파일들 처리
+    local backup_files=$(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort)
+    if [[ -n "$backup_files" ]]; then
+        echo "📁 backup 파일들 처리 중..."
+        while IFS= read -r backup_file; do
+            if [[ -f "$backup_file" ]]; then
+                local backup_timestamp=$(basename "$backup_file" | sed 's/ids.env.backup.//')
+                echo "   - $(basename "$backup_file") (생성시간: $backup_timestamp)"
+                collect_resources_from_file "$backup_file" "backup-$backup_timestamp" "$log_file"
+            fi
+        done <<< "$backup_files"
+    else
+        echo "📁 backup 파일이 없습니다."
+    fi
+    
+    if [[ ${#all_resources[@]} -eq 0 ]]; then
+        echo "⚠️ 삭제할 리소스가 없습니다."
+        echo ""
+        echo "=================================================="
+        echo "✅ 잔여 리소스 전체 삭제 완료"
+        echo "   - 총 리소스: 0"
+        echo "   - 성공: 0"
+        echo "   - 실패: 0"
+        echo "   - 소요시간: 0초"
+        echo ""
+        echo "💡 ids.env 파일이나 backup 파일에 삭제할 리소스 정보가 없습니다."
+        echo "=================================================="
+        end_logging
+        return 0
+    fi
+    
+    total_resources=${#all_resources[@]}
+    echo "📊 총 $total_resources 개의 리소스를 발견했습니다."
+    echo ""
+    
+    # 리소스 삭제 순서 정렬 (시나리오 10 삭제 순서와 동일)
+    echo "📋 리소스 삭제 순서 정렬 중..."
+    local -a priority_1=()  # Secret (최우선)
+    local -a priority_2=()  # ServiceCatalog
+    local -a priority_3=()  # CatalogDeploy
+    local -a priority_4=()  # StatefulSet
+    local -a priority_5=()  # PVC, PV
+    local -a priority_6=()  # StorageClass
+    local -a priority_7=()  # Job
+    local -a priority_8=()  # 나머지 (Pod 등)
+    local -a priority_9=()  # Namespace (가장 마지막)
+    
+    for resource_info in "${all_resources[@]}"; do
+        local resource_type="${resource_info%%:*}"
+        case "$resource_type" in
+            "Secret")
+                priority_1+=("$resource_info")
+                ;;
+            "ServiceCatalog")
+                priority_2+=("$resource_info")
+                ;;
+            "CatalogDeploy")
+                priority_3+=("$resource_info")
+                ;;
+            "StatefulSet")
+                priority_4+=("$resource_info")
+                ;;
+            "PVC"|"PV")
+                priority_5+=("$resource_info")
+                ;;
+            "StorageClass")
+                priority_6+=("$resource_info")
+                ;;
+            "Job")
+                priority_7+=("$resource_info")
+                ;;
+            "Namespace")
+                priority_9+=("$resource_info")
+                ;;
+            *)
+                priority_8+=("$resource_info")
+                ;;
+        esac
+    done
+    
+    # 우선순위에 따라 병합 (시나리오 10 삭제 순서와 동일, Namespace는 가장 마지막)
+    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_8[@]}" "${priority_9[@]}")
+    
+    # 리소스 삭제 실행
+    echo "🗑️ 리소스 삭제 시작..."
+    echo "=================================================="
+    echo ""
+    
+    # 7번 시나리오 리소스 삭제 여부 추적
+    local scenario_7_deleted=false
+    
+    for resource_info in "${all_resources[@]}"; do
+        local resource_type="${resource_info%%:*}"
+        local resource_name_with_source="${resource_info#*:}"
+        local resource_name="${resource_name_with_source%%|*}"
+        local source_file="${resource_info##*|}"
+        
+        if [[ -z "$resource_name" ]]; then
+            ((failure_count++))
+            failed_resources+=("$resource_type (이름 없음)")
+            failed_http_codes+=("422")
+            failed_messages+=("리소스 이름이 정의되지 않음")
+            echo "❌ $resource_type: 이름이 정의되지 않음"
+            continue
+        fi
+        
+        # 7번 시나리오 리소스 확인 (Gateway, VirtualService, DestinationRule)
+        if [[ "$resource_type" == "Gateway" || "$resource_type" == "VirtualService" || "$resource_type" == "DestinationRule" ]]; then
+            scenario_7_deleted=true
+        fi
+        
+        echo "🗑️ $resource_type 삭제 중: $resource_name"
+        echo "   - 출처: $source_file"
+        
+        # 모든 리소스를 동일한 방식으로 처리
+        if delete_resource_from_k8s "$resource_type" "$resource_name"; then
+            ((success_count++))
+            echo "✅ $resource_type 삭제 완료: $resource_name"
+        else
+            ((failure_count++))
+            failed_resources+=("$resource_type ($resource_name)")
+            failed_http_codes+=("$LAST_FAILURE_HTTP_CODE")
+            failed_messages+=("$LAST_FAILURE_MESSAGE")
+            echo "❌ $resource_type 삭제 실패: $resource_name"
+        fi
+        
+        echo ""
+        echo "--------------------------------------------------"
+        echo ""
+    done
+    
+    # 7번 시나리오 리소스(Gateway/VirtualService/DestinationRule)가 삭제되었으면 Namespace Istio 비활성화 (scenario_7_delete.sh 함수 재사용)
+    if [[ "$scenario_7_deleted" == "true" ]]; then
+        echo "🔧 시나리오 7 리소스 삭제 완료 - Namespace Istio Injection 비활성화 중..."
+        echo ""
+        start_step_timer "Istio Injection 비활성화"
+        disable_namespace_istio_injection
+        echo ""
+        echo "--------------------------------------------------"
+        echo ""
+    fi
+    
+    # 종료 시간 기록 및 소요 시간 계산
+    local end_time=$(date +%s)
+    local elapsed_time=$((end_time - start_time))
+    local minutes=$((elapsed_time / 60))
+    local seconds=$((elapsed_time % 60))
+    
+    # 소요 시간 포맷
+    local time_display=""
+    if [[ $minutes -gt 0 ]]; then
+        time_display="${minutes}분 ${seconds}초"
+    else
+        time_display="${seconds}초"
+    fi
+    
+    # 결과 표시
+    echo "=================================================="
+    echo "⏱️  소요 시간: $time_display"
+    echo ""
+    echo "📊 잔여 리소스 전체 삭제 결과:"
+    echo "   - 총 리소스: $total_resources"
+    echo "   - 성공: $success_count"
+    echo "   - 실패: $failure_count"
+    
+    # 실패한 리소스가 있으면 상세 정보 표시
+    if [[ $failure_count -gt 0 ]]; then
+        echo ""
+        echo "❌ 실패한 리소스 상세 정보:"
+        for i in "${!failed_resources[@]}"; do
+            local resource="${failed_resources[$i]}"
+            local http_code="${failed_http_codes[$i]}"
+            local message="${failed_messages[$i]}"
+            echo "   - $resource: HTTP $http_code - $message"
+        done
+    fi
+    
+    echo ""
+    
+    # ids.env 파일들 정리
+    echo "🗑️ 리소스 ID 파일들 정리 중..."
+    cleanup_ids_files "$log_file"
+    
+    # 로깅 종료
+    end_logging
+    
+    if [[ $failure_count -eq 0 ]]; then
+        echo "✅ 잔여 리소스 전체 삭제 완료"
+        return 0
+    else
+        echo "⚠️ 일부 리소스 삭제에 실패했습니다."
+        return 1
+    fi
+}
+
+# =============================================================================
+# 헬퍼 함수들 (HPA/VPA/Backup/BackupSchedule은 scenario_4/5/6_delete.sh 함수 재사용)
+# =============================================================================
+
+# DELETE API 호출 후 응답 파싱.
+# - 200/204: 성공
+# - 404: 이미 삭제로 간주(성공)
+# - 그 외: 실패로 간주하고 LAST_FAILURE 설정
+# 인자: endpoint, resource_type(로그용), resource_name(로그/메시지용)
+delete_via_api_with_404_as_success() {
+    local endpoint="$1"
+    local resource_type="$2"
+    local resource_name="$3"
+    local step_name="${resource_type} 삭제"
+
+    echo "  >> API 호출: DELETE $endpoint"
+    local api_response
+    api_response=$(api_delete_with_status "$endpoint" "$step_name" "")
+    parse_api_response "$api_response"
+    local http_code="$API_PARSE_HTTP_CODE"
+    local response_body="$API_PARSE_RESPONSE_BODY"
+
+    if [[ "$http_code" =~ ^(200|204)$ ]]; then
+        echo "  ✅ DELETE 성공: HTTP $http_code"
+        return 0
+    fi
+    if [[ "$http_code" == "404" ]]; then
+        if [[ -n "$resource_name" ]]; then
+            echo "  ℹ️ ${resource_type}가 이미 삭제되었거나 존재하지 않습니다: $resource_name"
+        else
+            echo "  ℹ️ ${resource_type}가 이미 삭제되었거나 존재하지 않습니다."
+        fi
+        return 0
+    fi
+    export LAST_FAILURE_HTTP_CODE="$http_code"
+    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+        export LAST_FAILURE_MESSAGE=$(echo "$response_body" | jq -r '.message // "Unknown error"')
+    else
+        export LAST_FAILURE_MESSAGE="${response_body:-Unknown error}"
+    fi
+    echo "  ❌ DELETE 실패: HTTP $http_code"
+    return 1
+}
+
+# (호환) 기존 이름을 쓰는 코드 대비용 래퍼
+# 인자: endpoint, step_name(로그용), already_deleted_msg(404일 때 출력 메시지)
+api_delete_treat_404_ok() {
+    local endpoint="$1"
+    local step_name="$2"
+    local already_deleted_msg="$3"
+
+    local api_response
+    api_response=$(api_delete_with_status "$endpoint" "$step_name" "")
+    parse_api_response "$api_response"
+    local http_code="$API_PARSE_HTTP_CODE"
+    local response_body="$API_PARSE_RESPONSE_BODY"
+
+    if [[ "$http_code" =~ ^(200|204)$ ]]; then
+        echo "  ✅ DELETE 성공: HTTP $http_code"
+        return 0
+    fi
+    if [[ "$http_code" == "404" ]]; then
+        echo "  ℹ️ $already_deleted_msg"
+        return 0
+    fi
+    export LAST_FAILURE_HTTP_CODE="$http_code"
+    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+        export LAST_FAILURE_MESSAGE=$(echo "$response_body" | jq -r '.message // "Unknown error"')
+    else
+        export LAST_FAILURE_MESSAGE="${response_body:-Unknown error}"
+    fi
+    echo "  ❌ DELETE 실패: HTTP $http_code"
+    return 1
+}
+
+# StorageClass 삭제 전 해당 StorageClass로 생성된 PVC/PV 목록 조회 후 순차 삭제
+delete_pvc_pv_for_storage_class() {
+    local storage_class_name="$1"
+    echo "  >> StorageClass 삭제 전 PVC/PV 확인 중..."
+    local pvc_list_resp
+    pvc_list_resp=$(api_get_with_status "/storage-class/$storage_class_name/pvc" "StorageClass PVC 목록 조회")
+    parse_api_response "$pvc_list_resp"
+    local pvc_http="$API_PARSE_HTTP_CODE"
+    local pvc_body="$API_PARSE_RESPONSE_BODY"
+    local pvc_ok
+    pvc_ok=$(echo "$pvc_body" | jq -r '.success // empty' 2>/dev/null)
+
+    if [[ ! "$pvc_http" =~ ^(200|201|202)$ || "$pvc_ok" != "true" ]]; then
+        return 0
+    fi
+
+    echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null | while read -r item; do
+        local pvc_name pv_name
+        pvc_name=$(echo "$item" | jq -r '.name')
+        pv_name=$(echo "$item" | jq -r '.persistentVolume')
+
+        if [[ -n "$pvc_name" && "$pvc_name" != "null" ]]; then
+            echo "  >> PVC 삭제: $pvc_name"
+            local pvc_endpoint="/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name"
+            local pvc_resp
+            pvc_resp=$(api_delete_with_status "$pvc_endpoint" "PVC 삭제")
+            parse_api_response "$pvc_resp"
+            local pvc_code="$API_PARSE_HTTP_CODE"
+            if [[ "$pvc_code" =~ ^(200|204)$ ]]; then
+                echo "    ✅ PVC 삭제 완료: $pvc_name"
+                echo "    ⏰ PVC Bound 해제 대기: 30초"
+                sleep 30
+            else
+                echo "    ⚠️ PVC 삭제 실패: $pvc_name (HTTP $pvc_code)"
+            fi
+        fi
+
+        if [[ -n "$pv_name" && "$pv_name" != "null" ]]; then
+            echo "  >> PV 삭제: $pv_name"
+            local pv_endpoint="/persistentvolumes/$pv_name"
+            local pv_resp
+            pv_resp=$(api_delete_with_status "$pv_endpoint" "PV 삭제")
+            parse_api_response "$pv_resp"
+            local pv_code="$API_PARSE_HTTP_CODE"
+            if [[ "$pv_code" =~ ^(200|204)$ ]]; then
+                echo "    ✅ PV 삭제 완료: $pv_name"
+            else
+                echo "    ⚠️ PV 삭제 실패: $pv_name (HTTP $pv_code)"
+            fi
+        fi
+    done
+}
+
+# StorageClass 삭제: 의존 PVC/PV 정리 후 delete_storage_class_resource 호출
+delete_storage_class_and_dependent_pvc_pv() {
+    local storage_class_name="$1"
+    delete_pvc_pv_for_storage_class "$storage_class_name"
+    delete_storage_class_resource "$storage_class_name"
+}
+
+# (호환) 기존 함수명 유지
+delete_storage_class_with_dependencies() {
+    delete_storage_class_and_dependent_pvc_pv "$@"
+}
+
+# ServiceCatalog 삭제 (ID로 삭제, 404는 이미 삭제로 간주)
+delete_service_catalog_by_id() {
+    local catalog_id="$1"
+    if [[ ! "$catalog_id" =~ ^[0-9]+$ ]]; then
+        echo "  ⚠️ ServiceCatalog 삭제 실패: ID가 숫자가 아닙니다 ($catalog_id). CATALOG_ID를 사용해야 합니다."
+        export LAST_FAILURE_HTTP_CODE="422"
+        export LAST_FAILURE_MESSAGE="ServiceCatalog ID는 숫자여야 합니다: $catalog_id"
+        return 1
+    fi
+    local endpoint="/service-catalogs/catalogs/$catalog_id"
+    delete_via_api_with_404_as_success "$endpoint" "ServiceCatalog" "ID: $catalog_id"
+}
+
+# CatalogDeploy 삭제 (helm deployType, 404는 이미 삭제로 간주)
+delete_catalog_deploy_by_name() {
+    local resource_name="$1"
+    local endpoint="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$resource_name?deployType=helm"
+    delete_via_api_with_404_as_success "$endpoint" "CatalogDeploy" "$resource_name"
+}
+
+# StorageClass 삭제 함수 (templates/s10 파일 활용)
+delete_storage_class_resource() {
+    local storage_class_name="$1"
+    
+    if [[ -z "$storage_class_name" ]]; then
+        echo "❌ StorageClass 이름이 지정되지 않았습니다."
+        export LAST_FAILURE_HTTP_CODE="422"
+        export LAST_FAILURE_MESSAGE="StorageClass 이름이 지정되지 않음"
+        return 1
+    fi
+    
+    local template_file="$PROJECT_ROOT/templates/s10/storageclass_delete.json"
+    if [[ ! -f "$template_file" ]]; then
+        echo "❌ StorageClass 삭제 템플릿 파일을 찾을 수 없습니다: $template_file"
+        export LAST_FAILURE_HTTP_CODE="500"
+        export LAST_FAILURE_MESSAGE="템플릿 파일을 찾을 수 없음: $template_file"
+        return 1
+    fi
+    
+    # envsubst용 변수 준비
+    local body_json=$(STORAGE_CLASS_NAME="$storage_class_name" X_PROVIDER_ID="$X_PROVIDER_ID" envsubst < "$template_file")
+    
+    # api_delete_with_status 사용 (scenario_10_delete.sh와 동일)
+    start_step_timer "StorageClass 삭제"
+    local api_response=$(api_delete_with_status "/multi-cluster/storage-class" "StorageClass 삭제" "$body_json")
+    
+    parse_api_response "$api_response"
+    local http_code="$API_PARSE_HTTP_CODE"
+    local response_body="$API_PARSE_RESPONSE_BODY"
+    
+    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
+        if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+            local success=$(echo "$response_body" | jq -r '.success // "true"')
+            local result_code=$(echo "$response_body" | jq -r '.resultCode // "K0000"')
+            local message=$(echo "$response_body" | jq -r '.message // "storage class delete success"')
+            echo "  🗑️ DELETE 성공: HTTP $http_code, success=$success, resultCode=$result_code, message=$message"
+        else
+            echo "  🗑️ DELETE 성공: HTTP $http_code"
+        fi
+        return 0
+    else
+        local display_msg="$response_body"
+        if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+            display_msg=$(echo "$response_body" | jq -r '.message // "Unknown error"')
+        fi
+        
+        export LAST_FAILURE_HTTP_CODE="$http_code"
+        export LAST_FAILURE_MESSAGE="$display_msg"
+        echo "  ❌ DELETE 실패: HTTP $http_code"
+        echo "    -> $display_msg"
+        return 1
+    fi
+}
+
+# ids.env 파일에서 리소스 정보 수집
+collect_resources_from_file() {
+    local file_path="$1"
+    local source_label="$2"
+    local log_file="$3"
+    
+    if [[ ! -f "$file_path" ]]; then
+        # 파일이 없으면 조용히 리턴 (에러 메시지 출력하지 않음)
+        return 1
+    fi
+    
+    echo "   - 파일 처리 중: $(basename "$file_path")"
+    
+    # 파일에서 리소스 정보 추출
+    while IFS= read -r line; do
+        # export VARIABLE_NAME="value" 또는 export VARIABLE_ID=value 형태의 라인 처리
+        local variable_name=""
+        local resource_name=""
+        
+        # _NAME으로 끝나는 변수 처리
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_NAME)=\"([^\"]+)\" ]]; then
+            variable_name="${BASH_REMATCH[1]}"
+            resource_name="${BASH_REMATCH[2]}"
+        # _ID로 끝나는 변수 처리 (CATALOG_ID 등)
+        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_ID)=([0-9]+) ]]; then
+            variable_name="${BASH_REMATCH[1]}"
+            resource_name="${BASH_REMATCH[2]}"
+        else
+            continue
+        fi
+        
+        # 리소스 타입 추출 및 변환
+        local resource_type=""
+        case "$variable_name" in
+            "CONFIGMAP_NAME"|"CONFIG_1_NAME"|"CONFIG_2_NAME") resource_type="ConfigMap" ;;
+            "SECRET_NAME") resource_type="Secret" ;;
+            "PVC_NAME"|"PVC1_NAME"|"PVC2_NAME") resource_type="PVC" ;;
+            "PV_NAME"|"PV1_NAME"|"PV2_NAME") resource_type="PV" ;;
+            "SERVICEACCOUNT_NAME") resource_type="ServiceAccount" ;;
+            "ROLE_NAME") resource_type="Role" ;;
+            "ROLEBINDING_NAME") resource_type="RoleBinding" ;;
+            "RESOURCEQUOTA_NAME") resource_type="ResourceQuota" ;;
+            "DEPLOYMENT_NAME"|"DEPLOYMENT_1_NAME"|"DEPLOYMENT_2_NAME"|"DEPLOYMENT_3_NAME"|"DEPLOYMENT_AUTO_NAME"|"DEPLOYMENT_INITIAL_NAME"|"DEPLOYMENT_OFF_NAME") resource_type="Deployment" ;;
+            "CLUSTERROLE_NAME") resource_type="ClusterRole" ;;
+            "CLUSTERROLEBINDING_NAME") resource_type="ClusterRoleBinding" ;;
+            "CRONJOB_NAME") resource_type="CronJob" ;;
+            "JOB_NAME"|"JOB1_NAME"|"JOB2_NAME") resource_type="Job" ;;
+            "DAEMONSET_NAME") resource_type="DaemonSet" ;;
+            "STATEFULSET_NAME") resource_type="StatefulSet" ;;
+            "SERVICE_NAME"|"SERVICE_1_NAME"|"SERVICE_2_NAME"|"SERVICE_3_NAME") resource_type="Service" ;;
+            "INGRESS_NAME") resource_type="Ingress" ;;
+            "NETWORK_POLICY_INGRESS_NAME"|"NETWORK_POLICY_EGRESS_NAME") resource_type="NetworkPolicy" ;;
+            "HPA_NAME") resource_type="HorizontalPodAutoscaler" ;;
+            "VPA_AUTO_NAME"|"VPA_INITIAL_NAME"|"VPA_OFF_NAME") resource_type="VerticalPodAutoscaler" ;;
+            "CRITICAL_POINT_NAME") resource_type="CriticalPoint" ;;
+            "BACKUP_NAME"|"SCHEDULE_BACKUP_RESTORE_NAME") resource_type="Backup" ;;
+            "SCHEDULE_BACKUP_NAME") resource_type="BackupSchedule" ;;
+            "GATEWAY_NAME") resource_type="Gateway" ;;
+            "VIRTUAL_SERVICE_NAME") resource_type="VirtualService" ;;
+            "DESTINATION_RULE_NAME") resource_type="DestinationRule" ;;
+            "STORAGE_CLASS_NAME") resource_type="StorageClass" ;;
+            # CATALOG_NAME은 무시 (CATALOG_ID만 사용)
+            "CATALOG_DEPLOYMENT_NAME"|"CATALOG_STATEFULSET_NAME") resource_type="CatalogDeploy" ;;
+            "CATALOG_ID") 
+                # CATALOG_ID는 숫자이므로 ServiceCatalog로 처리하되, 이름 대신 ID 사용
+                resource_type="ServiceCatalog"
+                # resource_name은 이미 CATALOG_ID 값이 됨
+                ;;
+            "POD_NAME") resource_type="Pod" ;;
+            "NAMESPACE") resource_type="Namespace" ;;
+            *) continue ;; # 지원하지 않는 리소스 타입은 건너뛰기
+        esac
+        
+        if [[ -n "$resource_type" ]]; then
+            # 리소스 정보를 배열에 추가 (형식: "리소스타입:리소스이름|출처파일")
+            all_resources+=("$resource_type:$resource_name|$source_label")
+            echo "     - 발견: $resource_type ($resource_name)"
+        fi
+    done < "$file_path"
+}
+
+# k8s에서 리소스 삭제 (라우터: 공통 엔드포인트 → delete_single_resource, 전용 타입 → 개별 함수)
+delete_resource_from_k8s() {
+    local resource_type="$1"
+    local resource_name="$2"
+    
+    if [[ -z "$resource_name" ]]; then
+        return 1
+    fi
+    
+    # 공통 엔드포인트가 있으면 scenario_common.delete_single_resource 사용 (재시도·실패 기록 포함)
+    local api_endpoint
+    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    if [[ -n "$api_endpoint" ]]; then
+        delete_single_resource "$resource_type" "$resource_name"
+        return $?
+    fi
+    
+    case "$resource_type" in
+        HorizontalPodAutoscaler)
+            delete_hpa_multi_cluster "$resource_name" "HPA 삭제"
+            return $?
+            ;;
+        VerticalPodAutoscaler)
+            delete_vpa_multi_cluster "$resource_name" "VPA 삭제"
+            return $?
+            ;;
+        Backup)
+            local use_schedule_restore="false"
+            [[ "$resource_name" == *"-schedule-"* ]] && use_schedule_restore="true"
+            delete_backup_multi_cluster "$resource_name" "$use_schedule_restore"
+            return $?
+            ;;
+        BackupSchedule)
+            delete_backup_schedule_multi_cluster "$resource_name"
+            return $?
+            ;;
+        StorageClass)
+            delete_storage_class_and_dependent_pvc_pv "$resource_name"
+            return $?
+            ;;
+        ServiceCatalog)
+            delete_service_catalog_by_id "$resource_name"
+            return $?
+            ;;
+        CatalogDeploy)
+            delete_catalog_deploy_by_name "$resource_name"
+            return $?
+            ;;
+        *)
+            echo "❌ 지원하지 않는 리소스 타입: $resource_type"
+            return 1
+            ;;
+    esac
+}
+
+# ids.env 파일들 정리
+cleanup_ids_files() {
+    local log_file="$1"
+    local ids_dir="config/ids"
+    
+    echo "🗑️ ids.env 파일들 정리 중..."
+    
+    if [[ -d "$ids_dir" ]]; then
+        # ids.env 파일 삭제
+        if [[ -f "$ids_dir/ids.env" ]]; then
+            echo "   - ids.env 파일 삭제 중..."
+            rm -f "$ids_dir/ids.env"
+            if [[ $? -eq 0 ]]; then
+                echo "   ✅ ids.env 파일 삭제 완료"
+            else
+                echo "   ⚠️ ids.env 파일 삭제 실패"
+            fi
+        else
+            echo "   - ids.env 파일이 없음"
+        fi
+        
+        # backup 파일들 삭제
+        local backup_count=0
+        for backup_file in "$ids_dir"/ids.env.backup.*; do
+            if [[ -f "$backup_file" ]]; then
+                local backup_name=$(basename "$backup_file")
+                echo "   - $backup_name 삭제 중..."
+                rm -f "$backup_file"
+                if [[ $? -eq 0 ]]; then
+                    echo "   ✅ $backup_name 삭제 완료"
+                    ((backup_count++))
+                else
+                    echo "   ⚠️ $backup_name 삭제 실패"
+                fi
+            fi
+        done
+        
+        if [[ $backup_count -eq 0 ]]; then
+            echo "   - backup 파일이 없음"
+        else
+            echo "   - 총 $backup_count 개의 backup 파일 삭제 완료"
+        fi
+    else
+        echo "   ⚠️ ids 디렉토리가 존재하지 않음: $ids_dir"
+    fi
+}
+
+
+# =============================================================================
+# 메인 실행
+# =============================================================================
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # 스크립트가 직접 실행된 경우
+    run_all_scenarios_delete
+fi 

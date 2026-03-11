@@ -1,0 +1,8 @@
+[
+    {
+        "resourceType":"StorageClass",
+        "name":"$STORAGE_CLASS_NAME",
+        "namespace":"",
+        "providerId":"$X_PROVIDER_ID"
+    }
+]

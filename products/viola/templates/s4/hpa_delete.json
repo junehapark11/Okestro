@@ -1,0 +1,9 @@
+[
+    {
+      "resourceType": "HorizontalPodAutoscaler",
+      "name": "$HPA_NAME",
+      "namespace": "$NAMESPACE",
+      "providerId": "$x_provider_id"
+    }
+  ]
+  

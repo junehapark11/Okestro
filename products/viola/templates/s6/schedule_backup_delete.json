@@ -1,0 +1,9 @@
+[
+    {
+        "providerId": "$X_PROVIDER_ID",
+        "name": "$SCHEDULE_BACKUP_NAME",
+        "type": "Namespace",
+        "userId": "$USER_ID",
+        "userEmail": "$USER_EMAIL"
+    }
+]

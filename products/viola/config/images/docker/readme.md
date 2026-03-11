@@ -1,0 +1,18 @@
+# Docker 이미지 배치 안내
+
+이 경로에는 시나리오 검증에 필요한 Docker 이미지를 압축 해제하여 배치하세요.
+
+예시 디렉터리 구조:
+
+```text
+docker/
+├── bitnami-mariadb_11.8.2-debian-12-r5.tar
+├── bitnami-mariadb_11.8.3-debian-12-r0.tar
+├── mariadb_lts-ubi9.tar
+├── nginx-custom_v1.0.tar
+└── oguzpastirmaci-gpu-burn_latest.tar
+```
+
+참고:
+- 이 파일은 빈 폴더 커밋 유지를 위한 안내 파일입니다.
+- 실제 테스트 이미지를 위 구조에 맞게 배치한 뒤 사용하세요.

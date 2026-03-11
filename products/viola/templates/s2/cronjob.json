@@ -1,0 +1,30 @@
+{
+    "value": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+            "name": "$CRONJOB_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "schedule": "$CRON_SCHEDULE",
+            "successfulJobsHistoryLimit": 3,
+            "jobTemplate": {
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "$CONTAINER_NAME",
+                                    "image": "$IMAGE",
+                                    "command": ["/bin/sh","-c","echo Hello from cronjob"]
+                                }
+                            ],
+                            "restartPolicy": "OnFailure"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

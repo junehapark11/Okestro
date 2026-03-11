@@ -1,0 +1,146 @@
+#!/bin/bash
+# =============================================================================
+# K8s API 자동화 테스트 시스템 - 메인 스크립트
+# =============================================================================
+# - automation-unified/lib (ui.sh, env_check.sh) 공통 사용
+# - setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit → scripts/common/vl_env_flow.sh
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Bootstrap: 프로젝트 루트 및 경로
+# -----------------------------------------------------------------------------
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PROJECT_ROOT
+# automation-unified/logs (products/viola → ../../logs)
+LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}"
+export LOG_ROOT
+LOG_CREATE_DIR="${LOG_CREATE_DIR:-$LOG_ROOT/viola/create}"
+LOG_DELETE_DIR="${LOG_DELETE_DIR:-$LOG_ROOT/viola/delete}"
+LOG_POST_DIR="${LOG_POST_DIR:-$LOG_ROOT/viola/post}"
+export LOG_CREATE_DIR LOG_DELETE_DIR LOG_POST_DIR
+# 로그/토큰 디렉터리 사전 생성 (시나리오·토큰 데몬 실행 전에도 폴더 존재 보장)
+mkdir -p "$LOG_ROOT" "$LOG_CREATE_DIR" "$LOG_DELETE_DIR" "$LOG_POST_DIR" 2>/dev/null || true
+# automation-unified/lib (products/viola → ../../lib)
+LIB_ROOT="$(cd "$PROJECT_ROOT/../../lib" && pwd)"
+SCRIPT_DIR="$PROJECT_ROOT"
+export LIB_ROOT SCRIPT_DIR
+# 토큰 공용 경로 (lib/token.sh, token_cli.sh)
+export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$PROJECT_ROOT/config/env.sh}"
+export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_vl.pid}"
+export TOKEN_CLI="${TOKEN_CLI:-$LIB_ROOT/token_cli.sh}"
+export TOKEN_BEARER_MODE="true"
+export TOKEN_STOP_UPDATE_VARS="${TOKEN_STOP_UPDATE_VARS:-BEARER_MODE_ENABLED=false}"
+cd "$PROJECT_ROOT"
+
+# -----------------------------------------------------------------------------
+# 2. 공통 라이브러리 로드 (automation-unified/lib)
+# -----------------------------------------------------------------------------
+if [[ -f "$LIB_ROOT/ui.sh" ]]; then
+    source "$LIB_ROOT/ui.sh"
+    export UI_TARGET_PRODUCT="${UI_TARGET_PRODUCT:-VIOLA}"
+    export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1.0}"
+    export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
+else
+    echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh (automation-unified 레포에서 실행해 주세요.)" 1>&2
+    exit 1
+fi
+if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
+    source "$LIB_ROOT/env_check.sh"
+else
+    echo "❌ lib/env_check.sh를 찾을 수 없습니다: $LIB_ROOT/env_check.sh" 1>&2
+    exit 1
+fi
+if [[ -f "$LIB_ROOT/token.sh" ]]; then
+    source "$LIB_ROOT/token.sh"
+fi
+
+# curl, jq 사용 가능 여부 확인
+if ! check_environment "$PROJECT_ROOT"; then
+    echo ""
+    echo -e "${RED}❌ Environment check failed.${NC}"
+    echo "   >> 위 안내에 따라 환경을 준비한 후 다시 실행해주세요."
+    echo ""
+    exit 1
+fi
+
+# -----------------------------------------------------------------------------
+# 3. VL 전용 스크립트 로드
+# -----------------------------------------------------------------------------
+if [[ -f "$PROJECT_ROOT/scripts/common/env_setting.sh" ]]; then
+    source "$PROJECT_ROOT/scripts/common/env_setting.sh"
+fi
+
+# 로거 공용 함수 로드
+if [[ -f "$SCRIPT_DIR/scripts/common/logger.sh" ]]; then
+    source "$SCRIPT_DIR/scripts/common/logger.sh"
+fi
+
+## 메뉴/시나리오 선택 로직 분리: scripts/common/menu.sh 로드 (견고성 강화)
+if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
+    source "$SCRIPT_DIR/scripts/common/menu.sh"
+fi
+
+## VL 전용 환경 함수 (setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit)
+if [[ -f "$SCRIPT_DIR/scripts/common/vl_env_flow.sh" ]]; then
+    source "$SCRIPT_DIR/scripts/common/vl_env_flow.sh"
+fi
+
+# 최종 점검: 여전히 없으면 오류 안내 후 종료
+if ! declare -f menu_loop >/dev/null 2>&1; then
+    echo -e "${RED}❌ menu_loop 함수를 로드하지 못했습니다.${NC}"
+    echo "   확인 경로: $SCRIPT_DIR/scripts/common/menu.sh, ./scripts/common/menu.sh"
+    exit 1
+fi
+
+# =============================================================================
+# 메인 루프
+# =============================================================================
+
+main() {
+    # 종료 시그널 처리 (Ctrl+C, SIGTERM 등)
+    trap cleanup_on_exit EXIT INT TERM
+    
+    # 환경 설정 파일 먼저 로드
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # 실행 위치를 프로젝트 루트로 고정하여 메뉴/시나리오 상대경로가 항상 유효하도록 보정
+    cd "$script_dir" >/dev/null 2>&1 || true
+    if [[ -f "$script_dir/config/env.sh" ]]; then
+        source "$script_dir/config/env.sh"
+    else
+        echo -e "${RED}❌ 환경 설정 파일을 찾을 수 없습니다: $script_dir/config/env.sh${NC}"
+        exit 1
+    fi
+    
+    # 메인 루프
+    while true; do
+        # 환경 선택/초기화는 최초 1회 또는 ENVIRONMENT가 비었을 때만 수행
+        if [[ -z "$ENV_BOOTED" || -z "$ENVIRONMENT" ]]; then
+            select_environment
+            # 최신 env 값을 다시 로드 (TOKEN/X_PROVIDER_ID 등 최신화)
+            source "$script_dir/config/env.sh"
+            
+            case "$ENVIRONMENT" in
+                "Auth")
+                    setup_auth_environment
+                    ;;
+                "Bearer")
+                    setup_bearer_environment
+                    ;;
+            esac
+            export ENV_BOOTED="true"
+        fi
+        
+        menu_loop
+    done
+}
+
+# =============================================================================
+# 스크립트 실행
+# =============================================================================
+
+# 스크립트가 직접 실행된 경우에만 main 함수 호출
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi 
