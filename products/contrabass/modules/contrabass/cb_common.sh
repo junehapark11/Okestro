@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
-ENV_FILE="$_ROOT/config/env/env.sh"
+ENV_FILE="$_ROOT/config/env.sh"
 
 # 공통 lib: LIB_ROOT(상위 automation-unified/lib) 우선, 없으면 _ROOT/lib
 _LIB="${LIB_ROOT:-}"

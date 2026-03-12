@@ -202,8 +202,9 @@ change_user_and_password() {
         if [[ "$ENVIRONMENT" != "Bearer" ]]; then
             query_args="?email=$USER_EMAIL"
         fi
-        local __saved_BEARER_TOKEN="$BEARER_TOKEN"
+        local __saved_jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
+            export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
         fi
         local resp=$(api_get_with_status "$query_args" "7-1. 사용자 정보 조회 (get)")
@@ -263,7 +264,8 @@ change_user_and_password() {
             echo -e "${YELLOW}⚠️ 사용자 정보 조회 실패(HTTP $API_PARSE_HTTP_CODE).${NC}"
         fi
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
-            export BEARER_TOKEN="$__saved_BEARER_TOKEN"
+            export ACCESS_TOKEN="$__saved_jwt"
+            export BEARER_TOKEN="$__saved_jwt"
         fi
         export DOMAIN="$original_DOMAIN"
     elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/curl_common.sh" ]]; then
@@ -326,40 +328,41 @@ change_token() {
         fi
     elif [[ "$ENVIRONMENT" == "Bearer" ]]; then
         source "$sdir/config/env.sh"
+        local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
         local bearer_preview
         if declare -f mask_secret >/dev/null 2>&1; then
-            bearer_preview=$(mask_secret "$BEARER_TOKEN")
+            bearer_preview=$(mask_secret "$_jwt")
         else
-            bearer_preview="${BEARER_TOKEN:0:10}...${BEARER_TOKEN: -10}"
+            bearer_preview="${_jwt:0:10}...${_jwt: -10}"
         fi
-        [[ -z "$BEARER_TOKEN" ]] && bearer_preview="(empty)"
-        echo -e "${CYAN}현재 BEARER_TOKEN: ${bearer_preview}${NC}"
-        read -r -p "   새로운 BEARER_TOKEN 입력(ex. eyJhbGciOiJIUzI1NiIsIn.... ) > " new_bearer
+        [[ -z "$_jwt" ]] && bearer_preview="(empty)"
+        echo -e "${CYAN}현재 ACCESS_TOKEN: ${bearer_preview}${NC}"
+        read -r -p "   새로운 ACCESS_TOKEN 입력(ex. eyJhbGciOiJIUzI1NiIsIn.... ) > " new_bearer
         _step_input_handle "$new_bearer" || return $?
         if [[ -z "$new_bearer" ]]; then
-            _print_keep_message "BEARER_TOKEN을"
+            _print_keep_message "ACCESS_TOKEN을"
             sleep 2
             return 0
         fi
         if [[ -n "$new_bearer" ]]; then
             before=$(cat "$sdir/config/env.sh")
             local jwt_value="$new_bearer"
-            export BEARER_TOKEN="$jwt_value"
-            if grep -q '^export BEARER_TOKEN=' "$sdir/config/env.sh"; then
-                update_env_var_impl "BEARER_TOKEN" "$jwt_value" "$sdir/config/env.sh"
+            export ACCESS_TOKEN="$jwt_value"
+            if grep -q '^export ACCESS_TOKEN=' "$sdir/config/env.sh"; then
+                update_env_var_impl "ACCESS_TOKEN" "$jwt_value" "$sdir/config/env.sh"
             else
-                echo "export BEARER_TOKEN=\"$jwt_value\"" >> "$sdir/config/env.sh"
+                echo "export ACCESS_TOKEN=\"$jwt_value\"" >> "$sdir/config/env.sh"
             fi
             after=$(cat "$sdir/config/env.sh")
-            echo -e "${GREEN}✅ BEARER_TOKEN이 변경되었습니다.${NC} : $new_bearer"
+            echo -e "${GREEN}✅ ACCESS_TOKEN이 변경되었습니다.${NC} : $new_bearer"
             local bearer_preview_after
             if declare -f mask_secret >/dev/null 2>&1; then
-                bearer_preview_after=$(mask_secret "$BEARER_TOKEN")
+                bearer_preview_after=$(mask_secret "$ACCESS_TOKEN")
             else
-                bearer_preview_after="${BEARER_TOKEN:0:10}...${BEARER_TOKEN: -10}"
+                bearer_preview_after="${ACCESS_TOKEN:0:10}...${ACCESS_TOKEN: -10}"
             fi
-            echo -e "${CYAN}현재 BEARER_TOKEN: ${bearer_preview_after}${NC}"
-            log_execution "BEARER_TOKEN 변경" "BEARER_TOKEN 변경 완료"
+            echo -e "${CYAN}현재 ACCESS_TOKEN: ${bearer_preview_after}${NC}"
+            log_execution "ACCESS_TOKEN 변경" "ACCESS_TOKEN 변경 완료"
             _print_env_saved_message
             source "$sdir/config/env.sh"
         fi
@@ -411,9 +414,10 @@ change_provider_id() {
         fi
     fi
     if [[ -f "$sdir/scripts/common/curl_common.sh" ]]; then
-        local __saved_BEARER_TOKEN="$BEARER_TOKEN"
+        local __saved_jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
         source "$sdir/scripts/common/curl_common.sh"
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
+            export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
         fi
         local resp=$(api_get_with_status "/multi-cluster/nodes" "4-1. worker_node_name (get)")
@@ -475,7 +479,8 @@ change_provider_id() {
             echo ""
         fi
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
-            export BEARER_TOKEN="$__saved_BEARER_TOKEN"
+            export ACCESS_TOKEN="$__saved_jwt"
+            export BEARER_TOKEN="$__saved_jwt"
         fi
     else
         echo -e "${YELLOW}⚠️ curl_common.sh 없음으로 사용자 조회 생략${NC}"
@@ -528,12 +533,13 @@ _print_current_env_block() {
     echo -e "   ▪ X Provider ID: ${LIGHT_MAGENTA}${X_PROVIDER_ID}${NC}"
 
     if [[ "${ENVIRONMENT:-}" == "Bearer" ]]; then
-        if declare -f mask_secret >/dev/null 2>&1 && [[ -n "${BEARER_TOKEN:-}" ]]; then
-            echo -e "   ▪ Bearer Token: $(mask_secret "$BEARER_TOKEN")"
-        elif [[ -n "${BEARER_TOKEN:-}" ]]; then
-            echo -e "   ▪ Bearer Token: ${BEARER_TOKEN:0:10}...${BEARER_TOKEN: -10}"
+        local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
+        if declare -f mask_secret >/dev/null 2>&1 && [[ -n "$_jwt" ]]; then
+            echo -e "   ▪ Access Token: $(mask_secret "$_jwt")"
+        elif [[ -n "$_jwt" ]]; then
+            echo -e "   ▪ Access Token: ${_jwt:0:10}...${_jwt: -10}"
         else
-            echo -e "   ▪ Bearer Token: ${LIGHT_MAGENTA}${NC}"
+            echo -e "   ▪ Access Token: ${LIGHT_MAGENTA}${NC}"
         fi
     else
         if [[ -n "${TOKEN:-}" ]]; then

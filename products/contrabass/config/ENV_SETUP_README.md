@@ -28,7 +28,7 @@
 - **현재**: `if [[ "$product" == "CONTRABASS" ]]; then ... elif BF ... elif Ceph ...`
 - **개선 방향**:  
   - 새 제품 추가 시 이 함수에 `elif [[ "$product" == "새제품" ]]; then vars+=(...)` 한 블록만 추가하면 됨.  
-  - 나중에 제품이 많아지면 `config/env/products.conf` 같은 설정 파일로 변수 목록을 빼고, 이 함수는 “설정 읽기”만 하도록 바꿀 수 있음.
+  - 나중에 제품이 많아지면 `config/products.conf` 같은 설정 파일로 변수 목록을 빼고, 이 함수는 “설정 읽기”만 하도록 바꿀 수 있음.
 
 ### 2. 인증 모드 (CONTRABASS 전용)
 
@@ -42,7 +42,7 @@
 - **현재**: DOMAIN, COOKIE_HEADER, PROVIDER_ID, IMAGE_ID 등 하드코딩된 `case` + echo.
 - **개선 방향**  
   - **단기**: `print_var_guide(product, var)` 같은 함수로 빼서, `case "$var" in`은 이 함수 호출만 하게 하기. 새 제품/변수 추가 시 이 함수 한 곳만 수정.  
-  - **중기**: 제품·변수별 가이드를 파일로 분리 (예: `config/env/guides_contrabass.sh`, `guides_bf.sh`)하고, `product`에 따라 source 후 해당 제품 가이드만 사용.
+  - **중기**: 제품·변수별 가이드를 파일로 분리 (예: `config/guides_contrabass.sh`, `guides_bf.sh`)하고, `product`에 따라 source 후 해당 제품 가이드만 사용.
 
 ### 4. DOMAIN 파생 처리 (BF_DOMAIN, CEPH_DOMAIN)
 

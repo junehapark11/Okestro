@@ -30,7 +30,7 @@ start_ceph_token_daemon() {
     bash "$CEPH_SCRIPT_DIR/ceph_token_refresh.sh" issue
     
     if [[ $? -eq 0 ]]; then
-        source "$CEPH_ROOT/config/env/env.sh"
+        source "$CEPH_ROOT/config/env.sh"
         nohup bash "$CEPH_SCRIPT_DIR/ceph_token_refresh.sh" daemon >/dev/null 2>&1 &
         export TOKEN_REFRESH_PID=$!
         mkdir -p "$LOG_ROOT"
@@ -277,7 +277,7 @@ select_ceph_provider() {
   echo ""
   echo "[INFO] Ceph Provider 목록 조회 중..."
   
-  source "$CEPH_ROOT/config/env/env.sh"
+  source "$CEPH_ROOT/config/env.sh"
   local domain="${CEPH_DOMAIN:-$DOMAIN}"
   
   local JQ_CMD
@@ -429,7 +429,7 @@ check_rgw_ports() {
   
   echo ""
   echo "[INFO] 환경 변수 로딩 중..."
-  source "$CEPH_ROOT/config/env/env.sh"
+  source "$CEPH_ROOT/config/env.sh"
   export DOMAIN="$CEPH_DOMAIN"
   
   # 공통 함수 로드 (JQ_CMD 사용을 위해)
@@ -457,7 +457,7 @@ check_rgw_ports() {
   echo "[INFO] 토큰 발급 중..."
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "✅ 토큰 발급 성공"
-    source "$CEPH_ROOT/config/env/env.sh"
+    source "$CEPH_ROOT/config/env.sh"
     export DOMAIN="$CEPH_DOMAIN"
     if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
       export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
@@ -630,7 +630,7 @@ ceph_main() {
   SCRIPT_DIR="$CEPH_SCRIPT_DIR"
   
   # 환경변수 로딩 (Provider 선택 전 기본 환경 변수만)
-  source "$CEPH_ROOT/config/env/env.sh"
+  source "$CEPH_ROOT/config/env.sh"
   
   # 환경설정에서 이미 CEPH_PROVIDER_ID가 설정된 경우 선택 화면 건너뛰기 (Contrabass와 동일한 흐름)
   if [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then

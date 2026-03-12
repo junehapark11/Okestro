@@ -60,7 +60,7 @@ show_admin_tools() {
     echo "   100) 🔄 환경 재선택 (Auth/Bearer) - 환경 재선택 시, 환경설정 수정 및 변경이 필요합니다. (메뉴 102 선택)"
     echo "   101) 📋 로그 확인"
     echo "   102) 환경 설정 변경"
-    echo "   0) 종료"
+    echo "   0) 🔙 제품 선택으로 돌아가기"
     echo ""
 }
 
@@ -279,7 +279,7 @@ menu_loop() {
                 env_settings_menu
                 ;; 
             0) 
-			echo -e "${GREEN}프로그램을 종료합니다.${NC}"; exit 0 ;;
+			echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"; exit 0 ;;
             *) 
 			echo -e "${RED}❌ 잘못된 선택입니다.${NC}" ;;
         esac

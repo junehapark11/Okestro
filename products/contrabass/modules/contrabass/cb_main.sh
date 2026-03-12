@@ -12,7 +12,7 @@ CB_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_DIR")")}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$CB_ROOT/../.." 2>/dev/null && pwd)/logs}"
 
 # 토큰 경로 (cb_token_refresh.sh, start/stop에서 사용)
-export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CB_ROOT/config/env/env.sh}"
+export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_contrabass.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
@@ -47,7 +47,7 @@ contrabass_main() {
   # Contrabass 모듈의 SCRIPT_DIR 재설정 (다른 모듈에 의해 덮어씌워진 경우 대비)
   SCRIPT_DIR="$CB_SCRIPT_DIR"
 
-  source "$CB_ROOT/config/env/env.sh"
+  source "$CB_ROOT/config/env.sh"
   source "$SCRIPT_DIR/cb_common.sh"
   
   
@@ -80,8 +80,8 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_select_project.sh"
   source "$SCRIPT_DIR/cb_select_image.sh"
 
-  # config/env/env.sh 경로 (선택 값 저장용)
-  CB_ENV_FILE="$CB_ROOT/config/env/env.sh"
+  # config/env.sh 경로 (선택 값 저장용)
+  CB_ENV_FILE="$CB_ROOT/config/env.sh"
   _write_cb_env_var() {
     local name="$1" val="$2"
     [[ -z "$val" ]] && return 0

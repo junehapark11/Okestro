@@ -12,7 +12,7 @@ SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
-ENV_FILE="$_ROOT/config/env/env.sh"
+ENV_FILE="$_ROOT/config/env.sh"
 
 # 공통 lib: LIB_ROOT(상위 automation-unified/lib) 우선, 없으면 _ROOT/../lib, _ROOT/lib
 _LIB="${LIB_ROOT:-}"
@@ -75,7 +75,7 @@ if [[ -f "$ENV_FILE" ]]; then
 
   # Ceph SDS+는 CEPH_DOMAIN과 인증정보(COOKIE_HEADER 또는 ACCESS_TOKEN)만 필수
   if [[ -n "$CEPH_DOMAIN" && (-n "$COOKIE_HEADER" || -n "$ACCESS_TOKEN") ]]; then
-    echo "✅ 환경 변수 로딩 완료: config/env/env.sh"
+    echo "✅ 환경 변수 로딩 완료: config/env.sh"
     echo ""
   else
     echo "❌ CEPH_DOMAIN, (COOKIE_HEADER 또는 ACCESS_TOKEN)이 필요합니다."

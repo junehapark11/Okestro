@@ -218,7 +218,7 @@ create_object_resources() {
   # 토큰 발급
   echo ""
   echo "[TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
   # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
@@ -231,7 +231,7 @@ create_object_resources() {
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "[OK] 토큰 발급 성공"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
     # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
@@ -804,7 +804,7 @@ delete_object_resources() {
   # 토큰 발급
   echo ""
   echo "[TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
   export DOMAIN="$CEPH_DOMAIN"
   # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
@@ -817,7 +817,7 @@ delete_object_resources() {
   
   if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
     echo "[OK] 토큰 발급 성공"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
     export DOMAIN="$CEPH_DOMAIN"
     # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)

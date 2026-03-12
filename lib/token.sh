@@ -106,7 +106,7 @@ _update_env_var_awk() {
   ' "$env_file" > "$env_file.tmp" && mv "$env_file.tmp" "$env_file"
 }
 
-# ACCESS_TOKEN, REFRESH_TOKEN 갱신. TOKEN_BEARER_MODE 시 BEARER_* 추가
+# ACCESS_TOKEN, REFRESH_TOKEN 갱신 (cb, vl 공통)
 update_token_env() {
   local access_token="$1"
   local refresh_token="${2:-}"
@@ -114,11 +114,6 @@ update_token_env() {
   [[ -z "$env_file" || ! -f "$env_file" ]] && return 1
   _update_env_var_awk "ACCESS_TOKEN" "$access_token" "$env_file"
   _update_env_var_awk "REFRESH_TOKEN" "${refresh_token:-}" "$env_file"
-  if [[ "${TOKEN_BEARER_MODE:-}" == "true" ]]; then
-    _update_env_var_awk "BEARER_TOKEN" "$access_token" "$env_file"
-    _update_env_var_awk "BEARER_TOKEN_ACCESS_TOKEN" "accessToken=$access_token" "$env_file"
-    _update_env_var_awk "BEARER_REFRESH_TOKEN" "${refresh_token:-}" "$env_file"
-  fi
   token_log "DEBUG" "env 파일 업데이트 완료"
   return 0
 }
@@ -199,20 +194,15 @@ bootfactory_refresh_token() {
 }
 
 # --- ensure_valid_token ---
-# 만료 3분 이내면 refresh, 없으면 issue. COOKIE_HEADER/BEARER_* 호환
+# 만료 3분 이내면 refresh, 없으면 issue. COOKIE_HEADER 모드 시 건너뜀
 run_ensure_valid_token() {
   local issue_cmd="${1:-}"
   local refresh_cmd="${2:-}"
   local reload_cmd="${3:-}"
   [[ -f "${TOKEN_ENV_FILE:-}" ]] && source "${TOKEN_ENV_FILE}"
-  # vl 호환: ACCESS_TOKEN 없으면 BEARER_TOKEN 사용 (BEARER_TOKEN_ACCESS_TOKEN에서 accessToken= 제거)
-  local _access="${ACCESS_TOKEN:-}"
-  if [[ -z "$_access" && -n "${BEARER_TOKEN:-}" ]]; then
-    _access="$BEARER_TOKEN"
-  fi
-  if [[ -z "$_access" && -n "${BEARER_TOKEN_ACCESS_TOKEN:-}" ]]; then
-    _access="${BEARER_TOKEN_ACCESS_TOKEN#accessToken=}"
-  fi
+  # ACCESS_TOKEN (기존 BEARER_TOKEN 호환)
+  local _access="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
+  [[ -z "$_access" && -n "${BEARER_TOKEN_ACCESS_TOKEN:-}" ]] && _access="${BEARER_TOKEN_ACCESS_TOKEN#accessToken=}"
   if [[ -n "${COOKIE_HEADER:-}" && -z "$_access" ]]; then
     token_log "DEBUG" "✅ COOKIE_HEADER 인증 모드로 토큰 갱신을 건너뜁니다"
     return 0

@@ -8,7 +8,7 @@ BF_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BF_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$BF_SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$BF_ROOT/../.." 2>/dev/null && pwd)/logs}"
-CONTRA_ENV_FILE="$BF_ROOT/config/env/env.sh"
+CONTRA_ENV_FILE="$BF_ROOT/config/env.sh"
 
 # =============================================================================
 # 토큰 갱신 데몬 관리 함수 (Contrabass 토큰 관리 시스템 사용)
@@ -103,7 +103,7 @@ bf_main() {
   
   # BF_DOMAIN 확인
   if [[ -z "${BF_DOMAIN:-}" ]]; then
-    echo "❌ BF_DOMAIN이 설정되지 않았습니다. config/env/env.sh를 확인하세요."
+    echo "❌ BF_DOMAIN이 설정되지 않았습니다. config/env.sh를 확인하세요."
     read -rp "Press Enter to continue..."
     return 1
   fi
@@ -427,7 +427,7 @@ test_admin_login() {
     local resp http_code http_body
     
     # Contrabass env.sh에서 PROVIDER_ID와 PROJECT_ID 가져오기
-    local contrabass_env="$BF_ROOT/config/env/env.sh"
+    local contrabass_env="$BF_ROOT/config/env.sh"
     if [[ ! -f "$contrabass_env" ]]; then
       echo "❌ Contrabass env.sh 파일을 찾을 수 없습니다: $contrabass_env"
       return 1
@@ -502,7 +502,7 @@ test_admin_login() {
     fi
     
     # Contrabass env.sh에서 PROVIDER_ID와 PROJECT_ID 가져오기 (검증용)
-    local contrabass_env="$BF_ROOT/config/env/env.sh"
+    local contrabass_env="$BF_ROOT/config/env.sh"
     if [[ ! -f "$contrabass_env" ]]; then
       echo "❌ Contrabass env.sh 파일을 찾을 수 없습니다: $contrabass_env"
       return 1
@@ -974,7 +974,7 @@ test_admin_login() {
     
     # BF_PROVIDER_ID가 없으면 실패
     if [[ -z "$provider_id" ]]; then
-      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env/env.sh를 확인하세요."
+      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env.sh를 확인하세요."
       return 1
     fi
     
@@ -1137,7 +1137,7 @@ EOF
     
     # BF_PROVIDER_ID가 없으면 실패
     if [[ -z "$provider_id" ]]; then
-      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env/env.sh를 확인하세요."
+      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env.sh를 확인하세요."
       return 1
     fi
     
@@ -1309,7 +1309,7 @@ EOF
     
     # BF_PROVIDER_ID가 없으면 실패
     if [[ -z "$provider_id" ]]; then
-      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env/env.sh를 확인하세요."
+      echo "❌ BF_PROVIDER_ID가 설정되지 않았습니다. config/env.sh를 확인하세요."
       return 1
     fi
     

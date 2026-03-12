@@ -31,11 +31,11 @@ cd "$PROJECT_ROOT"
 # 공통 UI (색상, print_header, mask_secret) — 상위 lib/ui.sh 사용
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
   source "$LIB_ROOT/ui.sh"
-  export UI_TARGET_PRODUCT="${UI_TARGET_PRODUCT:-CONTRABASS}"
+  export UI_TARGET_PRODUCT="CONTRABASS"
   export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1.0}"
   export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 else
-  echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh (common-rf 레포 루트에서 실행해 주세요.)" 1>&2
+  echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh (automation-unified 레포 루트에서 실행해 주세요.)" 1>&2
   exit 1
 fi
 if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
@@ -45,17 +45,18 @@ else
   exit 1
 fi
 
-# curl, jq 사용 가능 여부 확인 (시스템 또는 프로젝트 디렉터리 바이너리). 실패 시 종료
-if ! check_environment "$PROJECT_ROOT"; then
-  echo ""
-  echo ""
-  echo -e "${RED}❌ Environment check failed.${NC}"
-  echo "   >> 위 안내에 따라 환경을 준비한 후 다시 실행해주세요."
-  echo ""
-  exit 1
+# run.sh에서 이미 env_check 수행 시 건너뜀 (JQ_PATH, CURL_PATH 상속)
+if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
+  if ! check_environment "$PROJECT_ROOT"; then
+    echo ""
+    echo -e "${RED}❌ Environment check failed.${NC}"
+    echo "   >> 위 안내에 따라 환경을 준비한 후 다시 실행해주세요."
+    echo ""
+    exit 1
+  fi
 fi
 
-_LOAD_ENV_SETUP="$PROJECT_ROOT/config/env/env_setup.sh"
+_LOAD_ENV_SETUP="$PROJECT_ROOT/config/env_setup.sh"
 if [[ ! -f "$_LOAD_ENV_SETUP" ]]; then
   echo "오류: env_setup.sh를 찾을 수 없습니다: $_LOAD_ENV_SETUP"
   exit 1
@@ -118,7 +119,7 @@ while true; do
  2) CEPH (SDS+)
  3) BF (3.0.4.23)
 
- 0) Exit
+ 0) 🔙 제품 선택으로 돌아가기
  
 EOF
 
@@ -134,7 +135,7 @@ EOF
         PRODUCT="BF"
         ;;
       0)
-        echo "🔚 종료합니다."
+        echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
         break
         ;;
       *)
@@ -145,10 +146,10 @@ EOF
     esac
 
     # 6-2. 환경변수 설정 메뉴 (env_setup은 PROJECT_ROOT 기준으로 재로드)
-    if [[ -f "$PROJECT_ROOT/config/env/env_setup.sh" ]]; then
-      source "$PROJECT_ROOT/config/env/env_setup.sh"
+    if [[ -f "$PROJECT_ROOT/config/env_setup.sh" ]]; then
+      source "$PROJECT_ROOT/config/env_setup.sh"
     fi
-    ENV_FILE="$PROJECT_ROOT/config/env/env.sh"
+    ENV_FILE="$PROJECT_ROOT/config/env.sh"
     _write_env_var() {
       local name="$1" val="$2"
       [[ -z "$val" ]] && return 0
@@ -163,22 +164,28 @@ EOF
       fi
       source "$ENV_FILE"
     }
-    # 환경변수 파일 검사: 유일한 검사 시점 — 없으면 생성 안내 후 Enter 시 재검사
-    while [[ ! -f "$ENV_FILE" ]]; do
-      clear
-      print_header "환경변수 설정"
-      echo "📍 제품: $PRODUCT ｜ 환경 설정"
-      echo ""
-      echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: env.sh${NC}"
-      echo ""
-      echo "💡 env.sh 파일을 생성한 뒤, 생성이 완료되면 Enter를 눌러 주세요."
-      echo "   위치: $ENV_FILE"
-      echo ""
-      echo "   📘 가이드:"
-      echo "   cp ./config/env/env.sh.template ./config/env/env.sh"
-      echo ""
-      read -rp "생성 완료 후 Enter를 누르세요. " _
-    done
+    # 환경변수 파일 검사: 없으면 template에서 자동 생성
+    if [[ ! -f "$ENV_FILE" ]]; then
+      _env_tpl="${PROJECT_ROOT}/config/env.sh.template"
+      if [[ -f "$_env_tpl" ]]; then
+        cp "$_env_tpl" "$ENV_FILE"
+        echo -e "${GREEN}✅ env.sh가 template에서 자동 생성되었습니다: $ENV_FILE${NC}"
+        sleep 1.5
+      else
+        while [[ ! -f "$ENV_FILE" ]]; do
+          clear
+          print_header "환경변수 설정"
+          echo "📍 제품: $PRODUCT ｜ 환경 설정"
+          echo ""
+          echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: env.sh${NC}"
+          echo ""
+          echo "💡 env.sh 파일을 생성한 뒤, 생성이 완료되면 Enter를 눌러 주세요."
+          echo "   위치: $ENV_FILE"
+          echo ""
+          read -rp "생성 완료 후 Enter를 누르세요. " _
+        done
+      fi
+    fi
     while true; do
       input_result=""
       clear

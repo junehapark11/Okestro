@@ -5,7 +5,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
-ENV_FILE="$_ROOT/config/env/env.sh"
+ENV_FILE="$_ROOT/config/env.sh"
 
 # JQ 설정
 get_jq_cmd() {
@@ -31,9 +31,6 @@ get_jq_cmd() {
 select_contrabass_provider() {
   local JQ_CMD
   JQ_CMD=$(get_jq_cmd)
-  if [[ -f "$_ROOT/jq" ]]; then
-    chmod +x "$_ROOT/jq" 2>/dev/null
-  fi
 
   if [[ ! -f "$ENV_FILE" ]]; then
     echo "❌ env.sh 파일이 없습니다: $ENV_FILE"
@@ -42,7 +39,7 @@ select_contrabass_provider() {
   source "$ENV_FILE"
 
   if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되지 않았습니다. config/env/env.sh를 확인하세요."
+    echo "❌ DOMAIN이 설정되지 않았습니다. config/env.sh를 확인하세요."
     return 1
   fi
   if [[ -z "$ACCESS_TOKEN" && -z "$COOKIE_HEADER" ]]; then

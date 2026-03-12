@@ -13,7 +13,6 @@ tools/README.md
 
 # 각 제품 env.sh (민감 정보)
 products/*/config/env.sh
-products/*/config/env/env.sh
 env.sh
 
 # 각 제품 ids 파일 (생성/삭제 시 생성됨)

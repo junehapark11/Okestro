@@ -85,13 +85,23 @@ mask_secret() {
 #   UI_SUITE_TITLE           상단 제목 (기본: API Automation Test Suite)
 #   UI_SUPPORTED_PRODUCTS    지원 제품 목록 (기본: CONTRABASS · VIOLA)
 #   UI_TARGET_PRODUCT        현재 제품 (CONTRABASS / VIOLA) — 각 main.sh에서 설정
+#   UI_SUB_HEADER            print_header 밑 고정 서브헤더 (미설정 시 UI_TARGET_PRODUCT로 자동 매핑)
 #   SCRIPT_VERSION           스크립트 버전 (예: 3.1.0)
 #   AUTHOR_TEAM              유지보수 팀 (예: BQA Team)
 # -----------------------------------------------------------------------------
+# 제품별 서브헤더 기본값 (UI_SUB_HEADER 미설정 시 자동 적용)
+_ui_sub_header_for_product() {
+  case "${UI_TARGET_PRODUCT:-}" in
+    CONTRABASS) echo "CONTRABASS SDS+ API TEST MENU" ;;
+    VIOLA)      echo "VIOLA API TEST MENU" ;;
+    *)          echo "" ;;
+  esac
+}
 print_header() {
   local suite="${UI_SUITE_TITLE:-API Automation Test Suite}"
   local supported="${UI_SUPPORTED_PRODUCTS:-CONTRABASS · VIOLA}"
   local target="${UI_TARGET_PRODUCT:-}"
+  local sub_header="${UI_SUB_HEADER:-$(_ui_sub_header_for_product)}"
   local version="${SCRIPT_VERSION:-}"
   local author="${AUTHOR_TEAM:-}"
 
@@ -105,5 +115,6 @@ print_header() {
   [[ -n "$version" ]]    && echo -e "  📃 Script Version     : ${version}"
   [[ -n "$author" ]]     && echo -e "  👨🏻‍💻 Maintained by      : ${author}"
   echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  [[ -n "$sub_header" ]] && echo -e "\n  ${CYAN}▸ ${sub_header}${NC}\n"
   echo ""
 }

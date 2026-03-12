@@ -11,7 +11,7 @@ set -u
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (modules/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
 SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
-ENV_FILE="$_ROOT/config/env/env.sh"
+ENV_FILE="$_ROOT/config/env.sh"
 _LOG_BASE="${TOKEN_LOG_DIR:-${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}}"
 LOG_FILE="$_LOG_BASE/token.log"
 PID_FILE="$_LOG_BASE/token_daemon_ceph.pid"

@@ -24,7 +24,7 @@ delete_and_count() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -36,7 +36,7 @@ delete_and_count() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
     echo "✅ 토큰 상태 확인 완료"
     # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks

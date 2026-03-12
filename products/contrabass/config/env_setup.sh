@@ -9,8 +9,8 @@
 #   3) 변수 입력 루프 내 case "$var" — 해당 제품/변수 가이드 문구 추가
 # =============================================================================
 
-# 이 스크립트가 위치한 디렉터리(config/env) → 프로젝트 루트 기준으로 env.sh 경로 고정
-# (cb_main.sh 등이 SCRIPT_DIR을 덮어써도 항상 프로젝트 루트/config/env/env.sh 사용)
+# 이 스크립트가 위치한 디렉터리(config) → 프로젝트 루트 기준으로 env.sh 경로 고정
+# (cb_main.sh 등이 SCRIPT_DIR을 덮어써도 항상 프로젝트 루트/config/env.sh 사용)
 ENV_SETUP_SCRIPT_DIR=""
 if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
   ENV_SETUP_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
@@ -148,22 +148,22 @@ get_all_env_var_keys() {
 get_env_file_path() {
   # PROJECT_ROOT가 설정되어 있으면 우선 사용 (main.sh에서 export됨)
   if [[ -n "${PROJECT_ROOT:-}" ]]; then
-    echo "$PROJECT_ROOT/config/env/env.sh"
+    echo "$PROJECT_ROOT/config/env.sh"
     return
   fi
-  # fallback: env_setup.sh가 config/env/에 있으므로 dirname(dirname(ENV_SETUP_SCRIPT_DIR))=프로젝트 루트
+  # fallback: env_setup.sh가 config/에 있으므로 dirname(ENV_SETUP_SCRIPT_DIR)=프로젝트 루트
   if [[ -n "${ENV_SETUP_SCRIPT_DIR:-}" ]]; then
     local project_root
-    project_root="$(dirname "$(dirname "$ENV_SETUP_SCRIPT_DIR")")"
+    project_root="$(dirname "$ENV_SETUP_SCRIPT_DIR")"
     if [[ -n "$project_root" ]]; then
-      echo "$project_root/config/env/env.sh"
+      echo "$project_root/config/env.sh"
       return
     fi
   fi
   if [[ -n "${SCRIPT_DIR:-}" ]]; then
-    echo "$SCRIPT_DIR/config/env/env.sh"
+    echo "$SCRIPT_DIR/config/env.sh"
   else
-    echo "./config/env/env.sh"
+    echo "./config/env.sh"
   fi
 }
 
@@ -287,7 +287,7 @@ get_required_vars_for_product() {
     vars+=("PASSWORD_BASE64")
     # PROVIDER_ID, PROJECT_ID, IMAGE_ID는 4) 공급자/프로젝트/이미지 설정에서 설정
   elif [[ "$product" == "BF" ]]; then
-    # BF_DOMAIN은 CONTRABASS DOMAIN 입력 시 자동 설정됨 (config/env/env.sh에서 수동 수정 가능)
+    # BF_DOMAIN은 CONTRABASS DOMAIN 입력 시 자동 설정됨 (config/env.sh에서 수동 수정 가능)
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
   elif [[ "$product" == "Ceph" ]]; then
@@ -436,7 +436,7 @@ input_env_values() {
     echo ""
     echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: $env_file${NC}"
     echo ""
-    echo "💡 config/env/env.sh 파일을 생성한 뒤 다시 시도해주세요."
+    echo "💡 config/env.sh 파일을 생성한 뒤 다시 시도해주세요."
     echo ""
     read -r -p "Enter 키를 누르면 메뉴로 돌아갑니다. "
     return 100
@@ -731,7 +731,7 @@ input_env_values() {
           local base
           base=$(get_domain_base "$(get_env_var "DOMAIN")")
           echo ""
-          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (config/env/env.sh)"
+          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (config/env.sh)"
           echo "      • BF_DOMAIN: ${base}/bootfactory"
           echo "      • CEPH_DOMAIN: ${base}/storage/ceph/api"
           echo ""
@@ -748,7 +748,7 @@ input_env_values() {
           local base
           base=$(get_domain_base "$(get_env_var "DOMAIN")")
           echo ""
-          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (config/env/env.sh)"
+          echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (config/env.sh)"
           echo "      • BF_DOMAIN: ${base}/bootfactory"
           echo "      • CEPH_DOMAIN: ${base}/storage/ceph/api"
           echo ""
@@ -785,7 +785,7 @@ input_env_values() {
         set_env_var "BF_DOMAIN" "${base}/bootfactory"
         set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
         vars_list_all="${vars_list_all} BF_DOMAIN CEPH_DOMAIN"
-        echo "ℹ️  DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 자동 설정했습니다. (필요 시 config/env/env.sh에서 수정 가능)"
+        echo "ℹ️  DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 자동 설정했습니다. (필요 시 config/env.sh에서 수정 가능)"
         echo ""
       fi
     fi

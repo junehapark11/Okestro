@@ -38,7 +38,7 @@ cd "$PROJECT_ROOT"
 # -----------------------------------------------------------------------------
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
     source "$LIB_ROOT/ui.sh"
-    export UI_TARGET_PRODUCT="${UI_TARGET_PRODUCT:-VIOLA}"
+    export UI_TARGET_PRODUCT="VIOLA"
     export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1.0}"
     export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 else
@@ -55,13 +55,29 @@ if [[ -f "$LIB_ROOT/token.sh" ]]; then
     source "$LIB_ROOT/token.sh"
 fi
 
-# curl, jq 사용 가능 여부 확인
-if ! check_environment "$PROJECT_ROOT"; then
+# run.sh에서 이미 env_check 수행 시 건너뜀 (JQ_PATH, CURL_PATH 상속)
+if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
+  if ! check_environment "$PROJECT_ROOT"; then
     echo ""
     echo -e "${RED}❌ Environment check failed.${NC}"
     echo "   >> 위 안내에 따라 환경을 준비한 후 다시 실행해주세요."
     echo ""
     exit 1
+  fi
+fi
+
+# env.sh 없으면 template에서 자동 생성
+VL_ENV_FILE="$PROJECT_ROOT/config/env.sh"
+VL_ENV_TEMPLATE="$PROJECT_ROOT/config/env.sh.template"
+if [[ ! -f "$VL_ENV_FILE" ]]; then
+  if [[ -f "$VL_ENV_TEMPLATE" ]]; then
+    cp "$VL_ENV_TEMPLATE" "$VL_ENV_FILE"
+    echo -e "${GREEN}✅ env.sh가 template에서 자동 생성되었습니다: $VL_ENV_FILE${NC}"
+    sleep 1.5
+  else
+    echo -e "${RED}❌ env.sh.template을 찾을 수 없습니다: $VL_ENV_TEMPLATE${NC}" 1>&2
+    exit 1
+  fi
 fi
 
 # -----------------------------------------------------------------------------
@@ -141,6 +157,9 @@ main() {
 # =============================================================================
 
 # 스크립트가 직접 실행된 경우에만 main 함수 호출
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+# (sourced 시 return 성공 → main 미호출, 실행 시 return 실패 → main 호출)
+if (return 0 2>/dev/null); then
+    : # sourced
+else
     main "$@"
 fi 

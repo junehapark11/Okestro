@@ -46,7 +46,7 @@ create_nova_resources() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
       echo "✅ 토큰 상태 확인 완료"
       # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env/env.sh"
+      source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
@@ -70,7 +70,7 @@ create_nova_resources() {
     fi
     
     # 💡 STEP 2: 최신 env 즉시 반영
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
@@ -80,7 +80,7 @@ create_nova_resources() {
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-        source "$_ROOT/config/env/env.sh"
+        source "$_ROOT/config/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
@@ -1816,7 +1816,7 @@ check_instance_status() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -1828,7 +1828,7 @@ check_instance_status() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
     echo "✅ 토큰 상태 확인 완료"
     # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks
@@ -1848,7 +1848,7 @@ check_instance_status() {
   fi
   
   # 최신 env 즉시 반영
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   echo "⏳ 인스턴스 상태 확인 중... (최대 5분)"
@@ -1885,7 +1885,7 @@ soft_reboot_instance() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -1897,7 +1897,7 @@ soft_reboot_instance() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
     echo "✅ 토큰 갱신 성공"
     # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks
@@ -1916,7 +1916,7 @@ soft_reboot_instance() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       echo "✅ 새로운 토큰 발급 성공"
       # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env/env.sh"
+      source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
@@ -1937,7 +1937,7 @@ soft_reboot_instance() {
   fi
   
   # 최신 env 즉시 반영
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   echo "🔄 Soft Reboot 실행 중..."
@@ -1976,7 +1976,7 @@ hard_reboot_instance() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -1988,7 +1988,7 @@ hard_reboot_instance() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
     echo "✅ 토큰 갱신 성공"
     # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks
@@ -2007,7 +2007,7 @@ hard_reboot_instance() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       echo "✅ 새로운 토큰 발급 성공"
       # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env/env.sh"
+      source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
@@ -2028,7 +2028,7 @@ hard_reboot_instance() {
   fi
   
   # 최신 env 즉시 반영
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   echo "🔄 Hard Reboot 실행 중..."
@@ -2067,7 +2067,7 @@ shutdown_instance() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -2079,7 +2079,7 @@ shutdown_instance() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
     echo "✅ 토큰 상태 확인 완료"
     # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks
@@ -2099,7 +2099,7 @@ shutdown_instance() {
   fi
   
   # 최신 env 즉시 반영
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   echo "🛑 Shutdown 실행 중..."
@@ -2137,7 +2137,7 @@ test_instance_control() {
   # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
   if [[ -n "$COOKIE_HEADER" ]]; then
     echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
     CURL_OPTS=(
       -ks
@@ -2149,7 +2149,7 @@ test_instance_control() {
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
     echo "✅ 토큰 상태 확인 완료"
     # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
     CURL_OPTS=(
       -ks
@@ -2169,7 +2169,7 @@ test_instance_control() {
   fi
   
   # 최신 env 즉시 반영
-  source "$_ROOT/config/env/env.sh"
+  source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   
   # 토큰 유효성 확인
@@ -2179,7 +2179,7 @@ test_instance_control() {
   elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
     echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      source "$_ROOT/config/env/env.sh"
+      source "$_ROOT/config/env.sh"
       export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     else
       echo "❌ 토큰 발급 실패, 인스턴스 제어 테스트를 건너뜀"

@@ -17,7 +17,7 @@
 - 스크립트 이름 통일: `cb_1_create.sh` → `cb_create_menu.sh`, `cb_3_delete_all.sh` → `cb_delete_all.sh`
 - 미사용 스크립트 제거: `cb_2_delete.sh` 삭제
 - BF 모듈 버전: `BF_3.0.4.33` → `modules/bf_3.0.4.23` (디렉터리·문서 반영)
-- 공통 환경 설정: `config/env/env.sh`, `config/env/env.sh.template` 기준으로 통합
+- 공통 환경 설정: `config/env.sh`, `config/env.sh.template` 기준으로 통합
 
 ---
 
@@ -136,9 +136,9 @@ API AUTOMATION MENU >
 
 ## ⚙️ 환경 설정
 
-- **공통 환경**: `config/env/env.sh` (실사용), `config/env/env.sh.template` (복사 후 수정)
-- **설정 경로**: `cp config/env/env.sh.template config/env/env.sh` 후 `config/env/env.sh` 편집
-- **Contrabass**: 메뉴에서 「환경변수 설정 → 새로운 설정 적용」으로 공급자/프로젝트/이미지 선택 시 `config/env/env.sh`에 자동 반영
+- **공통 환경**: `config/env.sh` (실사용), `config/env.sh.template` (복사 후 수정)
+- **설정 경로**: `cp config/env.sh.template config/env.sh` 후 `config/env.sh` 편집
+- **Contrabass**: 메뉴에서 「환경변수 설정 → 새로운 설정 적용」으로 공급자/프로젝트/이미지 선택 시 `config/env.sh`에 자동 반영
 
 ---
 
@@ -159,8 +159,8 @@ API AUTOMATION MENU >
 cd /path/to/contrabass-3.0.4-automation
 
 # 2. 환경 설정 (최초 1회)
-cp config/env/env.sh.template config/env/env.sh
-vim config/env/env.sh   # USER_ID, PASSWORD_BASE64, DOMAIN, PROJECT_ID 등 설정
+cp config/env.sh.template config/env.sh
+vim config/env.sh   # USER_ID, PASSWORD_BASE64, DOMAIN, PROJECT_ID 등 설정
 
 # 3. 실행
 chmod +x main.sh

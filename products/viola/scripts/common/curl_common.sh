@@ -142,8 +142,8 @@ ensure_valid_bearer_token() {
     fi
     # 최신 토큰 재로드
     reload_bearer_token
-    local jwt="${BEARER_TOKEN:-}"
-    local refresh="${BEARER_REFRESH_TOKEN:-}"
+    local jwt="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
+    local refresh="${REFRESH_TOKEN:-${BEARER_REFRESH_TOKEN:-}}"
     # 토큰이 없거나 Refresh 토큰이 없으면 할 수 있는 게 없음
     if [[ -z "$jwt" || -z "$refresh" ]]; then
         return 0
@@ -173,10 +173,10 @@ ensure_valid_bearer_token() {
 }
 
 # =============================================================================
-# Bearer JWT 추출
+# Bearer JWT 추출 (ACCESS_TOKEN 통일, BEARER_TOKEN 호환)
 # =============================================================================
 get_bearer_jwt() {
-    echo -n "${BEARER_TOKEN:-}"
+    echo -n "${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
 }
 
 # =============================================================================
@@ -198,7 +198,7 @@ api_call() {
     curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
     
     # 인증 헤더 구성: ENVIRONMENT 기준으로 명확 분기
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
         # Bearer 환경: Authorization 헤더만 전송 (Cookie 제외)
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
@@ -210,7 +210,7 @@ api_call() {
         # 안전장치(환경이 비정상일 때): 보유 토큰에 따라 합리적 기본값
         if [[ -n "$TOKEN" ]]; then
             curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-        elif [[ -n "$BEARER_TOKEN" ]]; then
+        elif [[ -n "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
             local __jwt_token2
             __jwt_token2="$(get_bearer_jwt)"
             curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token2'"
@@ -289,21 +289,21 @@ api_get_with_status() {
     local curl_cmd="curl $CURL_BASE_OPTS"
     curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
     
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
     elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
         curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
     fi
-    
+
     if [[ -n "$X_PROVIDER_ID" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
     fi
     if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
     fi
-    
+
     curl_cmd="$curl_cmd -X GET"
     curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
     
@@ -345,21 +345,21 @@ api_put_with_status() {
     local curl_cmd="curl $CURL_BASE_OPTS"
     curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
     
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
     elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
         curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
     fi
-    
+
     if [[ -n "$X_PROVIDER_ID" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
     fi
     if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
     fi
-    
+
     curl_cmd="$curl_cmd -X PUT"
     
     if [[ -n "$data" ]]; then
@@ -431,23 +431,23 @@ api_post_with_status() {
     local curl_cmd="curl $CURL_BASE_OPTS"
     curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
     
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
     elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
         curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
     fi
-    
+
     if [[ -n "$X_PROVIDER_ID" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
     fi
     if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
     fi
-    
+
     curl_cmd="$curl_cmd -X POST"
-    
+
     if [[ -n "$data" ]]; then
         local temp_data_file=$(mktemp)
         echo "$data" > "$temp_data_file"
@@ -487,7 +487,7 @@ api_post_multipart_with_status() {
     # curl 명령어 구성 (multipart는 Content-Type을 curl이 자동 설정)
     local curl_cmd="curl $CURL_BASE_OPTS"
 
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
@@ -543,21 +543,21 @@ api_delete_with_status() {
     local curl_cmd="curl $CURL_BASE_OPTS"
     curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
     
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
     elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
         curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
     fi
-    
+
     if [[ -n "$X_PROVIDER_ID" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
     fi
     if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
         curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
     fi
-    
+
     curl_cmd="$curl_cmd -X DELETE"
 
     # 선택적 본문 처리
@@ -599,7 +599,7 @@ api_delete_multipart_with_status() {
     # curl 명령어 구성 (multipart는 Content-Type을 curl이 자동 설정)
     local curl_cmd="curl $CURL_BASE_OPTS"
 
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$BEARER_TOKEN" ]]; then
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local __jwt_token
         __jwt_token="$(get_bearer_jwt)"
         curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"

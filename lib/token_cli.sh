@@ -105,7 +105,8 @@ _do_issue() {
 
 _do_refresh() {
   source "$TOKEN_ENV_FILE" 2>/dev/null || true
-  local _refresh="${REFRESH_TOKEN:-${BEARER_REFRESH_TOKEN:-}}"
+  local _refresh="${REFRESH_TOKEN:-}"
+  [[ -z "$_refresh" && -n "${BEARER_REFRESH_TOKEN:-}" ]] && _refresh="${BEARER_REFRESH_TOKEN}"
   local _base
   _base=$(_get_token_base)
   if [[ -z "$_base" ]]; then

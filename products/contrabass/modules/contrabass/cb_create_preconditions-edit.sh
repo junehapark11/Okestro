@@ -39,7 +39,7 @@ create_preconditions() {
     # 💡 STEP 1: 스마트 토큰 관리
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
       # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env/env.sh"
+      source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
       CURL_OPTS=(
         -ks
@@ -63,14 +63,14 @@ create_preconditions() {
     fi
     
     # 💡 STEP 2: 최신 env 즉시 반영
-    source "$_ROOT/config/env/env.sh"
+    source "$_ROOT/config/env.sh"
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인 (STEP 1에서 ensure_valid_token 완료, 빈 토큰만 재시도)
     if [[ -z "$COOKIE_HEADER" && (-z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "") ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-        source "$_ROOT/config/env/env.sh"
+        source "$_ROOT/config/env.sh"
         export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"

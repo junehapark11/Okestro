@@ -126,8 +126,8 @@ CEPH SDS+ TEST MENU >
 cd api-auto
 
 # 2. 환경 설정
-cp config/env/env.sh.template config/env/env.sh
-vim config/env/env.sh  # 환경 변수 설정
+cp config/env.sh.template config/env.sh
+vim config/env.sh  # 환경 변수 설정
 
 # 3. 실행
 ./main.sh
@@ -184,7 +184,7 @@ vim config/env/env.sh  # 환경 변수 설정
 
 ## 🔄 다음 단계
 
-1. **환경 설정**: `config/env/env.sh` 파일에서 실제 환경 변수 설정
+1. **환경 설정**: `config/env.sh` 파일에서 실제 환경 변수 설정
 2. **테스트 실행**: 실제 Ceph SDS+ 환경에서 테스트 수행
    - Cluster → Block → Object → File → Management 순서로 테스트 권장
 3. **로그 확인**: 테스트 결과 검증

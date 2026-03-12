@@ -68,8 +68,8 @@ setup_bearer_environment() {
     fi
     export TOKEN=""
 
-    if [[ -z "$BEARER_TOKEN" ]]; then
-        echo -e "${YELLOW}⚠️ Bearer 환경에서는 BEARER_TOKEN이 필요합니다.${NC}"
+    if [[ -z "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
+        echo -e "${YELLOW}⚠️ Bearer 환경에서는 ACCESS_TOKEN이 필요합니다.${NC}"
         echo ""
         echo -e ">> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
         sleep 6
@@ -82,12 +82,13 @@ setup_bearer_environment() {
             echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
         fi
     else
+        local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
         if declare -f mask_secret >/dev/null 2>&1; then
             local preview
-            preview=$(mask_secret "$BEARER_TOKEN")
-            echo "   - BEARER_TOKEN이 설정되어 있습니다: $preview"
+            preview=$(mask_secret "$_jwt")
+            echo "   - ACCESS_TOKEN이 설정되어 있습니다: $preview"
         else
-            echo "   - BEARER_TOKEN이 설정되어 있습니다: ${BEARER_TOKEN:0:10}...${BEARER_TOKEN: -10}"
+            echo "   - ACCESS_TOKEN이 설정되어 있습니다: ${_jwt:0:10}...${_jwt: -10}"
         fi
         echo ""
         read -rp ">> 현 환경설정을 유지하시겠습니까? [1] 유지  [2] 변경 > " bearer_keep
@@ -122,7 +123,7 @@ select_environment() {
 
         echo -e "${YELLOW} [1]${NC} Auth  ${CYAN}(Cookie Token)${NC}   - CMP version"
         echo -e "${YELLOW} [2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
-        echo -e "${YELLOW} [0]${NC} Exit"
+        echo -e "${YELLOW} [0]${NC} 🔙 제품 선택으로 돌아가기"
 
         echo -e "\n${CYAN}--------------------------------------------------------------------${NC}"
         read -rp "➜ Select Env > " env_choice
@@ -150,7 +151,7 @@ select_environment() {
                 fi
                 ;;
             0)
-                echo -e "${GREEN}프로그램을 종료합니다.${NC}"
+                echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
                 if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
                     stop_token_refresh_daemon
                 fi

@@ -32,7 +32,7 @@
 - ✅ **모듈화 구조**: 각 서비스별 독립적인 스크립트 관리
 - ✅ **상세 로깅**: 모든 API 호출 및 결과 로그 기록
 - ✅ **리소스 추적**: 생성된 리소스 ID 자동 저장 및 관리
-- ✅ **공통 환경 설정**: `config/env/env.sh`로 통합 환경 변수 관리
+- ✅ **공통 환경 설정**: `config/env.sh`로 통합 환경 변수 관리
 
 ---
 
@@ -110,10 +110,10 @@ contrabass-3.0.4-automation/
 
 ```bash
 # 템플릿 파일 복사
-cp config/env/env.sh.template config/env/env.sh
+cp config/env.sh.template config/env.sh
 
 # 환경 변수 편집
-vim config/env/env.sh
+vim config/env.sh
 ```
 
 ### 2. 필수 환경 변수
@@ -148,7 +148,7 @@ export CEPH_HOSTS='["host1", "host2", "host3"]'
 #### Contrabass: 공급자 / 프로젝트 / 이미지 선택 후 env.sh 자동 반영
 
 **1) 환경변수 설정 (새로 입력)** → **「새로운 설정을 적용하시겠습니까?」에서 [1] 새로운 설정 적용**을 선택하면,  
-스크립트가 **1/3 공급자 → 2/3 프로젝트 → 3/3 이미지** 순으로 목록을 조회·선택하고, 선택한 값을 **`config/env/env.sh`**에 자동으로 저장합니다.
+스크립트가 **1/3 공급자 → 2/3 프로젝트 → 3/3 이미지** 순으로 목록을 조회·선택하고, 선택한 값을 **`config/env.sh`**에 자동으로 저장합니다.
 
 - **PROVIDER_ID**: 공급자 목록 API에서 선택한 값이 `env.sh`에 반영됨  
 - **PROJECT_ID**: 선택한 공급자 하위 프로젝트 목록에서 선택한 값이 반영됨  
@@ -355,7 +355,7 @@ CEPH SDS+ TEST MENU >
    - 또는 유효한 ACCESS_TOKEN, REFRESH_TOKEN
 
 4. **환경 변수 설정**
-   - `config/env/env.sh` 파일에 모든 필수 환경 변수 설정
+   - `config/env.sh` 파일에 모든 필수 환경 변수 설정
 
 ---
 
@@ -368,7 +368,7 @@ CEPH SDS+ TEST MENU >
 **증상**: `❌ 토큰 발급 실패`
 
 **해결 방법**:
-- `config/env/env.sh`에서 `USER_ID`, `PASSWORD_BASE64` 확인
+- `config/env.sh`에서 `USER_ID`, `PASSWORD_BASE64` 확인
 - 네트워크 연결 확인
 - API 서버 상태 확인
 
@@ -402,10 +402,10 @@ export PATH="$PATH:$(pwd)"
 **해결 방법**:
 ```bash
 # 템플릿에서 복사
-cp config/env/env.sh.template config/env/env.sh
+cp config/env.sh.template config/env.sh
 
 # 환경 변수 설정
-vim config/env/env.sh
+vim config/env.sh
 ```
 
 ### 로그 확인

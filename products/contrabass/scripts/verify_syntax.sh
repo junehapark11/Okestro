@@ -21,7 +21,7 @@ check() {
 
 # 진입점·공통·lib (UI/환경검사는 상위 lib 사용)
 check "main.sh"
-check "config/env/env_setup.sh"
+check "config/env_setup.sh"
 check "lib/http.sh"
 check "../lib/token.sh"
 
