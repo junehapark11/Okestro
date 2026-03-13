@@ -34,7 +34,7 @@ select_contrabass_project() {
   JQ_CMD=$(get_jq_cmd)
 
   if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일이 없습니다: $ENV_FILE"
+    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
     return 1
   fi
   # 이미 선택된 PROVIDER_ID가 있으면 보존 (source 시 빈 값으로 덮어쓰기 방지)
@@ -43,7 +43,7 @@ select_contrabass_project() {
   [[ -n "$_saved_provider" ]] && export PROVIDER_ID="$_saved_provider"
 
   if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되지 않았습니다. config/env.sh를 확인하세요."
+    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
     return 1
   fi
   if [[ -z "$PROVIDER_ID" ]]; then
@@ -58,9 +58,9 @@ select_contrabass_project() {
   # provider/projects/role API: 공급자별 프로젝트(children) 반환. X-Project-Id 사전 불필요.
   local projects_url="${DOMAIN%/}/provider/projects/role?page=0&size=2000"
   echo ""
-  echo "[INFO] Contrabass 프로젝트 목록 조회 중..."
-  echo "   API: GET $projects_url"
-  echo "   선택 공급자: $PROVIDER_ID"
+  echo "ℹ️ CONTRABASS 프로젝트 목록을 조회합니다..."
+  echo "   - API: GET $projects_url"
+  echo "   - 선택 공급자: $PROVIDER_ID"
 
   local curl_headers=(
     -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -76,8 +76,8 @@ select_contrabass_project() {
   projects_resp=$(curl -ks -w "\n%{http_code}" -X GET "$projects_url" "${curl_headers[@]}" 2>&1)
 
   if echo "$projects_resp" | grep -q "curl:"; then
-    echo "❌ API 호출 실패"
-    echo "   에러: $projects_resp"
+    echo "❌ API 호출에 실패했습니다."
+    echo "   - 오류: $projects_resp"
     return 1
   fi
 
@@ -86,7 +86,7 @@ select_contrabass_project() {
   projects_resp=$(echo "$projects_resp" | sed '$d')
   if [[ "$http_code" != "200" && "$http_code" != "201" ]]; then
     echo "❌ API 응답 오류 (HTTP $http_code)"
-    echo "   응답 미리보기:"
+    echo "   - 응답 미리보기:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -30 || echo "$projects_resp" | head -20
     return 1
   fi
@@ -114,55 +114,52 @@ select_contrabass_project() {
 
   local project_count=${#project_ids[@]}
   if [[ $project_count -eq 0 ]]; then
-    echo "[WARN] 조회된 프로젝트가 없습니다."
+    echo "⚠️ 조회된 프로젝트가 없습니다."
     echo ""
-    echo "   응답 미리보기:"
+    echo "   - 응답 미리보기:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -30 || echo "$projects_resp" | head -20
     echo ""
-    read -rp "Project ID를 직접 입력하세요 (b: 뒤로가기): " manual_project
+    read -rp "Project ID를 직접 입력하세요 (비우면 취소): " manual_project
     case "$manual_project" in
       b|B) return 2 ;;
     esac
     if [[ -n "$manual_project" ]]; then
       export PROJECT_ID="$manual_project"
-      echo "[OK] 선택된 프로젝트: $PROJECT_ID"
+      echo "✅ 선택된 프로젝트: $PROJECT_ID"
       return 0
     fi
     return 1
   fi
 
   echo ""
-  echo "┌────────────────────────────────────────────────────────────┐"
-  echo "│ 사용 가능한 Contrabass 프로젝트 목록                         │"
-  echo "└────────────────────────────────────────────────────────────┘"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo -e "  ${CYAN}사용 가능한 CONTRABASS 프로젝트 목록${NC}"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo ""
 
   for ((i=0; i<project_count; i++)); do
-    printf " %2d) %s  (%s)\n" "$((i+1))" "${project_names[$i]}" "${project_ids[$i]}"
+    printf " [%d] %s  (%s)\n" "$((i+1))" "${project_names[$i]}" "${project_ids[$i]}"
   done
   echo ""
-  printf "  0) 수동 입력\n"
-  printf "  b) 뒤로가기\n"
+  printf " [m] 수동 입력\n"
+  printf " [b] 이전 메뉴로 돌아가기\n"
   echo ""
 
   local selected_id selected_name
   while true; do
-    read -rp "프로젝트 선택 (1-$project_count / 0 / b): " project_choice
+    read -rp "프로젝트 선택 (1-${project_count} / m=수동 입력 / b=이전 메뉴): " project_choice
 
-    case "$project_choice" in
-      b|B) return 2 ;;
-    esac
-    if [[ "$project_choice" == "0" ]]; then
-      read -rp "Project ID를 직접 입력하세요 (비우면 뒤로): " manual_project
-      case "$manual_project" in
-        b|B) return 2 ;;
-      esac
+    if [[ "$project_choice" == "b" || "$project_choice" == "B" ]]; then
+      return 2
+    fi
+    if [[ "$project_choice" == "m" || "$project_choice" == "M" ]]; then
+      read -rp "Project ID를 직접 입력하세요: " manual_project
       if [[ -n "$manual_project" ]]; then
         selected_id="$manual_project"
         selected_name="$manual_project"
         break
       else
-        echo "❌ 입력이 비어있습니다."
+        echo "❌ 입력이 비어 있습니다."
         continue
       fi
     elif [[ "$project_choice" =~ ^[0-9]+$ ]] && [[ "$project_choice" -ge 1 && "$project_choice" -le "$project_count" ]]; then
@@ -171,13 +168,13 @@ select_contrabass_project() {
       selected_name="${project_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 입력입니다. 1-$project_count, 0, b 중 입력하세요."
+      echo "❌ 잘못된 입력입니다. 1-${project_count}, m, b 중 하나를 입력하세요."
     fi
   done
 
   if [[ -n "$selected_id" ]]; then
     export PROJECT_ID="$selected_id"
-    echo "[OK] 선택된 프로젝트: ${selected_name} ($PROJECT_ID)"
+    echo "✅ 선택된 프로젝트: ${selected_name} ($PROJECT_ID)"
     return 0
   fi
   return 1

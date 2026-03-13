@@ -12,12 +12,15 @@ LIB_ROOT="$SCRIPT_DIR/lib"
 LOG_ROOT="$SCRIPT_DIR/logs"
 cd "$SCRIPT_DIR"
 
+unset LIB_UI_LOADED
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
-  source "$LIB_ROOT/ui.sh"
-  export UI_TARGET_PRODUCT="${UI_TARGET_PRODUCT:-제품 선택}"
+  . "$LIB_ROOT/ui.sh" || { echo "❌ lib/ui.sh 로드 실패" 1>&2; exit 1; }
 else
   echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh" 1>&2
   exit 1
+fi
+if ! declare -f print_header &>/dev/null; then
+  print_header() { echo ""; echo "API Automation Test Suite"; echo ""; }
 fi
 
 if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
@@ -58,15 +61,13 @@ trap '[[ "${RUN_CLEANUP_DONE:-false}" != "true" ]] && cleanup_on_exit' EXIT
 
 while true; do
   clear
-  print_header
-  echo "Product Selection"
+  UI_TARGET_PRODUCT="PRODUCT_MENU" print_header
+  echo -e "  ${CYAN}[1]${NC} CONTRABASS"
+  echo -e "  ${CYAN}[2]${NC} VIOLA"
   echo ""
-  echo "  [1] CONTRABASS"
-  echo "  [2] VIOLA"
+  echo -e "  ${CYAN}[0]${NC} Exit"
   echo ""
-  echo "  [0] Exit"
-  echo ""
-  read -rp "Select> " choice
+  read -rp "Select > " choice
 
   case "$choice" in
     1)
@@ -76,7 +77,9 @@ while true; do
       LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$SCRIPT_DIR/products/viola/main.sh"
       ;;
     0)
-      echo "Exiting..."
+      echo ""
+      echo "스크립트를 종료합니다..."
+      echo ""
       exit 0
       ;;
     *)

@@ -138,6 +138,7 @@ EOF
         return 0  # main.sh로 돌아가기
         ;;
       0)
+        export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
         ;;
       *)

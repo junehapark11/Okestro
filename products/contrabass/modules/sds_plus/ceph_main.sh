@@ -125,6 +125,7 @@ EOF
         return 0
         ;;
       0)
+        export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
         ;;
       *)
@@ -188,6 +189,7 @@ EOF
         return 0
         ;;
       0)
+        export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
         ;;
       *)
@@ -707,6 +709,7 @@ EOF
         return 1  # Back to MAIN MENU
         ;;
       0)
+        export SUPPRESS_CLEANUP_MESSAGE=1
         echo "🔚 프로그램을 종료합니다."
         exit 0  # 프로그램 완전 종료
         ;;

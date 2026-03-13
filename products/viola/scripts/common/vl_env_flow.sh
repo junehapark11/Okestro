@@ -152,6 +152,7 @@ select_environment() {
                 ;;
             0)
                 echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
+                export SUPPRESS_CLEANUP_MESSAGE=1
                 if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
                     stop_token_refresh_daemon
                 fi
@@ -171,13 +172,13 @@ select_environment() {
 
 # --- 종료 시 정리 ---
 cleanup_on_exit() {
-    echo ""
-    echo -e "${YELLOW}📋 프로그램 종료 중...${NC}"
-
     if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
         stop_token_refresh_daemon
     fi
-
-    echo -e "${GREEN}✅ 정리 완료${NC}"
+    if [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" ]]; then
+        echo ""
+        echo -e "${YELLOW}📋 프로그램 종료 중...${NC}"
+        echo -e "${GREEN}✅ 정리 완료${NC}"
+    fi
     exit 0
 }

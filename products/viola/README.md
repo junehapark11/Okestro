@@ -12,7 +12,7 @@
 - [템플릿 사용 안내](#템플릿-사용-안내)
 - [cURL 호출/재시도/오류 처리](#curl-호출재시도오류-처리)
 - [로그](#로그)
-- [jq 자동 설치](#jq-자동-설치)
+- [jq 사용](#jq-사용)
 - [Docker/Helm 이미지 Push](#dockerhelm-이미지-push)
 - [Windows/WSL 사용 팁](#windowswsl-사용-팁)
 
@@ -40,11 +40,10 @@
 
 ```
 vl_304/
-├── main.sh                          # 진입점(환경 선택, 메뉴, jq 자동 설치 등)
+├── main.sh                          # 진입점(환경 선택, 메뉴)
 ├── config/
 │   ├── env.sh.template              # 환경 변수 템플릿(값 포함) → env.sh로 복사
 │   ├── ids/                         # 생성된 리소스 식별자(예: ids.env)
-│   ├── tools/jq.tar.gz              # 오프라인 jq 설치 번들
 │   └── images/                      # Docker/Helm 테스트 이미지 보관 → 검증용 Docker/Helm 이미지를 여기에 배치필요!!
 │        ├── docker                  # 시나리오 검증을 위해 필요한 Docker 이미지
 │        │   ├── bitnami-mariadb_11.8.2-debian-12-r5.tar
@@ -200,7 +199,7 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 ## 🔁 CURL 호출/재시도/오류 처리
 
-- 공통 래퍼: `scripts/common/vl_http.sh`
+- 공통 래퍼: `scripts/common/curl_common.sh`
   - 헤더: Cookie(Token), X-Provider-Id(옵션), Content-Type
   - 재시도/타임아웃: MAX_RETRIES, RETRY_DELAY, TIMEOUT_SECONDS
   - 응답 파싱: HTTP_CODE, TIME, 본문(JSON은 jq 요약)
@@ -217,10 +216,13 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 ---
 
-## 🛠️ jq 자동 설치
+## 🛠️ jq 사용
 
-1) jq가 있으면 버전/경로만 출력 후 진행  
-2) 없으면 apt 시도 → 실패 시 `config/tools` 내 `jq.tar.gz`로 설치
+`run.sh` 실행 시 `lib/env_check.sh`에서 jq를 검사합니다.
+
+- **시스템 jq**: `command -v jq`로 확인되면 사용
+- **레포 tools/jq**: 없으면 레포 루트 `tools/jq` 바이너리 사용
+- jq가 없으면 `tools/jq`에 바이너리를 배치하세요. (참고: `tools/README.md`)
 
 ---
 

@@ -94,6 +94,7 @@ _ui_sub_header_for_product() {
   case "${UI_TARGET_PRODUCT:-}" in
     CONTRABASS) echo "CONTRABASS SDS+ API TEST MENU" ;;
     VIOLA)      echo "VIOLA API TEST MENU" ;;
+    PRODUCT_MENU) echo "PRODUCT SELECTION MENU" ;;
     *)          echo "" ;;
   esac
 }
@@ -104,6 +105,8 @@ print_header() {
   local sub_header="${UI_SUB_HEADER:-$(_ui_sub_header_for_product)}"
   local version="${SCRIPT_VERSION:-}"
   local author="${AUTHOR_TEAM:-}"
+  local target_display="${target}"
+  [[ -z "$target" || "$target" == "PRODUCT_MENU" ]] && target_display="-"
 
   echo ""
   echo ""
@@ -111,7 +114,7 @@ print_header() {
   echo -e "  💻 ${BLUE}${suite}${NC}"
   echo ""
   [[ -n "$supported" ]] && echo -e "  📦 Supported Products : ${supported}"
-  [[ -n "$target" ]]     && echo -e "  🎯 Target Product     : ${BOLD}${LIGHT_CYAN}${target}${NC}"
+  echo -e "  🎯 Target Product     : ${BOLD}${LIGHT_CYAN}${target_display}${NC}"
   [[ -n "$version" ]]    && echo -e "  📃 Script Version     : ${version}"
   [[ -n "$author" ]]     && echo -e "  👨🏻‍💻 Maintained by      : ${author}"
   echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"

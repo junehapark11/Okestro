@@ -113,15 +113,13 @@ while true; do
     clear
     print_header "CONTRABASS SDS+ MENU"
     echo "📍 제품 선택"
-    cat <<EOF
-
- 1) CONTRABASS
- 2) CEPH (SDS+)
- 3) BF (3.0.4.23)
-
- 0) 🔙 제품 선택으로 돌아가기
- 
-EOF
+    echo ""
+    echo -e " ${CYAN}[1]${NC} CONTRABASS"
+    echo -e " ${CYAN}[2]${NC} CEPH (SDS+)"
+    echo -e " ${CYAN}[3]${NC} BF (3.0.4.23)"
+    echo ""
+    echo -e " ${CYAN}[0]${NC} 🔙 제품 선택으로 돌아가기"
+    echo ""
 
     read -rp "Select> " main_choice
     case "$main_choice" in
@@ -135,7 +133,10 @@ EOF
         PRODUCT="BF"
         ;;
       0)
+        echo ""
         echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
+        sleep 2
+        export SUPPRESS_CLEANUP_MESSAGE=1
         break
         ;;
       *)
@@ -194,12 +195,12 @@ EOF
       echo ""
       show_current_env "$PRODUCT"
       echo ""
-      echo "1) 새로운 설정 적용"
-      echo "2) 기존 설정 유지"
-      echo "0) 이전 메뉴로 돌아가기"
+      echo -e " ${CYAN}[1]${NC} 새로운 설정 적용"
+      echo -e " ${CYAN}[2]${NC} 기존 설정 유지"
       echo ""
-      printf "Select> "
-      read -r env_setup_choice
+      echo -e " ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
+      echo ""
+      read -rp "Select> " env_setup_choice
       env_setup_choice="${env_setup_choice//[[:space:]]/}"
       env_setup_choice="${env_setup_choice:0:1}"
       [[ "$env_setup_choice" == "１" ]] && env_setup_choice="1"

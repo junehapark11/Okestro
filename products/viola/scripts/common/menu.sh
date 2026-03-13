@@ -276,7 +276,9 @@ menu_loop() {
                 env_settings_menu
                 ;; 
             0) 
-			echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"; exit 0 ;;
+			echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
+			export SUPPRESS_CLEANUP_MESSAGE=1
+			exit 0 ;;
             *) 
 			echo -e "${RED}❌ 잘못된 선택입니다.${NC}" ;;
         esac

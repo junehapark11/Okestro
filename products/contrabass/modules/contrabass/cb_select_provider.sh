@@ -33,13 +33,13 @@ select_contrabass_provider() {
   JQ_CMD=$(get_jq_cmd)
 
   if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일이 없습니다: $ENV_FILE"
+    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
     return 1
   fi
   source "$ENV_FILE"
 
   if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되지 않았습니다. config/env.sh를 확인하세요."
+    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
     return 1
   fi
   if [[ -z "$ACCESS_TOKEN" && -z "$COOKIE_HEADER" ]]; then
@@ -49,8 +49,8 @@ select_contrabass_provider() {
 
   local provider_url="${DOMAIN%/}/infra/provider"
   echo ""
-  echo "[INFO] Contrabass 공급자 목록 조회 중..."
-  echo "   API: GET $provider_url"
+  echo "ℹ️ Contrabass 공급자 목록을 조회합니다..."
+  echo "   - API: GET $provider_url"
 
   local provider_list_resp
   if [[ -n "$ACCESS_TOKEN" ]]; then
@@ -66,8 +66,8 @@ select_contrabass_provider() {
   fi
 
   if echo "$provider_list_resp" | grep -q "curl:"; then
-    echo "❌ API 호출 실패"
-    echo "   에러: $provider_list_resp"
+    echo "❌ API 호출에 실패했습니다."
+    echo "   - 오류: $provider_list_resp"
     return 1
   fi
 
@@ -120,49 +120,49 @@ select_contrabass_provider() {
 
   local provider_count=${#provider_ids[@]}
   if [[ $provider_count -eq 0 ]]; then
-    echo "[WARN] 조회된 공급자가 없습니다."
+    echo "⚠️ 조회된 공급자가 없습니다."
     echo ""
-    echo "   응답 미리보기:"
+    echo "   - 응답 미리보기:"
     echo "$provider_list_resp" | $JQ_CMD '.' 2>/dev/null | head -30 || echo "$provider_list_resp" | head -20
     echo ""
     read -rp "Provider ID를 직접 입력하세요 (비우면 취소): " manual_provider
     if [[ -n "$manual_provider" ]]; then
       export PROVIDER_ID="$manual_provider"
-      echo "[OK] 선택된 공급자: $PROVIDER_ID"
+      echo "✅ 선택된 공급자: $PROVIDER_ID"
       return 0
     fi
     return 1
   fi
 
   echo ""
-  echo "┌────────────────────────────────────────────────────────────┐"
-  echo "│ 사용 가능한 Contrabass 공급자 목록                          │"
-  echo "└────────────────────────────────────────────────────────────┘"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo -e "  ${CYAN}사용 가능한 CONTRABASS 공급자 목록${NC}"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo ""
 
   for ((i=0; i<provider_count; i++)); do
-    printf " %2d) %s  (%s)\n" "$((i+1))" "${provider_names[$i]}" "${provider_ids[$i]}"
+    printf " [%d] %s  (%s)\n" "$((i+1))" "${provider_names[$i]}" "${provider_ids[$i]}"
   done
   echo ""
-  printf "  0) 수동 입력\n"
-  printf "  b) 이전항목으로 돌아가기\n"
+  printf " [m] 수동 입력\n"
+  printf " [b] 이전 메뉴로 돌아가기\n"
   echo ""
 
   local selected_provider selected_name
   while true; do
-    read -rp "공급자 선택 (1-$provider_count / 0=수동입력 / b=이전메뉴): " provider_choice
+    read -rp "공급자 선택 (1-${provider_count} / m=수동 입력 / b=이전 메뉴): " provider_choice
 
     if [[ "$provider_choice" == "b" || "$provider_choice" == "B" ]]; then
       return 2
     fi
-    if [[ "$provider_choice" == "0" ]]; then
+    if [[ "$provider_choice" == "m" || "$provider_choice" == "M" ]]; then
       read -rp "Provider ID를 직접 입력하세요: " manual_provider
       if [[ -n "$manual_provider" ]]; then
         selected_provider="$manual_provider"
         selected_name="$manual_provider"
         break
       else
-        echo "❌ 입력이 비어있습니다."
+        echo "❌ 입력이 비어 있습니다."
         continue
       fi
     elif [[ "$provider_choice" =~ ^[0-9]+$ ]] && [[ "$provider_choice" -ge 1 && "$provider_choice" -le "$provider_count" ]]; then
@@ -171,14 +171,14 @@ select_contrabass_provider() {
       selected_name="${provider_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 입력입니다. 1-$provider_count, 0, b 중 하나를 입력하세요."
+      echo "❌ 잘못된 입력입니다. 1-${provider_count}, m, b 중 하나를 입력하세요."
     fi
   done
 
   if [[ -n "$selected_provider" ]]; then
     export PROVIDER_ID="$selected_provider"
     export PROVIDER_NAME="${selected_name:-}"
-    echo "[OK] 선택된 공급자: ${selected_name} ($PROVIDER_ID)"
+    echo "✅ 선택된 공급자: ${selected_name} ($PROVIDER_ID)"
     return 0
   fi
   return 1

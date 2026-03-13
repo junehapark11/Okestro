@@ -34,7 +34,7 @@ select_contrabass_image() {
   JQ_CMD=$(get_jq_cmd)
 
   if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일이 없습니다: $ENV_FILE"
+    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
     return 1
   fi
   # 이미 선택된 PROVIDER_ID, PROJECT_ID가 있으면 보존 (source 시 빈 값으로 덮어쓰기 방지)
@@ -45,7 +45,7 @@ select_contrabass_image() {
   [[ -n "$_saved_project" ]] && export PROJECT_ID="$_saved_project"
 
   if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되지 않았습니다. config/env.sh를 확인하세요."
+    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
     return 1
   fi
   if [[ -z "$ACCESS_TOKEN" && -z "$COOKIE_HEADER" ]]; then
@@ -55,8 +55,8 @@ select_contrabass_image() {
 
   local images_url="${DOMAIN%/}/compute/images?size=2000&page=0"
   echo ""
-  echo "[INFO] Contrabass 이미지 목록 조회 중 (최근 업로드 10개)..."
-  echo "   API: GET $images_url"
+  echo "ℹ️ Contrabass 이미지 목록을 조회합니다 (최근 업로드 10개)..."
+  echo "   - API: GET $images_url"
 
   local images_resp
   if [[ -n "$ACCESS_TOKEN" ]]; then
@@ -74,8 +74,8 @@ select_contrabass_image() {
   fi
 
   if echo "$images_resp" | grep -q "curl:"; then
-    echo "❌ API 호출 실패"
-    echo "   에러: $images_resp"
+    echo "❌ API 호출에 실패했습니다."
+    echo "   - 오류: $images_resp"
     return 1
   fi
 
@@ -109,18 +109,18 @@ select_contrabass_image() {
   local count
   count=$(echo "$sorted_json" | $JQ_CMD 'length' 2>/dev/null || echo "0")
   if [[ -z "$count" || "$count" == "0" ]]; then
-    echo "[WARN] 조회된 이미지가 없습니다."
+    echo "⚠️ 조회된 이미지가 없습니다."
     echo ""
-    echo "   응답 미리보기:"
+    echo "   - 응답 미리보기:"
     echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -40 || echo "$images_resp" | head -25
     echo ""
-    read -rp "Image ID를 직접 입력하세요 (b: 뒤로가기): " manual_id
+    read -rp "Image ID를 직접 입력하세요 (비우면 취소): " manual_id
     case "$manual_id" in
       b|B) return 2 ;;
     esac
     if [[ -n "$manual_id" ]]; then
       export IMAGE_ID="$manual_id"
-      echo "[OK] 선택된 이미지 ID: $IMAGE_ID"
+      echo "✅ 선택된 이미지 ID: $IMAGE_ID"
       return 0
     fi
     return 1
@@ -143,53 +143,50 @@ select_contrabass_image() {
 
   local image_count=${#image_ids[@]}
   if [[ $image_count -eq 0 ]]; then
-    echo "[WARN] 파싱된 이미지가 없습니다."
-    read -rp "Image ID를 직접 입력하세요 (b: 뒤로가기): " manual_id
+    echo "⚠️ 파싱된 이미지가 없습니다."
+    read -rp "Image ID를 직접 입력하세요 (비우면 취소): " manual_id
     case "$manual_id" in
       b|B) return 2 ;;
     esac
     if [[ -n "$manual_id" ]]; then
       export IMAGE_ID="$manual_id"
-      echo "[OK] 선택된 이미지 ID: $IMAGE_ID"
+      echo "✅ 선택된 이미지 ID: $IMAGE_ID"
       return 0
     fi
     return 1
   fi
 
   echo ""
-  echo "┌────────────────────────────────────────────────────────────┐"
-  echo "│ 최근 업로드된 이미지 (최대 10개)                             │"
-  echo "└────────────────────────────────────────────────────────────┘"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo -e "  ${CYAN}최근 업로드된 이미지 (최대 10개)${NC}"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo ""
 
   for ((i=0; i<image_count; i++)); do
     local date_short="${image_dates[$i]:0:19}"
-    printf " %2d) %s  (%s)\n" "$((i+1))" "${image_names[$i]}" "${image_ids[$i]}"
+    printf " [%d] %s  (%s)\n" "$((i+1))" "${image_names[$i]}" "${image_ids[$i]}"
     [[ -n "${image_dates[$i]}" ]] && printf "     업로드: %s\n" "$date_short"
   done
   echo ""
-  printf "  0) 수동 입력\n"
-  printf "  b) 뒤로가기\n"
+  printf " [m] 수동 입력\n"
+  printf " [b] 이전 메뉴로 돌아가기\n"
   echo ""
 
   local selected_id selected_name
   while true; do
-    read -rp "이미지 선택 (1-$image_count / 0 / b): " image_choice
+    read -rp "이미지 선택 (1-${image_count} / m=수동 입력 / b=이전 메뉴): " image_choice
 
-    case "$image_choice" in
-      b|B) return 2 ;;
-    esac
-    if [[ "$image_choice" == "0" ]]; then
-      read -rp "Image ID를 직접 입력하세요 (비우면 뒤로): " manual_id
-      case "$manual_id" in
-        b|B) return 2 ;;
-      esac
+    if [[ "$image_choice" == "b" || "$image_choice" == "B" ]]; then
+      return 2
+    fi
+    if [[ "$image_choice" == "m" || "$image_choice" == "M" ]]; then
+      read -rp "Image ID를 직접 입력하세요: " manual_id
       if [[ -n "$manual_id" ]]; then
         selected_id="$manual_id"
         selected_name="$manual_id"
         break
       else
-        echo "❌ 입력이 비어있습니다."
+        echo "❌ 입력이 비어 있습니다."
         continue
       fi
     elif [[ "$image_choice" =~ ^[0-9]+$ ]] && [[ "$image_choice" -ge 1 && "$image_choice" -le "$image_count" ]]; then
@@ -198,13 +195,13 @@ select_contrabass_image() {
       selected_name="${image_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 입력입니다. 1-$image_count, 0, b 중 입력하세요."
+      echo "❌ 잘못된 입력입니다. 1-${image_count}, m, b 중 하나를 입력하세요."
     fi
   done
 
   if [[ -n "$selected_id" ]]; then
     export IMAGE_ID="$selected_id"
-    echo "[OK] 선택된 이미지: ${selected_name} ($IMAGE_ID)"
+    echo "✅ 선택된 이미지: ${selected_name} ($IMAGE_ID)"
     return 0
   fi
   return 1

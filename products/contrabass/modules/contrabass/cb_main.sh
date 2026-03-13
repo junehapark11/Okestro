@@ -190,7 +190,7 @@ EOF
             9) 
               break ;;  # 상위 메뉴로 돌아가기
             0) 
-              # 종료 전 토큰 로그 파일 정리
+              export SUPPRESS_CLEANUP_MESSAGE=1
               [[ -f "$LOG_ROOT/token.log" ]] && rm -f "$LOG_ROOT/token.log"
               exit 0 ;;  # 스크립트 종료
             *) echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요." ;;
@@ -200,7 +200,7 @@ EOF
       3) clear_ids_env ;;
       4) return 1 ;;  # Main Menu로 돌아가기
       0) 
-        # 종료 전 토큰 로그 파일 정리
+        export SUPPRESS_CLEANUP_MESSAGE=1
         [[ -f "$LOG_ROOT/token.log" ]] && rm -f "$LOG_ROOT/token.log"
         exit 0 ;;  # 스크립트 종료
       *) echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요." ;;

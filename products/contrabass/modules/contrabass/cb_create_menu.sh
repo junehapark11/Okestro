@@ -79,6 +79,7 @@ EOF
         return 0
         ;;
       0) 
+        export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
         ;;
       *) 
