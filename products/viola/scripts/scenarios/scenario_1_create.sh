@@ -346,9 +346,9 @@ scenario_1_basic_resources_create() {
     echo -e "${CYAN}📋 5.(BQA-T151) pv/pvc 바운딩 확인${NC}"
     
     # PV/PVC Bound 상태 확인을 위한 대기
-    echo "  ⏳ PV/PVC Bound 상태 확인을 위해 15초 대기 중..."
+    echo "  ⏳ PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
     echo "    -> PV와 PVC가 서로 연결되는데 시간이 필요합니다."
-    sleep 15
+    sleep 20
     echo ""
     
     # Step 5: PV/PVC Bound 상태 확인

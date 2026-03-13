@@ -5,10 +5,17 @@
 
 # 스크립트 디렉토리 찾기
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
-cd "$PROJECT_ROOT"
+PROJECT_ROOT="$(cd "$(dirname "$(dirname "$SCRIPT_DIR")")" && pwd)"
+cd "$PROJECT_ROOT" || exit 1
 
-# 공통 스크립트 로드 (env.sh, curl_common, logger, resource_ids, timing 포함)
+# lib 경로 고정 (vl_http.sh에서 http_request, token 사용 시 필수) — repo 절대경로 + 소문자 /lib
+if [[ -z "${LIB_ROOT:-}" ]]; then
+    _LIB_REPO="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)"
+    [[ -n "$_LIB_REPO" ]] && export LIB_ROOT="${_LIB_REPO}/lib"
+    unset _LIB_REPO
+fi
+
+# 공통 스크립트 로드 (env.sh, vl_http, logger, resource_ids, timing 포함)
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 # HPA/VPA/Backup/BackupSchedule 삭제는 시나리오 4·5·6 delete 스크립트 함수 재사용
 # 시나리오 7 Istio 비활성화는 scenario_7_delete.sh disable_namespace_istio_injection 재사용
@@ -253,77 +260,6 @@ run_all_scenarios_delete() {
 # 헬퍼 함수들 (HPA/VPA/Backup/BackupSchedule은 scenario_4/5/6_delete.sh 함수 재사용)
 # =============================================================================
 
-# DELETE API 호출 후 응답 파싱.
-# - 200/204: 성공
-# - 404: 이미 삭제로 간주(성공)
-# - 그 외: 실패로 간주하고 LAST_FAILURE 설정
-# 인자: endpoint, resource_type(로그용), resource_name(로그/메시지용)
-delete_via_api_with_404_as_success() {
-    local endpoint="$1"
-    local resource_type="$2"
-    local resource_name="$3"
-    local step_name="${resource_type} 삭제"
-
-    echo "  >> API 호출: DELETE $endpoint"
-    local api_response
-    api_response=$(api_delete_with_status "$endpoint" "$step_name" "")
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-
-    if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        echo "  ✅ DELETE 성공: HTTP $http_code"
-        return 0
-    fi
-    if [[ "$http_code" == "404" ]]; then
-        if [[ -n "$resource_name" ]]; then
-            echo "  ℹ️ ${resource_type}가 이미 삭제되었거나 존재하지 않습니다: $resource_name"
-        else
-            echo "  ℹ️ ${resource_type}가 이미 삭제되었거나 존재하지 않습니다."
-        fi
-        return 0
-    fi
-    export LAST_FAILURE_HTTP_CODE="$http_code"
-    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-        export LAST_FAILURE_MESSAGE=$(echo "$response_body" | jq -r '.message // "Unknown error"')
-    else
-        export LAST_FAILURE_MESSAGE="${response_body:-Unknown error}"
-    fi
-    echo "  ❌ DELETE 실패: HTTP $http_code"
-    return 1
-}
-
-# (호환) 기존 이름을 쓰는 코드 대비용 래퍼
-# 인자: endpoint, step_name(로그용), already_deleted_msg(404일 때 출력 메시지)
-api_delete_treat_404_ok() {
-    local endpoint="$1"
-    local step_name="$2"
-    local already_deleted_msg="$3"
-
-    local api_response
-    api_response=$(api_delete_with_status "$endpoint" "$step_name" "")
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-
-    if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        echo "  ✅ DELETE 성공: HTTP $http_code"
-        return 0
-    fi
-    if [[ "$http_code" == "404" ]]; then
-        echo "  ℹ️ $already_deleted_msg"
-        return 0
-    fi
-    export LAST_FAILURE_HTTP_CODE="$http_code"
-    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-        export LAST_FAILURE_MESSAGE=$(echo "$response_body" | jq -r '.message // "Unknown error"')
-    else
-        export LAST_FAILURE_MESSAGE="${response_body:-Unknown error}"
-    fi
-    echo "  ❌ DELETE 실패: HTTP $http_code"
-    return 1
-}
-
 # StorageClass 삭제 전 해당 StorageClass로 생성된 PVC/PV 목록 조회 후 순차 삭제
 delete_pvc_pv_for_storage_class() {
     local storage_class_name="$1"
@@ -399,14 +335,16 @@ delete_service_catalog_by_id() {
         return 1
     fi
     local endpoint="/service-catalogs/catalogs/$catalog_id"
-    delete_via_api_with_404_as_success "$endpoint" "ServiceCatalog" "ID: $catalog_id"
+    echo "  >> API 호출: DELETE $endpoint"
+    call_api_delete_with_parsing "$endpoint" "ServiceCatalog 삭제" "ID: $catalog_id" ""
 }
 
 # CatalogDeploy 삭제 (helm deployType, 404는 이미 삭제로 간주)
 delete_catalog_deploy_by_name() {
     local resource_name="$1"
     local endpoint="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$resource_name?deployType=helm"
-    delete_via_api_with_404_as_success "$endpoint" "CatalogDeploy" "$resource_name"
+    echo "  >> API 호출: DELETE $endpoint"
+    call_api_delete_with_parsing "$endpoint" "CatalogDeploy 삭제" "$resource_name" ""
 }
 
 # StorageClass 삭제 함수 (templates/s10 파일 활용)

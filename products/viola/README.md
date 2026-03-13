@@ -200,7 +200,7 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 ## 🔁 CURL 호출/재시도/오류 처리
 
-- 공통 래퍼: `scripts/common/curl_common.sh`
+- 공통 래퍼: `scripts/common/vl_http.sh`
   - 헤더: Cookie(Token), X-Provider-Id(옵션), Content-Type
   - 재시도/타임아웃: MAX_RETRIES, RETRY_DELAY, TIMEOUT_SECONDS
   - 응답 파싱: HTTP_CODE, TIME, 본문(JSON은 jq 요약)

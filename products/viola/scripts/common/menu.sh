@@ -32,9 +32,6 @@ get_scenario_script_and_func() {
 
 show_menu() {
 	clear
-	if declare -f print_header &>/dev/null 2>&1; then
-		print_header
-	fi
 	echo -e "${CYAN}==================================================================================================${NC} \n"
 	echo -e "💎 K8S API Automation Test\n" 
 	echo -e "${CYAN}==================================================================================================${NC} \n"
@@ -89,22 +86,20 @@ go_back() {
 	echo ""
 	return 0
 }
-
+scen_header() {
+	local scenario_name="${1:-}"
+	clear
+	echo -e "${CYAN}==================================================================================================${NC}"
+	echo -e "💎 K8S API Automation Test\n" 
+	echo -e "${YELLOW} ➤  ${scenario_name} ${NC} \n"
+	echo -e "   ▪ Environment: $ENVIRONMENT"
+	echo -e "   ▪ Domain: $DOMAIN\n"
+	echo -e "${CYAN}==================================================================================================${NC}\n"
+}
 select_scenario_action() {
 	local scenario_number="$1"
 	local scenario_name="$2"
 
-	clear
-	if declare -f print_header &>/dev/null 2>&1; then
-		print_header
-	fi
-	echo -e "${CYAN}==================================================================================================${NC}"
-	echo -e "💎 K8S API Automation Test\n" 
-	echo -e "${YELLOW} ➤  $scenario_name ${NC} \n"
-	echo -e "   ▪ Environment: $ENVIRONMENT"
-	echo -e "   ▪ Domain: $DOMAIN\n"
-	echo -e "${CYAN}==================================================================================================${NC}\n"
-	
 	echo -e "실행할 작업을 선택해주세요:\n"
 	echo "🚀 1)  리소스 생성 (Create)"
 	echo "🗑️ 2)  리소스 삭제 (Delete)"
@@ -191,51 +186,53 @@ menu_loop() {
 		read -rp "선택 > " choice
 		echo ""
 		case "$choice" in
-			1) select_scenario_action "1" "시나리오 #1: 기본 리소스 생성 및 배포 자동화" ;;
-			2) select_scenario_action "2" "시나리오 #2: 배치 잡 및 스케줄" ;;
-			3) select_scenario_action "3" "시나리오 #3: 네트워킹 및 서비스 자동화" ;;
-		    4) select_scenario_action "4" "시나리오 #4: HPA 기반 오토스케일링 검증" ;;
-			5) select_scenario_action "5" "시나리오 #5: VPA 기반 오토스케일링 검증" ;;
-			6) select_scenario_action "6" "시나리오 #6: 리소스 백업 시나리오" ;;
-			7) select_scenario_action "7" "시나리오 #7: 서비스 메시 구성 및 연결 확인" ;;
+			1) scen_header "시나리오 #1: 기본 리소스 생성 및 배포 자동화"
+			   select_scenario_action "1" "시나리오 #1: 기본 리소스 생성 및 배포 자동화" ;;
+			2) scen_header "시나리오 #2: 배치 잡 및 스케줄"
+			   select_scenario_action "2" "시나리오 #2: 배치 잡 및 스케줄" ;;
+			3) scen_header "시나리오 #3: 네트워킹 및 서비스 자동화"
+			   select_scenario_action "3" "시나리오 #3: 네트워킹 및 서비스 자동화" ;;
+		    4) scen_header "시나리오 #4: HPA 기반 오토스케일링 검증"
+			   select_scenario_action "4" "시나리오 #4: HPA 기반 오토스케일링 검증" ;;
+			5) scen_header "시나리오 #5: VPA 기반 오토스케일링 검증"
+			   select_scenario_action "5" "시나리오 #5: VPA 기반 오토스케일링 검증" ;;
+			6) scen_header "시나리오 #6: 리소스 백업 시나리오"
+			   select_scenario_action "6" "시나리오 #6: 리소스 백업 시나리오" ;;
+			7) scen_header "시나리오 #7: 서비스 메시 구성 및 연결 확인"
+			   select_scenario_action "7" "시나리오 #7: 서비스 메시 구성 및 연결 확인" ;;
 			8)
-                clear
-				echo -e "${BLUE}📊 시나리오 #8. 대시보드 확인${NC}"
+                scen_header "시나리오 #8: 대시보드 확인"
                 echo ">> warning : [시나리오 8. 대시보드 확인]은 스크립트로 수행이 불가합니다."
                 echo "             직접 VIOLA UI 화면으로 확인해주세요"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
 			9)
-				clear
-				echo -e "${BLUE}📊 시나리오 #9. 추가 클러스터 생성 및 동작 확인${NC}"
+				scen_header "시나리오 #9: 추가 클러스터 생성 및 동작 확인"
                 echo ">> Information : [시나리오 9.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
 				echo -e "  ${YELLOW}🚧 시나리오 #9: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ ;;
-			10) select_scenario_action "10" "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백" ;;
+			10) scen_header "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"
+			   select_scenario_action "10" "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백" ;;
 			11)
-				clear
-				echo -e "${BLUE}📊 시나리오 #11. GPU 사용하는 Pod 부하 확인${NC}"
+				scen_header "시나리오 #11: GPU 사용하는 Pod 부하 확인"
 			 	echo ">> Information : [시나리오 11. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
-				echo "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요"
+				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n\n"
 				sleep 5
-				clear
 				select_scenario_action "11" "시나리오 #11: GPU 사용하는 Pod 부하 확인"
 				;;
 			12)
-				clear
-				echo -e "${BLUE}📊 시나리오 #12. nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백${NC}"
+				scen_header "시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백"
 				echo ">> Information : [시나리오 12. nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백]는 3.0.4버전부터 수행 가능합니다."
 				echo -e "  ${YELLOW}🚧 시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 - 준비 중입니다.${NC}"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ 
 				;;
 			13)
-				clear
-				echo -e "${BLUE}📊 시나리오 #13. grafana 연동 확인${NC}"
+				scen_header "시나리오 #13: grafana 연동 확인"
 				echo ">> Information : [시나리오 13. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
-				echo -e "\n >> warning : [시나리오 13. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
+				echo -e "\n>> warning : [시나리오 13. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
                 echo "             직접 VIOLA UI 화면으로 확인해주세요"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _

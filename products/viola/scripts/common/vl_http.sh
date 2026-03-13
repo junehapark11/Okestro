@@ -1,34 +1,133 @@
 #!/bin/bash
 # =============================================================================
-# K8s API 자동화 - 공통 Curl 함수
+# K8s API 자동화 - Viola HTTP 공통 (API 호출 래퍼)
 # =============================================================================
 
 # PROJECT_ROOT: 이미 설정돼 있으면 유지, 없을 때만 계산
-_CC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_CC_DIR}/../.." && pwd)}"
-unset _CC_DIR
+_VH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_VH_DIR}/../.." && pwd)}"
+unset _VH_DIR
 
 # 환경 변수 로드 (경로가 현재 셸에서 접근 불가 시 스크립트 기준 경로로 재시도, WSL/Windows 불일치 대응)
 if [[ -f "$PROJECT_ROOT/config/env.sh" ]]; then
     source "$PROJECT_ROOT/config/env.sh"
 else
-    _cc_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-    if [[ -f "$_cc_root/config/env.sh" ]]; then
-        PROJECT_ROOT="$_cc_root"
+    _vh_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    if [[ -f "$_vh_root/config/env.sh" ]]; then
+        PROJECT_ROOT="$_vh_root"
         source "$PROJECT_ROOT/config/env.sh"
     else
         echo "❌ config/env.sh 파일을 찾을 수 없습니다: $PROJECT_ROOT/config/env.sh"
         exit 1
     fi
-    unset _cc_root
+    unset _vh_root
 fi
 
-# 색상: lib/ui.sh (미정의 시에만 로드)
-if [[ -z "${GREEN:-}" ]]; then
-    _CC_LIB="$(cd "${PROJECT_ROOT}/../lib" 2>/dev/null && pwd)"
-    [[ -f "${_CC_LIB}/ui.sh" ]] && source "${_CC_LIB}/ui.sh"
-    unset _CC_LIB
+# lib 경로: vl_http.sh 자신 위치 기준으로 고정 (호출 경로/환경 변수 무관)
+# vl_http.sh = products/viola/scripts/common → ../../../../lib = automation-unified/lib
+_VH_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+_VH_LIB_ROOT=""
+if [[ -n "$_VH_SELF_DIR" && -f "${_VH_SELF_DIR}/../../../../lib/http.sh" ]]; then
+    _VH_LIB_ROOT="$(cd "${_VH_SELF_DIR}/../../../../lib" 2>/dev/null && pwd)"
 fi
+if [[ -z "$_VH_LIB_ROOT" ]]; then
+    _VH_LIB_ROOT="${LIB_ROOT:-}"
+fi
+if [[ -z "$_VH_LIB_ROOT" && -n "${PROJECT_ROOT:-}" && -f "${PROJECT_ROOT}/../../lib/http.sh" ]]; then
+    _VH_LIB_ROOT="$(cd "${PROJECT_ROOT}/../../lib" 2>/dev/null && pwd)"
+fi
+if [[ -z "$_VH_LIB_ROOT" ]]; then
+    _VH_LIB_ROOT="$(cd "${PWD}/../../lib" 2>/dev/null && pwd)"
+fi
+# 보정: 실제 http.sh 있는 경로만 사용 (대소문자 lib 구분)
+if [[ -n "$_VH_LIB_ROOT" && ! -f "${_VH_LIB_ROOT}/http.sh" ]]; then
+    _VH_PARENT="${_VH_LIB_ROOT%/*}"
+    [[ -f "${_VH_PARENT}/lib/http.sh" ]] && _VH_LIB_ROOT="${_VH_PARENT}/lib"
+    unset _VH_PARENT
+fi
+# 정규 경로로 통일 (WSL/Windows 경로 일관성)
+if [[ -n "$_VH_LIB_ROOT" ]]; then
+    _VH_LIB_ROOT="$(cd "${_VH_LIB_ROOT}" 2>/dev/null && pwd)" || true
+fi
+[[ -n "$_VH_LIB_ROOT" ]] && export LIB_ROOT="$_VH_LIB_ROOT"
+unset _VH_SELF_DIR
+
+# lib 스크립트 source (CRLF 제거 후 로드 — WSL/Windows에서 로드 실패 방지)
+# Process substitution(. <(tr...))이 실패하는 환경 대비, 임시 파일로 \r 제거 후 source
+_vl_source_lib() {
+    local f="$1"
+    [[ -z "$f" || ! -r "$f" ]] && return 1
+    local _tmp
+    _tmp=$(mktemp 2>/dev/null) || return 1
+    tr -d '\r' < "$f" > "$_tmp" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+    . "$_tmp" 2>/dev/null
+    local _ret=$?
+    rm -f "$_tmp" 2>/dev/null || true
+    return "$_ret"
+}
+
+# 이미 로드됐으면 스킵 (중복 source 시 에러 한 번만)
+if declare -f http_request &>/dev/null; then
+    :
+else
+    _vl_try_load() {
+        local root="$1"
+        [[ -z "$root" || ! -d "$root" ]] && return 1
+        [[ -f "$root/env_check.sh" ]] && . "$root/env_check.sh" 2>/dev/null || true
+        [[ -r "$root/http.sh" ]] && _vl_source_lib "$root/http.sh" || return 1
+        [[ "${LIB_TOKEN_LOADED:-}" != "true" && -r "$root/token.sh" ]] && _vl_source_lib "$root/token.sh" 2>/dev/null || true
+        declare -f http_request &>/dev/null
+    }
+    if [[ -n "$_VH_LIB_ROOT" ]]; then
+        _vl_try_load "$_VH_LIB_ROOT" || true
+    fi
+    if ! declare -f http_request &>/dev/null && [[ -n "${LIB_ROOT:-}" ]]; then
+        _vl_try_load "${LIB_ROOT}" || true
+    fi
+    if ! declare -f http_request &>/dev/null && [[ -n "${LIB_ROOT:-}" && -d "${LIB_ROOT}" ]]; then
+        # 한 번만 CRLF 정규화 시도 후 재로드 (WSL/Windows 편집 시 흔한 문제)
+        for _f in "${LIB_ROOT}"/*.sh; do
+            [[ -f "$_f" ]] && sed -i 's/\r$//' "$_f" 2>/dev/null || true
+        done
+        unset LIB_HTTP_LOADED LIB_TOKEN_LOADED 2>/dev/null || true
+        _vl_try_load "${LIB_ROOT}" || true
+    fi
+    if ! declare -f http_request &>/dev/null; then
+        echo "❌ vl_http: lib/http.sh 로드 실패 (LIB_ROOT=${LIB_ROOT:-없음}). lib 인코딩(CRLF→LF) 후 재시도: sed -i 's/\\r$//' \"\$LIB_ROOT\"/*.sh" >&2
+    fi
+    unset -f _vl_try_load 2>/dev/null || true
+fi
+unset -f _vl_source_lib 2>/dev/null || true
+
+# 색상: lib/ui.sh (미정의 시에만 로드)
+if [[ -z "${GREEN:-}" ]] && [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/ui.sh" ]]; then
+    . "${LIB_ROOT}/ui.sh" || true
+fi
+unset _VH_LIB_ROOT _VH_HTTP_SH _VH_TOKEN_SH 2>/dev/null || true
+
+# Viola 전용 헤더 설정 (Content-Type 제외. POST/PUT body 시 lib/http.sh가 application/json 추가)
+# 토큰 존재 여부는 get_bearer_jwt 결과로 검사 (BEARER_TOKEN_VIOLA/BEARER_TOKEN 공통)
+_vl_http_set_headers() {
+    local -a arr=()
+    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
+        local _jwt_token
+        _jwt_token=$(get_bearer_jwt)
+        arr+=(-H "Authorization: Bearer $_jwt_token")
+    elif [[ "$ENVIRONMENT" == "Auth" && -n "${TOKEN:-}" ]]; then
+        arr+=(-H "Cookie: $TOKEN")
+    else
+        [[ -n "${TOKEN:-}" ]] && arr+=(-H "Cookie: $TOKEN")
+        [[ -z "${TOKEN:-}" && -n "$(get_bearer_jwt)" ]] && arr+=(-H "Authorization: Bearer $(get_bearer_jwt)")
+    fi
+    [[ -n "${X_PROVIDER_ID:-}" ]] && arr+=(-H "X-Provider-Id: $X_PROVIDER_ID")
+    [[ "$ENVIRONMENT" == "Bearer" && -n "${X_PROVIDER_NAME:-}" ]] && arr+=(-H "X-Provider-Name: $X_PROVIDER_NAME")
+    http_set_headers "${arr[@]}"
+}
+
+_vl_http_set_base_opts() {
+    local to="${TIMEOUT_SECONDS:-30}"
+    http_set_base_opts -s -S -k -L --connect-timeout "$to" --max-time "$to"
+}
 
 # =============================================================================
 # 에러 메시지 요약 포매터
@@ -115,9 +214,6 @@ handle_api_failure() {
     export LAST_FAILURE_MESSAGE="$error_message"
 }
 
-## 토큰 유틸 (lib/token.sh)
-[[ "${LIB_TOKEN_LOADED:-}" != "true" ]] && [[ -f "${LIB_ROOT:-$PROJECT_ROOT/../lib}/token.sh" ]] && source "${LIB_ROOT:-$(cd "$PROJECT_ROOT/../lib" 2>/dev/null && pwd)}/token.sh"
-
 # =============================================================================
 # Bearer 토큰 만료 임계값 검사 및 필요 시 즉시 갱신
 # - 매 호출 직전(exp가 임계치 이하이면) reissue_token을 수행
@@ -142,7 +238,8 @@ ensure_valid_bearer_token() {
     fi
     # 최신 토큰 재로드
     reload_bearer_token
-    local jwt="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
+    # JWT: get_bearer_jwt와 동일한 우선순위 (ACCESS_TOKEN 통일, BEARER_TOKEN_VIOLA/BEARER_TOKEN 호환)
+    local jwt="${ACCESS_TOKEN:-${BEARER_TOKEN_VIOLA:-${BEARER_TOKEN:-}}}"
     local refresh="${REFRESH_TOKEN:-${BEARER_REFRESH_TOKEN:-}}"
     # 토큰이 없거나 Refresh 토큰이 없으면 할 수 있는 게 없음
     if [[ -z "$jwt" || -z "$refresh" ]]; then
@@ -173,10 +270,10 @@ ensure_valid_bearer_token() {
 }
 
 # =============================================================================
-# Bearer JWT 추출 (ACCESS_TOKEN 통일, BEARER_TOKEN 호환)
+# Bearer JWT 추출 (ACCESS_TOKEN 통일, BEARER_TOKEN_VIOLA/BEARER_TOKEN 호환)
 # =============================================================================
 get_bearer_jwt() {
-    echo -n "${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
+    echo -n "${ACCESS_TOKEN:-${BEARER_TOKEN_VIOLA:-${BEARER_TOKEN:-}}}"
 }
 
 # =============================================================================
@@ -184,88 +281,21 @@ get_bearer_jwt() {
 # =============================================================================
 
 api_call() {
-    local method="$1"
-    local endpoint="$2"
-    local data="$3"
-    local description="$4"
+    local method="$1" endpoint="$2" data="$3" description="$4"
     local retry_count=0
-    
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
     ensure_valid_bearer_token
-    
-    # curl 명령어 구성
-    local curl_cmd="curl $CURL_BASE_OPTS"
-    curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
-    
-    # 인증 헤더 구성: ENVIRONMENT 기준으로 명확 분기
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
-        # Bearer 환경: Authorization 헤더만 전송 (Cookie 제외)
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        # Auth 환경: _oauth2_proxy 쿠키만 사용
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    else
-        # 안전장치(환경이 비정상일 때): 보유 토큰에 따라 합리적 기본값
-        if [[ -n "$TOKEN" ]]; then
-            curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-        elif [[ -n "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
-            local __jwt_token2
-            __jwt_token2="$(get_bearer_jwt)"
-            curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token2'"
-        fi
-    fi
-    
-    # Provider 헤더: BEARER 모드에서는 Name까지, OAUTH(쿠키) 모드에서는 Id만
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-    
-    curl_cmd="$curl_cmd -X $method"
-    
-    if [[ -n "$data" ]]; then
-        # JSON 데이터를 파일로 저장하여 이스케이프 문제 해결
-        local temp_data_file=$(mktemp)
-        echo "$data" > "$temp_data_file"
-        curl_cmd="$curl_cmd -d @$temp_data_file"
-    fi
-    
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-    
-    # 재시도 로직
-    while [[ $retry_count -lt $MAX_RETRIES ]]; do
-        local start_time=$(date +%s.%N)
-        local response=$(eval $curl_cmd 2>/dev/null)
-        local end_time=$(date +%s.%N)
-        local duration=$(echo "$end_time - $start_time" | bc -l 2>/dev/null || echo "0")
-        
-        parse_api_response "$response"
-        # 성공 판단
-        if [[ "${API_PARSE_HTTP_CODE}" =~ ^(200|201|202)$ ]]; then
-            # 임시 파일 정리
-            if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-                rm -f "$temp_data_file"
-            fi
-            # 성공 시 JSON 응답 반환
-            echo "$API_PARSE_RESPONSE_BODY"
+    _vl_http_set_base_opts
+    _vl_http_set_headers
+    while (( retry_count < ${MAX_RETRIES:-3} )); do
+        http_request "$method" "$DOMAIN$endpoint" "$data"
+        if [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]]; then
+            echo "$HTTP_BODY"
             return 0
-        else
-            ((retry_count++))
-            if [[ $retry_count -lt $MAX_RETRIES ]]; then
-                sleep $RETRY_DELAY
-            else
-                # 임시 파일 정리
-                if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-                    rm -f "$temp_data_file"
-                fi
-                return 1
-            fi
         fi
+        (( retry_count++ ))
+        [[ $retry_count -lt ${MAX_RETRIES:-3} ]] && sleep "${RETRY_DELAY:-2}"
     done
+    return 1
 }
 
 
@@ -277,47 +307,17 @@ api_get() {
     api_call "GET" "$endpoint" "" "$description"
 }
 
-# GET 요청 (상태 코드와 응답 모두 반환)
+# GET 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, 출력은 create/delete 로그 포맷(HTTP_CODE/TIME/body)
 api_get_with_status() {
-    local endpoint="$1"
-    local description="$2"
-    
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
+    local endpoint="$1" description="$2"
     ensure_valid_bearer_token
-    
-    # curl 명령어 구성
-    local curl_cmd="curl $CURL_BASE_OPTS"
-    curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
-    
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X GET"
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-    
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
-        return 0
-    else
-        return 1
-    fi
+    _vl_http_set_base_opts
+    _vl_http_set_headers
+    http_request "GET" "$DOMAIN$endpoint" ""
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
 }
 
 # api_get_with_status 등 출력 형식(HTTP_CODE:/TIME:/본문)을 파싱해 전역 변수에 담음.
@@ -332,58 +332,17 @@ parse_api_response() {
     API_PARSE_RESPONSE_BODY=$(echo "$response" | sed '/HTTP_CODE:/d' | sed '/TIME:/d')
 }
 
-# PUT 요청 (상태 코드와 응답 모두 반환)
+# PUT 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, Content-Type은 body 있을 때만 lib에서 추가
 api_put_with_status() {
-    local endpoint="$1"
-    local data="$2"
-    local description="$3"
-    
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
+    local endpoint="$1" data="$2" description="$3"
     ensure_valid_bearer_token
-    
-    # curl 명령어 구성
-    local curl_cmd="curl $CURL_BASE_OPTS"
-    curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
-    
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X PUT"
-    
-    if [[ -n "$data" ]]; then
-        local temp_data_file=$(mktemp)
-        echo "$data" > "$temp_data_file"
-        curl_cmd="$curl_cmd -d @$temp_data_file"
-    fi
-    
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-    
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
-    if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        rm -f "$temp_data_file"
-    fi
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
-        return 0
-    else
-        return 1
-    fi
+    _vl_http_set_base_opts
+    _vl_http_set_headers
+    http_request "PUT" "$DOMAIN$endpoint" "$data"
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
 }
 
 
@@ -418,228 +377,80 @@ call_api_put_with_parsing() {
     fi
 }
 
-# POST 요청 (상태 코드와 응답 모두 반환)
+# POST 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, Content-Type은 body 있을 때만 lib에서 추가
 api_post_with_status() {
-    local endpoint="$1"
-    local data="$2"
-    local description="$3"
-    
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
+    local endpoint="$1" data="$2" description="$3"
     ensure_valid_bearer_token
-    
-    # curl 명령어 구성
-    local curl_cmd="curl $CURL_BASE_OPTS"
-    curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
-    
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X POST"
-
-    if [[ -n "$data" ]]; then
-        local temp_data_file=$(mktemp)
-        echo "$data" > "$temp_data_file"
-        curl_cmd="$curl_cmd -d @$temp_data_file"
-    fi
-    
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-    
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
-    if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        rm -f "$temp_data_file"
-    fi
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
-        return 0
-    else
-        return 1
-    fi
+    _vl_http_set_base_opts
+    _vl_http_set_headers
+    http_request "POST" "$DOMAIN$endpoint" "$data"
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
 }
 
 
 
-# POST 요청 (multipart/form-data, 상태 코드와 응답 모두 반환)
+# POST 요청 (multipart/form-data) — lib/http.sh http_request + extra_opts(-F) 사용, CURL_BASE_OPTS 미사용
 api_post_multipart_with_status() {
-    local endpoint="$1"
-    local data="$2"
-    local description="$3"
+    local endpoint="$1" data="$2" description="$3"
     local field_name="${MULTIPART_FIELD_NAME:-request}"
-
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
-    ensure_valid_bearer_token
-
-    # curl 명령어 구성 (multipart는 Content-Type을 curl이 자동 설정)
-    local curl_cmd="curl $CURL_BASE_OPTS"
-
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X POST"
-
-    # multipart form field에 JSON 파일로 첨부
     local temp_data_file=""
+    ensure_valid_bearer_token
+    _vl_http_set_base_opts
+    _vl_http_set_headers
     if [[ -n "$data" ]]; then
-        temp_data_file=$(mktemp)
-        echo "$data" > "$temp_data_file"
-        curl_cmd="$curl_cmd -F '$field_name=@$temp_data_file;type=application/json'"
+        temp_data_file=$(mktemp 2>/dev/null)
+        [[ -n "$temp_data_file" ]] && printf '%s' "$data" > "$temp_data_file"
     fi
-
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
     if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        rm -f "$temp_data_file"
-    fi
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
-        return 0
+        http_request "POST" "$DOMAIN$endpoint" "" -F "${field_name}=@${temp_data_file};type=application/json"
+        rm -f "$temp_data_file" 2>/dev/null || true
     else
-        return 1
+        http_request "POST" "$DOMAIN$endpoint" ""
     fi
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
 }
 
-# DELETE 요청 (상태 코드와 응답 모두 반환)
+# DELETE 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, 성공은 200/204
 api_delete_with_status() {
-    local endpoint="$1"
-    local description="$2"
-    local data_optional="$3"   # 선택: DELETE with body 지원
-    
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
+    local endpoint="$1" description="$2" data_optional="${3:-}"
     ensure_valid_bearer_token
-    
-    # curl 명령어 구성
-    local curl_cmd="curl $CURL_BASE_OPTS"
-    curl_cmd="$curl_cmd -H 'Content-Type: $CONTENT_TYPE'"
-    
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X DELETE"
-
-    # 선택적 본문 처리
-    local temp_data_file=""
-    if [[ -n "$data_optional" ]]; then
-        temp_data_file=$(mktemp)
-        echo "$data_optional" > "$temp_data_file"
-        curl_cmd="$curl_cmd -d @$temp_data_file"
-    fi
-
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-    
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
-    if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        rm -f "$temp_data_file"
-    fi
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202|204)$ ]]; then
-        return 0
-    else
-        return 1
-    fi
+    _vl_http_set_base_opts
+    _vl_http_set_headers
+    http_request "DELETE" "$DOMAIN$endpoint" "$data_optional"
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202|204)$ ]] && return 0 || return 1
 }
 
-# DELETE 요청 (multipart/form-data, 상태 코드와 응답 모두 반환)
+# DELETE 요청 (multipart/form-data) — lib/http.sh http_request + extra_opts(-F) 사용, CURL_BASE_OPTS 미사용
 api_delete_multipart_with_status() {
-    local endpoint="$1"
-    local description="$2"
-    local data_optional="$3"   # multipart에 담을 JSON 본문
+    local endpoint="$1" description="$2" data_optional="${3:-}"
     local field_name="${MULTIPART_FIELD_NAME:-request}"
-
-    # Bearer 모드일 때 만료 임계값 검사 후 필요 시 즉시 갱신
-    ensure_valid_bearer_token
-
-    # curl 명령어 구성 (multipart는 Content-Type을 curl이 자동 설정)
-    local curl_cmd="curl $CURL_BASE_OPTS"
-
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
-        local __jwt_token
-        __jwt_token="$(get_bearer_jwt)"
-        curl_cmd="$curl_cmd -H 'Authorization: Bearer $__jwt_token'"
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "$TOKEN" ]]; then
-        curl_cmd="$curl_cmd -H 'Cookie: $TOKEN'"
-    fi
-
-    if [[ -n "$X_PROVIDER_ID" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Id: $X_PROVIDER_ID'"
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" && -n "$X_PROVIDER_NAME" ]]; then
-        curl_cmd="$curl_cmd -H 'X-Provider-Name: $X_PROVIDER_NAME'"
-    fi
-
-    curl_cmd="$curl_cmd -X DELETE"
-
-    # multipart form field에 JSON 파일로 첨부
     local temp_data_file=""
+    ensure_valid_bearer_token
+    _vl_http_set_base_opts
+    _vl_http_set_headers
     if [[ -n "$data_optional" ]]; then
-        temp_data_file=$(mktemp)
-        echo "$data_optional" > "$temp_data_file"
-        curl_cmd="$curl_cmd -F '$field_name=@$temp_data_file;type=application/json'"
+        temp_data_file=$(mktemp 2>/dev/null)
+        [[ -n "$temp_data_file" ]] && printf '%s' "$data_optional" > "$temp_data_file"
     fi
-
-    curl_cmd="$curl_cmd '$DOMAIN$endpoint'"
-
-    # API 호출
-    local response=$(eval $curl_cmd 2>/dev/null)
     if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        rm -f "$temp_data_file"
-    fi
-    parse_api_response "$response"
-    echo "HTTP_CODE:$API_PARSE_HTTP_CODE"
-    echo "TIME:$API_PARSE_RESPONSE_TIME"
-    echo "$API_PARSE_RESPONSE_BODY"
-    if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202|204)$ ]]; then
-        return 0
+        http_request "DELETE" "$DOMAIN$endpoint" "" -F "${field_name}=@${temp_data_file};type=application/json"
+        rm -f "$temp_data_file" 2>/dev/null || true
     else
-        return 1
+        http_request "DELETE" "$DOMAIN$endpoint" ""
     fi
+    echo "HTTP_CODE:${HTTP_STATUS:-}"
+    echo "TIME:${HTTP_TIME:-}"
+    echo "${HTTP_BODY:-}"
+    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202|204)$ ]] && return 0 || return 1
 }
 
 # =============================================================================

@@ -4,8 +4,11 @@
 # - 호출 전에 SCRIPT_DIR, PROJECT_ROOT 가 설정되어 있어야 함.
 # =============================================================================
 
+# lib 경로 고정 (vl_http.sh에서 http_request, token.sh 사용 전 필수) — 소문자 lib로 통일
+[[ -z "${LIB_ROOT:-}" && -n "${PROJECT_ROOT:-}" ]] && _SC_REPO="$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)" && [[ -n "$_SC_REPO" ]] && export LIB_ROOT="${_SC_REPO}/lib" && unset _SC_REPO
+
 # 공통 스크립트 로드
-source "$PROJECT_ROOT/scripts/common/curl_common.sh"
+source "$PROJECT_ROOT/scripts/common/vl_http.sh"
 source "$PROJECT_ROOT/scripts/common/timing.sh"
 source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
 source "$PROJECT_ROOT/scripts/common/logger.sh"
@@ -172,11 +175,11 @@ delete_single_resource() {
     start_step_timer "$step_name"
 
     if [[ "$resource_type" == "PVC" ]]; then
-        echo "  >> PVC 삭제 전 20초 대기..."
-        sleep 20
+        echo "  >> PVC 삭제 전 30초 대기..."
+        sleep 30
     elif [[ "$resource_type" == "PV" ]]; then
-        echo "  >> PV 삭제 전 20초 대기..."
-        sleep 20
+        echo "  >> PV 삭제 전 30초 대기..."
+        sleep 30
     fi
 
     local timestamp_step

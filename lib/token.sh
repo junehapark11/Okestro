@@ -325,7 +325,7 @@ reload_token_env() {
   [[ -n "${TOKEN_ENV_FILE:-}" && -f "${TOKEN_ENV_FILE}" ]] && source "${TOKEN_ENV_FILE}"
 }
 
-# token_cli refresh 래퍼 (curl_common ensure_valid_bearer_token 호환)
+# token_cli refresh 래퍼 (vl_http ensure_valid_bearer_token 호환)
 reissue_token() {
   local cli="${TOKEN_CLI:-${LIB_ROOT:-}/token_cli.sh}"
   [[ ! -f "$cli" ]] && cli="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/token_cli.sh"
@@ -430,7 +430,7 @@ update_env_var() {
   [[ -f "$env_file" ]] && _update_env_var_awk "$1" "$2" "$env_file"
 }
 
-# reload_bearer_token 호환 (curl_common)
+# reload_bearer_token 호환 (vl_http)
 reload_bearer_token() { reload_token_env; }
 
 # Bearer 모드 토큰 데몬 시작 (BEARER_MODE_ENABLED 체크, PASSWORD 프롬프트)

@@ -185,8 +185,8 @@ change_user_and_password() {
     
      echo ""
     # 새 값을 입력한 경우에만 사용자 정보 조회 API 호출 (엔터로 유지 시 404 등 오류 방지)
-    if [[ "$user_typed_new_value" -eq 1 ]] && [[ -f "$sdir/scripts/common/curl_common.sh" ]]; then
-        source "$sdir/scripts/common/curl_common.sh"
+    if [[ "$user_typed_new_value" -eq 1 ]] && [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        source "$sdir/scripts/common/vl_http.sh"
         local original_DOMAIN="$DOMAIN"
         local suffix_user
         if [[ "$ENVIRONMENT" == "Bearer" ]]; then
@@ -207,7 +207,12 @@ change_user_and_password() {
             export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
         fi
+        # ensure_valid_bearer_token → reload_bearer_token → reload_token_env가 config/env.sh를 source하면서
+        # DOMAIN을 viola/k8s URL로 덮어쓰므로, 사용자 정보 API 호출 시에만 TOKEN_ENV_FILE 비우기
+        local __saved_TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-}"
+        unset TOKEN_ENV_FILE
         local resp=$(api_get_with_status "$query_args" "7-1. 사용자 정보 조회 (get)")
+        [[ -n "$__saved_TOKEN_ENV_FILE" ]] && export TOKEN_ENV_FILE="$__saved_TOKEN_ENV_FILE"
         parse_api_response "$resp"
         if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$API_PARSE_RESPONSE_BODY" | jq -e . >/dev/null 2>&1; then
             local found_user_id found_username found_user_email found_provider_id
@@ -268,8 +273,8 @@ change_user_and_password() {
             export BEARER_TOKEN="$__saved_jwt"
         fi
         export DOMAIN="$original_DOMAIN"
-    elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/curl_common.sh" ]]; then
-        echo -e "${YELLOW}⚠️ curl_common.sh 없음으로 사용자 조회 생략${NC}"
+    elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        echo -e "${YELLOW}⚠️ vl_http.sh 없음으로 사용자 조회 생략${NC}"
     fi
     source "$sdir/config/env.sh"
     sleep 5
@@ -413,9 +418,9 @@ change_provider_id() {
             _print_keep_message "X_PROVIDER_NAME을"
         fi
     fi
-    if [[ -f "$sdir/scripts/common/curl_common.sh" ]]; then
-        local __saved_jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
-        source "$sdir/scripts/common/curl_common.sh"
+    if [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        local __saved_BEARER_TOKEN="${BEARER_TOKEN:-}"
+        source "$sdir/scripts/common/vl_http.sh"
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
             export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
@@ -483,7 +488,7 @@ change_provider_id() {
             export BEARER_TOKEN="$__saved_jwt"
         fi
     else
-        echo -e "${YELLOW}⚠️ curl_common.sh 없음으로 사용자 조회 생략${NC}"
+        echo -e "${YELLOW}⚠️ vl_http.sh 없음으로 사용자 조회 생략${NC}"
     fi
     _print_env_saved_message
     source "$sdir/config/env.sh"
@@ -652,5 +657,3 @@ env_settings_menu() {
     echo -e "${GREEN}✅ 환경 설정이 완료되었습니다.${NC}"
     sleep 2
 }
-
-
