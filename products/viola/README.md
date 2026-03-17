@@ -59,10 +59,11 @@ vl_304/
 │   ├── common/                      # 메뉴·curl 래퍼·로깅·타이밍·토큰 등 공통 모듈
 │   │   └── vl_token_refresh.sh     # Bearer CLI (lib/token_cli.sh 위임)
 │   ├── scenarios/                   # 시나리오별 생성/삭제 스크립트
-│   └── script-in-Biz/               # Biz 클러스터 노드에서 실행(루트 권장)
-│       ├── docker-image-push.sh     # tar 이미지들을 Harbor로 일괄 push
-│       ├── helm-push.sh             # tgz 차트들을 Harbor로 일괄 push
-│       └── post-script/             # 시나리오 후속 검증/정리 스크립트
+│   └── biz-cluster-script/           # Biz 클러스터 노드에서 실행(루트 권장)
+│       ├── harbor-image-push/       # Docker/Helm 이미지를 Harbor로 push
+│       │   ├── docker-image-push.sh
+│       │   └── helm-push.sh
+│       └── biz-validate/        # 시나리오 후속 검증 스크립트
 └── templates/                       # 시나리오별 API 요청 JSON(값 기본 포함)
     ├── s1/                          # 시나리오 1번에서 사용되는 JSON
     ├── s2/                          # 시나리오 2번에서 사용되는 JSON
@@ -103,12 +104,12 @@ cp config/env.sh.template config/env.sh   # in bastion/Biz cluster server
 3) Biz 클러스터에서 Docker/Helm 이미지 이동 및 Push
 
 ```bash
-cd ./scripts/script-in-Biz              # in Biz Cluster server
+cd ./scripts/biz-cluster-script/harbor-image-push   # in Biz Cluster server
 ./docker-image-push.sh
-./helm-push.sh                          # 3.0.4에서 사용
+./helm-push.sh                                       # 3.0.4에서 사용
 ```
 
-참고: `scripts/script-in-Biz/` 내 스크립트는 Biz 클러스터 노드에서 root 권한으로 실행하세요.  
+참고: `scripts/biz-cluster-script/` 내 스크립트는 Biz 클러스터 노드에서 root 권한으로 실행하세요.  
 예) `sudo -i` 후 실행(해당 노드에 nerdctl/helm 설치 필요).
 
 4) 인증 환경 선택 및 환경 설정
@@ -128,8 +129,8 @@ cd ./scripts/script-in-Biz              # in Biz Cluster server
 ```bash
 ./main.sh → 시나리오 선택(생성)         # in bastion server
 
-cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, root)
-./scen1_post_script.sh <namespace>      # 예: ./scenX_post_script.sh bhl-namespace
+cd ./scripts/biz-cluster-script/biz-validate  # in Biz Cluster server (후속 검증, root)
+./s1_post.sh <namespace>                # 예: ./sN_post.sh bhl-namespace
 
 ./main.sh → 시나리오 선택(삭제)         # in bastion server
 ```
@@ -230,7 +231,7 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 ### Docker 이미지 일괄 Push
 
-- 스크립트: `scripts/script-in-Biz/docker-image-push.sh`
+- 스크립트: `scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh`
 - 필요: `nerdctl` 설치, Harbor 계정
 - 위치/권한: Biz 클러스터 노드에서 root 권한 실행 권장
 - Pre-condition 
@@ -240,20 +241,20 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 ```bash
 # 디렉토리 전체(기본: config/images/docker/*.tar)
-bash scripts/script-in-Biz/docker-image-push.sh
+bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh
 
 # 특정 디렉토리의 tar 전부
-bash scripts/script-in-Biz/docker-image-push.sh config/images/docker
+bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker
 
 # 단일 tar (load 출력 레퍼런스 자동 사용)
-bash scripts/script-in-Biz/docker-image-push.sh config/images/docker/playwright.tar
+bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker/playwright.tar
 
 # 단일 tar + 소스 레퍼런스 강제 지정
-bash scripts/script-in-Biz/docker-image-push.sh \
+bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh \
   config/images/docker/nginx-custom_v1.0.tar mcp/nginx-custom:v1.0
 
 # 도움말
-bash scripts/script-in-Biz/docker-image-push.sh -h
+bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh -h
 ```
 
 - 동작: `nerdctl login` 1회 → 각 tar `nerdctl load` → 출력의 “Loaded image:”에서 레퍼런스 추출 → `<harbor>/library/<name:tag>`로 tag/push
@@ -261,7 +262,7 @@ bash scripts/script-in-Biz/docker-image-push.sh -h
 
 ### Helm 차트 일괄 Push
 
-- 스크립트: `scripts/script-in-Biz/helm-push.sh`
+- 스크립트: `scripts/biz-cluster-script/harbor-image-push/helm-push.sh`
 - 필요: `helm` v3.8+ (OCI 지원), Harbor 계정
 - 위치/권한: Biz 클러스터 노드에서 root 권한 실행 권장
 - Pre-condition 
@@ -271,13 +272,13 @@ bash scripts/script-in-Biz/docker-image-push.sh -h
 
 ```bash
 # 디렉토리 전체(기본: config/images/helm/*.tgz → charts 프로젝트)
-bash scripts/script-in-Biz/helm-push.sh
+bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh
 
 # 프로젝트/레지스트리 지정
-bash scripts/script-in-Biz/helm-push.sh charts bqa.harbor.okestro.cloud
+bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh charts bqa.harbor.okestro.cloud
 
 # 도움말
-bash scripts/script-in-Biz/helm-push.sh -h
+bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh -h
 ```
 
 - 동작: `helm registry login --insecure` → 각 `.tgz`를 `helm push oci://<harbor>/<project> --insecure-skip-tls-verify`로 업로드

@@ -9,19 +9,19 @@ print_usage() {
 사용 방법
 ------------------------------------------------------------
 기본(디렉토리 일괄 처리):
-  bash scripts/script-in-Biz/docker-image-push.sh
+  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh
 
 특정 디렉토리의 tar 전부 처리:
-  bash scripts/script-in-Biz/docker-image-push.sh <dir>
-  예) bash scripts/script-in-Biz/docker-image-push.sh config/images/docker
+  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <dir>
+  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker
 
 단일 tar만 처리(nerdctl load 결과 레퍼런스 자동 사용):
-  bash scripts/script-in-Biz/docker-image-push.sh <tar>
-  예) bash scripts/script-in-Biz/docker-image-push.sh config/images/docker/playwright.tar
+  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <tar>
+  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker/playwright.tar
 
 단일 tar + 소스 레퍼런스 강제 지정:
-  bash scripts/script-in-Biz/docker-image-push.sh <tar> <source_image>
-  예) bash scripts/script-in-Biz/docker-image-push.sh \
+  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <tar> <source_image>
+  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh \
       config/images/docker/nginx-custom_v1.0.tar mcp/nginx-custom:v1.0
 
 동작 개요
@@ -48,9 +48,9 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
     exit 0
 fi
 
-# 프로젝트 루트 계산 및 환경 로드
+# 프로젝트 루트 계산 및 환경 로드 (harbor-image-push는 scripts/biz-cluster-script 하위)
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$THIS_DIR/../.." && pwd)"
+PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/config/env.sh"
 if [[ -f "$ENV_FILE" ]]; then
     # shellcheck disable=SC1090

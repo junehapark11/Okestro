@@ -44,7 +44,7 @@ show_menu() {
 	echo -e "----------------------------------------------------------------------------------------------------\n"
 	echo -e "⚙️ [Get Ready for K8S API Automation Test] \n"
 	echo "  ➤ 시나리오 수행 전, Biz-Cluster에서 검증을 위한 docker/helm 이미지를 Harbor에 Push 해주세요."
-	echo -e "     → scripts/script-in-Biz/docker-image-push.sh, scripts/script-in-Biz/helm-push.sh\n"
+	echo -e "     → scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh, scripts/biz-cluster-script/harbor-image-push/helm-push.sh\n"
 	echo -e "----------------------------------------------------------------------------------------------------\n"
 
 	show_admin_tools

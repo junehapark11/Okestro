@@ -6,9 +6,9 @@
 
 set -euo pipefail
 
-# 프로젝트 루트 계산 및 환경 로드
+# 프로젝트 루트 계산 및 환경 로드 (harbor-image-push는 scripts/biz-cluster-script 하위)
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$THIS_DIR/../.." && pwd)"
+PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/config/env.sh"
 if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
@@ -23,11 +23,11 @@ print_usage() {
 사용 방법 (Biz 클러스터 노드, root 권한 권장)
 ------------------------------------------------------------
 기본: config/images/helm/*.tgz 전부 push (프로젝트 기본 charts)
-  bash scripts/script-in-Biz/helm-push.sh
+  bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh
 
 프로젝트/레지스트리 지정:
-  bash scripts/script-in-Biz/helm-push.sh <project> [registry]
-  예) bash scripts/script-in-Biz/helm-push.sh charts bqa.harbor.okestro.cloud
+  bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh <project> [registry]
+  예) bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh charts bqa.harbor.okestro.cloud
 
 옵션 환경변수:
   HARBOR_URL        # 우선 사용; 없으면 IMAGE_A에서 레지스트리 호스트 추출

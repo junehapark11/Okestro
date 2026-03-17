@@ -240,7 +240,7 @@ scen10_1(){
     if [[ "$push_done_norm" != "y" && "$push_done_norm" != "yes" ]]; then
         # 1-1 실패로 처리 (단계 실패 기록 + Stage1 실패 플래그)
 		echo " 🔙 Biz-Cluster에서 mariadb docker, helm chart 이미지를 Harbor에 Push 수행해주세요."
-		echo "  →  scripts/script-in-Biz 내의 docker-image-push.sh, helm-push.sh"
+		echo "  →  scripts/biz-cluster-script/harbor-image-push 내의 docker-image-push.sh, helm-push.sh"
         local err_msg="❌ docker, helm chart 사전 이미지 Push 미수행"
         record_failure "$step_name" "" "$err_msg"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
