@@ -4,7 +4,7 @@
 # - 관리자 로그인 확인 테스트 포함
 
 BF_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# 프로젝트 루트 (modules/bf_3.0.4.23 하위이므로 두 단계 상위)
+# 프로젝트 루트 (scripts/bf_3.0.4.23 하위이므로 두 단계 상위)
 BF_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$BF_SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$BF_ROOT/../.." 2>/dev/null && pwd)/logs}"
@@ -21,7 +21,7 @@ start_bf_token_daemon() {
         return 0
     fi
     
-    # Contrabass 토큰 관리 스크립트 (modules 하위 형제 폴더)
+    # Contrabass 토큰 관리 스크립트 (scripts 하위 형제 폴더)
     local contrabass_token_script="$BF_SCRIPT_DIR/../contrabass/cb_token_refresh.sh"
     
     if [[ ! -f "$contrabass_token_script" ]]; then

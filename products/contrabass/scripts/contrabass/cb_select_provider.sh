@@ -125,7 +125,7 @@ select_contrabass_provider() {
     echo "   - 응답 미리보기:"
     echo "$provider_list_resp" | $JQ_CMD '.' 2>/dev/null | head -30 || echo "$provider_list_resp" | head -20
     echo ""
-    read -rp "Provider ID를 직접 입력하세요 (비우면 취소): " manual_provider
+    read -rp "▶ Provider ID 직접 입력 (비우면 취소): " manual_provider
     if [[ -n "$manual_provider" ]]; then
       export PROVIDER_ID="$manual_provider"
       echo "✅ 선택된 공급자: $PROVIDER_ID"
@@ -150,13 +150,13 @@ select_contrabass_provider() {
 
   local selected_provider selected_name
   while true; do
-    read -rp "공급자 선택 (1-${provider_count} / m=수동 입력 / b=이전 메뉴): " provider_choice
+    read -rp "▶ 공급자 선택 (1-${provider_count} / m=수동 / b=이전): " provider_choice
 
     if [[ "$provider_choice" == "b" || "$provider_choice" == "B" ]]; then
       return 2
     fi
     if [[ "$provider_choice" == "m" || "$provider_choice" == "M" ]]; then
-      read -rp "Provider ID를 직접 입력하세요: " manual_provider
+      read -rp "▶ Provider ID 직접 입력: " manual_provider
       if [[ -n "$manual_provider" ]]; then
         selected_provider="$manual_provider"
         selected_name="$manual_provider"

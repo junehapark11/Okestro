@@ -119,7 +119,7 @@ select_contrabass_project() {
     echo "   - 응답 미리보기:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -30 || echo "$projects_resp" | head -20
     echo ""
-    read -rp "Project ID를 직접 입력하세요 (비우면 취소): " manual_project
+    read -rp "▶ Project ID 직접 입력 (비우면 취소): " manual_project
     case "$manual_project" in
       b|B) return 2 ;;
     esac
@@ -147,13 +147,13 @@ select_contrabass_project() {
 
   local selected_id selected_name
   while true; do
-    read -rp "프로젝트 선택 (1-${project_count} / m=수동 입력 / b=이전 메뉴): " project_choice
+    read -rp "▶ 프로젝트 선택 (1-${project_count} / m=수동 / b=이전): " project_choice
 
     if [[ "$project_choice" == "b" || "$project_choice" == "B" ]]; then
       return 2
     fi
     if [[ "$project_choice" == "m" || "$project_choice" == "M" ]]; then
-      read -rp "Project ID를 직접 입력하세요: " manual_project
+      read -rp "▶ Project ID 직접 입력: " manual_project
       if [[ -n "$manual_project" ]]; then
         selected_id="$manual_project"
         selected_name="$manual_project"

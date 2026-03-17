@@ -35,7 +35,7 @@ contrabass-3.0.4-automation/
 ├── common/                              # 공통 기능 모듈
 │   (env_check: lib/env_check.sh)     # 환경 확인 (jq 등)
 │   (UI: 상위 common-rf/lib/ui.sh)      # UI 및 출력
-├── modules/contrabass/                    # Contrabass 3.0.4 모듈
+├── scripts/contrabass/                    # Contrabass 3.0.4 스크립트
 # 리소스 ID는 config/ids/ids.contrabass.env 에서 관리
 │   ├── cb_common.sh                     # 공통 함수 (인증 처리)
 │   ├── cb_token_refresh.sh              # 토큰 관리 스크립트
@@ -510,7 +510,7 @@ wsl -d Debian
 
 # WSL Debian에서
 cd /mnt/c/Users/사용자명/Desktop/contrabass-3.0.4-automation
-chmod +x main.sh modules/contrabass/*.sh jq curl-linux-x86_64
+chmod +x main.sh scripts/contrabass/*.sh jq curl-linux-x86_64
 ./main.sh
 ```
 ---

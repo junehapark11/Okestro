@@ -72,10 +72,6 @@ token_print_daemon_started() {
   token_log "INFO" "✅ 토큰 데몬 시작 완료 (PID: ${pid})"
   token_log "INFO" "   - 갱신 주기: ${TOKEN_REFRESH_INTERVAL:-480}초"
 }
-token_print_daemon_stopped() {
-  local pid="${1:-${TOKEN_REFRESH_PID:-}}"
-  token_log "INFO" "⏹️ 토큰 데몬 종료 완료 (PID: ${pid})"
-}
 token_print_issue_failed() { token_log "ERROR" "❌ 토큰 발급 실패로 데몬을 시작할 수 없습니다"; }
 token_print_already_running() {
   local pid="${1:-${TOKEN_REFRESH_PID:-}}"
@@ -405,16 +401,6 @@ stop_token_daemon() {
       [[ "$pair" =~ ^([^=]+)=(.*)$ ]] && _update_env_var_awk "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$TOKEN_ENV_FILE"
     done
   fi
-}
-
-get_env_file_path() {
-  echo "${TOKEN_ENV_FILE:-${PROJECT_ROOT:-.}/config/env.sh}"
-}
-
-update_env_var() {
-  local env_file="${3:-${TOKEN_ENV_FILE:-}}"
-  [[ -z "$env_file" || ! -f "$env_file" ]] && env_file="$(get_env_file_path)"
-  [[ -f "$env_file" ]] && _update_env_var_awk "$1" "$2" "$env_file"
 }
 
 # reload_bearer_token 호환 (vl_http)

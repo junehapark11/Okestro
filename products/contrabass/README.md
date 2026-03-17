@@ -73,7 +73,7 @@ contrabass-3.0.4-automation/
 │   └── certs/                       # SSL 인증서 (server.pfx 등)
 ├── lib/                             # 제품 전용 lib (UI는 상위 common-rf/lib/ui.sh 사용)
 │   └── env_check.sh                 # 환경 확인 (curl, jq)
-├── modules/contrabass/                # Contrabass 3.0.4 모듈
+├── scripts/contrabass/                # Contrabass 3.0.4 스크립트
 │   ├── cb_main.sh                   # 메인 메뉴
 │   ├── cb_create_menu.sh            # 리소스 생성 메뉴
 │   ├── cb_delete_all.sh             # 전체 삭제(작업중, 사용금지)
@@ -85,10 +85,10 @@ contrabass-3.0.4-automation/
 │   │   └── ...
 │   ├── cb_token_refresh.sh           # 토큰 관리
 │   └── cb_common.sh                  # 공통 함수
-├── modules/bf_3.0.4.23/                     # BF 3.0.4 모듈
+├── scripts/bf_3.0.4.23/                     # BF 3.0.4 스크립트
 │   ├── bf_main.sh                    # BF 메인 스크립트
 │   └── ...                           # BF 관련 스크립트
-├── modules/sds_plus/                    # Ceph SDS+ 모듈
+├── scripts/sds_plus/                    # Ceph SDS+ 스크립트
 │   ├── ceph_main.sh                  # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh               # Cluster/Pool 관리
 │   ├── ceph_block.sh                 # RBD 블록 스토리지

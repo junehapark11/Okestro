@@ -8,7 +8,7 @@
 set +e  # 오류나도 종료하지 않음
 set -u
 
-# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (modules/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
+# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (scripts/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
 SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 ENV_FILE="$_ROOT/config/env.sh"

@@ -628,7 +628,7 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-              resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID" 2>/dev/null)
       
       status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
       
@@ -1463,6 +1463,236 @@ else:
     fi
   }
 
+  # [30] Instance 2의 백업 스케줄 스냅샷 조회
+  find_backup_snapshot_for_instance2() {
+    # 인스턴스 스냅샷 목록 조회 (Instance 2의 스냅샷 찾기)
+    local resp
+    resp=$(safe_curl "Instance 2 백업 스케줄 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/snapshots?serverId=$NOVA1_INSTANCE2_ID") || return 1
+
+    local return_code=$(safe_jq '.returnCode' "$resp")
+
+    if [[ "$return_code" != "200" ]]; then
+      echo "❌ 인스턴스 스냅샷 조회 실패 (returnCode: $return_code)"
+      echo "→ API 응답: $resp"
+      return 1
+    fi
+
+    # 디버깅: API 응답 구조 확인
+    echo "🔍 API 응답 구조 확인:"
+    echo "$resp" | $JQ_CMD '.' | head -20
+
+    # data가 배열인지 객체인지 확인
+    local latest_snapshot
+    local data_type
+
+    data_type=$(safe_jq '.data | type' "$resp")
+
+    echo "🔍 data 타입: $data_type"
+
+    if [[ "$data_type" == "list" || "$data_type" == "array" ]]; then
+      # data가 배열인 경우 - Instance 2의 스냅샷만 필터링
+      # 디버깅: 모든 스냅샷 출력
+      echo "🔍 조회된 스냅샷 목록:"
+      echo "$resp" | $JQ_CMD -r '.data[] | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
+
+      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
+      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
+      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
+        instance_created_at=""
+      fi
+
+      echo "🔍 필터링 조건:"
+      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
+      if [[ -n "$instance_created_at" ]]; then
+        echo "  - Instance 2 생성 시간: $instance_created_at"
+      else
+        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
+      fi
+
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
+        .data
+        | map(select(
+          # 이름이 "304-static-"으로 시작하고
+          (.name | startswith("304-static-")) and
+          (
+            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
+            (.serverId == $instance_id or .instanceId == $instance_id) or
+            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
+            (($instance_created_at != "") and (.createdAt != null) and (
+              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
+              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
+                # ISO 8601 형식: 문자열 비교
+                .createdAt > $instance_created_at
+              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
+                # 숫자 형식: 숫자 비교
+                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+              else
+                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
+                false
+              end
+            )) or
+            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
+            (($instance_created_at == "") or (.createdAt == null))
+          )
+        ))
+        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
+        | reverse
+        | .[0]
+      ' 2>/dev/null)
+    else
+      # data가 객체이고 images 배열을 포함하는 경우
+      # 디버깅: 모든 스냅샷 출력
+      echo "🔍 조회된 스냅샷 목록:"
+      echo "$resp" | $JQ_CMD -r '.data.images[]? | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
+
+      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
+      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
+      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
+        instance_created_at=""
+      fi
+
+      echo "🔍 필터링 조건:"
+      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
+      if [[ -n "$instance_created_at" ]]; then
+        echo "  - Instance 2 생성 시간: $instance_created_at"
+      else
+        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
+      fi
+
+      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
+        .data.images
+        | map(select(
+          # 이름이 "304-static-"으로 시작하고
+          (.name | startswith("304-static-")) and
+          (
+            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
+            (.serverId == $instance_id or .instanceId == $instance_id) or
+            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
+            (($instance_created_at != "") and (.createdAt != null) and (
+              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
+              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
+                # ISO 8601 형식: 문자열 비교
+                .createdAt > $instance_created_at
+              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
+                # 숫자 형식: 숫자 비교
+                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+              else
+                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
+                false
+              end
+            )) or
+            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
+            (($instance_created_at == "") or (.createdAt == null))
+          )
+        ))
+        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
+        | reverse
+        | .[0]
+      ' 2>/dev/null)
+    fi
+
+    # 인스턴스 스냅샷 ID 추출
+    if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
+      BACKUP_SNAPSHOT_ID=$(safe_jq '.id' "$latest_snapshot")
+      local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
+      local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+      local snapshot_server_id=$(safe_jq '.serverId // "null"' "$latest_snapshot")
+      local snapshot_instance_id=$(safe_jq '.instanceId // "null"' "$latest_snapshot")
+
+      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
+        echo "→ 백업 스케줄 인스턴스 스냅샷 발견:"
+        echo "  - ID: $BACKUP_SNAPSHOT_ID"
+        echo "  - 이름: $snapshot_name"
+        echo "  - 생성일: $created_at"
+        echo "  - serverId: $snapshot_server_id"
+        echo "  - instanceId: $snapshot_instance_id"
+        if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
+          echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
+        fi
+      else
+        echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
+        return 1
+      fi
+    else
+      echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
+      if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
+        echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
+      fi
+      return 1
+    fi
+
+    # 볼륨 스냅샷 목록 조회 (Instance 2의 볼륨 스냅샷 찾기)
+    # Instance 2의 볼륨 ID가 없으면 먼저 조회
+    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+      local instance2_resp
+      instance2_resp=$(safe_curl "Instance 2 상세조회 (볼륨 ID 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID") || return 1
+      INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$instance2_resp")
+    fi
+
+    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+      echo "❌ Instance 2의 볼륨 ID를 찾을 수 없습니다."
+      return 1
+    fi
+
+    local volume_resp
+    volume_resp=$(safe_curl "Instance 2 백업 스케줄 볼륨 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots") || return 1
+
+    local volume_return_code=$(safe_jq '.returnCode' "$volume_resp")
+
+    if [[ "$volume_return_code" != "200" ]]; then
+      echo "❌ 볼륨 스냅샷 조회 실패 (returnCode: $volume_return_code)"
+      echo "→ API 응답: $volume_resp"
+      return 1
+    fi
+
+    # data가 배열인지 객체인지 확인
+    local latest_volume_snapshot
+    local volume_data_type
+
+    volume_data_type=$(safe_jq '.data | type' "$volume_resp")
+
+    if [[ "$volume_data_type" == "list" || "$volume_data_type" == "array" ]]; then
+      # data가 배열인 경우 - Instance 2의 볼륨 스냅샷만 필터링
+      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
+        .data
+        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
+        | sort_by(.createdAt)
+        | reverse
+        | .[0]
+      ' 2>/dev/null)
+    else
+      # data가 객체이고 snapshots 배열을 포함하는 경우
+      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
+        .data.snapshots
+        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
+        | sort_by(.createdAt)
+        | reverse
+        | .[0]
+      ' 2>/dev/null)
+    fi
+
+    # 볼륨 스냅샷 ID 추출
+    if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
+      BACKUP_VOLUME_SNAPSHOT_ID=$(safe_jq '.id' "$latest_volume_snapshot")
+      local volume_snapshot_name=$(safe_jq '.name' "$latest_volume_snapshot")
+      local volume_snapshot_created_at=$(safe_jq '.createdAt' "$latest_volume_snapshot")
+
+      if [[ -n "$BACKUP_VOLUME_SNAPSHOT_ID" && "$BACKUP_VOLUME_SNAPSHOT_ID" != "null" ]]; then
+        echo "→ 백업 스케줄 볼륨 스냅샷 발견:"
+        echo "  - ID: $BACKUP_VOLUME_SNAPSHOT_ID"
+        echo "  - 이름: $volume_snapshot_name"
+        echo "  - 생성일: $volume_snapshot_created_at"
+        echo "✅ 백업 스케줄 스냅샷 조회 성공"
+        return 0
+      else
+        echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
+        return 1
+      fi
+    else
+      echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
+      return 1
+    fi
+  }
 
   # Nova 리소스 생성 함수 순차 실행
   try_step "🖥️ [1] Instance 생성 (DHCP)" create_instance_dhcp
@@ -1493,238 +1723,6 @@ else:
   try_step "👥 [27] 배치 그룹 생성" create_server_group
   try_step "🖥️ [28] 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증" create_instance_in_batch_group
   try_step "🎮 [29] 인스턴스 제어 테스트 (Soft Reboot → Hard Reboot → Shutdown)" test_instance_control
-
-  # [30] Instance 2의 백업 스케줄 스냅샷 조회
-  find_backup_snapshot_for_instance2() {
-    # 인스턴스 스냅샷 목록 조회 (Instance 2의 스냅샷 찾기)
-    local resp
-    resp=$(safe_curl "Instance 2 백업 스케줄 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/snapshots?serverId=$NOVA1_INSTANCE2_ID") || return 1
-    
-    local return_code=$(safe_jq '.returnCode' "$resp")
-    
-    if [[ "$return_code" != "200" ]]; then
-      echo "❌ 인스턴스 스냅샷 조회 실패 (returnCode: $return_code)"
-      echo "→ API 응답: $resp"
-      return 1
-    fi
-    
-    # 디버깅: API 응답 구조 확인
-    echo "🔍 API 응답 구조 확인:"
-    echo "$resp" | $JQ_CMD '.' | head -20
-    
-    # data가 배열인지 객체인지 확인
-    local latest_snapshot
-    local data_type
-    
-    data_type=$(safe_jq '.data | type' "$resp")
-    
-    echo "🔍 data 타입: $data_type"
-    
-    if [[ "$data_type" == "list" || "$data_type" == "array" ]]; then
-      # data가 배열인 경우 - Instance 2의 스냅샷만 필터링
-      # 디버깅: 모든 스냅샷 출력
-      echo "🔍 조회된 스냅샷 목록:"
-      echo "$resp" | $JQ_CMD -r '.data[] | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
-      
-      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
-      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
-      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
-        instance_created_at=""
-      fi
-      
-      echo "🔍 필터링 조건:"
-      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
-      if [[ -n "$instance_created_at" ]]; then
-        echo "  - Instance 2 생성 시간: $instance_created_at"
-      else
-        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
-      fi
-      
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
-        .data 
-        | map(select(
-          # 이름이 "304-static-"으로 시작하고
-          (.name | startswith("304-static-")) and
-          (
-            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
-            (.serverId == $instance_id or .instanceId == $instance_id) or
-            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
-            (($instance_created_at != "") and (.createdAt != null) and (
-              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
-              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
-                # ISO 8601 형식: 문자열 비교
-                .createdAt > $instance_created_at
-              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
-                # 숫자 형식: 숫자 비교
-                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
-              else
-                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
-                false
-              end
-            )) or
-            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
-            (($instance_created_at == "") or (.createdAt == null))
-          )
-        ))
-        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
-        | reverse 
-        | .[0]
-      ' 2>/dev/null)
-    else
-      # data가 객체이고 images 배열을 포함하는 경우
-      # 디버깅: 모든 스냅샷 출력
-      echo "🔍 조회된 스냅샷 목록:"
-      echo "$resp" | $JQ_CMD -r '.data.images[]? | "  - ID: \(.id), Name: \(.name), serverId: \(.serverId // "null"), instanceId: \(.instanceId // "null"), createdAt: \(.createdAt // "null")"'
-      
-      # Instance 2 생성 시간이 있으면 사용, 없으면 빈 문자열로 설정
-      local instance_created_at="${INSTANCE2_CREATED_AT:-}"
-      if [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]]; then
-        instance_created_at=""
-      fi
-      
-      echo "🔍 필터링 조건:"
-      echo "  - Instance 2 ID: $NOVA1_INSTANCE2_ID"
-      if [[ -n "$instance_created_at" ]]; then
-        echo "  - Instance 2 생성 시간: $instance_created_at"
-      else
-        echo "  - Instance 2 생성 시간: 없음 (이름 패턴만 사용)"
-      fi
-      
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" '
-        .data.images 
-        | map(select(
-          # 이름이 "304-static-"으로 시작하고
-          (.name | startswith("304-static-")) and
-          (
-            # 조건 1: serverId 또는 instanceId가 일치 (가장 정확)
-            (.serverId == $instance_id or .instanceId == $instance_id) or
-            # 조건 2: 생성 시간이 Instance 2 생성 이후 (둘 다 createdAt이 있는 경우)
-            (($instance_created_at != "") and (.createdAt != null) and (
-              # ISO 8601 형식이면 문자열 비교 (ISO 8601은 문자열 정렬이 시간 순서와 동일)
-              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
-                # ISO 8601 형식: 문자열 비교
-                .createdAt > $instance_created_at
-              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
-                # 숫자 형식: 숫자 비교
-                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
-              else
-                # 알 수 없는 형식: 비교 불가능하므로 조건 3으로 폴백
-                false
-              end
-            )) or
-            # 조건 3: 생성 시간 비교 불가능한 경우 이름 패턴만으로 (폴백)
-            (($instance_created_at == "") or (.createdAt == null))
-          )
-        ))
-        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end) 
-        | reverse 
-        | .[0]
-      ' 2>/dev/null)
-    fi
-    
-    # 인스턴스 스냅샷 ID 추출
-    if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
-      BACKUP_SNAPSHOT_ID=$(safe_jq '.id' "$latest_snapshot")
-      local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
-      local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
-      local snapshot_server_id=$(safe_jq '.serverId // "null"' "$latest_snapshot")
-      local snapshot_instance_id=$(safe_jq '.instanceId // "null"' "$latest_snapshot")
-      
-      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
-        echo "→ 백업 스케줄 인스턴스 스냅샷 발견:"
-        echo "  - ID: $BACKUP_SNAPSHOT_ID"
-        echo "  - 이름: $snapshot_name"
-        echo "  - 생성일: $created_at"
-        echo "  - serverId: $snapshot_server_id"
-        echo "  - instanceId: $snapshot_instance_id"
-        if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
-          echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
-        fi
-      else
-        echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
-        return 1
-      fi
-    else
-      echo "❌ 인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
-      if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
-        echo "  - Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
-      fi
-      return 1
-    fi
-    
-    # 볼륨 스냅샷 목록 조회 (Instance 2의 볼륨 스냅샷 찾기)
-    # Instance 2의 볼륨 ID가 없으면 먼저 조회
-    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
-      local instance2_resp
-      instance2_resp=$(safe_curl "Instance 2 상세조회 (볼륨 ID 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID") || return 1
-      INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$instance2_resp")
-    fi
-    
-    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
-      echo "❌ Instance 2의 볼륨 ID를 찾을 수 없습니다."
-      return 1
-    fi
-    
-    local volume_resp
-    volume_resp=$(safe_curl "Instance 2 백업 스케줄 볼륨 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots") || return 1
-    
-    local volume_return_code=$(safe_jq '.returnCode' "$volume_resp")
-    
-    if [[ "$volume_return_code" != "200" ]]; then
-      echo "❌ 볼륨 스냅샷 조회 실패 (returnCode: $volume_return_code)"
-      echo "→ API 응답: $volume_resp"
-      return 1
-    fi
-    
-    # data가 배열인지 객체인지 확인
-    local latest_volume_snapshot
-    local volume_data_type
-    
-    volume_data_type=$(safe_jq '.data | type' "$volume_resp")
-    
-    if [[ "$volume_data_type" == "list" || "$volume_data_type" == "array" ]]; then
-      # data가 배열인 경우 - Instance 2의 볼륨 스냅샷만 필터링
-      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
-        .data 
-        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
-        | sort_by(.createdAt) 
-        | reverse 
-        | .[0]
-      ' 2>/dev/null)
-    else
-      # data가 객체이고 snapshots 배열을 포함하는 경우
-      latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" '
-        .data.snapshots 
-        | map(select(.volumeId == $volume_id or (.name | startswith("snapshot for 304-static-"))))
-        | sort_by(.createdAt) 
-        | reverse 
-        | .[0]
-      ' 2>/dev/null)
-    fi
-    
-    # 볼륨 스냅샷 ID 추출
-    if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
-      BACKUP_VOLUME_SNAPSHOT_ID=$(safe_jq '.id' "$latest_volume_snapshot")
-      local volume_snapshot_name=$(safe_jq '.name' "$latest_volume_snapshot")
-      local volume_snapshot_created_at=$(safe_jq '.createdAt' "$latest_volume_snapshot")
-      
-      if [[ -n "$BACKUP_VOLUME_SNAPSHOT_ID" && "$BACKUP_VOLUME_SNAPSHOT_ID" != "null" ]]; then
-        echo "→ 백업 스케줄 볼륨 스냅샷 발견:"
-        echo "  - ID: $BACKUP_VOLUME_SNAPSHOT_ID"
-        echo "  - 이름: $volume_snapshot_name"
-        echo "  - 생성일: $volume_snapshot_created_at"
-        echo "✅ 백업 스케줄 스냅샷 조회 성공"
-        return 0
-      else
-        echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
-        return 1
-      fi
-    else
-      echo "❌ 볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
-      return 1
-    fi
-  }
-
   try_step "📸 [30] 백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
 
   # 결과를 ids.env 파일에 저장
@@ -1811,46 +1809,8 @@ check_instance_status() {
   local max_attempts=60  # 5분 대기 (60회 × 5초)
   local interval=5
   
-  # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-    fi
-  else
-    echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
-    return 1
-  fi
-  
-  # 최신 env 즉시 반영
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-  
+  cb_ensure_token_and_curl_opts ensure_valid_token || return 1
   echo "⏳ 인스턴스 상태 확인 중... (최대 5분)"
   for i in $(seq 1 $max_attempts); do
     local resp status
@@ -1880,66 +1840,8 @@ check_instance_status() {
 soft_reboot_instance() {
   local server_id="$1"
   
-  # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before soft reboot..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-    fi
-  else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      echo "✅ 새로운 토큰 발급 성공"
-      # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-      fi
-    else
-      echo "❌ 토큰 발급도 실패, soft reboot을 건너뜀"
-      return 1
-    fi
-  fi
-  
-  # 최신 env 즉시 반영
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-  
+  cb_ensure_token_and_curl_opts refresh_or_issue || return 1
   echo "🔄 Soft Reboot 실행 중..."
   
   local resp
@@ -1971,66 +1873,8 @@ soft_reboot_instance() {
 hard_reboot_instance() {
   local server_id="$1"
   
-  # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before hard reboot..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-    fi
-  else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      echo "✅ 새로운 토큰 발급 성공"
-      # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-      fi
-    else
-      echo "❌ 토큰 발급도 실패, hard reboot을 건너뜀"
-      return 1
-    fi
-  fi
-  
-  # 최신 env 즉시 반영
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-  
+  cb_ensure_token_and_curl_opts refresh_or_issue || return 1
   echo "🔄 Hard Reboot 실행 중..."
   
   local resp
@@ -2062,46 +1906,8 @@ hard_reboot_instance() {
 shutdown_instance() {
   local server_id="$1"
   
-  # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-    fi
-  else
-    echo "❌ 토큰 확인 실패, shutdown을 건너뜀"
-    return 1
-  fi
-  
-  # 최신 env 즉시 반영
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-  
+  cb_ensure_token_and_curl_opts ensure_valid_token || return 1
   echo "🛑 Shutdown 실행 중..."
   
   local resp
@@ -2132,61 +1938,8 @@ shutdown_instance() {
 test_instance_control() {
   local script_start_time=$(date +%s)
   
-  # 스마트 토큰 관리
   echo "🔄 [TOKEN] Checking token validity..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
-    fi
-  else
-    echo "❌ 토큰 확인 실패, 인스턴스 제어 테스트를 건너뜀"
-    return 1
-  fi
-  
-  # 최신 env 즉시 반영
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-  
-  # 토큰 유효성 확인
-  # COOKIE_HEADER가 있으면 토큰 발급 생략
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
-  elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
-    echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      source "$_ROOT/config/env.sh"
-      export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
-    else
-      echo "❌ 토큰 발급 실패, 인스턴스 제어 테스트를 건너뜀"
-      return 1
-    fi
-  fi
-  
+  cb_ensure_token_and_curl_opts ensure_valid_token || return 1
   echo ""
   echo "🎮 인스턴스 제어 테스트 시작"
   echo "======================================================================"

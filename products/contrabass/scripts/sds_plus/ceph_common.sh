@@ -7,7 +7,7 @@ if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
 fi
 export CEPH_COMMON_LOADED="true"
 
-# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (modules/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
+# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (scripts/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
 SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)

@@ -222,7 +222,7 @@ cd ./scripts/script-in-Biz/post-script  # in Biz Cluster server (후속 검증, 
 
 - **시스템 jq**: `command -v jq`로 확인되면 사용
 - **레포 tools/jq**: 없으면 레포 루트 `tools/jq` 바이너리 사용
-- jq가 없으면 `tools/jq`에 바이너리를 배치하세요. (참고: `tools/README.md`)
+- jq가 없으면 `tools/jq`에 바이너리를 배치하세요.
 
 ---
 

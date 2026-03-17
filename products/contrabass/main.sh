@@ -93,10 +93,10 @@ cleanup_on_exit() {
 # -----------------------------------------------------------------------------
 # 4. 제품 모듈 로드 (contrabass_main, bf_main, ceph_main 등 제공)
 # -----------------------------------------------------------------------------
-source "$PROJECT_ROOT/modules/contrabass/cb_main.sh"
-source "$PROJECT_ROOT/modules/bf_3.0.4.23/bf_main.sh"
-if [[ -f "$PROJECT_ROOT/modules/sds_plus/ceph_main.sh" ]]; then
-  source "$PROJECT_ROOT/modules/sds_plus/ceph_main.sh"
+source "$PROJECT_ROOT/scripts/contrabass/cb_main.sh"
+source "$PROJECT_ROOT/scripts/bf_3.0.4.23/bf_main.sh"
+if [[ -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
+  source "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh"
 fi
 
 # -----------------------------------------------------------------------------
@@ -292,9 +292,9 @@ while true; do
           source "$ENV_FILE"
           # 새로 입력 + "새로운 설정 적용" 선택 시에만 공급자/프로젝트/이미지 선택; "기존 설정 유지" 또는 "기존 설정 사용"이면 건너뜀
           if [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]]; then
-            source "$PROJECT_ROOT/modules/contrabass/cb_select_provider.sh"
-            source "$PROJECT_ROOT/modules/contrabass/cb_select_project.sh"
-            source "$PROJECT_ROOT/modules/contrabass/cb_select_image.sh"
+            source "$PROJECT_ROOT/scripts/contrabass/cb_select_provider.sh"
+            source "$PROJECT_ROOT/scripts/contrabass/cb_select_project.sh"
+            source "$PROJECT_ROOT/scripts/contrabass/cb_select_image.sh"
             echo ""
             echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
             select_contrabass_provider
@@ -342,7 +342,7 @@ while true; do
             echo ""
           fi
           source "$ENV_FILE"
-          cd "$PROJECT_ROOT/modules/contrabass"
+          cd "$PROJECT_ROOT/scripts/contrabass"
           source "$ENV_FILE"
           while true; do
             contrabass_main
@@ -361,8 +361,8 @@ while true; do
         Ceph)
           clear
           print_header
-          if [[ ! -f "$PROJECT_ROOT/modules/sds_plus/ceph_main.sh" ]]; then
-            echo "❌ Ceph SDS+ 모듈이 없습니다."
+          if [[ ! -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
+            echo "❌ Ceph SDS+ 스크립트를 찾을 수 없습니다."
             read -rp "Press Enter to continue..." _
             continue
           fi
@@ -377,7 +377,7 @@ while true; do
           fi
           TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
           token_print_starting
-          cd "$PROJECT_ROOT/modules/sds_plus"
+          cd "$PROJECT_ROOT/scripts/sds_plus"
           source "$ENV_FILE"
           start_ceph_token_daemon
           source "$ENV_FILE"
@@ -403,7 +403,7 @@ while true; do
           source "$ENV_FILE"
           start_bf_token_daemon
           source "$ENV_FILE"
-          cd "$PROJECT_ROOT/modules/bf_3.0.4.23"
+          cd "$PROJECT_ROOT/scripts/bf_3.0.4.23"
           source "$ENV_FILE"
           while true; do
             bf_main

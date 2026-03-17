@@ -8,9 +8,6 @@ docs/*.md
 # lib README
 lib/README.md
 
-# tools README
-tools/README.md
-
 # 각 제품 env.sh (민감 정보)
 products/*/config/env.sh
 env.sh

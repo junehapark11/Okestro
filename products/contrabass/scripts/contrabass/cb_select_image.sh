@@ -114,7 +114,7 @@ select_contrabass_image() {
     echo "   - 응답 미리보기:"
     echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -40 || echo "$images_resp" | head -25
     echo ""
-    read -rp "Image ID를 직접 입력하세요 (비우면 취소): " manual_id
+    read -rp "▶ Image ID 직접 입력 (비우면 취소): " manual_id
     case "$manual_id" in
       b|B) return 2 ;;
     esac
@@ -144,7 +144,7 @@ select_contrabass_image() {
   local image_count=${#image_ids[@]}
   if [[ $image_count -eq 0 ]]; then
     echo "⚠️ 파싱된 이미지가 없습니다."
-    read -rp "Image ID를 직접 입력하세요 (비우면 취소): " manual_id
+    read -rp "▶ Image ID 직접 입력 (비우면 취소): " manual_id
     case "$manual_id" in
       b|B) return 2 ;;
     esac
@@ -174,13 +174,13 @@ select_contrabass_image() {
 
   local selected_id selected_name
   while true; do
-    read -rp "이미지 선택 (1-${image_count} / m=수동 입력 / b=이전 메뉴): " image_choice
+    read -rp "이미지 선택 (1-${image_count} / m=수동 입력 / b=이전 메뉴) > " image_choice
 
     if [[ "$image_choice" == "b" || "$image_choice" == "B" ]]; then
       return 2
     fi
     if [[ "$image_choice" == "m" || "$image_choice" == "M" ]]; then
-      read -rp "Image ID를 직접 입력하세요: " manual_id
+      read -rp "▶ Image ID 직접 입력: " manual_id
       if [[ -n "$manual_id" ]]; then
         selected_id="$manual_id"
         selected_name="$manual_id"

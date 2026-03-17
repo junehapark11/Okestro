@@ -3,7 +3,7 @@
 # 현재 파일이 위치한 디렉터리 기준으로 경로 고정 (source 시점에 절대 경로로 저장)
 # export하여 하위 프로세스에서도 사용 가능하도록 함
 export CEPH_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# 프로젝트 루트 (modules/sds_plus 하위이므로 두 단계 상위)
+# 프로젝트 루트 (scripts/sds_plus 하위이므로 두 단계 상위)
 CEPH_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"

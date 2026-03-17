@@ -51,13 +51,13 @@
     - `zonegroup: "default"` → `"main_zgzg"`로 변경
     - `bucketPolicy: {복잡한 객체}` → `null`로 변경
     - `replication: true` → `false`로 변경
-  - 수정 파일: `api-auto/modules/sds_plus/ceph_object.sh` (405, 417, 419줄)
+  - 수정 파일: `api-auto/scripts/sds_plus/ceph_object.sh` (405, 417, 419줄)
 
 ## 📁 디렉토리 구조
 
 ```
 api-auto/
-├── modules/sds_plus/                    # Ceph SDS+ 모듈
+├── scripts/sds_plus/                    # Ceph SDS+ 모듈
 │   ├── ceph_main.sh                  # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh               # Cluster/Pool 관리
 │   ├── ceph_block.sh                 # RBD 블록 스토리지
@@ -160,7 +160,7 @@ vim config/env.sh  # 환경 변수 설정
 + "replication": false,
 ```
 
-**수정 파일**: `api-auto/modules/sds_plus/ceph_object.sh`
+**수정 파일**: `api-auto/scripts/sds_plus/ceph_object.sh`
 
 ## 🎯 프로젝트 목표 달성
 
@@ -196,7 +196,7 @@ vim config/env.sh  # 환경 변수 설정
 
 ## 🏗️ 구조 개선 사항
 
-- **모듈화**: Ceph 관련 파일들을 `modules/sds_plus/` 디렉토리로 분리
+- **모듈화**: Ceph 관련 파일들을 `scripts/sds_plus/` 디렉토리로 분리
 - **일관성**: 기존 api-auto 구조와 동일한 형태로 구성
 - **확장성**: 향후 다른 Ceph 기능 추가 시 용이한 구조
 - **유지보수성**: 각 모듈별 독립적인 관리 가능

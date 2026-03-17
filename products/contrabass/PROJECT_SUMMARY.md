@@ -16,7 +16,7 @@
 
 - 스크립트 이름 통일: `cb_1_create.sh` → `cb_create_menu.sh`, `cb_3_delete_all.sh` → `cb_delete_all.sh`
 - 미사용 스크립트 제거: `cb_2_delete.sh` 삭제
-- BF 모듈 버전: `BF_3.0.4.33` → `modules/bf_3.0.4.23` (디렉터리·문서 반영)
+- BF 모듈 버전: `BF_3.0.4.33` → `scripts/bf_3.0.4.23` (디렉터리·문서 반영)
 - 공통 환경 설정: `config/env.sh`, `config/env.sh.template` 기준으로 통합
 
 ---
@@ -37,7 +37,7 @@ contrabass-3.0.4-automation/
 │   └── certs/                       # SSL 인증서 (Barbican 등, server.pfx)
 ├── lib/                             # 제품 전용 lib (UI는 상위 common-rf/lib/ui.sh 사용)
 │   └── env_check.sh                 # 환경 확인 (curl, jq)
-├── modules/contrabass/                # Contrabass 3.0.4 모듈
+├── scripts/contrabass/                # Contrabass 3.0.4 스크립트
 │   ├── cb_main.sh                   # 메인 메뉴
 │   ├── cb_common.sh                  # 공통 함수
 │   ├── cb_create_menu.sh            # 리소스 생성 메뉴 허브
@@ -61,9 +61,9 @@ contrabass-3.0.4-automation/
 │   ├── cb_select_project.sh          # 프로젝트 선택
 │   ├── cb_select_image.sh            # 이미지 선택
 │   └── README.md                    # Contrabass 모듈 문서
-├── modules/bf_3.0.4.23/                     # BF 3.0.4.23 모듈
+├── scripts/bf_3.0.4.23/                     # BF 3.0.4.23 스크립트
 │   └── bf_main.sh                   # BF 메인 스크립트
-├── modules/sds_plus/                   # Ceph SDS+ 모듈
+├── scripts/sds_plus/                   # Ceph SDS+ 스크립트
 │   ├── ceph_main.sh                 # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh              # Cluster/Pool 관리
 │   ├── ceph_block.sh                # RBD 블록 스토리지
