@@ -46,7 +46,7 @@ scenario_4_autoscaling_create() {
 	local cp_post_success=false
 	local cp_get_success=false
 
-    local step_name="1.(BQA-T190) 임계치 설정"
+    local step_name="1.(INT-VLA-045) 임계치 설정"
     echo "📋 $step_name"
 	echo ""
 
@@ -126,7 +126,7 @@ scenario_4_autoscaling_create() {
 	local dep_get_success=false
 	local pods_ok=false
 
-    local step_name="2.(BQA-T193) Deployment 대상 생성"
+    local step_name="2.(INT-VLA-047) Deployment 대상 생성"
     echo "📋 $step_name"
 	echo ""
 
@@ -271,7 +271,7 @@ scenario_4_autoscaling_create() {
 	local hpa_post_success=false
 	local hpa_get_success=false
 
-    local step_name="3.(BQA-T192) AutoScaling HPA 리소스 생성"
+    local step_name="3.(INT-VLA-046) AutoScaling HPA 리소스 생성"
     echo "📋 $step_name"
 	echo ""
 

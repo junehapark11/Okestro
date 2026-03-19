@@ -127,7 +127,7 @@ if [[ -z "$NODEPORT_A" && -z "$NODEPORT_B" ]]; then
 fi
 
 echo "---------------------------------------------------------------------"
-echo -e "\n📋 1. (BQA-T179) nodeport 적용 테스트 - nodeport  통신확인"
+echo -e "\n📋 1. (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인"
 echo "- Warning : 파드B > 노드B(NodePortB) 통신 확인시, port의 방화벽이 막혀있어 통신이 안될 수 있습니다."
 echo "- 파드A, 파드C의 nodeport 통신확인은 네트워크 정책 단계에서 함께 확인됩니다."
 echo "" 
@@ -140,10 +140,10 @@ if [[ -n "$NODEPORT_B" ]]; then
   echo ""
   if [[ "$TITLE_B_FROM_POD_B" == "$TITLE_EXPECT" ]]; then
     echo "✅ 파드B > 노드B(NodePortB) 통신 PASS"
-    echo "✅ (BQA-T179) nodeport 적용 테스트 - nodeport  통신확인 : PASS"
+    echo "✅ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : PASS"
   else
     echo "❌ 파드B > 노드B(NodePortB) 통신 FAIL: title='$TITLE_B_FROM_POD_B'"
-    echo "❌ BQA-T179) nodeport 적용 테스트 - nodeport  통신확인 : FAIL"
+    echo "❌ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : FAIL"
     echo ""
     echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
     exit 1
@@ -193,12 +193,12 @@ if [[ -z "$INGRESS_HOST" ]]; then
 fi
 if [[ -z "$INGRESS_HOST" ]]; then
   echo "❌ Ingress Host를 찾지 못했습니다."
-  echo "❌ BQA-T182) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : FAIL"
+  echo "❌ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 else
-  echo -e "\n📋 2. (BQA-T182) 적용된 Ingress 테스트를 위한 curl 명령 실행 1"
+  echo -e "\n📋 2. (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1"
   echo "   - Host: $INGRESS_HOST"
   echo "   - URL(HTTP): http://$INGRESS_HOST:$NODEPORT_B"
   echo ""
@@ -212,11 +212,11 @@ else
   TITLE_HTTP=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s http://"$INGRESS_HOST":"$NODEPORT_B" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
   echo ""
   print_and_check_title "Ingress(NodePort HTTP) 통신" "$TITLE_HTTP" "$TITLE_EXPECT"
-  echo "✅ BQA-T182) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : PASS"
+  echo "✅ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : PASS"
 
   # 443 포트의 ingress-nginx-controller NodePort로 HTTPS 확인
   echo "---------------------------------------------------------------------"
-  echo -e "\n📋 3. (BQA-T183) 적용된 Ingress 테스트를 위한 curl 명령 실행 2"
+  echo -e "\n📋 3. (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2"
   echo "   - URL(HTTPS): https://$INGRESS_HOST:$HTTPS_NODEPORT"
   echo "   - Warning : Curl https 확인 시, NodePort의 방화벽이 막혀있어 통신이 안될 수 있습니다."
   echo "              - 통신 확인은 Bastion Host 에서 확인해주세요."
@@ -238,10 +238,10 @@ else
   #  TITLE_HTTPS=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s https://"$INGRESS_HOST":"$HTTPS_NODEPORT" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p' | tr -d '\r\n')
   #  echo ""
   #  print_and_check_title "Ingress HTTPS 통신" "$TITLE_HTTPS" "$TITLE_EXPECT"
-  #  echo "✅ BQA-T183) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : PASS"
+  #  echo "✅ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : PASS"
   #else
   #  echo "❌ ingress-nginx-controller(443) NodePort 미발견"
-  #  echo "❌ BQA-T183) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : FAIL"
+  #  echo "❌ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : FAIL"
   #  echo ""
   #  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   #  exit 1
@@ -251,7 +251,7 @@ fi
 echo "---------------------------------------------------------------------"
 
 echo -e "\n📋 3. Network Policy 확인"
-echo " - (BQA-T187) 검증용 curl 파드 생성하여 네트워크 정책 검증 1"
+echo " - (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1"
 echo ""
 
 # pod C -> A,B 허용
@@ -264,16 +264,16 @@ echo ""
 
 if [[ "$TITLE_C_TO_B" != "$TITLE_EXPECT" || "$TITLE_C_TO_A" != "$TITLE_EXPECT" ]]; then
   echo "❌ C → (A,B) 통신 FAIL (A='$TITLE_C_TO_A', B='$TITLE_C_TO_B')"
-  echo "❌ BQA-T187) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : FAIL"
+  echo "❌ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ C → (A,B) 통신 PASS"
-echo "✅ (BQA-T187) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
+echo "✅ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
 
 echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-echo -e "\n - (BQA-T188) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
+echo -e "\n - (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
 echo ""
 
 # pod A -> B 허용, A -> C 차단
@@ -287,7 +287,7 @@ echo ""
 
 if [[ "$TITLE_A_TO_B" != "$TITLE_EXPECT" ]]; then
   echo "❌ A → B 통신 FAIL: title='$TITLE_A_TO_B'"
-  echo "❌ BQA-T188) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
+  echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
@@ -296,16 +296,16 @@ if [[ -n "$TITLE_A_TO_C" ]]; then
   echo "❌ A → C 차단 FAIL: 응답 존재"
   echo "내용:"
   echo "$RESP_A_TO_C"
-  echo "❌ BQA-T188) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
+  echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ A → B 허용 및 A → C 차단 PASS"
-echo "✅ (BQA-T188) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
+echo "✅ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
 
 echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-echo -e "\n - (BQA-T189) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
+echo -e "\n - (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
 echo ""
 
 # pod B -> C 허용 , B -> A 차단
@@ -319,7 +319,7 @@ echo ""
 
 if [[ "$TITLE_B_TO_C" != "$TITLE_EXPECT" ]]; then
   echo "❌ B → C 통신 FAIL: title='$TITLE_B_TO_C'"
-  echo "❌ BQA-T189) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
+  echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
@@ -327,13 +327,13 @@ fi
 if [[ -n "$TITLE_B_TO_A" ]]; then
   echo "❌ B → A 차단 FAIL: 응답 존재"
   echo "내용:"; echo "$RESP_B_TO_A"
-  echo "❌ BQA-T189) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
+  echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ B → C 허용 및 B → A 차단 PASS"
-echo "✅ (BQA-T189) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
+echo "✅ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
 
 echo "---------------------------------------------------------------------"
 

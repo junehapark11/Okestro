@@ -128,7 +128,7 @@ compare_value() {
 }
 
 # 1. (BQA-T158) nginx deployment 에 pv, pvc 적용 확인
-echo "📋 1. (BQA-T158) nginx deployment 에 pv, pvc 적용 확인"
+echo "📋 1. (INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인"
 
 PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
 if [ "${#PODS[@]}" -lt 2 ]; then
@@ -161,9 +161,9 @@ echo "     - $test_txt2"
 echo ""
 
 if [[ "$test_txt1" == "$test_txt2" ]]; then
-  echo "(BQA-T158) nginx deployment 에 pv, pvc 적용 확인: PASS"
+  echo "(INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인: PASS"
 else
-  echo "(BQA-T158) nginx deployment 에 pv, pvc 적용 확인: FAIL"
+  echo "(INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인: FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -174,7 +174,7 @@ echo "---------------------------------------"
 echo ""
 
 # 2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인
-echo "2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인"
+echo "2. (INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인"
 
 POD_NAME="$POD1"
 
@@ -217,9 +217,9 @@ res_sec_2=$(compare_value "password" "$ACT_PASSWORD" "$PASSWORD_EXPECTED" | tr -
 echo ""
 
 if [[ "$res_cfg_1" == "PASS" && "$res_cfg_2" == "PASS" && "$res_sec_1" == "PASS" && "$res_sec_2" == "PASS" ]]; then
-  echo "(BQA-T159) nginx deployment 에 secret, configmap 적용 확인: PASS"
+  echo "(INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인: PASS"
 else
-  echo "(BQA-T159) nginx deployment 에 secret, configmap 적용 확인: FAIL"
+  echo "(INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인: FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -232,8 +232,8 @@ echo ""
 # 3. (BQA-T160) service  account 접근확인
 # 4. (BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 
-echo "3. (BQA-T160) service  account 접근확인"
-echo "4. (BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+echo "3. (INT-VLA-014) service  account 접근확인"
+echo "4. (INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 echo ""
 
 SERVICEACCOUNT="${SERVICEACCOUNT_NAME_COMPUTED:-$LABEL_VALUE}"
@@ -248,11 +248,11 @@ echo ">> pods 권한: get=$auth_get, watch=$auth_watch, list=$auth_list"
 echo ""
 
 if [[ "$auth_get" == "yes" && "$auth_watch" == "yes" && "$auth_list" == "yes" ]]; then
-  echo "(BQA-T160) service  account 접근확인 : PASS"
-  echo "(BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-014) service  account 접근확인 : PASS"
+  echo "(INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
 else
-  echo "(BQA-T160) service  account 접근확인 : FAIL"
-  echo "(BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-014) service  account 접근확인 : FAIL"
+  echo "(INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -263,7 +263,7 @@ echo "---------------------------------------"
 echo ""
 
 # 5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인
-echo "5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+echo "5. (INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 echo ""
 
 auth_get2=$( kubectl auth can-i get deploy --as=system:serviceaccount:$NAMESPACE:$SERVICEACCOUNT --namespace=$NAMESPACE)
@@ -274,9 +274,9 @@ echo ">> service account($SERVICEACCOUNT)가 $NAMESPACE 내의 deployment에 대
 echo ">> deploy 권한: get=$auth_get2, watch=$auth_watch2, list=$auth_list2" #no no no가 나와야함
 echo ""
 if [[ "$auth_get2" == "no" && "$auth_watch2" == "no" && "$auth_list2" == "no" ]]; then
-  echo "(BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
 else
-  echo "(BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -287,7 +287,7 @@ echo "---------------------------------------"
 echo ""
 
 # 6. (BQA-T163) auto healing 확인
-echo "6. (BQA-T163) auto healing 확인 "
+echo "6. (INT-VLA-017) auto healing 확인 "
 echo ""
 
 OLD_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
@@ -393,9 +393,9 @@ fi
 
 echo""
 if [[ "$result_1" == "pass" && "$result_2" == "pass" && "$result_3" == "pass" && "$result_4" == "pass" ]]; then
-  echo "(BQA-T163) auto healing 확인 : PASS"
+  echo "(INT-VLA-017) auto healing 확인 : PASS"
 else
-  echo "(BQA-T163) auto healing 확인 : FAIL"
+  echo "(INT-VLA-017) auto healing 확인 : FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -406,7 +406,7 @@ echo "---------------------------------------"
 echo ""
 
 # 7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인
-echo "7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인"
+echo "7. (INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인"
 
 echo " 7.1. 임시 네임스페이스 생성"
 NAMESPACE2="test-namespace"
@@ -423,9 +423,9 @@ auth_list3=$( kubectl auth can-i list pods --as=system:serviceaccount:$NAMESPACE
 echo ">> pods(@$NAMESPACE2) 권한: get=$auth_get3, watch=$auth_watch3, list=$auth_list3"
 
 if [[ "$auth_get3" == "yes" && "$auth_watch3" == "no" && "$auth_list3" == "yes" ]]; then
-  echo "(BQA-T167) service account에 cluster role, cluster role binding 적용 확인: PASS"
+  echo "(INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인: PASS"
 else
-  echo "(BQA-T167) service account에 cluster role, cluster role binding 적용 확인: FAIL"
+  echo "(INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인: FAIL"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
    kubectl delete ns "$NAMESPACE2" 2>/dev/null || true

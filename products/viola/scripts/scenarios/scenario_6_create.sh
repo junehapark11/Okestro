@@ -268,7 +268,7 @@ scenario_6_backup_and_schedule_create() {
 	}
 
 	# 단계 1: ConfigMap 생성 및 확인	
-	echo "📋 1. (BQA-T689) 백업 확인을 위한 리소스 생성"
+	echo "📋 1. (INT-VLA-076) 백업 확인을 위한 리소스 생성"
 	echo ""
 	if create_and_check_configmap "1" "$CONFIGMAP_NAME"; then
 		((success_stages++))
@@ -372,7 +372,7 @@ scenario_6_backup_and_schedule_create() {
 		return 1
 	}
 
-	echo "📋 2. (BQA-T648) 백업 생성"
+	echo "📋 2. (INT-VLA-077) 백업 생성"
 	echo ""
 	if create_and_check_backup "2" "$BACKUP_NAME"; then
 		((success_stages++))
@@ -518,7 +518,7 @@ scenario_6_backup_and_schedule_create() {
 		fi
 	}
 
-	echo "📋 3. (BQA-T690) 복원 수행 및 확인"
+	echo "📋 3. (INT-VLA-078) 복원 수행 및 확인"
 	echo ""
 	if restore_from_backup_and_check "3" "$CONFIGMAP_NAME" "$BACKUP_NAME"; then
 		((success_stages++))
@@ -546,7 +546,7 @@ scenario_6_backup_and_schedule_create() {
 	# -------------------------------
 	# 4단계: 스케줄용 ConfigMap 재생성 (4-1 delete, 4-2 post, 4-3 get)
 	# -------------------------------
-	echo "📋 4. (BQA-T691) 스케줄 백업 확인을 위한 리소스 생성"
+	echo "📋 4. (INT-VLA-079) 스케줄 백업 확인을 위한 리소스 생성"
 	echo ""
 	local stage4_ok=true
 
@@ -629,7 +629,7 @@ scenario_6_backup_and_schedule_create() {
 	# -------------------------------
 	# 5단계: 스케줄 백업 생성/확인/대기 및 생성 파일 확인
 	# -------------------------------
-	echo "📋 5. (BQA-T649) 스케줄 백업 생성"
+	echo "📋 5. (INT-VLA-080) 스케줄 백업 생성"
 	echo ""
 	local stage5_ok=true
 
@@ -821,7 +821,7 @@ scenario_6_backup_and_schedule_create() {
 	# -------------------------------
 	# 6단계: 스케줄 복원 및 결과 확인
 	# -------------------------------
-	echo "📋 6. (BQA-T692) 스케줄 복원 수행 및 확인"
+	echo "📋 6. (INT-VLA-081) 스케줄 복원 수행 및 확인"
 	echo ""
 	local stage6_ok=true
 

@@ -204,6 +204,7 @@ menu_loop() {
                 scen_header "시나리오 #8: 대시보드 확인"
                 echo ">> warning : [시나리오 8. 대시보드 확인]은 스크립트로 수행이 불가합니다."
                 echo "             직접 VIOLA UI 화면으로 확인해주세요"
+				echo "             >> (INT-VLA-090) 대시보드 확인"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
@@ -211,6 +212,10 @@ menu_loop() {
 				scen_header "시나리오 #9: 추가 클러스터 생성 및 동작 확인"
                 echo ">> Information : [시나리오 9.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
 				echo -e "  ${YELLOW}🚧 시나리오 #9: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
+				echo -e "\n  >> (INT-VLA-091) [추가 클러스터 생성 및 동작 확인1]신규 클러스터 생성"
+				echo -e "     (INT-VLA-092) [추가 클러스터 생성 및 동작 확인2]생성된 노드 확인"
+				echo -e "     (INT-VLA-093) [추가 클러스터 생성 및 동작 확인3]신규 클러스터 동작 확인- 서비스 배포"
+				echo -e "     (INT-VLA-094) [추가 클러스터 생성 및 동작 확인4]서비스 동작 확인 - db 생성 및 확인"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ ;;
 			10) scen_header "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"
@@ -218,14 +223,29 @@ menu_loop() {
 			11)
 				scen_header "시나리오 #11: GPU 사용하는 Pod 부하 확인"
 			 	echo ">> Information : [시나리오 11. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
-				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n\n"
+				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n"
+				echo -e "    >> (INT-VLA-106) [gpu 사용하는 pod 부하 확인1] gpu cluster에 namespace 생성"
+				echo -e "       (INT-VLA-107) [gpu 사용하는 pod 부하 확인2] gpu 리소스 확인"
+				echo -e "       (INT-VLA-108) [gpu 사용하는 pod 부하 확인3] gpu 사용하는 pod 생성"
+				echo -e "       (INT-VLA-109) [gpu 사용하는 pod 부하 확인4] gpu 사용량 부하"
+				echo -e "       (INT-VLA-110) [gpu 사용하는 pod 부하 확인5] 부하 후, graph 확인1"
+				echo -e "       (INT-VLA-111) [gpu 사용하는 pod 부하 확인6] 부하 후, graph 확인2"
+				echo -e "       (INT-VLA-112) [gpu 사용하는 pod 부하 확인7] 부하 후, graph 확인3 \n"
 				sleep 5
 				select_scenario_action "11" "시나리오 #11: GPU 사용하는 Pod 부하 확인"
 				;;
 			12)
 				scen_header "시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백"
 				echo ">> Information : [시나리오 12. nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백]는 3.0.4버전부터 수행 가능합니다."
-				echo -e "  ${YELLOW}🚧 시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 - 준비 중입니다.${NC}"
+				echo -e "  ${YELLOW}🚧 시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 - 준비 중입니다.${NC} \n"
+				echo -e "  >> (INT-VLA-113) [nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백1] nfs csi 기반  MariaDB 서비스 배포"
+				echo -e "     (INT-VLA-114) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 2] Mariadb를 위한 secret 생성 "
+				echo -e "     (INT-VLA-115) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] nfs storageclass 생성"
+				echo -e "     (INT-VLA-116) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 4] MariaDB(bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증1 - service 생성"
+				echo -e "     (INT-VLA-117) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 5] MariaDB(lts-ubi9) StatefulSet 배포 및 초기 접속 검증2 - statefulset 생성"
+				echo -e "     (INT-VLA-118) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 6] 데이터 지속성(PVC Persistency) 검증"
+				echo -e "     (INT-VLA-119) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드"
+				echo -e "     (INT-VLA-120) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 8] MariaDB 이미지 원복"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ 
 				;;
@@ -233,7 +253,10 @@ menu_loop() {
 				scen_header "시나리오 #13: grafana 연동 확인"
 				echo ">> Information : [시나리오 13. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
 				echo -e "\n>> warning : [시나리오 13. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
-                echo "             직접 VIOLA UI 화면으로 확인해주세요"
+                echo -e "             직접 VIOLA UI 화면으로 확인해주세요 \n"
+				echo "             >> (INT-VLA-121) [grafana 연동 확인1] 대시보드 grafana 연동 확인"
+				echo "                (INT-VLA-122) [grafana 연동 확인2] cilium grafana 연동 확인"
+				echo "                (INT-VLA-123) [grafana 연동 확인3] logs grafana 연동 확인"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;

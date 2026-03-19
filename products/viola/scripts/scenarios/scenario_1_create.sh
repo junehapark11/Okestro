@@ -60,7 +60,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 1. ConfigMap 생성 및 환경변수 값 적용
     # =============================================================================
-    echo -e "${CYAN}📋 1.(BQA-T147) Configmap 생성 및 환경변수 값 적용${NC}"
+    echo -e "${CYAN}📋 1.(INT-VLA-001) Configmap 생성 및 환경변수 값 적용${NC}"
     
     # Step 1: ConfigMap 생성 및 확인
     ((step_count++))
@@ -157,7 +157,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 2. Secret 생성 및 환경변수 값 적용
     # =============================================================================
-    echo -e "${CYAN}📋 2.(BQA-T148) secret 생성 및 환경변수 값 적용${NC}"
+    echo -e "${CYAN}📋 2.(INT-VLA-002) secret 생성 및 환경변수 값 적용${NC}"
     
     # Step 2: Secret 생성 및 확인
     ((step_count++))
@@ -255,7 +255,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 3. PVC Create
     # =============================================================================
-    echo -e "${CYAN}📋 3.(BQA-T149) pvc 생성${NC}"
+    echo -e "${CYAN}📋 3.(INT-VLA-003) pvc 생성${NC}"
     
     # Step 3-1: PVC 생성 (POST)
     ((step_count++))
@@ -299,7 +299,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 4. PV Create
     # =============================================================================
-    echo -e "${CYAN}📋 4.(BQA-T150) pv 생성${NC}"
+    echo -e "${CYAN}📋 4.(INT-VLA-004) pv 생성${NC}"
     
     # Step 4-1: PV 생성 (POST)
     ((step_count++))
@@ -343,7 +343,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 5. PV/PVC Bounding Check
     # =============================================================================
-    echo -e "${CYAN}📋 5.(BQA-T151) pv/pvc 바운딩 확인${NC}"
+    echo -e "${CYAN}📋 5.(INT-VLA-005) pv/pvc 바운딩 확인${NC}"
     
     # PV/PVC Bound 상태 확인을 위한 대기
     echo "  ⏳ PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
@@ -522,7 +522,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 6. Service Account Create
     # =============================================================================
-    echo -e "${CYAN}📋 6.(BQA-T152) service account 생성${NC}"
+    echo -e "${CYAN}📋 6.(INT-VLA-006) service account 생성${NC}"
     
     # Step 6-1: Service Account 생성 (POST)
     ((step_count++))
@@ -626,7 +626,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 7. Role Create
     # =============================================================================
-    echo -e "${CYAN}📋 7.(BQA-T153) role 생성${NC}"
+    echo -e "${CYAN}📋 7.(INT-VLA-007) role 생성${NC}"
     
     # Step 7-1: Role 생성 (POST)
     ((step_count++))
@@ -774,7 +774,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 8. Role Binding Create
     # =============================================================================
-    echo -e "${CYAN}📋 8.(BQA-T154) role binding 생성${NC}"
+    echo -e "${CYAN}📋 8.(INT-VLA-008) role binding 생성${NC}"
     
     # Step 8-1: Role Binding 생성 (POST)
     ((step_count++))
@@ -880,7 +880,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 9. 리소스쿼터 설정 생성
     # =============================================================================
-    echo -e "${CYAN}📋 9.(BQA-T155) 리소스 쿼터 설정${NC}"
+    echo -e "${CYAN}📋 9.(INT-VLA-009) 리소스 쿼터 설정${NC}"
     
     # Step 9-1: Resource Quota 생성 (POST)
     ((step_count++))
@@ -968,7 +968,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 10. nginx deployment에 pv, pvc & configmap, secret & serviceaccount 적용 및 배포
     # =============================================================================
-    echo -e "${CYAN}📋 10.(BQA-T156) nginx deployment 에 pv, pvc & configmap, secret &serviceaccount 적용 및 배포${NC}"
+    echo -e "${CYAN}📋 10.(INT-VLA-010) nginx deployment 에 pv, pvc & configmap, secret &serviceaccount 적용 및 배포${NC}"
     
     # Step 10-1: nginx deployment 생성 (POST)
     ((step_count++))
@@ -1116,7 +1116,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 11. 배포된 Deployment 확인 (리소스 쿼터 확인)
     # =============================================================================
-    echo -e "${CYAN}📋 11.(BQA-T157) nginx deployment 에 리소스 쿼터 확인${NC}"
+    echo -e "${CYAN}📋 11.(INT-VLA-011) nginx deployment 에 리소스 쿼터 확인${NC}"
     
     # Step 11. Deployment 파드 확인 (get) — 이미지와 동일한 출력 형식
     ((step_count++))
@@ -1240,7 +1240,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 12. Cluster Role Create
     # =============================================================================
-    echo -e "${CYAN}📋 12.(BQA-T165) cluster role 생성${NC}"
+    echo -e "${CYAN}📋 12.(INT-VLA-019) cluster role 생성${NC}"
     
     # Step 12-1: Cluster Role 생성 (POST)
     ((step_count++))
@@ -1399,7 +1399,7 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 13. Cluster Role Binding Create
     # =============================================================================
-    echo -e "${CYAN}📋 13.(BQA-T166) cluster role binding 생성${NC}"
+    echo -e "${CYAN}📋 13.(INT-VLA-020) cluster role binding 생성${NC}"
     
     # Step 13-1: Cluster Role Binding 생성 (POST)
     ((step_count++))

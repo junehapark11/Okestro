@@ -226,7 +226,7 @@ scenario_3_network_resources_create() {
 	local dep1_fail_code=""
 	local dep2_fail_code=""
 
-    echo "📋 1.(BQA-T176) nginx deployment 생성"
+    echo "📋 1.(INT-VLA-031) nginx deployment 생성"
 
 	# -----------------------------------------------------------------------------
 	# 1-1. Deployment 생성 1 (post)
@@ -419,7 +419,7 @@ scenario_3_network_resources_create() {
 	# =============================================================================
 	# 2. Service 2개 생성 및 목록 확인
 	# =============================================================================
-	echo "📋 2.(BQA-T177) nginx service type을 nodeport로 생성"
+	echo "📋 2.(INT-VLA-032) nginx service type을 nodeport로 생성"
 
 	# 2-1. Service(NodePort) 생성 1 (post)
 	((step_count++))
@@ -562,7 +562,7 @@ scenario_3_network_resources_create() {
 	# =============================================================================
 	# 3. TLS Secret 생성 및 목록 확인
 	# =============================================================================
-	echo "📋 3.(BQA-T180) ingress https 접근을 위한 secret tls 생성"
+	echo "📋 3.(INT-VLA-035) ingress https 접근을 위한 secret tls 생성"
 
 	# 3-1. TLS Secret 생성 (post)
 	((step_count++))
@@ -654,7 +654,7 @@ scenario_3_network_resources_create() {
 	# =============================================================================
 	# 4. Ingress 생성 및 확인
 	# =============================================================================
-	echo "📋 4.(BQA-T181) ingress 리소스 에 secret 작성 및 생성"
+	echo "📋 4.(INT-VLA-036) ingress 리소스 에 secret 작성 및 생성"
 
 	# 4-1. Ingress 생성 (post)
 	((step_count++))
@@ -760,7 +760,7 @@ scenario_3_network_resources_create() {
 	# =============================================================================
 	# 5. 추가 Deployment/Service 생성 및 Pod 목록 확인
 	# =============================================================================
-	echo "📋 5.(BQA-T184) network policy test를 위한 deploy, network 추가 생성"
+	echo "📋 5.(INT-VLA-039) network policy test를 위한 deploy, network 추가 생성"
 
 	# 5-1. Deployment 생성 3 (post)
 	((step_count++))
@@ -928,7 +928,7 @@ scenario_3_network_resources_create() {
 	# =============================================================================
 	# 6. NetworkPolicy 생성 및 목록 확인
 	# =============================================================================
-	echo "📋 6.(BQA-T185, BQA-T186) networkpolicy 생성 - ingress, egress 생성"
+	echo "📋 6.(INT-VLA-040, INT-VLA-041) networkpolicy 생성 - ingress, egress 생성"
 
 	# 6-1. NetworkPolicy(Ingress) 생성 (post)
 	((step_count++))

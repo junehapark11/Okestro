@@ -241,7 +241,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 1단계: 네임스페이스 Istio 활성화
 	# -----------------------------------------------------------------------------
-	echo "📋 1. (BQA-T651) service-mesh pre-setting 1 - namespace에 istio 비활성화 > 활성화로 변경"
+	echo "📋 1. (INT-VLA-082) service-mesh pre-setting 1 - namespace에 istio 비활성화 > 활성화로 변경"
 	local stage1_ok=true
 	echo ""
 
@@ -316,7 +316,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 2단계: 버전별 페이지 설정(ConfigMap) 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 2. (BQA-T657) service-mesh pre-setting 2 - configmap 생성"
+	echo "📋 2. (INT-VLA-083) service-mesh pre-setting 2 - configmap 생성"
 	echo ""
 	local stage2_ok=true
 
@@ -402,7 +402,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 3단계: 버전별 Deployment 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 3. (BQA-T652) servicemesh - deployment 생성"
+	echo "📋 3. (INT-VLA-084) servicemesh - deployment 생성"
 	local stage3_ok=true
 	echo ""
 
@@ -564,7 +564,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 4단계: Service 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 4. (BQA-T653) servicemesh - service 생성"
+	echo "📋 4. (INT-VLA-085) servicemesh - service 생성"
 	local stage4_ok=true
 
 	((step_count++))
@@ -615,7 +615,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 5단계: VirtualService 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 5. (BQA-T655) servicemesh - virtualservice 생성"
+	echo "📋 5. (INT-VLA-087) servicemesh - virtualservice 생성"
 	local stage5_ok=true
 
 	((step_count++))
@@ -675,7 +675,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 6단계: Gateway 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 6. (BQA-T654) servicemesh - gateway 생성"
+	echo "📋 6. (INT-VLA-086) servicemesh - gateway 생성"
 	local stage6_ok=true
 
 	((step_count++))
@@ -728,7 +728,7 @@ scenario_7_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 7단계: DestinationRule 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 7. (BQA-T656) servicemesh - 트래픽 정책 생성"
+	echo "📋 7. (INT-VLA-088) servicemesh - 트래픽 정책 생성"
 	local stage7_ok=true
 
 	((step_count++))

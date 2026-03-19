@@ -232,7 +232,7 @@ if [[ -z "$CRONJOB_NAME" ]]; then
 fi
 
 echo "---------------------------------------------------------------------"
-echo -e "\n📋 1.(BQA-T170) Job 실행 및 Job 프로세스 진행한 pod 확인"
+echo -e "\n📋 1.(INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인"
 
 echo "- 네임스페이스: $NAMESPACE"
 echo "- CronJob 이름: $CRONJOB_NAME"
@@ -243,12 +243,12 @@ print_cronjob_pod_logs "$NAMESPACE" "Hello from cronjob"
 
 if [[ $LOG_OK_COUNT -eq $POD_COUNT && $POD_COUNT -gt 0 ]]; then
   echo "✅ 모든 Pod 로그에 'Hello from cronjo' 메시지 존재!"
-  echo "✅ (BQA-T170) Job 실행 및 Job 프로세스 진행한 pod 확인 : PASS"
+  echo "✅ (INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인 : PASS"
 elif [[ $POD_COUNT -eq 0 ]]; then
   echo "ℹ️ 아직 생성된 Pod가 없습니다."
 else
   echo "❌ 일부 Pod 로그에 정상 메시지가 없습니다. (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  echo "❌ (BQA-T170) Job 실행 및 Job 프로세스 진행한 pod 확인 : FAIL"
+  echo "❌ (INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인 : FAIL"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   exit 1
@@ -256,7 +256,7 @@ fi
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n📋 2.(BQA-T171) job 단독 생성 및 실행 - 정상동작"
+echo -e "\n📋 2.(INT-VLA-025) job 단독 생성 및 실행 - 정상동작"
 
 # 이미 생성된 성공 Job 확인 및 로그 검증 (CronJob 소유 제외)
 JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG}"
@@ -266,7 +266,7 @@ fi
 
 if [[ -z "$JOB_SUCCESS_NAME" ]]; then
   echo "❌ 성공 상태의 기존 Job을 찾지 못했습니다. (--job-success NAME 으로 지정 가능)"
-  echo "❌ (BQA-T171) job 단독 생성 및 실행 - 정상동작 : FAIL"
+  echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL"
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
 fi
 
@@ -275,9 +275,9 @@ OLD_PODS=("${PODS[@]}"); OLD_POD_COUNT=$POD_COUNT
 print_cronjob_pod_logs "$NAMESPACE" "Hello from the kubernetes"
 if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
   echo "✅ Pod 로그에 'Hello from the kubernetes' 메시지 존재!"
-  echo "✅ (BQA-T171) job 단독 생성 및 실행 - 정상동작 : PASS"
+  echo "✅ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : PASS"
 else
-  echo "❌ (BQA-T171) job 단독 생성 및 실행 - 정상동작 : FAIL (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
+  echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
 fi
@@ -285,7 +285,7 @@ PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n📋 3.(BQA-T172) job 단독 생성 및 실행 - 실패"
+echo -e "\n📋 3.(INT-VLA-026) job 단독 생성 및 실행 - 실패"
 
 # 이미 생성된 실패 Job 확인 및 로그 검증 (CronJob 소유 제외)
 JOB_FAIL_NAME="${JOB_FAIL_ARG}"
@@ -295,7 +295,7 @@ fi
 
 if [[ -z "$JOB_FAIL_NAME" ]]; then
   echo "❌ 실패 상태의 기존 Job을 찾지 못했습니다. (--job-fail NAME 으로 지정 가능)"
-  echo "❌ (BQA-T172) job 단독 생성 및 실행 - 실패 : FAIL"
+  echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL"
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
 fi
 
@@ -307,16 +307,16 @@ print_cronjob_pod_logs "$NAMESPACE" "DO_NOT_EXPECT_ANY_MATCH_____"
 JOB_FAILED_COUNT=$( kubectl get job "$JOB_FAIL_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null)
 if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq 0 && -n "$JOB_FAILED_COUNT" && "$JOB_FAILED_COUNT" != "0" ]]; then
   echo "✅ Pod 로그에 정상 메시지 미존재 및 Job 실패 상태 확인!"
-  echo "✅ (BQA-T172) job 단독 생성 및 실행 - 실패 : PASS"
+  echo "✅ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : PASS"
 else
-  echo "❌ (BQA-T172) job 단독 생성 및 실행 - 실패 : FAIL (로그매치:$LOG_OK_COUNT / 전체:$POD_COUNT, failed=${JOB_FAILED_COUNT:-0})"
+  echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL (로그매치:$LOG_OK_COUNT / 전체:$POD_COUNT, failed=${JOB_FAILED_COUNT:-0})"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
 echo "---------------------------------------------------------------------"
-echo -e "\n📋 4. (BQA-T173) DaemonSet 생성 및 수정"
+echo -e "\n📋 4. (INT-VLA-027) DaemonSet 생성 및 수정"
 
 # DaemonSet 대상 결정
 DAEMONSET_NAME=${DAEMONSET_ARG:-$(get_first_daemonset "$NAMESPACE")}
@@ -352,7 +352,7 @@ if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
   echo "✅ 모든 DaemonSet Pod 로그에 'Hello from the daemonset' 메시지 존재!"
 else
   echo "❌ 일부 DaemonSet Pod 로그에 'Hello from the daemonset' 메시지가 없습니다. (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  echo "❌ (BQA-T173) DaemonSet 생성: FAIL"
+  echo "❌ (INT-VLA-027) DaemonSet 생성: FAIL"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   exit 1
@@ -362,17 +362,17 @@ PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 if [[ -n "$DESIRED_COUNT" && -n "$CURRENT_COUNT" && -n "$READY_COUNT" && -n "$WORKER_COUNT" ]] \
    && [[ "$DESIRED_COUNT" -eq "$WORKER_COUNT" && "$DESIRED_COUNT" -eq "$CURRENT_COUNT" && "$CURRENT_COUNT" -eq "$READY_COUNT" ]]; then
   echo -e "\n✅ 모든 워커 노드에 DaemonSet Pod가 정상적으로 실행 중입니다."
-  echo -e "\n✅ (BQA-T173) DaemonSet 생성: PASS"
+  echo -e "\n✅ (INT-VLA-027) DaemonSet 생성: PASS"
 else
   echo -e "\n⚠️ 일부 노드에 DaemonSet Pod가 실행되지 않았습니다."
-  echo "❌ (BQA-T173) DaemonSet 생성: FAIL"
+  echo "❌ (INT-VLA-027) DaemonSet 생성: FAIL"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   exit 1
 fi
 
 echo "---------------------------------------------------------------------"
-echo -e "\n📋 5.(BQA-T175) StatefulSet 데이터 유지 확인"
+echo -e "\n📋 5.(INT-VLA-030) StatefulSet 데이터 유지 확인"
 
 # StatefulSet 대상/라벨 결정
 if [[ -n "$STATEFUL_NAME_ARG" ]]; then
@@ -385,7 +385,7 @@ else
   if [[ -z "$SS_NAME" ]]; then
     echo "" 
     echo "❌ StatefulSet을 찾지 못했습니다. --stateful-name NAME 또는 --stateful-label app=VAL 로 지정하세요."
-    echo "❌ (BQA-T175) StatefulSet 데이터 유지 확인: FAIL"
+    echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
     echo ""
     echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
   fi
@@ -398,7 +398,7 @@ collect_statefulset_owned_pods "$NAMESPACE" "$SS_NAME"
 
 if [[ ${#SS_PODS[@]} -lt 2 ]]; then
   echo -e "\n❌ StatefulSet('$SS_NAME') 소유 Pod가 2개 미만입니다. 현재: ${#SS_PODS[@]}"
-  echo "❌ (BQA-T175) StatefulSet 데이터 유지 확인: FAIL"
+  echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   exit 1
@@ -430,10 +430,10 @@ echo "  >>>> POD1 삭제 후 재생성된 POD 내의의 파일 내용: $test_txt
 
 if [[ "$test_txt1" == "$test_txt2" && -n "$test_txt1" ]]; then
   echo -e "\n✅ StatefulSet의 PV/PVC 데이터 유지 확인: PASS"
-  echo -e "✅ (BQA-T175) StatefulSet 데이터 유지 확인: PASS"
+  echo -e "✅ (INT-VLA-030) StatefulSet 데이터 유지 확인: PASS"
 else
   echo -e "\n❌ StatefulSet의 PV/PVC 데이터 유지 실패: FAIL"
-  echo "❌ (BQA-T175) StatefulSet 데이터 유지 확인: FAIL"
+  echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   exit 1

@@ -315,7 +315,7 @@ fi
 echo -e "\n---------------------------------------------------------------------"
 
 echo -e "\n+++ VPA-AUTO +++"
-echo "-1) (BQA-T205)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
+echo "-1) (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
 echo " - vpa recommendation 값 확인"
 
 echo -e "\n>> VPA NAME : $AUTO_NAME"
@@ -334,16 +334,16 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_A" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (BQA-T205) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : FAIL"
+  echo "❌ (INT-VLA-057) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 echo ""
-echo -e "\n ✅ (BQA-T205)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-2) (BQA-T204) Deployment  생성"
+echo -e "\n-2) (INT-VLA-056) Deployment  생성"
 echo " - deployment recommendation 값 확인"
 
 label_a="app=$DEPLOYMENT_AUTO_NAME"
@@ -363,63 +363,63 @@ POD1=$(echo "$PODS_A" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_A")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (BQA-T204) Deployment  생성 : FAIL"
+  echo "❌ (INT-VLA-056) Deployment  생성 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 else
   echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
-  echo -e "\n ✅ (BQA-T204) Deployment  생성 : PASS"
+  echo -e "\n ✅ (INT-VLA-056) Deployment  생성 : PASS"
 fi
 
 echo -e "\n---------------------------------------------------------------------"
 
 echo -e "\n-3. 매트릭 모니터링 확인"
 echo " - 트래픽 과부하 과정이 진행되는 동안 다음의 TC를 VIOLA UI상에서 알림과 매트릭 모니터링을 확인해주세요"
-echo "  - 1. (BQA-T208) vpa mode 설정 - auto ) pod의 상세 탭에서 매트릭 확인"
-echo "  - 2. (BQA-T209) vpa mode 설정 - auto ) 대시보드에서 매트릭 모니터링"
-echo "  - 3. (BQA-T210) vpa mode 설정 - auto ) namespace의 대시보드에서 매트릭 모니터링"
-echo "  - 4. (BQA-T211) vpa mode 설정 - auto ) 이벤트 모니터링 확인"
+echo "  - 1. (INT-VLA-059) vpa mode 설정 - auto ) pod의 상세 탭에서 매트릭 확인"
+echo "  - 2. (INT-VLA-060) vpa mode 설정 - auto ) 대시보드에서 매트릭 모니터링"
+echo "  - 3. (INT-VLA-061) vpa mode 설정 - auto ) namespace의 대시보드에서 매트릭 모니터링"
+echo "  - 4. (INT-VLA-062) vpa mode 설정 - auto ) 이벤트 모니터링 확인"
 echo ""
 echo "---------------------------------------------------------------------"
 
-echo -e "\n-4) (BQA-T206) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트"
+echo -e "\n-4) (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하 "
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 
 run_stress_ng_and_monitor "$NAMESPACE" "$POD1" "$DURATION"
-echo -e "\n ✅ (BQA-T206) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo -e "\n ✅ (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n-5)(BQA-T212) vpa mode 설정 - auto ) vpa recommend 값 확인"
+echo -e "\n-5)(INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인"
 VPA_JSON_A_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$AUTO_NAME" -o json)
 RECO_RETEST_OUT=$(print_vpa_recommendation "$VPA_JSON_A_RETEST" 2>/dev/null)
 echo "$RECO_RETEST_OUT"
 
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (BQA-T212) vpa mode 설정 - auto ) vpa recommend 값 확인 : FAIL"
+  echo "❌ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 read cpu_before mem_before < <(get_target_values "$VPA_JSON_A")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_A_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
-echo -e "\n ✅ (BQA-T212) vpa mode 설정 - auto ) vpa recommend 값 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : PASS"
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n-6) (BQA-T213) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인"
+echo -e "\n-6) (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인"
  kubectl delete pod "$POD1" -n "$NAMESPACE"
 sleep 40
 NEW_POD=$( kubectl get pods -n "$NAMESPACE" -l "$label_a" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
 [[ -z "$NEW_POD" ]] && echo "❌ 새로 생성된 Pod을 찾지 못했습니다." && exit 1
 echo "새로 생성된 Pod: $NEW_POD"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD" "$NAMESPACE" "$AUTO_NAME"
-echo -e "\n ✅ (BQA-T213) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인 : PASS"
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n-7) (BQA-T214) vpa mode 설정 - auto ) 대시보드의 매트릭 모니터링"
+echo -e "\n-7) (INT-VLA-065) vpa mode 설정 - auto ) 대시보드의 매트릭 모니터링"
 echo " - 5분간 대기 하는 동안 VIOLA UI상에서 매트릭 모니터링을 확인해주세요"
 echo " >>확인 point : cpu/memory 리소스 사용량 그래프가 안정화되는지(낮아졌는지) 확인"
 
@@ -434,7 +434,7 @@ echo -e "\n---------------------------------------------------------------------
 # INITIAL 모드
 
 echo -e "\n+++ VPA-INIT +++"
-echo "-1) (BQA-T215) vpa mode 설정 - initial"
+echo "-1) (INT-VLA-066) vpa mode 설정 - initial"
 echo " - vpa recommendation 값 확인"
 
 echo -e "\n>> VPA NAME : $INIT_NAME"
@@ -453,15 +453,15 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_B" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (BQA-T215) vpa mode 설정 - initial : FAIL"
+  echo "❌ (INT-VLA-066) vpa mode 설정 - initial : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ""
-echo -e "\n ✅ (BQA-T215) vpa mode 설정 - initial : PASS"
+echo -e "\n ✅ (INT-VLA-066) vpa mode 설정 - initial : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-2) (BQA-T216) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"
+echo -e "\n-2) (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"
 echo " - deployment recommendation 값 확인"
 
 label_b="app=$DEPLOYMENT_INITIAL_NAME"
@@ -482,41 +482,41 @@ POD2=$(echo "$PODS_B" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_B")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (BQA-T216) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : FAIL"
+  echo "❌ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
 
-echo -e "\n ✅ (BQA-T216) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-3) (BQA-T217) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트"
+echo -e "\n-3) (INT-VLA-068) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하"
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD2" "$DURATION"
-echo -e "\n ✅ (BQA-T217) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo -e "\n ✅ (INT-VLA-068) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-4) (BQA-T219) vpa mode 설정 - initial ) vpa recommend 값 확인"
+echo -e "\n-4) (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인"
 VPA_JSON_B_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$INIT_NAME" -o json)
 RECO_RETEST_OUT=$(print_vpa_recommendation "$VPA_JSON_B_RETEST" 2>/dev/null)
 echo "$RECO_RETEST_OUT"
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (BQA-T219) vpa mode 설정 - initial ) vpa recommend 값 확인 : FAIL"
+  echo "❌ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 read cpu_before mem_before < <(get_target_values "$VPA_JSON_B")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_B_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
-echo -e "\n ✅ (BQA-T219) vpa mode 설정 - initial ) vpa recommend 값 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-5) (BQA-T220) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
+echo -e "\n-5) (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_INITIAL_NAME" 2
 sleep 20
 
@@ -533,14 +533,14 @@ echo ""
 printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\n" "$container" "$cpu_req" "$mem_req" "$mem_req_mi"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_B" "$NAMESPACE" "$INIT_NAME"
 
-echo -e "\n ✅ (BQA-T220) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
 echo -e "\n---------------------------------------------------------------------"
 
 # ----------------------------------------------------------------------------
 # OFF 모드
 
 echo -e "\n+++ VPA-OFF +++"
-echo "-1) (BQA-T221) vpa mode 설정 - Off"
+echo "-1) (INT-VLA-071) vpa mode 설정 - Off"
 echo " - vpa recommendation 값 확인"
 
 echo -e "\n>> VPA NAME : $OFF_NAME"
@@ -559,16 +559,16 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_C" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (BQA-T221) vpa mode 설정 - Off : FAIL"
+  echo "❌ (INT-VLA-071) vpa mode 설정 - Off : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 echo ""
-echo -e "\n ✅ (BQA-T221) vpa mode 설정 - Off : PASS"
+echo -e "\n ✅ (INT-VLA-071) vpa mode 설정 - Off : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-2) (BQA-T222) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"
+echo -e "\n-2) (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"
 echo " - deployment recommendation 값 확인"
 
 label_c="app=$DEPLOYMENT_OFF_NAME"
@@ -589,42 +589,42 @@ POD3=$(echo "$PODS_C" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_C")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (BQA-T222) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : FAIL"
+  echo "❌ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
 
-echo -e "\n ✅ (BQA-T222) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-3) (BQA-T223) vpa mode 설정 - Off) 검증용 트래픽 과부화 파드 생성 및 테스트"
+echo -e "\n-3) (INT-VLA-073) vpa mode 설정 - Off) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하"
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD3" "$DURATION"
-echo -e "\n ✅ (BQA-T223) vpa mode 설정 - Off ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo -e "\n ✅ (INT-VLA-073) vpa mode 설정 - Off ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-4) (BQA-T225) vpa mode 설정 - Off) vpa recommend 값 확인"
+echo -e "\n-4) (INT-VLA-074) vpa mode 설정 - Off) vpa recommend 값 확인"
 VPA_JSON_C_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$OFF_NAME" -o json)
 RECO_RETEST_OUT=$(print_vpa_recommendation "$VPA_JSON_C_RETEST" 2>/dev/null)
 echo "$RECO_RETEST_OUT"
 
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (BQA-T225) vpa mode 설정 - Off ) vpa recommend 값 확인 : FAIL"
+  echo "❌ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : FAIL"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 read cpu_before mem_before < <(get_target_values "$VPA_JSON_C")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_C_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
-echo -e "\n ✅ (BQA-T225) vpa mode 설정 - Off ) vpa recommend 값 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : PASS"
 
 echo -e "\n---------------------------------------------------------------------"
 
-echo -e "\n-5) (BQA-T143) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
+echo -e "\n-5) (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_OFF_NAME" 2
 sleep 20
 
@@ -641,7 +641,7 @@ echo ""
 printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\n" "$container" "$cpu_req" "$mem_req" "$mem_req_mi"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_C" "$NAMESPACE" "$OFF_NAME"
 
-echo -e "\n ✅ (BQA-T226) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
 echo -e "\n---------------------------------------------------------------------"
 
 echo ""

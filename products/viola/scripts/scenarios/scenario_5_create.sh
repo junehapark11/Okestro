@@ -268,7 +268,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo ""
 
 	# Auto
-	if create_and_check_deployment "$DEPLOYMENT_AUTO_NAME" "deployment_auto.json" "1" "auto" "1.(BQA-T204) vpa mode 설정 - auto ) Deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_AUTO_NAME" "deployment_auto.json" "1" "auto" "1.(INT-VLA-056) vpa mode 설정 - auto ) Deployment 생성"; then
 		dep_auto_ok=true
 		((success_stages++))
 		echo ""
@@ -283,7 +283,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo "--------------------------------------------------"
 	echo ""
 	# Initial
-	if create_and_check_deployment "$DEPLOYMENT_INITIAL_NAME" "deployment_initial.json" "2" "initial" "2.(BQA-T216) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_INITIAL_NAME" "deployment_initial.json" "2" "initial" "2.(INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"; then
 		dep_initial_ok=true
 		((success_stages++))
 		echo ""
@@ -298,7 +298,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo "--------------------------------------------------"
 	echo ""
 	# Off
-	if create_and_check_deployment "$DEPLOYMENT_OFF_NAME" "deployment_off.json" "3" "off" "3.(BQA-T222) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_OFF_NAME" "deployment_off.json" "3" "off" "3.(INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"; then
 		dep_off_ok=true
 		((success_stages++))
 		echo ""
@@ -391,17 +391,17 @@ scenario_5_vpa_autoscaling_create() {
 		echo ""
 	}
 
-	local step_name="4.(BQA-T205) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
+	local step_name="4.(INT-VLA-057) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
 	echo "📋 $step_name"
 	echo ""
 	create_and_check_vpa "$VPA_AUTO_NAME" "vpa_auto.json" "4" "auto"
 
-	local step_name="5.(BQA-T215) vpa mode 설정 - initial"
+	local step_name="5.(INT-VLA-066) vpa mode 설정 - initial"
 	echo "📋 $step_name"
 	echo ""
 	create_and_check_vpa "$VPA_INITIAL_NAME" "vpa_initial.json" "5" "initial"
 
-	local step_name="6.(BQA-T221) vpa mode 설정 - Off"
+	local step_name="6.(INT-VLA-071) vpa mode 설정 - Off"
 	echo "📋 $step_name"
 	echo ""
 	create_and_check_vpa "$VPA_OFF_NAME" "vpa_off.json" "6" "off"

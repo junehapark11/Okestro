@@ -193,31 +193,31 @@ echo ""
 echo "---------------------------------------------------------------------"
 echo "3. 알림, 매트릭 모니터링 확인"
 echo " - 트래픽 과부하 과정이 진행되는 동안 다음의 TC를 VIOLA UI상에서 알림과 매트릭 모니터링을 확인해주세요"
-echo "  - 1. (BQA-T196) 설정한 임계치 도달 시, 알림 동작 확인"
-echo "  - 2. (BQA-T197) pod의 상세 탭에서 매트릭 확인"
-echo "  - 3. (BQA-T198) 대시보드에서 매트릭 모니터링"
-echo "  - 4. (BQA-T199) namespace의 대시보드에서 매트릭 모니터링"
-echo "  - 5. (BQA-T200) 이벤트 모니터링 확인"
+echo "  - 1. (INT-VLA-049) 설정한 임계치 도달 시, 알림 동작 확인"
+echo "  - 2. (INT-VLA-050) pod의 상세 탭에서 매트릭 확인"
+echo "  - 3. (INT-VLA-051) 대시보드에서 매트릭 모니터링"
+echo "  - 4. (INT-VLA-052) namespace의 대시보드에서 매트릭 모니터링"
+echo "  - 5. (INT-VLA-053) 이벤트 모니터링 확인"
 echo ""
 
 echo "---------------------------------------------------------------------"
 
-echo -e "\n📋  4. (BQA-T206)vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트"
+echo -e "\n📋  4. (INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트"
 echo "  -> (1) stress tools을 활용한 memory 트래픽 과부하 (duration=${DURATION}s)"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD_TARGET" "$DURATION"
 
-# Stage 3: 부하 직후 러닝 파드가 정확히 10개인지 확인 (BQA-T206)
-check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 10 "(BQA-T206)vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트"
+# Stage 3: 부하 직후 러닝 파드가 정확히 10개인지 확인 (BQA-T194)
+check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 10 "(INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트"
 stress_pod=$( kubectl get pods -n "$NAMESPACE" -l "$LABEL_SELECTOR" --field-selector=status.phase=Running --no-headers | wc -l)
 
 echo ""
-echo "✅ (BQA-T206)vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo "✅ (INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
 echo ""
 
 echo "---------------------------------------------------------------------"
 echo -e "\n📋 5. 스케일 인 관찰 (8분 대기)"
-echo " - (BQA-T201)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 "
-echo " - (BQA-T202)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 "
+echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 "
+echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 "
 echo ""
 
 TOTAL_SECONDS=480
@@ -227,21 +227,21 @@ while [[ $TOTAL_SECONDS -gt 0 ]]; do
 done
 
 #부하 종료 후 스케일 인 할때 pod수가 1개 or 2개면 pass
-check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(BQA-T201)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하" 2
-check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(BQA-T202)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하" 2
+check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하" 2
+check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하" 2
 normal_pod=$( kubectl get pods -n "$NAMESPACE" -l "$LABEL_SELECTOR" --field-selector=status.phase=Running --no-headers | wc -l)
 
 if [[ "$stress_pod" -gt "$normal_pod" ]]; then
   echo -e "\n==> 부하 후 스케일 인 확인: PASS"
-  echo " - (BQA-T201)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : PASS"
-  echo " - (BQA-T202)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : PASS"
+  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : PASS"
+  echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : PASS"
   echo ""
   echo -e "✅ scen4. HPA 기반 오토스케일링 검증 PASS"
   exit 0
 else
   echo -e "\n==> 스케일 인이 감지되지 않았습니다. (부하 후 Pod 수=$stress_pod, 현재=$normal_pod)"
-  echo " - (BQA-T201)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : FAIL"
-  echo " - (BQA-T202)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : FAIL"
+  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : FAIL"
+  echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : FAIL"
   echo ""
   echo -e "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
   exit 1

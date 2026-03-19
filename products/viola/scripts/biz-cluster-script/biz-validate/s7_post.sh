@@ -96,14 +96,14 @@ echo -e "\n"
 echo ""
 
 # 3) Istio Gateway NodePort 및 노드 IP 수집
-echo "📋 2. (BQA-T658) Service mesh 확인"
+echo "📋 2. (INT-VLA-089) Service mesh 확인"
 echo -e ">> node ip 및 istio gateway nodePort 확인"
 echo ">> Node의 ip, ISTIO의 port 확인"
 echo "+++++++++++++++++++++++++++++++++++++"
 NODE_PORT=$( kubectl get svc istio-gateway -n istio-system -o jsonpath='{.spec.ports[?(@.port==80)].nodePort}')
 if [[ -z "$NODE_PORT" ]]; then
   echo "❌ Istio Gateway의 NodePort 가 조회되지 않습니다."
-  echo "❌(BQA-T658) Service mesh 확인 Fail"
+  echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
   echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
   exit 1
@@ -117,7 +117,7 @@ else
 fi
 if [[ -z "$RUNNING_NODES" ]]; then
   echo "❌ 실행중인 Pod가 없습니다. 노드 목록을 확인할 수 없습니다."    
-  echo "❌(BQA-T658) Service mesh 확인 Fail"
+  echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
   echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
   exit 1
@@ -128,7 +128,7 @@ for NODE in $RUNNING_NODES; do
   IP=$( kubectl get node "$NODE" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
   if [[ -z "$IP" ]]; then
     echo "❌ 노드 $NODE 의 InternalIP를 조회하지 못했습니다."
-    echo "❌(BQA-T658) Service mesh 확인 Fail"
+    echo "❌(INT-VLA-089) Service mesh 확인 Fail"
     echo ""
     echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
     exit 1

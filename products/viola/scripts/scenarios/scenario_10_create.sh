@@ -225,7 +225,7 @@ scenario_10_mariadb_helm_create() {
 
 scen10_1(){
     # Step 1: mariabd helm chart 이미지 추가 및 확인
-    echo "📋 1. (BQA-T1507) mariadb helm chart 이미지 추가 및 확인"
+    echo "📋 1. (INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
     local stage1_ok=true
     # Step 1-1: mariadb helm chart 이미지 추가 및 확인
     ((step_count++))
@@ -391,7 +391,7 @@ scen10_1(){
 
 scen10_2(){
  # Step 2: mariadb를 위한 rook-ceph storage class 생성
-  echo "📋 2. (BQA-T1508) mariadb를 위한 rook-ceph storage class 생성"
+  echo "📋 2. (INT-VLA-096) mariadb를 위한 rook-ceph storage class 생성"
   local stage2_ok=true
   echo ""
     
@@ -468,7 +468,7 @@ scen10_2(){
 
 scen10_3(){
  # Step 3: mariadb를 위한 secret 생성
- echo "📋 3. (BQA-T1509) mariadb를 위한 secret 생성"
+ echo "📋 3. (INT-VLA-097) mariadb를 위한 secret 생성"
  local stage3_ok=true
  echo ""
 
@@ -542,7 +542,7 @@ scen10_3(){
 
 scen10_4(){
  # Step 4: 카탈로그 생성
- echo "📋 4. (BQA-T1510) 카탈로그 생성"
+ echo "📋 4. (INT-VLA-098) 카탈로그 생성"
  local stage4_ok=true
  echo ""
  
@@ -638,8 +638,8 @@ scen10_4(){
 
 scen10_5(){
  # Step 5: 카탈로그 설치 >> mariadb 11.8.2-debian-12-r5 version
- echo "📋 5. (BQA-T1511) 카탈로그 설치"
- echo "📋 6. (BQA-T1513) db 생성"
+ echo "📋 5. (INT-VLA-099) 카탈로그 설치"
+ echo "📋 6. (INT-VLA-101) db 생성"
  local stage5_ok=true
  echo ""
  
@@ -743,7 +743,7 @@ scen10_5(){
 scen10_7(){
 
  # Step 7: 배포 수정 - 이미지 버전 업데이트  >> mariadb 11.8.3-debian-12-r0
- echo "📋 7. (BQA-T1514) 배포 수정 - 이미지 버전 업데이트"
+ echo "📋 7. (INT-VLA-102) 배포 수정 - 이미지 버전 업데이트"
  local stage7_ok=true
  echo ""
 
@@ -830,7 +830,7 @@ scen10_7(){
 scen10_8(){
 
   # Step 8: db 추가 
-  echo "📋 8. (BQA-T1515) db 추가"
+  echo "📋 8. (INT-VLA-103) db 추가"
   local stage8_ok=true
   echo ""
 
@@ -934,7 +934,7 @@ scen10_8(){
 scen10_9(){
 
   # Step 9: db 추가
-  echo "📋 9. (BQA-T1516) 배포 수정 - 이전버전으로 이미지 버전 롤백"
+  echo "📋 9. (INT-VLA-104) 배포 수정 - 이전버전으로 이미지 버전 롤백"
   local stage9_ok=true
   echo ""
 

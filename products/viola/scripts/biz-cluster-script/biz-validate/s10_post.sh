@@ -57,7 +57,7 @@ echo ""
 pass_all=true
 
 #1. BQA-T1507 mariabd helm chart 이미지 추가 및 확인
-echo "📋 1. (BQA-T1507) mariabd helm chart 이미지 추가 및 확인"
+echo "📋 1. (INT-VLA-095) mariabd helm chart 이미지 추가 및 확인"
 echo "1-1. Repo Image 확인"
 nerdctl images | grep -Ei "library|chart" 
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
@@ -71,7 +71,7 @@ echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 echo ""
 
 #2. BQA-T1508 mariadb를 위한 rook-ceph storage class 생성
-echo "📋 2. (BQA-T1508) mariadb를 위한 rook-ceph storage class 생성"
+echo "📋 2. (INT-VLA-096) mariadb를 위한 rook-ceph storage class 생성"
 echo ""
 echo " 2-1. csidrivers 확인"
 kubectl get csidrivers
@@ -98,7 +98,7 @@ echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 echo ""
 
 #3.HELM 배포 확인
-echo "📋 3. (BQA-T1512) 배포 확인"
+echo "📋 3. (INT-VLA-100) 배포 확인"
 echo ""
 
 echo " 3-1. statefulset, pod 확인"
@@ -159,7 +159,7 @@ fi
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo ""
 
-echo "📋 4. (BQA-T1517) db data 확인"
+echo "📋 4. (INT-VLA-105) db data 확인"
 # 실제 Pod/Service 이름을 대상 네임스페이스에서 라벨로 조회
 POD_NAME="$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/name=mariadb -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
 SVC_NAME="$(kubectl get svc -n "$NAMESPACE" -l app.kubernetes.io/name=mariadb -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
