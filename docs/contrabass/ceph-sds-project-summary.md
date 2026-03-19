@@ -67,7 +67,8 @@ api-auto/
 │   ├── ceph_token_refresh.sh         # 토큰 관리
 │   ├── ceph_common.sh                # 공통 함수
 │   └── ids.env                       # 생성된 리소스 ID 저장
-└── CEPH_PROJECT_SUMMARY.md           # 프로젝트 요약 문서
+└── docs/
+    └── ceph-sds-project-summary.md   # 본 문서 (Ceph SDS+ 프로젝트 요약)
 ```
 
 ## 🚀 주요 기능
@@ -175,7 +176,7 @@ vim config/env.sh  # 환경 변수 설정
 - **총 파일 수**: 9개
 - **스크립트 파일**: 8개
 - **설정 파일**: 1개 (ids.env)
-- **문서 파일**: 1개 (CEPH_PROJECT_SUMMARY.md)
+- **문서 파일**: 1개 (docs/ceph-sds-project-summary.md)
 
 ### 스크립트 파일 상세
 - **메인**: ceph_main.sh

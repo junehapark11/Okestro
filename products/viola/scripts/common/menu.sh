@@ -203,7 +203,7 @@ menu_loop() {
 			8)
                 scen_header "시나리오 #8: 대시보드 확인"
                 echo ">> warning : [시나리오 8. 대시보드 확인]은 스크립트로 수행이 불가합니다."
-                echo "             직접 VIOLA UI 화면으로 확인해주세요"
+                echo -e "             직접 VIOLA UI 화면으로 확인해주세요\n"
 				echo "             >> (INT-VLA-090) 대시보드 확인"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _

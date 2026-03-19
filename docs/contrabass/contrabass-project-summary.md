@@ -60,7 +60,8 @@ contrabass-3.0.4-automation/
 │   ├── cb_select_provider.sh         # 공급자 선택
 │   ├── cb_select_project.sh          # 프로젝트 선택
 │   ├── cb_select_image.sh            # 이미지 선택
-│   └── README.md                    # Contrabass 모듈 문서
+│   └── docs/
+│       └── contrabass-scripts-guide.md   # Contrabass 모듈 문서
 ├── scripts/bf_3.0.4.23/                     # BF 3.0.4.23 스크립트
 │   └── bf_main.sh                   # BF 메인 스크립트
 ├── scripts/sds_plus/                   # Ceph SDS+ 스크립트
@@ -73,11 +74,9 @@ contrabass-3.0.4-automation/
 │   ├── ceph_token_refresh.sh        # 토큰 관리
 │   └── ceph_common.sh               # 공통 함수
 ├── logs/                            # 로그 디렉토리
-├── jq                               # jq 바이너리 (Linux 등)
-├── README.md                        # 상세 사용 가이드
-├── PROJECT_SUMMARY.md               # 본 문서
-└── CEPH_PROJECT_SUMMARY.md          # Ceph 모듈 요약
+└── jq                               # jq 바이너리 (Linux 등)
 ```
+(문서는 **automation-unified/docs/contrabass/** 에 있음: `contrabass-automation-overview.md`, `contrabass-project-summary.md`, `ceph-sds-project-summary.md`)
 
 ---
 

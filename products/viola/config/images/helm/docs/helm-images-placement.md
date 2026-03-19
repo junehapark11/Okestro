@@ -6,6 +6,8 @@
 
 ```text
 helm/
+├── docs/
+│   └── helm-images-placement.md   # 본 문서 (배치 안내)
 ├── mariadb-21.0.6.tgz
 ├── mariadb-21.0.7.tgz
 └── nginx-15.3.4.tgz

@@ -6,6 +6,8 @@
 
 ```text
 docker/
+├── docs/
+│   └── docker-images-placement.md   # 본 문서 (배치 안내)
 ├── bitnami-mariadb_11.8.2-debian-12-r5.tar
 ├── bitnami-mariadb_11.8.3-debian-12-r0.tar
 ├── mariadb_lts-ubi9.tar
