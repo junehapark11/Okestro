@@ -72,10 +72,25 @@ VL_ENV_TEMPLATE="$PROJECT_ROOT/config/env.sh.template"
 if [[ ! -f "$VL_ENV_FILE" ]]; then
   if [[ -f "$VL_ENV_TEMPLATE" ]]; then
     cp "$VL_ENV_TEMPLATE" "$VL_ENV_FILE"
-    echo -e "${GREEN}✅ env.sh가 template에서 자동 생성되었습니다: $VL_ENV_FILE${NC}"
-    sleep 1.5
+    echo -e "${GREEN}✅ env.sh가 template을 기반으로 생성되었습니다.${NC}"
+    echo ""
+    echo "경로:"
+    echo "  $VL_ENV_FILE"
+    sleep 2
   else
-    echo -e "${RED}❌ env.sh.template을 찾을 수 없습니다: $VL_ENV_TEMPLATE${NC}" 1>&2
+    echo ""
+    echo -e "${RED}❌ env.sh.template을 찾을 수 없습니다.${NC}" 1>&2
+    echo "" 1>&2
+    echo "경로:" 1>&2
+    echo "  $VL_ENV_TEMPLATE" 1>&2
+    echo "" 1>&2
+    echo "env.sh는 해당 template을 기반으로 생성됩니다." 1>&2
+    echo "template 파일이 없으면 환경변수 설정을 진행할 수 없습니다." 1>&2
+    echo "" 1>&2
+    echo -e "${YELLOW}👉 template 파일을 확인하거나 생성한 후 다시 실행하세요.${NC}" 1>&2
+    echo "" 1>&2
+    echo "Enter를 누르면 종료됩니다." 1>&2
+    read -r _
     exit 1
   fi
 fi

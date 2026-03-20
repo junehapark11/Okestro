@@ -32,53 +32,59 @@ get_scenario_script_and_func() {
 
 show_menu() {
 	clear
-	echo -e "${CYAN}==================================================================================================${NC} \n"
-	echo -e "💎 K8S API Automation Test\n" 
-	echo -e "${CYAN}==================================================================================================${NC} \n"
-	
-	echo -e "🌍 [Current Status Information]\n"
-    echo -e "   ▪ Environment: ${LIGHT_MAGENTA}$ENVIRONMENT${NC}"
-    echo -e "   ▪ Domain: ${LIGHT_MAGENTA}$DOMAIN${NC}"
-    echo -e "   ▪ Namespace: ${LIGHT_MAGENTA}$NAMESPACE${NC}\n"
-
-	echo -e "----------------------------------------------------------------------------------------------------\n"
-	echo -e "⚙️ [Get Ready for K8S API Automation Test] \n"
-	echo "  ➤ 시나리오 수행 전, Biz-Cluster에서 검증을 위한 docker/helm 이미지를 Harbor에 Push 해주세요."
-	echo -e "     → scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh, scripts/biz-cluster-script/harbor-image-push/helm-push.sh\n"
-	echo -e "----------------------------------------------------------------------------------------------------\n"
-
+	if declare -f print_header &>/dev/null 2>&1; then
+		print_header
+	fi
+	echo ""
+	echo "🌍 환경 설정 정보"
+	echo ""
+	echo -e "  • ENVIRONMENT : ${PURPLE}${ENVIRONMENT}${NC}"
+	echo -e "  • DOMAIN      : ${PURPLE}${DOMAIN}${NC}"
+	echo -e "  • NAMESPACE   : ${PURPLE}${NAMESPACE}${NC}"
+	echo ""
+	echo "⚙️ 사전 준비"
+	echo "  ℹ️ 시나리오 수행 전에 검증을 위한 환경설정을 해주세요."
+	echo "  ℹ️ 시나리오 수행 전, Biz-Cluster에서 검증용 docker/helm 이미지를 Harbor에 Push 해주세요."
+	echo ""
+	echo "  → 아래 스크립트를 실행하세요"
+	echo "    - scripts/script-in-Biz/docker-image-push.sh"
+	echo "    - scripts/script-in-Biz/helm-push.sh"
+	echo ""
+	echo "----------------------------------------------------------------------------------------------------"
+	echo ""
 	show_admin_tools
-	
 	show_test_scenarios
 }
 
 show_admin_tools() {
-    echo -e "🧰 [Admin Tools]\n"
-    echo "   100) 🔄 환경 재선택 (Auth/Bearer) - 환경 재선택 시, 환경설정 수정 및 변경이 필요합니다. (메뉴 102 선택)"
-    echo "   101) 📋 로그 확인"
-    echo "   102) 환경 설정 변경"
-    echo "   0) 🔙 제품 선택으로 돌아가기"
-    echo ""
+	echo -e "🧰 관리자 메뉴\n"
+	echo -e "  ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
+	echo -e "  ${CYAN}[101]${NC} 📋 로그 조회"
+	echo -e "  ${CYAN}[102]${NC} ⚙️ 환경 설정 변경"
+	echo -e "  ${CYAN}[0]${NC}   🔙 제품 선택으로 돌아가기"
+	echo ""
 }
 
 show_test_scenarios() {
-	echo -e "🧪 [Test Scenarios]\n"
-    echo "   1)  시나리오 1: 기본 리소스 생성 및 배포 자동화"
-    echo "   2)  시나리오 2: 배치 잡 및 스케줄"
-    echo "   3)  시나리오 3: 네트워크 검증"
-    echo "   4)  시나리오 4: HPA 기반 오토스케일링 검증"
-    echo "   5)  시나리오 5: VPA 기반 오토스케일링 검증"
-    echo "   6)  시나리오 6: 리소스 백업 시나리오"
-    echo "   7)  시나리오 7: 서비스 메시 구성 및 연결 확인"
-    echo "   8)  시나리오 8: 대시보드 확인"
-    echo "   9)  시나리오 9: 추가 클러스터 생성 및 동작 확인"
-    echo "   10) 시나리오 10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"
-    echo -e "   11) 시나리오 11: GPU 사용하는 Pod 부하 확인 "
-	echo -e "   12) 시나리오 12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 "
-	echo -e "   13) 시나리오 13: grafana 연동 확인 \n"
-    echo -e "   50) 잔여 리소스 전체 삭제 (전체 시나리오 대상) \n"
-    echo -e "----------------------------------------------------------------------------------------------------"
-    echo ""
+	echo -e "🧪 테스트 시나리오\n"
+	echo -e "  ${CYAN}[1]${NC}  시나리오 1: 기본 리소스 생성 및 배포"
+	echo -e "  ${CYAN}[2]${NC}  시나리오 2: 배치 작업 및 스케줄"
+	echo -e "  ${CYAN}[3]${NC}  시나리오 3: 네트워크 검증"
+	echo -e "  ${CYAN}[4]${NC}  시나리오 4: HPA 오토스케일링"
+	echo -e "  ${CYAN}[5]${NC}  시나리오 5: VPA 오토스케일링"
+	echo -e "  ${CYAN}[6]${NC}  시나리오 6: 리소스 백업"
+	echo -e "  ${CYAN}[7]${NC}  시나리오 7: 서비스 메시 구성"
+	echo -e "  ${CYAN}[8]${NC}  시나리오 8: 대시보드 확인"
+	echo -e "  ${CYAN}[9]${NC}  시나리오 9: 추가 클러스터 생성 및 검증"
+	echo -e "  ${CYAN}[10]${NC} 시나리오 10: Helm 기반 MariaDB 배포 / 업그레이드 / 롤백"
+	echo -e "  ${CYAN}[11]${NC} 시나리오 11: GPU Pod 부하 테스트"
+	echo -e "  ${CYAN}[12]${NC} 시나리오 12: NFS CSI 기반 MariaDB 배포 / 업그레이드 / 롤백"
+	echo -e "  ${CYAN}[13]${NC} 시나리오 13: Grafana 연동 확인"
+	echo ""
+	echo -e "  ${CYAN}[50]${NC} 🧹 잔여 리소스 전체 삭제"
+	echo ""
+	echo "----------------------------------------------------------------------------------------------------"
+	echo ""
 }
 
 go_back() {

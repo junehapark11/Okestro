@@ -588,6 +588,9 @@ env_settings_menu() {
     while [[ "$current_step" -le "$total_steps" ]]; do
         [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
         clear
+        if declare -f print_header &>/dev/null 2>&1; then
+            print_header
+        fi
         _print_current_env_block
 
         local step_ret=0
@@ -653,6 +656,9 @@ env_settings_menu() {
     done
 
     clear
+    if declare -f print_header &>/dev/null 2>&1; then
+        print_header
+    fi
     _print_current_env_block
     echo -e "${GREEN}✅ 환경 설정이 완료되었습니다.${NC}"
     sleep 2

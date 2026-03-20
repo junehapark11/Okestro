@@ -1,10 +1,8 @@
 #!/bin/bash
 # cb_common.sh - Contrabass 공통 설정
 
-# 이미 로드됐으면 즉시 종료
-if [[ "${CB_COMMON_LOADED:-}" == "true" ]]; then
-  return 0 2>/dev/null || exit 0
-fi
+# 이미 로드됐으면 재로드 스킵 (return 시 source 호출자인 contrabass_main에서 반환되므로 return 사용 안 함)
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
 export CB_COMMON_LOADED="true"
 
 # 스크립트/프로젝트/로그 경로
@@ -22,28 +20,8 @@ _LIB="${LIB_ROOT:-}"
 source "$_LIB/env_check.sh"
 [[ -f "$_LIB/http.sh" ]] && source "$_LIB/http.sh"
 
-# env.sh 없으면 에러
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "⚠️ env.sh 파일이 존재하지 않습니다."
-  echo ""
-  exit 1
-fi
-
-source "$ENV_FILE"
-
-# DOMAIN, PROJECT_ID, PROVIDER_ID 필수
-if [[ -z "$DOMAIN" || -z "$PROJECT_ID" || -z "$PROVIDER_ID" ]]; then
-  echo "❌ DOMAIN, PROJECT_ID, PROVIDER_ID가 필요합니다."
-  echo ""
-  exit 1
-fi
-
-# COOKIE_HEADER 또는 ACCESS_TOKEN 중 하나 필수
-if [[ -z "$COOKIE_HEADER" && -z "$ACCESS_TOKEN" ]]; then
-  echo "❌ COOKIE_HEADER 또는 ACCESS_TOKEN이 필요합니다."
-  echo ""
-  exit 1
-fi
+# env.sh 로드 (필수 환경변수 검사는 main.sh에서만 수행)
+[[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
 
 echo "✅ 환경 변수 로딩 완료: env.sh"
 echo ""
@@ -140,3 +118,4 @@ cb_ensure_token_and_curl_opts() {
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
   return 0
 }
+fi

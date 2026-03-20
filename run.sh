@@ -71,14 +71,16 @@ while true; do
 
   case "$choice" in
     1)
-      LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$SCRIPT_DIR/products/contrabass/main.sh"
+      # cb main EXIT에서 이미 cleanup; 비정상 종료 시 run.sh EXIT와 정리 메시지 중복 방지
+      LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$SCRIPT_DIR/products/contrabass/main.sh" \
+        || { export SUPPRESS_CLEANUP_MESSAGE=1; exit "$?"; }
       ;;
     2)
-      LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$SCRIPT_DIR/products/viola/main.sh"
+      LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$SCRIPT_DIR/products/viola/main.sh" || exit "$?"
       ;;
     0)
       echo ""
-      echo "스크립트를 종료합니다..."
+      echo -e "${RED}스크립트를 종료합니다...${NC}"
       echo ""
       exit 0
       ;;

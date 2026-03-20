@@ -108,8 +108,10 @@ trap 'if [[ "${CLEANUP_DONE:-false}" != "true" ]]; then cleanup_on_exit; fi' EXI
 # -----------------------------------------------------------------------------
 # 6. 메인 루프: 제품 선택 → 환경변수 설정 → 제품 실행
 # -----------------------------------------------------------------------------
+CONTRABASS_ENV_RETRY=false
 while true; do
-    # 6-1. 제품 선택 (Contrabass / BF / Ceph)
+    # 6-1. 제품 선택 (Contrabass / BF / Ceph) — rc=100 시 환경설정 복귀 시 건너뜀
+    if [[ "$CONTRABASS_ENV_RETRY" != "true" ]]; then
     clear
     print_header "CONTRABASS SDS+ MENU"
     echo "📍 제품 선택"
@@ -145,6 +147,8 @@ while true; do
         continue
         ;;
     esac
+    fi
+    CONTRABASS_ENV_RETRY=false
 
     # 6-2. 환경변수 설정 메뉴 (env_setup은 PROJECT_ROOT 기준으로 재로드)
     if [[ -f "$PROJECT_ROOT/config/env_setup.sh" ]]; then
@@ -170,21 +174,26 @@ while true; do
       _env_tpl="${PROJECT_ROOT}/config/env.sh.template"
       if [[ -f "$_env_tpl" ]]; then
         cp "$_env_tpl" "$ENV_FILE"
-        echo -e "${GREEN}✅ env.sh가 template에서 자동 생성되었습니다: $ENV_FILE${NC}"
-        sleep 1.5
+        echo -e "${GREEN}✅ env.sh가 template을 기반으로 생성되었습니다.${NC}"
+        echo ""
+        echo "경로:"
+        echo "  $ENV_FILE"
+        sleep 2
       else
-        while [[ ! -f "$ENV_FILE" ]]; do
-          clear
-          print_header "환경변수 설정"
-          echo "📍 제품: $PRODUCT ｜ 환경 설정"
-          echo ""
-          echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: env.sh${NC}"
-          echo ""
-          echo "💡 env.sh 파일을 생성한 뒤, 생성이 완료되면 Enter를 눌러 주세요."
-          echo "   위치: $ENV_FILE"
-          echo ""
-          read -rp "생성 완료 후 Enter를 누르세요. " _
-        done
+        echo ""
+        echo -e "${RED}❌ env.sh.template을 찾을 수 없습니다.${NC}" 1>&2
+        echo "" 1>&2
+        echo "경로:" 1>&2
+        echo "  $_env_tpl" 1>&2
+        echo "" 1>&2
+        echo "env.sh는 해당 template을 기반으로 생성됩니다." 1>&2
+        echo "template 파일이 없으면 환경변수 설정을 진행할 수 없습니다." 1>&2
+        echo "" 1>&2
+        echo -e "${YELLOW}👉 template 파일을 확인하거나 생성한 후 다시 실행하세요.${NC}" 1>&2
+        echo "" 1>&2
+        echo "Enter를 누르면 종료됩니다." 1>&2
+        read -r _
+        exit 1
       fi
     fi
     while true; do
@@ -282,6 +291,31 @@ while true; do
       fi
       case "$PRODUCT" in
         CONTRABASS)
+          source "$ENV_FILE" 2>/dev/null || true
+          # 기존 설정 유지 선택 시 필수 환경변수 사전 검증 → 누락 시 환경설정 화면으로 복귀
+          if [[ "$env_setup_choice" == "2" ]]; then
+            _missing=()
+            [[ -z "${DOMAIN:-}" ]] && _missing+=("DOMAIN")
+            [[ -z "${PROJECT_ID:-}" ]] && _missing+=("PROJECT_ID")
+            [[ -z "${PROVIDER_ID:-}" ]] && _missing+=("PROVIDER_ID")
+            [[ -z "${IMAGE_ID:-}" ]] && _missing+=("IMAGE_ID")
+            [[ -z "${COOKIE_HEADER:-}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("COOKIE_HEADER 또는 ACCESS_TOKEN (둘 중 하나 필수)")
+            if [[ ${#_missing[@]} -gt 0 ]]; then
+              echo ""
+              echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
+              echo ""
+              echo "다음 변수가 필요합니다:"
+              for _m in "${_missing[@]}"; do
+                echo -e "  - ${RED}${_m}${NC}"
+              done
+              echo ""
+              echo "ℹ️ 환경 설정 화면으로 이동합니다."
+              echo ""
+              read -rp "Enter 키를 누르면 계속합니다... " _
+              CONTRABASS_ENV_RETRY=true
+              continue
+            fi
+          fi
           clear
           print_header
           source "$ENV_FILE"
@@ -348,10 +382,18 @@ while true; do
             contrabass_main
             rc=$?
             case "$rc" in
-              0) continue ;;   # 환경 선택으로 복귀
-              1|2) break ;;   # 상위 메뉴로 복귀
+              0) continue ;;     # 환경 선택으로 복귀
+              100) break ;;      # 환경변수 누락 → 환경설정 화면으로 복귀
+              1|2) break ;;      # 상위 메뉴로 복귀
             esac
           done
+          if [[ "$rc" == "100" ]]; then
+            echo ""
+            echo "📍 환경변수 설정 화면으로 이동합니다."
+            read -rp "Press Enter to continue..." _
+            CONTRABASS_ENV_RETRY=true
+            continue
+          fi
           cd "$PROJECT_ROOT"
           TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
           token_print_stopping

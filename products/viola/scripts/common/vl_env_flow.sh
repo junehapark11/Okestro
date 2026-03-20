@@ -121,9 +121,10 @@ select_environment() {
         echo -e "   ➤ 실행할 인증 환경을 아래에서 선택해주세요.\n"
         echo -e "${CYAN}====================================================================${NC}\n"
 
-        echo -e "${YELLOW} [1]${NC} Auth  ${CYAN}(Cookie Token)${NC}   - CMP version"
-        echo -e "${YELLOW} [2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
-        echo -e "${YELLOW} [0]${NC} 🔙 제품 선택으로 돌아가기"
+        echo -e "${CYAN} [1]${NC} Auth  ${CYAN}(Cookie Token)${NC}   - CMP version"
+        echo -e "${CYAN} [2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
+        echo ""
+        echo -e "${CYAN} [0]${NC} 🔙 제품 선택으로 돌아가기"
 
         echo -e "\n${CYAN}--------------------------------------------------------------------${NC}"
         read -rp "➜ Select Env > " env_choice

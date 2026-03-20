@@ -233,6 +233,9 @@ get_required_vars_for_product() {
     vars+=("ACCESS_TOKEN")
     vars+=("USER_ID")
     vars+=("PASSWORD_BASE64")
+    vars+=("PROVIDER_ID")
+    vars+=("PROJECT_ID")
+    vars+=("IMAGE_ID")
   elif [[ "$product" == "BF" ]]; then
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
@@ -271,13 +274,17 @@ show_current_env() {
     
     for var in "${temp_vars[@]}"; do
       [[ -z "$var" ]] && continue
+      # CONTRABASS: 리소스 ID 섹션 구분 (PROVIDER_ID 직전)
+      if [[ "$product" == "CONTRABASS" && "$var" == "PROVIDER_ID" ]]; then
+        echo "  ─────────────────"
+      fi
       local val="${!var}"
       local icon_char
       icon_char=$(get_var_icon "$var")
       
       if [[ -n "$val" ]]; then
-        if [[ ("$var" == "COOKIE_HEADER" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN") && ${#val} -gt 70 ]]; then
-          echo -e "  $icon_char $var: ${PURPLE}${val:0:25}.......${val: -25}${NC}"
+        if [[ ("$var" == "COOKIE_HEADER" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN") && ${#val} -gt 120 ]]; then
+          echo -e "  $icon_char $var: ${PURPLE}${val:0:30}.......${val: -30}${NC}"
         else
           echo -e "  $icon_char $var: ${PURPLE}${val}${NC}"
         fi
@@ -295,7 +302,7 @@ show_current_env() {
     done
     if [[ "$has_cookie_or_token" == true ]]; then
       echo ""
-      echo "ℹ️  참고: COOKIE_HEADER/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 25자, 뒤 25자로 일부 표시됩니다."
+      echo "ℹ️  참고: COOKIE_HEADER/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 30자, 뒤 30자로 일부 표시됩니다."
     fi
   )
 }
@@ -458,6 +465,18 @@ input_env_values() {
       else
         filtered_vars+=("$var")
       fi
+    done
+    vars=("${filtered_vars[@]}")
+  fi
+  
+  # CONTRABASS: PROVIDER_ID, PROJECT_ID, IMAGE_ID는 입력 플로우에서 제외 → main.sh에서 cb_select_*.sh로 설정
+  if [[ "$product" == "CONTRABASS" ]]; then
+    local filtered_vars=()
+    for var in "${vars[@]}"; do
+      if [[ "$var" == "PROVIDER_ID" || "$var" == "PROJECT_ID" || "$var" == "IMAGE_ID" ]]; then
+        continue
+      fi
+      filtered_vars+=("$var")
     done
     vars=("${filtered_vars[@]}")
   fi
@@ -708,17 +727,8 @@ input_env_values() {
     return 1
   fi
   
-  local vars_list_display_vars=()
-  if [[ "$HAS_MAPFILE" == "true" ]]; then
-    mapfile -t vars_list_display_vars < <(get_required_vars_for_product "$product")
-  else
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      [[ -z "$line" ]] && continue
-      vars_list_display_vars+=("$line")
-    done < <(get_required_vars_for_product "$product")
-  fi
-  
-  local vars_list_display="${vars_list_display_vars[*]}"
+  # 확인 화면에는 이번에 입력한 변수만 표시 (CONTRABASS는 4개, BF_DOMAIN/CEPH_DOMAIN은 DOMAIN 자동 파생이라 표시 제외)
+  local vars_list_display="${vars[*]}"
   
   confirm_env_values "$product" "$vars_list_display"
   confirm_result=$?
