@@ -171,15 +171,29 @@ _run_scenario() {
 	fi
 	local script_name="${pair%% *}"
 	local func_name="${pair#* }"
-	local script_path="${SCENARIOS_BASE}/${script_name}"
+	# 우선 create|delete 하위 디렉터리, 없으면 기존 flat 경로 (레이아웃 혼용·동기화 지연 대비)
+	local script_path="${SCENARIOS_BASE}/${mode}/${script_name}"
+	if [[ ! -f "$script_path" ]]; then
+		script_path="${SCENARIOS_BASE}/${script_name}"
+	fi
 
 	if [[ ! -f "$script_path" ]]; then
-		echo -e "${RED}❌ $script_name 없음 (경로: $script_path)${NC}"
+		echo -e "${RED}❌ $script_name 없음${NC}"
+		echo "   시도한 경로:"
+		echo "   - ${SCENARIOS_BASE}/${mode}/${script_name}"
+		echo "   - ${SCENARIOS_BASE}/${script_name}"
 		echo ""
 		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
 		return 1
 	fi
-	source "$script_path" 2>/dev/null || { echo -e "${RED}❌ $script_name 로드 실패${NC}"; echo ""; echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu; return 1; }
+	# source 실패 시 원인 파악을 위해 stderr 숨기지 않음 (이전 2>/dev/null 제거)
+	if ! source "$script_path"; then
+		echo -e "${RED}❌ $script_name 로드 실패${NC}"
+		echo "   사용한 경로: $script_path"
+		echo ""
+		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
+		return 1
+	fi
 	if "$func_name"; then
 		echo -e "${GREEN}✅ 시나리오 #${scenario_number} $verb_ok${NC}"
 	else
@@ -315,10 +329,10 @@ menu_loop() {
             50)
 				clear
                 echo -e "${CYAN}🗑️ 잔여 리소스 전체 삭제 스크립트 실행...${NC}\n"
-                if [[ -f "${SCENARIOS_BASE}/all_scenarios_delete.sh" ]]; then
-                    bash "${SCENARIOS_BASE}/all_scenarios_delete.sh"
+                if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
+                    bash "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh"
                 else
-                    echo -e "${RED}❌ ${SCENARIOS_BASE}/all_scenarios_delete.sh 파일이 없습니다.${NC}"
+                    echo -e "${RED}❌ ${SCENARIOS_BASE}/delete/all_scenarios_delete.sh 파일이 없습니다.${NC}"
                 fi
                 read -rp "계속하려면 Enter를 누르세요..." _
                 ;;

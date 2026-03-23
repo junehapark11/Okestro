@@ -5,7 +5,7 @@
 
 # 스크립트 디렉토리 찾기
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$(dirname "$(dirname "$SCRIPT_DIR")")" && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 cd "$PROJECT_ROOT" || exit 1
 
 # lib 경로 고정 (vl_http.sh에서 http_request, token 사용 시 필수) — repo 절대경로 + 소문자 /lib
@@ -19,10 +19,10 @@ fi
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 # HPA/VPA/Backup/BackupSchedule 삭제는 시나리오 4·5·6 delete 스크립트 함수 재사용
 # 시나리오 7 Istio 비활성화는 scenario_7_delete.sh disable_namespace_istio_injection 재사용
-source "$PROJECT_ROOT/scripts/scenarios/scenario_4_delete.sh"
-source "$PROJECT_ROOT/scripts/scenarios/scenario_5_delete.sh"
-source "$PROJECT_ROOT/scripts/scenarios/scenario_6_delete.sh"
-source "$PROJECT_ROOT/scripts/scenarios/scenario_7_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_4_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_5_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_6_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_7_delete.sh"
 
 # =============================================================================
 # 전체 시나리오 삭제 함수
