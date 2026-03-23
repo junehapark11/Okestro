@@ -35,14 +35,14 @@ show_menu() {
 	if declare -f print_header &>/dev/null 2>&1; then
 		print_header
 	fi
+	echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 메인 메뉴"
 	echo ""
-	echo "🌍 환경 설정 정보"
-	echo ""
+	echo "📌 현재 환경"
 	echo -e "  • ENVIRONMENT : ${PURPLE}${ENVIRONMENT}${NC}"
 	echo -e "  • DOMAIN      : ${PURPLE}${DOMAIN}${NC}"
 	echo -e "  • NAMESPACE   : ${PURPLE}${NAMESPACE}${NC}"
 	echo ""
-	echo "⚙️ 사전 준비"
+	echo "📌 사전 준비"
 	echo "  ℹ️ 시나리오 수행 전에 검증을 위한 환경설정을 해주세요."
 	echo "  ℹ️ 시나리오 수행 전, Biz-Cluster에서 검증용 docker/helm 이미지를 Harbor에 Push 해주세요."
 	echo ""
@@ -57,33 +57,34 @@ show_menu() {
 }
 
 show_admin_tools() {
-	echo -e "🧰 관리자 메뉴\n"
-	echo -e "  ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
-	echo -e "  ${CYAN}[101]${NC} 📋 로그 조회"
-	echo -e "  ${CYAN}[102]${NC} ⚙️ 환경 설정 변경"
-	echo -e "  ${CYAN}[0]${NC}   🔙 제품 선택으로 돌아가기"
+	echo "🛠️ 관리자 메뉴"
+	echo ""
+	echo -e " ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
+	echo -e " ${CYAN}[101]${NC} 📋 로그 조회"
+	echo -e " ${CYAN}[102]${NC} ⚙️ 환경 설정 변경"
+	echo -e " ${CYAN}[0]${NC}   🔙 제품 선택으로 돌아가기"
 	echo ""
 }
 
 show_test_scenarios() {
-	echo -e "🧪 테스트 시나리오\n"
-	echo -e "  ${CYAN}[1]${NC}  시나리오 1: 기본 리소스 생성 및 배포"
-	echo -e "  ${CYAN}[2]${NC}  시나리오 2: 배치 작업 및 스케줄"
-	echo -e "  ${CYAN}[3]${NC}  시나리오 3: 네트워크 검증"
-	echo -e "  ${CYAN}[4]${NC}  시나리오 4: HPA 오토스케일링"
-	echo -e "  ${CYAN}[5]${NC}  시나리오 5: VPA 오토스케일링"
-	echo -e "  ${CYAN}[6]${NC}  시나리오 6: 리소스 백업"
-	echo -e "  ${CYAN}[7]${NC}  시나리오 7: 서비스 메시 구성"
-	echo -e "  ${CYAN}[8]${NC}  시나리오 8: 대시보드 확인"
-	echo -e "  ${CYAN}[9]${NC}  시나리오 9: 추가 클러스터 생성 및 검증"
-	echo -e "  ${CYAN}[10]${NC} 시나리오 10: Helm 기반 MariaDB 배포 / 업그레이드 / 롤백"
-	echo -e "  ${CYAN}[11]${NC} 시나리오 11: GPU Pod 부하 테스트"
-	echo -e "  ${CYAN}[12]${NC} 시나리오 12: NFS CSI 기반 MariaDB 배포 / 업그레이드 / 롤백"
-	echo -e "  ${CYAN}[13]${NC} 시나리오 13: Grafana 연동 확인"
+	echo "📝 테스트 시나리오"
 	echo ""
-	echo -e "  ${CYAN}[50]${NC} 🧹 잔여 리소스 전체 삭제"
+	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성 및 배포"
+	echo -e " ${CYAN}[2]${NC}  S02: 배치 작업 및 스케줄"
+	echo -e " ${CYAN}[3]${NC}  S03: 네트워크 검증"
+	echo -e " ${CYAN}[4]${NC}  S04: HPA 오토스케일링"
+	echo -e " ${CYAN}[5]${NC}  S05: VPA 오토스케일링"
+	echo -e " ${CYAN}[6]${NC}  S06: 리소스 백업"
+	echo -e " ${CYAN}[7]${NC}  S07: 서비스 메시 구성"
+	echo -e " ${CYAN}[8]${NC}  S08: 대시보드 확인"
+	echo -e " ${CYAN}[9]${NC}  S09: 추가 클러스터 생성 및 검증"
+	echo -e " ${CYAN}[10]${NC} S10: Helm 기반 MariaDB 배포/업그레이드/롤백"
+	echo -e " ${CYAN}[11]${NC} S11: GPU Pod 부하 테스트"
+	echo -e " ${CYAN}[12]${NC} S12: NFS CSI 기반 MariaDB 배포/업그레이드/롤백"
+	echo -e " ${CYAN}[13]${NC} S13: Grafana 연동 확인"
 	echo ""
-	echo "----------------------------------------------------------------------------------------------------"
+	echo -e " ${CYAN}[50]${NC} 🧹 잔여 리소스 전체 삭제"
+	echo ""
 	echo ""
 }
 
@@ -95,32 +96,61 @@ go_back() {
 scen_header() {
 	local scenario_name="${1:-}"
 	clear
-	echo -e "${CYAN}==================================================================================================${NC}"
-	echo -e "💎 K8S API Automation Test\n" 
-	echo -e "${YELLOW} ➤  ${scenario_name} ${NC} \n"
-	echo -e "   ▪ Environment: $ENVIRONMENT"
-	echo -e "   ▪ Domain: $DOMAIN\n"
-	echo -e "${CYAN}==================================================================================================${NC}\n"
+	if declare -f print_header &>/dev/null 2>&1; then
+		print_header
+	fi
+	echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 시나리오 실행"
+	echo ""
+	echo "📌 현재 환경"
+	echo "  • DOMAIN      : ${DOMAIN:-}"
+	echo "  • NAMESPACE   : ${NAMESPACE:-}"
+	echo ""
+	echo -e "🎯 선택한 시나리오:"
+	echo -e "  ${PURPLE}${scenario_name:-?}${NC}"
+	echo ""
 }
 select_scenario_action() {
 	local scenario_number="$1"
 	local scenario_name="$2"
+	local action_choice
 
-	echo -e "실행할 작업을 선택해주세요:\n"
-	echo "🚀 1)  리소스 생성 (Create)"
-	echo "🗑️ 2)  리소스 삭제 (Delete)"
-	echo -e "🔙 0)  뒤로가기 \n"
-	echo -e "----------------------------------------------------------------------------------------------------\n"
+	while true; do
+		echo "----------------------------------------------------------------------------------------------------"
+		echo "👉 실행할 작업을 선택해주세요."
+		echo "----------------------------------------------------------------------------------------------------"
+		echo -e " ${CYAN}[1]${NC} 리소스 생성 (Create)"
+		echo -e " ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
+		echo ""
+		echo -e " ${CYAN}[0]${NC} 뒤로가기"
+		echo ""
 
-	read -rp "➜ 선택 > " action_choice
-	echo ""
-
-	case "$action_choice" in
-		1) run_scenario_create "$scenario_number" "$scenario_name" ;;
-		2) run_scenario_delete "$scenario_number" "$scenario_name" ;;
-		0) clear; show_menu; return 0 ;;
-		*) echo -e "${RED}❌ 잘못된 선택입니다.${NC}" ;;
-	esac
+		read -rp "Select> " action_choice
+		echo ""
+		action_choice="${action_choice//[[:space:]]/}"
+		[[ "$action_choice" == "０" ]] && action_choice="0"
+		[[ "$action_choice" == "１" ]] && action_choice="1"
+		[[ "$action_choice" == "２" ]] && action_choice="2"
+		if [[ ! "$action_choice" =~ ^[012]$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 0, 1, 2 중에서 입력해 주세요.${NC}"
+			sleep 1
+			continue
+		fi
+		case "$action_choice" in
+			1)
+				run_scenario_create "$scenario_number" "$scenario_name"
+				break
+				;;
+			2)
+				run_scenario_delete "$scenario_number" "$scenario_name"
+				break
+				;;
+			0)
+				clear
+				show_menu
+				return 0
+				;;
+		esac
+	done
 }
 
 # 시나리오 실행 공통 (create/delete 공통 루프, 경로는 SCENARIOS_BASE 기준)
@@ -175,39 +205,55 @@ run_scenario_delete() {
 	_run_scenario "$scenario_number" "$scenario_name" "delete" "삭제 완료" "삭제 실패"
 }
 
-run_scenario_1() { select_scenario_action "1" "시나리오 #1: 기본 리소스 생성 및 배포 자동화"; }
-run_scenario_2() { select_scenario_action "2" "시나리오 #2: 배치 잡 및 스케줄 자동화"; }
-run_scenario_3() { select_scenario_action "3" "시나리오 #3: 네트워킹 및 서비스 자동화"; }
-run_scenario_4() { select_scenario_action "4" "시나리오 #4: HPA 기반 오토스케일링 검증 자동화"; }
-run_scenario_5() { select_scenario_action "5" "시나리오 #5: VPA 기반 오토스케일링 검증 자동화"; }
-run_scenario_6() { select_scenario_action "6" "시나리오 #6: 리소스 백업 시나리오"; }
-run_scenario_7() { select_scenario_action "7" "시나리오 #7: 서비스 메시 구성 및 연결 확인"; }
-run_scenario_10() { select_scenario_action "10" "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"; }
-run_scenario_11() { select_scenario_action "11" "시나리오 #11: GPU 사용하는 Pod 부하 확인"; }
+run_scenario_1() { select_scenario_action "1" "S01: 기본 리소스 생성 및 배포"; }
+run_scenario_2() { select_scenario_action "2" "S02: 배치 작업 및 스케줄"; }
+run_scenario_3() { select_scenario_action "3" "S03: 네트워크 검증"; }
+run_scenario_4() { select_scenario_action "4" "S04: HPA 오토스케일링"; }
+run_scenario_5() { select_scenario_action "5" "S05: VPA 오토스케일링"; }
+run_scenario_6() { select_scenario_action "6" "S06: 리소스 백업"; }
+run_scenario_7() { select_scenario_action "7" "S07: 서비스 메시 구성"; }
+run_scenario_10() { select_scenario_action "10" "S10: Helm 기반 MariaDB 배포/업그레이드/롤백"; }
+run_scenario_11() { select_scenario_action "11" "S11: GPU Pod 부하 테스트"; }
 
 
 menu_loop() {
 	while true; do
 		show_menu
-		read -rp "선택 > " choice
+		read -rp "Select> " choice
 		echo ""
+		choice="${choice//[[:space:]]/}"
+		[[ "$choice" == "０" ]] && choice="0"
+		[[ "$choice" == "１" ]] && choice="1"
+		[[ "$choice" == "２" ]] && choice="2"
+		[[ "$choice" == "３" ]] && choice="3"
+		[[ "$choice" == "４" ]] && choice="4"
+		[[ "$choice" == "５" ]] && choice="5"
+		[[ "$choice" == "６" ]] && choice="6"
+		[[ "$choice" == "７" ]] && choice="7"
+		[[ "$choice" == "８" ]] && choice="8"
+		[[ "$choice" == "９" ]] && choice="9"
+		if [[ ! "$choice" =~ ^(0|50|100|101|102|10|11|12|13|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–13, 50, 100–102)를 입력해 주세요.${NC}"
+			sleep 1
+			continue
+		fi
 		case "$choice" in
-			1) scen_header "시나리오 #1: 기본 리소스 생성 및 배포 자동화"
-			   select_scenario_action "1" "시나리오 #1: 기본 리소스 생성 및 배포 자동화" ;;
-			2) scen_header "시나리오 #2: 배치 잡 및 스케줄"
-			   select_scenario_action "2" "시나리오 #2: 배치 잡 및 스케줄" ;;
-			3) scen_header "시나리오 #3: 네트워킹 및 서비스 자동화"
-			   select_scenario_action "3" "시나리오 #3: 네트워킹 및 서비스 자동화" ;;
-		    4) scen_header "시나리오 #4: HPA 기반 오토스케일링 검증"
-			   select_scenario_action "4" "시나리오 #4: HPA 기반 오토스케일링 검증" ;;
-			5) scen_header "시나리오 #5: VPA 기반 오토스케일링 검증"
-			   select_scenario_action "5" "시나리오 #5: VPA 기반 오토스케일링 검증" ;;
-			6) scen_header "시나리오 #6: 리소스 백업 시나리오"
-			   select_scenario_action "6" "시나리오 #6: 리소스 백업 시나리오" ;;
-			7) scen_header "시나리오 #7: 서비스 메시 구성 및 연결 확인"
-			   select_scenario_action "7" "시나리오 #7: 서비스 메시 구성 및 연결 확인" ;;
+			1) scen_header "S01: 기본 리소스 생성 및 배포"
+			   select_scenario_action "1" "S01: 기본 리소스 생성 및 배포" ;;
+			2) scen_header "S02: 배치 작업 및 스케줄"
+			   select_scenario_action "2" "S02: 배치 작업 및 스케줄" ;;
+			3) scen_header "S03: 네트워크 검증"
+			   select_scenario_action "3" "S03: 네트워크 검증" ;;
+		    4) scen_header "S04: HPA 오토스케일링"
+			   select_scenario_action "4" "S04: HPA 오토스케일링" ;;
+			5) scen_header "S05: VPA 오토스케일링"
+			   select_scenario_action "5" "S05: VPA 오토스케일링" ;;
+			6) scen_header "S06: 리소스 백업"
+			   select_scenario_action "6" "S06: 리소스 백업" ;;
+			7) scen_header "S07: 서비스 메시 구성"
+			   select_scenario_action "7" "S07: 서비스 메시 구성" ;;
 			8)
-                scen_header "시나리오 #8: 대시보드 확인"
+                scen_header "S08: 대시보드 확인"
                 echo ">> warning : [시나리오 8. 대시보드 확인]은 스크립트로 수행이 불가합니다."
                 echo -e "             직접 VIOLA UI 화면으로 확인해주세요\n"
 				echo "             >> (INT-VLA-090) 대시보드 확인"
@@ -215,7 +261,7 @@ menu_loop() {
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
 			9)
-				scen_header "시나리오 #9: 추가 클러스터 생성 및 동작 확인"
+				scen_header "S09: 추가 클러스터 생성 및 검증"
                 echo ">> Information : [시나리오 9.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
 				echo -e "  ${YELLOW}🚧 시나리오 #9: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
 				echo -e "\n  >> (INT-VLA-091) [추가 클러스터 생성 및 동작 확인1]신규 클러스터 생성"
@@ -224,10 +270,10 @@ menu_loop() {
 				echo -e "     (INT-VLA-094) [추가 클러스터 생성 및 동작 확인4]서비스 동작 확인 - db 생성 및 확인"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ ;;
-			10) scen_header "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"
-			   select_scenario_action "10" "시나리오 #10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백" ;;
+			10) scen_header "S10: Helm 기반 MariaDB 배포/업그레이드/롤백"
+			   select_scenario_action "10" "S10: Helm 기반 MariaDB 배포/업그레이드/롤백" ;;
 			11)
-				scen_header "시나리오 #11: GPU 사용하는 Pod 부하 확인"
+				scen_header "S11: GPU Pod 부하 테스트"
 			 	echo ">> Information : [시나리오 11. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
 				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n"
 				echo -e "    >> (INT-VLA-106) [gpu 사용하는 pod 부하 확인1] gpu cluster에 namespace 생성"
@@ -238,10 +284,10 @@ menu_loop() {
 				echo -e "       (INT-VLA-111) [gpu 사용하는 pod 부하 확인6] 부하 후, graph 확인2"
 				echo -e "       (INT-VLA-112) [gpu 사용하는 pod 부하 확인7] 부하 후, graph 확인3 \n"
 				sleep 5
-				select_scenario_action "11" "시나리오 #11: GPU 사용하는 Pod 부하 확인"
+				select_scenario_action "11" "S11: GPU Pod 부하 테스트"
 				;;
 			12)
-				scen_header "시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백"
+				scen_header "S12: NFS CSI 기반 MariaDB 배포/업그레이드/롤백"
 				echo ">> Information : [시나리오 12. nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백]는 3.0.4버전부터 수행 가능합니다."
 				echo -e "  ${YELLOW}🚧 시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 - 준비 중입니다.${NC} \n"
 				echo -e "  >> (INT-VLA-113) [nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백1] nfs csi 기반  MariaDB 서비스 배포"
@@ -256,7 +302,7 @@ menu_loop() {
 				read -rp "계속하려면 Enter를 누르세요..." _ 
 				;;
 			13)
-				scen_header "시나리오 #13: grafana 연동 확인"
+				scen_header "S13: Grafana 연동 확인"
 				echo ">> Information : [시나리오 13. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
 				echo -e "\n>> warning : [시나리오 13. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
                 echo -e "             직접 VIOLA UI 화면으로 확인해주세요 \n"
@@ -303,13 +349,13 @@ menu_loop() {
                 ;;
             102)
                 env_settings_menu
-                ;; 
+                local _env_menu_back=$?
+                [[ "$_env_menu_back" -eq 2 ]] && continue
+                ;;
             0) 
 			echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
 			export SUPPRESS_CLEANUP_MESSAGE=1
 			exit 0 ;;
-            *) 
-			echo -e "${RED}❌ 잘못된 선택입니다.${NC}" ;;
         esac
         echo ""
     done

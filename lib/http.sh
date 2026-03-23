@@ -8,7 +8,7 @@
 # - 공통 디버그: HTTP_DEBUG=true 시 마스킹된 curl 명령 출력
 # - eval 미사용: 배열 기반 실행만
 #
-# 의존: lib/env_check.sh (CURL_PATH, JQ_PATH), lib/ui.sh (mask_secret, 색상)
+# 의존: lib/env_check.sh (CURL_PATH, JQ_PATH), lib/ui.sh (preview_secret, 색상)
 # =============================================================================
 
 # 중복 로딩 방지

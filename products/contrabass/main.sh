@@ -28,7 +28,7 @@ cd "$PROJECT_ROOT"
 # -----------------------------------------------------------------------------
 # 2. 공통 라이브러리 로드 및 환경 검사 (제품 모듈 source 전에 필수)
 # -----------------------------------------------------------------------------
-# 공통 UI (색상, print_header, mask_secret) — 상위 lib/ui.sh 사용
+# 공통 UI (색상, print_header, preview_secret) — 상위 lib/ui.sh 사용
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
   source "$LIB_ROOT/ui.sh"
   export UI_TARGET_PRODUCT="CONTRABASS"

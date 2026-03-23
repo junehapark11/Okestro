@@ -98,8 +98,8 @@ fi
 # -----------------------------------------------------------------------------
 # 3. VL 전용 스크립트 로드
 # -----------------------------------------------------------------------------
-if [[ -f "$PROJECT_ROOT/scripts/common/env_setting.sh" ]]; then
-    source "$PROJECT_ROOT/scripts/common/env_setting.sh"
+if [[ -f "$PROJECT_ROOT/scripts/common/env_setup.sh" ]]; then
+    source "$PROJECT_ROOT/scripts/common/env_setup.sh"
 fi
 
 # 로거 공용 함수 로드
@@ -148,18 +148,22 @@ main() {
     while true; do
         # 환경 선택/초기화는 최초 1회 또는 ENVIRONMENT가 비었을 때만 수행
         if [[ -z "$ENV_BOOTED" || -z "$ENVIRONMENT" ]]; then
-            select_environment
-            # 최신 env 값을 다시 로드 (TOKEN/X_PROVIDER_ID 등 최신화)
-            source "$script_dir/config/env.sh"
-            
-            case "$ENVIRONMENT" in
-                "Auth")
-                    setup_auth_environment
-                    ;;
-                "Bearer")
-                    setup_bearer_environment
-                    ;;
-            esac
+            # setup_* 에서 [0]으로 ENVIRONMENT 를 비우면 인증 선택 화면으로 다시 진입
+            while true; do
+                select_environment
+                # 최신 env 값을 다시 로드 (TOKEN/X_PROVIDER_ID 등 최신화)
+                source "$script_dir/config/env.sh"
+
+                case "$ENVIRONMENT" in
+                    "Auth")
+                        setup_auth_environment
+                        ;;
+                    "Bearer")
+                        setup_bearer_environment
+                        ;;
+                esac
+                [[ -n "${ENVIRONMENT:-}" ]] && break
+            done
             export ENV_BOOTED="true"
         fi
         

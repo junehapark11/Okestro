@@ -138,6 +138,16 @@ get_domain_base() {
   fi
 }
 
+# CONTRABASS DOMAIN: 콘솔 URL 형태 (http(s) + /v1/ 포함) — BF/CEPH 베이스 파생과 동일 조건
+is_valid_contrabass_domain() {
+  local d="$1"
+  [[ -z "$d" ]] && return 1
+  [[ "$d" == *[[:space:]]* ]] && return 1
+  [[ "$d" != http://* && "$d" != https://* ]] && return 1
+  [[ "$d" != *"/v1/"* ]] && return 1
+  return 0
+}
+
 # 단일 변수 env.sh 반영. USER_ID/PASSWORD_BASE64는 첫 매칭만 갱신
 write_single_var_to_env_file() {
   local var_name="$1"
@@ -384,7 +394,9 @@ input_env_values() {
     read -r -p "Enter 키를 누르면 메뉴로 돌아갑니다. "
     return 100
   fi
-  
+
+  # CONTRABASS: 첫 변수 입력에서 [b] → 인증 모드 선택으로 복귀 (continue 2)
+  while true; do
   local auth_mode=""
   if [[ "$product" == "CONTRABASS" ]]; then
     while true; do
@@ -506,7 +518,6 @@ input_env_values() {
   fi
   
   local i=0
-  while true; do
   while [[ $i -lt ${#vars[@]} ]]; do
     local var="${vars[$i]}"
     local current_val=""
@@ -641,10 +652,10 @@ input_env_values() {
       echo ""
     fi
     
-    echo "💡 [Enter]: 현재값 유지"
-    echo "   [입력]: 새값 변경"
-    echo "   [b]: 이전 항목으로"
-    echo "   [q]: 취소"
+    echo -e "💡 ${CYAN}[Enter]${NC}: 현재값 유지"
+    echo -e "   ${CYAN}[입력]${NC}: 새값 변경"
+    echo -e "   ${CYAN}[b]${NC}: 이전 항목으로"
+    echo -e "   ${CYAN}[q]${NC}: 취소"
     echo ""
     
     echo -e -n "✏️  ${BLUE}${var}${NC} > "
@@ -654,9 +665,21 @@ input_env_values() {
       echo "❌ 입력이 취소되었습니다."
       return 100
     elif [[ "$input" == "b" || "$input" == "B" ]]; then
-      ((i--))
-      [[ $i -lt 0 ]] && i=0
+      if [[ $i -eq 0 && "$product" == "CONTRABASS" ]]; then
+        continue 2
+      elif [[ $i -gt 0 ]]; then
+        ((i--))
+      fi
     elif [[ -n "$input" ]]; then
+      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]] && ! is_valid_contrabass_domain "$input"; then
+        echo ""
+        echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
+        echo "   • https:// 또는 http:// 로 시작해야 합니다."
+        echo "   • DOMAIN 설정 가이드를 확인하세요."
+        echo ""
+        sleep 2
+        continue
+      fi
       set_env_var "$var" "$input"
       write_single_var_to_env_file "$var"
       ((i++))

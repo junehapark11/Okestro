@@ -1,17 +1,12 @@
 #!/bin/bash
-# vl_env_flow.sh - Auth/Bearer 환경 선택 및 설정
-# 의존: lib/ui.sh, lib/env_check.sh, lib/token.sh (update_env_var_impl)
+# Viola — Auth/Bearer 선택 전후 흐름 (의존: lib/ui.sh, lib/env_check.sh, lib/token.sh)
 
 _DEPS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _DEPS_PROJECT_ROOT="$(cd "${_DEPS_SCRIPT_DIR}/../.." && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}"
 
-# update_env_var_impl: lib/token.sh에서 제공 (main.sh에서 token.sh 먼저 로드)
-
-# --- Auth / Bearer 환경 설정 ---
+# Auth: DOMAIN 정리 후 TOKEN 없으면 마법사만, 있으면 1·2·0(한 자리) 메뉴
 setup_auth_environment() {
-    echo "🔐 Auth 환경 설정 중..."
-
     if [[ "$DOMAIN" == "$DOMAIN_AUTH" ]] || [[ -z "$DOMAIN" ]]; then
         export DOMAIN="$DOMAIN_AUTH"
     else
@@ -19,9 +14,10 @@ setup_auth_environment() {
     fi
 
     if [[ -z "$TOKEN" ]]; then
-        echo -e "${YELLOW}⚠️ Auth 환경에서는 TOKEN이 필요합니다.${NC}"
+        echo "📍 제품: VIOLA ｜ 인증방식: Auth ｜ 환경 설정"
         echo ""
-        echo -e ">> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
+        echo -e "${YELLOW}⚠️ TOKEN이 설정되어 있지 않습니다.${NC}"
+        echo -e "${LIGHT_CYAN}   환경 설정 화면으로 이동합니다.${NC}"
         sleep 6
         if declare -f env_settings_menu >/dev/null 2>&1; then
             env_settings_menu
@@ -32,35 +28,74 @@ setup_auth_environment() {
             echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
         fi
     else
-        if declare -f mask_secret >/dev/null 2>&1; then
-            local preview
-            preview=$(mask_secret "$TOKEN")
-            echo "   - TOKEN이 설정되어 있습니다: $preview"
-        else
-            echo "   - TOKEN이 설정되어 있습니다: ${TOKEN:0:10}...${TOKEN: -10}"
-        fi
-        echo ""
-        read -rp ">> 현 환경설정을 유지하시겠습니까? [1] 유지  [2] 변경 > " auth_keep
-        if [[ "$auth_keep" == "2" ]]; then
-            echo -e "\n>> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
-            sleep 2
-            if declare -f env_settings_menu >/dev/null 2>&1; then
-                env_settings_menu
-                if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]]; then
-                    source "${SCRIPT_DIR}/config/env.sh"
-                fi
-            else
-                echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
+        while true; do
+            clear
+            if declare -f print_header &>/dev/null 2>&1; then
+                print_header
             fi
-        fi
+            local _esm_ret=0
+            echo "📍 제품: VIOLA ｜ 인증방식: Auth ｜ 환경 설정"
+            echo ""
+            local preview
+            preview=$(preview_secret "$TOKEN")
+            printf '   - TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$preview" "${NC}"
+            echo ""
+            echo -e " ${CYAN}[1]${NC} 새로운 설정 적용"
+            echo -e " ${CYAN}[2]${NC} 기존 설정 유지"
+            echo ""
+            echo -e " ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
+            echo ""
+            read -rp "Select> " auth_keep
+            auth_keep="${auth_keep//[[:space:]]/}"
+            [[ "$auth_keep" == "０" ]] && auth_keep="0"
+            [[ "$auth_keep" == "１" ]] && auth_keep="1"
+            [[ "$auth_keep" == "２" ]] && auth_keep="2"
+            if [[ ! "$auth_keep" =~ ^[012]$ ]]; then
+                echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+                sleep 1
+                continue
+            fi
+            case "$auth_keep" in
+                1)
+                    echo -e "\n>> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
+                    sleep 2
+                    if declare -f env_settings_menu >/dev/null 2>&1; then
+                        env_settings_menu
+                        _esm_ret=$?
+                        if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]]; then
+                            source "${SCRIPT_DIR}/config/env.sh"
+                        fi
+                        if [[ "$_esm_ret" -eq 2 ]]; then
+                            continue
+                        fi
+                    else
+                        echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
+                    fi
+                    break
+                    ;;
+                2)
+                    break
+                    ;;
+                0)
+                    unset ENVIRONMENT
+                    echo -e "\n${LIGHT_CYAN}🔙 인증 환경 선택으로 돌아갑니다.${NC}"
+                    sleep 2
+                    return 0
+                    ;;
+                *)
+                    echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+                    sleep 1
+                    ;;
+            esac
+        done
     fi
 
     echo -e "\n${GREEN}✅ Auth 환경 준비 완료${NC}"
     sleep 3
 }
 
+# Bearer: TOKEN 비우고 ACCESS_TOKEN 없으면 마법사만, 있으면 Auth와 동일 1·2·0 메뉴
 setup_bearer_environment() {
-    echo "🛡️ Bearer 환경 설정 중..."
     if [[ "$DOMAIN" == "$DOMAIN_AUTH" ]] || [[ -z "$DOMAIN" ]]; then
         export DOMAIN="$DOMAIN_AUTH"
     else
@@ -69,9 +104,10 @@ setup_bearer_environment() {
     export TOKEN=""
 
     if [[ -z "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
-        echo -e "${YELLOW}⚠️ Bearer 환경에서는 ACCESS_TOKEN이 필요합니다.${NC}"
+        echo "📍 제품: VIOLA ｜ 인증방식: Bearer ｜ 환경 설정"
         echo ""
-        echo -e ">> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
+        echo -e "${YELLOW}⚠️ ACCESS_TOKEN이 설정되어 있지 않습니다.${NC}"
+        echo -e "${LIGHT_CYAN}   환경 설정 화면으로 이동합니다.${NC}"
         sleep 6
         if declare -f env_settings_menu >/dev/null 2>&1; then
             env_settings_menu
@@ -82,52 +118,96 @@ setup_bearer_environment() {
             echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
         fi
     else
-        local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
-        if declare -f mask_secret >/dev/null 2>&1; then
-            local preview
-            preview=$(mask_secret "$_jwt")
-            echo "   - ACCESS_TOKEN이 설정되어 있습니다: $preview"
-        else
-            echo "   - ACCESS_TOKEN이 설정되어 있습니다: ${_jwt:0:10}...${_jwt: -10}"
-        fi
-        echo ""
-        read -rp ">> 현 환경설정을 유지하시겠습니까? [1] 유지  [2] 변경 > " bearer_keep
-        if [[ "$bearer_keep" == "2" ]]; then
-            echo -e "\n>> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
-            sleep 2
-            if declare -f env_settings_menu >/dev/null 2>&1; then
-                env_settings_menu
-                if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]]; then
-                    source "${SCRIPT_DIR}/config/env.sh"
-                fi
-            else
-                echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
+        while true; do
+            clear
+            if declare -f print_header &>/dev/null 2>&1; then
+                print_header
             fi
-        fi
+            local _esm_ret=0
+            echo "📍 제품: VIOLA ｜ 인증방식: Bearer ｜ 환경 설정"
+            echo ""
+            local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
+            local preview
+            preview=$(preview_secret "$_jwt")
+            printf '   - ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$preview" "${NC}"
+            echo ""
+            echo -e " ${CYAN}[1]${NC} 새로운 설정 적용"
+            echo -e " ${CYAN}[2]${NC} 기존 설정 유지"
+            echo ""
+            echo -e " ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
+            echo ""
+            read -rp "Select> " bearer_keep
+            bearer_keep="${bearer_keep//[[:space:]]/}"
+            [[ "$bearer_keep" == "０" ]] && bearer_keep="0"
+            [[ "$bearer_keep" == "１" ]] && bearer_keep="1"
+            [[ "$bearer_keep" == "２" ]] && bearer_keep="2"
+            if [[ ! "$bearer_keep" =~ ^[012]$ ]]; then
+                echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+                sleep 1
+                continue
+            fi
+            case "$bearer_keep" in
+                1)
+                    echo -e "\n>> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
+                    sleep 2
+                    if declare -f env_settings_menu >/dev/null 2>&1; then
+                        env_settings_menu
+                        _esm_ret=$?
+                        if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]]; then
+                            source "${SCRIPT_DIR}/config/env.sh"
+                        fi
+                        if [[ "$_esm_ret" -eq 2 ]]; then
+                            continue
+                        fi
+                    else
+                        echo -e "${YELLOW}메뉴에서 102번을 선택해 환경 설정을 진행해주세요.${NC}"
+                    fi
+                    break
+                    ;;
+                2)
+                    break
+                    ;;
+                0)
+                    unset ENVIRONMENT
+                    echo -e "\n${LIGHT_CYAN}🔙 인증 환경 선택으로 돌아갑니다.${NC}"
+                    sleep 2
+                    return 0
+                    ;;
+                *)
+                    echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+                    sleep 1
+                    ;;
+            esac
+        done
     fi
     echo -e "\n${GREEN}✅ Bearer 환경 준비 완료${NC}"
     sleep 4
 }
 
-# --- 환경 선택 (Auth/Bearer) ---
+# ENVIRONMENT를 Auth/Bearer로 확정; 0은 제품 선택으로 돌아가며 exit 0
 select_environment() {
     while [[ -z "$ENVIRONMENT" ]]; do
         clear
         if declare -f print_header &>/dev/null 2>&1; then
             print_header
         fi
-        echo -e "${CYAN}====================================================================${NC}\n"
-        echo -e " 💎 K8S API Automation Test "
-        echo -e "   ➤ 실행할 인증 환경을 아래에서 선택해주세요.\n"
-        echo -e "${CYAN}====================================================================${NC}\n"
-
-        echo -e "${CYAN} [1]${NC} Auth  ${CYAN}(Cookie Token)${NC}   - CMP version"
-        echo -e "${CYAN} [2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
+        echo "📍 제품: VIOLA ｜ 인증 환경 선택"
         echo ""
-        echo -e "${CYAN} [0]${NC} 🔙 제품 선택으로 돌아가기"
-
-        echo -e "\n${CYAN}--------------------------------------------------------------------${NC}"
-        read -rp "➜ Select Env > " env_choice
+        echo -e " ${CYAN}[1]${NC} Auth ${CYAN}(Cookie Token)${NC}          - CMP version"
+        echo -e " ${CYAN}[2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
+        echo ""
+        echo -e " ${CYAN}[0]${NC} 🔙 제품 선택으로 돌아가기"
+        echo ""
+        read -rp "Select> " env_choice
+        env_choice="${env_choice//[[:space:]]/}"
+        [[ "$env_choice" == "０" ]] && env_choice="0"
+        [[ "$env_choice" == "１" ]] && env_choice="1"
+        [[ "$env_choice" == "２" ]] && env_choice="2"
+        if [[ ! "$env_choice" =~ ^[012]$ ]]; then
+            echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+            sleep 1
+            continue
+        fi
         echo ""
 
         case "$env_choice" in
@@ -159,19 +239,23 @@ select_environment() {
                 fi
                 exit 0
                 ;;
-            *) echo -e "${RED}⚠ 잘못된 입력입니다!${NC}"
-            sleep 1 ;;
+            *)
+                echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+                sleep 1
+                ;;
         esac
     done
 
     export ENVIRONMENT
-    echo -e "${GREEN}✅ 선택된 환경: $ENVIRONMENT${NC}"
     log_execution "환경 선택" "$ENVIRONMENT 환경 선택 완료"
-    echo ""
+    clear
+    if declare -f print_header &>/dev/null 2>&1; then
+        print_header
+    fi
     return 0
 }
 
-# --- 종료 시 정리 ---
+# 종료 시 Bearer 토큰 데몬 정리 후 프로세스 종료
 cleanup_on_exit() {
     if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
         stop_token_refresh_daemon

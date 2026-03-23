@@ -10,6 +10,19 @@ export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_contrabass.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
 
+# 메뉴 표시용: env.sh에 ENVIRONMENT가 없으면 인증 방식으로 추론 (Contrabass는 Viola와 달리 ENVIRONMENT 미기본)
+_cb_contrabass_env_display() {
+  if [[ -n "${ENVIRONMENT:-}" ]]; then
+    printf '%s' "$ENVIRONMENT"
+  elif [[ -n "${ACCESS_TOKEN:-}" ]]; then
+    printf '%s' "ACCESS_TOKEN"
+  elif [[ -n "${COOKIE_HEADER:-}" ]]; then
+    printf '%s' "COOKIE_HEADER"
+  else
+    printf '%s' "?"
+  fi
+}
+
 start_contrabass_token_daemon() {
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         token_print_already_running "$TOKEN_REFRESH_PID"
@@ -78,18 +91,15 @@ contrabass_main() {
   while true; do
     [[ "${_CB_FIRST_MENU:-true}" == "true" ]] && { sleep 5; _CB_FIRST_MENU=false; }
     clear
-    print_header "CONTRABASS 3.0.4 > $ENVIRONMENT MODE"
-    cat <<EOF
-----------------------------------------------------------------------
-▶ MAIN MENU > CONTRABASS 3.0.4 TEST > Select Env > $ENVIRONMENT MODE
-
- 1) Create Resources
- 2) Delete Resources
- 3) Clear ids.contrabass.env
- 4) Back
- 0) Exit Test
-----------------------------------------------------------------------
-EOF
+    print_header
+    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(_cb_contrabass_env_display) ｜ 메인 메뉴"
+    echo ""
+    echo -e " ${CYAN}[1]${NC} Create Resources"
+    echo -e " ${CYAN}[2]${NC} Delete Resources"
+    echo -e " ${CYAN}[3]${NC} Clear ids.contrabass.env"
+    echo -e " ${CYAN}[4]${NC} Back"
+    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo ""
 
     read -rp "Select > " choice
     echo ""
@@ -103,24 +113,22 @@ EOF
       2)
         start_contrabass_token_daemon
         clear
-        print_header "CONTRABASS 3.0.4 > Delete Resources"
+        print_header
         while true; do
-          cat <<EOF
-----------------------------------------------------------------------
-▶ MAIN MENU > CONTRABASS 3.0.4 TEST > Select Env > $ENVIRONMENT MODE > Delete Resources
-
- 1) Delete All Resources
- 2) Delete Preconditions Only
- 3) Delete Nova Only
- 4) Delete Cinder Only
- 5) Delete Octavia Only
- 6) Delete Barbican Only
- 7) Delete Keystone Only
- 8) Delete Swift Only
- 9) Back
- 0) Exit Test
-----------------------------------------------------------------------
-EOF
+          echo ""
+          echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(_cb_contrabass_env_display) ｜ Delete Resources"
+          echo ""
+          echo -e " ${CYAN}[1]${NC} Delete All Resources"
+          echo -e " ${CYAN}[2]${NC} Delete Preconditions Only"
+          echo -e " ${CYAN}[3]${NC} Delete Nova Only"
+          echo -e " ${CYAN}[4]${NC} Delete Cinder Only"
+          echo -e " ${CYAN}[5]${NC} Delete Octavia Only"
+          echo -e " ${CYAN}[6]${NC} Delete Barbican Only"
+          echo -e " ${CYAN}[7]${NC} Delete Keystone Only"
+          echo -e " ${CYAN}[8]${NC} Delete Swift Only"
+          echo -e " ${CYAN}[9]${NC} Back"
+          echo -e " ${CYAN}[0]${NC} Exit Test"
+          echo ""
           read -rp "Select Delete Option > " delete_choice
           echo ""
           

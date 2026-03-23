@@ -1,19 +1,13 @@
 #!/bin/bash
-# =============================================================================
-# lib/ui.sh - 공통 UI: 색상, 헤더, 민감정보 마스킹
-# =============================================================================
-# 제품(cb, vl) 공통. source 시 ENABLE_COLORS, 터미널 지원 여부로 색상 활성화.
-# =============================================================================
+# lib/ui.sh — 공통 UI: ANSI 색상, print_header, preview_secret (Contrabass / Viola)
+# TTY·tput 기준으로 ENABLE_COLORS 자동 결정(미설정 시).
 
-# 중복 로딩 방지
 if [[ "${LIB_UI_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export LIB_UI_LOADED="true"
 
-# -----------------------------------------------------------------------------
-# 스크립트 버전 (lib/VERSION 상단 버전 사용, 미설정 시에만)
-# -----------------------------------------------------------------------------
+# SCRIPT_VERSION 미설정 시 lib/VERSION 첫 줄 사용
 if [[ -z "${SCRIPT_VERSION:-}" ]]; then
   _ui_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if [[ -f "$_ui_dir/VERSION" ]]; then
@@ -23,9 +17,7 @@ if [[ -z "${SCRIPT_VERSION:-}" ]]; then
   unset -v _ui_dir _v
 fi
 
-# -----------------------------------------------------------------------------
-# 색상
-# -----------------------------------------------------------------------------
+# ANSI 색 변수 (ENABLE_COLORS=false 이면 빈 문자열)
 if [[ -z "${ENABLE_COLORS:-}" ]]; then
   ENABLE_COLORS="false"
   if [[ -t 1 ]] && command -v tput >/dev/null 2>&1; then
@@ -59,37 +51,28 @@ else
   export LIGHT_BLUE='' LIGHT_MAGENTA='' LIGHT_CYAN=''
 fi
 
-# -----------------------------------------------------------------------------
-# 민감정보 마스킹 (토큰 등 표시용)
-# -----------------------------------------------------------------------------
-mask_secret() {
+# preview_secret — 터미널용 축약 표시(앞·뒤 길이 + …). 해시/암호화 아님.
+# 길이: SECRET_PREVIEW_HEAD_LEN, SECRET_PREVIEW_TAIL_LEN (기본 25). 짧으면 전체 출력.
+preview_secret() {
   local s="$1"
   if [[ -z "$s" ]]; then
     echo "(empty)"
     return
   fi
+  local h="${SECRET_PREVIEW_HEAD_LEN:-25}"
+  local t="${SECRET_PREVIEW_TAIL_LEN:-25}"
+  [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=25
+  [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=25
   local len=${#s}
-  if (( len <= 20 )); then
+  local max=$(( h + 3 + t ))
+  if (( len <= max )); then
     echo "$s"
   else
-    local start=${s:0:10}
-    local end=${s: -10}
-    echo "${start}...${end}"
+    echo "${s:0:$h}...${s: -$t}"
   fi
 }
 
-# -----------------------------------------------------------------------------
-# 공통 헤더 (cb / vl 공통)
-# 사용: print_header   (인자는 사용하지 않음, 기존 호환용으로 받기만 함)
-# 환경변수(선택):
-#   UI_SUITE_TITLE           상단 제목 (기본: API Automation Test Suite)
-#   UI_SUPPORTED_PRODUCTS    지원 제품 목록 (기본: CONTRABASS · VIOLA)
-#   UI_TARGET_PRODUCT        현재 제품 (CONTRABASS / VIOLA) — 각 main.sh에서 설정
-#   UI_SUB_HEADER            print_header 밑 고정 서브헤더 (미설정 시 UI_TARGET_PRODUCT로 자동 매핑)
-#   SCRIPT_VERSION           스크립트 버전 (예: 3.1.0)
-#   AUTHOR_TEAM              유지보수 팀 (예: BQA Team)
-# -----------------------------------------------------------------------------
-# 제품별 서브헤더 기본값 (UI_SUB_HEADER 미설정 시 자동 적용)
+# UI_SUB_HEADER 없을 때 UI_TARGET_PRODUCT 에 따라 서브헤더 문자열
 _ui_sub_header_for_product() {
   case "${UI_TARGET_PRODUCT:-}" in
     CONTRABASS) echo "CONTRABASS SDS+ API TEST MENU" ;;
@@ -98,6 +81,8 @@ _ui_sub_header_for_product() {
     *)          echo "" ;;
   esac
 }
+
+# print_header — 상단 배너(제목·지원 제품·타깃·버전·유지보수). UI_* / SCRIPT_VERSION / AUTHOR_TEAM 으로 설정.
 print_header() {
   local suite="${UI_SUITE_TITLE:-API Automation Test Suite}"
   local supported="${UI_SUPPORTED_PRODUCTS:-CONTRABASS · VIOLA}"
