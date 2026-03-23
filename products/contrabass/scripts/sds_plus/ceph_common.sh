@@ -14,9 +14,10 @@ _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
 ENV_FILE="$_ROOT/config/env.sh"
 
-# 공통 lib: LIB_ROOT(상위 automation-unified/lib) 우선, 없으면 _ROOT/../lib, _ROOT/lib
+# 공통 lib: LIB_ROOT(상위 automation-unified/lib) 우선, 없으면 _ROOT/../../lib, _ROOT/lib
+# _ROOT = products/contrabass, repo root lib = _ROOT/../../lib
 _LIB="${LIB_ROOT:-}"
-[[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../lib" 2>/dev/null && pwd)"
+[[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$_ROOT/lib"
 
 # 공통 함수 로드 (env_check → http) 후 lib/http.sh 로드
@@ -24,8 +25,16 @@ source "$_LIB/env_check.sh"
 if [[ -f "$_LIB/http.sh" ]]; then
   source "$_LIB/http.sh"
 fi
-if [[ -f "$_LIB/token.sh" ]]; then
-  source "$_LIB/token.sh"
+# 토큰: lib/token_cli.sh 가 진입점 — cb_common 과 같이 여기서는 token.sh 직접 로드하지 않음.
+# get_jwt_claim 등이 필요하면 main.sh 선로드 또는 아래 분기 (token_cli와 동일하게 token.sh만)
+if ! declare -f get_jwt_claim &>/dev/null; then
+  if [[ -f "$_LIB/token_cli.sh" && -f "$_LIB/token.sh" ]]; then
+    unset LIB_TOKEN_LOADED
+    source "$_LIB/token.sh"
+  elif [[ -f "$_LIB/token.sh" ]]; then
+    unset LIB_TOKEN_LOADED
+    source "$_LIB/token.sh"
+  fi
 fi
 
 # =============================================================================

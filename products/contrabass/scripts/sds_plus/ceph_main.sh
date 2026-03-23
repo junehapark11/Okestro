@@ -8,63 +8,34 @@ CEPH_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
 
+export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}"
+export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
+export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CEPH_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
+
+# 토큰 갱신 데몬: lib/token.sh 의 start_token_daemon / stop_token_daemon (cb_main 과 동일 패턴)
+start_ceph_token_daemon() {
+  export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}"
+  export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
+  export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CEPH_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
+  start_token_daemon
+}
+
+stop_ceph_token_daemon() {
+  if [[ -z "${TOKEN_REFRESH_PID:-}" ]] && [[ -f "$LOG_ROOT/token_daemon_ceph.pid" ]]; then
+    TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_ceph.pid" 2>/dev/null)
+  fi
+  stop_token_daemon "$LOG_ROOT" "token_cli.sh daemon"
+}
+
 # 공통 UI (상위 lib/ui.sh — 공통화된 모듈)
-if [[ -f "$CEPH_ROOT/../lib/ui.sh" ]]; then
-  source "$CEPH_ROOT/../lib/ui.sh"
+# CEPH_ROOT = products/contrabass, repo root lib = CEPH_ROOT/../../lib
+if [[ -f "$CEPH_ROOT/../../lib/ui.sh" ]]; then
+  source "$CEPH_ROOT/../../lib/ui.sh"
   export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1}"
   export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 fi
-
-# =============================================================================
-# 토큰 갱신 데몬 관리 함수
-# =============================================================================
-
-# 토큰 갱신 데몬 시작
-start_ceph_token_daemon() {
-    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
-        echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
-        return 0
-    fi
-        
-    echo "🔑 토큰 최초 발급..."
-    bash "$CEPH_SCRIPT_DIR/ceph_token_refresh.sh" issue
-    
-    if [[ $? -eq 0 ]]; then
-        source "$CEPH_ROOT/config/env.sh"
-        nohup bash "$CEPH_SCRIPT_DIR/ceph_token_refresh.sh" daemon >/dev/null 2>&1 &
-        export TOKEN_REFRESH_PID=$!
-        mkdir -p "$LOG_ROOT"
-        echo "$TOKEN_REFRESH_PID" > "$LOG_ROOT/token_daemon_ceph.pid"
-        echo "✅ 토큰 자동 갱신 시작 (PID: $TOKEN_REFRESH_PID)"
-        echo "   - 갱신 주기: 480초 (8분)"
-    else
-        echo "❌ 토큰 발급 실패. 토큰 데몬을 사용할 수 없습니다."
-        return 1
-    fi
-}
-
-# 토큰 갱신 데몬 중지
-stop_ceph_token_daemon() {
-    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$LOG_ROOT/token_daemon_ceph.pid" ]]; then
-        TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_ceph.pid" 2>/dev/null)
-    fi
-    
-    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
-        kill "$TOKEN_REFRESH_PID" 2>/dev/null
-        echo "⏹️  토큰 자동 갱신 중지 (PID: $TOKEN_REFRESH_PID)"
-        unset TOKEN_REFRESH_PID
-    fi
-    
-    if [[ -f "$LOG_ROOT/token_daemon_ceph.pid" ]]; then
-        rm -f "$LOG_ROOT/token_daemon_ceph.pid"
-    fi
-    
-    echo "🧹 [TOKEN] Cleaning up token logs..."
-    if [[ -f "$LOG_ROOT/token.log" ]]; then
-        rm -f "$LOG_ROOT/token.log"
-        echo "✅ Token log cleaned"
-    fi
-}
 
 # =============================================================================
 # Create 메뉴 (Cluster / Block / Object / File)
@@ -291,7 +262,23 @@ select_ceph_provider() {
   else
     JQ_CMD="jq"
   fi
-  [[ -f "$CEPH_ROOT/../lib/token.sh" ]] && source "$CEPH_ROOT/../lib/token.sh"
+  _CEPH_LIB="${LIB_ROOT:-$(cd "$CEPH_ROOT/../../lib" 2>/dev/null && pwd)}"
+  if ! declare -f get_jwt_claim &>/dev/null; then
+    if [[ -f "$_CEPH_LIB/token_cli.sh" && -f "$_CEPH_LIB/token.sh" ]]; then
+      unset LIB_TOKEN_LOADED
+      source "$_CEPH_LIB/token.sh"
+    elif [[ -f "$_CEPH_LIB/token.sh" ]]; then
+      unset LIB_TOKEN_LOADED
+      source "$_CEPH_LIB/token.sh"
+    fi
+  fi
+  if [[ -f "$_CEPH_LIB/token_cli.sh" ]]; then
+    export TOKEN_ENV_FILE="$CEPH_ROOT/config/env.sh"
+    export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+    export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
+    bash "$_CEPH_LIB/token_cli.sh" ensure_valid_token 2>/dev/null || true
+    source "$CEPH_ROOT/config/env.sh"
+  fi
 
   # JWT에서 sessionId 추출 (ACCESS_TOKEN이 있는 경우)
   local session_id=""

@@ -95,9 +95,10 @@ bf_main() {
   
   source "$CONTRA_ENV_FILE"
   
-  # 공통 함수 로드 (LIB_ROOT 또는 BF_ROOT/../lib의 env_check.sh 사용)
+  # 공통 함수 로드 (LIB_ROOT 또는 BF_ROOT/../../lib의 env_check.sh 사용)
+  # BF_ROOT = products/contrabass, repo root lib = BF_ROOT/../../lib
   _BF_LIB="${LIB_ROOT:-}"
-  [[ -z "$_BF_LIB" || ! -f "$_BF_LIB/env_check.sh" ]] && _BF_LIB="$(cd "$BF_ROOT/../lib" 2>/dev/null && pwd)"
+  [[ -z "$_BF_LIB" || ! -f "$_BF_LIB/env_check.sh" ]] && _BF_LIB="$(cd "$BF_ROOT/../../lib" 2>/dev/null && pwd)"
   [[ -z "$_BF_LIB" || ! -f "$_BF_LIB/env_check.sh" ]] && _BF_LIB="$BF_ROOT/lib"
   source "$_BF_LIB/env_check.sh"
   
@@ -328,8 +329,8 @@ test_admin_login() {
       CURL_OPTS+=(-H "X-Provider-Id: $BF_PROVIDER_ID")
     fi
     
-    # 인증 헤더 추가
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+    # 인증 헤더 추가 (Bearer 우선)
+    if [[ -n "$ACCESS_TOKEN" ]]; then
       CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
     elif [[ -n "$COOKIE_HEADER" ]]; then
       CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")

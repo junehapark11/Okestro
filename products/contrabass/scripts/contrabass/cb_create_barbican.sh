@@ -65,8 +65,8 @@ create_barbican_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
       elif [[ -n "$COOKIE_HEADER" ]]; then
         CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
@@ -85,8 +85,9 @@ create_barbican_resources() {
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER PROVIDER_ID
     
     # 💡 STEP 3: 토큰 유효성 확인
-    # COOKIE_HEADER가 있으면 토큰 발급 생략
-    if [[ -n "$COOKIE_HEADER" ]]; then
+    if [[ -n "$ACCESS_TOKEN" ]]; then
+      echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
+    elif [[ -n "$COOKIE_HEADER" ]]; then
       echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
@@ -185,8 +186,8 @@ create_barbican_resources() {
       -H "X-Provider-Id: $PROVIDER_ID"
     )
     
-    # 인증 헤더 추가 (CURL_OPTS와 동일하게)
-    if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+    # 인증 헤더 추가 (Bearer 우선)
+    if [[ -n "$ACCESS_TOKEN" ]]; then
       multipart_opts+=(-H "Authorization: Bearer $ACCESS_TOKEN")
     elif [[ -n "$COOKIE_HEADER" ]]; then
       multipart_opts+=(-H "Cookie: $COOKIE_HEADER")

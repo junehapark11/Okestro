@@ -7,8 +7,8 @@ set +e
 set -u
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# products/contrabass/scripts/contrabass → ../../../lib
-_LIB="$(cd "$_SCRIPT_DIR/../../../lib" 2>/dev/null && pwd)"
+# products/contrabass/scripts/contrabass → ../../../../lib (repo root lib)
+_LIB="$(cd "$_SCRIPT_DIR/../../../../lib" 2>/dev/null && pwd)"
 
 if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
   _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$_SCRIPT_DIR")")}"

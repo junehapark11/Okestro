@@ -29,6 +29,8 @@ Contrabass 3.0.4 서비스 설치 후 QA api 자동화 테스트 도구입니다
 
 ## 📁 프로젝트 구조
 
+실제 스크립트 위치: `products/contrabass/scripts/contrabass/`
+
 ```
 contrabass-3.0.4-automation/
 ├── main.sh                              # 전체 실행 진입점

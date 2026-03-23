@@ -11,9 +11,10 @@ _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
 ENV_FILE="$_ROOT/config/env.sh"
 
-# lib 경로 (LIB_ROOT → _ROOT/../lib → _ROOT/lib 순)
+# lib 경로 (LIB_ROOT → _ROOT/../../lib → _ROOT/lib 순)
+# _ROOT = products/contrabass, repo root lib = _ROOT/../../lib
 _LIB="${LIB_ROOT:-}"
-[[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../lib" 2>/dev/null && pwd)"
+[[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$_ROOT/lib"
 
 # env_check, http 로드

@@ -49,8 +49,8 @@ create_preconditions() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env에 남은 COOKIE_HEADER가 있어도 Contrabass API는 Bearer 필요)
+      if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
       elif [[ -n "$COOKIE_HEADER" ]]; then
         CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
@@ -68,9 +68,10 @@ create_preconditions() {
     source "$_ROOT/config/env.sh"
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
-    # 💡 STEP 3: 토큰 유효성 확인
-    # COOKIE_HEADER가 있으면 토큰 발급 생략
-    if [[ -n "$COOKIE_HEADER" ]]; then
+    # 💡 STEP 3: 토큰 유효성 확인 (Bearer가 있으면 Cookie 잔여값과 무관하게 API는 Bearer 사용)
+    if [[ -n "$ACCESS_TOKEN" ]]; then
+      echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
+    elif [[ -n "$COOKIE_HEADER" ]]; then
       echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
@@ -545,6 +546,7 @@ create_preconditions() {
   try_step "🖼️ [10] 이미지 메타데이터 추가 (qemu 활성화)" add_image_metadata
 
   # 결과를 ids.env 파일에 저장
+  mkdir -p "$(dirname "$IDS_FILE")"
   echo "" >> "$IDS_FILE"
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Enhanced Preconditions created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"

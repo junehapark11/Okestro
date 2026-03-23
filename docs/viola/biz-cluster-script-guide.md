@@ -5,14 +5,16 @@ Biz 클러스터 노드에서 실행하는 스크립트 모음입니다.
 
 **실행 환경**: Biz 클러스터 노드에서 **root 권한** 실행 권장 (예: `sudo -i` 후 실행).
 
+**실제 스크립트 위치**: `products/viola/scripts/biz-cluster-script/`
+
 ---
 
 ## 폴더 구조
 
 ```
-biz-cluster-script/
+products/viola/scripts/biz-cluster-script/
 ├── docs/
-│   └── biz-cluster-script-guide.md   # 본 문서
+│   └── biz-cluster-script-guide.md   # 원본 가이드 (본 문서는 docs/viola/ 에서 참조)
 ├── harbor-image-push/     # Harbor 이미지/차트 푸시
 │   ├── docker-image-push.sh   # Docker 이미지(tar) → Harbor push
 │   └── helm-push.sh           # Helm 차트(.tgz) → Harbor(OCI) push
@@ -30,8 +32,8 @@ biz-cluster-script/
 
 | 스크립트 | 용도 |
 |----------|------|
-| `docker-image-push.sh` | `config/images/docker` 내 `.tar` 이미지를 nerdctl로 load 후 Harbor에 push |
-| `helm-push.sh` | `config/images/helm` 내 `.tgz` 차트를 Helm OCI로 Harbor에 push |
+| `docker-image-push.sh` | `products/viola/config/images/docker` 내 `.tar` 이미지를 nerdctl로 load 후 Harbor에 push |
+| `helm-push.sh` | `products/viola/config/images/helm` 내 `.tgz` 차트를 Helm OCI로 Harbor에 push |
 
 - **사전 조건**: `config/env.sh` 설정 완료, `nerdctl`/`helm` 설치, Harbor 계정
 - 사용법: 각 스크립트에 `-h` 또는 `--help` 옵션으로 도움말 확인

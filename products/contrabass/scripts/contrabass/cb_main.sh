@@ -37,16 +37,26 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_common.sh"
 
   local _IDS_FILE="${CB_ROOT}/config/ids/ids.contrabass.env"
+  if [[ ! -f "$_IDS_FILE" ]]; then
+    mkdir -p "$(dirname "$_IDS_FILE")"
+    {
+      echo "# ids.contrabass.env — Contrabass 리소스 ID (사전조건 생성 시 추가됨)"
+      echo "# 자동 생성: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo ""
+    } > "$_IDS_FILE"
+    echo ""
+    echo "ℹ️ ids.contrabass.env 가 없어 최소 템플릿을 만들었습니다: $_IDS_FILE"
+  fi
   if [[ -f "$_IDS_FILE" ]]; then
+    # shellcheck source=/dev/null
     source "$_IDS_FILE"
     echo ""
     echo "✅ ids.contrabass.env 파일이 로드되었습니다."
-  else
-    echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다. ($_IDS_FILE)"
   fi
-  
+
   source "$SCRIPT_DIR/cb_create_menu.sh"
-  source "$SCRIPT_DIR/cb_create_preconditions-edit.sh"  # 임시: -edit 버전으로 테스트
+  # 사전조건: 메뉴는 cb_create_preconditions.sh 만 로드 (cb_create_preconditions-edit.sh 미사용)
+  source "$SCRIPT_DIR/cb_create_preconditions.sh"
   source "$SCRIPT_DIR/cb_create_nova.sh"
   source "$SCRIPT_DIR/cb_create_cinder.sh"
   source "$SCRIPT_DIR/cb_create_keystone.sh"

@@ -51,8 +51,8 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
       elif [[ -n "$COOKIE_HEADER" ]]; then
         CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
@@ -71,8 +71,9 @@ create_swift_resources() {
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
     
     # 💡 STEP 3: 토큰 유효성 확인
-    # COOKIE_HEADER가 있으면 토큰 발급 생략
-    if [[ -n "$COOKIE_HEADER" ]]; then
+    if [[ -n "$ACCESS_TOKEN" ]]; then
+      echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
+    elif [[ -n "$COOKIE_HEADER" ]]; then
       echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
@@ -386,8 +387,8 @@ create_swift_resources() {
     
     # 스마트 토큰 관리 (함수 시작 시)
     echo "🔄 [TOKEN] Checking token validity..."
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-    if [[ -n "$COOKIE_HEADER" ]]; then
+    # Cookie 전용(ACCESS_TOKEN 없음)일 때만 이 분기
+    if [[ -n "$COOKIE_HEADER" && -z "${ACCESS_TOKEN:-}" ]]; then
       echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
@@ -409,8 +410,8 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
       elif [[ -n "$COOKIE_HEADER" ]]; then
         CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
@@ -521,8 +522,8 @@ create_swift_resources() {
     
     # 스마트 토큰 관리 (함수 시작 시)
     echo "🔄 [TOKEN] Checking token validity..."
-    # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-    if [[ -n "$COOKIE_HEADER" ]]; then
+    # Cookie 전용(ACCESS_TOKEN 없음)일 때만 이 분기
+    if [[ -n "$COOKIE_HEADER" && -z "${ACCESS_TOKEN:-}" ]]; then
       echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
       source "$_ROOT/config/env.sh"
       # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
@@ -544,8 +545,8 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 있을 때만 Authorization 헤더 추가
-      if [[ -z "$COOKIE_HEADER" && -n "$ACCESS_TOKEN" ]]; then
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
       elif [[ -n "$COOKIE_HEADER" ]]; then
         CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
