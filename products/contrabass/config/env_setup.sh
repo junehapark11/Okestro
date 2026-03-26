@@ -22,11 +22,6 @@ else
   HAS_MAPFILE=false
 fi
 
-# 환경변수 목록 표시용 불릿 문자 반환
-get_var_icon() {
-  echo "•"
-}
-
 # ENV_VARS 저장소 초기화
 init_env_vars() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
@@ -128,23 +123,148 @@ get_env_file_path() {
   fi
 }
 
-# DOMAIN에서 베이스 URL 추출 (.../v1/contrabass/admin → .../v1)
+# DOMAIN에서 베이스 URL 추출
+# - https://host                  -> https://host/v1
+# - https://host/v1               -> https://host/v1
+# - https://host/v1/contrabass/...-> https://host/v1
 get_domain_base() {
   local domain="$1"
-  if [[ -n "$domain" && "$domain" == *"/v1/"* ]]; then
+  [[ -z "$domain" ]] && { echo ""; return; }
+  [[ "$domain" == *[[:space:]]* ]] && { echo ""; return; }
+  [[ "$domain" != http://* && "$domain" != https://* ]] && { echo ""; return; }
+  if [[ "$domain" == *"/v1/"* ]]; then
     echo "${domain%%/v1/*}/v1"
+  elif [[ "$domain" == */v1 ]]; then
+    echo "${domain%/v1}/v1"
   else
-    echo ""
+    echo "${domain%/}/v1"
   fi
 }
 
-# CONTRABASS DOMAIN: 콘솔 URL 형태 (http(s) + /v1/ 포함) — BF/CEPH 베이스 파생과 동일 조건
+# 포털 기본 주소 입력 시 기본 콘솔 경로를 자동 보정
+normalize_contrabass_domain_input() {
+  local d="$1"
+  [[ -z "$d" ]] && { echo ""; return; }
+  [[ "$d" == *[[:space:]]* ]] && { echo ""; return; }
+  [[ "$d" != http://* && "$d" != https://* ]] && { echo ""; return; }
+  if [[ "$d" == *"/v1/"* ]]; then
+    echo "$d"
+  elif [[ "$d" == */v1 ]]; then
+    echo "${d}/contrabass/admin"
+  else
+    echo "${d%/}/v1/contrabass/admin"
+  fi
+}
+
+# CONTRABASS DOMAIN 형식 검증 (http(s) + 베이스 추출 가능)
 is_valid_contrabass_domain() {
   local d="$1"
-  [[ -z "$d" ]] && return 1
-  [[ "$d" == *[[:space:]]* ]] && return 1
-  [[ "$d" != http://* && "$d" != https://* ]] && return 1
-  [[ "$d" != *"/v1/"* ]] && return 1
+  [[ -n "$(get_domain_base "$d")" ]]
+  return $?
+}
+
+# AUTH_COOKIE: CMP OAuth 프록시 쿠키(_oauth2_proxy=...) 권장
+is_valid_contrabass_auth_cookie() {
+  local c="$1"
+  [[ -z "$c" ]] && return 1
+  [[ "$c" == _oauth2_proxy=* ]] && return 0
+  return 1
+}
+
+# token_cli.sh 경로 탐색 (공통 발급 경로 사용)
+_cb_contrabass_get_token_cli_path() {
+  if [[ -n "${TOKEN_CLI:-}" && -f "${TOKEN_CLI}" ]]; then
+    echo "$TOKEN_CLI"
+    return 0
+  fi
+  if [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/token_cli.sh" ]]; then
+    echo "${LIB_ROOT}/token_cli.sh"
+    return 0
+  fi
+  if [[ -n "${PROJECT_ROOT:-}" ]]; then
+    local p
+    p="$(cd "$PROJECT_ROOT/../../lib" 2>/dev/null && pwd)/token_cli.sh"
+    [[ -f "$p" ]] && { echo "$p"; return 0; }
+  fi
+  local fallback
+  fallback="$(cd "$ENV_SETUP_SCRIPT_DIR/../../.." 2>/dev/null && pwd)/lib/token_cli.sh"
+  [[ -f "$fallback" ]] && { echo "$fallback"; return 0; }
+  return 1
+}
+
+# Token 인증: USER_ID·PASSWORD_BASE64 입력 후 공통 token_cli.sh issue 호출
+_cb_contrabass_issue_tokens_after_password() {
+  local domain user pass env_file token_cli
+  env_file=$(get_env_file_path)
+  domain=$(get_env_var "DOMAIN")
+  user=$(get_env_var "USER_ID")
+  pass=$(get_env_var "PASSWORD_BASE64")
+  if [[ -z "$domain" || -z "$user" || -z "$pass" ]]; then
+    echo ""
+    echo -e "${YELLOW}⚠️ DOMAIN, USER_ID, PASSWORD_BASE64가 모두 필요합니다.${NC}"
+    return 1
+  fi
+  if [[ -z "$(get_domain_base "$domain")" ]]; then
+    echo ""
+    echo -e "${YELLOW}⚠️ DOMAIN에서 /v1/ 베이스 URL을 찾을 수 없습니다.${NC}"
+    return 1
+  fi
+  token_cli=$(_cb_contrabass_get_token_cli_path)
+  if [[ -z "$token_cli" || ! -f "$token_cli" ]]; then
+    echo ""
+    echo -e "${RED}❌ lib/token_cli.sh를 찾을 수 없습니다.${NC}"
+    return 1
+  fi
+  echo ""
+  echo "🔑 Bootfactory 토큰 발급 중..."
+  if TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" bash "$token_cli" issue >/dev/null 2>&1; then
+    # 발급 후 env.sh 기준으로 현재 셸 변수/ENV_VARS를 동기화
+    source "$env_file" 2>/dev/null || true
+    set_env_var "ACCESS_TOKEN" "${ACCESS_TOKEN:-}"
+    set_env_var "REFRESH_TOKEN" "${REFRESH_TOKEN:-}"
+    echo -e "${GREEN}✅ ACCESS_TOKEN · REFRESH_TOKEN이 config에 저장되었습니다.${NC}"
+    echo ""
+    sleep 1
+    return 0
+  fi
+  echo ""
+  echo -e "${YELLOW}⚠️ 토큰 발급에 실패했습니다. USER_ID·PASSWORD_BASE64·네트워크를 확인하세요.${NC}"
+  echo ""
+  sleep 2
+  return 1
+}
+
+# env 파일에서 단일 변수 upsert (첫 매칭만 갱신 옵션 지원)
+_upsert_env_var_in_file() {
+  local env_file="$1"
+  local var_name="$2"
+  local var_value="$3"
+  local first_only="${4:-false}"
+  [[ ! -f "$env_file" ]] && return 1
+
+  local tmpf
+  tmpf=$(mktemp)
+  local replaced=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^export[[:space:]]*${var_name}[[:space:]]*= ]]; then
+      if [[ "$first_only" == "true" && $replaced -gt 0 ]]; then
+        echo "$line"
+      else
+        printf 'export %s="%s"\n' "$var_name" "$var_value"
+        replaced=1
+      fi
+    else
+      echo "$line"
+    fi
+  done < "$env_file" > "$tmpf"
+
+  if [[ $replaced -eq 0 ]]; then
+    printf 'export %s="%s"\n' "$var_name" "$var_value" >> "$tmpf"
+  fi
+  if ! mv "$tmpf" "$env_file" 2>/dev/null; then
+    rm -f "$tmpf"
+    return 1
+  fi
   return 0
 }
 
@@ -156,78 +276,39 @@ write_single_var_to_env_file() {
   [[ ! -f "$env_file" ]] && return 1
   local var_value
   var_value=$(get_env_var "$var_name")
-  local tmpf
-  tmpf=$(mktemp)
-  local first_done=0
+  local first_only="false"
   if [[ "$var_name" == "USER_ID" || "$var_name" == "PASSWORD_BASE64" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      if [[ $first_done -eq 0 ]] && { [[ "$line" == export*${var_name}=* ]] || [[ "$line" == "export ${var_name}="* ]]; }; then
-        printf 'export %s="%s"\n' "$var_name" "$var_value"
-        first_done=1
-      else
-        echo "$line"
-      fi
-    done < "$env_file" > "$tmpf"
-  else
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      if [[ "$line" == export*${var_name}=* ]] || [[ "$line" == "export ${var_name}="* ]]; then
-        printf 'export %s="%s"\n' "$var_name" "$var_value"
-      else
-        echo "$line"
-      fi
-    done < "$env_file" > "$tmpf"
+    first_only="true"
   fi
-  if ! mv "$tmpf" "$env_file" 2>/dev/null; then
-    rm -f "$tmpf"
-    return 1
-  fi
+  _upsert_env_var_in_file "$env_file" "$var_name" "$var_value" "$first_only"
+}
+
+# CONTRABASS DOMAIN 파생값(BF_DOMAIN/CEPH_DOMAIN) 메모리 반영
+apply_contrabass_domain_derived_vars() {
+  local product="$1"
+  [[ "$product" != "CONTRABASS" ]] && return 1
+  local domain_val
+  domain_val=$(get_env_var "DOMAIN")
+  [[ -z "$domain_val" ]] && return 1
+  local base
+  base=$(get_domain_base "$domain_val")
+  [[ -z "$base" ]] && return 1
+  set_env_var "BF_DOMAIN" "${base}/bootfactory"
+  set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
   return 0
 }
 
 # DOMAIN 입력 시 BF_DOMAIN, CEPH_DOMAIN 자동 설정 (CONTRABASS 전용)
 apply_domain_derived_to_env_file() {
   local product="$1"
-  [[ "$product" != "CONTRABASS" ]] && return 0
   local env_file
   env_file=$(get_env_file_path)
   [[ ! -f "$env_file" ]] && return 1
-  local domain_val
-  domain_val=$(get_env_var "DOMAIN")
-  [[ -z "$domain_val" ]] && return 0
-  local base
-  base=$(get_domain_base "$domain_val")
-  [[ -z "$base" ]] && return 0
-  set_env_var "BF_DOMAIN" "${base}/bootfactory"
-  set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
-  local bf_val="${base}/bootfactory"
-  local ceph_val="${base}/storage/ceph/api"
-  local tmpf
-  tmpf=$(mktemp)
-  local domain_line_count=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == export*BF_DOMAIN=* ]] || [[ "$line" == "export BF_DOMAIN="* ]]; then
-      printf 'export BF_DOMAIN="%s"\n' "$bf_val"
-    elif [[ "$line" == export*CEPH_DOMAIN=* ]] || [[ "$line" == "export CEPH_DOMAIN="* ]]; then
-      printf 'export CEPH_DOMAIN="%s"\n' "$ceph_val"
-    elif [[ "$line" =~ ^export[[:space:]]+DOMAIN= ]]; then
-      if [[ $domain_line_count -eq 0 ]]; then
-        echo "$line"
-        ((domain_line_count++)) || true
-      elif [[ $domain_line_count -eq 1 ]]; then
-        printf 'export BF_DOMAIN="%s"\n' "$bf_val"
-        ((domain_line_count++)) || true
-      else
-        printf 'export CEPH_DOMAIN="%s"\n' "$ceph_val"
-        ((domain_line_count++)) || true
-      fi
-    else
-      echo "$line"
-    fi
-  done < "$env_file" > "$tmpf"
-  if ! mv "$tmpf" "$env_file" 2>/dev/null; then
-    rm -f "$tmpf"
-    return 1
+  if ! apply_contrabass_domain_derived_vars "$product"; then
+    return 0
   fi
+  write_single_var_to_env_file "BF_DOMAIN" || return 1
+  write_single_var_to_env_file "CEPH_DOMAIN" || return 1
   return 0
 }
 
@@ -239,22 +320,183 @@ get_required_vars_for_product() {
   
   if [[ "$product" == "CONTRABASS" ]]; then
     vars+=("DOMAIN")
-    vars+=("COOKIE_HEADER")
+    vars+=("AUTH_COOKIE")
     vars+=("ACCESS_TOKEN")
     vars+=("USER_ID")
     vars+=("PASSWORD_BASE64")
     vars+=("PROVIDER_ID")
     vars+=("PROJECT_ID")
     vars+=("IMAGE_ID")
-  elif [[ "$product" == "BF" ]]; then
+  elif [[ "$product" == "BF" || "$product" == "BootFactory API" ]]; then
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
-  elif [[ "$product" == "Ceph" ]]; then
+  elif [[ "$product" == "Ceph" || "$product" == "CEPH (SDS+)" ]]; then
     vars+=("CEPH_DOMAIN")
     vars+=("CEPH_PROVIDER_ID")
   fi
   
   printf '%s\n' "${vars[@]}"
+}
+
+# CONTRABASS_AUTH_MODE(cookie|token) 내부값 → 화면용 한 단어
+_cb_contrabass_auth_kind() {
+  case "${1:-}" in
+    cookie) echo "Cookie" ;;
+    token)  echo "Token" ;;
+    *) echo "${1:-}" ;;
+  esac
+}
+
+# input_env_values: print_header 인자·진행/완료 화면 제목 (auth_mode 없으면 기본 문구)
+_cb_contrabass_input_screen_title() {
+  local phase="${1:-}"
+  local am="${2:-}"
+  if [[ -n "$am" ]]; then
+    case "$am" in
+      cookie) echo "Cookie 인증 (CMP)" ;;
+      token)  echo "Token 인증 (Bootfactory)" ;;
+      *) [[ "$phase" == "complete" ]] && echo "환경변수 입력 완료" || echo "환경변수 입력" ;;
+    esac
+    return 0
+  fi
+  [[ "$phase" == "complete" ]] && echo "환경변수 입력 완료" || echo "환경변수 입력"
+}
+
+# [Enter]로 현재값 유지 시, 비어 있으면 진행 불가인 변수(제품·CONTRABASS 인증 모드)
+_env_var_required_when_kept_empty() {
+  local product="$1"
+  local auth_mode="$2"
+  local var="$3"
+  case "$product" in
+    CONTRABASS)
+      case "${auth_mode:-}" in
+        cookie)
+          case "$var" in DOMAIN|AUTH_COOKIE|USER_ID) return 0 ;; esac
+          ;;
+        token)
+          case "$var" in DOMAIN|USER_ID|PASSWORD_BASE64) return 0 ;; esac
+          ;;
+      esac
+      ;;
+    BF|"BootFactory API")
+      case "$var" in BF_PROVIDER_ID|BF_USER_USER_ID) return 0 ;; esac
+      ;;
+    Ceph|"CEPH (SDS+)")
+      case "$var" in CEPH_DOMAIN|CEPH_PROVIDER_ID) return 0 ;; esac
+      ;;
+  esac
+  return 1
+}
+
+# 변수별 입력 가이드 출력
+print_env_var_guide() {
+  local var="$1"
+  case "$var" in
+    "DOMAIN"|"BF_DOMAIN"|"CEPH_DOMAIN")
+      echo "   ℹ️  ${var} 설정 가이드"
+      echo "      • 웹 포털(콘솔)에 접속할 때 사용하는 도메인 주소를 입력"
+      echo "      • 포털 기본 주소만 입력해도 자동 보정됨"
+      echo "      • 예시: https://tst.console.bf.okestro.cloud"
+      ;;
+    "PROJECT_ID")
+      echo "   ℹ️  PROJECT_ID 설정 가이드"
+      echo "      • 웹 포털 로그인 > CONTRABASS > 관리 > 프로젝트 > (필요 시) 생성"
+      echo "      • 프로젝트 목록에서 생성한 프로젝트의 '프로젝트 ID' 값을 확인해 PROJECT_ID에 입력"
+      ;;
+    "BF_PROVIDER_ID")
+      echo "   ℹ️  BF_PROVIDER_ID 조회 방법"
+      echo "      • 솔루션 연결 관리 > contrabass > 공급자 선택 > ID값 복사"
+      ;;
+    "PROVIDER_ID")
+      echo "   ℹ️  PROVIDER_ID 조회 방법"
+      echo "      • 콘트라베이스 > 관리 > CONTRABASS 엔진 > 공급자 > ID 복사"
+      ;;
+    "CEPH_PROVIDER_ID")
+      echo "   ℹ️  CEPH_PROVIDER_ID 조회 방법"
+      echo "      • 웹 포털 로그인 > 해당 제품 화면 진입"
+      echo "      • 개발자 도구(F12) > Network 탭 > API 호출 선택"
+      echo "      • Headers 탭의 'X-Provider-Id' 값을 CEPH_PROVIDER_ID에 입력"
+      ;;
+    "IMAGE_ID")
+      echo "   ℹ️  IMAGE_ID 설정 가이드:"
+      echo "      • 웹 포털 로그인 > CONTRABASS > 기본 설정 > 이미지 메뉴로 이동"
+      echo "      • 인스턴스 생성에 사용할 이미지를 업로드하고 이미지 항목을 생성"
+      echo "      • 생성된 이미지 항목을 클릭해 상세 화면으로 이동"
+      echo "      • 상세 화면의 'ID' 값을 확인하여 IMAGE_ID에 입력"
+      ;;
+    "USER_ID")
+      echo "   ℹ️  USER_ID 설정 가이드:"
+      echo "      • 웹 포털 로그인에 사용하는 사용자 ID를 그대로 입력"
+      ;;
+    "PASSWORD_BASE64")
+      echo "   ℹ️  PASSWORD_BASE64 설정 가이드"
+      echo "      • 웹 포털에서 개발자 도구(F12) 켠 후 로그인"
+      echo "      • Network 탭에서 로그인 요청 또는 'issue' API 호출을 선택"
+      echo "      • Payload 탭으로 이동해 인코딩된 비밀번호(password) 값을 확인"
+      echo "      • 해당 password 값을 PASSWORD_BASE64에 입력"
+      ;;
+    "AUTH_COOKIE")
+      echo "   ℹ️  AUTH_COOKIE 설정 가이드"
+      echo "      • 웹 포털 로그인 후 개발자 도구(F12) 실행"
+      echo "      • Network 탭에서 로그인 후 호출된 API 요청 중 하나를 선택"
+      echo "      • Headers 탭의 Request Headers 영역에서 'Cookie' 항목 확인"
+      echo "      • 전체 값이 _oauth2_proxy= 로 시작하는지 확인 후 그대로 입력 (형식 검증됨)"
+      echo "      • 예시: _oauth2_proxy=X29hdXRoMl...(중략)..._De4HNTaj1RXfe3aZWk="
+      ;;
+    "ACCESS_TOKEN"|"REFRESH_TOKEN")
+      echo "   ℹ️  ${var} 설정 가이드"
+      echo "      • USER_ID와 PASSWORD_BASE64를 이용해 Bearer 토큰이 자동으로 발급·설정됨"
+      echo "      • 또는 개발자 도구(F12) > Network 탭 > Cookie > \"accessToken=\" 제외하고 복사"
+      ;;
+    "BF_USER_USER_ID")
+      echo "   ℹ️  BF_USER_USER_ID 설정 가이드"
+      echo "      • 역할을 부여받을 사용자 계정 ID를 입력"
+      ;;
+    "CEPH_CLUSTER_ID")
+      echo "   ℹ️  CEPH_CLUSTER_ID 설정 가이드"
+      echo "      • Ceph 클러스터 ID를 입력"
+      echo "      • 일반적으로 CEPH_PROVIDER_ID와 동일한 값일 수 있음"
+      ;;
+    *)
+      ;;
+  esac
+}
+
+# Contrabass: main.sh 환경 메뉴 직전 또는 input_env_values 내부에서 호출.
+# export CONTRABASS_AUTH_MODE=cookie|token, 0 선택 시 unset 후 return 99
+select_contrabass_auth_mode_menu() {
+  while true; do
+    clear
+    print_header
+    echo "📍 제품: CONTRABASS ｜ 인증 방식 선택"
+    echo ""
+    echo -e "  ${CYAN}[1]${NC} Cookie 인증 (CMP)"
+    echo -e "  ${CYAN}[2]${NC} Token 인증 (Bootfactory)"
+    echo ""
+    echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
+    echo ""
+    echo -n "Select > "
+    read -r mode_choice
+    mode_choice="${mode_choice//[[:space:]]/}"
+    case "$mode_choice" in
+      1)
+        export CONTRABASS_AUTH_MODE="cookie"
+        return 0
+        ;;
+      2)
+        export CONTRABASS_AUTH_MODE="token"
+        return 0
+        ;;
+      0)
+        unset CONTRABASS_AUTH_MODE
+        return 99
+        ;;
+      *)
+        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+        sleep 1
+        ;;
+    esac
+  done
 }
 
 # 현재 env.sh에 설정된 환경변수 목록 출력
@@ -273,6 +515,32 @@ show_current_env() {
       temp_vars+=("$line")
     done < <(get_required_vars_for_product "$product")
   fi
+
+  # CONTRABASS + CONTRABASS_AUTH_MODE: input_env_values와 동일하게 인증 관련 변수만 필터
+  if [[ "$product" == "CONTRABASS" && -n "${CONTRABASS_AUTH_MODE:-}" ]]; then
+    local _cb_filt=()
+    for var in "${temp_vars[@]}"; do
+      [[ -z "$var" ]] && continue
+      if [[ "$CONTRABASS_AUTH_MODE" == "cookie" && "$var" == "ACCESS_TOKEN" ]]; then
+        continue
+      fi
+      if [[ "$CONTRABASS_AUTH_MODE" == "cookie" && "$var" == "PASSWORD_BASE64" ]]; then
+        continue
+      fi
+      if [[ "$CONTRABASS_AUTH_MODE" == "token" && "$var" == "AUTH_COOKIE" ]]; then
+        continue
+      fi
+      _cb_filt+=("$var")
+    done
+    temp_vars=("${_cb_filt[@]}")
+  fi
+
+  # 라벨(변수명) 최대 길이 → ':' 열 정렬
+  local max_var_len=0
+  for var in "${temp_vars[@]}"; do
+    [[ -z "$var" ]] && continue
+    [[ ${#var} -gt $max_var_len ]] && max_var_len=${#var}
+  done
   
   (
     source "$env_file" 2>&1 || true
@@ -286,33 +554,34 @@ show_current_env() {
       [[ -z "$var" ]] && continue
       # CONTRABASS: 리소스 ID 섹션 구분 (PROVIDER_ID 직전)
       if [[ "$product" == "CONTRABASS" && "$var" == "PROVIDER_ID" ]]; then
-        echo "  ─────────────────"
+        echo "  ───────────────────"
       fi
       local val="${!var}"
-      local icon_char
-      icon_char=$(get_var_icon "$var")
       
       if [[ -n "$val" ]]; then
-        if [[ ("$var" == "COOKIE_HEADER" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN") && ${#val} -gt 120 ]]; then
-          echo -e "  $icon_char $var: ${PURPLE}${val:0:30}.......${val: -30}${NC}"
+        if [[ ("$var" == "AUTH_COOKIE" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN") && ${#val} -gt 120 ]]; then
+          printf '  • %-*s : ' "$max_var_len" "$var"
+          echo -e "${PURPLE}${val:0:30}.......${val: -30}${NC}"
         else
-          echo -e "  $icon_char $var: ${PURPLE}${val}${NC}"
+          printf '  • %-*s : ' "$max_var_len" "$var"
+          echo -e "${PURPLE}${val}${NC}"
         fi
       else
-        echo -e "  $icon_char $var: ${YELLOW}(not set)${NC}"
+        printf '  • %-*s : ' "$max_var_len" "$var"
+        echo -e "${YELLOW}(not set)${NC}"
       fi
     done
     
     local has_cookie_or_token=false
     for var in "${temp_vars[@]}"; do
-      if [[ "$var" == "COOKIE_HEADER" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN" ]]; then
+      if [[ "$var" == "AUTH_COOKIE" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN" ]]; then
         has_cookie_or_token=true
         break
       fi
     done
     if [[ "$has_cookie_or_token" == true ]]; then
       echo ""
-      echo "ℹ️  참고: COOKIE_HEADER/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 30자, 뒤 30자로 일부 표시됩니다."
+      echo "ℹ️  참고: AUTH_COOKIE/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 30자, 뒤 30자로 일부 표시됩니다."
     fi
   )
 }
@@ -395,61 +664,28 @@ input_env_values() {
     return 100
   fi
 
-  # CONTRABASS: 첫 변수 입력에서 [b] → 인증 모드 선택으로 복귀 (continue 2)
+  # CONTRABASS: main.sh에서 이미 CONTRABASS_AUTH_MODE가 있으면 재질문 생략.
+  # 첫 변수에서 [b] → continue 2 시 unset 후 인증 모드부터 다시 (기존 동작 유지)
   while true; do
   local auth_mode=""
   if [[ "$product" == "CONTRABASS" ]]; then
-    while true; do
-      clear
-      print_header "인증 모드 선택"
-      echo "📍 제품: $product ｜ 환경 설정"
-      echo ""
-      echo "인증 방식을 선택해주세요:"
-      echo ""
-      echo -e "  ${CYAN}[1]${NC} COOKIE HEADER 모드"
-      echo -e "  ${CYAN}[2]${NC} ACCESS_TOKEN 모드"
-      echo ""
-      echo -e "  ${CYAN}[0]${NC} 이전항목으로 돌아가기"
-      echo ""
-      echo -e -n "✨ ${CYAN}Select (1/2/0):${NC} "
-      read -r mode_choice
-      mode_choice="${mode_choice//[[:space:]]/}"
-      case "$mode_choice" in
-        1)
-          auth_mode="COOKIE_HEADER"
-          break
-          ;;
-        2)
-          auth_mode="ACCESS_TOKEN"
-          break
-          ;;
-        0)
-          return 99
-          ;;
-        *)
-          echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
-          sleep 1
-          ;;
-      esac
-    done
+    if [[ -n "${CONTRABASS_AUTH_MODE:-}" ]]; then
+      auth_mode="$CONTRABASS_AUTH_MODE"
+    else
+      select_contrabass_auth_mode_menu || return $?
+      auth_mode="$CONTRABASS_AUTH_MODE"
+    fi
   fi
   
   clear
-  local location_text="환경변수 설정"
-  if [[ -n "$auth_mode" ]]; then
-    if [[ "$auth_mode" == "COOKIE_HEADER" ]]; then
-      location_text="COOKIE_HEADER 인증모드"
-    elif [[ "$auth_mode" == "ACCESS_TOKEN" ]]; then
-      location_text="ACCESS_TOKEN 인증모드"
-    fi
-  fi
   load_current_values_to_vars "$product"
   
   clear
   print_header "환경변수 설정"
-  echo "📍 제품: $product ｜ 환경 설정"
-  if [[ -n "$auth_mode" ]]; then
-    echo "🔐 인증 모드: $auth_mode"
+  if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+  else
+    echo "📍 제품: $product ｜ 환경 설정"
   fi
   echo ""
   
@@ -470,9 +706,13 @@ input_env_values() {
   if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
     local filtered_vars=()
     for var in "${vars[@]}"; do
-      if [[ "$auth_mode" == "COOKIE_HEADER" && "$var" == "ACCESS_TOKEN" ]]; then
+      if [[ "$auth_mode" == "cookie" && "$var" == "ACCESS_TOKEN" ]]; then
         continue
-      elif [[ "$auth_mode" == "ACCESS_TOKEN" && "$var" == "COOKIE_HEADER" ]]; then
+      elif [[ "$auth_mode" == "cookie" && "$var" == "PASSWORD_BASE64" ]]; then
+        continue
+      elif [[ "$auth_mode" == "token" && "$var" == "AUTH_COOKIE" ]]; then
+        continue
+      elif [[ "$auth_mode" == "token" && "$var" == "ACCESS_TOKEN" ]]; then
         continue
       else
         filtered_vars+=("$var")
@@ -494,22 +734,37 @@ input_env_values() {
   fi
   
   local ordered_vars=()
-  for var in "${vars[@]}"; do
-    if [[ "$var" == "DOMAIN" || "$var" == "BF_DOMAIN" || "$var" == "CEPH_DOMAIN" ]]; then
-      ordered_vars+=("$var")
-      break
-    fi
-  done
-  for var in "${vars[@]}"; do
-    if [[ "$var" == "COOKIE_HEADER" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN" || "$var" == "USER_ID" || "$var" == "PASSWORD_BASE64" ]]; then
-      ordered_vars+=("$var")
-    fi
-  done
-  for var in "${vars[@]}"; do
-    if [[ "$var" != "DOMAIN" && "$var" != "BF_DOMAIN" && "$var" != "CEPH_DOMAIN" && "$var" != "COOKIE_HEADER" && "$var" != "ACCESS_TOKEN" && "$var" != "REFRESH_TOKEN" && "$var" != "USER_ID" && "$var" != "PASSWORD_BASE64" ]]; then
-      ordered_vars+=("$var")
-    fi
-  done
+  if [[ "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+    for var in "${vars[@]}"; do
+      [[ "$var" == "DOMAIN" ]] && ordered_vars+=("$var")
+    done
+    for var in "${vars[@]}"; do
+      [[ "$var" == "USER_ID" ]] && ordered_vars+=("$var")
+    done
+    for var in "${vars[@]}"; do
+      [[ "$var" == "PASSWORD_BASE64" ]] && ordered_vars+=("$var")
+    done
+    for var in "${vars[@]}"; do
+      [[ "$var" != "DOMAIN" && "$var" != "USER_ID" && "$var" != "PASSWORD_BASE64" ]] && ordered_vars+=("$var")
+    done
+  else
+    for var in "${vars[@]}"; do
+      if [[ "$var" == "DOMAIN" || "$var" == "BF_DOMAIN" || "$var" == "CEPH_DOMAIN" ]]; then
+        ordered_vars+=("$var")
+        break
+      fi
+    done
+    for var in "${vars[@]}"; do
+      if [[ "$var" == "AUTH_COOKIE" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN" || "$var" == "USER_ID" || "$var" == "PASSWORD_BASE64" ]]; then
+        ordered_vars+=("$var")
+      fi
+    done
+    for var in "${vars[@]}"; do
+      if [[ "$var" != "DOMAIN" && "$var" != "BF_DOMAIN" && "$var" != "CEPH_DOMAIN" && "$var" != "AUTH_COOKIE" && "$var" != "ACCESS_TOKEN" && "$var" != "REFRESH_TOKEN" && "$var" != "USER_ID" && "$var" != "PASSWORD_BASE64" ]]; then
+        ordered_vars+=("$var")
+      fi
+    done
+  fi
   
   vars=("${ordered_vars[@]}")
   if [[ ${#vars[@]} -eq 0 ]]; then
@@ -529,18 +784,13 @@ input_env_values() {
     fi
     
     clear
-    local progress_location="환경변수 입력"
-    if [[ -n "$auth_mode" ]]; then
-      if [[ "$auth_mode" == "COOKIE_HEADER" ]]; then
-        progress_location="COOKIE_HEADER 인증모드"
-      elif [[ "$auth_mode" == "ACCESS_TOKEN" ]]; then
-        progress_location="ACCESS_TOKEN 인증모드"
-      fi
-    fi
+    local progress_location
+    progress_location=$(_cb_contrabass_input_screen_title progress "$auth_mode")
     print_header "$progress_location"
-    echo "📍 제품: $product ｜ 환경 설정"
-    if [[ -n "$auth_mode" ]]; then
-      echo "🔐 인증 모드: $auth_mode"
+    if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+      echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+    else
+      echo "📍 제품: $product ｜ 환경 설정"
     fi
     echo ""
     echo "❯❯❯❯ 선택한 제품에 대한 환경변수를 설정합니다"
@@ -548,83 +798,15 @@ input_env_values() {
     echo ""
     echo "📊 진행률: [$((i+1))/${#vars[@]}]"
     echo ""
-    echo "----------------------------------------------------------------------------------------------------"
+    ui_divider thin
     echo -e "📝 입력 중: ${BLUE}${var}${NC}"
     echo ""
     echo -e "   현재 값: ${PURPLE}${current_val}${NC}"
-    echo "----------------------------------------------------------------------------------------------------"
+    ui_divider thin
     echo ""
-    case "$var" in
-      "DOMAIN"|"BF_DOMAIN"|"CEPH_DOMAIN")
-        echo "   ℹ️  ${var} 설정 가이드"
-        echo "      • 웹 포털(콘솔)에 접속할 때 사용하는 도메인 주소를 입력"
-        echo "      • 예시: https://tst.console.bf.okestro.cloud/v1/contrabass/admin"
-        echo "      • 예시: https://tst.console.bf.okestro.cloud/v1/bootfactory"
-        echo "      • 예시: https://tst.console.bf.okestro.cloud/v1/storage/ceph/api"
-        ;;
-      "PROJECT_ID")
-        echo "   ℹ️  PROJECT_ID 설정 가이드"
-        echo "      • 웹 포털 로그인 > CONTRABASS > 관리 > 프로젝트 > (필요 시) 생성"
-        echo "      • 프로젝트 목록에서 생성한 프로젝트의 '프로젝트 ID' 값을 확인해 PROJECT_ID에 입력"
-        ;;
-      "BF_PROVIDER_ID")
-        echo "   ℹ️  BF_PROVIDER_ID 조회 방법"
-        echo "      • 솔루션 연결 관리 > contrabass > 공급자 선택 > ID값 복사"
-        ;;
-      "PROVIDER_ID")
-        echo "   ℹ️  PROVIDER_ID 조회 방법"
-        echo "      • 콘트라베이스 > 관리 > CONTRABASS 엔진 > 공급자 > ID 복사"
-        ;;
-      "CEPH_PROVIDER_ID")
-        echo "   ℹ️  CEPH_PROVIDER_ID 조회 방법"
-        echo "      • 웹 포털 로그인 > 해당 제품 화면 진입"
-        echo "      • 개발자 도구(F12) > Network 탭 > API 호출 선택"
-        echo "      • Headers 탭의 'X-Provider-Id' 값을 CEPH_PROVIDER_ID에 입력"
-        ;;
-      "IMAGE_ID")
-        echo "   ℹ️  IMAGE_ID 설정 가이드:"
-        echo "      • 웹 포털 로그인 > CONTRABASS > 기본 설정 > 이미지 메뉴로 이동"
-        echo "      • 인스턴스 생성에 사용할 이미지를 업로드하고 이미지 항목을 생성"
-        echo "      • 생성된 이미지 항목을 클릭해 상세 화면으로 이동"
-        echo "      • 상세 화면의 'ID' 값을 확인하여 IMAGE_ID에 입력"
-        ;;
-      "USER_ID")
-        echo "   ℹ️  USER_ID 설정 가이드:"
-        echo "      • 웹 포털 로그인에 사용하는 사용자 ID를 그대로 입력"
-        ;;
-      "PASSWORD_BASE64")
-        echo "   ℹ️  PASSWORD_BASE64 설정 가이드"
-        echo "      • 웹 포털에서 개발자 도구(F12) 켠 후 로그인"
-        echo "      • Network 탭에서 로그인 요청 또는 'issue' API 호출을 선택"
-        echo "      • Payload 탭으로 이동해 인코딩된 비밀번호(password) 값을 확인"
-        echo "      • 해당 password 값을 PASSWORD_BASE64에 입력"
-        ;;
-      "COOKIE_HEADER")
-        echo "   ℹ️  COOKIE_HEADER 설정 가이드"
-        echo "      • 웹 포털 로그인 후 개발자 도구(F12) 실행"
-        echo "      • Network 탭에서 로그인 후 호출된 API 요청 중 하나를 선택"
-        echo "      • Headers 탭의 Request Headers 영역에서 'Cookie' 항목 확인"
-        echo "      • 'Cookie' 항목의 전체 값을 그대로 COOKIE_HEADER에 입력"
-        echo "      • 예시: _oauth2_proxy=X29hdXRoMl...(중략)..._De4HNTaj1RXfe3aZWk="
-        ;;
-      "ACCESS_TOKEN"|"REFRESH_TOKEN")
-        echo "   ℹ️  ${var} 설정 가이드"
-        echo "      • USER_ID와 PASSWORD_BASE64를 이용해 Bearer 토큰이 자동으로 발급·설정됨"
-        echo "      • 또는 개발자 도구(F12) > Network 탭 > Cookie > \"accessToken=\" 제외하고 복사"
-        ;;
-      "BF_USER_USER_ID")
-        echo "   ℹ️  BF_USER_USER_ID 설정 가이드"
-        echo "      • 역할을 부여받을 사용자 계정 ID를 입력"
-        ;;
-      "CEPH_CLUSTER_ID")
-        echo "   ℹ️  CEPH_CLUSTER_ID 설정 가이드"
-        echo "      • Ceph 클러스터 ID를 입력"
-        echo "      • 일반적으로 CEPH_PROVIDER_ID와 동일한 값일 수 있음"
-        ;;
-      *) ;;
-    esac
+    print_env_var_guide "$var"
     echo ""
-    echo "----------------------------------------------------------------------------------------------------"
+    ui_divider thin
     echo ""
 
     if [[ $i -gt 0 ]]; then
@@ -666,23 +848,42 @@ input_env_values() {
       return 100
     elif [[ "$input" == "b" || "$input" == "B" ]]; then
       if [[ $i -eq 0 && "$product" == "CONTRABASS" ]]; then
+        unset CONTRABASS_AUTH_MODE
         continue 2
       elif [[ $i -gt 0 ]]; then
         ((i--))
       fi
     elif [[ -n "$input" ]]; then
-      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]] && ! is_valid_contrabass_domain "$input"; then
+      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
+        local normalized_domain
+        normalized_domain=$(normalize_contrabass_domain_input "$input")
+        if ! is_valid_contrabass_domain "$normalized_domain"; then
+          echo ""
+          echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
+          echo "   • https:// 또는 http:// 로 시작해야 합니다."
+          echo "   • 예: https://tst.console.bf.okestro.cloud"
+          echo "   • DOMAIN 설정 가이드를 확인하세요."
+          echo ""
+          sleep 2
+          continue
+        fi
+        if [[ "$normalized_domain" != "$input" ]]; then
+          echo ""
+          echo "   ℹ️  DOMAIN 자동 보정: ${normalized_domain}"
+          echo ""
+        fi
+        input="$normalized_domain"
+      fi
+      if [[ "$var" == "AUTH_COOKIE" && "$product" == "CONTRABASS" ]] && ! is_valid_contrabass_auth_cookie "$input"; then
         echo ""
-        echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
-        echo "   • https:// 또는 http:// 로 시작해야 합니다."
-        echo "   • DOMAIN 설정 가이드를 확인하세요."
+        echo -e "${YELLOW}⚠️ AUTH_COOKIE 형식이 올바르지 않습니다.${NC}"
+        echo "   • Cookie 문자열은 _oauth2_proxy= 로 시작해야 합니다."
         echo ""
         sleep 2
         continue
       fi
       set_env_var "$var" "$input"
       write_single_var_to_env_file "$var"
-      ((i++))
       if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
         if apply_domain_derived_to_env_file "$product"; then
           local base
@@ -694,12 +895,27 @@ input_env_values() {
           echo ""
         fi
       fi
+      if [[ "$var" == "PASSWORD_BASE64" && "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+        if ! _cb_contrabass_issue_tokens_after_password; then
+          continue
+        fi
+      fi
+      ((i++))
     else
+      # [Enter] 현재값 유지 — (not set)·빈 값인데 필수 항목이면 다음 단계로 넘어가지 않음
+      local _eff_kept
+      _eff_kept=$(get_env_var "$var")
+      if [[ -z "$_eff_kept" ]] && _env_var_required_when_kept_empty "$product" "$auth_mode" "$var"; then
+        echo ""
+        echo -e "${YELLOW}⚠️ 필수 항목입니다. 값을 입력하거나 [b]로 이동하세요.${NC}"
+        echo ""
+        sleep 2
+        continue
+      fi
       if ! has_env_var "$var"; then
         set_env_var "$var" ""
       fi
       write_single_var_to_env_file "$var"
-      ((i++))
       if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
         if apply_domain_derived_to_env_file "$product"; then
           local base
@@ -711,47 +927,47 @@ input_env_values() {
           echo ""
         fi
       fi
+      if [[ "$var" == "PASSWORD_BASE64" && "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+        if ! _cb_contrabass_issue_tokens_after_password; then
+          continue
+        fi
+      fi
+      ((i++))
     fi
   done
   
   clear
-  local complete_location="환경변수 입력 완료"
-  if [[ -n "$auth_mode" ]]; then
-    if [[ "$auth_mode" == "COOKIE_HEADER" ]]; then
-      complete_location="COOKIE_HEADER 인증모드"
-    elif [[ "$auth_mode" == "ACCESS_TOKEN" ]]; then
-      complete_location="ACCESS_TOKEN 인증모드"
-    fi
-  fi
+  local complete_location
+  complete_location=$(_cb_contrabass_input_screen_title complete "$auth_mode")
   print_header "$complete_location"
-  echo "📍 제품: $product ｜ 환경 설정"
+  if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+  else
+    echo "📍 제품: $product ｜ 환경 설정"
+  fi
   echo ""
   echo "✅ 모든 변수 입력 완료"
   echo ""
   
   local vars_list_all="${vars[*]}"
-  if [[ "$product" == "CONTRABASS" ]]; then
-    local domain_val
-    domain_val=$(get_env_var "DOMAIN")
-    if [[ -n "$domain_val" ]]; then
-      local base
-      base=$(get_domain_base "$domain_val")
-      if [[ -n "$base" ]]; then
-        set_env_var "BF_DOMAIN" "${base}/bootfactory"
-        set_env_var "CEPH_DOMAIN" "${base}/storage/ceph/api"
-        vars_list_all="${vars_list_all} BF_DOMAIN CEPH_DOMAIN"
-        echo "ℹ️  DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 자동 설정했습니다. (필요 시 config/env.sh에서 수정 가능)"
-        echo ""
-      fi
-    fi
+  if apply_contrabass_domain_derived_vars "$product"; then
+    vars_list_all="${vars_list_all} BF_DOMAIN CEPH_DOMAIN"
+    echo "ℹ️  DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN을 자동 설정했습니다. (필요 시 config/env.sh에서 수정 가능)"
+    echo ""
+  fi
+  if [[ "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+    vars_list_all="${vars_list_all} ACCESS_TOKEN REFRESH_TOKEN"
   fi
   
   if ! update_common_env "$product" "$vars_list_all"; then
     return 1
   fi
   
-  # 확인 화면에는 이번에 입력한 변수만 표시 (CONTRABASS는 4개, BF_DOMAIN/CEPH_DOMAIN은 DOMAIN 자동 파생이라 표시 제외)
+  # 확인 화면: 입력한 변수 + Token 모드 시 자동 발급된 ACCESS_TOKEN/REFRESH_TOKEN (BF_DOMAIN/CEPH_DOMAIN은 DOMAIN 파생이라 생략 가능)
   local vars_list_display="${vars[*]}"
+  if [[ "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+    vars_list_display="${vars_list_display} ACCESS_TOKEN REFRESH_TOKEN"
+  fi
   
   confirm_env_values "$product" "$vars_list_display"
   confirm_result=$?
@@ -763,8 +979,9 @@ input_env_values() {
     return 99
   fi
   
-  return 0
+  break
   done
+  return 0
 }
 
 # vars_list에 있는 변수들을 env.sh에 반영
@@ -782,10 +999,7 @@ update_common_env() {
   fi
   
   echo "🔄 업데이트 중..."
-  
-  local temp_file
-  temp_file=$(mktemp)
-  
+
   local   vars_to_update=()
   if [[ -n "$vars_list" ]]; then
     for var_name in $vars_list; do
@@ -797,44 +1011,13 @@ update_common_env() {
     done
   fi
   
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    local updated=false
-    for var_name in "${vars_to_update[@]}"; do
-      if [[ "$line" =~ ^export[[:space:]]*${var_name}[[:space:]]*= ]]; then
-        local var_value=$(get_env_var "$var_name")
-        if [[ -n "$var_value" ]]; then
-          printf "export %s=\"%s\"\n" "$var_name" "$var_value"
-        else
-          printf "export %s=\"\"\n" "$var_name"
-        fi
-        updated=true
-        break
-      fi
-    done
-    if [[ "$updated" == false ]]; then
-      echo "$line"
-    fi
-  done < "$env_file" > "$temp_file"
-  
-  if [[ "$product" == "CONTRABASS" ]]; then
-    for var_name in BF_DOMAIN CEPH_DOMAIN; do
-      local var_value=$(get_env_var "$var_name")
-      if [[ -z "$var_value" ]]; then
-        continue
-      fi
-      if grep -q "^export[[:space:]]*${var_name}[[:space:]]*=" "$temp_file" 2>/dev/null; then
-        if [[ "$(uname -s)" == "Darwin" ]]; then
-          sed -i '' "s|^export[[:space:]]*${var_name}[[:space:]]*=.*|export ${var_name}=\"${var_value}\"|" "$temp_file" 2>/dev/null || true
-        else
-          sed -i "s|^export[[:space:]]*${var_name}[[:space:]]*=.*|export ${var_name}=\"${var_value}\"|" "$temp_file" 2>/dev/null || true
-        fi
-      else
-        echo "export ${var_name}=\"${var_value}\"" >> "$temp_file"
-      fi
-    done
+  if apply_contrabass_domain_derived_vars "$product"; then
+    vars_to_update+=("BF_DOMAIN" "CEPH_DOMAIN")
   fi
-  
-  mv "$temp_file" "$env_file" 2>/dev/null || true
+
+  for var_name in "${vars_to_update[@]}"; do
+    write_single_var_to_env_file "$var_name" || return 1
+  done
   
   echo "✅ $env_file 처리 완료"
   echo ""
@@ -865,7 +1048,7 @@ confirm_env_values() {
   
   while true; do
     clear
-    print_header "환경변수 확인"
+    print_header
     echo "📍 제품: $product ｜ 환경 설정"
     echo ""
     echo "✅ 모든 변수 입력이 완료되었습니다."
@@ -877,14 +1060,11 @@ confirm_env_values() {
       for var_name in $vars_list; do
         local var_value=$(get_env_var "$var_name")
         if [[ -n "$var_value" ]]; then
-          local icon_char
-          icon_char=$(get_var_icon "$var_name")
-          
           local val="$var_value"
-          if [[ ("$var_name" == "COOKIE_HEADER" || "$var_name" == "ACCESS_TOKEN" || "$var_name" == "REFRESH_TOKEN") && ${#val} -gt 70 ]]; then
-            echo -e "  $icon_char $var_name: ${PURPLE}${val:0:25}.......${val: -25}${NC}"
+          if [[ "$var_name" == "AUTH_COOKIE" || "$var_name" == "ACCESS_TOKEN" || "$var_name" == "REFRESH_TOKEN" ]]; then
+            echo -e "  • $var_name: ${PURPLE}$(preview_secret "$val")${NC}"
           else
-            echo -e "  $icon_char $var_name: ${PURPLE}${val}${NC}"
+            echo -e "  • $var_name: ${PURPLE}${val}${NC}"
           fi
         fi
       done

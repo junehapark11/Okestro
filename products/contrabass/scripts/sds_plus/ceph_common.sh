@@ -81,13 +81,14 @@ fi
 # Ceph SDS+ 환경 변수 로딩
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
+  export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
 
-  # Ceph SDS+는 CEPH_DOMAIN과 인증정보(COOKIE_HEADER 또는 ACCESS_TOKEN)만 필수
-  if [[ -n "$CEPH_DOMAIN" && (-n "$COOKIE_HEADER" || -n "$ACCESS_TOKEN") ]]; then
+  # Ceph SDS+는 CEPH_DOMAIN과 인증정보(AUTH_COOKIE 또는 ACCESS_TOKEN)만 필수
+  if [[ -n "$CEPH_DOMAIN" && (-n "$AUTH_COOKIE" || -n "$ACCESS_TOKEN") ]]; then
     echo "✅ 환경 변수 로딩 완료: config/env.sh"
     echo ""
   else
-    echo "❌ CEPH_DOMAIN, (COOKIE_HEADER 또는 ACCESS_TOKEN)이 필요합니다."
+    echo "❌ CEPH_DOMAIN, (AUTH_COOKIE 또는 ACCESS_TOKEN)이 필요합니다."
     echo ""
     exit 1
   fi
@@ -129,7 +130,7 @@ else
   elif [[ -f "./jq" ]]; then JQ_CMD="./jq"; chmod +x "$JQ_CMD" 2>/dev/null
   else JQ_CMD="jq"; fi
   CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Provider-Id: $PROVIDER_ID")
-  [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN") || [[ -n "$COOKIE_HEADER" ]] && CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+  [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN") || [[ -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
   safe_curl() { local desc="$1"; shift; local c="${CURL_PATH:-curl}"; local r=$($c "${CURL_OPTS[@]}" -s -L -w "\n%{http_code}" "$@" 2>/dev/null); local code=$(tail -n1 <<<"$r"); local body=$(sed '$d' <<<"$r"); if [[ "$code" -lt 200 || "$code" -ge 300 ]]; then echo "❌ HTTP 실패 ($desc): 코드 $code" >&2; echo "$body" | head -20 >&2; export SAFE_CURL_HTTP_CODE="$code"; return 1; fi; printf "%s" "$body"; return 0; }
   safe_jq() { echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""; }
 fi

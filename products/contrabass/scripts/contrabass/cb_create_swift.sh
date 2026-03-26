@@ -51,11 +51,11 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
@@ -68,18 +68,18 @@ create_swift_resources() {
     
     # 💡 STEP 2: 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     
     # 💡 STEP 3: 토큰 유효성 확인
     if [[ -n "$ACCESS_TOKEN" ]]; then
       echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
         ((fail++))
@@ -127,7 +127,7 @@ create_swift_resources() {
   # [1] Swift 백업용 인스턴스 생성
   create_swift_instance() {
     # try_step에서 이미 토큰 관리 및 CURL_OPTS 설정을 수행하므로
-    # 내부 토큰 관리 로직 제거 (COOKIE_HEADER 모드 지원을 위해)
+    # 내부 토큰 관리 로직 제거 (AUTH_COOKIE 모드 지원을 위해)
     
     local resp
     resp=$(safe_curl "Swift 백업용 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -388,16 +388,16 @@ create_swift_resources() {
     # 스마트 토큰 관리 (함수 시작 시)
     echo "🔄 [TOKEN] Checking token validity..."
     # Cookie 전용(ACCESS_TOKEN 없음)일 때만 이 분기
-    if [[ -n "$COOKIE_HEADER" && -z "${ACCESS_TOKEN:-}" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+    if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
       source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Cookie: $COOKIE_HEADER"
+        -H "Cookie: $AUTH_COOKIE"
       )
     elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
       echo "✅ 토큰 상태 확인 완료"
@@ -410,11 +410,11 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
@@ -423,7 +423,7 @@ create_swift_resources() {
     
     # 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     
     # 백업 대기 시간 설정
     local BACKUP_WAIT_TIMEOUT=600  # 10분 (볼륨 크기에 따라 조정)
@@ -523,16 +523,16 @@ create_swift_resources() {
     # 스마트 토큰 관리 (함수 시작 시)
     echo "🔄 [TOKEN] Checking token validity..."
     # Cookie 전용(ACCESS_TOKEN 없음)일 때만 이 분기
-    if [[ -n "$COOKIE_HEADER" && -z "${ACCESS_TOKEN:-}" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+    if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
       source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+      # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
       CURL_OPTS=(
         -ks
         -H "Content-Type: application/json"
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Cookie: $COOKIE_HEADER"
+        -H "Cookie: $AUTH_COOKIE"
       )
     elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
       echo "✅ 토큰 상태 확인 완료"
@@ -545,11 +545,11 @@ create_swift_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 상태 확인을 건너뜀"
@@ -558,7 +558,7 @@ create_swift_resources() {
     
     # 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     
     # 볼륨 대기 시간 설정
     local VOLUME_WAIT_TIMEOUT=600  # 10분 (볼륨 크기에 따라 조정)

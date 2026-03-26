@@ -52,11 +52,11 @@ create_octavia_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
@@ -69,18 +69,18 @@ create_octavia_resources() {
     
     # 💡 STEP 2: 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     
     # 💡 STEP 3: 토큰 유효성 확인
     if [[ -n "$ACCESS_TOKEN" ]]; then
       echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
         ((fail++))
@@ -471,7 +471,7 @@ create_octavia_resources() {
   local duration=$((script_end_time - script_start_time))
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  ui_divider section
   echo "  🎯 OCTAVIA 리소스 생성 완료"
   echo ""
   echo "  📊 실행 결과:"
@@ -484,7 +484,7 @@ create_octavia_resources() {
   echo "    🖥️  Octavia 인스턴스 2: $OCTAVIA_INSTANCE2_NAME ($OCTAVIA_INSTANCE2_ID)"
   echo "    ⚖️  로드밸런서: $LB_NAME ($LOAD_BALANCER_ID)"
   echo "    🌐 백엔드 IP: $OCTAVIA_INSTANCE1_IP, $OCTAVIA_INSTANCE2_IP"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  ui_divider section
 
   if [[ $fail -gt 0 ]]; then
     echo ""

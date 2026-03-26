@@ -216,8 +216,8 @@ build_curl_opts() {
   fi
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then
     CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  elif [[ -n "${COOKIE_HEADER:-}" ]]; then
-    CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+  elif [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+    CURL_OPTS+=(-H "Cookie: ${AUTH_COOKIE:-${COOKIE_HEADER:-}}")
   fi
 }
 

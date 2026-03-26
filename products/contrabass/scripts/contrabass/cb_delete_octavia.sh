@@ -21,17 +21,17 @@ delete_and_count() {
   
   # 토큰 갱신 로직 추가
   echo "🔄 [TOKEN] Refreshing before delete..."
-  # COOKIE_HEADER 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$COOKIE_HEADER" && -z "${ACCESS_TOKEN:-}" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+  # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
+  if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
+    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
     source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (COOKIE_HEADER 모드)
+    # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
     CURL_OPTS=(
       -ks
       -H "Content-Type: application/json"
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $COOKIE_HEADER"
+      -H "Cookie: $AUTH_COOKIE"
     )
   elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
     echo "✅ 토큰 갱신 성공"
@@ -44,11 +44,11 @@ delete_and_count() {
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
     )
-    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
     if [[ -n "$ACCESS_TOKEN" ]]; then
       CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
     fi
   else
     echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
@@ -63,11 +63,11 @@ delete_and_count() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
@@ -223,14 +223,14 @@ delete_octavia_resources() {
   local duration=$((script_end_time - script_start_time))
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  ui_divider section
   echo "  🎯 OCTAVIA 리소스 삭제 완료"
   echo ""
   echo "  📊 실행 결과:"
   echo "    ✅ 성공: $success/$total"
   echo "    ❌ 실패: $fail/$total"
   echo "  ⏱️  총 소요 시간: ${duration}초"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  ui_divider section
 
   if [[ $fail -gt 0 ]]; then
     echo ""

@@ -295,10 +295,10 @@ select_ceph_provider() {
       -H "Authorization: Bearer $ACCESS_TOKEN" \
       $(if [[ -n "$session_id" ]]; then echo "-H \"X-Session-Id: $session_id\""; fi) \
       $(if [[ -n "$USER_ID" ]]; then echo "-H \"X-User-Id: $USER_ID\""; fi) 2>&1)
-  elif [[ -n "$COOKIE_HEADER" ]]; then
+  elif [[ -n "$AUTH_COOKIE" ]]; then
     provider_list_resp=$(curl -ks -X GET "$domain/provider" \
       -H "Content-Type: application/json" \
-      -H "Cookie: $COOKIE_HEADER" 2>&1)
+      -H "Cookie: $AUTH_COOKIE" 2>&1)
   else
     echo "❌ 인증 정보가 없습니다."
     return 1

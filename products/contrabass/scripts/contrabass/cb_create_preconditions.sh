@@ -49,11 +49,11 @@ create_preconditions() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env에 남은 COOKIE_HEADER가 있어도 Contrabass API는 Bearer 필요)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env에 남은 AUTH_COOKIE가 있어도 Contrabass API는 Bearer 필요)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
@@ -66,18 +66,18 @@ create_preconditions() {
     
     # 💡 STEP 2: 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     
     # 💡 STEP 3: 토큰 유효성 확인 (Bearer가 있으면 Cookie 잔여값과 무관하게 API는 Bearer 사용)
     if [[ -n "$ACCESS_TOKEN" ]]; then
       echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
         ((fail++))

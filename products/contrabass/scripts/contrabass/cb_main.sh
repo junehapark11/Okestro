@@ -10,17 +10,50 @@ export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_contrabass.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
 
-# 메뉴 표시용: env.sh에 ENVIRONMENT가 없으면 인증 방식으로 추론 (Contrabass는 Viola와 달리 ENVIRONMENT 미기본)
+# 메뉴 표시용: main.sh에서 선택한 CONTRABASS_AUTH_MODE를 우선 (남은 ACCESS_TOKEN만으로 Cookie 오인 방지)
 _cb_contrabass_env_display() {
   if [[ -n "${ENVIRONMENT:-}" ]]; then
     printf '%s' "$ENVIRONMENT"
+  elif [[ "${CONTRABASS_AUTH_MODE:-}" == "cookie" ]]; then
+    printf '%s' "Cookie"
+  elif [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]]; then
+    printf '%s' "Token"
   elif [[ -n "${ACCESS_TOKEN:-}" ]]; then
     printf '%s' "ACCESS_TOKEN"
-  elif [[ -n "${COOKIE_HEADER:-}" ]]; then
-    printf '%s' "COOKIE_HEADER"
+  elif [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+    printf '%s' "AUTH_COOKIE"
   else
     printf '%s' "?"
   fi
+}
+
+# 📌 현재 환경 (솔루션 버전 + DOMAIN + PROJECT_ID)
+# main.sh에서 공급자/프로젝트/이미지 선택은 contrabass_main 진입 전에 실행되므로,
+# solution_version.sh는 여기서도 지연 로드한다 (그렇지 않으면 fetch 미정의 → 항상 "(조회 실패)").
+_cb_print_current_env_contrabass() {
+  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+    _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
+    [[ -f "$_CB_LIB/solution_version.sh" ]] && source "$_CB_LIB/solution_version.sh"
+  fi
+  local sv=""
+  if declare -f fetch_installed_solution_version &>/dev/null; then
+    sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+  fi
+  [[ -z "$sv" ]] && sv="(조회 실패)"
+  local _ver_disp="$sv"
+  if [[ "$sv" != "(조회 실패)" && "$sv" != v* ]]; then
+    _ver_disp="v${sv}"
+  fi
+  echo ""
+  echo "📌 현재 환경"
+  # 라벨 ASCII + printf %-10s 로 ':' 열 맞춤 (PROJECT_ID=10자 기준)
+  printf '  • %-10s : ' "VERSION"
+  echo -e "${PURPLE}${_ver_disp}${NC}"
+  printf '  • %-10s : ' "DOMAIN"
+  echo -e "${PURPLE}${DOMAIN:-}${NC}"
+  printf '  • %-10s : ' "PROJECT_ID"
+  echo -e "${PURPLE}${PROJECT_ID:-}${NC}"
+  echo ""
 }
 
 start_contrabass_token_daemon() {
@@ -48,6 +81,11 @@ _cb_exit_test() {
 contrabass_main() {
   SCRIPT_DIR="$CB_SCRIPT_DIR"
   source "$SCRIPT_DIR/cb_common.sh"
+
+  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+    _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
+    [[ -f "$_CB_LIB/solution_version.sh" ]] && source "$_CB_LIB/solution_version.sh"
+  fi
 
   local _IDS_FILE="${CB_ROOT}/config/ids/ids.contrabass.env"
   if [[ ! -f "$_IDS_FILE" ]]; then
@@ -93,10 +131,11 @@ contrabass_main() {
     clear
     print_header
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(_cb_contrabass_env_display) ｜ 메인 메뉴"
-    echo ""
+    _cb_print_current_env_contrabass
     echo -e " ${CYAN}[1]${NC} Create Resources"
     echo -e " ${CYAN}[2]${NC} Delete Resources"
     echo -e " ${CYAN}[3]${NC} Clear ids.contrabass.env"
+    echo ""
     echo -e " ${CYAN}[4]${NC} Back"
     echo -e " ${CYAN}[0]${NC} Exit Test"
     echo ""
@@ -117,7 +156,7 @@ contrabass_main() {
         while true; do
           echo ""
           echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(_cb_contrabass_env_display) ｜ Delete Resources"
-          echo ""
+          _cb_print_current_env_contrabass
           echo -e " ${CYAN}[1]${NC} Delete All Resources"
           echo -e " ${CYAN}[2]${NC} Delete Preconditions Only"
           echo -e " ${CYAN}[3]${NC} Delete Nova Only"

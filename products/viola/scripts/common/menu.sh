@@ -30,17 +30,40 @@ get_scenario_script_and_func() {
 
 # 시나리오/메뉴 UI 함수 모음
 
+_vl_fetch_solution_version_string() {
+	local v=""
+	local _lib="${LIB_ROOT:-$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)}"
+	if ! declare -f fetch_installed_solution_version &>/dev/null; then
+		[[ -f "${_lib}/solution_version.sh" ]] && source "${_lib}/solution_version.sh"
+	fi
+	[[ -z "${ACCESS_TOKEN:-}" && -n "${TOKEN:-}" ]] && export ACCESS_TOKEN="$TOKEN"
+	[[ -z "${ACCESS_TOKEN:-}" && -n "${BEARER_TOKEN:-}" ]] && export ACCESS_TOKEN="$BEARER_TOKEN"
+	if declare -f fetch_installed_solution_version &>/dev/null; then
+		v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
+	fi
+	[[ -z "$v" ]] && v="(조회 실패)"
+	printf '%s' "$v"
+}
+
 show_menu() {
 	clear
 	if declare -f print_header &>/dev/null 2>&1; then
 		print_header
 	fi
+	local _vl_sv
+	_vl_sv="$(_vl_fetch_solution_version_string)"
 	echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 메인 메뉴"
 	echo ""
 	echo "📌 현재 환경"
-	echo -e "  • ENVIRONMENT : ${PURPLE}${ENVIRONMENT}${NC}"
-	echo -e "  • DOMAIN      : ${PURPLE}${DOMAIN}${NC}"
-	echo -e "  • NAMESPACE   : ${PURPLE}${NAMESPACE}${NC}"
+	# 라벨 ASCII + printf %-11s (ENVIRONMENT=11자 기준)
+	printf '  • %-11s : ' "VERSION"
+	echo -e "${PURPLE}${_vl_sv}${NC}"
+	printf '  • %-11s : ' "ENVIRONMENT"
+	echo -e "${PURPLE}${ENVIRONMENT:-}${NC}"
+	printf '  • %-11s : ' "DOMAIN"
+	echo -e "${PURPLE}${DOMAIN:-}${NC}"
+	printf '  • %-11s : ' "NAMESPACE"
+	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
 	echo ""
 	echo "📌 사전 준비"
 	echo "  ℹ️ 시나리오 수행 전에 검증을 위한 환경설정을 해주세요."

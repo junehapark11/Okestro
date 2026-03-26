@@ -10,6 +10,10 @@ BF_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$BF_SCRIPT_DIR")")}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$BF_ROOT/../.." 2>/dev/null && pwd)/logs}"
 CONTRA_ENV_FILE="$BF_ROOT/config/env.sh"
 
+_sync_legacy_cookie_header() {
+  export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
+}
+
 # =============================================================================
 # 토큰 갱신 데몬 관리 함수 (Contrabass 토큰 관리 시스템 사용)
 # =============================================================================
@@ -36,6 +40,7 @@ start_bf_token_daemon() {
     if [[ $? -eq 0 ]]; then
         # env.sh 다시 로드 (새로 발급된 토큰 적용)
         source "$CONTRA_ENV_FILE"
+        _sync_legacy_cookie_header
         
         # 백그라운드로 토큰 갱신 데몬 실행
         nohup bash "$contrabass_token_script" daemon >/dev/null 2>&1 &
@@ -94,6 +99,7 @@ bf_main() {
   fi
   
   source "$CONTRA_ENV_FILE"
+  _sync_legacy_cookie_header
   
   # 공통 함수 로드 (LIB_ROOT 또는 BF_ROOT/../../lib의 env_check.sh 사용)
   # BF_ROOT = products/contrabass, repo root lib = BF_ROOT/../../lib
@@ -306,6 +312,7 @@ test_admin_login() {
     
     # 환경변수 재로드 (Contrabass env.sh 사용)
     source "$CONTRA_ENV_FILE"
+    _sync_legacy_cookie_header
     
     # 발급받은 토큰이 있으면 복원 (env.sh에 빈 토큰이 있어도 덮어쓰지 않음)
     if [[ -n "$saved_access_token" ]]; then
@@ -332,11 +339,11 @@ test_admin_login() {
     # 인증 헤더 추가 (Bearer 우선)
     if [[ -n "$ACCESS_TOKEN" ]]; then
       CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
     fi
     
-    export ACCESS_TOKEN REFRESH_TOKEN BF_DOMAIN PROJECT_ID BF_PROVIDER_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN BF_DOMAIN PROJECT_ID BF_PROVIDER_ID AUTH_COOKIE
     
     # 실제 테스트 함수 실행
     if "$@"; then
@@ -971,6 +978,7 @@ test_admin_login() {
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
+      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     
@@ -1134,6 +1142,7 @@ EOF
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
+      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     
@@ -1306,6 +1315,7 @@ EOF
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
+      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     

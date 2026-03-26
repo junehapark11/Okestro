@@ -26,22 +26,33 @@ create_resources() {
   
   while true; do
     clear
-    print_header "CONTRABASS 3.0.4 > Create Resources"
-    cat <<EOF
-----------------------------------------------------------------------
-▶ MAIN MENU > CONTRABASS 3.0.4 TEST > Select Env > $ENVIRONMENT MODE > Create Resources
-
- 1) 사전조건 (Prerequisites)
- 2) Nova
- 3) Cinder
- 4) Keystone
- 5) Swift
- 6) Octavia
- 7) Barbican
- 8) Back
- 0) Exit Test
-----------------------------------------------------------------------
-EOF
+    print_header
+    local _env_disp
+    if declare -f _cb_contrabass_env_display &>/dev/null; then
+      _env_disp="$(_cb_contrabass_env_display)"
+    else
+      _env_disp="${ENVIRONMENT:-}"
+      [[ -z "$_env_disp" && -n "${ACCESS_TOKEN:-}" ]] && _env_disp="ACCESS_TOKEN"
+      [[ -z "$_env_disp" && -n "${AUTH_COOKIE:-}" ]] && _env_disp="AUTH_COOKIE"
+      [[ -z "$_env_disp" ]] && _env_disp="?"
+    fi
+    echo "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: ${_env_disp} ｜ 리소스 생성"
+    if declare -f _cb_print_current_env_contrabass &>/dev/null; then
+      _cb_print_current_env_contrabass
+    fi
+    echo "----------------------------------------------------------------------------------------------------"
+    echo ""
+    echo -e " ${CYAN}[1]${NC} 사전조건 (Prerequisites)"
+    echo -e " ${CYAN}[2]${NC} Nova"
+    echo -e " ${CYAN}[3]${NC} Cinder"
+    echo -e " ${CYAN}[4]${NC} Keystone"
+    echo -e " ${CYAN}[5]${NC} Swift"
+    echo -e " ${CYAN}[6]${NC} Octavia"
+    echo -e " ${CYAN}[7]${NC} Barbican"
+    echo ""
+    echo -e " ${CYAN}[8]${NC} Back"
+    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo ""
 
     read -rp "Select Resource Type > " resource_choice
     echo ""

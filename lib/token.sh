@@ -2,6 +2,7 @@
 # lib/token.sh - 토큰 발급/갱신/정리 공통
 #
 # 사용 전: TOKEN_ENV_FILE, TOKEN_LOG_FILE, TOKEN_PID_FILE(선택), TOKEN_REFRESH_INTERVAL(기본 480)
+# TOKEN_QUIET=1 또는 TOKEN_LOG_QUIET=1: 로그는 TOKEN_LOG_FILE에만 기록(tee로 터미널 출력 안 함)
 # 의존: JQ_CMD/JQ_PATH, CURL_PATH
 
 # 중복 로딩 방지
@@ -61,7 +62,16 @@ token_log() {
   [[ "$log_file" != "/dev/null" && -n "$log_file" ]] && mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
   local timestamp
   timestamp=$(date '+%Y-%m-%d %H:%M:%S')
-  echo "[$timestamp] [$level] $message" | tee -a "$log_file"
+  local line="[$timestamp] [$level] $message"
+  if [[ "${TOKEN_QUIET:-}" == "1" || "${TOKEN_LOG_QUIET:-}" == "1" ]]; then
+    if [[ "$log_file" != "/dev/null" && -n "$log_file" ]]; then
+      echo "$line" >> "$log_file"
+    fi
+  elif [[ "$log_file" == "/dev/null" || -z "$log_file" ]]; then
+    echo "$line"
+  else
+    echo "$line" | tee -a "$log_file"
+  fi
 }
 
 # --- UI 헬퍼 ---
@@ -187,7 +197,7 @@ bootfactory_refresh_token() {
 }
 
 # --- ensure_valid_token ---
-# 만료 $TOKEN_EXPIRY_BUFFER_SEC 이내면 refresh, 없으면 issue. COOKIE_HEADER 모드 시 건너뜀
+# 만료 $TOKEN_EXPIRY_BUFFER_SEC 이내면 refresh, 없으면 issue. AUTH_COOKIE(레거시 COOKIE_HEADER) 모드 시 건너뜀
 run_ensure_valid_token() {
   local issue_cmd="${1:-}"
   local refresh_cmd="${2:-}"
@@ -196,8 +206,8 @@ run_ensure_valid_token() {
   # ACCESS_TOKEN (기존 BEARER_TOKEN 호환)
   local _access="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
   [[ -z "$_access" && -n "${BEARER_TOKEN_ACCESS_TOKEN:-}" ]] && _access="${BEARER_TOKEN_ACCESS_TOKEN#accessToken=}"
-  if [[ -n "${COOKIE_HEADER:-}" && -z "$_access" ]]; then
-    token_log "DEBUG" "✅ COOKIE_HEADER 인증 모드이므로 토큰 갱신을 건너뜁니다"
+  if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "$_access" ]]; then
+    token_log "DEBUG" "✅ 쿠키(AUTH_COOKIE) 인증 모드이므로 토큰 갱신을 건너뜁니다"
     return 0
   fi
   if [[ -z "$_access" ]]; then

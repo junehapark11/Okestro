@@ -65,11 +65,11 @@ create_barbican_resources() {
         -H "X-Project-Id: $PROJECT_ID"
         -H "X-Provider-Id: $PROVIDER_ID"
       )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 COOKIE_HEADER보다 우선)
+      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
       if [[ -n "$ACCESS_TOKEN" ]]; then
         CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$COOKIE_HEADER" ]]; then
-        CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      elif [[ -n "$AUTH_COOKIE" ]]; then
+        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
       fi
     else
       echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
@@ -82,18 +82,18 @@ create_barbican_resources() {
     
     # 💡 STEP 2: 최신 env 즉시 반영
     source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER PROVIDER_ID
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE PROVIDER_ID
     
     # 💡 STEP 3: 토큰 유효성 확인
     if [[ -n "$ACCESS_TOKEN" ]]; then
       echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      echo "✅ COOKIE_HEADER 모드: 토큰 발급 불필요"
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
     elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
       echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
       if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
         source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER PROVIDER_ID
+        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE PROVIDER_ID
       else
         echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
         ((fail++))
@@ -189,8 +189,8 @@ create_barbican_resources() {
     # 인증 헤더 추가 (Bearer 우선)
     if [[ -n "$ACCESS_TOKEN" ]]; then
       multipart_opts+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$COOKIE_HEADER" ]]; then
-      multipart_opts+=(-H "Cookie: $COOKIE_HEADER")
+    elif [[ -n "$AUTH_COOKIE" ]]; then
+      multipart_opts+=(-H "Cookie: $AUTH_COOKIE")
     fi
     
     # multipart/form-data 필드 추가 (curl이 자동으로 Content-Type 설정)

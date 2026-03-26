@@ -23,6 +23,7 @@ source "$_LIB/env_check.sh"
 
 # env.sh 로드 (필수 환경변수 검사는 main.sh에서만 수행)
 [[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
+export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
 
 echo "✅ 환경 변수 로딩 완료: env.sh"
 echo ""
@@ -50,7 +51,7 @@ else
   # CURL 기본 옵션 + 인증 헤더 (Bearer 또는 Cookie)
   CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
   [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  [[ -z "$ACCESS_TOKEN" && -n "$COOKIE_HEADER" ]] && CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+  [[ -z "$ACCESS_TOKEN" && -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
 
   # 2xx 아니면 에러 출력 후 return 1
   safe_curl() {
@@ -84,14 +85,14 @@ fi
 # -----------------------------------------------------------------------------
 cb_ensure_token_and_curl_opts() {
   local mode="${1:-ensure_valid_token}"
-  if [[ -n "$COOKIE_HEADER" ]]; then
-    echo "✅ COOKIE_HEADER 모드: 토큰 갱신 불필요"
+  if [[ -n "$AUTH_COOKIE" ]]; then
+    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
     source "$ENV_FILE"
     declare -f build_curl_opts &>/dev/null && build_curl_opts --with-project || {
       CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
-      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
     }
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     return 0
   fi
   if [[ "$mode" == "refresh_or_issue" ]]; then
@@ -114,9 +115,9 @@ cb_ensure_token_and_curl_opts() {
   declare -f build_curl_opts &>/dev/null && build_curl_opts --with-project || {
     CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
     [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    [[ -z "$ACCESS_TOKEN" && -n "$COOKIE_HEADER" ]] && CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    [[ -z "$ACCESS_TOKEN" && -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
   }
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID COOKIE_HEADER
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
   return 0
 }
 fi

@@ -1,22 +1,11 @@
 #!/bin/bash
-# =============================================================================
-# main.sh - API Automation 진입점 (Contrabass / BF / Ceph SDS+)
-# =============================================================================
-# - 프로젝트 루트·경로 설정, 공통 lib·env_setup 로드
-# - 제품 선택 → 환경변수 설정 → 제품별 메인 실행 (토큰 데몬 자동 관리)
-# - 종료 시 토큰 데몬 정리 (trap)
-# =============================================================================
+# API Automation 진입점: 제품 선택/환경설정/제품 실행/토큰 정리
 
-# -----------------------------------------------------------------------------
-# 1. Bootstrap: 프로젝트 루트 및 경로
-# -----------------------------------------------------------------------------
-# 하위 모듈(cb_main, ceph_main 등)이 SCRIPT_DIR을 덮어써도 PROJECT_ROOT는 유지
+# Bootstrap: 루트/경로 초기화
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PROJECT_ROOT
-# automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}"
 export LOG_ROOT
-# automation-unified/lib (products/contrabass → ../../lib)
 LIB_ROOT="$(cd "$PROJECT_ROOT/../../lib" && pwd)"
 LIB_DIR="$PROJECT_ROOT/lib"
 CONFIG_DIR="$PROJECT_ROOT/config"
@@ -25,10 +14,7 @@ SCRIPT_DIR="$PROJECT_ROOT"
 export SCRIPT_DIR
 cd "$PROJECT_ROOT"
 
-# -----------------------------------------------------------------------------
-# 2. 공통 라이브러리 로드 및 환경 검사 (제품 모듈 source 전에 필수)
-# -----------------------------------------------------------------------------
-# 공통 UI (색상, print_header, preview_secret) — 상위 lib/ui.sh 사용
+# 공통 라이브러리/UI 로드 및 실행 환경 검사
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
   source "$LIB_ROOT/ui.sh"
   export UI_TARGET_PRODUCT="CONTRABASS"
@@ -45,7 +31,7 @@ else
   exit 1
 fi
 
-# run.sh에서 이미 env_check 수행 시 건너뜀 (JQ_PATH, CURL_PATH 상속)
+# run.sh에서 환경 검사를 이미 수행했으면 재검사 생략
 if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
   if ! check_environment "$PROJECT_ROOT"; then
     echo ""
@@ -68,13 +54,12 @@ if ! declare -f input_env_values &>/dev/null || ! declare -f show_current_env &>
 fi
 unset _LOAD_ENV_SETUP
 
-# -----------------------------------------------------------------------------
-# 3. Cleanup: 토큰 데몬·로그 정리 (lib/token.sh, trap에서 호출)
-# -----------------------------------------------------------------------------
+# 토큰 유틸 로드
 if [[ -f "$LIB_ROOT/token.sh" ]]; then
   source "$LIB_ROOT/token.sh"
 fi
 
+# 종료 시 토큰 데몬 정리(중복 실행 방지)
 cleanup_on_exit() {
     if [[ "${CLEANUP_DONE:-false}" == "true" ]]; then
         return 0
@@ -90,31 +75,246 @@ cleanup_on_exit() {
     fi
 }
 
-# -----------------------------------------------------------------------------
-# 4. 제품 모듈 로드 (contrabass_main, bf_main, ceph_main 등 제공)
-# -----------------------------------------------------------------------------
+# Contrabass 선택 단계 실패 시에만 데몬 정리
+_abort_contrabass_after_token_daemon() {
+    TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+    token_print_stopping
+    source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
+    stop_contrabass_token_daemon
+}
+
+# 제품별 메인 모듈 로드
 source "$PROJECT_ROOT/scripts/contrabass/cb_main.sh"
 source "$PROJECT_ROOT/scripts/bf_3.0.4.23/bf_main.sh"
 if [[ -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
   source "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh"
 fi
 
-# -----------------------------------------------------------------------------
-# 5. Trap 등록 (제품 모듈 source 이후 등록 → main 쪽 cleanup이 최종 적용)
-# -----------------------------------------------------------------------------
-trap 'cleanup_on_exit; exit 0' INT TERM
+# Contrabass 환경 설정 헤더 출력
+_cb_echo_contrabass_env_setup_line() {
+  if [[ -n "${CONTRABASS_AUTH_MODE:-}" ]] && declare -f _cb_contrabass_auth_kind &>/dev/null; then
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "${CONTRABASS_AUTH_MODE}") ｜ 환경 설정"
+  else
+    echo "📍 제품: CONTRABASS ｜ 환경 설정"
+  fi
+}
+
+# Contrabass 선택 단계 공통 화면 초기화
+_cb_contrabass_select_screen() {
+  clear
+  print_header
+}
+
+# Contrabass 1/3~3/3 선택 마법사 (0=성공, 1=실패, 2=환경설정 복귀)
+_run_contrabass_select_wizard() {
+  [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]] || return 0
+
+  source "$PROJECT_ROOT/scripts/contrabass/cb_select_provider.sh"
+  source "$PROJECT_ROOT/scripts/contrabass/cb_select_project.sh"
+  source "$PROJECT_ROOT/scripts/contrabass/cb_select_image.sh"
+
+  local pvr=0 prc=0 img_rc=0
+  while true; do
+    _cb_contrabass_select_screen
+    _cb_echo_contrabass_env_setup_line
+    echo ""
+    echo "📌 [1/3] 공급자 선택"
+    select_contrabass_provider
+    pvr=$?
+    if [[ $pvr -eq 2 ]]; then
+      CONTRABASS_ENV_RETRY=true
+      break
+    fi
+    if [[ $pvr -ne 0 ]]; then
+      echo "❌ 공급자 선택이 필요합니다."
+      read -rp "Press Enter to continue..." _
+      _abort_contrabass_after_token_daemon
+      break
+    fi
+    _write_env_var PROVIDER_ID "$PROVIDER_ID"
+    _write_env_var BF_PROVIDER_ID "$PROVIDER_ID"
+    echo "→ env.sh에 PROVIDER_ID, BF_PROVIDER_ID 반영됨"
+    echo ""
+
+    while true; do
+      _cb_contrabass_select_screen
+      _cb_echo_contrabass_env_setup_line
+      echo ""
+      echo "📌 [2/3] 프로젝트 선택"
+      select_contrabass_project
+      prc=$?
+      if [[ $prc -eq 2 ]]; then
+        continue 2
+      fi
+      if [[ $prc -ne 0 ]]; then
+        echo "❌ 프로젝트 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      _write_env_var PROJECT_ID "$PROJECT_ID"
+      echo "→ env.sh에 PROJECT_ID 반영됨"
+      echo ""
+
+      _cb_contrabass_select_screen
+      _cb_echo_contrabass_env_setup_line
+      echo ""
+      echo "📌 [3/3] 이미지 선택"
+      select_contrabass_image
+      img_rc=$?
+      if [[ $img_rc -eq 2 ]]; then
+        continue
+      fi
+      if [[ $img_rc -ne 0 ]]; then
+        echo "❌ 이미지 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      _write_env_var IMAGE_ID "$IMAGE_ID"
+      echo "→ env.sh에 IMAGE_ID 반영됨"
+      echo ""
+      break
+    done
+    break
+  done
+
+  if [[ $pvr -eq 2 ]]; then
+    return 2
+  fi
+  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# Contrabass 실행(토큰 데몬+선택 마법사+메인)
+_run_contrabass_product() {
+  source "$ENV_FILE" 2>/dev/null || true
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  export TOKEN_QUIET=1
+  token_print_starting
+  start_contrabass_token_daemon
+  unset TOKEN_QUIET
+  source "$ENV_FILE"
+
+  _run_contrabass_select_wizard
+  local wizard_rc=$?
+  if [[ $wizard_rc -eq 2 ]]; then
+    return 2
+  fi
+  if [[ $wizard_rc -ne 0 ]]; then
+    return 1
+  fi
+
+  source "$ENV_FILE"
+  cd "$PROJECT_ROOT/scripts/contrabass"
+  source "$ENV_FILE"
+  while true; do
+    contrabass_main
+    rc=$?
+    case "$rc" in
+      0) continue ;;
+      100) break ;;
+      1|2) break ;;
+    esac
+  done
+  if [[ "$rc" == "100" ]]; then
+    echo ""
+    echo "📍 환경변수 설정 화면으로 이동합니다."
+    read -rp "Press Enter to continue..." _
+    CONTRABASS_ENV_RETRY=true
+    cd "$PROJECT_ROOT"
+    return 2
+  fi
+  cd "$PROJECT_ROOT"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  token_print_stopping
+  source "$ENV_FILE"
+  stop_contrabass_token_daemon
+  return 0
+}
+
+# Ceph 실행(사전검증+토큰 데몬+메인)
+_run_ceph_product() {
+  clear
+  print_header
+  if [[ ! -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
+    echo "❌ Ceph SDS+ 스크립트를 찾을 수 없습니다."
+    read -rp "Press Enter to continue..." _
+    return 2
+  fi
+  source "$ENV_FILE"
+  if [[ "$env_setup_choice" == "2" ]] && [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
+    echo ""
+    echo "❌ CEPH_PROVIDER_ID가 설정되지 않았습니다."
+    echo "   1) 환경변수 설정 (새로 입력)을 선택한 뒤 공급자를 선택해주세요."
+    echo ""
+    read -rp "Press Enter to continue..." _
+    return 2
+  fi
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  token_print_starting
+  cd "$PROJECT_ROOT/scripts/sds_plus"
+  source "$ENV_FILE"
+  start_ceph_token_daemon
+  source "$ENV_FILE"
+  while true; do
+    ceph_main
+    rc=$?
+    case "$rc" in
+      0) continue ;;
+      1|2) break ;;
+    esac
+  done
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  token_print_stopping
+  source "$ENV_FILE"
+  stop_ceph_token_daemon
+  cd "$PROJECT_ROOT"
+  return 0
+}
+
+# BF 실행(토큰 데몬+메인)
+_run_bf_product() {
+  clear
+  print_header
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  token_print_starting
+  source "$ENV_FILE"
+  start_bf_token_daemon
+  source "$ENV_FILE"
+  cd "$PROJECT_ROOT/scripts/bf_3.0.4.23"
+  source "$ENV_FILE"
+  while true; do
+    bf_main
+    rc=$?
+    case "$rc" in
+      0) break ;;
+      *) break ;;
+    esac
+  done
+  cd "$PROJECT_ROOT"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  token_print_stopping
+  source "$ENV_FILE"
+  stop_bf_token_daemon
+  return 0
+}
+
+# 종료 시 cleanup hook (INT/TERM: 조용히 정리 후 종료 코드 전달 → run.sh에서 메시지 1회만)
+trap 'SUPPRESS_CLEANUP_MESSAGE=1 cleanup_on_exit; exit 130' INT
+trap 'SUPPRESS_CLEANUP_MESSAGE=1 cleanup_on_exit; exit 143' TERM
 trap 'if [[ "${CLEANUP_DONE:-false}" != "true" ]]; then cleanup_on_exit; fi' EXIT
 
-# -----------------------------------------------------------------------------
-# 6. 메인 루프: 제품 선택 → 환경변수 설정 → 제품 실행
-# -----------------------------------------------------------------------------
+# 메인 루프: 제품 선택 → 환경 변수 설정 → 제품 실행
 CONTRABASS_ENV_RETRY=false
 while true; do
-    # 6-1. 제품 선택 (Contrabass / BF / Ceph) — rc=100 시 환경설정 복귀 시 건너뜀
+    # 제품 재진입 시에는 제품 선택 화면 생략
     if [[ "$CONTRABASS_ENV_RETRY" != "true" ]]; then
     clear
-    print_header "CONTRABASS SDS+ MENU"
-    echo "📍 제품 선택"
+    print_header
+    echo "📍 CONTRABASS ｜ 테스트 대상 선택"
     echo ""
     echo -e " ${CYAN}[1]${NC} CONTRABASS"
     echo -e " ${CYAN}[2]${NC} CEPH (SDS+)"
@@ -129,15 +329,12 @@ while true; do
         PRODUCT="CONTRABASS"
         ;;
       2)
-        PRODUCT="Ceph"
+        PRODUCT="CEPH (SDS+)"
         ;;
       3)
-        PRODUCT="BF"
+        PRODUCT="BootFactory API"
         ;;
       0)
-        echo ""
-        echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
-        sleep 2
         export SUPPRESS_CLEANUP_MESSAGE=1
         break
         ;;
@@ -148,28 +345,27 @@ while true; do
         ;;
     esac
     fi
+    # 재진입 시 Contrabass 인증 모드 선택 메뉴 생략
+    CONTRABASS_SKIP_AUTH_MENU=false
+    if [[ "${CONTRABASS_ENV_RETRY:-}" == "true" ]]; then
+      CONTRABASS_SKIP_AUTH_MENU=true
+    fi
     CONTRABASS_ENV_RETRY=false
 
-    # 6-2. 환경변수 설정 메뉴 (env_setup은 PROJECT_ROOT 기준으로 재로드)
+    # 환경 설정 메뉴 진입 전 env_setup 재로드
     if [[ -f "$PROJECT_ROOT/config/env_setup.sh" ]]; then
       source "$PROJECT_ROOT/config/env_setup.sh"
     fi
     ENV_FILE="$PROJECT_ROOT/config/env.sh"
+    # env.sh 변수 쓰기/갱신 (env_setup.sh 공통 로직 사용)
+    # env.sh 반영: input_env_values와 달리 init_env_vars 없이도 동작해야 함(기존 설정 유지 경로)
     _write_env_var() {
       local name="$1" val="$2"
       [[ -z "$val" ]] && return 0
-      if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
-        if [[ "$(uname -s)" == "Darwin" ]]; then
-          sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
-        else
-          sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
-        fi
-      else
-        echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
-      fi
+      _upsert_env_var_in_file "$ENV_FILE" "$name" "$val" "false" || return 1
       source "$ENV_FILE"
     }
-    # 환경변수 파일 검사: 없으면 template에서 자동 생성
+    # env.sh가 없으면 template 기반으로 생성
     if [[ ! -f "$ENV_FILE" ]]; then
       _env_tpl="${PROJECT_ROOT}/config/env.sh.template"
       if [[ -f "$_env_tpl" ]]; then
@@ -196,11 +392,32 @@ while true; do
         exit 1
       fi
     fi
+
+    # Contrabass는 인증 모드 선택 후 환경 입력
+    if [[ "$PRODUCT" == "CONTRABASS" ]]; then
+      if [[ "${CONTRABASS_SKIP_AUTH_MENU:-}" == "true" ]]; then
+        unset CONTRABASS_SKIP_AUTH_MENU
+      else
+        select_contrabass_auth_mode_menu
+        _cb_auth_menu_ret=$?
+        if [[ $_cb_auth_menu_ret -eq 99 ]]; then
+          continue
+        fi
+      fi
+    else
+      unset CONTRABASS_AUTH_MODE
+    fi
+
     while true; do
       input_result=""
       clear
       print_header "환경변수 설정"
-      echo "📍 제품: $PRODUCT ｜ 환경 설정"
+      if [[ "$PRODUCT" == "CONTRABASS" && -n "${CONTRABASS_AUTH_MODE:-}" ]] && declare -f _cb_contrabass_auth_kind &>/dev/null; then
+        echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "${CONTRABASS_AUTH_MODE}") ｜ 환경 설정"
+      else
+        echo "📍 제품: $PRODUCT ｜ 환경 설정"
+        [[ "$PRODUCT" == "CONTRABASS" && -n "${CONTRABASS_AUTH_MODE:-}" ]] && echo "🔐 인증 모드: ${CONTRABASS_AUTH_MODE:-}"
+      fi
       echo ""
       show_current_env "$PRODUCT"
       echo ""
@@ -217,7 +434,7 @@ while true; do
       [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
         1)
-          if [[ "$PRODUCT" == "Ceph" ]]; then
+          if [[ "$PRODUCT" == "CEPH (SDS+)" ]]; then
             source "$ENV_FILE" 2>/dev/null || true
             echo ""
             echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
@@ -256,6 +473,46 @@ while true; do
           fi
           ;;
         2)
+          # Contrabass 기존 설정 유지 시 필수값 검증
+          if [[ "$PRODUCT" == "CONTRABASS" ]]; then
+            source "$ENV_FILE" 2>/dev/null || true
+            _missing=()
+            [[ -z "${DOMAIN:-}" ]] && _missing+=("DOMAIN")
+            [[ -z "${PROJECT_ID:-}" ]] && _missing+=("PROJECT_ID")
+            [[ -z "${PROVIDER_ID:-}" ]] && _missing+=("PROVIDER_ID")
+            [[ -z "${IMAGE_ID:-}" ]] && _missing+=("IMAGE_ID")
+            # 인증 모드별 필수값 검증
+            if [[ "${CONTRABASS_AUTH_MODE:-}" == "cookie" ]]; then
+              [[ -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]] && _missing+=("AUTH_COOKIE (Cookie 인증 모드)")
+              if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]]; then
+                [[ -z "${USER_ID:-}" ]] && _missing+=("USER_ID")
+              fi
+            elif [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]]; then
+              if [[ -z "${ACCESS_TOKEN:-}" ]]; then
+                [[ -z "${USER_ID:-}" ]] && _missing+=("USER_ID")
+                [[ -z "${PASSWORD_BASE64:-}" ]] && _missing+=("PASSWORD_BASE64")
+              fi
+            else
+              [[ -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("AUTH_COOKIE 또는 ACCESS_TOKEN (둘 중 하나 필수)")
+              if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]]; then
+                [[ -z "${USER_ID:-}" ]] && _missing+=("USER_ID")
+              fi
+            fi
+            if [[ ${#_missing[@]} -gt 0 ]]; then
+              echo ""
+              echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
+              echo ""
+              echo "다음 변수가 필요합니다:"
+              for _m in "${_missing[@]}"; do
+                echo -e "  - ${RED}${_m}${NC}"
+              done
+              echo ""
+              echo "👉 [1] 새로운 설정 적용을 선택하세요."
+              echo ""
+              read -rp "Enter를 누르면 계속합니다..." _
+              continue
+            fi
+          fi
           break
           ;;
         0)
@@ -268,198 +525,27 @@ while true; do
       esac
     done
 
-    # 환경 설정 완료(1 새로 입력 후 적용/유지, 또는 2 기존 설정 사용) 시 제품 실행
-    # input_result: 0=새 설정 적용, 97=기존 설정 유지, 미설정 시(2 선택)는 실행만 함
+    # 환경 설정 완료 시 선택한 제품 실행
     if [[ "$env_setup_choice" == "1" && ("${input_result:-99}" -eq 0 || "${input_result:-99}" -eq 97) ]] || [[ "$env_setup_choice" == "2" ]]; then
-      # (env.sh 검사는 메뉴 진입 직전 한 곳에서만 수행)
-      # Contrabass 새로 입력 후: DOMAIN 기준으로 BF_DOMAIN, CEPH_DOMAIN 자동 반영 (동일 베이스 URL 가정)
+      # Contrabass 새 설정 적용 시 DOMAIN 기준으로 BF/CEPH 도메인 동기화
       if [[ "$PRODUCT" == "CONTRABASS" && "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]]; then
         source "$ENV_FILE" 2>/dev/null || true
-        if [[ -n "${DOMAIN:-}" && "$DOMAIN" == *"/v1/"* ]]; then
-          _base="${DOMAIN%%/v1/*}/v1"
-          if [[ -f "$ENV_FILE" ]]; then
-            if [[ "$(uname -s)" == "Darwin" ]]; then
-              sed -i '' "s|^export[[:space:]]*BF_DOMAIN[[:space:]]*=.*|export BF_DOMAIN=\"${_base}/bootfactory\"|" "$ENV_FILE" 2>/dev/null || true
-              sed -i '' "s|^export[[:space:]]*CEPH_DOMAIN[[:space:]]*=.*|export CEPH_DOMAIN=\"${_base}/storage/ceph/api\"|" "$ENV_FILE" 2>/dev/null || true
-            else
-              sed -i "s|^export[[:space:]]*BF_DOMAIN[[:space:]]*=.*|export BF_DOMAIN=\"${_base}/bootfactory\"|" "$ENV_FILE" 2>/dev/null || true
-              sed -i "s|^export[[:space:]]*CEPH_DOMAIN[[:space:]]*=.*|export CEPH_DOMAIN=\"${_base}/storage/ceph/api\"|" "$ENV_FILE" 2>/dev/null || true
-            fi
-          fi
-          unset _base
-        fi
+        apply_domain_derived_to_env_file "$PRODUCT" || true
+        source "$ENV_FILE" 2>/dev/null || true
       fi
       case "$PRODUCT" in
         CONTRABASS)
-          source "$ENV_FILE" 2>/dev/null || true
-          # 기존 설정 유지 선택 시 필수 환경변수 사전 검증 → 누락 시 환경설정 화면으로 복귀
-          if [[ "$env_setup_choice" == "2" ]]; then
-            _missing=()
-            [[ -z "${DOMAIN:-}" ]] && _missing+=("DOMAIN")
-            [[ -z "${PROJECT_ID:-}" ]] && _missing+=("PROJECT_ID")
-            [[ -z "${PROVIDER_ID:-}" ]] && _missing+=("PROVIDER_ID")
-            [[ -z "${IMAGE_ID:-}" ]] && _missing+=("IMAGE_ID")
-            [[ -z "${COOKIE_HEADER:-}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("COOKIE_HEADER 또는 ACCESS_TOKEN (둘 중 하나 필수)")
-            if [[ ${#_missing[@]} -gt 0 ]]; then
-              echo ""
-              echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
-              echo ""
-              echo "다음 변수가 필요합니다:"
-              for _m in "${_missing[@]}"; do
-                echo -e "  - ${RED}${_m}${NC}"
-              done
-              echo ""
-              echo "ℹ️ 환경 설정 화면으로 이동합니다."
-              echo ""
-              read -rp "Enter 키를 누르면 계속합니다... " _
-              CONTRABASS_ENV_RETRY=true
-              continue
-            fi
-          fi
-          clear
-          print_header
-          source "$ENV_FILE"
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_starting
-          start_contrabass_token_daemon
-          sleep 5
-          source "$ENV_FILE"
-          # 새로 입력 + "새로운 설정 적용" 선택 시에만 공급자/프로젝트/이미지 선택; "기존 설정 유지" 또는 "기존 설정 사용"이면 건너뜀
-          if [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]]; then
-            source "$PROJECT_ROOT/scripts/contrabass/cb_select_provider.sh"
-            source "$PROJECT_ROOT/scripts/contrabass/cb_select_project.sh"
-            source "$PROJECT_ROOT/scripts/contrabass/cb_select_image.sh"
-            echo ""
-            echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
-            select_contrabass_provider
-            pvr=$?
-            if [[ $pvr -eq 2 ]]; then
-              continue
-            fi
-            if [[ $pvr -ne 0 ]]; then
-              echo "❌ 공급자 선택이 필요합니다."
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            _write_env_var PROVIDER_ID "$PROVIDER_ID"
-            _write_env_var BF_PROVIDER_ID "$PROVIDER_ID"
-            echo "→ env.sh에 PROVIDER_ID, BF_PROVIDER_ID 반영됨"
-            echo ""
-            echo "📌 2/3 프로젝트 선택"
-            select_contrabass_project
-            prc=$?
-            if [[ $prc -eq 2 ]]; then
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            if [[ $prc -ne 0 ]]; then
-              echo "❌ 프로젝트 선택이 필요합니다."
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            _write_env_var PROJECT_ID "$PROJECT_ID"
-            echo "→ env.sh에 PROJECT_ID 반영됨"
-            echo ""
-            echo "📌 3/3 이미지 선택"
-            if ! select_contrabass_image; then
-              rc=$?
-              if [[ $rc -eq 2 ]]; then
-                read -rp "Press Enter to continue..." _
-                continue
-              fi
-              echo "❌ 이미지 선택이 필요합니다."
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            _write_env_var IMAGE_ID "$IMAGE_ID"
-            echo "→ env.sh에 IMAGE_ID 반영됨"
-            echo ""
-          fi
-          source "$ENV_FILE"
-          cd "$PROJECT_ROOT/scripts/contrabass"
-          source "$ENV_FILE"
-          while true; do
-            contrabass_main
-            rc=$?
-            case "$rc" in
-              0) continue ;;     # 환경 선택으로 복귀
-              100) break ;;      # 환경변수 누락 → 환경설정 화면으로 복귀
-              1|2) break ;;      # 상위 메뉴로 복귀
-            esac
-          done
-          if [[ "$rc" == "100" ]]; then
-            echo ""
-            echo "📍 환경변수 설정 화면으로 이동합니다."
-            read -rp "Press Enter to continue..." _
-            CONTRABASS_ENV_RETRY=true
-            continue
-          fi
-          cd "$PROJECT_ROOT"
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_stopping
-          source "$ENV_FILE"
-          stop_contrabass_token_daemon
+          _run_contrabass_product
+          _prd_rc=$?
+          [[ $_prd_rc -ne 0 ]] && continue
           ;;
-        Ceph)
-          clear
-          print_header
-          if [[ ! -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
-            echo "❌ Ceph SDS+ 스크립트를 찾을 수 없습니다."
-            read -rp "Press Enter to continue..." _
-            continue
-          fi
-          source "$ENV_FILE"
-          if [[ "$env_setup_choice" == "2" ]] && [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
-            echo ""
-            echo "❌ CEPH_PROVIDER_ID가 설정되지 않았습니다."
-            echo "   1) 환경변수 설정 (새로 입력)을 선택한 뒤 공급자를 선택해주세요."
-            echo ""
-            read -rp "Press Enter to continue..." _
-            continue
-          fi
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_starting
-          cd "$PROJECT_ROOT/scripts/sds_plus"
-          source "$ENV_FILE"
-          start_ceph_token_daemon
-          source "$ENV_FILE"
-          while true; do
-            ceph_main
-            rc=$?
-            case "$rc" in
-              0) continue ;;
-              1|2) break ;;
-            esac
-          done
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_stopping
-          source "$ENV_FILE"
-          stop_ceph_token_daemon
-          cd "$PROJECT_ROOT"
+        Ceph|"CEPH (SDS+)")
+          _run_ceph_product
+          _prd_rc=$?
+          [[ $_prd_rc -ne 0 ]] && continue
           ;;
-        BF)
-          clear
-          print_header
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_starting
-          source "$ENV_FILE"
-          start_bf_token_daemon
-          source "$ENV_FILE"
-          cd "$PROJECT_ROOT/scripts/bf_3.0.4.23"
-          source "$ENV_FILE"
-          while true; do
-            bf_main
-            rc=$?
-            case "$rc" in
-              0) break ;;
-              *) break ;;
-            esac
-          done
-          cd "$PROJECT_ROOT"
-          TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-          token_print_stopping
-          source "$ENV_FILE"
-          stop_bf_token_daemon
+        BF|"BootFactory API")
+          _run_bf_product
           ;;
       esac
     fi
