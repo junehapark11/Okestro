@@ -112,6 +112,12 @@ if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/menu.sh"
 fi
 
+## 통합 파이프라인 (메뉴 92): run_pipeline_wizard
+if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh"
+fi
+
 ## VL 전용 환경 함수 (setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit)
 if [[ -f "$SCRIPT_DIR/scripts/common/vl_env_flow.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/vl_env_flow.sh"

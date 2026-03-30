@@ -7,8 +7,12 @@ if [[ -f "${__MENU_ROOT}/scripts/common/logger.sh" ]]; then
     source "${__MENU_ROOT}/scripts/common/logger.sh"
 fi
 
-# 시나리오 스크립트 경로 (CWD 무관하게 프로젝트 루트 기준)
-SCENARIOS_BASE="${__MENU_ROOT}/scripts/scenarios"
+# 시나리오 스크립트 경로 (절대경로 고정, CWD/심볼릭 링크 혼선 방지)
+if [[ -d "${__MENU_ROOT}/scripts/scenarios" ]]; then
+	SCENARIOS_BASE="$(cd "${__MENU_ROOT}/scripts/scenarios" && pwd)"
+else
+	SCENARIOS_BASE="${__MENU_ROOT}/scripts/scenarios"
+fi
 
 # 시나리오 번호·모드(create|delete) → 스크립트파일명 함수명 (공백 구분)
 get_scenario_script_and_func() {
@@ -65,15 +69,13 @@ show_menu() {
 	printf '  • %-11s : ' "NAMESPACE"
 	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
 	echo ""
-	echo "📌 사전 준비"
-	echo "  ℹ️ 시나리오 수행 전에 검증을 위한 환경설정을 해주세요."
-	echo "  ℹ️ 시나리오 수행 전, Biz-Cluster에서 검증용 docker/helm 이미지를 Harbor에 Push 해주세요."
-	echo ""
-	echo "  → 아래 스크립트를 실행하세요"
-	echo "    - scripts/script-in-Biz/docker-image-push.sh"
-	echo "    - scripts/script-in-Biz/helm-push.sh"
-	echo ""
-	echo "----------------------------------------------------------------------------------------------------"
+	echo -e "⚙️ [수행 방법]\n"
+    echo "      → 1) 준비 확인: Biz에 툴·검증 이미지 반입 확인"
+    echo "        2) Biz-cluster 서버: Harbor 로 docker·helm Push"
+    echo "        3) Deploy 서버 : 시나리오 선택 후 API 실행"
+    echo -e "        4) Biz-cluster 서버: 3번 수행 성공 후, 해당 시나리오 post 검증 스크립트\n"
+    echo -e "     ℹ️ ${LIGHT_BLUE}(92)${NC} 통합 파이프라인을 통해 BIZ-cluster에서 수행이 필요한 1,2,4번 작업을 수행하실 수 있습니다.\n"
+	echo -e "---------------------------------------------------------------------------------------------------\n"
 	echo ""
 	show_admin_tools
 	show_test_scenarios
@@ -106,9 +108,9 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[12]${NC} S12: NFS CSI 기반 MariaDB 배포/업그레이드/롤백"
 	echo -e " ${CYAN}[13]${NC} S13: Grafana 연동 확인"
 	echo ""
-	echo -e " ${CYAN}[50]${NC} 🧹 잔여 리소스 전체 삭제"
-	echo ""
-	echo ""
+	echo -e " ${CYAN}[90]${NC} 비정상 dataset TC - K8S 환경에서 비정상 dataset 에 대한 동작을 확인합니다."
+	echo -e " ${CYAN}[91]${NC} 🧹 잔여 리소스 전체 삭제"
+	echo -e " ${CYAN}[92]${NC} 🔗 통합 파이프라인 \n"
 }
 
 go_back() {
@@ -269,8 +271,8 @@ menu_loop() {
 		[[ "$choice" == "７" ]] && choice="7"
 		[[ "$choice" == "８" ]] && choice="8"
 		[[ "$choice" == "９" ]] && choice="9"
-		if [[ ! "$choice" =~ ^(0|50|100|101|102|10|11|12|13|[1-9])$ ]]; then
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–13, 50, 100–102)를 입력해 주세요.${NC}"
+		if [[ ! "$choice" =~ ^(0|90|91|92|100|101|102|10|11|12|13|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–13, 90-92, 100–102)를 입력해 주세요.${NC}"
 			sleep 1
 			continue
 		fi
@@ -349,7 +351,14 @@ menu_loop() {
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
-            50)
+			90)
+                scen_header "비정상 dataset TC"
+                echo ">> Information : [비정상 dataset TC]는 스크립트 자동화가 없습니다."
+                echo "                 VIOLA UI 또는 수동 TC 절차에 따라 수행해주세요."
+                echo ""
+                read -rp "계속하려면 Enter를 누르세요..." _
+                ;;
+            91)
 				clear
                 echo -e "${CYAN}🗑️ 잔여 리소스 전체 삭제 스크립트 실행...${NC}\n"
                 if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
@@ -358,6 +367,14 @@ menu_loop() {
                     echo -e "${RED}❌ ${SCENARIOS_BASE}/delete/all_scenarios_delete.sh 파일이 없습니다.${NC}"
                 fi
                 read -rp "계속하려면 Enter를 누르세요..." _
+                ;;
+			92)
+                if declare -f run_pipeline_wizard >/dev/null 2>&1; then
+                    run_pipeline_wizard
+                else
+                    echo -e "${RED}❌ 통합 파이프라인을 로드할 수 없습니다. scripts/common/pipeline/pipeline.sh 를 확인하세요.${NC}"
+                    read -rp "계속하려면 Enter..." _
+                fi
                 ;;
             100)
                 echo -e "${BLUE}🔄 환경 재선택 (Auth/Bearer) 중...${NC}"

@@ -52,11 +52,16 @@ fi
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/config/env.sh"
+TMPL="$PROJECT_ROOT/config/env.sh.template"
+if [[ ! -f "$ENV_FILE" && -f "$TMPL" ]]; then
+    cp "$TMPL" "$ENV_FILE"
+    echo "ℹ️  config/env.sh 없음 → env.sh.template에서 복사하여 생성했습니다: $ENV_FILE" >&2
+fi
 if [[ -f "$ENV_FILE" ]]; then
     # shellcheck disable=SC1090
     source "$ENV_FILE"
 else
-    echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE" 1>&2
+    echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE (env.sh.template도 없습니다)" 1>&2
     exit 1
 fi
 
@@ -89,12 +94,54 @@ derive_harbor_url() {
     echo "$input_registry"
 }
 
+# 대화형: Harbor URL/계정 확인 또는 수정 (비TTY·HARBOR_PUSH_SKIP_CONFIRM 시 생략)
+confirm_or_edit_harbor_settings() {
+    if [[ -n "${HARBOR_PUSH_SKIP_CONFIRM:-}" ]] || ! [[ -t 0 ]]; then
+        return 0
+    fi
+    echo ""
+    echo "$SEPARATOR"
+    echo "Harbor 접속 정보 확인"
+    echo "$SEPARATOR"
+    echo "  URL:      $HARBOR_REGISTRY"
+    echo "  사용자:   $HARBOR_USERNAME"
+    echo "  비밀번호: (표시 안 함 · env 또는 기본 Cloud1234)"
+    echo "$SEPARATOR"
+    echo  -e " > Enter 또는 y — 그대로 진행"
+    echo  -e "   e — URL / 사용자 / 비밀번호 수정"
+    echo  -e "   n — 종료\n "
+    read -r -p "선택: " _hco_choice
+    
+    echo "" 
+    case "${_hco_choice:-y}" in
+        n|N)
+            echo "중단되었습니다." 1>&2
+            exit 0
+            ;;
+        e|E)
+            local _new
+            read -r -p "Harbor URL [$HARBOR_REGISTRY]: " _new
+            [[ -n "$_new" ]] && HARBOR_REGISTRY="$_new"
+            read -r -p "사용자 [$HARBOR_USERNAME]: " _new
+            [[ -n "$_new" ]] && HARBOR_USERNAME="$_new"
+            read -r -s -p "비밀번호 (Enter=유지): " _new
+            echo ""
+            [[ -n "$_new" ]] && HARBOR_PASSWORD="$_new"
+            ;;
+        *)
+            ;;
+    esac
+}
+
 # 필수 바이너리 확인
 require_cmd() {
     command -v "$1" >/dev/null 2>&1 || { echo "❌ $1 이(가) 설치되어 있지 않습니다." 1>&2; exit 1; }
 }
 
 require_cmd nerdctl
+
+# 출력 구분선 (확인 단계·섹션 제목에서 공통 사용)
+SEPARATOR="------------------------------------------------------------"
 
 # 인자 지원:
 #  - 디폴트: 디렉토리 일괄 처리 ($PROJECT_ROOT/config/images/docker/*.tar)
@@ -106,15 +153,14 @@ DEFAULT_DIR="$PROJECT_ROOT/config/images/docker"
 INPUT_PATH="${1:-$DEFAULT_DIR}"
 SOURCE_IMAGE_OVERRIDE="${2:-}"
 
-# Harbor URL 준비 및 로그인 (한번만)
+# Harbor URL 준비 및 로그인 (한번만) — helm-push.sh 와 동일하게 로그인 전 대화형 확인
 HARBOR_REGISTRY="$(derive_harbor_url)" || exit 1
+confirm_or_edit_harbor_settings
 echo "[0] Harbor URL: $HARBOR_REGISTRY"
 echo "[1] Harbor 로그인: $HARBOR_REGISTRY"
 nerdctl login --insecure-registry "$HARBOR_REGISTRY" -u "$HARBOR_USERNAME" -p "$HARBOR_PASSWORD"
 echo ""
 
-# 출력 구분선/섹션 유틸
-SEPARATOR="------------------------------------------------------------"
 print_section() {
     local title="$1"
     echo "$SEPARATOR"
@@ -204,4 +250,4 @@ echo ""
 print_section "[5] 최종 이미지 확인"
 nerdctl images | grep -E "($HARBOR_REGISTRY|library)" || true
 
-echo "✅ 완료"
+echo -e "\n  ✅ 완료"

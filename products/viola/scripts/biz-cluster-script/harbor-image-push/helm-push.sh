@@ -10,11 +10,16 @@ set -euo pipefail
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/config/env.sh"
+TMPL="$PROJECT_ROOT/config/env.sh.template"
+if [[ ! -f "$ENV_FILE" && -f "$TMPL" ]]; then
+  cp "$TMPL" "$ENV_FILE"
+  echo "ℹ️  config/env.sh 없음 → env.sh.template에서 복사하여 생성했습니다: $ENV_FILE" >&2
+fi
 if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$ENV_FILE"
 else
-  echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE" 1>&2
+  echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE (env.sh.template도 없습니다)" 1>&2
   exit 1
 fi
 
@@ -59,6 +64,45 @@ derive_harbor_host() {
   echo "$input_host"
 }
 
+# 대화형: Harbor URL/계정 확인 또는 수정 (비TTY·HARBOR_PUSH_SKIP_CONFIRM 시 생략)
+confirm_or_edit_harbor_settings() {
+  if [[ -n "${HARBOR_PUSH_SKIP_CONFIRM:-}" ]] || ! [[ -t 0 ]]; then
+    return 0
+  fi
+  echo ""
+  echo "$SEPARATOR"
+  echo "Harbor 접속 정보 확인 (Helm)"
+  echo "$SEPARATOR"
+  echo "  URL:      $HARBOR_HOST"
+  echo "  사용자:   $HARBOR_USERNAME"
+  echo "  비밀번호: (표시 안 함 · env 또는 기본 Cloud1234)"
+  echo "$SEPARATOR"
+  echo " > Enter 또는 y — 그대로 진행"
+  echo "   e — URL / 사용자 / 비밀번호 수정"
+  echo -e "   n — 종료\n "
+  read -r -p "선택: " _hco_choice
+
+  echo ""
+  case "${_hco_choice:-y}" in
+    n|N)
+      echo "중단되었습니다." 1>&2
+      exit 0
+      ;;
+    e|E)
+      local _new
+      read -r -p "Harbor URL [$HARBOR_HOST]: " _new
+      [[ -n "$_new" ]] && HARBOR_HOST="$_new"
+      read -r -p "사용자 [$HARBOR_USERNAME]: " _new
+      [[ -n "$_new" ]] && HARBOR_USERNAME="$_new"
+      read -r -s -p "비밀번호 (Enter=유지): " _new
+      echo ""
+      [[ -n "$_new" ]] && HARBOR_PASSWORD="$_new"
+      ;;
+    *)
+      ;;
+  esac
+}
+
 # 기본값 설정
 DEFAULT_CHART_DIR="$PROJECT_ROOT/config/images/helm"
 PROJECT_NAME="${1:-charts}"
@@ -68,6 +112,7 @@ HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
 
 SEPARATOR="------------------------------------------------------------"
 print_section() { echo "$SEPARATOR"; echo "$1"; echo "$SEPARATOR"; }
+confirm_or_edit_harbor_settings
 
 # Helm 레지스트리 로그인
 print_section "[1] Helm 레지스트리 로그인"
@@ -98,4 +143,4 @@ for chart in "${CHARTS[@]}"; do
   echo "[4] 완료: $chart"
 done
 
-echo ""; print_section "✅ 모든 Helm 차트 push 완료"
+echo -e "\n  ✅ 모든 Helm 차트 push 완료"
