@@ -1,6 +1,6 @@
 #!/bin/bash
 # 통합 파이프라인 공통: (1) env.sh 저장·재사용 (2) Biz SSH/SCP/원격 (3) 반입용 로컬 목록·선택·rsync
-# pipeline.sh 에서 source. 상단 배너(pipeline_print_wizard_banner)만 pipeline.sh.
+# pipeline.sh 에서 source. 상단 헤더는 menu.sh 의 scen_header 사용.
 
 # =============================================================================
 # env.sh 저장·재사용

@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
 # 통합 파이프라인 — 단계 실행·오케스트레이션 (Deploy에서 source)
-# 공통: pipeline-env.sh (배너 함수만 본 파일)
+# 공통: pipeline-env.sh (env·SSH·rsync 등)
 # 메뉴(92): pipeline_precheck_confirm 후 1)[pre]~[3] · 2)post 검증 · 3)뒤로
 # API 시나리오(create/delete)는 메인 메뉴에서 수행, (92)의 2)는 Biz post만
 # menu.sh(92) 가 run_pipeline_wizard 호출
@@ -28,17 +28,6 @@ _pipeline_pre3_logging_finalize() {
 	echo -e "   ${CYAN}ℹ️  Docker, Helm 이미지 ➜  Harbor push 세션 로그: ${CURRENT_LOG_FILE}${NC}"
 }
 
-# clear 이후·단계 전환 시 상단 헤더 (ENVIRONMENT / DOMAIN 은 이미 source 된 값 사용)
-pipeline_print_wizard_banner() {
-	echo -e "${CYAN}==================================================================================================${NC}"
-	echo -e "💎 K8S API Automation Test\n"
-	echo -e "${YELLOW} ➤ 통합 파이프라인 ${NC} \n"
-	echo -e "   ▪ Environment: ${ENVIRONMENT:-}"
-	echo -e "   ▪ Domain: ${DOMAIN:-}\n"
-	echo -e "${CYAN}==================================================================================================${NC}"
-	echo ""
-}
-
 get_scenario_post_script() {
 	case "$1" in
 		1)  echo "s1_post.sh" ;;
@@ -59,13 +48,20 @@ pipeline_precheck_confirm() {
 	local d="${BIZ_IMAGES_STAGING_DOCKER:-/data/images/docker}"
 	local h="${BIZ_IMAGES_STAGING_HELM:-/data/images/helm}"
 
-	echo -e "\n${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+	if ! declare -f ui_divider >/dev/null 2>&1; then
+		local _ui="${LIB_ROOT:-$(cd "${PIPELINE_PROJECT_ROOT}/../../lib" && pwd)}/ui.sh"
+		[[ -f "$_ui" ]] && source "$_ui"
+	fi
+
+	echo ""
+	ui_divider thin 
 	echo -e "${YELLOW}>> [pre-condition]${NC} 아래의 기준을 충족한 뒤 진행하세요.\n"
 
 	echo "   1) Deploy 서버에서 Biz-cluster 서버로 SSH 가능 "
 	echo "   2) Deploy 서버에 자동화 툴이 반입되어 있음 : ex. ${remote}"
 	echo "   3) Deploy 서버에 Docker·Helm 이미지 파일이 반입되어 있음 : ex. ${remote}"
-	echo -e "${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC} \n"
+	ui_divider thin
+	echo ""
 
 	echo -e "   ${YELLOW}💡- ${CYAN}[y or Y]${YELLOW}: 조건 충족 — 다음 단계 진행${NC}"
 	echo -e "     ${YELLOW}- ${CYAN}[N or Enter]${YELLOW}: 취소 (파이프라인 중단)${NC}"
@@ -92,8 +88,7 @@ pipeline_step1_copy_deploy_to_biz() {
 		env_file="$(pipeline_env_resolve_env_file "$root")"
 	fi
 
-	clear
-	pipeline_print_wizard_banner
+	scen_header "통합 파이프라인"
 
 	echo -e "\n${CYAN}━━ [1] Deploy → Biz 파일/이미지 복사 ━━${NC}\n"
 	echo -e "   [INFO] Deploy 서버 내 자동화 파일 및 검증 이미지를 Biz-cluster의 master 1번 서버의 /tmp/bqa 경로로 복사합니다.\n"
@@ -210,8 +205,7 @@ pipeline_step_extract_on_biz() {
 		return 1
 	fi
 
-	clear
-	pipeline_print_wizard_banner
+	scen_header "통합 파이프라인"
 
 	local remote_root="${BIZ_TOOL_ROOT:-$root}"
 	local _tool_root_marker
@@ -314,8 +308,7 @@ pipeline_step_extract_on_biz() {
 pipeline_step_harbor_push() {
 	local root="$1"
 
-	clear
-	pipeline_print_wizard_banner
+	scen_header "통합 파이프라인"
 
 	echo -e "\n${CYAN}━━ [3] Biz-cluster 서버 : Harbor에 docker, helm 이미지 push ━━${NC}"
 	echo -e "\n   [INFO] Biz-cluster 서버에서 docker, helm 이미지를 Harbor에 push 합니다."
@@ -456,8 +449,6 @@ pipeline_step_post_script() {
 _pipeline_wizard_run_pre3() {
 	local root="$1"
 
-	clear
-
 	# Docker, Helm 이미지 ➜  Harbor push 만 콘솔 캡처 (API 시나리오는 메인 메뉴에서 수행하므로 init_logging 중첩 없음).
 	_PIPELINE_PRE3_LOGGING_ACTIVE=0
 	if declare -f init_logging >/dev/null 2>&1 && declare -f end_logging >/dev/null 2>&1; then
@@ -467,7 +458,7 @@ _pipeline_wizard_run_pre3() {
 		fi
 	fi
 
-	pipeline_print_wizard_banner
+	scen_header "통합 파이프라인"
 	echo -e "${CYAN}━━ 구간: Docker, Helm 이미지 ➜  Harbor push ━━${NC}\n"
 
 	if ! pipeline_step_extract_on_biz "$root"; then
@@ -492,8 +483,7 @@ _pipeline_wizard_run_pre3() {
 _pipeline_wizard_run_post_only() {
 	local root="$1"
 
-	clear
-	pipeline_print_wizard_banner
+	scen_header "통합 파이프라인"
 	echo -e "\n${CYAN}━━ Biz-cluster 서버 : 시나리오 별 POST 검증 ━━${NC}"
 	echo -e "\n   [INFO] Main Menu에서 API 시나리오(1~13)를 수행 후, 해당 시나리오 post 검증 스크립트 수행합니다.\n"
 	echo -e "   ${YELLOW}ℹ️ 메인 메뉴의 시나리오 중 하나의 시나리오를 수행한 후, 해당 시나리오 post 검증 스크립트를 수행합니다.${NC}"
@@ -542,9 +532,7 @@ run_pipeline_wizard() {
 		root="${PROJECT_ROOT:-$root}"
 	fi
 
-	clear
-	pipeline_print_wizard_banner
-	echo ""
+	scen_header "통합 파이프라인"
 
 	pipeline_precheck_confirm "$root"
 	local _pre_ok=$?
@@ -557,12 +545,14 @@ run_pipeline_wizard() {
 	fi
 
 	while true; do
-		echo -e "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+		echo ""
+		ui_divider thin
 		echo -e "${CYAN}통합 파이프라인 — 다음 단계를 선택하세요.${NC}\n"
 		echo "  1) Docker, Helm 이미지 ➜  Harbor push"
 		echo "  2) API Post 검증 — 메인 메뉴에서 API 시나리오 수행 후, 해당 시나리오 post 검증 스크립트 수행"
 		echo "  3) 뒤로가기 — 메인 메뉴  (또는 0, b, B)"
-		echo -e "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+		ui_divider thin
+		echo ""
 		read -r -p "➜ 선택 (1~3) > " _pw_phase
 		case "$_pw_phase" in
 			1)
