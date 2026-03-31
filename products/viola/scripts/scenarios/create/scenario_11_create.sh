@@ -14,12 +14,46 @@ source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s11"
 
 # =============================================================================
+# 시나리오 11 Create: GPU 클러스터 구축 사전 확인
+# =============================================================================
+scenario_11_confirm_gpu_cluster_prereq() {
+	echo ""
+	echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+	echo -e "${CYAN}[사전 확인] 시나리오 11 — GPU 클러스터${NC}"
+	echo -e "${CYAN} 본 시나리오는 GPU cluster 가 구축되어야 진행할 수 있습니다.${NC}"
+	echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+	echo ""
+	echo "  ① GPU cluster가 구축되어 있나요?"
+	read -r -p "      → y/n: " _gpu_q
+	echo ""
+
+	local _n
+	_n=$(printf "%s" "$_gpu_q" | tr '[:upper:]' '[:lower:]' | sed -e 's/^\s*//' -e 's/\s*$//')
+	if [[ "$_n" == "y" || "$_n" == "yes" ]]; then
+		echo -e "  ${GREEN}✓ GPU 클러스터 사전 확인 완료${NC}"
+		echo ""
+		return 0
+	fi
+
+	echo -e "${RED}❌ 사전 확인: GPU cluster 구축이 확인되지 않았습니다.${NC}"
+	echo -e "  ${YELLOW}▶▶▶ [INFO] GPU cluster가 구축되어 있어야 진행할 수 있습니다. 프로젝트의 GPU cluster 구축 요구사항을 확인해주세요. ${NC}\n"
+	return 1
+}
+
+# =============================================================================
 # 시나리오 11: GPU 사용하는 Pod 부하 확인 (Create)
 # =============================================================================
 
 scenario_11_gpu_pod_load_create() {
 	local scenario_name="11. GPU 사용하는 Pod 부하 확인"
 	start_scenario_common "$scenario_name" "scenario_11_create" "create"
+
+	if ! scenario_11_confirm_gpu_cluster_prereq; then
+		end_scenario_timer "$scenario_name" >/dev/null
+		finish_scenario_with_logging "$scenario_name" 0 0
+		return 1
+	fi
+
 	echo -e "\n >> 본 TC는 gpu cluster의 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
 	echo ""
 	echo "=================================================="

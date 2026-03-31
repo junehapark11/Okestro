@@ -115,6 +115,38 @@ print_catalog_histories_summary() {
 }
 
 # =============================================================================
+# 시나리오 10 Create: StorageClass / Ceph 사전 확인 (둘 다 y·yes 여야 진행)
+# =============================================================================
+scenario_10_confirm_ceph_storage_prereq() {
+  echo ""
+  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────${NC}"
+  echo -e "${YELLOW}[사전 확인] 시나리오 10 — StorageClass · Ceph${NC}"
+  echo -e "${YELLOW} 본 시나리오는 (1) StorageClass(Ceph/Rook-Ceph 연동), (2) Helm - Harbor 연동이 사전 설정되어 있어야 진행할 수 있습니다.${NC}"
+  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────${NC}"
+  echo ""
+  echo "  ① 클러스터에 사용할 StorageClass가 존재하며, Ceph/Rook-Ceph 설치 및 설정되어 있나요?"
+  read -r -p "      → y/n: " _sc_q1
+  echo ""
+  echo "  ② Helm 차트가 Harbor에 등록되어 있나요?"
+  read -r -p "      → y/n: " _sc_q2
+  echo ""
+
+  local _n1 _n2
+  _n1=$(printf "%s" "$_sc_q1" | tr '[:upper:]' '[:lower:]' | sed -e 's/^\s*//' -e 's/\s*$//')
+  _n2=$(printf "%s" "$_sc_q2" | tr '[:upper:]' '[:lower:]' | sed -e 's/^\s*//' -e 's/\s*$//')
+
+  if [[ "$_n1" == "y" || "$_n1" == "yes" ]] && [[ "$_n2" == "y" || "$_n2" == "yes" ]]; then
+    echo -e "  ${GREEN}✓ StorageClass · Ceph, Helm - Harbor 연동 사전 확인 완료${NC}"
+    echo ""
+    return 0
+  fi
+
+  echo -e "${RED}❌ 사전 확인: 두 항목 모두 y(또는 yes)여야 시나리오를 진행할 수 있습니다.${NC}"
+  echo -e "  ${YELLOW}▶▶▶ [INFO] 프로젝트의 StorageClass · Ceph, Helm - Harbor 연동  요구사항을 확인하고 다시 실행해 주세요.${NC}\n"
+  return 1
+}
+
+# =============================================================================
 # 시나리오 10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백
 # =============================================================================
 
@@ -122,6 +154,12 @@ scenario_10_mariadb_helm_create() {
   local scenario_name="10. Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백"
   start_scenario_common "$scenario_name" "scenario_10_create" "create"
   start_create_scenario_resources "$scenario_name" "bqa-s10"
+
+  if ! scenario_10_confirm_ceph_storage_prereq; then
+    end_scenario_timer "$scenario_name" >/dev/null
+    finish_scenario_with_logging "$scenario_name" 0 0
+    return 1
+  fi
 
   # =============================================================================
   # 공통 변수 설정
