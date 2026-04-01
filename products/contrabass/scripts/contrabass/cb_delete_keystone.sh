@@ -14,7 +14,7 @@ fi
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/contrabass/cb_delete_keystone_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_keystone_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 

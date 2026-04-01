@@ -20,7 +20,7 @@ create_block_resources() {
   
   local script_start_time=$(date +%s)
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/ceph_block_create_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/ceph/create/ceph_block_create_${TIMESTAMP}.log"
   
   mkdir -p "$(dirname "$LOG_FILE")"
   
@@ -280,7 +280,7 @@ delete_block_resources() {
   
   local script_start_time=$(date +%s)
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/ceph_block_delete_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/ceph/delete/ceph_block_delete_${TIMESTAMP}.log"
   
   mkdir -p "$(dirname "$LOG_FILE")"
   

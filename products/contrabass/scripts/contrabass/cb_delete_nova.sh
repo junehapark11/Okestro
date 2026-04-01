@@ -224,7 +224,7 @@ delete_nova_resources() {
   # 파일명 및 로그 설정
   IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  LOG_FILE="${LOG_ROOT}/contrabass/cb_delete_nova_${TIMESTAMP}.log"
+  LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_nova_${TIMESTAMP}.log"
 
   # logs 디렉토리가 없으면 생성
   mkdir -p "$(dirname "$LOG_FILE")"

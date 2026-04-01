@@ -199,7 +199,7 @@ create_object_resources() {
   
   local script_start_time=$(date +%s)
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/ceph_object_create_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/ceph/create/ceph_object_create_${TIMESTAMP}.log"
   
   mkdir -p "$(dirname "$LOG_FILE")"
   
@@ -780,7 +780,7 @@ delete_object_resources() {
   
   local script_start_time=$(date +%s)
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/ceph_object_delete_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/ceph/delete/ceph_object_delete_${TIMESTAMP}.log"
   
   mkdir -p "$(dirname "$LOG_FILE")"
   

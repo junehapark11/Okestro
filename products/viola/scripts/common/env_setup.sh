@@ -651,9 +651,11 @@ env_settings_menu() {
         sdir="$(cd "${_BOOT_DIR}/../.." && pwd)"
         unset _BOOT_DIR
     fi
-    if [[ -f "$sdir/scripts/common/logger.sh" ]]; then
-        source "$sdir/scripts/common/logger.sh"
+    _ENV_LOGGER_LIB="${LIB_ROOT:-$(cd "$sdir/../../lib" 2>/dev/null && pwd)}"
+    if [[ -n "$_ENV_LOGGER_LIB" && -f "${_ENV_LOGGER_LIB}/logger.sh" ]]; then
+        source "${_ENV_LOGGER_LIB}/logger.sh"
     fi
+    unset _ENV_LOGGER_LIB
 
     if [[ ! -f "$sdir/config/env.sh" ]]; then
         echo "❌ 환경 설정 파일을 찾을 수 없습니다: $sdir/config/env.sh" 1>&2

@@ -5,12 +5,122 @@
 
 # 스크립트 디렉토리 찾기 (전역 SCRIPT_DIR 오염 방지)
 LOGGER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${LOGGER_DIR}/../.." && pwd)}"
-# automation-unified/logs (products/viola → ../../logs)
-LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}"
+# lib/logger.sh 기준: 호출측에서 보통 PROJECT_ROOT(products/viola)가 이미 export 됨
+if [[ -z "${PROJECT_ROOT:-}" ]]; then
+    _LOGGER_REPO="$(cd "${LOGGER_DIR}/.." && pwd)"
+    if [[ -d "${_LOGGER_REPO}/products/viola" ]]; then
+        PROJECT_ROOT="$(cd "${_LOGGER_REPO}/products/viola" && pwd)"
+    fi
+    unset _LOGGER_REPO
+fi
+# automation-unified/logs (viola 기준 ../../logs, PROJECT_ROOT 없으면 repo 루트 기준 ./logs)
+if [[ -n "${PROJECT_ROOT:-}" ]]; then
+    LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}"
+else
+    LOG_ROOT="${LOG_ROOT:-$(cd "${LOGGER_DIR}/.." 2>/dev/null && pwd)/logs}"
+fi
 
 # 전역 변수로 로그 파일 경로 저장
 CURRENT_LOG_FILE=""
+
+# ui.sh: print_header / ui_divider (로그 확인 화면과 동일한 상단 배너)
+_logger_ensure_ui() {
+    if declare -f print_header >/dev/null 2>&1 && declare -f ui_divider >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ -f "${LOGGER_DIR}/ui.sh" ]]; then
+        # shellcheck source=/dev/null
+        source "${LOGGER_DIR}/ui.sh"
+    fi
+}
+
+_logger_target_product_label() {
+    case "${UI_TARGET_PRODUCT:-}" in
+        CONTRABASS) echo "CONTRABASS" ;;
+        VIOLA)      echo "VIOLA" ;;
+        CEPH)       echo "Ceph SDS+" ;;
+        "")
+            case "${LOG_VIEW_PRODUCT:-viola}" in
+                viola) echo "VIOLA" ;;
+                contrabass) echo "CONTRABASS" ;;
+                ceph) echo "Ceph SDS+" ;;
+                *) echo "${LOG_VIEW_PRODUCT:-viola}" ;;
+            esac
+            ;;
+        *) echo "${UI_TARGET_PRODUCT}" ;;
+    esac
+}
+
+# Contrabass main 과 유사한 📌 블록 (설정된 변수만 출력)
+_logger_print_env_snapshot_if_any() {
+    _logger_ensure_ui
+    local printed=false
+    echo ""
+    echo "📌 현재 환경"
+    if [[ "${UI_TARGET_PRODUCT:-}" == "VIOLA" ]] || [[ "${LOG_VIEW_PRODUCT:-viola}" == "viola" ]]; then
+        if [[ -n "${DOMAIN:-}" ]]; then
+            printf '  • %-12s : ' "DOMAIN"
+            echo -e "${PURPLE}${DOMAIN}${NC}"
+            printed=true
+        fi
+        if [[ -n "${NAMESPACE:-}" ]]; then
+            printf '  • %-12s : ' "NAMESPACE"
+            echo -e "${PURPLE}${NAMESPACE}${NC}"
+            printed=true
+        fi
+    elif [[ "${UI_TARGET_PRODUCT:-}" == "CONTRABASS" ]] || [[ "${LOG_VIEW_PRODUCT:-}" == "contrabass" ]]; then
+        if [[ -n "${DOMAIN:-}" ]]; then
+            printf '  • %-12s : ' "DOMAIN"
+            echo -e "${PURPLE}${DOMAIN}${NC}"
+            printed=true
+        fi
+        if [[ -n "${PROJECT_ID:-}" ]]; then
+            printf '  • %-12s : ' "PROJECT_ID"
+            echo -e "${PURPLE}${PROJECT_ID}${NC}"
+            printed=true
+        fi
+    elif [[ "${UI_TARGET_PRODUCT:-}" == "CEPH" ]] || [[ "${LOG_VIEW_PRODUCT:-}" == "ceph" ]]; then
+        if [[ -n "${CEPH_DOMAIN:-}" ]]; then
+            printf '  • %-16s : ' "CEPH_DOMAIN"
+            echo -e "${PURPLE}${CEPH_DOMAIN}${NC}"
+            printed=true
+        fi
+        if [[ -n "${CEPH_PROVIDER_ID:-${PROVIDER_ID:-}}" ]]; then
+            printf '  • %-16s : ' "CEPH_PROVIDER_ID"
+            echo -e "${PURPLE}${CEPH_PROVIDER_ID:-${PROVIDER_ID:-}}${NC}"
+            printed=true
+        fi
+    fi
+    if [[ "$printed" != "true" ]]; then
+        echo -e "  ${LIGHT_GRAY}(표시할 환경 변수가 없습니다.)${NC}"
+    fi
+    echo ""
+}
+
+# print_header 가 제품 기본 ▸ 줄을 쓰도록, 임시 UI_SUB_HEADER(서브메뉴 제목 등)는 잠깐 치웠다가 복구
+_logger_print_header_product_default() {
+    _logger_ensure_ui
+    if [[ -n "${UI_SUB_HEADER+x}" ]]; then
+        local _lh_save_sub="$UI_SUB_HEADER"
+        unset UI_SUB_HEADER
+        print_header
+        export UI_SUB_HEADER="$_lh_save_sub"
+    else
+        print_header
+    fi
+}
+
+# 상단 배너 + 📍 + 📌 + 로그 요약·메뉴 (제품 메인과 동일 헤더)
+_logger_paint_log_main_screen() {
+    local create_dir="$1"
+    local delete_dir="$2"
+    local show_choice="${3:-}"
+    _logger_ensure_ui
+    _logger_print_header_product_default
+    echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
+    _logger_print_env_snapshot_if_any
+    _print_log_menu_body "$create_dir" "$delete_dir" "$show_choice"
+}
 
 # =============================================================================
 # 로깅 시스템 초기화
@@ -24,7 +134,11 @@ init_logging() {
     # 요청된 경로를 프로젝트 루트 기준 절대경로로 변환
     local resolved_log_file=""
     if [[ -z "$requested_log_file" ]]; then
-        resolved_log_file="${LOG_ROOT}/viola/run_${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}.log"
+        case "${LOG_VIEW_PRODUCT:-viola}" in
+            viola) resolved_log_file="${LOG_ROOT}/viola/run_${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}.log" ;;
+            contrabass|ceph) resolved_log_file="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/create/run_${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}.log" ;;
+            *) resolved_log_file="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/run_${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}.log" ;;
+        esac
     elif [[ "$requested_log_file" = /* ]]; then
         resolved_log_file="$requested_log_file"
     else
@@ -112,7 +226,7 @@ end_logging() {
 _logger_resolve_dir() {
     local d="$1"
     if [[ -z "$d" ]]; then
-        echo "${LOG_ROOT}/viola"
+        echo "${LOG_ROOT}/${LOG_VIEW_PRODUCT:-viola}"
     elif [[ "$d" = /* ]]; then
         echo "$d"
     else
@@ -164,15 +278,13 @@ _wait_enter_to_continue() {
     done
 }
 
-# 상단 메뉴(헤더 + 생성/삭제 로그 요약 + 로그 확인 메뉴) 출력. 마지막 인자에 "3" 주면 "선택 > 3" 표시.
-_print_log_menu_header() {
+# 생성/삭제 로그 요약 + 로그 확인 메뉴 (상단 배너는 _logger_paint_log_main_screen 에서 print_header 로 출력)
+_print_log_menu_body() {
     local create_dir="$1"
     local delete_dir="$2"
     local show_choice="${3:-}"
-    echo -e "${CYAN}==================================================================================================${NC} \n"
-    echo -e "💎 K8S API Automation Test"
-    echo -e "  ➤ 로그 확인\n"
-    echo -e "${CYAN}==================================================================================================${NC} \n"
+    _logger_ensure_ui
+    ui_divider section --color
     if [[ -d "$create_dir" ]]; then
         echo -e "${CYAN}📁 생성 로그:${NC}"
         local create_logs
@@ -205,14 +317,18 @@ _print_log_menu_header() {
         fi
         echo ""
     fi
-    echo -e "----------------------------------------------------------------------------------------------------\n"
-    echo -e "${CYAN}🔍 [로그 확인 메뉴]${NC}\n"
-    echo -e "1) 📄 최신 생성 로그 보기"
-    echo -e "2) 📄 최신 삭제 로그 보기"
-    echo -e "3) 📄 특정 로그 파일 보기"
-    echo -e "4) 🗑️ 로그 삭제"
-    echo -e "0) 🔙 뒤로가기\n"
-    echo -e "----------------------------------------------------------------------------------------------------\n"
+    ui_divider section --color
+    echo ""
+    echo -e "${CYAN}🔍 [로그 확인 메뉴]${NC}"
+    echo ""
+    echo -e " ${CYAN}[1]${NC} 📄 최신 생성 로그 보기"
+    echo -e " ${CYAN}[2]${NC} 📄 최신 삭제 로그 보기"
+    echo -e " ${CYAN}[3]${NC} 📄 특정 로그 파일 보기"
+    echo -e " ${CYAN}[4]${NC} 🗑️ 로그 삭제"
+    echo -e " ${CYAN}[0]${NC} 🔙 뒤로가기"
+    echo ""
+    ui_divider section --color
+    echo ""
     if [[ -n "$show_choice" ]]; then
         echo -e "➜ 선택 > ${show_choice}"
         echo ""
@@ -222,10 +338,14 @@ _print_log_menu_header() {
 show_logs() {
     while true; do
         clear
+        _logger_ensure_ui
         # 로그 디렉토리 확인
         local resolved_log_dir
         resolved_log_dir=$(_logger_resolve_dir "$LOG_DIR")
         if [[ ! -d "$resolved_log_dir" ]]; then
+            _logger_print_header_product_default
+            echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
+            _logger_print_env_snapshot_if_any
             echo -e "${YELLOW}⚠️ 로그 디렉토리가 존재하지 않습니다:${NC} $resolved_log_dir"
             echo -e "현재 확인할 로그 파일이 없습니다. 시나리오 실행 후 다시 확인하세요.\n"
             read -rp "계속하려면 Enter를 누르세요..." _
@@ -236,6 +356,9 @@ show_logs() {
         local any_logs
         any_logs=$(find "$resolved_log_dir" -name "*.log" -type f 2>/dev/null | head -1)
         if [[ -z "$any_logs" ]]; then
+            _logger_print_header_product_default
+            echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
+            _logger_print_env_snapshot_if_any
             echo -e "${YELLOW}⚠️ 현재 확인할 로그 파일이 없습니다.${NC}"
             echo "- 생성/삭제 작업을 수행하면 로그가 생성됩니다."
             echo "- 경로: $resolved_log_dir"
@@ -252,7 +375,14 @@ show_logs() {
                 resolved_create_dir="$PROJECT_ROOT/$LOG_CREATE_DIR"
             fi
         else
-            resolved_create_dir="${LOG_ROOT}/viola/create"
+            case "${LOG_VIEW_PRODUCT:-viola}" in
+                viola)
+                    resolved_create_dir="${LOG_ROOT}/viola/create" ;;
+                contrabass|ceph)
+                    resolved_create_dir="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/create" ;;
+                *)
+                    resolved_create_dir="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/create" ;;
+            esac
         fi
         local resolved_delete_dir
         if [[ -n "$LOG_DELETE_DIR" ]]; then
@@ -262,10 +392,17 @@ show_logs() {
                 resolved_delete_dir="$PROJECT_ROOT/$LOG_DELETE_DIR"
             fi
         else
-            resolved_delete_dir="${LOG_ROOT}/viola/delete"
+            case "${LOG_VIEW_PRODUCT:-viola}" in
+                viola)
+                    resolved_delete_dir="${LOG_ROOT}/viola/delete" ;;
+                contrabass|ceph)
+                    resolved_delete_dir="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/delete" ;;
+                *)
+                    resolved_delete_dir="${LOG_ROOT}/${LOG_VIEW_PRODUCT}/delete" ;;
+            esac
         fi
 
-        _print_log_menu_header "$resolved_create_dir" "$resolved_delete_dir"
+        _logger_paint_log_main_screen "$resolved_create_dir" "$resolved_delete_dir"
         read -rp "➜ 선택 > " log_choice
         echo ""
         
@@ -420,7 +557,7 @@ show_logs() {
                     fi
                     if [[ -z "$log_number" || ! "$log_number" =~ ^[0-9]+$ || "$log_number" -lt 1 || "$log_number" -gt "$log_count" ]]; then
                         clear
-                        _print_log_menu_header "$resolved_create_dir" "$resolved_delete_dir" "3"
+                        _logger_paint_log_main_screen "$resolved_create_dir" "$resolved_delete_dir" "3"
                         echo -e " ${CYAN} ➤ 확인 가능한 로그 파일 목록:${NC}"
                         echo "$log_list" | nl
                         echo ""
@@ -437,7 +574,7 @@ show_logs() {
                         cat "$selected_log"
                     else
                         clear
-                        _print_log_menu_header "$resolved_create_dir" "$resolved_delete_dir" "3"
+                        _logger_paint_log_main_screen "$resolved_create_dir" "$resolved_delete_dir" "3"
                         echo -e " ${CYAN} ➤ 확인 가능한 로그 파일 목록:${NC}"
                         echo "$log_list" | nl
                         echo ""

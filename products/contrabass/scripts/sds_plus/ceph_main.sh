@@ -37,30 +37,47 @@ if [[ -f "$CEPH_ROOT/../../lib/ui.sh" ]]; then
   export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 fi
 
+_CEPH_LOGGER_LIB="${LIB_ROOT:-$(cd "$CEPH_ROOT/../../lib" 2>/dev/null && pwd)}"
+if [[ -f "$_CEPH_LOGGER_LIB/logger.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$_CEPH_LOGGER_LIB/logger.sh"
+fi
+unset _CEPH_LOGGER_LIB
+
+# 📌 Ceph 메뉴용 환경 한 블록 (Contrabass _cb_print_current_env_contrabass 와 동일 역할)
+_ceph_print_current_env() {
+  echo ""
+  echo "📌 현재 환경"
+  printf '  • %-16s : ' "CEPH_DOMAIN"
+  echo -e "${PURPLE}${CEPH_DOMAIN:-}${NC}"
+  printf '  • %-16s : ' "CEPH_PROVIDER_ID"
+  echo -e "${PURPLE}${CEPH_PROVIDER_ID:-${PROVIDER_ID:-}}${NC}"
+  echo ""
+}
+
 # =============================================================================
 # Create 메뉴 (Cluster / Block / Object / File)
 # =============================================================================
 create_menu() {
   while true; do
     clear
-    print_header "CEPH SDS+ - CREATE"
+    export UI_SUB_HEADER="CEPH SDS+ — CREATE"
+    print_header
+    unset UI_SUB_HEADER
+    echo -e "📍 제품: Ceph SDS+ ｜ 리소스 생성"
+    _ceph_print_current_env
+    echo -e " ${CYAN}[1]${NC} Management — 관리 / 서비스 / 데몬 (NFS, MDS)"
+    echo -e " ${CYAN}[2]${NC} Cluster — 클러스터 / Pool"
+    echo -e " ${CYAN}[3]${NC} Block — RBD 블록 스토리지"
+    echo -e " ${CYAN}[4]${NC} Object — RGW 오브젝트 스토리지"
+    echo -e " ${CYAN}[5]${NC} File — CephFS 파일 스토리지"
+    echo -e " ${CYAN}[A]${NC} Check Ports — RGW 포트 조회 (테스트)"
+    echo ""
+    echo -e " ${CYAN}[6]${NC} Back"
+    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo ""
 
-    cat <<EOF
-======================================================================
-CEPH SDS+ CREATE MENU >
-
- 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS)
- 2) Cluster    - 클러스터 / Pool 관리
- 3) Block      - RBD 블록 스토리지 관리
- 4) Object     - RGW 오브젝트 스토리지 관리
- 5) File       - CephFS 파일 스토리지 관리
- A) Check Ports - 사용 중인 RGW 포트 조회 (테스트)
- 6) Back
- 0) Exit Test
-======================================================================
-EOF
-
-    read -rp "Select> " choice
+    read -rp "Select > " choice
     case "$choice" in
       1)
         clear
@@ -113,23 +130,22 @@ EOF
 delete_menu() {
   while true; do
     clear
-    print_header "CEPH SDS+ - DELETE"
+    export UI_SUB_HEADER="CEPH SDS+ — DELETE"
+    print_header
+    unset UI_SUB_HEADER
+    echo -e "📍 제품: Ceph SDS+ ｜ 리소스 삭제"
+    _ceph_print_current_env
+    echo -e " ${CYAN}[1]${NC} Management — 관리 / 서비스 / 데몬 (NFS, MDS)"
+    echo -e " ${CYAN}[2]${NC} Cluster — 클러스터 / Pool"
+    echo -e " ${CYAN}[3]${NC} Block — RBD 블록 스토리지"
+    echo -e " ${CYAN}[4]${NC} Object — RGW 오브젝트 스토리지"
+    echo -e " ${CYAN}[5]${NC} File — CephFS 파일 스토리지"
+    echo ""
+    echo -e " ${CYAN}[6]${NC} Back"
+    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo ""
 
-    cat <<EOF
-======================================================================
-CEPH SDS+ DELETE MENU >
-
- 1) Management - 관리 / 서비스 / 데몬 관리 (NFS, MDS)
- 2) Cluster    - 클러스터 / Pool 관리
- 3) Block      - RBD 블록 스토리지 관리
- 4) Object     - RGW 오브젝트 스토리지 관리
- 5) File       - CephFS 파일 스토리지 관리
- 6) Back
- 0) Exit Test
-======================================================================
-EOF
-
-    read -rp "Select> " choice
+    read -rp "Select > " choice
     case "$choice" in
       1)
         clear
@@ -414,7 +430,9 @@ select_ceph_provider() {
 check_rgw_ports() {
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
   
-  print_header "RGW 포트 조회 (테스트)"
+  export UI_SUB_HEADER="CEPH SDS+ — RGW 포트 조회 (테스트)"
+  print_header
+  unset UI_SUB_HEADER
   
   echo ""
   echo "[INFO] 환경 변수 로딩 중..."
@@ -615,6 +633,10 @@ check_rgw_ports() {
 # Ceph SDS+ 메인 메뉴
 # =============================================================================
 ceph_main() {
+  local _ceph_prev_ui_target="${UI_TARGET_PRODUCT:-CONTRABASS}"
+  export UI_TARGET_PRODUCT="CEPH"
+  trap 'export UI_TARGET_PRODUCT="$_ceph_prev_ui_target"; trap - RETURN' RETURN
+
   # 전역 SCRIPT_DIR 설정 (local 사용하면 하위 모듈에서 참조 불가)
   SCRIPT_DIR="$CEPH_SCRIPT_DIR"
   
@@ -631,7 +653,9 @@ ceph_main() {
   else
     # Provider 미설정 시: 선택 화면 없이 에러만 표시 후 환경설정으로 복귀
     clear
-    print_header "CEPH SDS+ - PROVIDER 미설정"
+    export UI_SUB_HEADER="CEPH SDS+ — PROVIDER 미설정"
+    print_header
+    unset UI_SUB_HEADER
     echo ""
     echo "❌ Provider가 설정되지 않았습니다."
     echo ""
@@ -659,22 +683,21 @@ ceph_main() {
 
   while true; do
     clear
-    print_header "CEPH SDS+ AUTOMATION"
+    print_header
+    echo -e "📍 제품: Ceph SDS+ ｜ 메인 메뉴"
+    _ceph_print_current_env
+    echo -e " ${CYAN}[1]${NC} Create — 리소스 생성"
+    echo -e " ${CYAN}[2]${NC} Delete — 리소스 삭제"
+    echo -e " ${CYAN}[3]${NC} Show IDs — 저장된 리소스 ID 보기"
+    echo -e " ${CYAN}[4]${NC} Clear IDs — 저장된 리소스 ID 초기화"
+    echo ""
+    echo -e " ${CYAN}[5]${NC} Back"
+    echo -e " ${CYAN}[6]${NC} log 확인"
+    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo ""
 
-    cat <<EOF
-======================================================================
-CEPH SDS+ TEST MENU >
-
- 1) Create    - 리소스 생성
- 2) Delete    - 리소스 삭제
- 3) Show IDs  - 저장된 리소스 ID 보기
- 4) Clear IDs - 저장된 리소스 ID 초기화
- 5) Back
- 0) Exit Test
-======================================================================
-EOF
-
-    read -rp "Select> " choice
+    read -rp "Select > " choice
+    echo ""
     case "$choice" in
       1)
         create_menu
@@ -684,16 +707,33 @@ EOF
         ;;
       3)
         clear
+        print_header
+        echo -e "📍 제품: Ceph SDS+ ｜ Show IDs"
+        _ceph_print_current_env
         show_ids_file
         read -rp "Press Enter to continue..." _
         ;;
       4)
         clear
+        print_header
+        echo -e "📍 제품: Ceph SDS+ ｜ Clear IDs"
+        _ceph_print_current_env
         clear_ids_file
         read -rp "Press Enter to continue..." _
         ;;
       5)
         return 1  # Back to MAIN MENU
+        ;;
+      6)
+        LOG_VIEW_PRODUCT=ceph
+        export LOG_VIEW_PRODUCT
+        if declare -f show_logs >/dev/null 2>&1; then
+          show_logs
+        else
+          echo "⚠️ 로그 메뉴를 불러올 수 없습니다 (lib/logger.sh)."
+          sleep 2
+        fi
+        unset LOG_VIEW_PRODUCT
         ;;
       0)
         export SUPPRESS_CLEANUP_MESSAGE=1

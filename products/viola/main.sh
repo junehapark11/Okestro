@@ -103,8 +103,8 @@ if [[ -f "$PROJECT_ROOT/scripts/common/env_setup.sh" ]]; then
 fi
 
 # 로거 공용 함수 로드
-if [[ -f "$SCRIPT_DIR/scripts/common/logger.sh" ]]; then
-    source "$SCRIPT_DIR/scripts/common/logger.sh"
+if [[ -f "$LIB_ROOT/logger.sh" ]]; then
+    source "$LIB_ROOT/logger.sh"
 fi
 
 ## 메뉴/시나리오 선택 로직 분리: scripts/common/menu.sh 로드 (견고성 강화)

@@ -191,9 +191,7 @@ scenario_10_mariadb_helm_delete() {
 
   # 요약 및 종료 (메인 6단계 기준)
   local scenario_duration=$(end_scenario_timer "$scenario_name")
-  local timestamp_scenario=$(date '+%Y-%m-%d %H:%M:%S.%3N')
   local stage_failure_count=$((stage_count - stage_success_count))
-  record_scenario_result "$scenario_name" "$stage_success_count" "$stage_count" "$scenario_duration" "$timestamp_scenario"
 
   print_scenario_result "$scenario_name" "$scenario_duration" "$stage_count" "$stage_success_count" "$stage_failure_count"
 

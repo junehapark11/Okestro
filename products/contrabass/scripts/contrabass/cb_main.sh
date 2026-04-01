@@ -10,6 +10,13 @@ export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_contrabass.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"
 
+_CBLIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
+if [[ -f "$_CBLIB/logger.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$_CBLIB/logger.sh"
+fi
+unset _CBLIB
+
 # 메뉴 표시용: main.sh에서 선택한 CONTRABASS_AUTH_MODE를 우선 (남은 ACCESS_TOKEN만으로 Cookie 오인 방지)
 _cb_contrabass_env_display() {
   if [[ -n "${ENVIRONMENT:-}" ]]; then
@@ -137,6 +144,7 @@ contrabass_main() {
     echo -e " ${CYAN}[3]${NC} Clear ids.contrabass.env"
     echo ""
     echo -e " ${CYAN}[4]${NC} Back"
+    echo -e " ${CYAN}[5]${NC} log 확인"
     echo -e " ${CYAN}[0]${NC} Exit Test"
     echo ""
 
@@ -214,6 +222,17 @@ contrabass_main() {
         ;;
       3) clear_ids_env ;;
       4) return 1 ;;
+      5)
+        LOG_VIEW_PRODUCT=contrabass
+        export LOG_VIEW_PRODUCT
+        if declare -f show_logs >/dev/null 2>&1; then
+          show_logs
+        else
+          echo "⚠️ 로그 메뉴를 불러올 수 없습니다 (lib/logger.sh)."
+          sleep 2
+        fi
+        unset LOG_VIEW_PRODUCT
+        ;;
       0) _cb_exit_test ;;
       *) echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요." ;;
     esac

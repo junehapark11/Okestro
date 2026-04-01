@@ -13,9 +13,13 @@ PIPELINE_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__PIPELINE_THIS}/../../.." && pwd
 source "${__PIPELINE_THIS}/pipeline-env.sh"
 
 # init_logging / end_logging ([pre]~[3] 콘솔 캡처). main.sh·menu.sh 에서 이미 로드되는 경우가 많음.
-if ! declare -f init_logging >/dev/null 2>&1 && [[ -f "${__PIPELINE_THIS}/../logger.sh" ]]; then
-	# shellcheck disable=SC1091
-	source "${__PIPELINE_THIS}/../logger.sh"
+if ! declare -f init_logging >/dev/null 2>&1; then
+	_PL_LOGGER_LIB="${LIB_ROOT:-$(cd "${PIPELINE_PROJECT_ROOT}/../../lib" 2>/dev/null && pwd)}"
+	if [[ -n "$_PL_LOGGER_LIB" && -f "${_PL_LOGGER_LIB}/logger.sh" ]]; then
+		# shellcheck disable=SC1091
+		source "${_PL_LOGGER_LIB}/logger.sh"
+	fi
+	unset _PL_LOGGER_LIB
 fi
 
 # run_pipeline_wizard [pre]~[3] tee 세션: init_logging 성공 시 1, finalize에서 0으로 복귀

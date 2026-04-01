@@ -12,7 +12,7 @@ source "$SCRIPT_DIR/cb_common.sh"
 create_preconditions() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/contrabass/cb_create_preconditions_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_preconditions_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 

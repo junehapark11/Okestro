@@ -3,9 +3,11 @@
 # 로거 공용 함수 로드 (PROJECT_ROOT 있으면 사용, 없을 때만 계산)
 __MENU_THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 __MENU_ROOT="${PROJECT_ROOT:-$(cd "${__MENU_THIS_DIR}/../.." && pwd)}"
-if [[ -f "${__MENU_ROOT}/scripts/common/logger.sh" ]]; then
-    source "${__MENU_ROOT}/scripts/common/logger.sh"
+__MENU_LIB="$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)"
+if [[ -n "$__MENU_LIB" && -f "${__MENU_LIB}/logger.sh" ]]; then
+    source "${__MENU_LIB}/logger.sh"
 fi
+unset __MENU_LIB
 
 # 시나리오 스크립트 경로 (절대경로 고정, CWD/심볼릭 링크 혼선 방지)
 if [[ -d "${__MENU_ROOT}/scripts/scenarios" ]]; then
@@ -359,8 +361,6 @@ menu_loop() {
                 read -rp "계속하려면 Enter를 누르세요..." _
                 ;;
             91)
-				clear
-                echo -e "${CYAN}🗑️ 잔여 리소스 전체 삭제 스크립트 실행...${NC}\n"
                 if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
                     bash "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh"
                 else

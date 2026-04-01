@@ -176,8 +176,8 @@ print_api_success() {
         local result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
         local message=$(echo "$response_body" | jq -r '.message // "unknown"')
         echo "  $header_label"
-        echo "    -> HTTP $http_code, success=$success, resultCode=$result_code"
-        echo "    -> message=$message"
+        echo "    → HTTP $http_code, success=$success, resultCode=$result_code"
+        echo "    → message=$message"
     else
         echo "  $fallback_line"
     fi
@@ -195,8 +195,8 @@ handle_api_failure() {
         error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         local display_msg=$(format_error_message_display "$error_message")
         echo "  ❌ ${method_label} 실패:"
-        echo "    -> HTTP $http_code, success=$success, resultCode=$result_code"
-        echo "    -> message=$display_msg"
+        echo "    → HTTP $http_code, success=$success, resultCode=$result_code"
+        echo "    → message=$display_msg"
     else
         if [[ "$http_code" == "503" ]]; then
             error_message="Service Unavailable - 서버가 일시적으로 사용할 수 없습니다"
@@ -369,7 +369,7 @@ call_api_put_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📤 PUT 결과:" "$http_code" "$response_body" "📤 PUT 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 PUT 결과:" "$http_code" "$response_body" "📮 PUT 성공: HTTP $http_code, $response_body"
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "PUT"
@@ -481,7 +481,7 @@ call_api_post_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📤 POST 결과:" "$http_code" "$response_body" "📤 POST 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 POST 결과:" "$http_code" "$response_body" "📮 POST 성공: HTTP $http_code, $response_body"
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
@@ -511,7 +511,7 @@ call_api_post_multipart_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📤 POST(multipart) 결과:" "$http_code" "$response_body" "📤 POST(multipart) 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 POST(multipart) 결과:" "$http_code" "$response_body" "📮 POST(multipart) 성공: HTTP $http_code, $response_body"
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
@@ -531,7 +531,7 @@ call_api_get_with_parsing() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     # HTTP 코드에 따라 성공/실패 판단 (200, 201, 202만 성공)
     if [[ "$http_code" =~ ^(200|201|202)$ ]]; then
-        print_api_success "📥 GET 성공:" "$http_code" "$response_body" "📥 GET 성공: HTTP $http_code, $step_name 확인 완료"
+        print_api_success "📮 GET 성공 → $step_name 확인 완료" "$http_code" "$response_body" "📮 GET 성공: HTTP $http_code, $step_name 확인 완료"
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "GET"

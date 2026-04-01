@@ -173,8 +173,9 @@ preview_secret() {
 # print_header의 ▸ 줄 기본값(UI_SUB_HEADER가 없을 때 UI_TARGET_PRODUCT로 결정).
 _ui_sub_header_for_product() {
   case "${UI_TARGET_PRODUCT:-}" in
-    CONTRABASS) echo "CONTRABASS SDS+ API TEST MENU" ;;
+    CONTRABASS) echo "CONTRABASS API TEST MENU" ;;
     VIOLA)      echo "VIOLA API TEST MENU" ;;
+    CEPH)       echo "CEPH SDS+ API TEST MENU" ;;
     PRODUCT_MENU) echo "PRODUCT SELECTION MENU" ;;
     *)          echo "" ;;
   esac

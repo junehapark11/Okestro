@@ -11,10 +11,10 @@
 source "$PROJECT_ROOT/scripts/common/vl_http.sh"
 source "$PROJECT_ROOT/scripts/common/timing.sh"
 source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
-source "$PROJECT_ROOT/scripts/common/logger.sh"
+[[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/logger.sh" ]] && source "${LIB_ROOT}/logger.sh"
 
-# 더미 함수들 (오류 방지용, 외부 시스템 연동 시 대체됨)
-record_step_result() { return 0; }
+# 시나리오 단계 종료 시 호출 (인자는 vl_http·시나리오와의 호환용으로 유지)
+record_step_result() { :; }
 record_scenario_result() { return 0; }
 
 # 실패 정보 수집 함수 (create/delete 공통, 중복 실패 방지)

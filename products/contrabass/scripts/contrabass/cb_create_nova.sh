@@ -16,7 +16,7 @@ fi
 create_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/contrabass/cb_create_nova_${TIMESTAMP}.log"
+  local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_nova_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
 

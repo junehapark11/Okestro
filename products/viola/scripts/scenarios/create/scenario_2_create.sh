@@ -1315,9 +1315,7 @@ scenario_2_batch_jobs_create() {
     # =============================================================================
     
     local duration=$(end_scenario_timer "$scenario_name")
-    local timestamp_scenario=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local stage_failure_count=$((stage_count - stage_success_count))
-    record_scenario_result "$scenario_name" "$stage_success_count" "$stage_count" "$duration" "$timestamp_scenario"
 
     echo ""
     echo "=================================================="

@@ -192,8 +192,6 @@ scenario_5_vpa_autoscaling_delete() {
 
 	# 요약
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
-	local timestamp_scenario=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	record_scenario_result "$scenario_name" "$success_count" "$step_count" "$scenario_duration" "$timestamp_scenario"
 
 	print_scenario_result "$scenario_name" "$scenario_duration" "$grouped_total" "$grouped_success" "$grouped_failure"
 

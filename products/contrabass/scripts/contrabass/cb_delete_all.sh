@@ -11,7 +11,7 @@ delete_all_resources() {
   local script_start_time="${1:-$(date +%s)}"
   # 파일명 및 로그 설정
   IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
-  LOG_FILE="${LOG_ROOT}/contrabass/cb_delete_all.log"
+  LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_all.log"
 
   # logs 디렉토리가 없으면 생성
   mkdir -p "$(dirname "$LOG_FILE")"

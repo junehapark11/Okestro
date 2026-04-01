@@ -24,11 +24,47 @@ source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_5_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_6_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_7_delete.sh"
 
+# 메인 메뉴·시나리오 실행 화면과 동일한 상단 배너 (lib/ui.sh print_header)
+_all_delete_print_viola_header() {
+    export UI_TARGET_PRODUCT="${UI_TARGET_PRODUCT:-VIOLA}"
+    # 메뉴에서 bash 서브셸로 실행 시 부모가 export한 LIB_UI_LOADED=true 만 넘어오고
+    # print_header 등 함수는 상속되지 않음 → ui.sh 가 첫 줄에서 return 해 버리는 문제 방지
+    if ! declare -f print_header >/dev/null 2>&1 && [[ -f "${LIB_ROOT}/ui.sh" ]]; then
+        unset LIB_UI_LOADED
+        # shellcheck source=/dev/null
+        source "${LIB_ROOT}/ui.sh"
+    fi
+    [[ -f "$PROJECT_ROOT/config/env.sh" ]] && source "$PROJECT_ROOT/config/env.sh"
+    clear
+    if declare -f print_header >/dev/null 2>&1; then
+        print_header
+    else
+        echo ""
+        echo "  API Automation Test Suite (VIOLA — 잔여 리소스 전체 삭제)"
+        echo ""
+    fi
+    echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 시나리오 실행"
+    echo ""
+    echo "📌 현재 환경"
+    printf '  • %-11s : ' "DOMAIN"
+    echo -e "${PURPLE}${DOMAIN:-}${NC}"
+    printf '  • %-11s : ' "NAMESPACE"
+    echo -e "${PURPLE}${NAMESPACE:-}${NC}"
+    echo ""
+    echo -e "🎯 선택한 시나리오:"
+    echo -e "  ${PURPLE}🧹 잔여 리소스 전체 삭제${NC} \n"
+
+    ui_divider thin
+    echo ""
+}
+
 # =============================================================================
 # 전체 시나리오 삭제 함수
 # =============================================================================
 
 run_all_scenarios_delete() {
+    _all_delete_print_viola_header
+
     # 시작 시간 기록
     local start_time=$(date +%s)
     

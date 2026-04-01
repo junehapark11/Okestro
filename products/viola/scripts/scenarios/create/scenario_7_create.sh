@@ -784,8 +784,6 @@ scenario_7_service_mesh_create() {
 	local failure_stages=$((total_stages - success_stages))
 
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
-	local timestamp_scenario=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	record_scenario_result "$scenario_name" "$success_stages" "$total_stages" "$scenario_duration" "$timestamp_scenario"
 
 	echo ""
 	echo "=================================================="

@@ -144,8 +144,6 @@ scenario_2_batch_jobs_delete() {
     # =============================================================================
     
     local duration=$(end_scenario_timer "$scenario_name")
-    local timestamp_scenario=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    record_scenario_result "$scenario_name" "$success_count" "$step_count" "$duration" "$timestamp_scenario"
 
     print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count"
 
