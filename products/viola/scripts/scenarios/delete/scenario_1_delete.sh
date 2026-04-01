@@ -107,7 +107,6 @@ scenario_1_delete_resources() {
     
     # 시나리오 결과 기록
     local duration=$(end_scenario_timer "$scenario_name")
-    record_scenario_result "$scenario_name" "$success_count" "$step_count" "$duration"
 
     print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count"
 
