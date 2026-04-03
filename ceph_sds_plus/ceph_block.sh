@@ -13,10 +13,12 @@ fi
 
 # =============================================================================
 # Block 리소스 생성
+# 인자: "304" (3.0.4) 또는 "305" (3.0.5) - 305인 경우 NVMe Subsystem 생성 포함
 # =============================================================================
 create_block_resources() {
   # 함수 안에서 SCRIPT_DIR 재설정 (스코프 문제 해결)
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+  local BLOCK_VERSION="${1:-304}"
   
   local script_start_time=$(date +%s)
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -33,7 +35,7 @@ create_block_resources() {
   # 타임스탬프 생성 (중복 방지용)
   local TS=$(date +%Y%m%d%H%M)
   
-  echo "🚀 Block 리소스 생성 시작"
+  echo "🚀 Block 리소스 생성 시작 (버전: $BLOCK_VERSION)"
   echo "======================================================================"
   
   # 토큰 발급
@@ -68,6 +70,70 @@ create_block_resources() {
     return 1
   fi
   
+  # JWT에서 sessionId 추출 (공통 사용)
+  local session_id
+  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
+  local padded_payload
+  case $((${#payload} % 4)) in
+      2) padded_payload="${payload}==" ;;
+      3) padded_payload="${payload}=" ;;
+      *) padded_payload="$payload" ;;
+  esac
+  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+  
+  # ─────────────────────────────────────────────────────────────
+  # [0] NVMe Subsystem 생성 (3.0.5 전용)
+  # ※ 삭제 시 API 이슈로 스크립트 삭제가 실패할 수 있음 → 수동 삭제 필요
+  # ─────────────────────────────────────────────────────────────
+  if [[ "$BLOCK_VERSION" == "305" ]]; then
+    echo ""
+    echo "──────────────────────────────────────────────────────────"
+    echo "📦 [0] NVMe Subsystem 생성 (3.0.5)"
+    echo "   ※ 삭제 시 수동 삭제가 필요할 수 있습니다. (API 제한)"
+    echo "──────────────────────────────────────────────────────────"
+    ((total++))
+    
+    # nqn: nqn.2026-03.com.ceph:{timestamp} (고유값)
+    local nqn_ts=$(date +%s)000
+    local nqn="nqn.2026-03.com.ceph:$nqn_ts"
+    
+    echo "→ NQN: $nqn"
+    
+    local nvme_resp
+    nvme_resp=$(curl -ks -X POST "$DOMAIN/rbd/nvme/subsystem?provider=$PROVIDER_ID" \
+      -H "Content-Type: application/json" \
+      -H "X-Provider-Id: $PROVIDER_ID" \
+      -H "X-User-Id: $USER_ID" \
+      -H "X-Session-Id: $session_id" \
+      -H "Authorization: Bearer $ACCESS_TOKEN" \
+      -d '{
+      "nqn": "'"$nqn"'",
+      "maxNamespaces": 1024,
+      "gwGroup": "default",
+      "enableHa": true
+    }')
+    
+    local nvme_return_code nvme_return_message
+    nvme_return_code=$(echo "$nvme_resp" | $JQ_CMD -r '.returnCode // .status // empty' 2>/dev/null)
+    nvme_return_message=$(echo "$nvme_resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
+    
+    echo "→ Return Code: $nvme_return_code"
+    echo "→ Return Message: $nvme_return_message"
+    echo "→ 전체 응답:"
+    echo "$nvme_resp" | $JQ_CMD '.' 2>/dev/null || echo "$nvme_resp"
+    
+    if [[ "$nvme_return_code" == "200" || "$nvme_return_code" == "201" || "$nvme_return_code" == "COMMON_OK" || "$nvme_return_message" == "COMMON_OK" || "$nvme_return_message" == "COMMON_CREATED" ]]; then
+      ((success++))
+      echo "✅ NVMe Subsystem 생성 성공: $nqn"
+      echo "   ※ 삭제 시: Ceph 콘솔에서 수동 삭제가 필요할 수 있습니다."
+      BLOCK_NVME_NQN="$nqn"
+    else
+      ((fail++))
+      failed_steps+=("NVMe Subsystem 생성")
+      echo "❌ NVMe Subsystem 생성 실패"
+    fi
+  fi
+  
   # ─────────────────────────────────────────────────────────────
   # 1. RBD Image 생성
   # ─────────────────────────────────────────────────────────────
@@ -86,18 +152,6 @@ create_block_resources() {
   local pool_name="${CLUSTER_POOL_NAME:-images}"
   echo "→ Image Name: $image_name"
   echo "→ Pool Name: $pool_name"
-  
-  # JWT에서 sessionId 추출
-  local session_id
-  # JWT에서 sessionId 추출 (패딩 추가하여 macOS/Linux 호환)
-  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
-  local padded_payload
-  case $((${#payload} % 4)) in
-      2) padded_payload="${payload}==" ;;
-      3) padded_payload="${payload}=" ;;
-      *) padded_payload="$payload" ;;
-  esac
-  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
   echo "→ Session ID: $session_id"
   echo "→ User ID: $USER_ID"
   
@@ -217,6 +271,7 @@ create_block_resources() {
   local new_image_name="$BLOCK_IMAGE_NAME"
   local new_image_pool="$BLOCK_IMAGE_POOL"
   local new_snapshot_name="$BLOCK_SNAPSHOT_NAME"
+  local new_nvme_nqn="${BLOCK_NVME_NQN:-}"
   
   # 기존 ids.env 로드 (다른 카테고리 데이터 유지)
   if [[ -f "$IDS_FILE" ]]; then
@@ -227,6 +282,7 @@ create_block_resources() {
   BLOCK_IMAGE_NAME="$new_image_name"
   BLOCK_IMAGE_POOL="$new_image_pool"
   BLOCK_SNAPSHOT_NAME="$new_snapshot_name"
+  BLOCK_NVME_NQN="$new_nvme_nqn"
   
   # ids.env 파일 업데이트
   {
@@ -248,6 +304,7 @@ create_block_resources() {
     echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
     echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
     echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
+    echo "export BLOCK_NVME_NQN=\"${BLOCK_NVME_NQN:-}\""
     echo ""
     echo "# ====== Object ======"
     echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
@@ -259,6 +316,7 @@ create_block_resources() {
   echo "→ BLOCK_IMAGE_NAME=$BLOCK_IMAGE_NAME"
   echo "→ BLOCK_IMAGE_POOL=$BLOCK_IMAGE_POOL"
   echo "→ BLOCK_SNAPSHOT_NAME=$BLOCK_SNAPSHOT_NAME"
+  [[ -n "$BLOCK_NVME_NQN" ]] && echo "→ BLOCK_NVME_NQN=$BLOCK_NVME_NQN"
   echo "✅ ids.env 저장 완료"
   
   # 결과 출력
@@ -342,6 +400,64 @@ delete_block_resources() {
     return 1
   fi
   
+  # JWT에서 sessionId 추출
+  local session_id
+  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
+  local padded_payload
+  case $((${#payload} % 4)) in
+      2) padded_payload="${payload}==" ;;
+      3) padded_payload="${payload}=" ;;
+      *) padded_payload="$payload" ;;
+  esac
+  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+  
+  # ─────────────────────────────────────────────────────────────
+  # 0. NVMe Subsystem 삭제 (3.0.5 - BLOCK_NVME_NQN 존재 시)
+  # ※ API 이슈로 스크립트 삭제가 실패할 수 있음 → Ceph 콘솔에서 수동 삭제
+  # ─────────────────────────────────────────────────────────────
+  if [[ -n "$BLOCK_NVME_NQN" ]]; then
+    echo ""
+    echo "──────────────────────────────────────────────────────────"
+    echo "🗑️ [0] NVMe Subsystem 삭제: $BLOCK_NVME_NQN"
+    echo "   ※ 실패 시 Ceph 콘솔에서 수동 삭제가 필요합니다."
+    echo "──────────────────────────────────────────────────────────"
+    ((total++))
+    
+    # nqn path 인코딩 (: → %3A)
+    local nqn_encoded
+    nqn_encoded=$(printf '%s' "$BLOCK_NVME_NQN" | sed 's/:/%3A/g; s/;/%3B/g')
+    
+    local nvme_del_resp nvme_del_code
+    nvme_del_resp=$(curl -ks -w "\n%{http_code}" -X DELETE "$DOMAIN/rbd/nvme/subsystem/$nqn_encoded?gatewayGroup=default" \
+      -H "Content-Type: application/json" \
+      -H "X-Provider-Id: $PROVIDER_ID" \
+      -H "X-User-Id: $USER_ID" \
+      -H "X-Session-Id: $session_id" \
+      -H "Authorization: Bearer $ACCESS_TOKEN")
+    
+    nvme_del_code=$(echo "$nvme_del_resp" | tail -n1)
+    nvme_del_resp=$(echo "$nvme_del_resp" | sed '$d')
+    local nvme_return_code nvme_return_message
+    nvme_return_code=$(echo "$nvme_del_resp" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null)
+    nvme_return_message=$(echo "$nvme_del_resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
+    
+    echo "→ HTTP Code: $nvme_del_code | Return: $nvme_return_code"
+    echo "→ 응답: $nvme_del_resp"
+    
+    if [[ "$nvme_del_code" == "200" || "$nvme_del_code" == "204" || "$nvme_return_code" == "200" || "$nvme_return_message" == "COMMON_OK" ]]; then
+      ((success++))
+      echo "✅ NVMe Subsystem 삭제 성공"
+      BLOCK_NVME_NQN=""
+    else
+      echo "⚠️ NVMe Subsystem 삭제 실패 (HTTP $nvme_del_code)"
+      echo "   → Ceph 콘솔에서 수동 삭제가 필요합니다."
+      echo "   → ids.env에서 BLOCK_NVME_NQN은 제거합니다."
+      # 500 등 실패해도 ids.env에서는 제거 (수동 삭제 후 재실행 시 NVMe 단계 스킵)
+      BLOCK_NVME_NQN=""
+      # fail에는 반영하지 않음 - 나머지 RBD 삭제는 계속 진행
+    fi
+  fi
+  
   # ─────────────────────────────────────────────────────────────
   # 1. RBD Image 삭제
   # ─────────────────────────────────────────────────────────────
@@ -356,18 +472,6 @@ delete_block_resources() {
     echo "🗑️ [1] RBD Image 삭제: $BLOCK_IMAGE_NAME (Pool: $BLOCK_IMAGE_POOL)"
     echo "──────────────────────────────────────────────────────────"
     ((total++))
-    
-    # JWT에서 sessionId 추출
-    local session_id
-    # JWT에서 sessionId 추출 (패딩 추가하여 macOS/Linux 호환)
-  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
-  local padded_payload
-  case $((${#payload} % 4)) in
-      2) padded_payload="${payload}==" ;;
-      3) padded_payload="${payload}=" ;;
-      *) padded_payload="$payload" ;;
-  esac
-  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
     
     local resp http_code
     resp=$(curl -ks -w "\n%{http_code}" -X DELETE "$DOMAIN/rbd/image/$BLOCK_IMAGE_POOL/$BLOCK_IMAGE_NAME?provider=$PROVIDER_ID" \
@@ -425,6 +529,7 @@ delete_block_resources() {
       echo "# ====== Block ======"
       echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
       echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
+      echo "export BLOCK_NVME_NQN=\"${BLOCK_NVME_NQN:-}\""
       echo ""
       echo "# ====== Object ======"
       echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""

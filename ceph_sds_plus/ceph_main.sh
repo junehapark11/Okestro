@@ -90,7 +90,6 @@ CEPH SDS+ CREATE MENU >
  3) Block      - RBD 블록 스토리지 관리
  4) Object     - RGW 오브젝트 스토리지 관리
  5) File       - CephFS 파일 스토리지 관리
- A) Check Ports - 사용 중인 RGW 포트 조회 (테스트)
  6) Back
  0) Exit Test
 ======================================================================
@@ -110,7 +109,21 @@ EOF
         ;;
       3)
         clear
-        create_block_resources
+        echo "Block Create - 버전 선택"
+        echo "  1) 3.0.4 - RBD Image + Snapshot"
+        echo "  2) 3.0.5 - RBD Image + Snapshot + NVMe Subsystem"
+        echo "     ※ NVMe 삭제 시 수동 삭제가 필요할 수 있습니다."
+        echo ""
+        read -rp "Select (1/2): " block_ver
+        case "$block_ver" in
+          1) create_block_resources "304" ;;
+          2) create_block_resources "305" ;;
+          *)
+            echo "❌ 1 또는 2를 선택하세요."
+            sleep 2
+            continue
+            ;;
+        esac
         read -rp "Press Enter to continue..." _
         ;;
       4)
@@ -121,11 +134,6 @@ EOF
       5)
         clear
         create_file_resources
-        read -rp "Press Enter to continue..." _
-        ;;
-      A|a)
-        clear
-        check_rgw_ports
         read -rp "Press Enter to continue..." _
         ;;
       6)
@@ -238,6 +246,9 @@ clear_ids_file() {
         echo ""
         echo "# ====== Block ======"
         echo "export BLOCK_IMAGE_NAME=\"\""
+        echo "export BLOCK_IMAGE_POOL=\"\""
+        echo "export BLOCK_SNAPSHOT_NAME=\"\""
+        echo "export BLOCK_NVME_NQN=\"\""
         echo ""
         echo "# ====== Object ======"
         echo "export OBJECT_BUCKET_NAME=\"\""
@@ -432,216 +443,6 @@ select_ceph_provider() {
   else
     return 1
   fi
-}
-
-# =============================================================================
-# 사용 중인 RGW 포트 조회 함수 (테스트용)
-# =============================================================================
-check_rgw_ports() {
-  local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-  
-  print_header "RGW 포트 조회 (테스트)"
-  
-  echo ""
-  echo "[INFO] 환경 변수 로딩 중..."
-  source "$SCRIPT_DIR/../common/env.sh"
-  export DOMAIN="$CEPH_DOMAIN"
-  
-  # 공통 함수 로드 (JQ_CMD 사용을 위해)
-  if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
-    source "$SCRIPT_DIR/ceph_common.sh" 2>/dev/null || true
-  fi
-  
-  # 선택한 Provider ID가 있으면 우선 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-  
-  if [[ -z "$PROVIDER_ID" ]]; then
-    echo "❌ Provider ID가 설정되지 않았습니다."
-    return 1
-  fi
-  
-  echo "→ Provider ID: $PROVIDER_ID"
-  echo ""
-  
-  # 토큰 발급
-  echo "[INFO] 토큰 발급 중..."
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
-    source "$SCRIPT_DIR/../common/env.sh"
-    export DOMAIN="$CEPH_DOMAIN"
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-    fi
-  else
-    echo "❌ 토큰 발급 실패"
-    return 1
-  fi
-  
-  # JWT에서 sessionId 추출
-  local session_id
-  local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
-  local padded_payload
-  case $((${#payload} % 4)) in
-      2) padded_payload="${payload}==" ;;
-      3) padded_payload="${payload}=" ;;
-      *) padded_payload="$payload" ;;
-  esac
-  session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
-  
-  echo ""
-  echo "======================================================================"
-  echo "1. RGW Gateway 목록 조회"
-  echo "======================================================================"
-  echo ""
-  
-  local gateway_list_resp
-  gateway_list_resp=$(curl -ks -X GET "$DOMAIN/rgw/gateway/list?provider=$PROVIDER_ID" \
-    -H "Content-Type: application/json" \
-    -H "X-Provider-Id: $PROVIDER_ID" \
-    -H "X-User-Id: $USER_ID" \
-    -H "X-Session-Id: $session_id" \
-    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
-  
-  if echo "$gateway_list_resp" | grep -q "curl:"; then
-    echo "❌ API 호출 실패"
-    echo "   에러: $gateway_list_resp"
-  else
-    echo "✅ API 호출 성공"
-    echo ""
-    echo "[응답 구조]"
-    echo "$gateway_list_resp" | $JQ_CMD '.' 2>/dev/null || echo "$gateway_list_resp"
-    echo ""
-    
-    if echo "$gateway_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
-      local data_count=$(echo "$gateway_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
-      echo "→ Gateway 개수: $data_count"
-      echo ""
-      
-      if [[ $data_count -gt 0 ]]; then
-        echo "[포트 정보 추출 시도]"
-        for ((i=0; i<data_count; i++)); do
-          echo ""
-          echo "--- Gateway #$((i+1)) ---"
-          local gateway_data=$(echo "$gateway_list_resp" | $JQ_CMD ".data[$i]" 2>/dev/null)
-          echo "$gateway_data"
-          echo ""
-          
-          # 모든 숫자 필드 찾기 (포트일 가능성)
-          echo "[모든 숫자 필드 검색]"
-          echo "$gateway_data" | $JQ_CMD -r 'to_entries[] | select(.value | type == "number") | "\(.key) = \(.value)"' 2>/dev/null
-          echo ""
-          
-          # 여러 가능한 포트 필드명 시도 (더 많은 변형 추가)
-          local port=$(echo "$gateway_list_resp" | $JQ_CMD -r ".data[$i].port // .data[$i].frontendPort // .data[$i].rgwPort // .data[$i].portNumber // .data[$i].servicePort // .data[$i].frontend_config.port // .data[$i].frontend.port // .data[$i].rgw_frontend_port // .data[$i].rgwPortNumber // empty" 2>/dev/null)
-          
-          # 포트를 찾지 못했으면 모든 필드를 검색
-          if [[ -z "$port" || "$port" == "null" || "$port" == "" ]]; then
-            echo "[모든 필드에서 포트 검색]"
-            # 8000-9000 범위의 숫자 찾기
-            local all_numbers=$(echo "$gateway_data" | $JQ_CMD -r '.. | numbers | select(. >= 8000 and . <= 9000)' 2>/dev/null)
-            if [[ -n "$all_numbers" ]]; then
-              echo "   🔍 8000-9000 범위의 숫자 발견:"
-              echo "$all_numbers" | while read num; do
-                echo "      → $num"
-              done
-              # 첫 번째 숫자를 포트로 추정
-              port=$(echo "$all_numbers" | head -1)
-            fi
-          fi
-          
-          if [[ -n "$port" && "$port" != "null" && "$port" != "" ]]; then
-            echo "   ✅ 포트 발견: $port"
-          else
-            echo "   ⚠️  포트 정보를 찾을 수 없습니다."
-          fi
-        done
-      fi
-    fi
-  fi
-  
-  echo ""
-  echo "======================================================================"
-  echo "2. RGW 서비스 목록 조회"
-  echo "======================================================================"
-  echo ""
-  
-  local service_list_resp
-  service_list_resp=$(curl -ks -X GET "$DOMAIN/cluster/service?provider=$PROVIDER_ID&serviceType=rgw" \
-    -H "Content-Type: application/json" \
-    -H "X-Provider-Id: $PROVIDER_ID" \
-    -H "X-User-Id: $USER_ID" \
-    -H "X-Session-Id: $session_id" \
-    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
-  
-  if echo "$service_list_resp" | grep -q "curl:"; then
-    echo "❌ API 호출 실패"
-    echo "   에러: $service_list_resp"
-  else
-    echo "✅ API 호출 성공"
-    echo ""
-    echo "[응답 구조]"
-    echo "$service_list_resp" | $JQ_CMD '.' 2>/dev/null || echo "$service_list_resp"
-    echo ""
-    
-    if echo "$service_list_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
-      local service_count=$(echo "$service_list_resp" | $JQ_CMD '.data | length' 2>/dev/null)
-      echo "→ 서비스 개수: $service_count"
-      echo ""
-      
-      if [[ $service_count -gt 0 ]]; then
-        echo "[포트 정보 추출 시도]"
-        for ((i=0; i<service_count; i++)); do
-          echo ""
-          echo "--- Service #$((i+1)) ---"
-          local service_data=$(echo "$service_list_resp" | $JQ_CMD ".data[$i]" 2>/dev/null)
-          echo "$service_data"
-          echo ""
-          
-          # 모든 숫자 필드 찾기 (포트일 가능성)
-          echo "[모든 숫자 필드 검색]"
-          echo "$service_data" | $JQ_CMD -r 'to_entries[] | select(.value | type == "number") | "\(.key) = \(.value)"' 2>/dev/null
-          echo ""
-          
-          # 여러 가능한 포트 필드명 시도 (더 많은 변형 추가)
-          local port=$(echo "$service_list_resp" | $JQ_CMD -r ".data[$i].port // .data[$i].spec.port // .data[$i].serviceSpec.port // .data[$i].rgwPort // .data[$i].frontendPort // empty" 2>/dev/null)
-          
-          # 포트를 찾지 못했으면 모든 필드를 검색
-          if [[ -z "$port" || "$port" == "null" || "$port" == "" ]]; then
-            echo "[모든 필드에서 포트 검색]"
-            # 8000-9000 범위의 숫자 찾기
-            local all_numbers=$(echo "$service_data" | $JQ_CMD -r '.. | numbers | select(. >= 8000 and . <= 9000)' 2>/dev/null)
-            if [[ -n "$all_numbers" ]]; then
-              echo "   🔍 8000-9000 범위의 숫자 발견:"
-              echo "$all_numbers" | while read num; do
-                echo "      → $num"
-              done
-              # 첫 번째 숫자를 포트로 추정
-              port=$(echo "$all_numbers" | head -1)
-            fi
-          fi
-          
-          if [[ -n "$port" && "$port" != "null" && "$port" != "" ]]; then
-            echo "   ✅ 포트 발견: $port"
-          else
-            echo "   ⚠️  포트 정보를 찾을 수 없습니다."
-          fi
-        done
-      fi
-    fi
-  fi
-  
-  echo ""
-  echo "======================================================================"
-  echo "포트 조회 완료"
-  echo "======================================================================"
 }
 
 # =============================================================================

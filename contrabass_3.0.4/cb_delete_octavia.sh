@@ -167,15 +167,26 @@ delete_octavia_resources() {
   # 삭제 대상 리소스 목록 (의존성 순서 고려)
   local deletes=()
   
-  # 인스턴스 삭제 목록 추가 (Nova 스크립트와 동일한 방식)
+  # 인스턴스 삭제 목록 추가 (의존성: LB 백엔드 1,2 → 로드밸런서 → 임계치용 인스턴스 3)
   deletes+=("🗑️ [1] Octavia 인스턴스 1 삭제: $OCTAVIA_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
   deletes+=("🗑️ [2] Octavia 인스턴스 2 삭제: $OCTAVIA_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
   
-  # 로드밸런서 ID가 있으면 삭제 목록에 추가
-  if [[ -n "$LOAD_BALANCER_ID" && "$LOAD_BALANCER_ID" != "null" && "$LOAD_BALANCER_ID" != "" ]]; then
-    deletes+=("🗑️ [3] 로드밸런서 삭제: $LOAD_BALANCER_ID|$DOMAIN/load-balancer/loadbalancers|DELETE")
+  # 로드밸런서 ID가 있으면 삭제 목록에 추가 (분산 LB + 임계치 LB 둘 다)
+  local lb_ids=()
+  [[ -n "$LOAD_BALANCER_ID" && "$LOAD_BALANCER_ID" != "null" && "$LOAD_BALANCER_ID" != "" ]] && lb_ids+=("$LOAD_BALANCER_ID")
+  [[ -n "$THRESHOLD_LOAD_BALANCER_ID" && "$THRESHOLD_LOAD_BALANCER_ID" != "null" && "$THRESHOLD_LOAD_BALANCER_ID" != "" ]] && lb_ids+=("$THRESHOLD_LOAD_BALANCER_ID")
+  if [[ ${#lb_ids[@]} -gt 0 ]]; then
+    local lb_ids_json=$(printf '%s\n' "${lb_ids[@]}" | jq -R . | jq -s .)
+    deletes+=("🗑️ [3] 로드밸런서 삭제 (분산+임계치): ${lb_ids[*]}|$DOMAIN/load-balancer/loadbalancers|{\"loadbalancerIds\":$lb_ids_json}")
   else
     echo "⚠️ 로드밸런서 ID가 없어 로드밸런서 삭제를 건너뜁니다."
+  fi
+  
+  # 임계치용 인스턴스 3 삭제 (로드밸런서 삭제 후)
+  if [[ -n "$OCTAVIA_INSTANCE3_ID" && "$OCTAVIA_INSTANCE3_ID" != "null" && "$OCTAVIA_INSTANCE3_ID" != "" ]]; then
+    deletes+=("🗑️ [4] Octavia 인스턴스 3 삭제 (임계치용): $OCTAVIA_INSTANCE3_ID|$DOMAIN/compute/servers|INSTANCE_DELETE")
+  else
+    echo "⚠️ Octavia 인스턴스 3 ID가 없어 임계치용 인스턴스 삭제를 건너뜁니다."
   fi
 
   # 각 리소스에 대해 DELETE 요청 수행
@@ -190,6 +201,8 @@ delete_octavia_resources() {
         instance_id="$OCTAVIA_INSTANCE1_ID"
       elif [[ "$desc" == *"Octavia 인스턴스 2"* ]]; then
         instance_id="$OCTAVIA_INSTANCE2_ID"
+      elif [[ "$desc" == *"Octavia 인스턴스 3"* ]]; then
+        instance_id="$OCTAVIA_INSTANCE3_ID"
       fi
       
       # ID가 비어있으면 건너뛰기
@@ -202,10 +215,9 @@ delete_octavia_resources() {
       local delete_payload="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
       delete_and_count "$desc" "$url" "$delete_payload"
     else
-      # 로드밸런서 삭제는 특별한 페이로드 필요
+      # 로드밸런서 삭제는 data에 페이로드가 포함됨 (분산+임계치 LB 둘 다)
       if [[ "$desc" == *"로드밸런서 삭제"* ]]; then
-        local lb_delete_payload="{\"loadbalancerIds\":[\"$LOAD_BALANCER_ID\"]}"
-        delete_and_count "$desc" "$url" "$lb_delete_payload"
+        delete_and_count "$desc" "$url" "$data"
       else
         # 기타 리소스는 일반 DELETE
         delete_and_count "$desc" "$url" "$data"
