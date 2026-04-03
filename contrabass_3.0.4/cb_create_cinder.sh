@@ -878,7 +878,7 @@ create_cinder_resources() {
   # [2.4] 공유 가능 볼륨 AVAILABLE 상태 대기
   wait_shared_volume_available() {
     local max_attempts=60  # 300초 대기 (5초 × 60회)
-    echo -n "⏳ 공유 가능 볼륨 AVAILABLE 상태 대기 (최대 120초)"
+    echo -n "⏳ 공유 가능 볼륨 AVAILABLE 상태 대기 (최대 300초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
@@ -1481,6 +1481,197 @@ create_cinder_resources() {
     fi
   }
 
+  # ── 빈 볼륨 → 스냅샷 → 스냅샷에서 볼륨 생성 시나리오 (POST .../block-storage/volumes)
+  # [S1] 빈 볼륨 생성 (imageId 없음)
+  create_cinder_empty_volume() {
+    local TS=$(date +%y%m%d%H%M)
+    local EV_NAME="304-empty-$TS"
+    if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
+      echo "❌ VOLUME_TYPE_ID가 없습니다. 사전조건을 먼저 실행해주세요."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "빈 볼륨 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$EV_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "size": 12,
+        "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
+      }
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local vid=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
+    local vname=$(safe_jq '.data.volume.name' "$resp")
+    echo "→ 빈 볼륨 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $vid"
+    echo "  - Volume Name: $vname"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 빈 볼륨 생성 성공"
+      CINDER_EMPTY_VOLUME_ID="$vid"
+      CINDER_EMPTY_VOLUME_NAME="$vname"
+      return 0
+    fi
+    echo "❌ 빈 볼륨 생성 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_empty_volume_available() {
+    if [[ -z "$CINDER_EMPTY_VOLUME_ID" ]]; then
+      echo "❌ 빈 볼륨 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=24
+    echo -n "⏳ 빈 볼륨 AVAILABLE 상태 대기 (최대 120초)"
+    local i status resp
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_EMPTY_VOLUME_ID" 2>/dev/null)
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+    if [[ "$status" == "available" ]]; then
+      echo "→ 빈 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    fi
+    echo "❌ 빈 볼륨 상태 비정상: $status (120초 타임아웃)"
+    return 1
+  }
+
+  create_snapshot_from_cinder_empty_volume() {
+    local TS=$(date +%y%m%d%H%M)
+    local SNAP_NAME="304-empty-snap-$TS"
+    if [[ -z "$CINDER_EMPTY_VOLUME_ID" ]]; then
+      echo "❌ 빈 볼륨 ID가 없습니다."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "빈 볼륨 스냅샷 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/snapshots" -d '{
+      "snapshot": {
+        "name": "'"$SNAP_NAME"'",
+        "description": "",
+        "volumeId": "'"$CINDER_EMPTY_VOLUME_ID"'",
+        "force": true
+      }
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local sid=$(safe_jq '.data.snapshot.id // .data.id // .id' "$resp")
+    local sname=$(safe_jq '.data.snapshot.name' "$resp")
+    echo "→ 빈 볼륨 스냅샷 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Snapshot ID: $sid"
+    echo "  - Snapshot Name: $sname"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 빈 볼륨 스냅샷 생성 성공"
+      CINDER_EMPTY_VOL_SNAPSHOT_ID="$sid"
+      CINDER_EMPTY_VOL_SNAPSHOT_NAME="$sname"
+      return 0
+    fi
+    echo "❌ 빈 볼륨 스냅샷 생성 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_empty_vol_snapshot_available() {
+    if [[ -z "$CINDER_EMPTY_VOL_SNAPSHOT_ID" ]]; then
+      echo "❌ 빈 볼륨 스냅샷 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=24
+    echo -n "⏳ 빈 볼륨 스냅샷 AVAILABLE 상태 대기 (최대 120초)"
+    local i resp status
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(safe_curl "빈 볼륨 스냅샷 상태 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots")
+      status=$(echo "$resp" | $JQ_CMD -r ".data[]? | select(.id == \"$CINDER_EMPTY_VOL_SNAPSHOT_ID\") | .status" 2>/dev/null || echo "")
+      if [[ -z "$status" || "$status" == "null" ]]; then
+        status=$(echo "$resp" | $JQ_CMD -r ".data.snapshots[]? | select(.id == \"$CINDER_EMPTY_VOL_SNAPSHOT_ID\") | .status" 2>/dev/null || echo "")
+      fi
+      echo -n "."
+      if [[ "$status" == "available" ]]; then
+        echo " [AVAILABLE]"
+        echo "→ 빈 볼륨 스냅샷 준비 완료 (AVAILABLE)"
+        return 0
+      fi
+      if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
+        echo " [$status]"
+        echo "❌ 빈 볼륨 스냅샷이 오류 상태입니다: $status"
+        return 1
+      fi
+    done
+    echo " [TIMEOUT]"
+    echo "❌ 빈 볼륨 스냅샷 AVAILABLE 대기 실패 (120초 타임아웃)"
+    return 1
+  }
+
+  create_volume_from_cinder_empty_snapshot() {
+    local TS=$(date +%y%m%d%H%M)
+    local CLONE_NAME="304-empty-snap-$TS"
+    if [[ -z "$CINDER_EMPTY_VOL_SNAPSHOT_ID" ]]; then
+      echo "❌ 빈 볼륨 스냅샷 ID가 없습니다."
+      return 1
+    fi
+    if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
+      echo "❌ VOLUME_TYPE_ID가 없습니다."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "스냅샷으로 볼륨 생성 (빈볼륨 시나리오)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$CLONE_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "size": 12,
+        "volumeTypeId": "'"$VOLUME_TYPE_ID"'",
+        "snapshotId": "'"$CINDER_EMPTY_VOL_SNAPSHOT_ID"'"
+      }
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local vid=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
+    local vname=$(safe_jq '.data.volume.name' "$resp")
+    echo "→ 스냅샷으로 볼륨 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $vid"
+    echo "  - Volume Name: $vname"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 스냅샷으로 볼륨 생성 성공"
+      CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID="$vid"
+      CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME="$vname"
+      return 0
+    fi
+    echo "❌ 스냅샷으로 볼륨 생성 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_volume_from_empty_snapshot_available() {
+    if [[ -z "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" ]]; then
+      echo "❌ 스냅샷으로 생성한 볼륨 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=24
+    echo -n "⏳ 스냅샷으로 생성한 볼륨 AVAILABLE 대기 (최대 120초)"
+    local i status resp
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" 2>/dev/null)
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+    if [[ "$status" == "available" ]]; then
+      echo "→ 스냅샷으로 생성한 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    fi
+    echo "❌ 스냅샷으로 생성한 볼륨 상태 비정상: $status (120초 타임아웃)"
+    return 1
+  }
+
   # Cinder 리소스 생성 함수 순차 실행
   try_step "💾 [1] Cinder용 공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
   try_step "🖥️ [2] Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
@@ -1513,6 +1704,12 @@ create_cinder_resources() {
   try_step "🖥️ [22] QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
   try_step "⏳ [23] QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
   try_step "🔗 [24] QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
+  try_step "💾 [25] 빈 볼륨 생성" create_cinder_empty_volume
+  try_step "⏳ [26] 빈 볼륨 AVAILABLE 상태 대기" wait_cinder_empty_volume_available
+  try_step "💾 [27] 빈 볼륨 스냅샷 생성" create_snapshot_from_cinder_empty_volume
+  try_step "⏳ [28] 빈 볼륨 스냅샷 AVAILABLE 상태 대기" wait_cinder_empty_vol_snapshot_available
+  try_step "💾 [29] 스냅샷으로 볼륨 생성" create_volume_from_cinder_empty_snapshot
+  try_step "⏳ [30] 스냅샷으로 생성한 볼륨 AVAILABLE 대기" wait_cinder_volume_from_empty_snapshot_available
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
@@ -1545,6 +1742,12 @@ export CINDER_VOLUME1_ID=$CINDER_VOLUME1_ID
 export CINDER_VOLUME1_NAME=$CINDER_VOLUME1_NAME
 export CINDER_VOLUME2_ID=$CINDER_VOLUME2_ID
 export CINDER_VOLUME2_NAME=$CINDER_VOLUME2_NAME
+export CINDER_EMPTY_VOLUME_ID=$CINDER_EMPTY_VOLUME_ID
+export CINDER_EMPTY_VOLUME_NAME=$CINDER_EMPTY_VOLUME_NAME
+export CINDER_EMPTY_VOL_SNAPSHOT_ID=$CINDER_EMPTY_VOL_SNAPSHOT_ID
+export CINDER_EMPTY_VOL_SNAPSHOT_NAME=$CINDER_EMPTY_VOL_SNAPSHOT_NAME
+export CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID=$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID
+export CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME=$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME
 EOF
 
   echo
