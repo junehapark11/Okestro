@@ -193,6 +193,9 @@ delete_cinder_resources() {
     "🗑️ [8] Cinder 인스턴스용 볼륨 2|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_VOLUME2_ID\"]}"
     "🗑️ [9] QoS 볼륨|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$QOS_VOLUME_ID\"]}"
     "🗑️ [10] 공유 가능 볼륨 (인스턴스 연결용)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$SHARED_VOLUME_FOR_INSTANCES_ID\"]}"
+    "🗑️ [10-1] 스냅샷으로 생성한 볼륨 (빈볼륨 시나리오)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID\"]}"
+    "🗑️ [10-2] 빈 볼륨 스냅샷 (빈볼륨 시나리오)|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$CINDER_EMPTY_VOL_SNAPSHOT_ID\"],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [10-3] 빈 볼륨 (빈볼륨 시나리오)|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_EMPTY_VOLUME_ID\"]}"
     "🗑️ [11] Cinder QoS 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_QOS_VOLUME_TYPE_ID\"]}"
     "🗑️ [12] Cinder 공유 가능 볼륨 타입|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$CINDER_VOLUME_TYPE_ID\"]}"
     "🗑️ [13] Cinder 볼륨 QoS|$DOMAIN/block-storage/volumes/volume-type-qos|{\"qosIds\":[\"$CINDER_QOS_ID\"]}"
@@ -244,6 +247,53 @@ delete_cinder_resources() {
       echo ""
       ((total++))
       ((success++))
+      continue
+    elif [[ "$desc" == *"스냅샷으로 생성한 볼륨 (빈볼륨 시나리오)"* ]]; then
+      if [[ -n "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" && "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" != "null" ]]; then
+        echo "🔍 스냅샷으로 생성한 볼륨 상태 확인: $CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID"
+        if wait_volume_available "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID"; then
+          local vd="{\"volumeIds\":[\"$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID\"]}"
+          delete_and_count "$desc" "$url" "$vd"
+        else
+          echo "❌ 볼륨이 AVAILABLE이 되지 않아 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 스냅샷으로 생성한 볼륨 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+      fi
+      continue
+    elif [[ "$desc" == *"빈 볼륨 스냅샷 (빈볼륨 시나리오)"* && (-z "$CINDER_EMPTY_VOL_SNAPSHOT_ID" || "$CINDER_EMPTY_VOL_SNAPSHOT_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ 빈 볼륨 스냅샷 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"빈 볼륨 (빈볼륨 시나리오)"* ]]; then
+      if [[ -n "$CINDER_EMPTY_VOLUME_ID" && "$CINDER_EMPTY_VOLUME_ID" != "null" ]]; then
+        echo "🔍 빈 볼륨 상태 확인: $CINDER_EMPTY_VOLUME_ID"
+        if wait_volume_available "$CINDER_EMPTY_VOLUME_ID"; then
+          local vd2="{\"volumeIds\":[\"$CINDER_EMPTY_VOLUME_ID\"]}"
+          delete_and_count "$desc" "$url" "$vd2"
+        else
+          echo "❌ 빈 볼륨이 AVAILABLE이 되지 않아 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ 빈 볼륨 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+      fi
       continue
     elif [[ "$desc" == *"Cinder QoS 볼륨 타입"* && (-z "$CINDER_QOS_VOLUME_TYPE_ID" || "$CINDER_QOS_VOLUME_TYPE_ID" == "null") ]]; then
       echo "➡️ $desc"

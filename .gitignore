@@ -5,9 +5,8 @@ logs/
 # Environment files
 *.env
 env.sh
-# ids.env는 Git에 포함 (템플릿 파일)
-!ids.env
-!**/ids.env
+# ids.env (로컬 ID/토큰 등) — 추적 제외
+**/ids.env
 
 # Private keys
 *.pem
