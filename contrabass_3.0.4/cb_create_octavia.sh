@@ -105,7 +105,7 @@ create_octavia_resources() {
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   OCTAVIA_INSTANCE1_NAME="304-lb1-$TS"      # LB 백엔드 1
   OCTAVIA_INSTANCE2_NAME="304-lb2-$TS"      # LB 백엔드 2
-  OCTAVIA_INSTANCE3_NAME="304-lb3-$TS"      # 임계치/스케일 정책용 (createPoolMemberInstance)
+  OCTAVIA_INSTANCE3_NAME="304-scale-$TS"   # 오토스케일/임계치용 (createPoolMemberInstance)
   LB_NAME="304-lb-dist-$TS"                 # 분산처리용 LB
   LB_NAME2="304-lb-threshold-$TS"           # 임계치용 LB (별도 생성)
   
@@ -521,7 +521,7 @@ create_octavia_resources() {
       "poolMemberCreateRequest": {
         "members": [
           {
-            "name": "lb3-member",
+            "name": "scale-member",
             "weight": 1,
             "adminStateUp": true,
             "address": "'"$OCTAVIA_INSTANCE3_IP"'",
