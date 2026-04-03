@@ -229,7 +229,14 @@ delete_all_resources() {
       ((success++))
       echo "✅ Keypair ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
     fi
-    delete_attempt "VolumeType" "$VOLUME_TYPE_ID" "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}" "false"
+    # 사전조건에서 만든 볼륨 타입만 삭제 (목록에서 선택한 VOLUME_TYPE_ID 는 삭제하지 않음)
+    if [[ -n "${PRECONDITION_VOLUME_TYPE_ID:-}" && "$PRECONDITION_VOLUME_TYPE_ID" != "null" ]]; then
+      delete_attempt "VolumeType" "$PRECONDITION_VOLUME_TYPE_ID" "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$PRECONDITION_VOLUME_TYPE_ID\"]}" "false"
+    else
+      ((total++))
+      ((success++))
+      echo "ℹ️  VolumeType 삭제 생략 — PRECONDITION_VOLUME_TYPE_ID 없음 (VOLUME_TYPE_ID는 삭제 대상 아님)"
+    fi
     delete_attempt "Router" "$ROUTER_ID" "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}" "false"
     delete_attempt "Security Group" "$SG_ID" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}" "false"
     

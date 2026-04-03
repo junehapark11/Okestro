@@ -877,7 +877,7 @@ create_cinder_resources() {
 
   # [2.4] 공유 가능 볼륨 AVAILABLE 상태 대기
   wait_shared_volume_available() {
-    local max_attempts=24  # 120초 대기 (5초 × 24회)
+    local max_attempts=60  # 300초 대기 (5초 × 60회)
     echo -n "⏳ 공유 가능 볼륨 AVAILABLE 상태 대기 (최대 120초)"
     for i in $(seq 1 $max_attempts); do
       sleep 5

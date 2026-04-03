@@ -232,10 +232,20 @@ delete_preconditions_resources() {
   remove_static_route_from_router
 
   # 사전조건 리소스 삭제 대상 목록
+  # 볼륨 타입은 사전조건에서 생성한 PRECONDITION_VOLUME_TYPE_ID 만 삭제 (선택용 VOLUME_TYPE_ID 는 삭제하지 않음)
   local deletes=(
     "🗑️ [1] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
     "🗑️ [2] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
-    "🗑️ [3] VolumeType 삭제: $VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}"
+  )
+  if [[ -n "${PRECONDITION_VOLUME_TYPE_ID:-}" && "$PRECONDITION_VOLUME_TYPE_ID" != "null" ]]; then
+    deletes+=(
+      "🗑️ [3] VolumeType 삭제 (사전조건 생성분): $PRECONDITION_VOLUME_TYPE_ID|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$PRECONDITION_VOLUME_TYPE_ID\"]}"
+    )
+  else
+    echo "ℹ️  [3] VolumeType 삭제 생략 — ids.env에 PRECONDITION_VOLUME_TYPE_ID 없음 (선택용 VOLUME_TYPE_ID는 삭제 대상 아님)"
+    echo ""
+  fi
+  deletes+=(
     "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
     "🗑️ [5] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
     "🗑️ [6] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"

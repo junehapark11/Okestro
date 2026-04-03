@@ -100,7 +100,8 @@ create_preconditions() {
   }
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
-  VOLUME_TYPE_NAME="304-volume_type-$TS"
+  # 사전조건에서 새로 만든 볼륨 타입 (볼륨 그룹 등에만 사용). 인스턴스용은 [11]에서 선택한 VOLUME_TYPE_ID 사용.
+  PRECONDITION_VOLUME_TYPE_NAME="304-volume_type-$TS"
   KEYPAIR_NAME="304-my-keypair-$TS"
   FLAVOR_NAME="304-flavor-$TS"
   MIG_FLAVOR_NAME="304-mig-flavor-$TS"
@@ -116,12 +117,12 @@ create_preconditions() {
   VOLUME_GROUP_TYPE_NAME="304-vg-type-$TS"
   VOLUME_GROUP_NAME="304-volgroup-$TS"
 
-  # 1. 볼륨 타입 생성 (멀티어태치 지원)
+  # 1. 볼륨 타입 생성 (멀티어태치 지원) — ID는 PRECONDITION_VOLUME_TYPE_ID에만 저장
   create_volume_type() {
     local resp rc
     resp=$(safe_curl "Volume Type 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
       "volumeType": {
-        "name":"'"$VOLUME_TYPE_NAME"'",
+        "name":"'"$PRECONDITION_VOLUME_TYPE_NAME"'",
         "description":"test",
         "osVolumeTypeAccessIsPublic":true,
         "extraSpecs": {
@@ -130,13 +131,12 @@ create_preconditions() {
       }
     }') || return 1
 
-    VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp") || return 1
+    PRECONDITION_VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp") || return 1
     rc=$(safe_jq '.returnCode // .returnMessage' "$resp")
 
     echo "→ 결과코드: $rc"
-    echo "→ Volume Type ID: $VOLUME_TYPE_ID"
-    VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
-    [[ -n "$VOLUME_TYPE_ID" && "$VOLUME_TYPE_ID" != "null" && "$VOLUME_TYPE_ID" != "" ]]
+    echo "→ (사전조건) Volume Type ID: $PRECONDITION_VOLUME_TYPE_ID"
+    [[ -n "$PRECONDITION_VOLUME_TYPE_ID" && "$PRECONDITION_VOLUME_TYPE_ID" != "null" && "$PRECONDITION_VOLUME_TYPE_ID" != "" ]]
   }
 
   # 2. 키페어 생성 및 개인키 저장
@@ -485,7 +485,7 @@ create_preconditions() {
         "description": "",
         "availabilityZone": "nova",
         "groupType": "'"$VOLUME_GROUP_TYPE_ID"'",
-        "volumeTypes": ["'"$VOLUME_TYPE_ID"'"]
+        "volumeTypes": ["'"$PRECONDITION_VOLUME_TYPE_ID"'"]
       }
     }') || return 1
 
@@ -522,6 +522,193 @@ create_preconditions() {
     fi
   }
 
+  # 11. 인스턴스/볼륨 생성용 볼륨 타입 선택 (cb_select_image.sh 와 동일 UI · 별도 파일 없음)
+  select_volume_type_for_instances() {
+    local ENV_FILE vt_resp last_http_body list_url try_arr try_len arr_json sorted_json count
+    local -a vt_ids=()
+    local -a vt_names=()
+    ENV_FILE="$(dirname "$SCRIPT_DIR")/common/env.sh"
+
+    if [[ ! -f "$ENV_FILE" ]]; then
+      echo "❌ env.sh 파일이 없습니다: $ENV_FILE"
+      return 1
+    fi
+    local _saved_provider="${PROVIDER_ID:-}"
+    local _saved_project="${PROJECT_ID:-}"
+    source "$ENV_FILE"
+    [[ -n "$_saved_provider" ]] && export PROVIDER_ID="$_saved_provider"
+    [[ -n "$_saved_project" ]] && export PROJECT_ID="$_saved_project"
+
+    if [[ -z "$DOMAIN" ]]; then
+      echo "❌ DOMAIN이 설정되지 않았습니다."
+      return 1
+    fi
+    if [[ -z "$ACCESS_TOKEN" && -z "$COOKIE_HEADER" ]]; then
+      echo "❌ ACCESS_TOKEN 또는 COOKIE_HEADER가 필요합니다."
+      return 1
+    fi
+
+    last_http_body=""
+    for list_url in \
+      "${DOMAIN%/}/block-storage/volumes/volume-type?size=2000&page=0" \
+      "${DOMAIN%/}/block-storage/volumes/volume-type?projectId=${PROJECT_ID}&size=2000&page=0" \
+      "${DOMAIN%/}/block-storage/volumes/volume-type"
+    do
+      echo ""
+      echo "[INFO] Contrabass 볼륨 타입 목록 조회 중..."
+      echo "   API: GET $list_url"
+      if [[ -n "$ACCESS_TOKEN" ]]; then
+        vt_resp=$(curl -ks -X GET "$list_url" \
+          -H "Content-Type: application/json" \
+          -H "Authorization: Bearer $ACCESS_TOKEN" \
+          -H "X-Project-Id: ${PROJECT_ID:-}" \
+          -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
+      else
+        vt_resp=$(curl -ks -X GET "$list_url" \
+          -H "Content-Type: application/json" \
+          -H "Cookie: $COOKIE_HEADER" \
+          -H "X-Project-Id: ${PROJECT_ID:-}" \
+          -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
+      fi
+      if echo "$vt_resp" | grep -q "curl:"; then
+        continue
+      fi
+      last_http_body="$vt_resp"
+      try_arr=$(echo "$vt_resp" | $JQ_CMD -c '
+        if (.data | type == "array") then .data
+        elif (.data.volumeTypes | type == "array") then .data.volumeTypes
+        elif (.data.list | type == "array") then .data.list
+        elif (.data.volumeType != null) then [.data.volumeType]
+        elif (.content | type == "array") then .content
+        else [] end
+      ' 2>/dev/null)
+      try_len=$(echo "$try_arr" | $JQ_CMD 'length' 2>/dev/null || echo "0")
+      if [[ -n "$try_len" && "$try_len" != "0" && "$try_arr" != "[]" && "$try_arr" != "null" ]]; then
+        break
+      fi
+    done
+
+    vt_resp="$last_http_body"
+    if [[ -z "$vt_resp" ]]; then
+      echo "❌ API 호출 실패 또는 응답 없음"
+      return 1
+    fi
+
+    arr_json=$(echo "$vt_resp" | $JQ_CMD -c '
+      if (.data | type == "array") then .data
+      elif (.data.volumeTypes | type == "array") then .data.volumeTypes
+      elif (.data.list | type == "array") then .data.list
+      elif (.data.volumeType != null) then [.data.volumeType]
+      elif (.content | type == "array") then .content
+      else [] end
+    ' 2>/dev/null)
+
+    sorted_json=$(echo "$arr_json" | $JQ_CMD -c '
+      if type == "array" then
+        (map(. + { _sort_key: ( .name // .volumeType.name // "" ) })
+         | sort_by(._sort_key))
+      else
+        []
+      end
+    ' 2>/dev/null)
+    if [[ -z "$sorted_json" || "$sorted_json" == "[]" || "$sorted_json" == "null" ]]; then
+      sorted_json=$(echo "$arr_json" | $JQ_CMD -c 'if type == "array" then . else [] end' 2>/dev/null)
+    fi
+
+    count=$(echo "$sorted_json" | $JQ_CMD 'length' 2>/dev/null || echo "0")
+    if [[ -z "$count" || "$count" == "0" ]]; then
+      echo "[WARN] 조회된 볼륨 타입이 없습니다."
+      echo ""
+      echo "   응답 미리보기:"
+      echo "$vt_resp" | $JQ_CMD '.' 2>/dev/null | head -40 || echo "$vt_resp" | head -25
+      echo ""
+      read -rp "Volume Type ID를 직접 입력하세요 (b: 뒤로가기): " manual_id
+      case "$manual_id" in
+        b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      esac
+      if [[ -n "$manual_id" ]]; then
+        export VOLUME_TYPE_ID="$manual_id"
+        export VOLUME_TYPE_NAME="$manual_id"
+        echo "[OK] 선택된 볼륨 타입 ID: $VOLUME_TYPE_ID"
+        return 0
+      fi
+      return 1
+    fi
+
+    local i vid vname
+    for ((i=0; i<count; i++)); do
+      vid=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .id // .volumeType.id // .volumeTypeId // empty" 2>/dev/null)
+      vname=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .name // .volumeType.name // .displayName // empty" 2>/dev/null)
+      if [[ -n "$vid" && "$vid" != "null" ]]; then
+        vt_ids+=("$vid")
+        vt_names+=("${vname:-$vid}")
+      fi
+    done
+
+    local vt_count=${#vt_ids[@]}
+    if [[ $vt_count -eq 0 ]]; then
+      echo "[WARN] 파싱된 볼륨 타입이 없습니다."
+      read -rp "Volume Type ID를 직접 입력하세요 (b: 뒤로가기): " manual_id
+      case "$manual_id" in
+        b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      esac
+      if [[ -n "$manual_id" ]]; then
+        export VOLUME_TYPE_ID="$manual_id"
+        export VOLUME_TYPE_NAME="$manual_id"
+        echo "[OK] 선택된 볼륨 타입 ID: $VOLUME_TYPE_ID"
+        return 0
+      fi
+      return 1
+    fi
+
+    echo ""
+    echo "┌────────────────────────────────────────────────────────────┐"
+    echo "│ 볼륨 타입 (인스턴스/볼륨 생성에 사용)                        │"
+    echo "└────────────────────────────────────────────────────────────┘"
+    echo ""
+    for ((i=0; i<vt_count; i++)); do
+      printf " %2d) %s  (%s)\n" "$((i+1))" "${vt_names[$i]}" "${vt_ids[$i]}"
+    done
+    echo ""
+    printf "  0) 수동 입력\n"
+    printf "  b) 뒤로가기\n"
+    echo ""
+
+    local selected_id selected_name vt_choice idx manual_id
+    while true; do
+      read -rp "볼륨 타입 선택 (1-$vt_count / 0 / b): " vt_choice
+      case "$vt_choice" in
+        b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      esac
+      if [[ "$vt_choice" == "0" ]]; then
+        read -rp "Volume Type ID를 직접 입력하세요 (비우면 뒤로): " manual_id
+        case "$manual_id" in
+          b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+        esac
+        if [[ -n "$manual_id" ]]; then
+          selected_id="$manual_id"
+          selected_name="$manual_id"
+          break
+        else
+          echo "❌ 입력이 비어있습니다."
+          continue
+        fi
+      elif [[ "$vt_choice" =~ ^[0-9]+$ ]] && [[ "$vt_choice" -ge 1 && "$vt_choice" -le "$vt_count" ]]; then
+        idx=$((vt_choice - 1))
+        selected_id="${vt_ids[$idx]}"
+        selected_name="${vt_names[$idx]}"
+        break
+      else
+        echo "❌ 잘못된 선택입니다. 1-$vt_count, 0, b 중 입력하세요."
+      fi
+    done
+
+    export VOLUME_TYPE_ID="$selected_id"
+    export VOLUME_TYPE_NAME="$selected_name"
+    echo "[OK] 선택된 볼륨 타입: ${selected_name} ($VOLUME_TYPE_ID)"
+    [[ -n "$VOLUME_TYPE_ID" && "$VOLUME_TYPE_ID" != "null" ]]
+  }
+
   # 각 사전조건 리소스 생성 함수 순차 실행
   try_step "🔨 [1] Volume Type 생성" create_volume_type
   try_step "🔐 [2] Keypair 생성" create_keypair
@@ -543,12 +730,17 @@ create_preconditions() {
   try_step "📦 [9] Volume Group Type 생성" create_volume_group_type
   try_step "📦 [9-1] Volume Group 생성" create_volume_group
   try_step "🖼️ [10] 이미지 메타데이터 추가 (qemu 활성화)" add_image_metadata
+  try_step "📋 [11] 볼륨 타입 선택 (인스턴스/볼륨 생성용)" select_volume_type_for_instances
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Enhanced Preconditions created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
+# 사전조건에서 생성한 볼륨 타입 (볼륨 그룹 등). 삭제 시 PRECONDITION_VOLUME_TYPE_ID 사용.
+export PRECONDITION_VOLUME_TYPE_ID=$PRECONDITION_VOLUME_TYPE_ID
+export PRECONDITION_VOLUME_TYPE_NAME=$PRECONDITION_VOLUME_TYPE_NAME
+# [11]에서 선택 — Nova/볼륨 생성 공통
 export VOLUME_TYPE_ID=$VOLUME_TYPE_ID
 export VOLUME_TYPE_NAME=$VOLUME_TYPE_NAME
 export KEYPAIR_NAME=$KEYPAIR_NAME
