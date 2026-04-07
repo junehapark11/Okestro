@@ -1,13 +1,20 @@
 #!/bin/bash
-# Contrabass 3.0.4 리소스 생성 메뉴 허브 (Hub)
-# - 모듈화된 리소스 생성 스크립트들을 호출하는 중앙 제어 센터
+# Contrabass 리소스 생성 서브메뉴 (cb_main이 source 후 create_resources 호출)
 
-# 현재 파일이 위치한 디렉터리 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# 리소스 ID는 config/ids/에서 제품별 관리 (CB_ROOT은 cb_main에서 설정됨)
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# ids.contrabass.env 파일 내용 삭제 함수
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+elif [[ -f "${LIB_ROOT:-}/ui.sh" ]]; then
+  source "${LIB_ROOT}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+
+# cb_main 메뉴 [3] 리소스 ID 초기화 — ids.contrabass.env
 clear_ids_env() {
   if [[ -f "$IDS_FILE" ]]; then
     echo "# ids.env file cleared at $(date '+%Y-%m-%d %H:%M:%S')" > "$IDS_FILE"
@@ -15,34 +22,82 @@ clear_ids_env() {
     echo "" >> "$IDS_FILE"
     echo "✅ ids.contrabass.env 파일 내용이 삭제되었습니다."
   else
-    echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다. ($IDS_FILE)"
+    echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다."
+    echo "   경로: $IDS_FILE"
   fi
+  sleep 1
 }
 
+# CB_ENABLED_SERVICES·CB_PROFILE_SERVICE_KEYS(cb_service_profile.sh) 순서: 사전조건 후 nova→…→barbican
+create_resources_batch() {
+  local script_start_time="${1:-$(date +%s)}"
+  local k
 
-# 새로운 create_resources 함수 - 서브메뉴 제공
+  if ! declare -p CB_PROFILE_SERVICE_KEYS &>/dev/null 2>&1; then
+    echo "❌ 서비스 프로필 배열이 없습니다. contrabass_main에서 cb_service_profile.sh 로드 순서를 확인하세요."
+    sleep 2
+    return 1
+  fi
+
+  echo ""
+  echo "▶ 배치 생성: (1) 사전조건 → (2) 프로필에 켜진 서비스 순서"
+  echo "   활성 서비스: ${CB_ENABLED_SERVICES:-없음}"
+  echo ""
+  export CB_BATCH_CREATE_RESOURCES=1
+  create_preconditions "$script_start_time"
+
+  if [[ -z "${CB_ENABLED_SERVICES:-}" ]]; then
+    echo ""
+    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([4] 서비스 구성)"
+    if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+      read -rp "Enter로 계속… " _
+    fi
+    unset CB_BATCH_CREATE_RESOURCES
+    return 0
+  fi
+
+  for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
+    [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
+    case "$k" in
+      nova) create_nova_resources "$script_start_time" ;;
+      cinder) create_cinder_resources "$script_start_time" ;;
+      keystone) create_keystone_resources "$script_start_time" ;;
+      swift) create_swift_resources "$script_start_time" ;;
+      octavia) create_octavia_resources "$script_start_time" ;;
+      barbican)
+        if ! declare -f create_barbican_resources &>/dev/null; then
+          [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]] && source "$SCRIPT_DIR/cb_create_barbican.sh"
+        fi
+        if declare -f create_barbican_resources &>/dev/null; then
+          create_barbican_resources "$script_start_time"
+        else
+          echo "❌ Barbican 생성 스크립트를 불러올 수 없습니다."
+          sleep 2
+        fi
+        ;;
+    esac
+  done
+  unset CB_BATCH_CREATE_RESOURCES
+}
+
 create_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  
+
   while true; do
     clear
     print_header
-    local _env_disp
-    if declare -f _cb_contrabass_env_display &>/dev/null; then
-      _env_disp="$(_cb_contrabass_env_display)"
-    else
-      _env_disp="${ENVIRONMENT:-}"
-      [[ -z "$_env_disp" && -n "${ACCESS_TOKEN:-}" ]] && _env_disp="ACCESS_TOKEN"
-      [[ -z "$_env_disp" && -n "${AUTH_COOKIE:-}" ]] && _env_disp="AUTH_COOKIE"
-      [[ -z "$_env_disp" ]] && _env_disp="?"
-    fi
-    echo "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: ${_env_disp} ｜ 리소스 생성"
+    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 생성"
     if declare -f _cb_print_current_env_contrabass &>/dev/null; then
       _cb_print_current_env_contrabass
     fi
-    echo "----------------------------------------------------------------------------------------------------"
+    ui_divider thin 100
+    echo " ▶  실행할 작업을 선택하세요."
+    ui_divider thin 100
     echo ""
-    echo -e " ${CYAN}[1]${NC} 사전조건 (Prerequisites)"
+    echo " 🧩 필수"
+    echo -e " ${CYAN}[1]${NC} 사전조건 리소스 생성"
+    echo ""
+    echo " ⚙️ 서비스별 실행"
     echo -e " ${CYAN}[2]${NC} Nova"
     echo -e " ${CYAN}[3]${NC} Cinder"
     echo -e " ${CYAN}[4]${NC} Keystone"
@@ -50,59 +105,50 @@ create_resources() {
     echo -e " ${CYAN}[6]${NC} Octavia"
     echo -e " ${CYAN}[7]${NC} Barbican"
     echo ""
-    echo -e " ${CYAN}[8]${NC} Back"
-    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo " 🚀 일괄 실행"
+    echo -e " ${CYAN}[8]${NC} 활성 서비스 전체 생성"
+    echo ""
+    echo " ↩️ 이동"
+    echo -e " ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+    echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
     echo ""
 
-    read -rp "Select Resource Type > " resource_choice
+    read -rp "Select > " resource_choice
     echo ""
 
     case "$resource_choice" in
-      1)
-        create_preconditions "$script_start_time"
-        ;;
-      2) 
-        create_nova_resources "$script_start_time"
-        ;;
-      3) 
-        create_cinder_resources "$script_start_time"
-        ;;
-      4) 
-        create_keystone_resources "$script_start_time"
-        ;;
-      5) 
-        create_swift_resources "$script_start_time"
-        ;;
-      6) 
-        create_octavia_resources "$script_start_time"
-        ;;
-      7) 
-        # Barbican SSL 인증서 업로드 스크립트 로드
-        if [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]]; then
-          source "$SCRIPT_DIR/cb_create_barbican.sh"
-          create_barbican_resources "$script_start_time"
-        else
-          echo "❌ cb_create_barbican.sh 파일을 찾을 수 없습니다."
-          sleep 2
+      1) create_preconditions "$script_start_time" ;;
+      2) create_nova_resources "$script_start_time" ;;
+      3) create_cinder_resources "$script_start_time" ;;
+      4) create_keystone_resources "$script_start_time" ;;
+      5) create_swift_resources "$script_start_time" ;;
+      6) create_octavia_resources "$script_start_time" ;;
+      7)
+        if ! declare -f create_barbican_resources &>/dev/null; then
+          if [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]]; then
+            source "$SCRIPT_DIR/cb_create_barbican.sh"
+          else
+            echo "❌ cb_create_barbican.sh 파일을 찾을 수 없습니다."
+            sleep 2
+            continue
+          fi
         fi
+        create_barbican_resources "$script_start_time"
         ;;
-      8) 
-        return 0
-        ;;
-      0) 
+      8) create_resources_batch "$script_start_time" ;;
+      9) return 0 ;;
+      0)
         export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
         ;;
-      *) 
-        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+      *)
+        if [[ -z "$resource_choice" ]]; then
+          echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 중에서 선택하세요."
+        else
+          echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 중에서 선택하세요."
+        fi
         sleep 1
         ;;
     esac
   done
 }
-
-
-
-# 메인 실행부 추가 (주석 처리 - cb_main.sh에서 호출)
-# script_start_time=$(date +%s)
-# create_resources "$script_start_time"

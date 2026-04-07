@@ -32,14 +32,14 @@
 
 ### 2. 인증 모드 (CONTRABASS 전용)
 
-- **현재**: `input_env_values` 안에서 `if [[ "$product" == "CONTRABASS" ]]; then` 으로 인증 방식(COOKIE_HEADER / ACCESS_TOKEN) 선택 후, 변수 필터링.
+- **현재**: `input_env_values` 안에서 `if [[ "$product" == "CONTRABASS" ]]; then` 으로 인증 방식(AUTH_COOKIE / ACCESS_TOKEN) 선택 후, 변수 필터링.
 - **공통화 방향**:  
-  - "이 제품은 인증 모드 선택이 있다"를 설정으로 두고 (예: 제품별 설정에서 `AUTH_MODES="COOKIE_HEADER ACCESS_TOKEN"`),  
+  - "이 제품은 인증 모드 선택이 있다"를 설정으로 두고 (예: 제품별 설정에서 `AUTH_MODES="AUTH_COOKIE ACCESS_TOKEN"`),  
   - `input_env_values`는 `product`만 보고 "인증 모드 있음/없음 + 선택지"를 판단하도록 하면, 다른 제품도 같은 방식으로 확장 가능.
 
 ### 3. 변수별 가이드 문구: `input_env_values` 내부 `case "$var" in`
 
-- **현재**: DOMAIN, COOKIE_HEADER, PROVIDER_ID, IMAGE_ID 등 하드코딩된 `case` + echo.
+- **현재**: DOMAIN, AUTH_COOKIE, PROVIDER_ID, IMAGE_ID 등 하드코딩된 `case` + echo.
 - **개선 방향**  
   - **단기**: `print_var_guide(product, var)` 같은 함수로 빼서, `case "$var" in`은 이 함수 호출만 하게 하기. 새 제품/변수 추가 시 이 함수 한 곳만 수정.  
   - **중기**: 제품·변수별 가이드를 파일로 분리 (예: `config/guides_contrabass.sh`, `guides_bf.sh`)하고, `product`에 따라 source 후 해당 제품 가이드만 사용.

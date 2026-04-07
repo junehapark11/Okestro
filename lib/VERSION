@@ -1,9 +1,7 @@
-# API Automation Test Suite - 버전 이력 (최신이 상단)
+# lib/ui.sh: 숫자로 시작하는 첫 줄 = 공용 SCRIPT_VERSION (print_header)
+# 형식: MAJOR.MINOR.PATCH (MAJOR 공통 구조·MINOR 기능·PATCH 수정)
+# 아래는 이력, 최신이 위
 
-# 형식: 버전번호    # 설명
-# MAJOR.MINOR.PATCH
-# MAJOR: 공통 모듈 구조 변/실행 구조 변경/config 구조 변경
-# MINOR: 기능 추가
-# PATCH: 버그 수정
-
+1.2.0    # CB, VL 시나리오 수행 배치 추가
+1.1.0    # CB, VL 인터페이스 편의성 개선
 1.0.0    # SUITE 버전 통합 스크립트 도입

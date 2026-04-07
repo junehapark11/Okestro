@@ -31,12 +31,12 @@ if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
   exit 1
 fi
 if [[ ! -f "$TOKEN_ENV_FILE" ]]; then
-  echo "❌ env.sh 파일을 찾을 수 없습니다: $TOKEN_ENV_FILE" 1>&2
+  echo "❌ 환경변수 파일을 찾을 수 없습니다: $TOKEN_ENV_FILE" 1>&2
   exit 1
 fi
 
 if [[ ! -f "$_TOKEN_CLI_DIR/token.sh" ]]; then
-  echo "❌ lib/token.sh를 찾을 수 없습니다." 1>&2
+  echo "❌ lib/token.sh 파일을 찾을 수 없습니다." 1>&2
   exit 1
 fi
 unset LIB_TOKEN_LOADED
@@ -50,7 +50,7 @@ TOKEN_REFRESH_INTERVAL="${TOKEN_REFRESH_INTERVAL:-480}"
 export TOKEN_LOG_FILE TOKEN_PID_FILE TOKEN_DAEMON_LOG_FILE TOKEN_REFRESH_INTERVAL
 if [[ "$TOKEN_LOG_FILE" != "/dev/null" && -n "$TOKEN_LOG_FILE" ]]; then
   mkdir -p "$(dirname "$TOKEN_LOG_FILE")" 2>/dev/null || true
-  token_log "INFO" "🚀 토큰 CLI를 시작합니다 (MODE=${1:-?})"
+  token_log "🚀 토큰 CLI를 시작합니다. (MODE=${1:-?})"
 fi
 [[ -n "$TOKEN_PID_FILE" ]] && mkdir -p "$(dirname "$TOKEN_PID_FILE")" 2>/dev/null || true
 
@@ -92,7 +92,7 @@ _require_token_base() {
   local base
   base=$(_get_token_base)
   if [[ -z "$base" ]]; then
-    token_log "ERROR" "❌ base URL을 확인할 수 없습니다. env.sh에 BF_DOMAIN, CEPH_DOMAIN, DOMAIN 중 하나를 설정하세요."
+    token_log "❌ base URL을 확인할 수 없습니다. env.sh에 BF_DOMAIN, CEPH_DOMAIN, DOMAIN 중 하나를 설정하세요."
     return 1
   fi
   echo "$base"
@@ -118,7 +118,7 @@ _do_refresh() {
   if bootfactory_refresh_token "$_base" "$_refresh"; then
     return 0
   fi
-  token_log "WARN" "⚠️ Refresh Token 만료로 판단되어 토큰 재발급을 시도합니다."
+  token_log "⚠️ REFRESH_TOKEN이 만료된 것으로 보여 토큰을 다시 발급합니다."
   _do_issue
   return $?
 }

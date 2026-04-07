@@ -10,76 +10,69 @@ BF_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$BF_SCRIPT_DIR")")}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$BF_ROOT/../.." 2>/dev/null && pwd)/logs}"
 CONTRA_ENV_FILE="$BF_ROOT/config/env.sh"
 
-_sync_legacy_cookie_header() {
-  export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
+# =============================================================================
+# 토큰 데몬 — lib/token.sh 의 start_token_daemon / stop_token_daemon (main.sh 에서 token.sh 선로드됨)
+# =============================================================================
+
+_bf_resolve_lib_root() {
+  if [[ -n "${LIB_ROOT:-}" && -f "$LIB_ROOT/token.sh" ]]; then
+    printf '%s' "$LIB_ROOT"
+    return 0
+  fi
+  local _lr
+  _lr="$(cd "$BF_ROOT/../../lib" 2>/dev/null && pwd)"
+  [[ -f "$_lr/token.sh" ]] && { printf '%s' "$_lr"; return 0; }
+  return 1
 }
 
-# =============================================================================
-# 토큰 갱신 데몬 관리 함수 (Contrabass 토큰 관리 시스템 사용)
-# =============================================================================
+_bf_ensure_token_sh() {
+  if declare -f start_token_daemon &>/dev/null; then
+    return 0
+  fi
+  local _lib
+  _lib="$(_bf_resolve_lib_root)" || {
+    echo "❌ lib/token.sh 경로를 찾을 수 없습니다. (LIB_ROOT 또는 $BF_ROOT/../../lib)" >&2
+    return 1
+  }
+  if [[ "${LIB_TOKEN_LOADED:-}" != "true" ]]; then
+    # shellcheck source=/dev/null
+    source "$_lib/token.sh"
+  fi
+  declare -f start_token_daemon &>/dev/null || {
+    echo "❌ lib/token.sh 로드 후 start_token_daemon 이 없습니다." >&2
+    return 1
+  }
+}
 
 # 토큰 갱신 데몬 시작
 start_bf_token_daemon() {
-    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
-        echo "   - 토큰 자동 갱신이 이미 실행 중입니다 (PID: $TOKEN_REFRESH_PID)"
-        return 0
-    fi
-    
-    # Contrabass 토큰 관리 스크립트 (scripts 하위 형제 폴더)
-    local contrabass_token_script="$BF_SCRIPT_DIR/../contrabass/cb_token_refresh.sh"
-    
-    if [[ ! -f "$contrabass_token_script" ]]; then
-        echo "❌ Contrabass 토큰 관리 스크립트를 찾을 수 없습니다: $contrabass_token_script"
-        return 1
-    fi
-        
-    # 최초 토큰 발급 (Contrabass env.sh의 USER_ID, PASSWORD_BASE64, DOMAIN 사용)
-    echo "🔑 토큰 최초 발급..."
-    bash "$contrabass_token_script" issue
-    
-    if [[ $? -eq 0 ]]; then
-        # env.sh 다시 로드 (새로 발급된 토큰 적용)
-        source "$CONTRA_ENV_FILE"
-        _sync_legacy_cookie_header
-        
-        # 백그라운드로 토큰 갱신 데몬 실행
-        nohup bash "$contrabass_token_script" daemon >/dev/null 2>&1 &
-        export TOKEN_REFRESH_PID=$!
-        
-        mkdir -p "$LOG_ROOT"
-        echo "$TOKEN_REFRESH_PID" > "$LOG_ROOT/token_daemon_bf.pid"
-        
-        echo "✅ 토큰 자동 갱신 시작 (PID: $TOKEN_REFRESH_PID)"
-        echo "   - 갱신 주기: 480초 (8분)"
-        echo "   - Contrabass 토큰 관리 시스템 사용"
-    else
-        echo "❌ 토큰 발급 실패. 토큰 데몬을 사용할 수 없습니다."
-        return 1
-    fi
+  _bf_ensure_token_sh || return 1
+
+  export TOKEN_ENV_FILE="$CONTRA_ENV_FILE"
+  export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_bf.pid}"
+  local _lib
+  _lib="$(_bf_resolve_lib_root)" || return 1
+  export TOKEN_CLI="${TOKEN_CLI:-$_lib/token_cli.sh}"
+
+  if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
+    token_print_already_running "$TOKEN_REFRESH_PID"
+    return 0
+  fi
+
+  start_token_daemon
 }
 
 # 토큰 갱신 데몬 중지
 stop_bf_token_daemon() {
-    # PID 파일에서 PID 읽기 (환경변수가 없을 경우 대비)
-    if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$LOG_ROOT/token_daemon_bf.pid" ]]; then
-        TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_bf.pid" 2>/dev/null)
-    fi
-    
-    if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
-        kill "$TOKEN_REFRESH_PID" 2>/dev/null
-        echo "⏹️  토큰 자동 갱신 중지 (PID: $TOKEN_REFRESH_PID)"
-        unset TOKEN_REFRESH_PID
-    fi
-    
-    if [[ -f "$LOG_ROOT/token_daemon_bf.pid" ]]; then
-        rm -f "$LOG_ROOT/token_daemon_bf.pid"
-    fi
-    
-    echo "🧹 [TOKEN] Cleaning up token logs..."
-    if [[ -f "$LOG_ROOT/token.log" ]]; then
-        rm -f "$LOG_ROOT/token.log"
-        echo "✅ Token log cleaned"
-    fi
+  _bf_ensure_token_sh || return 1
+
+  export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$LOG_ROOT/token_daemon_bf.pid" ]]; then
+    TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_bf.pid" 2>/dev/null)
+  fi
+
+  stop_token_daemon "$LOG_ROOT" "token_cli.sh daemon"
 }
 
 # 스크립트 종료 시 자동 정리 (EXIT trap)
@@ -99,8 +92,6 @@ bf_main() {
   fi
   
   source "$CONTRA_ENV_FILE"
-  _sync_legacy_cookie_header
-  
   # 공통 함수 로드 (LIB_ROOT 또는 BF_ROOT/../../lib의 env_check.sh 사용)
   # BF_ROOT = products/contrabass, repo root lib = BF_ROOT/../../lib
   _BF_LIB="${LIB_ROOT:-}"
@@ -312,8 +303,6 @@ test_admin_login() {
     
     # 환경변수 재로드 (Contrabass env.sh 사용)
     source "$CONTRA_ENV_FILE"
-    _sync_legacy_cookie_header
-    
     # 발급받은 토큰이 있으면 복원 (env.sh에 빈 토큰이 있어도 덮어쓰지 않음)
     if [[ -n "$saved_access_token" ]]; then
       export ACCESS_TOKEN="$saved_access_token"
@@ -978,7 +967,6 @@ test_admin_login() {
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
-      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     
@@ -1142,7 +1130,6 @@ EOF
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
-      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     
@@ -1315,7 +1302,6 @@ EOF
     
     if [[ -f "$CONTRA_ENV_FILE" ]]; then
       source "$CONTRA_ENV_FILE"
-      _sync_legacy_cookie_header
       provider_id="${BF_PROVIDER_ID:-}"
     fi
     

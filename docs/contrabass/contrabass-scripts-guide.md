@@ -116,9 +116,9 @@ IMAGE_ID="0b1ba322-04b2-4217-901f-279b50f09947"
 ### 인증 모드 설정
 스크립트는 두 가지 인증 모드를 지원합니다:
 
-1. **COOKIE_HEADER 모드** (권장)
+1. **AUTH_COOKIE 모드** (권장)
    ```bash
-   export COOKIE_HEADER="_oauth2_proxy=..."
+   export AUTH_COOKIE="_oauth2_proxy=..."
    ```
    - OAuth 쿠키 기반 인증
 
@@ -524,11 +524,11 @@ chmod +x main.sh scripts/contrabass/*.sh jq curl-linux-x86_64
 | `'jq' is not installed` 에러 | `jq`가 설치되지 않았거나 경로에 없음 → 설치 또는 바이너리 위치 확인 |
 | 로그 미생성                   | `logs/contrabass/` 디렉터리 생성 여부 및 파일 쓰기 권한 확인             |
 | 리소스 삭제 실패             | `config/ids/ids.contrabass.env` 파일 존재 여부 확인 → 1번 리소스 생성 후 삭제 시도   |
-| API 401/403 오류             | `COOKIE_HEADER` 또는 `ACCESS_TOKEN` 값 만료 또는 오타 → 최신값으로 갱신   |
+| API 401/403 오류             | `AUTH_COOKIE` 또는 `ACCESS_TOKEN` 값 만료 또는 오타 → 최신값으로 갱신   |
 | 로드밸런서 삭제 실패          | 로드밸런서가 `ACTIVE` 상태인지 확인 → `PENDING_*` 상태에서는 삭제 불가 |
 
 **일반적인 문제:**
-1. **인증 실패**: `COOKIE_HEADER` 또는 `ACCESS_TOKEN` 값 확인 및 갱신
+1. **인증 실패**: `AUTH_COOKIE` 또는 `ACCESS_TOKEN` 값 확인 및 갱신
 2. **네트워크 오류**: `DOMAIN` URL 확인
 
 ---

@@ -1,46 +1,54 @@
 #!/bin/bash
-# =============================================================================
-# run.sh - 공용 진입 스크립트
-# =============================================================================
-# 제품 선택 후 해당 products/xxx/main.sh 실행
-# 각 제품 main.sh가 lib, config, 경로를 자체 처리
-# 종료 시 토큰 데몬 프로세스 정리
-# ^Z(일시정지)만 하면 trap이 안 돌 수 있음 → fg 후 Ctrl+C 또는 메뉴 [0]로 종료 권장
-# =============================================================================
+# run.sh — 공용 진입: 메뉴에서 제품 선택 후 products/<제품>/main.sh 실행
+# 제품별 경로·설정은 각 main.sh에서 처리. 종료 시 토큰 데몬 정리.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_ROOT="$SCRIPT_DIR/lib"
 LOG_ROOT="$SCRIPT_DIR/logs"
 cd "$SCRIPT_DIR"
 
+# lib · UI
 unset LIB_UI_LOADED
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
-  . "$LIB_ROOT/ui.sh" || { echo "❌ lib/ui.sh 로드 실패" 1>&2; exit 1; }
+  . "$LIB_ROOT/ui.sh" || {
+    echo "❌ 필수 파일 로드에 실패했습니다: lib/ui.sh" 1>&2
+    exit 1
+  }
 else
-  echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh" 1>&2
+  echo "❌ 필수 파일을 찾을 수 없습니다: lib/ui.sh" 1>&2
+  echo "   경로: $LIB_ROOT/ui.sh" 1>&2
   exit 1
 fi
 if ! declare -f print_header &>/dev/null; then
   print_header() { echo ""; echo "API Automation Test Suite"; echo ""; }
 fi
 
+# 환경 (jq, curl 등)
 if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
-  source "$LIB_ROOT/env_check.sh"
+  source "$LIB_ROOT/env_check.sh" || {
+    echo "❌ 필수 파일 로드에 실패했습니다: lib/env_check.sh" 1>&2
+    exit 1
+  }
   if ! check_environment "$SCRIPT_DIR"; then
     echo ""
-    echo -e "${RED}❌ Environment check failed.${NC}"
-    echo "   >> 위 안내에 따라 환경을 준비한 후 다시 실행해주세요."
+    echo "❌ 실행 환경 점검에 실패했습니다."
+    echo "      >> 위 안내를 확인한 후 다시 실행해주세요."
     echo ""
     exit 1
   fi
   export JQ_PATH CURL_PATH
+else
+  echo "❌ 필수 파일을 찾을 수 없습니다: lib/env_check.sh" 1>&2
+  echo "   경로: $LIB_ROOT/env_check.sh" 1>&2
+  exit 1
 fi
 
+# 토큰 데몬 정리용
 if [[ -f "$LIB_ROOT/token.sh" ]]; then
   source "$LIB_ROOT/token.sh"
 fi
 
-# 종료 시 토큰 데몬 정리 (PID 파일 + pkill fallback)
+# 종료 시 토큰 데몬 정리 (PID + pkill)
 cleanup_on_exit() {
   if [[ "${RUN_CLEANUP_DONE:-false}" == "true" ]]; then
     return 0
@@ -58,13 +66,12 @@ cleanup_on_exit() {
   fi
 }
 
+# 제품 main 실행 전후 RUN_CLEANUP_DONE 리셋(연속 선택 시 정리 스킵 방지). 반환 후 부모에서 한 번 더 정리.
 run_product_main() {
   local product_main="$1"
-  # 이전 제품 실행에서 RUN_CLEANUP_DONE이 남아 있으면 다음 정리가 스킵될 수 있음
   RUN_CLEANUP_DONE=false
   LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$product_main"
   local rc=$?
-  # 자식에서 정리 누락·^Z 등 대비 — 부모에서 한 번 더(메시지 없음). Ctrl+C(130)·SIGTERM(143)일 때만 1줄 안내
   RUN_CLEANUP_DONE=false
   SUPPRESS_CLEANUP_MESSAGE=1 cleanup_on_exit
   if [[ "$rc" -eq 130 || "$rc" -eq 143 ]]; then
@@ -76,6 +83,7 @@ run_product_main() {
 trap 'cleanup_on_exit; exit 0' INT TERM
 trap '[[ "${RUN_CLEANUP_DONE:-false}" != "true" ]] && cleanup_on_exit' EXIT
 
+# 제품 메뉴
 while true; do
   clear
   UI_TARGET_PRODUCT="PRODUCT_MENU" print_header
@@ -90,7 +98,7 @@ while true; do
 
   case "$choice" in
     1)
-      # cb main EXIT에서 이미 cleanup; 비정상 종료 시 run.sh EXIT와 정리 메시지 중복 방지
+      # contrabass: 자식 EXIT에서 정리됨 — 비정상 종료 시 run.sh EXIT와 메시지 중복 방지
       run_product_main "$SCRIPT_DIR/products/contrabass/main.sh" \
         || { export SUPPRESS_CLEANUP_MESSAGE=1; exit "$?"; }
       ;;
@@ -99,12 +107,12 @@ while true; do
       ;;
     0)
       echo ""
-      echo -e "${RED}스크립트를 종료합니다...${NC}"
+      echo "스크립트를 종료합니다..."
       echo ""
       exit 0
       ;;
     *)
-      echo "Invalid input. Please try again."
+      echo "⚠️ 잘못된 입력입니다. 다시 선택해 주세요."
       sleep 1
       ;;
   esac

@@ -44,7 +44,7 @@ select_contrabass_project() {
     echo "❌ 공급자를 먼저 선택해주세요. (PROVIDER_ID 없음)"
     return 1
   fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
     echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
     return 1
   fi
@@ -70,8 +70,8 @@ select_contrabass_project() {
   [[ -n "${PROVIDER_NAME:-}" ]] && curl_headers+=(-H "X-Provider-Name: $PROVIDER_NAME")
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then
     curl_headers+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  elif [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
-    curl_headers+=(-H "Cookie: ${AUTH_COOKIE:-${COOKIE_HEADER:-}}")
+  elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+    curl_headers+=(-H "Cookie: ${AUTH_COOKIE:-}")
   fi
 
   local projects_resp
@@ -137,9 +137,9 @@ select_contrabass_project() {
   fi
 
   echo ""
-  ui_divider thin menu
+  ui_divider thin
   echo -e "☰ ${BLUE}사용 가능한 프로젝트${NC}"
-  ui_divider thin menu
+  ui_divider thin
 
   local max_nw=0
   local _i

@@ -4,7 +4,7 @@
 # 의존: curl (CURL_PATH), jq (JQ_CMD / JQ_PATH / PATH)
 #
 # 환경: BF_DOMAIN(권장) 또는 DOMAIN(BF_DOMAIN 미설정 시 .../v1 → .../v1/bootfactory 파생),
-#       ACCESS_TOKEN 또는 AUTH_COOKIE(레거시 COOKIE_HEADER), PROJECT_ID(선택)
+#       ACCESS_TOKEN 또는 AUTH_COOKIE, PROJECT_ID(선택)
 
 if [[ "${LIB_SOLUTION_VERSION_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
@@ -59,7 +59,7 @@ fetch_installed_solution_version() {
   if [[ -z "$bf_base" ]]; then
     return 1
   fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
     return 1
   fi
 
@@ -68,7 +68,7 @@ fetch_installed_solution_version() {
   local -a opts=(-ks)
   opts+=(-H "Content-Type: application/json")
   [[ -n "${ACCESS_TOKEN:-}" ]] && opts+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  [[ -z "${ACCESS_TOKEN:-}" && -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]] && opts+=(-H "Cookie: ${AUTH_COOKIE:-${COOKIE_HEADER:-}}")
+  [[ -z "${ACCESS_TOKEN:-}" && -n "${AUTH_COOKIE:-}" ]] && opts+=(-H "Cookie: ${AUTH_COOKIE:-}")
   [[ -n "${PROJECT_ID:-}" ]] && opts+=(-H "X-Project-Id: $PROJECT_ID")
 
   local resp

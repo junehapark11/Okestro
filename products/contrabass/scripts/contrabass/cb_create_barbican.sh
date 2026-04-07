@@ -7,24 +7,31 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
+# cb_create_emit_summary «📋 시나리오»
+CB_CREATE_TITLE_BARBICAN="Barbican SSL 인증서 업로드"
+
 # cb_common.sh 로드 (공통 함수 및 설정)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 create_barbican_resources() {
   local script_start_time="${1:-$(date +%s)}"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_barbican_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
-  fi
+  cb_create_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -45,78 +52,7 @@ create_barbican_resources() {
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
   max_attempts=60
 
-  try_step() {
-    local step_desc="$1"
-    shift
-    echo "➡️ $step_desc"
-    echo "──────────────────────────────────────────────────────────"
-    ((total++))
-
-    # 💡 STEP 1: 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
-      ((fail++))
-      failed_steps+=("$step_desc")
-      echo "──────────────────────────────────────────────────────────"
-      echo ""
-      return 1
-    fi
-    
-    # 💡 STEP 2: 최신 env 즉시 반영
-    source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE PROVIDER_ID
-    
-    # 💡 STEP 3: 토큰 유효성 확인
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
-    elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
-      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-        source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE PROVIDER_ID
-      else
-        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
-        ((fail++))
-        failed_steps+=("$step_desc")
-        echo "──────────────────────────────────────────────────────────"
-        echo ""
-        return 1
-      fi
-    fi
-
-    # 💡 STEP 4: 실제 단계 함수 실행
-    if "$@"; then
-      ((success++))
-      echo "✅ PASS: $step_desc"
-    else
-      ((fail++))
-      failed_steps+=("$step_desc")
-      echo "❌ FAIL: $step_desc"
-    fi
-    
-    echo "──────────────────────────────────────────────────────────"
-    echo ""
-  }
+  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
 
   # ─────────────────────────────────────────────────────────────
   # 1. 로컬 인증서 파일 확인
@@ -610,55 +546,13 @@ create_barbican_resources() {
   # 결과 요약
   # ============================================================================
 
-  # 수행 시간 계산
-  local end_time=$(date +%s)
-  local elapsed=$((end_time - script_start_time))
-  local current_time=$(date '+%Y-%m-%d %H:%M:%S')
-  
-  # 성공률 계산
-  local success_rate=0
-  if [[ $total -gt 0 ]]; then
-    success_rate=$((success * 100 / total))
-  fi
-  
-  echo ""
-  # 수행시간을 시:분:초 형식으로 변환
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
-  
-  # Total 라인 구성 (성공률 포함)
-  local total_line
-  if [[ $total -gt 0 ]]; then
-    total_line=$(printf "%-15s : %2d ( ** Success Rate: %d%%)" "Total" "$total" "$success_rate")
-  else
-    total_line=$(printf "%-15s : %2d" "Total" "$total")
-  fi
-  
-  echo "=🛠️ Contrabass Barbican SSL Certificate Upload Test Summary ======="
-  echo "Timestamp       : $current_time"
-  printf "%-15s : %02d:%02d:%02d\n" "Elapsed Time" "$hours" "$minutes" "$seconds"
-  echo "$total_line"
-  printf "%-15s : %2d\n" "Passed" "$success"
-  printf "%-15s : %2d\n" "Failed" "$fail"
-  
-  # 실패 목록 출력
-  if [[ ${#failed_steps[@]} -gt 0 ]]; then
-    echo ""
-    echo "❌ Failed Test Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
-  fi
-  
-  echo "======================================================================"
-  
-  # 원래 stdout으로 복원
+  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "${failed_steps[@]}"
+
   exec 1>&3 3>&-
-  
-  # 완료 후 잠시 대기
-  read -rp "Press Enter to continue..."
-  
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요... " _
+  fi
+
   if [[ $fail -eq 0 ]]; then
     return 0
   else

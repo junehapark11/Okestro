@@ -393,32 +393,37 @@ change_namespace() {
     sleep 3
 }
 
-# Auth: TOKEN / Bearer: ACCESS_TOKEN 수동 입력
+# Auth: AUTH_COOKIE / Bearer: ACCESS_TOKEN 수동 입력 (포털 변수명 통일)
 change_token() {
     local sdir="$1"
     if [[ "$ENVIRONMENT" == "Auth" ]]; then
         source "$sdir/config/env.sh"
-        local token_preview
-        token_preview="$(_secret_preview_line "$TOKEN")"
-        [[ -z "$TOKEN" ]] && token_preview="(empty)"
-        printf '현재 TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "${token_preview}" "${NC}"
+        declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
+        local ck_preview
+        ck_preview="$(_secret_preview_line "${AUTH_COOKIE:-}")"
+        [[ -z "${AUTH_COOKIE:-}" ]] && ck_preview="(empty)"
+        printf '현재 AUTH_COOKIE: %b%s%b\n' "${LIGHT_MAGENTA}" "${ck_preview}" "${NC}"
         echo ""
-        read -r -p "   ✏️ 새로운 TOKEN 입력(ex. _oauth2_proxy=xxx ) > " new_token
+        read -r -p "   ✏️ 새로운 AUTH_COOKIE 입력(ex. _oauth2_proxy=xxx ) > " new_token
         _step_input_handle "$new_token" || return $?
         if [[ -z "$new_token" ]]; then
-            _print_keep_message "TOKEN을"
+            _print_keep_message "AUTH_COOKIE를"
             sleep 2
             return 0
         fi
         if [[ -n "$new_token" ]]; then
-            export TOKEN="$new_token"
-            awk -v new_token="$new_token" '{
-                if ($0 ~ /^export TOKEN=/) { print "export TOKEN=\"" new_token "\"" } else { print $0 }
-            }' "$sdir/config/env.sh" > "$sdir/config/env.sh.tmp" && mv "$sdir/config/env.sh.tmp" "$sdir/config/env.sh"
-            echo -e "\n${GREEN}✅ TOKEN이 변경되었습니다.${NC} : $new_token"
-            log_execution "TOKEN 변경" "TOKEN 변경 완료"
+            export AUTH_COOKIE="$new_token"
+            awk -v v="$new_token" '
+                /^export TOKEN=/ { next }
+                /^export AUTH_COOKIE=/ { print "export AUTH_COOKIE=\"" v "\""; h=1; next }
+                { print }
+                END { if (h != 1) print "export AUTH_COOKIE=\"" v "\"" }
+            ' "$sdir/config/env.sh" > "$sdir/config/env.sh.tmp" && mv "$sdir/config/env.sh.tmp" "$sdir/config/env.sh"
+            echo -e "\n${GREEN}✅ AUTH_COOKIE가 변경되었습니다.${NC} : $new_token"
+            log_execution "AUTH_COOKIE 변경" "AUTH_COOKIE 변경 완료"
             _print_env_saved_message
             source "$sdir/config/env.sh"
+            declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
         fi
     elif [[ "$ENVIRONMENT" == "Bearer" ]]; then
         source "$sdir/config/env.sh"
@@ -452,7 +457,7 @@ change_token() {
             source "$sdir/config/env.sh"
         fi
     else
-        echo -e "${YELLOW}⚠️ 현재 환경에서는 TOKEN을 변경할 수 없습니다. (Auth/Bearer만 지원)${NC}"
+        echo -e "${YELLOW}⚠️ 현재 환경에서는 AUTH_COOKIE/ACCESS_TOKEN을 변경할 수 없습니다. (Auth/Bearer만 지원)${NC}"
     fi
     sleep 3
 }
@@ -610,6 +615,7 @@ _vl_env_summary_line() {
 
 # 현재 env 요약 블록 (마법사 각 화면·완료 화면)
 _print_current_env_block() {
+    declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
     echo "📍 제품: VIOLA ｜ 인증방식: ${ENVIRONMENT:-?} ｜ 환경 설정"
     echo ""
     echo "📌 현재 설정된 환경변수"
@@ -631,10 +637,11 @@ _print_current_env_block() {
             printf '   • ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$_jwt")" "${NC}"
         fi
     else
-        if [[ -z "${TOKEN:-}" ]]; then
-            echo -e "   • TOKEN: ${YELLOW}(not set)${NC}"
+        local _ac="${AUTH_COOKIE:-${TOKEN:-}}"
+        if [[ -z "$_ac" ]]; then
+            echo -e "   • AUTH_COOKIE: ${YELLOW}(not set)${NC}"
         else
-            printf '   • TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$TOKEN")" "${NC}"
+            printf '   • AUTH_COOKIE: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$_ac")" "${NC}"
         fi
     fi
     echo ""
@@ -685,7 +692,7 @@ env_settings_menu() {
                 ;;
             2)
                 if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [2/$total_steps] ${BLUE}TOKEN (Auth)${NC}"
+                    echo -e "📝 [2/$total_steps] ${BLUE}AUTH_COOKIE (Auth)${NC}"
                     echo ""
                     change_token "$sdir" || step_ret=$?
                 else

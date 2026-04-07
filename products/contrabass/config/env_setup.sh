@@ -228,9 +228,9 @@ _cb_contrabass_issue_tokens_after_password() {
     return 0
   fi
   echo ""
-  echo -e "${YELLOW}⚠️ 토큰 발급에 실패했습니다. USER_ID·PASSWORD_BASE64·네트워크를 확인하세요.${NC}"
+  echo -e "${RED}⚠️ 토큰 발급에 실패했습니다. USER_ID·PASSWORD_BASE64·네트워크를 확인하세요.${NC}"
   echo ""
-  sleep 2
+  sleep 3
   return 1
 }
 
@@ -1079,7 +1079,7 @@ confirm_env_values() {
     echo "💡 [1]: 설정 저장"
     echo "   [2]: 전체 재입력"
     echo ""
-    echo -e -n "✨ ${CYAN}위 정보가 정확합니까? (1/2):${NC} "
+    echo -n "✨ 설정을 저장하시겠습니까? > "
     read -r confirm_answer
     
     if [[ "$confirm_answer" == "1" ]]; then

@@ -46,7 +46,7 @@ select_contrabass_image() {
     echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
     return 1
   fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
     echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
     return 1
   fi
@@ -88,7 +88,7 @@ select_contrabass_image() {
   else
     images_resp=$(curl -ks -X GET "$images_url" \
       -H "Content-Type: application/json" \
-      -H "Cookie: ${AUTH_COOKIE:-${COOKIE_HEADER:-}}" \
+      -H "Cookie: ${AUTH_COOKIE:-}" \
       -H "X-Project-Id: ${PROJECT_ID:-}" \
       -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
   fi
@@ -101,30 +101,48 @@ select_contrabass_image() {
     return 1
   fi
 
-  # 배열 후보: .data → .content → 루트
+  # 배열 후보: .data(배열) → .data.images 등 → .content → 루트(배열일 때만)
   local arr_json
-  if echo "$images_resp" | $JQ_CMD -e '.data' >/dev/null 2>&1; then
+  if echo "$images_resp" | $JQ_CMD -e '(.data | type) == "array"' >/dev/null 2>&1; then
     arr_json=$(echo "$images_resp" | $JQ_CMD -c '.data')
-  elif echo "$images_resp" | $JQ_CMD -e '.content' >/dev/null 2>&1; then
+  elif echo "$images_resp" | $JQ_CMD -e '(.data.images | type) == "array"' >/dev/null 2>&1; then
+    arr_json=$(echo "$images_resp" | $JQ_CMD -c '.data.images')
+  elif echo "$images_resp" | $JQ_CMD -e '(.content | type) == "array"' >/dev/null 2>&1; then
     arr_json=$(echo "$images_resp" | $JQ_CMD -c '.content')
-  else
+  elif echo "$images_resp" | $JQ_CMD -e 'type == "array"' >/dev/null 2>&1; then
     arr_json=$(echo "$images_resp" | $JQ_CMD -c '.')
+  else
+    arr_json='[]'
   fi
 
-  # updatedAt/createdAt(및 스네이크) 기준 내림차순 상위 10개
+  # updatedAt/createdAt(및 스네이크) 기준 내림차순 → id/uuid 등 식별자 있는 항목만 → 상위 10개
+  # (웹과 동일하게 10줄을 기대할 때, 먼저 10개를 자른 뒤 ID 없는 행을 bash에서 제외하면 8개만 나오는 문제 방지)
   local sorted_json
   sorted_json=$(echo "$arr_json" | $JQ_CMD -c '
+    def imgid: (.id // .uuid // .imageId // .image_id) | if . == null then "" else tostring end;
     if type == "array" then
       (map(
         . + { _sort_key: ( .updatedAt // .createdAt // .updated_at // .created_at // "" ) }
-      ) | sort_by(._sort_key) | reverse | .[0:10])
+      )
+      | sort_by(._sort_key)
+      | reverse
+      | map(select((imgid | length > 0) and (imgid != "null")))
+      | .[0:10]
+      | map(del(._sort_key)))
     else
       []
     end
   ' 2>/dev/null)
 
   if [[ -z "$sorted_json" || "$sorted_json" == "[]" || "$sorted_json" == "null" ]]; then
-    sorted_json=$(echo "$arr_json" | $JQ_CMD -c 'if type == "array" then .[0:10] else [] end' 2>/dev/null)
+    sorted_json=$(echo "$arr_json" | $JQ_CMD -c '
+      def imgid: (.id // .uuid // .imageId // .image_id) | if . == null then "" else tostring end;
+      if type == "array" then
+        [.[] | select((imgid | length > 0) and (imgid != "null"))] | .[0:10]
+      else
+        []
+      end
+    ' 2>/dev/null)
   fi
 
   local count
@@ -153,7 +171,7 @@ select_contrabass_image() {
   local -a image_dates=()
   for ((i=0; i<count; i++)); do
     local img_id img_name img_date
-    img_id=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .id // .uuid // .imageId // empty" 2>/dev/null)
+    img_id=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .id // .uuid // .imageId // .image_id // empty" 2>/dev/null)
     img_name=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .name // .displayName // .imageName // empty" 2>/dev/null)
     img_date=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .updatedAt // .createdAt // .updated_at // .created_at // \"\"" 2>/dev/null)
     if [[ -n "$img_id" && "$img_id" != "null" ]]; then
@@ -184,20 +202,20 @@ select_contrabass_image() {
   fi
 
   echo ""
-  ui_divider thin menu
+  ui_divider thin
   echo -e "☰ ${BLUE}최근 업로드 이미지${NC}"
-  ui_divider thin menu
+  ui_divider thin
 
-  local max_nw=0
-  local _i
-  for ((_i=0; _i<image_count; _i++)); do
-    [[ ${#image_names[$_i]} -gt $max_nw ]] && max_nw=${#image_names[$_i]}
-  done
-
+  : "${BLUE:=}" "${RED:=}" "${NC:=}"
   for ((i=0; i<image_count; i++)); do
     local date_short="${image_dates[$i]:0:19}"
-    printf " ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${image_names[$i]}" "${image_ids[$i]}"
-    [[ -n "${image_dates[$i]}" ]] && printf "     업로드: %s\n" "$date_short"
+    # T → 스페이스(웹과 유사한 표시)
+    date_short="${date_short//T/ }"
+    printf " ${CYAN}[%d]${NC} ${BLUE}%s${NC}\n" "$((i+1))" "${image_names[$i]}"
+    printf "      %-10s: %s\n" "ID" "${image_ids[$i]}"
+    if [[ -n "${image_dates[$i]}" ]]; then
+      printf "      %-10s: %s\n" "Uploaded" "$date_short"
+    fi
   done
   echo ""
   printf " ${CYAN}[m]${NC} 수동 입력\n"
@@ -212,13 +230,13 @@ select_contrabass_image() {
       return 2
     fi
     if [[ "$image_choice" == "m" || "$image_choice" == "M" ]]; then
-      read -rp "▶ Image ID 직접 입력: " manual_id
+      read -rp "▶ Image ID를 직접 입력하세요: " manual_id
       if [[ -n "$manual_id" ]]; then
         selected_id="$manual_id"
         selected_name="$manual_id"
         break
       else
-        echo "❌ 입력이 비어 있습니다."
+        echo -e "${RED}❌ 입력이 비어 있습니다. 다시 시도하세요.${NC}"
         sleep 0.9
         printf '\033[3A\033[J'
         continue

@@ -25,8 +25,7 @@ source "$_LIB/env_check.sh"
 if [[ -f "$_LIB/http.sh" ]]; then
   source "$_LIB/http.sh"
 fi
-# 토큰: lib/token_cli.sh 가 진입점 — cb_common 과 같이 여기서는 token.sh 직접 로드하지 않음.
-# get_jwt_claim 등이 필요하면 main.sh 선로드 또는 아래 분기 (token_cli와 동일하게 token.sh만)
+# get_jwt_claim 없으면 lib/token.sh 로드 (이미 있으면 스킵)
 if ! declare -f get_jwt_claim &>/dev/null; then
   if [[ -f "$_LIB/token_cli.sh" && -f "$_LIB/token.sh" ]]; then
     unset LIB_TOKEN_LOADED
@@ -37,51 +36,9 @@ if ! declare -f get_jwt_claim &>/dev/null; then
   fi
 fi
 
-# =============================================================================
-# 환경 변수 로딩 (env.sh) 및 필수 값 유효성 검사
-# =============================================================================
-# if [[ -f "$ENV_FILE" ]]; then
-#   source "$ENV_FILE"
-
-#   case "${ENVIRONMENT,,}" in
-#     auth)
-#       if [[ -n "$DOMAIN" && -n "$PROJECT_ID" && -n "$COOKIE" ]]; then
-#         echo "✅ 환경 변수 로딩 완료: env.sh"
-#         echo "   - ENVIRONMENT: $ENVIRONMENT"
-#         echo ""
-#       else
-#         echo "❌ [Auth] 환경에서 DOMAIN, PROJECT_ID, COOKIE가 모두 필요합니다."
-#         echo ""
-#         exit 1
-#       fi
-#       ;;
-#     noauth)
-#       if [[ -n "$DOMAIN" && -n "$PROJECT_ID" ]]; then
-#         echo "✅ 환경 변수 로딩 완료: env.sh"
-#         echo "   - ENVIRONMENT: $ENVIRONMENT"
-#         echo ""
-#       else
-#         echo "❌ [NoAuth] 환경에서 DOMAIN, PROJECT_ID가 필요합니다."
-#         echo ""
-#         exit 1
-#       fi
-#       ;;
-#     *)
-#       echo "❌ ENVIRONMENT 값이 유효하지 않습니다: $ENVIRONMENT"
-#       echo ""
-#       exit 1
-#       ;;
-#   esac
-# else
-#   echo "⚠️ env.sh 파일이 존재하지 않습니다."
-#   echo ""
-#   exit 1
-# fi
-
-# Ceph SDS+ 환경 변수 로딩
+# env.sh 로드 및 Ceph 필수값 검사
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
-  export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
 
   # Ceph SDS+는 CEPH_DOMAIN과 인증정보(AUTH_COOKIE 또는 ACCESS_TOKEN)만 필수
   if [[ -n "$CEPH_DOMAIN" && (-n "$AUTH_COOKIE" || -n "$ACCESS_TOKEN") ]]; then
@@ -110,8 +67,6 @@ if [[ -f "$ENV_FILE" ]]; then
     export CLUSTER_ID="$CEPH_CLUSTER_ID"
   fi
   
-  # CEPH_RGW_DAEMON_NAME 제거됨: Object Storage 생성 시 버킷 리스트에서 자동 조회하여 선택
-  # CEPH_HOSTS 제거됨: CephFS 생성 시 호스트 목록 API에서 자동 조회
 else
   echo "⚠️ env.sh 파일이 존재하지 않습니다."
   echo ""
@@ -131,41 +86,82 @@ else
   else JQ_CMD="jq"; fi
   CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Provider-Id: $PROVIDER_ID")
   [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN") || [[ -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-  safe_curl() { local desc="$1"; shift; local c="${CURL_PATH:-curl}"; local r=$($c "${CURL_OPTS[@]}" -s -L -w "\n%{http_code}" "$@" 2>/dev/null); local code=$(tail -n1 <<<"$r"); local body=$(sed '$d' <<<"$r"); if [[ "$code" -lt 200 || "$code" -ge 300 ]]; then echo "❌ HTTP 실패 ($desc): 코드 $code" >&2; echo "$body" | head -20 >&2; export SAFE_CURL_HTTP_CODE="$code"; return 1; fi; printf "%s" "$body"; return 0; }
+  safe_curl() {
+    local desc="$1"
+    shift
+    local c="${CURL_PATH:-curl}"
+    local stderr_f curl_stderr="" r code body ok=0 code_disp
+    stderr_f=$(mktemp 2>/dev/null) || stderr_f=""
+    if [[ -n "$stderr_f" ]]; then
+      r=$($c "${CURL_OPTS[@]}" -s -L -w "\n%{http_code}" "$@" 2>"$stderr_f")
+      [[ -s "$stderr_f" ]] && curl_stderr=$(<"$stderr_f")
+      rm -f "$stderr_f" 2>/dev/null || true
+    else
+      r=$($c "${CURL_OPTS[@]}" -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
+    fi
+    code=$(tail -n1 <<<"$r")
+    body=$(sed '$d' <<<"$r")
+    [[ "$code" =~ ^[0-9]{3}$ ]] && [[ "$code" -ge 200 && "$code" -lt 300 ]] && ok=1
+    if [[ "$ok" -eq 0 ]]; then
+      code_disp="${code:-}"
+      [[ -z "$code_disp" ]] && code_disp="(없음·연결 실패 등)"
+      echo "❌ HTTP 실패 ($desc): 코드 $code_disp" >&2
+      echo "   → 응답 내용:" >&2
+      if [[ -z "$body" ]]; then echo "     (본문 없음)" >&2; else echo "$body" | head -20 | sed 's/^/     /' >&2; fi
+      if [[ -n "$curl_stderr" ]]; then
+        echo "   → curl stderr (연결·SSL·프록시 등):" >&2
+        echo "$curl_stderr" | head -15 | sed 's/^/     /' >&2
+        [[ $(echo "$curl_stderr" | wc -l) -gt 15 ]] && echo "     ... (이하 생략)" >&2
+      fi
+      export SAFE_CURL_HTTP_CODE="${code:-}"
+      return 1
+    fi
+    printf '%s' "$body"
+    return 0
+  }
   safe_jq() { echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""; }
 fi
 
-# =============================================================================
-# get_cluster_hosts(): 클러스터 호스트 목록 조회 (limit 파라미터 없이)
-# =============================================================================
-get_cluster_hosts() {
-  local session_id
-  if declare -f get_jwt_claim &>/dev/null; then
-    session_id=$(get_jwt_claim "$ACCESS_TOKEN" sessionId)
+# build_curl_opts 후 CMP 세션 헤더까지 갱신. 토큰 갱신 직후에도 호출 권장.
+ceph_http_prepare() {
+  if declare -f build_curl_opts &>/dev/null; then
+    build_curl_opts
+    declare -f http_append_cmp_session_headers &>/dev/null && http_append_cmp_session_headers
   else
-    local payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
-    local padded_payload
-    case $((${#payload} % 4)) in 2) padded_payload="${payload}==";; 3) padded_payload="${payload}=";; *) padded_payload="$payload";; esac
-    session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+    CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Provider-Id: $PROVIDER_ID")
+    [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    [[ -n "$AUTH_COOKIE" && -z "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
+    if [[ -n "$ACCESS_TOKEN" ]]; then
+      local session_id=""
+      if declare -f get_jwt_claim &>/dev/null; then
+        session_id=$(get_jwt_claim "$ACCESS_TOKEN" sessionId)
+      else
+        local payload padded_payload
+        payload=$(echo "$ACCESS_TOKEN" | cut -d'.' -f2)
+        case $((${#payload} % 4)) in 2) padded_payload="${payload}==" ;; 3) padded_payload="${payload}=" ;; *) padded_payload="$payload" ;; esac
+        session_id=$(echo "$padded_payload" | { base64 -D 2>/dev/null || base64 -d 2>/dev/null; } | $JQ_CMD -r '.sessionId // empty' 2>/dev/null)
+      fi
+      [[ -n "${USER_ID:-}" ]] && CURL_OPTS+=(-H "X-User-Id: $USER_ID")
+      [[ -n "$session_id" ]] && CURL_OPTS+=(-H "X-Session-Id: $session_id")
+    fi
   fi
+}
 
-  # 호스트 목록 API 호출 (limit 파라미터 없이 - 전체 조회)
+# GET …/cluster/host?provider=… (전체). Bearer 또는 Cookie (build_curl_opts + 세션 헤더 정책)
+get_cluster_hosts() {
   local host_list_resp
-  host_list_resp=$(curl -ks -X GET "$DOMAIN/cluster/host?provider=$PROVIDER_ID" \
-    -H "Content-Type: application/json" \
-    -H "X-Provider-Id: $PROVIDER_ID" \
-    -H "X-User-Id: $USER_ID" \
-    -H "X-Session-Id: $session_id" \
-    -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
-  
-  # HTTP 에러 체크
-  if echo "$host_list_resp" | grep -q "curl:"; then
-    echo "❌ 호스트 목록 API 호출 실패" >&2
-    echo "   에러: $host_list_resp" >&2
+
+  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
+    echo "❌ 호스트 목록 API: ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다." >&2
     return 1
   fi
-  
-  # 응답 반환
+
+  ceph_http_prepare
+  if ! host_list_resp=$(safe_curl "클러스터 호스트 목록" "${CURL_OPTS[@]}" -X GET "$DOMAIN/cluster/host?provider=$PROVIDER_ID" 2>/dev/null); then
+    echo "❌ 호스트 목록 API 호출 실패" >&2
+    return 1
+  fi
+
   echo "$host_list_resp"
   return 0
 }

@@ -106,18 +106,20 @@ fi
 unset _VH_LIB_ROOT _VH_HTTP_SH _VH_TOKEN_SH 2>/dev/null || true
 
 # Viola 전용 헤더 설정 (Content-Type 제외. POST/PUT body 시 lib/http.sh가 application/json 추가)
-# 토큰 존재 여부는 get_bearer_jwt 결과로 검사 (BEARER_TOKEN_VIOLA/BEARER_TOKEN 공통)
+# Cookie: AUTH_COOKIE (구 TOKEN 마이그레이션 시 env 승격)
+# Bearer: get_bearer_jwt (ACCESS_TOKEN·BEARER_TOKEN_* 호환)
 _vl_http_set_headers() {
     local -a arr=()
+    local _ck="${AUTH_COOKIE:-${TOKEN:-}}"
     if [[ "$ENVIRONMENT" == "Bearer" && -n "$(get_bearer_jwt)" ]]; then
         local _jwt_token
         _jwt_token=$(get_bearer_jwt)
         arr+=(-H "Authorization: Bearer $_jwt_token")
-    elif [[ "$ENVIRONMENT" == "Auth" && -n "${TOKEN:-}" ]]; then
-        arr+=(-H "Cookie: $TOKEN")
+    elif [[ "$ENVIRONMENT" == "Auth" && -n "$_ck" ]]; then
+        arr+=(-H "Cookie: $_ck")
     else
-        [[ -n "${TOKEN:-}" ]] && arr+=(-H "Cookie: $TOKEN")
-        [[ -z "${TOKEN:-}" && -n "$(get_bearer_jwt)" ]] && arr+=(-H "Authorization: Bearer $(get_bearer_jwt)")
+        [[ -n "$_ck" ]] && arr+=(-H "Cookie: $_ck")
+        [[ -z "$_ck" && -n "$(get_bearer_jwt)" ]] && arr+=(-H "Authorization: Bearer $(get_bearer_jwt)")
     fi
     [[ -n "${X_PROVIDER_ID:-}" ]] && arr+=(-H "X-Provider-Id: $X_PROVIDER_ID")
     [[ "$ENVIRONMENT" == "Bearer" && -n "${X_PROVIDER_NAME:-}" ]] && arr+=(-H "X-Provider-Name: $X_PROVIDER_NAME")

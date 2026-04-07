@@ -6,24 +6,31 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
+# cb_create_emit_summary «📋 시나리오»
+CB_CREATE_TITLE_SWIFT="Swift 볼륨 백업 스케줄링"
+
 # cb_common.sh 로드 (공통 함수 및 설정)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 create_swift_resources() {
   local script_start_time="${1:-$(date +%s)}"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_swift_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
-  fi
+  cb_create_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -31,76 +38,7 @@ create_swift_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  try_step() {
-    local step_desc="$1"
-    shift
-    echo "➡️ $step_desc"
-    echo "──────────────────────────────────────────────────────────"
-    ((total++))
-
-    # 💡 STEP 1: 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 확인 실패, 이 단계를 건너뜀"
-      ((fail++))
-      failed_steps+=("$step_desc")
-      echo "──────────────────────────────────────────────────────────"
-      echo ""
-      return 1
-    fi
-    
-    # 💡 STEP 2: 최신 env 즉시 반영
-    source "$_ROOT/config/env.sh"
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
-    
-    # 💡 STEP 3: 토큰 유효성 확인
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      echo "✅ Bearer(ACCESS_TOKEN)로 API 호출"
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      echo "✅ AUTH_COOKIE 모드: 토큰 발급 불필요"
-    elif [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]]; then
-      echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-      if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-        source "$_ROOT/config/env.sh"
-        export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
-      else
-        echo "❌ 토큰 발급 실패, 이 단계를 건너뜀"
-        ((fail++))
-        failed_steps+=("$step_desc")
-        echo "──────────────────────────────────────────────────────────"
-        echo ""
-        return 1
-      fi
-    fi
-
-    # 💡 STEP 4: 실제 단계 함수 실행
-    if "$@"; then
-      ((success++))
-    else
-      ((fail++))
-      failed_steps+=("$step_desc")
-    fi
-
-    echo "──────────────────────────────────────────────────────────"
-    echo ""
-  }
+  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   SWIFT_INSTANCE_NAME="304-swift-backup-$TS"      # 30자 이하
@@ -722,32 +660,10 @@ create_swift_resources() {
   try_step "복원된 볼륨으로 인스턴스 생성" create_instance_from_restored_volume
   try_step "복원된 인스턴스 ACTIVE 대기" wait_restored_instance_active
 
-  # 결과 요약
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
+  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_SWIFT" "$total" "$success" "$fail" "${failed_steps[@]}"
 
-  # stdout 복원
   exec 1>&3 3>&-
-
-  # 최종 결과 출력
-  echo ""
-  echo "=☁️ Swift 볼륨 백업 스케줄링 테스트 요약 ==================="
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "Elapsed Time    : $(printf "%02d:%02d:%02d" $hours $minutes $seconds)"
-  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%"
-  echo "Passed          :  $success"
-  echo "Failed          :  $fail"
-  echo ""
-
-  if [[ $fail -gt 0 ]]; then
-    echo "❌ Failed Test Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요... " _
   fi
-  echo "======================================================================"
-  read -rp "Press Enter to continue..."
 }

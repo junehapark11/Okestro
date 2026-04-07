@@ -1,9 +1,9 @@
 #!/bin/bash
 # cb_common.sh - Contrabass 공통 설정
+# 전제: repo lib/http.sh 필수 (safe_curl·safe_jq·build_curl_opts·resolve_jq_cmd)
 
 # 이미 로드됐으면 재로드 스킵 (return 시 source 호출자인 contrabass_main에서 반환되므로 return 사용 안 함)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-export CB_COMMON_LOADED="true"
 
 # 스크립트/프로젝트/로그 경로
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,64 +17,29 @@ _LIB="${LIB_ROOT:-}"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$_ROOT/lib"
 
-# env_check, http 로드
 source "$_LIB/env_check.sh"
-[[ -f "$_LIB/http.sh" ]] && source "$_LIB/http.sh"
+
+HTTP_SH="$_LIB/http.sh"
+if [[ ! -f "$HTTP_SH" ]]; then
+  echo "❌ Contrabass 공통: lib/http.sh 없음" >&2
+  echo "   기대 경로:" >&2
+  echo "   $HTTP_SH" >&2
+  echo "" >&2
+  echo "   안내: repo 루트 기준 products/contrabass → ../../lib 이 존재하는지 확인하세요." >&2
+  return 1 2>/dev/null || exit 1
+fi
+source "$HTTP_SH" || {
+  echo "❌ Contrabass 공통: http.sh 로드 실패" >&2
+  return 1 2>/dev/null || exit 1
+}
 
 # env.sh 로드 (필수 환경변수 검사는 main.sh에서만 수행)
 [[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
-export AUTH_COOKIE="${AUTH_COOKIE:-${COOKIE_HEADER:-}}"
 
-echo "✅ 환경 변수 로딩 완료: env.sh"
-echo ""
+echo "✅ env.sh 로드 완료"
 
-# lib/http.sh 있으면 그쪽 JQ·CURL 사용, 없으면 아래 fallback
-if [[ -f "$_LIB/http.sh" ]] && declare -f resolve_jq_cmd &>/dev/null; then
-  resolve_jq_cmd "$_ROOT"
-  build_curl_opts --with-project
-else
-  # JQ 경로 결정 (JQ_PATH → jq → _ROOT/jq → ./jq)
-  if [[ -n "${JQ_PATH:-}" ]]; then
-    JQ_CMD="$JQ_PATH"
-  elif command -v jq >/dev/null 2>&1; then
-    JQ_CMD="jq"
-  elif [[ -f "$_ROOT/jq" ]]; then
-    JQ_CMD="$_ROOT/jq"
-    chmod +x "$JQ_CMD" 2>/dev/null
-  elif [[ -f "./jq" ]]; then
-    JQ_CMD="./jq"
-    chmod +x "$JQ_CMD" 2>/dev/null
-  else
-    JQ_CMD="jq"
-  fi
-
-  # CURL 기본 옵션 + 인증 헤더 (Bearer 또는 Cookie)
-  CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
-  [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  [[ -z "$ACCESS_TOKEN" && -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-
-  # 2xx 아니면 에러 출력 후 return 1
-  safe_curl() {
-    local desc="$1"; shift
-    local c="${CURL_PATH:-curl}"
-    local r=$($c "${CURL_OPTS[@]}" -s -L -w "\n%{http_code}" "$@" 2>/dev/null)
-    local code=$(tail -n1 <<<"$r")
-    local body=$(sed '$d' <<<"$r")
-    if [[ "$code" -lt 200 || "$code" -ge 300 ]]; then
-      echo "❌ HTTP 실패 ($desc): 코드 $code" >&2
-      echo "$body" | head -20 >&2
-      export SAFE_CURL_HTTP_CODE="$code"
-      return 1
-    fi
-    printf "%s" "$body"
-    return 0
-  }
-
-  # jq -r로 JSON 필드 추출
-  safe_jq() {
-    echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""
-  }
-fi
+resolve_jq_cmd "$_ROOT"
+build_curl_opts --with-project
 
 # -----------------------------------------------------------------------------
 # cb_ensure_token_and_curl_opts [mode]
@@ -88,10 +53,7 @@ cb_ensure_token_and_curl_opts() {
   if [[ -n "$AUTH_COOKIE" ]]; then
     echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
     source "$ENV_FILE"
-    declare -f build_curl_opts &>/dev/null && build_curl_opts --with-project || {
-      CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
-      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-    }
+    build_curl_opts --with-project
     export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
     return 0
   fi
@@ -112,12 +74,10 @@ cb_ensure_token_and_curl_opts() {
     echo "✅ 토큰 상태 확인 완료"
   fi
   source "$ENV_FILE"
-  declare -f build_curl_opts &>/dev/null && build_curl_opts --with-project || {
-    CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: $PROJECT_ID" -H "X-Provider-Id: $PROVIDER_ID")
-    [[ -n "$ACCESS_TOKEN" ]] && CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    [[ -z "$ACCESS_TOKEN" && -n "$AUTH_COOKIE" ]] && CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-  }
+  build_curl_opts --with-project
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
   return 0
 }
+
+export CB_COMMON_LOADED="true"
 fi

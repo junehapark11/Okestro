@@ -2,7 +2,9 @@
 # lib/token.sh - 토큰 발급/갱신/정리 공통
 #
 # 사용 전: TOKEN_ENV_FILE, TOKEN_LOG_FILE, TOKEN_PID_FILE(선택), TOKEN_REFRESH_INTERVAL(기본 480)
-# TOKEN_QUIET=1 또는 TOKEN_LOG_QUIET=1: 로그는 TOKEN_LOG_FILE에만 기록(tee로 터미널 출력 안 함)
+# TOKEN_QUIET=1 또는 TOKEN_LOG_QUIET=1: 진행 문구는 TOKEN_LOG_FILE에만 기록(tee로 터미널 출력 안 함)
+# 실패 시에는 token_maybe_echo_stderr 로 stderr에 한 줄 안내(먹통 원인 파악용)
+# TOKEN_DELETE_TOKEN_LOG_ON_STOP=1: stop_token_daemon / cleanup_token_on_exit 정리 시 token.log 삭제(기본: 유지)
 # 의존: JQ_CMD/JQ_PATH, CURL_PATH
 
 # 중복 로딩 방지
@@ -54,15 +56,14 @@ get_token_expiry() {
   return 0
 }
 
-# --- 로그 ---
+# --- 진행 출력 (구조화 로그/레벨 없음 — 단계 안내용) ---
 token_log() {
-  local level="$1"
-  local message="$2"
+  local message="$1"
   local log_file="${TOKEN_LOG_FILE:-/dev/null}"
   [[ "$log_file" != "/dev/null" && -n "$log_file" ]] && mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
   local timestamp
   timestamp=$(date '+%Y-%m-%d %H:%M:%S')
-  local line="[$timestamp] [$level] $message"
+  local line="[$timestamp] $message"
   if [[ "${TOKEN_QUIET:-}" == "1" || "${TOKEN_LOG_QUIET:-}" == "1" ]]; then
     if [[ "$log_file" != "/dev/null" && -n "$log_file" ]]; then
       echo "$line" >> "$log_file"
@@ -74,20 +75,36 @@ token_log() {
   fi
 }
 
-# --- UI 헬퍼 ---
-token_print_starting() { token_log "INFO" "🔄 토큰 데몬을 시작합니다..."; }
-token_print_stopping() { token_log "INFO" "🛑 토큰 데몬을 종료합니다..."; }
+# QUIET 모드일 때만 stderr에 출력 — 로그만 보이던 사용자에게 터미널에서 즉시 원인 확인
+token_maybe_echo_stderr() {
+  [[ "${TOKEN_QUIET:-}" == "1" || "${TOKEN_LOG_QUIET:-}" == "1" ]] || return 0
+  echo "$1" 1>&2
+}
+
+# --- UI 헬퍼 (데몬 시작·종료 문구는 각각 한 종류로 통일) ---
+token_print_starting() { token_log "🔄 토큰 데몬을 시작합니다..."; }
+# 종료 완료는 stop_token_daemon / cleanup_token_on_exit 에서 token_print_daemon_stopped 한 번만 출력
+token_print_stopping() { :; }
+token_print_cleanup() { :; }
 token_print_daemon_started() {
   local pid="${1:-${TOKEN_REFRESH_PID:-}}"
-  token_log "INFO" "✅ 토큰 데몬 시작 완료 (PID: ${pid})"
-  token_log "INFO" "   - 갱신 주기: ${TOKEN_REFRESH_INTERVAL:-480}초"
+  token_log "✅ 토큰 데몬 시작 완료 (PID: ${pid}, 갱신 주기: ${TOKEN_REFRESH_INTERVAL:-480}초)"
 }
-token_print_issue_failed() { token_log "ERROR" "❌ 토큰 발급 실패로 데몬을 시작할 수 없습니다"; }
+token_print_daemon_stopped() {
+  [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" == "1" ]] && return 0
+  token_log "✅ 토큰 데몬 종료 및 정리 완료"
+  export TOKEN_STOP_MESSAGE_EMITTED=1
+}
+token_print_issue_failed() {
+  local _tl="${TOKEN_LOG_FILE:-}"
+  [[ -z "$_tl" || "$_tl" == "/dev/null" ]] && _tl="automation-unified/logs/token.log"
+  token_log "❌ 토큰 발급에 실패하여 토큰 데몬을 시작할 수 없습니다."
+  token_maybe_echo_stderr "❌ 토큰 데몬 시작 실패 — ${_tl} 에서 HTTP 코드·응답을 확인하세요."
+}
 token_print_already_running() {
   local pid="${1:-${TOKEN_REFRESH_PID:-}}"
-  token_log "INFO" "ℹ️ 토큰 데몬이 이미 실행 중입니다 (PID: ${pid})"
+  token_log "ℹ️ 토큰 데몬이 이미 실행 중입니다. (PID: ${pid})"
 }
-token_print_cleanup() { token_log "INFO" "🧹 토큰 로그 및 PID 파일을 정리합니다..."; }
 
 # --- env 갱신 ---
 update_env_var_impl() {
@@ -117,7 +134,7 @@ update_token_env() {
   [[ -z "$env_file" || ! -f "$env_file" ]] && return 1
   _update_env_var_awk "ACCESS_TOKEN" "$access_token" "$env_file"
   _update_env_var_awk "REFRESH_TOKEN" "${refresh_token:-}" "$env_file"
-  token_log "DEBUG" "env 파일 업데이트 완료"
+  token_log "환경변수 파일 업데이트 완료"
   return 0
 }
 
@@ -129,7 +146,7 @@ _bootfactory_parse_token_response() {
   _BOOTFACTORY_HTTP_CODE=$(echo "$response" | grep "HTTP_CODE:" | cut -d: -f2)
   local response_body
   response_body=$(echo "$response" | sed '/HTTP_CODE:/d')
-  token_log "INFO" "   - HTTP 상태 코드: ${_BOOTFACTORY_HTTP_CODE}"
+  token_log "HTTP 상태 코드: ${_BOOTFACTORY_HTTP_CODE}"
   if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
     local access_token refresh_token
     access_token=$(echo "$response_body" | "$jq_cmd" -r '.data.accessToken // empty')
@@ -149,21 +166,21 @@ bootfactory_issue_token() {
   local password_b64="$3"
   local issue_url="${base_domain}/bootfactory/api/token/issue"
   local curl_bin="${CURL_PATH:-curl}"
-  token_log "INFO" "🔑 토큰 발급을 요청합니다"
-  token_log "INFO" "   - 엔드포인트: $issue_url"
+  token_log "🔑 토큰 발급을 요청합니다."
+  token_log "   엔드포인트: $issue_url"
   local response
   response=$("$curl_bin" -s -w '\nHTTP_CODE:%{http_code}\n' -X POST "$issue_url" \
     -H "Content-Type: application/json" \
     -d "{\"userId\": \"$user_id\", \"password\": \"$password_b64\"}" \
     -k -L 2>&1)
   if _bootfactory_parse_token_response "$response"; then
-    token_log "INFO" "✅ 토큰 발급 성공"
+    token_log "✅ 토큰 발급 완료"
     return 0
   fi
   if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
-    token_log "ERROR" "❌ 응답에 accessToken이 없습니다"
+    token_log "❌ 응답에 ACCESS_TOKEN 값이 없습니다."
   else
-    token_log "ERROR" "❌ 토큰 발급 실패 (HTTP: ${_BOOTFACTORY_HTTP_CODE})"
+    token_log "❌ 토큰 발급 실패 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
   fi
   return 1
 }
@@ -174,30 +191,27 @@ bootfactory_refresh_token() {
   local refresh_token="$2"
   local refresh_url="${base_domain}/bootfactory/api/token/extend"
   local curl_bin="${CURL_PATH:-curl}"
-  token_log "INFO" "🔄 토큰 갱신을 요청합니다"
-  token_log "INFO" "   - 엔드포인트: $refresh_url"
+  token_log "🔄 토큰 갱신을 요청합니다."
+  token_log "   엔드포인트: $refresh_url"
   local response
   response=$("$curl_bin" -s -w '\nHTTP_CODE:%{http_code}\n' -X POST "$refresh_url" \
     -H "Content-Type: application/json" \
     -H "Authorization: Bearer ${refresh_token}" \
     -k -L 2>&1)
   if _bootfactory_parse_token_response "$response"; then
-    token_log "INFO" "✅ 토큰 갱신 성공"
+    token_log "✅ 토큰 갱신 완료"
     return 0
   fi
   if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
-    token_log "ERROR" "❌ 응답에 accessToken이 없습니다"
+    token_log "❌ 응답에 ACCESS_TOKEN 값이 없습니다."
   else
-    token_log "ERROR" "❌ 토큰 갱신 실패 (HTTP: ${_BOOTFACTORY_HTTP_CODE})"
-  fi
-  if [[ "${_BOOTFACTORY_HTTP_CODE}" == "401" || "${_BOOTFACTORY_HTTP_CODE}" == "403" ]]; then
-    token_log "WARN" "⚠️ Refresh Token 만료로 판단되어 토큰 재발급을 시도합니다"
+    token_log "❌ 토큰 갱신 실패 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
   fi
   return 1
 }
 
 # --- ensure_valid_token ---
-# 만료 $TOKEN_EXPIRY_BUFFER_SEC 이내면 refresh, 없으면 issue. AUTH_COOKIE(레거시 COOKIE_HEADER) 모드 시 건너뜀
+# 만료 $TOKEN_EXPIRY_BUFFER_SEC 이내면 refresh, 없으면 issue. AUTH_COOKIE 모드 시 건너뜀
 run_ensure_valid_token() {
   local issue_cmd="${1:-}"
   local refresh_cmd="${2:-}"
@@ -206,12 +220,12 @@ run_ensure_valid_token() {
   # ACCESS_TOKEN (기존 BEARER_TOKEN 호환)
   local _access="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
   [[ -z "$_access" && -n "${BEARER_TOKEN_ACCESS_TOKEN:-}" ]] && _access="${BEARER_TOKEN_ACCESS_TOKEN#accessToken=}"
-  if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "$_access" ]]; then
-    token_log "DEBUG" "✅ 쿠키(AUTH_COOKIE) 인증 모드이므로 토큰 갱신을 건너뜁니다"
+  if [[ -n "${AUTH_COOKIE:-}" && -z "$_access" ]]; then
+    token_log "ℹ️ AUTH_COOKIE 인증 모드이므로 토큰 갱신을 건너뜁니다."
     return 0
   fi
   if [[ -z "$_access" ]]; then
-    token_log "INFO" "🔑 ACCESS_TOKEN이 없어 토큰 발급을 시도합니다"
+    token_log "🔑 ACCESS_TOKEN이 없어 토큰 발급을 진행합니다."
     eval "$issue_cmd" || return 1
     eval "$reload_cmd" 2>/dev/null || true
     return 0
@@ -221,25 +235,25 @@ run_ensure_valid_token() {
   local current_time
   current_time=$(date +%s)
   local time_left=$((exp_time - current_time))
-  [[ $exp_time -le 0 ]] && token_log "DEBUG" "토큰 만료 시간 파싱에 실패하여 갱신을 시도합니다"
+  [[ $exp_time -le 0 ]] && token_log "⚠️ 토큰 만료 시간을 확인할 수 없어 갱신을 시도합니다."
   if [[ $time_left -lt $TOKEN_EXPIRY_BUFFER_SEC ]]; then
     if [[ $time_left -lt 0 ]]; then
-      token_log "INFO" "🔄 토큰이 만료되어 갱신을 시도합니다 (${time_left#-}초 경과)"
+      token_log "🔄 토큰이 만료되어 갱신을 진행합니다. (${time_left#-}초 경과)"
     else
-      token_log "INFO" "🔄 토큰 만료가 임박하여 갱신을 시도합니다 (${time_left}초 남음)"
+      token_log "🔄 토큰 만료가 임박하여 갱신을 진행합니다. (${time_left}초 남음)"
     fi
     if eval "$refresh_cmd"; then
       eval "$reload_cmd" 2>/dev/null || true
       return 0
     fi
-    token_log "WARN" "⚠️ 토큰 갱신 실패, 토큰 재발급을 시도합니다"
+    token_log "⚠️ 토큰 갱신에 실패하여 토큰 재발급을 진행합니다."
     if eval "$issue_cmd"; then
       eval "$reload_cmd" 2>/dev/null || true
       return 0
     fi
     return 1
   fi
-  token_log "DEBUG" "✅ 토큰이 유효합니다 (${time_left}초 남음)"
+  token_log "✅ 현재 토큰이 유효합니다. (${time_left}초 남음)"
   return 0
 }
 
@@ -249,29 +263,29 @@ run_token_daemon() {
   local refresh_cmd="${2:-}"
   local reload_cmd="${3:-}"
   local pid_file="${TOKEN_PID_FILE:-}"
-  token_log "INFO" "🚀 토큰 데몬 시작 (PID: $$, 갱신 주기: ${TOKEN_REFRESH_INTERVAL}초)"
+  # 시작 요약은 부모(start_token_daemon → token_print_daemon_started)에서만 출력
   while true; do
     [[ -f "${TOKEN_ENV_FILE:-}" ]] && source "${TOKEN_ENV_FILE}" 2>/dev/null || true
     if [[ -n "$pid_file" && ! -f "$pid_file" ]]; then
-      token_log "INFO" "⏹️ PID 파일이 삭제되어 토큰 데몬을 종료합니다"
+      token_log "⏹️ PID 파일이 삭제되어 토큰 데몬을 종료합니다."
       break
     fi
     sleep "$TOKEN_REFRESH_INTERVAL"
-    token_log "INFO" "🔄 토큰 갱신을 시도합니다"
+    token_log "🔄 토큰 갱신을 시도합니다..."
     if eval "$refresh_cmd"; then
       eval "$reload_cmd" 2>/dev/null || true
     else
-      token_log "WARN" "⚠️ 토큰 갱신 실패, 토큰 재발급을 시도합니다"
+      token_log "⚠️ 토큰 갱신에 실패하여 토큰을 다시 발급합니다."
       if eval "$issue_cmd"; then
         eval "$reload_cmd" 2>/dev/null || true
-        token_log "INFO" "✅ 토큰 재발급 성공"
+        token_log "✅ 토큰 재발급 완료"
       else
-        token_log "ERROR" "❌ 토큰 재발급 실패, ${TOKEN_RETRY_DELAY_SEC}초 후 다시 시도합니다"
+        token_log "❌ 토큰 재발급 실패. ${TOKEN_RETRY_DELAY_SEC}초 후 다시 시도합니다."
         sleep "$TOKEN_RETRY_DELAY_SEC"
       fi
     fi
   done
-  token_log "INFO" "🛑 토큰 데몬 종료"
+  token_log "🛑 토큰 데몬을 종료합니다."
 }
 
 # --- Cleanup ---
@@ -285,12 +299,15 @@ _kill_gracefully() {
   kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
 }
 
-# token.log, token_daemon_*.pid 삭제
+# token_daemon_*.pid 삭제. token.log 는 기본 유지 · TOKEN_DELETE_TOKEN_LOG_ON_STOP=1 이면 삭제.
 cleanup_token_logs() {
   local log_dir="${1:-${LOG_ROOT:-}}"
   [[ -z "$log_dir" ]] && log_dir="$(pwd)/logs"
-  if [[ -f "$log_dir/token.log" ]]; then
-    rm -f "$log_dir/token.log" 2>/dev/null || true
+  if [[ "${TOKEN_DELETE_TOKEN_LOG_ON_STOP:-}" == "1" ]]; then
+    local _tf="${TOKEN_LOG_FILE:-$log_dir/token.log}"
+    if [[ -n "$_tf" && "$_tf" != "/dev/null" && -f "$_tf" ]]; then
+      rm -f "$_tf" 2>/dev/null || true
+    fi
   fi
   local pid_file
   for pid_file in "$log_dir"/token_daemon_*.pid; do
@@ -299,7 +316,7 @@ cleanup_token_logs() {
   done
 }
 
-# PID 파일 기반 종료 → pkill fallback → 로그/PID 삭제 (main.sh trap용)
+# PID 파일 기반 종료 → pkill fallback → PID 파일 삭제 (main.sh trap용)
 cleanup_token_on_exit() {
   local log_dir="${1:-${LOG_ROOT:-}}"
   local pkill_pattern="${2:-token_cli.sh daemon}"
@@ -320,8 +337,10 @@ cleanup_token_on_exit() {
   fi
   # [DEBUG] uncomment for verbose: echo "🧹 토큰 로그 및 PID 파일을 정리합니다..."
   cleanup_token_logs "$log_dir"
-  # [DEBUG] uncomment for verbose: echo "✅ 토큰 로그 및 PID 파일 정리 완료"
-  [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" ]] && echo "✅ 토큰 데몬 종료 및 정리 완료"
+  if [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" && "${TOKEN_STOP_MESSAGE_EMITTED:-}" != "1" ]]; then
+    token_log "✅ 토큰 데몬 종료 및 정리 완료"
+  fi
+  unset TOKEN_STOP_MESSAGE_EMITTED
 }
 
 # --- 공용 헬퍼 ---
@@ -345,7 +364,7 @@ ensure_password_for_issue() {
   [[ -n "${PASSWORD:-}" ]] && return 0
   echo -e "${YELLOW:-}⚠️ PASSWORD가 설정되어 있지 않습니다.${NC:-}"
   echo -e "[참고] 개발자 도구 > 로그인 > Network > issue > Payload > password 값"
-  read -rsp "Bearer 토큰 발급용 비밀번호(인코딩된 값): " password_input
+  read -rsp "토큰 발급용 비밀번호(인코딩된 값): " password_input
   echo ""
   if [[ -n "$password_input" ]]; then
     export PASSWORD="$password_input"
@@ -371,14 +390,17 @@ cleanup_existing_token_daemons() {
 start_token_daemon() {
   local cli="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/token_cli.sh}"
   [[ ! -f "$cli" ]] && { token_print_issue_failed; return 1; }
+  unset TOKEN_STOP_MESSAGE_EMITTED
   cleanup_existing_token_daemons
   mkdir -p "$(dirname "${TOKEN_LOG_FILE:-/dev/null}")" "$(dirname "${TOKEN_PID_FILE:-}")" 2>/dev/null || true
   if [[ "${TOKEN_PROMPT_PASSWORD_IF_EMPTY:-}" == "true" ]]; then
     ensure_password_for_issue "${TOKEN_ENV_FILE:-}" || { token_print_issue_failed; return 1; }
   fi
+  # issue 대신 ensure_valid_token: 이미 유효한 ACCESS_TOKEN이면 재발급 POST 없이 즉시 통과
+  # (환경 메뉴 [2] 직후 등에서 불필요한 curl 대기로 "다음 화면이 안 넘어가는" 현상 방지)
   if ! TOKEN_ENV_FILE="${TOKEN_ENV_FILE}" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" \
        TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" TOKEN_REFRESH_INTERVAL="${TOKEN_REFRESH_INTERVAL:-480}" \
-       bash "$cli" issue; then
+       bash "$cli" ensure_valid_token; then
     token_print_issue_failed
     return 1
   fi
@@ -397,12 +419,14 @@ stop_token_daemon() {
   local log_dir="${1:-${LOG_ROOT:-}}"
   local pkill_pattern="${2:-token_cli.sh daemon}"
   [[ -z "$log_dir" ]] && log_dir="$(pwd)/logs"
+  [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" ]] && token_log "🛑 토큰 데몬을 종료합니다."
   _kill_gracefully "${TOKEN_REFRESH_PID:-}"
   cleanup_existing_token_daemons
   for pid_file in "$log_dir"/token_daemon_*.pid; do
     [[ -f "$pid_file" ]] && rm -f "$pid_file" 2>/dev/null || true
   done
   pkill -f "$pkill_pattern" 2>/dev/null && sleep 1 && pkill -9 -f "$pkill_pattern" 2>/dev/null || true
+  token_print_daemon_stopped
   cleanup_token_logs "$log_dir"
   unset TOKEN_REFRESH_PID
   if [[ -n "${TOKEN_STOP_UPDATE_VARS:-}" && -n "${TOKEN_ENV_FILE:-}" && -f "${TOKEN_ENV_FILE}" ]]; then
@@ -420,7 +444,7 @@ reload_bearer_token() { reload_token_env; }
 start_token_refresh_daemon() {
   [[ "${BEARER_MODE_ENABLED:-}" != "true" ]] && return 0
   TOKEN_PROMPT_PASSWORD_IF_EMPTY="true" start_token_daemon || {
-    token_log "ERROR" "❌ 토큰 발급 실패. Bearer 환경을 사용할 수 없습니다."
+    token_log "❌ 토큰 발급에 실패하여 Token 환경으로는 진행할 수 없습니다."
     export BEARER_MODE_ENABLED="false"
     return 1
   }

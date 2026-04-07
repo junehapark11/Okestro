@@ -42,8 +42,8 @@ _vl_fetch_solution_version_string() {
 	if ! declare -f fetch_installed_solution_version &>/dev/null; then
 		[[ -f "${_lib}/solution_version.sh" ]] && source "${_lib}/solution_version.sh"
 	fi
-	[[ -z "${ACCESS_TOKEN:-}" && -n "${TOKEN:-}" ]] && export ACCESS_TOKEN="$TOKEN"
 	[[ -z "${ACCESS_TOKEN:-}" && -n "${BEARER_TOKEN:-}" ]] && export ACCESS_TOKEN="$BEARER_TOKEN"
+	declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
 	if declare -f fetch_installed_solution_version &>/dev/null; then
 		v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
 	fi
@@ -58,14 +58,12 @@ show_menu() {
 	fi
 	local _vl_sv
 	_vl_sv="$(_vl_fetch_solution_version_string)"
-	echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 메인 메뉴"
+	echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
 	echo ""
-	echo "📌 현재 환경"
-	# 라벨 ASCII + printf %-11s (ENVIRONMENT=11자 기준)
+	echo "📌 테스트 환경 정보"
+	# 라벨 ASCII + printf %-11s
 	printf '  • %-11s : ' "VERSION"
 	echo -e "${PURPLE}${_vl_sv}${NC}"
-	printf '  • %-11s : ' "ENVIRONMENT"
-	echo -e "${PURPLE}${ENVIRONMENT:-}${NC}"
 	printf '  • %-11s : ' "DOMAIN"
 	echo -e "${PURPLE}${DOMAIN:-}${NC}"
 	printf '  • %-11s : ' "NAMESPACE"
@@ -126,9 +124,9 @@ scen_header() {
 	if declare -f print_header &>/dev/null 2>&1; then
 		print_header
 	fi
-	echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 시나리오 실행"
+	echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label) ｜ 시나리오 실행"
 	echo ""
-	echo "📌 현재 환경"
+	echo "📌 테스트 환경 정보"
 	echo "  • DOMAIN      : ${DOMAIN:-}"
 	echo "  • NAMESPACE   : ${NAMESPACE:-}"
 	echo ""
@@ -385,9 +383,10 @@ menu_loop() {
                     stop_token_refresh_daemon
                 fi
                 unset ENVIRONMENT
-                # env.sh 파일을 다시 로드하여 TOKEN 등 설정 복원 (프로젝트 루트 기준)
+                # env.sh 재로드 후 구 TOKEN → AUTH_COOKIE 승격
                 if [[ -f "${__MENU_ROOT}/config/env.sh" ]]; then
                     source "${__MENU_ROOT}/config/env.sh"
+                    declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
                 fi
                 break
                 ;;

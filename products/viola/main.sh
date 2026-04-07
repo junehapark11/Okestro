@@ -39,8 +39,6 @@ cd "$PROJECT_ROOT"
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
     source "$LIB_ROOT/ui.sh"
     export UI_TARGET_PRODUCT="VIOLA"
-    export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1.0}"
-    export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 else
     echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh (automation-unified 레포에서 실행해 주세요.)" 1>&2
     exit 1
@@ -98,6 +96,10 @@ fi
 # -----------------------------------------------------------------------------
 # 3. VL 전용 스크립트 로드
 # -----------------------------------------------------------------------------
+## vl_normalize_portal_auth_env 등 — env_setup보다 먼저 (구 TOKEN → AUTH_COOKIE 승격)
+if [[ -f "$SCRIPT_DIR/scripts/common/vl_env_flow.sh" ]]; then
+    source "$SCRIPT_DIR/scripts/common/vl_env_flow.sh"
+fi
 if [[ -f "$PROJECT_ROOT/scripts/common/env_setup.sh" ]]; then
     source "$PROJECT_ROOT/scripts/common/env_setup.sh"
 fi
@@ -110,17 +112,6 @@ fi
 ## 메뉴/시나리오 선택 로직 분리: scripts/common/menu.sh 로드 (견고성 강화)
 if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/menu.sh"
-fi
-
-## 통합 파이프라인 (메뉴 92): run_pipeline_wizard
-if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh" ]]; then
-    # shellcheck disable=SC1091
-    source "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh"
-fi
-
-## VL 전용 환경 함수 (setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit)
-if [[ -f "$SCRIPT_DIR/scripts/common/vl_env_flow.sh" ]]; then
-    source "$SCRIPT_DIR/scripts/common/vl_env_flow.sh"
 fi
 
 # 최종 점검: 여전히 없으면 오류 안내 후 종료
@@ -145,6 +136,7 @@ main() {
     cd "$script_dir" >/dev/null 2>&1 || true
     if [[ -f "$script_dir/config/env.sh" ]]; then
         source "$script_dir/config/env.sh"
+        declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
     else
         echo -e "${RED}❌ 환경 설정 파일을 찾을 수 없습니다: $script_dir/config/env.sh${NC}"
         exit 1
@@ -157,8 +149,9 @@ main() {
             # setup_* 에서 [0]으로 ENVIRONMENT 를 비우면 인증 선택 화면으로 다시 진입
             while true; do
                 select_environment
-                # 최신 env 값을 다시 로드 (TOKEN/X_PROVIDER_ID 등 최신화)
+                # 최신 env 값을 다시 로드 (AUTH_COOKIE·ACCESS_TOKEN·X_PROVIDER_ID 등)
                 source "$script_dir/config/env.sh"
+                declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
 
                 case "$ENVIRONMENT" in
                     "Auth")

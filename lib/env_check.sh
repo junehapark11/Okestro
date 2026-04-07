@@ -110,7 +110,7 @@ check_environment() {
     print_header
   fi
   echo ""
-  echo "❯❯❯❯❯❯❯❯ Checking environment..."
+  echo "⚙️ 실행 환경 점검 중..."
   echo ""
   if ! _check_bash; then return 1; fi
   if ! _check_jq "$root"; then return 1; fi
@@ -118,8 +118,8 @@ check_environment() {
   export JQ_PATH
   export CURL_PATH
   echo ""
-  echo -e "${GREEN}✅ Environment check passed.${NC}"
+  echo -e "${GREEN}✅ 환경 점검 완료.${NC}"
   echo ""
-  sleep 1.7
+  sleep 1.5
   return 0
 }

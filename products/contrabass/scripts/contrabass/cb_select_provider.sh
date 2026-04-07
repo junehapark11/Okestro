@@ -37,7 +37,7 @@ select_contrabass_provider() {
     echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
     return 1
   fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
+  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
     echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
     return 1
   fi
@@ -56,7 +56,7 @@ select_contrabass_provider() {
   else
     provider_list_resp=$(curl -ks -X GET "$provider_url" \
       -H "Content-Type: application/json" \
-      -H "Cookie: ${AUTH_COOKIE:-${COOKIE_HEADER:-}}" \
+      -H "Cookie: ${AUTH_COOKIE:-}" \
       -H "X-Project-Id: ${PROJECT_ID:-}" 2>&1)
   fi
 
@@ -130,9 +130,9 @@ select_contrabass_provider() {
   fi
 
   echo ""
-  ui_divider thin menu
+  ui_divider thin
   echo -e "☰ ${BLUE}사용 가능한 공급자${NC}"
-  ui_divider thin menu
+  ui_divider thin
 
   local max_nw=0
   local _i

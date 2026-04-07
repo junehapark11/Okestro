@@ -18,8 +18,6 @@ cd "$PROJECT_ROOT"
 if [[ -f "$LIB_ROOT/ui.sh" ]]; then
   source "$LIB_ROOT/ui.sh"
   export UI_TARGET_PRODUCT="CONTRABASS"
-  export SCRIPT_VERSION="${SCRIPT_VERSION:-3.1.0}"
-  export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 else
   echo "❌ lib/ui.sh를 찾을 수 없습니다: $LIB_ROOT/ui.sh (automation-unified 레포 루트에서 실행해 주세요.)" 1>&2
   exit 1
@@ -78,7 +76,6 @@ cleanup_on_exit() {
 # Contrabass 선택 단계 실패 시에만 데몬 정리
 _abort_contrabass_after_token_daemon() {
     TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-    token_print_stopping
     source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
     stop_contrabass_token_daemon
 }
@@ -194,7 +191,12 @@ _run_contrabass_product() {
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
   export TOKEN_QUIET=1
   token_print_starting
-  start_contrabass_token_daemon
+  if ! start_contrabass_token_daemon; then
+    unset TOKEN_QUIET
+    CONTRABASS_ENV_RETRY=true
+    read -rp "토큰 데몬을 시작하지 못했습니다. Enter → 환경 설정 메뉴로 돌아갑니다... " _
+    return 2
+  fi
   unset TOKEN_QUIET
   source "$ENV_FILE"
 
@@ -219,17 +221,16 @@ _run_contrabass_product() {
       1|2) break ;;
     esac
   done
-  if [[ "$rc" == "100" ]]; then
-    echo ""
-    echo "📍 환경변수 설정 화면으로 이동합니다."
-    read -rp "Press Enter to continue..." _
+  # 100: env_setup 입력 중 복귀 / 1·2: contrabass_main [5] 이전 메뉴 등 → 제품 선택 생략·환경설정으로
+  if [[ "$rc" == "100" || "$rc" == "1" || "$rc" == "2" ]]; then
+    echo "환경변수 설정 화면으로 이동합니다."
+    sleep 1
     CONTRABASS_ENV_RETRY=true
     cd "$PROJECT_ROOT"
     return 2
   fi
   cd "$PROJECT_ROOT"
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-  token_print_stopping
   source "$ENV_FILE"
   stop_contrabass_token_daemon
   return 0
@@ -248,16 +249,18 @@ _run_ceph_product() {
   if [[ "$env_setup_choice" == "2" ]] && [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
     echo ""
     echo "❌ CEPH_PROVIDER_ID가 설정되지 않았습니다."
-    echo "   1) 환경변수 설정 (새로 입력)을 선택한 뒤 공급자를 선택해주세요."
+    echo "   [1] 새로운 설정 적용으로 CEPH_DOMAIN·인증·CEPH_PROVIDER_ID를 입력해주세요."
     echo ""
     read -rp "Press Enter to continue..." _
     return 2
   fi
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  export TOKEN_QUIET=1
   token_print_starting
   cd "$PROJECT_ROOT/scripts/sds_plus"
   source "$ENV_FILE"
   start_ceph_token_daemon
+  unset TOKEN_QUIET
   source "$ENV_FILE"
   while true; do
     ceph_main
@@ -268,7 +271,6 @@ _run_ceph_product() {
     esac
   done
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-  token_print_stopping
   source "$ENV_FILE"
   stop_ceph_token_daemon
   cd "$PROJECT_ROOT"
@@ -296,7 +298,6 @@ _run_bf_product() {
   done
   cd "$PROJECT_ROOT"
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-  token_print_stopping
   source "$ENV_FILE"
   stop_bf_token_daemon
   return 0
@@ -344,6 +345,7 @@ while true; do
         continue
         ;;
     esac
+    export UI_TARGET_PRODUCT="$PRODUCT"
     fi
     # 재진입 시 Contrabass 인증 모드 선택 메뉴 생략
     CONTRABASS_SKIP_AUTH_MENU=false
@@ -427,64 +429,52 @@ while true; do
       echo -e " ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
       echo ""
       read -rp "Select> " env_setup_choice
+      env_setup_choice="${env_setup_choice//$'\r'/}"
+      env_setup_choice="${env_setup_choice#$'\xEF\xBB\xBF'}"
       env_setup_choice="${env_setup_choice//[[:space:]]/}"
-      env_setup_choice="${env_setup_choice:0:1}"
       [[ "$env_setup_choice" == "１" ]] && env_setup_choice="1"
       [[ "$env_setup_choice" == "２" ]] && env_setup_choice="2"
       [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
+        1|2|0) ;;
+        *)
+          if [[ "$env_setup_choice" =~ ^.*([0-2])$ ]]; then
+            env_setup_choice="${BASH_REMATCH[1]}"
+          fi
+          ;;
+      esac
+      case "$env_setup_choice" in
         1)
-          if [[ "$PRODUCT" == "CEPH (SDS+)" ]]; then
-            source "$ENV_FILE" 2>/dev/null || true
-            echo ""
-            echo "📌 Ceph 공급자(Provider) 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
-            select_ceph_provider
-            pvr=$?
-            if [[ $pvr -eq 2 ]]; then
-              continue
-            fi
-            if [[ $pvr -ne 0 ]]; then
-              echo "❌ 공급자 선택이 필요합니다."
-              read -rp "Press Enter to continue..." _
-              continue
-            fi
-            _write_env_var CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID"
-            echo "→ env.sh에 CEPH_PROVIDER_ID 반영됨"
-            echo ""
-            input_result=0
+          # CONTRABASS / CEPH (SDS+) / BF 등 동일: env_setup.sh 의 input_env_values (변수별 입력 → 확인)
+          input_env_values "$PRODUCT"
+          input_result=$?
+          if [[ $input_result -eq 100 ]]; then
+            continue
+          elif [[ $input_result -eq 98 ]]; then
+            continue
+          elif [[ $input_result -eq 99 ]]; then
+            continue
+          elif [[ $input_result -eq 0 ]]; then
+            break
+          elif [[ $input_result -eq 97 ]]; then
             break
           else
-            input_env_values "$PRODUCT"
-            input_result=$?
-            if [[ $input_result -eq 100 ]]; then
-              continue
-            elif [[ $input_result -eq 98 ]]; then
-              continue
-            elif [[ $input_result -eq 99 ]]; then
-              continue
-            elif [[ $input_result -eq 0 ]]; then
-              break
-            elif [[ $input_result -eq 97 ]]; then
-              break
-            else
-              echo "⚠️ 예상치 못한 리턴 코드: $input_result"
-              continue
-            fi
+            echo "⚠️ 예상치 못한 리턴 코드: $input_result"
+            continue
           fi
           ;;
         2)
-          # Contrabass 기존 설정 유지 시 필수값 검증
+          # 기존 설정 유지: 제품별 필수값 검증 (미설정 시 [1] 유도)
+          source "$ENV_FILE" 2>/dev/null || true
+          _missing=()
           if [[ "$PRODUCT" == "CONTRABASS" ]]; then
-            source "$ENV_FILE" 2>/dev/null || true
-            _missing=()
             [[ -z "${DOMAIN:-}" ]] && _missing+=("DOMAIN")
             [[ -z "${PROJECT_ID:-}" ]] && _missing+=("PROJECT_ID")
             [[ -z "${PROVIDER_ID:-}" ]] && _missing+=("PROVIDER_ID")
             [[ -z "${IMAGE_ID:-}" ]] && _missing+=("IMAGE_ID")
-            # 인증 모드별 필수값 검증
             if [[ "${CONTRABASS_AUTH_MODE:-}" == "cookie" ]]; then
-              [[ -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]] && _missing+=("AUTH_COOKIE (Cookie 인증 모드)")
-              if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]]; then
+              [[ -z "${AUTH_COOKIE:-}" ]] && _missing+=("AUTH_COOKIE (Cookie 인증 모드)")
+              if [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]; then
                 [[ -z "${USER_ID:-}" ]] && _missing+=("USER_ID")
               fi
             elif [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]]; then
@@ -493,25 +483,29 @@ while true; do
                 [[ -z "${PASSWORD_BASE64:-}" ]] && _missing+=("PASSWORD_BASE64")
               fi
             else
-              [[ -z "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("AUTH_COOKIE 또는 ACCESS_TOKEN (둘 중 하나 필수)")
-              if [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" && -z "${ACCESS_TOKEN:-}" ]]; then
+              [[ -z "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("AUTH_COOKIE 또는 ACCESS_TOKEN (둘 중 하나 필수)")
+              if [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]; then
                 [[ -z "${USER_ID:-}" ]] && _missing+=("USER_ID")
               fi
             fi
-            if [[ ${#_missing[@]} -gt 0 ]]; then
-              echo ""
-              echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
-              echo ""
-              echo "다음 변수가 필요합니다:"
-              for _m in "${_missing[@]}"; do
-                echo -e "  - ${RED}${_m}${NC}"
-              done
-              echo ""
-              echo "👉 [1] 새로운 설정 적용을 선택하세요."
-              echo ""
-              read -rp "Enter를 누르면 계속합니다..." _
-              continue
-            fi
+          elif [[ "$PRODUCT" == "CEPH (SDS+)" ]]; then
+            [[ -z "${CEPH_DOMAIN:-}" ]] && _missing+=("CEPH_DOMAIN")
+            [[ -z "${CEPH_PROVIDER_ID:-}" ]] && _missing+=("CEPH_PROVIDER_ID")
+            [[ -z "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("AUTH_COOKIE 또는 ACCESS_TOKEN (둘 중 하나 필수)")
+          fi
+          if [[ ${#_missing[@]} -gt 0 ]]; then
+            echo ""
+            echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
+            echo ""
+            echo "다음 변수가 필요합니다:"
+            for _m in "${_missing[@]}"; do
+              echo -e "  - ${RED}${_m}${NC}"
+            done
+            echo ""
+            echo "👉 [1] 새로운 설정 적용을 선택하세요."
+            echo ""
+            read -rp "Enter를 누르면 계속합니다..." _
+            continue
           fi
           break
           ;;
