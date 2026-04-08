@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «📋 시나리오»
+# cb_create_emit_summary «시나리오»
 CB_CREATE_TITLE_BARBICAN="Barbican SSL 인증서 업로드"
 
 # cb_common.sh 로드 (공통 함수 및 설정)

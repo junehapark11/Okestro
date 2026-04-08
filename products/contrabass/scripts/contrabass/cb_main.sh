@@ -34,7 +34,7 @@ _cb_contrabass_env_display() {
   fi
 }
 
-# 📌 현재 환경 (솔루션 버전 + DOMAIN + PROJECT_ID)
+# 현재 환경 (솔루션 버전 + DOMAIN + PROJECT_ID)
 # main.sh에서 공급자/프로젝트/이미지 선택은 contrabass_main 진입 전에 실행되므로,
 # solution_version.sh는 여기서도 지연 로드한다 (그렇지 않으면 fetch 미정의 → 항상 "(조회 실패)").
 _cb_print_current_env_contrabass() {
@@ -72,6 +72,11 @@ _cb_print_current_env_contrabass() {
   echo ""
 }
 
+# read → echo "" → 오류 1줄 가정: 커서를 올려 해당 3줄을 지우고 같은 화면에서 Select 재표시
+_cb_redraw_menu_prompt_after_invalid() {
+  printf '%b' '\033[3A\r\033[0J'
+}
+
 start_contrabass_token_daemon() {
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         token_print_already_running "$TOKEN_REFRESH_PID"
@@ -90,52 +95,6 @@ stop_contrabass_token_daemon() {
 _cb_exit_test() {
   export SUPPRESS_CLEANUP_MESSAGE=1
   exit 0
-}
-
-# 활성 서비스 역순 삭제 후 사전조건 삭제 (create_resources_batch 와 대칭, cb_service_profile.env 주석과 동일 규칙)
-delete_resources_batch() {
-  local script_start_time="${1:-$(date +%s)}"
-  local k i
-
-  if ! declare -p CB_PROFILE_SERVICE_KEYS &>/dev/null 2>&1; then
-    echo "❌ 서비스 프로필 배열이 없습니다. contrabass_main에서 cb_service_profile.sh 로드 순서를 확인하세요."
-    sleep 2
-    return 1
-  fi
-
-  echo ""
-  echo "▶ 배치 삭제: (1) 프로필에 켜진 서비스 역순 → (2) 사전조건"
-  echo "   활성 서비스: ${CB_ENABLED_SERVICES:-없음}"
-  echo ""
-
-  if [[ -z "${CB_ENABLED_SERVICES:-}" ]]; then
-    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 삭제합니다. ([4] 서비스 구성)"
-    echo ""
-    delete_preconditions_resources "$script_start_time"
-    return 0
-  fi
-
-  for (( i=${#CB_PROFILE_SERVICE_KEYS[@]} - 1; i >= 0; i-- )); do
-    k="${CB_PROFILE_SERVICE_KEYS[$i]}"
-    [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
-    case "$k" in
-      nova) delete_nova_resources "$script_start_time" ;;
-      cinder) delete_cinder_resources "$script_start_time" ;;
-      keystone) delete_keystone_resources "$script_start_time" ;;
-      swift) delete_swift_resources "$script_start_time" ;;
-      octavia) delete_octavia_resources "$script_start_time" ;;
-      barbican)
-        if declare -f delete_barbican_resources &>/dev/null; then
-          delete_barbican_resources "$script_start_time"
-        else
-          echo "❌ Barbican 삭제 스크립트를 불러올 수 없습니다."
-          sleep 2
-        fi
-        ;;
-    esac
-  done
-
-  delete_preconditions_resources "$script_start_time"
 }
 
 contrabass_main() {
@@ -191,6 +150,7 @@ contrabass_main() {
   source "$SCRIPT_DIR/cb_delete_barbican.sh"
   source "$SCRIPT_DIR/cb_delete_keystone.sh"
   source "$SCRIPT_DIR/cb_delete_swift.sh"
+  source "$SCRIPT_DIR/cb_delete_menu.sh"
   source "$SCRIPT_DIR/cb_select_provider.sh"
   source "$SCRIPT_DIR/cb_select_project.sh"
   source "$SCRIPT_DIR/cb_select_image.sh"
@@ -228,9 +188,24 @@ contrabass_main() {
     echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
 
-    read -rp "Select > " choice
-    choice="${choice//[[:space:]]/}"
-    echo ""
+    local choice=""
+    while true; do
+      read -rp "Select > " choice
+      choice="${choice//[[:space:]]/}"
+      echo ""
+      case "$choice" in
+        1|2|3|4|5|9|0) break ;;
+        *)
+          if [[ -z "$choice" ]]; then
+            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+          else
+            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+          fi
+          sleep 1.5
+          _cb_redraw_menu_prompt_after_invalid
+          ;;
+      esac
+    done
 
     case "$choice" in
       1)
@@ -240,91 +215,7 @@ contrabass_main() {
         ;;
       2)
         start_contrabass_token_daemon
-        while true; do
-          clear
-          print_header
-          echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 삭제"
-          _cb_print_current_env_contrabass
-          ui_divider thin 100
-          echo " ▶  실행할 작업을 선택하세요."
-          ui_divider thin 100
-          echo ""
-          echo " 🧩 필수"
-          echo -e " ${CYAN}[1]${NC} 사전조건 리소스 삭제"
-          echo ""
-          echo " ⚙️ 서비스별 실행"
-          echo -e " ${CYAN}[2]${NC} Nova"
-          echo -e " ${CYAN}[3]${NC} Cinder"
-          echo -e " ${CYAN}[4]${NC} Keystone"
-          echo -e " ${CYAN}[5]${NC} Swift"
-          echo -e " ${CYAN}[6]${NC} Octavia"
-          echo -e " ${CYAN}[7]${NC} Barbican"
-          echo ""
-          echo " 🚀 일괄 실행"
-          echo -e " ${CYAN}[8]${NC} 활성 서비스 전체 삭제 (역순 → 사전조건)"
-          echo ""
-          echo " 📋 ids.contrabass.env (세트 순회)"
-          echo -e " ${CYAN}[9]${NC} 잔여 리소스 삭제 — delete_all_resources"
-          echo "     · 파일 내 블록(# Created at …)마다 export ID를 읽어 잔여 리소스 삭제"
-          echo ""
-          echo " ↩️ 이동"
-          echo -e " ${CYAN}[10]${NC} 이전 메뉴로 돌아가기"
-          echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
-          echo ""
-
-          read -rp "Select > " delete_choice
-          delete_choice="${delete_choice//[[:space:]]/}"
-          echo ""
-
-          case "$delete_choice" in
-            1)
-              script_start_time=$(date +%s)
-              delete_preconditions_resources "$script_start_time"
-              ;;
-            2)
-              script_start_time=$(date +%s)
-              delete_nova_resources "$script_start_time"
-              ;;
-            3)
-              script_start_time=$(date +%s)
-              delete_cinder_resources "$script_start_time"
-              ;;
-            4)
-              script_start_time=$(date +%s)
-              delete_keystone_resources "$script_start_time"
-              ;;
-            5)
-              script_start_time=$(date +%s)
-              delete_swift_resources "$script_start_time"
-              ;;
-            6)
-              script_start_time=$(date +%s)
-              delete_octavia_resources "$script_start_time"
-              ;;
-            7)
-              script_start_time=$(date +%s)
-              delete_barbican_resources "$script_start_time"
-              ;;
-            8)
-              script_start_time=$(date +%s)
-              delete_resources_batch "$script_start_time"
-              ;;
-            9)
-              script_start_time=$(date +%s)
-              delete_all_resources "$script_start_time"
-              ;;
-            10)
-              break
-              ;;
-            0)
-              _cb_exit_test
-              ;;
-            *)
-              echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
-              sleep 1
-              ;;
-          esac
-        done
+        contrabass_delete_resources_menu
         ;;
       3) clear_ids_env ;;
       4) cb_service_profile_menu ;;
@@ -341,14 +232,6 @@ contrabass_main() {
         ;;
       9) return 1 ;;
       0) _cb_exit_test ;;
-      *)
-        if [[ -z "$choice" ]]; then
-          echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
-        else
-          echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
-        fi
-        sleep 2
-        ;;
     esac
   done
 }

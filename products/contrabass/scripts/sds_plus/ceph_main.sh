@@ -69,7 +69,7 @@ _ceph_ensure_token_helpers() {
 # shellcheck source=ceph_rgw_ports.sh
 [[ -f "$CEPH_SCRIPT_DIR/ceph_rgw_ports.sh" ]] && source "$CEPH_SCRIPT_DIR/ceph_rgw_ports.sh"
 
-# 메인 화면 📌 블록: 솔루션 VERSION + DOMAIN
+# 메인 화면 환경 블록: 솔루션 VERSION + DOMAIN
 _ceph_print_current_env() {
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
     local _ver_lib="$(_ceph_lib)"

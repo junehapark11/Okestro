@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «📋 시나리오»
+# cb_create_emit_summary «시나리오»
 CB_CREATE_TITLE_OCTAVIA="Octavia (로드밸런서) 리소스 생성"
 
 # cb_common.sh 로드 (공통 함수 및 설정)

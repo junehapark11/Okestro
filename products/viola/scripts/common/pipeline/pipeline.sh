@@ -449,7 +449,7 @@ pipeline_step_post_script() {
 	return 0
 }
 
-# Docker, Helm 이미지 ➜  Harbor push (precheck는 run_pipeline_wizard에서 선행)
+# Docker/Helm 이미지 이후 Harbor push (precheck는 run_pipeline_wizard에서 선행)
 _pipeline_wizard_run_pre3() {
 	local root="$1"
 

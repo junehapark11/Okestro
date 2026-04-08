@@ -6,7 +6,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «📋 시나리오»
+# cb_create_emit_summary «시나리오»
 CB_CREATE_TITLE_KEYSTONE="Keystone 프로젝트 쿼터 제한 테스트"
 
 # cb_common.sh 로드 (공통 함수 및 설정)

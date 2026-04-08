@@ -688,7 +688,7 @@ input_env_values() {
     echo "📍 제품: $product ｜ 환경 설정"
   fi
   echo ""
-  
+  echo ""
   echo "❯❯❯❯ 선택한 제품에 대한 환경변수를 설정합니다"
   echo ""
   sleep 1.5
@@ -969,7 +969,7 @@ input_env_values() {
     vars_list_display="${vars_list_display} ACCESS_TOKEN REFRESH_TOKEN"
   fi
   
-  confirm_env_values "$product" "$vars_list_display"
+  confirm_env_values "$product" "$vars_list_display" "${auth_mode:-}"
   confirm_result=$?
   
   if [[ $confirm_result -eq 98 ]]; then
@@ -1045,11 +1045,16 @@ update_common_env() {
 confirm_env_values() {
   local product="$1"
   local vars_list="$2"
+  local auth_mode="${3:-}"
   
   while true; do
     clear
     print_header
-    echo "📍 제품: $product ｜ 환경 설정"
+    if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+      echo "📍 제품: $product ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+    else
+      echo "📍 제품: $product ｜ 환경 설정"
+    fi
     echo ""
     echo "✅ 모든 변수 입력이 완료되었습니다."
     echo ""
