@@ -72,9 +72,14 @@ _cb_print_current_env_contrabass() {
   echo ""
 }
 
-# read → echo "" → 오류 1줄 가정: 커서를 올려 해당 3줄을 지우고 같은 화면에서 Select 재표시
+# read → echo "" → 아래 메시지 줄까지 합쳐 n줄 지운 뒤 Select 재표시
+_cb_redraw_prompt_lines() {
+  local n="${1:-3}"
+  printf '\033[%dA\r\033[0J' "$n"
+}
+
 _cb_redraw_menu_prompt_after_invalid() {
-  printf '%b' '\033[3A\r\033[0J'
+  _cb_redraw_prompt_lines 3
 }
 
 start_contrabass_token_daemon() {
@@ -164,29 +169,33 @@ contrabass_main() {
         sleep "$_cb_menu_delay"
       fi
     fi
-    clear
-    print_header
-    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
-    _cb_print_current_env_contrabass
-    ui_divider thin 100
-    echo " ▶  실행할 작업을 선택하세요."
-    ui_divider thin 100
-    echo ""
-    echo " 🧩 시나리오 실행"
-    echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
-    echo -e "  ${CYAN}[2]${NC} 테스트 리소스 삭제"
-    echo ""
-    echo " ⚙️ 설정 / 관리"
-    echo -e "  ${CYAN}[3]${NC} 리소스 ID 초기화 (ids.contrabass.env)"
-    echo -e "  ${CYAN}[4]${NC} 서비스 구성"
-    echo ""
-    echo " 📊 결과 확인"
-    echo -e "  ${CYAN}[5]${NC} 로그 확인"
-    echo ""
-    echo " 🔙 이동"
-    echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
-    echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
-    echo ""
+    if [[ "${_CB_MAIN_SKIP_FULL_PAINT:-}" != "true" ]]; then
+      clear
+      print_header
+      echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
+      _cb_print_current_env_contrabass
+      ui_divider thin 100
+      echo " ▶  실행할 작업을 선택하세요."
+      ui_divider thin 100
+      echo ""
+      echo " 🧩 시나리오 실행"
+      echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
+      echo -e "  ${CYAN}[2]${NC} 테스트 리소스 삭제"
+      echo ""
+      echo " ⚙️ 설정 / 관리"
+      echo -e "  ${CYAN}[3]${NC} 리소스 ID 초기화 (ids.contrabass.env)"
+      echo -e "  ${CYAN}[4]${NC} 서비스 구성"
+      echo ""
+      echo " 📊 결과 확인"
+      echo -e "  ${CYAN}[5]${NC} 로그 확인"
+      echo ""
+      echo " 🔙 이동"
+      echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+      echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
+      echo ""
+    else
+      _CB_MAIN_SKIP_FULL_PAINT=false
+    fi
 
     local choice=""
     while true; do
@@ -217,7 +226,15 @@ contrabass_main() {
         start_contrabass_token_daemon
         contrabass_delete_resources_menu
         ;;
-      3) clear_ids_env ;;
+      3)
+        if clear_ids_env; then
+          _cb_redraw_prompt_lines 3
+        else
+          _cb_redraw_prompt_lines 4
+        fi
+        _CB_MAIN_SKIP_FULL_PAINT=true
+        continue
+        ;;
       4) cb_service_profile_menu ;;
       5)
         LOG_VIEW_PRODUCT=contrabass

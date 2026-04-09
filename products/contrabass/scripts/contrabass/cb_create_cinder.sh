@@ -40,6 +40,8 @@ create_cinder_resources() {
 
   source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
 
+  cb_resolve_volume_type_from_precondition
+
   # 사전조건 확인
   if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$SG_NAME" || -z "$VOLUME_TYPE_ID" ]]; then
     echo "❌ 사전조건이 충족되지 않았습니다."
@@ -1483,7 +1485,7 @@ EOF
   cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요... " _
   fi
 }

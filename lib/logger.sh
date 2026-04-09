@@ -530,7 +530,6 @@ show_logs() {
                             days="${days//[[:space:]]/}"
                             echo ""
                             if [[ "$days" == "0" ]]; then
-                                # 삭제 서브메뉴 종료 → show_logs 다음 루프에서 clear 후 로그 조회 메인으로 복귀
                                 break
                             elif [[ "$days" =~ ^[0-9]+$ && "$days" -gt 0 ]]; then
                                 local old_create=0 old_delete=0
@@ -623,7 +622,6 @@ show_logs() {
                 echo ""
                 read -rp "계속하려면 Enter를 누르세요..." ;;
             3)
-                # clear 없음: 상위 로그 메인 메뉴가 그대로 보이고 이어서 목록이 붙음
                 _logger_ensure_ui
                 _logger_paint_log_file_pick_screen "$resolved_create_dir" "$resolved_delete_dir"
                 local pick_total=${#LOGGER_LOG_PICK_PATHS[@]}

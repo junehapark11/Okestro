@@ -50,16 +50,8 @@ select_contrabass_project() {
   fi
 
   local projects_url="${DOMAIN%/}/provider/projects/role?page=0&size=2000"
-  echo ""
-  echo "📌 선택된 공급자"
-  if [[ -n "${PROVIDER_NAME:-}" && "${PROVIDER_NAME}" != "$PROVIDER_ID" ]]; then
-    echo -e "   ${PURPLE}${PROVIDER_NAME}  ($PROVIDER_ID)${NC}"
-  else
-    echo -e "   ${PURPLE}${PROVIDER_ID}${NC}"
-  fi
-  echo ""
+  _cb_print_selected_resources_summary project
   echo "🔎 프로젝트 목록 조회"
-  echo "   GET $projects_url"
 
   local curl_headers=(
     -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"

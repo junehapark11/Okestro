@@ -45,7 +45,6 @@ select_contrabass_provider() {
   local provider_url="${DOMAIN%/}/infra/provider"
   echo ""
   echo "🔎 공급자 목록 조회"
-  echo "   GET $provider_url"
 
   local provider_list_resp
   if [[ -n "$ACCESS_TOKEN" ]]; then

@@ -151,7 +151,8 @@ cb_service_profile_menu() {
       s|S)
         _cb_profile_save "$profile_file"
         export CB_ENABLED_SERVICES="$(_cb_profile_enabled_to_string)"
-        echo "✅ 저장했습니다: $profile_file"
+        echo "✅ 저장했습니다."
+        echo "   $profile_file"
         sleep 1
         return 0
         ;;

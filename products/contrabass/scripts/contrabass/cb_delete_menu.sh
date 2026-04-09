@@ -12,6 +12,7 @@ else
 fi
 
 # 활성 서비스 역순 삭제 후 사전조건 삭제 (create_resources_batch 와 대칭, cb_service_profile.env 주석과 동일 규칙)
+# 프로필 배열에 동일 키가 중복되면 역순 인덱스 루프에서 delete_* 가 중복 호출되므로, 활성 키만 한 번씩 담은 뒤 역순 처리한다.
 delete_resources_batch() {
   local script_start_time="${1:-$(date +%s)}"
   local k i
@@ -34,9 +35,28 @@ delete_resources_batch() {
     return 0
   fi
 
-  for (( i=${#CB_PROFILE_SERVICE_KEYS[@]} - 1; i >= 0; i-- )); do
-    k="${CB_PROFILE_SERVICE_KEYS[$i]}"
+  local -a _cb_del_keys=()
+  declare -A _cb_del_seen=()
+  for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
     [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
+    case "$k" in
+      nova|cinder|keystone|swift|octavia|barbican)
+        [[ -n "${_cb_del_seen[$k]+x}" ]] && continue
+        _cb_del_seen[$k]=1
+        _cb_del_keys+=("$k")
+        ;;
+    esac
+  done
+
+  if [[ ${#_cb_del_keys[@]} -eq 0 ]]; then
+    echo "⚠️ 프로필 순서에 맞는 활성 서비스가 없습니다. 사전조건만 삭제합니다."
+    echo ""
+    delete_preconditions_resources "$script_start_time"
+    return 0
+  fi
+
+  for (( i=${#_cb_del_keys[@]} - 1; i >= 0; i-- )); do
+    k="${_cb_del_keys[$i]}"
     case "$k" in
       nova) delete_nova_resources "$script_start_time" ;;
       cinder) delete_cinder_resources "$script_start_time" ;;

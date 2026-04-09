@@ -54,6 +54,8 @@ create_barbican_resources() {
 
   source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
 
+  cb_resolve_volume_type_from_precondition
+
   # ─────────────────────────────────────────────────────────────
   # 1. 로컬 인증서 파일 확인
   # ─────────────────────────────────────────────────────────────
@@ -549,7 +551,7 @@ create_barbican_resources() {
   cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요... " _
   fi
 

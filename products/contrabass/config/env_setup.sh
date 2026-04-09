@@ -327,6 +327,8 @@ get_required_vars_for_product() {
     vars+=("PROVIDER_ID")
     vars+=("PROJECT_ID")
     vars+=("IMAGE_ID")
+    vars+=("CUSTOMER_VOLUME_TYPE_ID")
+    vars+=("CUSTOMER_VOLUME_TYPE_NAME")
   elif [[ "$product" == "BF" || "$product" == "BootFactory API" ]]; then
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
@@ -423,6 +425,11 @@ print_env_var_guide() {
       echo "      • 인스턴스 생성에 사용할 이미지를 업로드하고 이미지 항목을 생성"
       echo "      • 생성된 이미지 항목을 클릭해 상세 화면으로 이동"
       echo "      • 상세 화면의 'ID' 값을 확인하여 IMAGE_ID에 입력"
+      ;;
+    "CUSTOMER_VOLUME_TYPE_ID"|"CUSTOMER_VOLUME_TYPE_NAME")
+      echo "   ℹ️  ${var} 설정 가이드 (선택)"
+      echo "      • CONTRABASS 실행 시 [4/4] 볼륨 타입 단계에서 선택되면 env.sh에 반영됨"
+      echo "      • 비우면 사전조건에서 만든 QA_VOLUME_TYPE_* 를 사용"
       ;;
     "USER_ID")
       echo "   ℹ️  USER_ID 설정 가이드:"
@@ -554,7 +561,11 @@ show_current_env() {
       [[ -z "$var" ]] && continue
       # CONTRABASS: 리소스 ID 섹션 구분 (PROVIDER_ID 직전)
       if [[ "$product" == "CONTRABASS" && "$var" == "PROVIDER_ID" ]]; then
-        echo "  ───────────────────"
+        echo "  ───────────────────────────"
+      fi
+      # CONTRABASS: 볼륨 타입(위저드) 구분 (CUSTOMER_* 직전)
+      if [[ "$product" == "CONTRABASS" && "$var" == "CUSTOMER_VOLUME_TYPE_ID" ]]; then
+        echo "  ───────────────────────────"
       fi
       local val="${!var}"
       
@@ -683,9 +694,9 @@ input_env_values() {
   clear
   print_header "환경변수 설정"
   if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
-    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정 (기본 입력)"
   else
-    echo "📍 제품: $product ｜ 환경 설정"
+    echo "📍 제품: $product ｜ 환경 설정 (기본 입력)"
   fi
   echo ""
   echo ""
@@ -721,11 +732,12 @@ input_env_values() {
     vars=("${filtered_vars[@]}")
   fi
   
-  # CONTRABASS: PROVIDER_ID, PROJECT_ID, IMAGE_ID는 입력 플로우에서 제외 → main.sh에서 cb_select_*.sh로 설정
+  # CONTRABASS: PROVIDER_ID, PROJECT_ID, IMAGE_ID, CUSTOMER_VOLUME_TYPE_* 는 입력 플로우에서 제외 → main 위저드에서 설정
   if [[ "$product" == "CONTRABASS" ]]; then
     local filtered_vars=()
     for var in "${vars[@]}"; do
-      if [[ "$var" == "PROVIDER_ID" || "$var" == "PROJECT_ID" || "$var" == "IMAGE_ID" ]]; then
+      if [[ "$var" == "PROVIDER_ID" || "$var" == "PROJECT_ID" || "$var" == "IMAGE_ID" || \
+            "$var" == "CUSTOMER_VOLUME_TYPE_ID" || "$var" == "CUSTOMER_VOLUME_TYPE_NAME" ]]; then
         continue
       fi
       filtered_vars+=("$var")
@@ -788,10 +800,11 @@ input_env_values() {
     progress_location=$(_cb_contrabass_input_screen_title progress "$auth_mode")
     print_header "$progress_location"
     if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
-      echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+      echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정 (기본 입력)"
     else
-      echo "📍 제품: $product ｜ 환경 설정"
+      echo "📍 제품: $product ｜ 환경 설정 (기본 입력)"
     fi
+    echo ""
     echo ""
     echo "❯❯❯❯ 선택한 제품에 대한 환경변수를 설정합니다"
     echo ""
@@ -941,9 +954,9 @@ input_env_values() {
   complete_location=$(_cb_contrabass_input_screen_title complete "$auth_mode")
   print_header "$complete_location"
   if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
-    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정 (기본 입력)"
   else
-    echo "📍 제품: $product ｜ 환경 설정"
+    echo "📍 제품: $product ｜ 환경 설정 (기본 입력)"
   fi
   echo ""
   echo "✅ 모든 변수 입력 완료"
@@ -1051,9 +1064,9 @@ confirm_env_values() {
     clear
     print_header
     if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
-      echo "📍 제품: $product ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정"
+      echo "📍 제품: $product ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode") ｜ 환경 설정 (기본 입력)"
     else
-      echo "📍 제품: $product ｜ 환경 설정"
+      echo "📍 제품: $product ｜ 환경 설정 (기본 입력)"
     fi
     echo ""
     echo "✅ 모든 변수 입력이 완료되었습니다."

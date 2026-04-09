@@ -79,5 +79,32 @@ cb_ensure_token_and_curl_opts() {
   return 0
 }
 
+# 리소스 위저드: 이미 고른 공급자·프로젝트·이미지 누적 표시 (인자: project | image | volume)
+_cb_print_selected_resources_summary() {
+  local phase="${1:-volume}"
+  : "${PURPLE:=}" "${NC:=}"
+  echo ""
+  echo "📌 선택된 리소스"
+  if [[ -n "${PROVIDER_ID:-}" ]]; then
+    if [[ -n "${PROVIDER_NAME:-}" && "${PROVIDER_NAME}" != "${PROVIDER_ID}" ]]; then
+      echo -e "   • 공급자  : ${PURPLE}${PROVIDER_NAME} (${PROVIDER_ID})${NC}"
+    else
+      echo -e "   • 공급자  : ${PURPLE}${PROVIDER_ID}${NC}"
+    fi
+  fi
+  if [[ "$phase" == "image" || "$phase" == "volume" ]] && [[ -n "${PROJECT_ID:-}" ]]; then
+    if [[ -n "${PROJECT_NAME:-}" && "${PROJECT_NAME}" != "${PROJECT_ID}" ]]; then
+      echo -e "   • 프로젝트: ${PURPLE}${PROJECT_NAME} (${PROJECT_ID})${NC}"
+    else
+      echo -e "   • 프로젝트: ${PURPLE}${PROJECT_ID}${NC}"
+    fi
+  fi
+  if [[ "$phase" == "volume" ]] && [[ -n "${IMAGE_ID:-}" ]]; then
+    echo -e "   • 이미지  : ${PURPLE}${IMAGE_ID}${NC}"
+  fi
+  echo ""
+  echo ""
+}
+
 export CB_COMMON_LOADED="true"
 fi

@@ -1,8 +1,8 @@
 # Contrabass — 인스턴스/볼륨 생성용 볼륨 타입 대화형 선택 (cb_select_vol_type.inc.sh)
 # 동작은 기존과 동일. 안내 문구·표시 형식만 cb_select_project.sh 에 가깝게 정리.
 # 선행: SCRIPT_DIR, JQ_CMD (cb_common 등)
-# 설정: VOLUME_TYPE_ID, VOLUME_TYPE_NAME export
-# 배치: CB_BATCH_CREATE_RESOURCES=1 이면 기존 VOLUME_TYPE_ID 필수
+# 설정: CUSTOMER_VOLUME_TYPE_* (위저드). 미지정 시 빈 문자열 → 생성 단계에서 QA_VOLUME_TYPE_* 사용
+# 배치: CUSTOMER 우선, 없으면 QA(사전조건 생성 타입)
 
 [[ "${CB_SELECT_VT_INC_LOADED:-}" == "true" ]] && return 0
 CB_SELECT_VT_INC_LOADED=true
@@ -34,12 +34,16 @@ select_volume_type_for_instances() {
   local vt_cookie
 
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]]; then
-    if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then
-      export VOLUME_TYPE_NAME="${VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
-      echo "[BATCH] 인스턴스/볼륨용 VOLUME_TYPE_ID=$VOLUME_TYPE_ID (환경 변수)"
+    if [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]]; then
+      export CUSTOMER_VOLUME_TYPE_NAME="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
+      echo "[BATCH] CUSTOMER_VOLUME_TYPE_ID=$CUSTOMER_VOLUME_TYPE_ID (환경 변수)"
       return 0
     fi
-    echo "❌ CB_BATCH_CREATE_RESOURCES=1 일 때는 미리 export VOLUME_TYPE_ID 가 필요합니다."
+    if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
+      echo "[BATCH] CUSTOMER 미지정 → QA(사전조건) 볼륨 타입 사용: ${QA_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID} ($QA_VOLUME_TYPE_ID)"
+      return 0
+    fi
+    echo "❌ 배치 모드: CUSTOMER_VOLUME_TYPE_ID 또는 QA_VOLUME_TYPE_ID 가 필요합니다."
     return 1
   fi
 
@@ -55,9 +59,11 @@ select_volume_type_for_instances() {
     return 1
   fi
 
-  : "${BLUE:=}" "${CYAN:=}" "${NC:=}"
+  : "${BLUE:=}" "${CYAN:=}" "${NC:=}" "${PURPLE:=}"
+  # [OK] 안내가 위저드 전환으로 바로 사라지지 않도록
+  local _cb_vt_ok_sleep=1.5
 
-  echo ""
+  _cb_print_selected_resources_summary volume
   echo "🔎 볼륨 타입 목록 조회"
 
   last_http_body=""
@@ -66,7 +72,6 @@ select_volume_type_for_instances() {
     "${DOMAIN%/}/block-storage/volumes/volume-type?projectId=${PROJECT_ID}&size=2000&page=0" \
     "${DOMAIN%/}/block-storage/volumes/volume-type"
   do
-    echo "   GET $list_url"
     if [[ -n "$ACCESS_TOKEN" ]]; then
       vt_resp=$(curl -ks -X GET "$list_url" \
         -H "Content-Type: application/json" \
@@ -129,22 +134,27 @@ select_volume_type_for_instances() {
   if [[ -z "$count" || "$count" == "0" ]]; then
     echo ""
     echo "⚠️ 조회된 볼륨 타입이 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 이전 단계로 돌아가세요."
+    echo "   ID를 직접 입력하거나, 비우면 사전조건에서 생성한 볼륨 타입을 사용합니다. [b] 이전 단계."
     echo ""
     echo "참고용 응답 일부:"
     echo "$vt_resp" | $JQ_CMD '.' 2>/dev/null | head -40 || echo "$vt_resp" | head -25
     echo ""
-    read -rp "▶ Volume Type ID 직접 입력 (비우면 취소, b: 뒤로가기): " manual_id
+    read -rp "▶ Volume Type ID 직접 입력 (비우면 사전조건 타입 사용, b: 뒤로가기): " manual_id
     case "$manual_id" in
-      b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      b|B) return 2 ;;
     esac
     if [[ -n "$manual_id" ]]; then
-      export VOLUME_TYPE_ID="$manual_id"
-      export VOLUME_TYPE_NAME="$manual_id"
-      echo "[OK] 선택된 볼륨 타입 ID: $VOLUME_TYPE_ID"
+      export CUSTOMER_VOLUME_TYPE_ID="$manual_id"
+      export CUSTOMER_VOLUME_TYPE_NAME="$manual_id"
+      echo "[OK] 선택된 볼륨 타입 ID: $CUSTOMER_VOLUME_TYPE_ID"
+      sleep "$_cb_vt_ok_sleep"
       return 0
     fi
-    return 1
+    export CUSTOMER_VOLUME_TYPE_ID=""
+    export CUSTOMER_VOLUME_TYPE_NAME=""
+    echo "[OK] 볼륨 타입 미지정 — 생성 시 QA_VOLUME_TYPE_ID 를 사용합니다."
+    sleep "$_cb_vt_ok_sleep"
+    return 0
   fi
 
   local i vid vname
@@ -161,22 +171,27 @@ select_volume_type_for_instances() {
   if [[ $vt_count -eq 0 ]]; then
     echo ""
     echo "⚠️ 파싱된 볼륨 타입이 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 이전 단계로 돌아가세요."
+    echo "   ID를 직접 입력하거나, 비우면 사전조건에서 생성한 볼륨 타입을 사용합니다. [b] 이전 단계."
     echo ""
     echo "참고용 응답 일부:"
     echo "$vt_resp" | $JQ_CMD '.' 2>/dev/null | head -40 || echo "$vt_resp" | head -25
     echo ""
-    read -rp "▶ Volume Type ID 직접 입력 (비우면 취소, b: 뒤로가기): " manual_id
+    read -rp "▶ Volume Type ID 직접 입력 (비우면 사전조건 타입 사용, b: 뒤로가기): " manual_id
     case "$manual_id" in
-      b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      b|B) return 2 ;;
     esac
     if [[ -n "$manual_id" ]]; then
-      export VOLUME_TYPE_ID="$manual_id"
-      export VOLUME_TYPE_NAME="$manual_id"
-      echo "[OK] 선택된 볼륨 타입 ID: $VOLUME_TYPE_ID"
+      export CUSTOMER_VOLUME_TYPE_ID="$manual_id"
+      export CUSTOMER_VOLUME_TYPE_NAME="$manual_id"
+      echo "[OK] 선택된 볼륨 타입 ID: $CUSTOMER_VOLUME_TYPE_ID"
+      sleep "$_cb_vt_ok_sleep"
       return 0
     fi
-    return 1
+    export CUSTOMER_VOLUME_TYPE_ID=""
+    export CUSTOMER_VOLUME_TYPE_NAME=""
+    echo "[OK] 볼륨 타입 미지정 — 생성 시 QA_VOLUME_TYPE_ID 를 사용합니다."
+    sleep "$_cb_vt_ok_sleep"
+    return 0
   fi
 
   echo ""
@@ -195,27 +210,38 @@ select_volume_type_for_instances() {
   done
   echo ""
   printf " ${CYAN}[0]${NC} 수동 입력\n"
-  printf " ${CYAN}[b]${NC} 뒤로가기\n"
+  printf " ${CYAN}[n]${NC} 지정 안 함 (사전조건 생성 볼륨 타입 사용)\n"
+  printf " ${CYAN}[b]${NC} 이미지 선택으로 돌아가기\n"
   echo ""
 
   local selected_id selected_name vt_choice idx manual_id
   while true; do
-    read -rp "▶ 선택 (1-${vt_count} / 0 / b): " vt_choice
+    read -rp "▶ 선택 (1-${vt_count} / 0 / n / b): " vt_choice
     case "$vt_choice" in
-      b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+      b|B) return 2 ;;
+      n|N)
+        export CUSTOMER_VOLUME_TYPE_ID=""
+        export CUSTOMER_VOLUME_TYPE_NAME=""
+        echo "[OK] 볼륨 타입 미지정 — 생성 시 QA_VOLUME_TYPE_ID 를 사용합니다."
+        sleep "$_cb_vt_ok_sleep"
+        return 0
+        ;;
     esac
     if [[ "$vt_choice" == "0" ]]; then
-      read -rp "▶ Volume Type ID 직접 입력: " manual_id
+      read -rp "▶ Volume Type ID 직접 입력 (비우면 사전조건 타입 사용): " manual_id
       case "$manual_id" in
-        b|B) echo "❌ 볼륨 타입 선택이 취소되었습니다 (뒤로가기)." && return 1 ;;
+        b|B) return 2 ;;
       esac
       if [[ -n "$manual_id" ]]; then
         selected_id="$manual_id"
         selected_name="$manual_id"
         break
       else
-        echo "❌ 입력이 비어있습니다."
-        continue
+        export CUSTOMER_VOLUME_TYPE_ID=""
+        export CUSTOMER_VOLUME_TYPE_NAME=""
+        echo "[OK] 볼륨 타입 미지정 — 생성 시 QA_VOLUME_TYPE_ID 를 사용합니다."
+        sleep "$_cb_vt_ok_sleep"
+        return 0
       fi
     elif [[ "$vt_choice" =~ ^[0-9]+$ ]] && [[ "$vt_choice" -ge 1 && "$vt_choice" -le "$vt_count" ]]; then
       idx=$((vt_choice - 1))
@@ -223,12 +249,14 @@ select_volume_type_for_instances() {
       selected_name="${vt_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 선택입니다. 1-${vt_count}, 0, b 중 입력하세요."
+      echo "❌ 잘못된 선택입니다. 1-${vt_count}, 0, n, b 중 입력하세요."
+      sleep 0.9
     fi
   done
 
-  export VOLUME_TYPE_ID="$selected_id"
-  export VOLUME_TYPE_NAME="$selected_name"
-  echo "[OK] 선택된 볼륨 타입: ${selected_name} ($VOLUME_TYPE_ID)"
-  [[ -n "$VOLUME_TYPE_ID" && "$VOLUME_TYPE_ID" != "null" ]]
+  export CUSTOMER_VOLUME_TYPE_ID="$selected_id"
+  export CUSTOMER_VOLUME_TYPE_NAME="$selected_name"
+  echo "[OK] 선택된 볼륨 타입: ${selected_name} ($CUSTOMER_VOLUME_TYPE_ID)"
+  sleep "$_cb_vt_ok_sleep"
+  return 0
 }

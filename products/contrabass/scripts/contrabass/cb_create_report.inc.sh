@@ -131,7 +131,8 @@ cb_create_fail_http_after_safe_curl() {
     "curl/HTTP 상세는 바로 위 로그(stderr) 참조"
 }
 
-# $1 시나리오 제목, $2~ 필수 변수명(하나라도 비면 실패·1); CB_BATCH_CREATE_RESOURCES=1 이면 Enter 생략
+# $1 시나리오 제목, $2~ 필수 변수명(하나라도 비면 실패·1)
+# 배치 중간 단계는 Enter 생략, 마지막 단계(CB_BATCH_FINAL_STEP=1)는 대기
 cb_create_require_env_vars() {
   local scenario_title="$1"
   shift
@@ -146,7 +147,7 @@ cb_create_require_env_vars() {
   done
   cb_create_fail_reason "-" "$scenario_title" "사전조건이 충족되지 않았습니다." "${lines[@]}" \
     "→ 사전조건 리소스 생성 메뉴를 먼저 완료하세요."
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi
   return 1

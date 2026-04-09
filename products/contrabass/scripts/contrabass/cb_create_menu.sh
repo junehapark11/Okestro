@@ -21,11 +21,13 @@ clear_ids_env() {
     echo "# This file contains exported resource IDs for Contrabass testing" >> "$IDS_FILE"
     echo "" >> "$IDS_FILE"
     echo "✅ ids.contrabass.env 파일 내용이 삭제되었습니다."
-  else
-    echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다."
-    echo "   경로: $IDS_FILE"
+    sleep 1
+    return 0
   fi
-  sleep 1
+  echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다."
+  echo "   경로: $IDS_FILE"
+  sleep 2
+  return 1
 }
 
 # CB_ENABLED_SERVICES·CB_PROFILE_SERVICE_KEYS(cb_service_profile.sh) 순서: 사전조건 후 nova→…→barbican
@@ -43,10 +45,24 @@ create_resources_batch() {
   echo "▶ 배치 생성: (1) 사전조건 → (2) 프로필에 켜진 서비스 순서"
   echo "   활성 서비스: ${CB_ENABLED_SERVICES:-없음}"
   echo ""
-  export CB_BATCH_CREATE_RESOURCES=1
-  create_preconditions "$script_start_time"
 
-  if [[ -z "${CB_ENABLED_SERVICES:-}" ]]; then
+  # 배치 중간 단계는 요약 후 Enter 생략, 마지막 단계만 대기(CB_BATCH_FINAL_STEP=1)
+  local -a _cb_batch_service_keys=()
+  for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
+    [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
+    case "$k" in
+      nova|cinder|keystone|swift|octavia|barbican) _cb_batch_service_keys+=("$k") ;;
+    esac
+  done
+
+  export CB_BATCH_CREATE_RESOURCES=1
+  if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
+    export CB_BATCH_FINAL_STEP=1
+  fi
+  create_preconditions "$script_start_time"
+  unset CB_BATCH_FINAL_STEP
+
+  if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
     echo ""
     echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([4] 서비스 구성)"
     if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
@@ -56,8 +72,12 @@ create_resources_batch() {
     return 0
   fi
 
-  for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
-    [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
+  local _cb_bi=0
+  local _cb_bn=${#_cb_batch_service_keys[@]}
+  for k in "${_cb_batch_service_keys[@]}"; do
+    _cb_bi=$((_cb_bi + 1))
+    unset CB_BATCH_FINAL_STEP
+    [[ $_cb_bi -eq $_cb_bn ]] && export CB_BATCH_FINAL_STEP=1
     case "$k" in
       nova) create_nova_resources "$script_start_time" ;;
       cinder) create_cinder_resources "$script_start_time" ;;
@@ -78,6 +98,7 @@ create_resources_batch() {
     esac
   done
   unset CB_BATCH_CREATE_RESOURCES
+  unset CB_BATCH_FINAL_STEP
 }
 
 create_resources() {

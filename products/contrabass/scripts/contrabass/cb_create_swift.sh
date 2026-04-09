@@ -47,6 +47,8 @@ create_swift_resources() {
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
   INSTANCE_WAIT_INTERVAL=5
 
+  cb_resolve_volume_type_from_precondition
+
   # 사전조건 확인
   if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$SG_ID" || -z "$VOLUME_TYPE_ID" || -z "$IMAGE_ID" ]]; then
     echo "❌ 사전조건이 충족되지 않았습니다."
@@ -663,7 +665,7 @@ create_swift_resources() {
   cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_SWIFT" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요... " _
   fi
 }

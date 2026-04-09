@@ -90,3 +90,35 @@ cb_create_dump_json() {
     echo "$body" | head -n "$max_lines" | sed 's/^/   /'
   fi
 }
+
+# CUSTOMER_* 미설정 시 QA(사전조건) 볼륨 타입으로 API용 VOLUME_TYPE_* 를 채움
+cb_resolve_volume_type_from_precondition() {
+  # 구 env.sh (VOLUME_TYPE_*) / 구 ids (PRECONDITION_VOLUME_TYPE_*) 호환
+  if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
+    if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then
+      export CUSTOMER_VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
+      export CUSTOMER_VOLUME_TYPE_NAME="${VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
+    fi
+  fi
+  if [[ -z "${QA_VOLUME_TYPE_ID:-}" || "$QA_VOLUME_TYPE_ID" == "null" ]]; then
+    if [[ -n "${PRECONDITION_VOLUME_TYPE_ID:-}" && "$PRECONDITION_VOLUME_TYPE_ID" != "null" ]]; then
+      export QA_VOLUME_TYPE_ID="$PRECONDITION_VOLUME_TYPE_ID"
+      export QA_VOLUME_TYPE_NAME="${PRECONDITION_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID}"
+    fi
+  fi
+
+  if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
+    if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
+      export VOLUME_TYPE_ID="$QA_VOLUME_TYPE_ID"
+      export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
+      echo "ℹ️  CUSTOMER 볼륨 타입 미지정 → QA(사전조건) 타입 사용: ${VOLUME_TYPE_NAME} ($VOLUME_TYPE_ID)"
+    fi
+  else
+    export VOLUME_TYPE_ID="$CUSTOMER_VOLUME_TYPE_ID"
+    export VOLUME_TYPE_NAME="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
+    if [[ -z "${VOLUME_TYPE_NAME:-}" || "$VOLUME_TYPE_NAME" == "null" ]]; then
+      export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
+    fi
+  fi
+  return 0
+}

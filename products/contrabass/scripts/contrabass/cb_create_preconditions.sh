@@ -46,8 +46,8 @@ create_preconditions() {
   prefix="$(cb_res_prefix)"
   TS=$(date +%y%m%d%H%M)
 
-  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). VOLUME_TYPE_* 는 마지막 선택 단계에서만 설정 — lastest 스크립트와 동일.
-  PRECONDITION_VOLUME_TYPE_NAME="${prefix}vol-type-$TS"
+  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). CUSTOMER_VOLUME_TYPE_* 는 마지막 선택 단계에서만 설정.
+  QA_VOLUME_TYPE_NAME="${prefix}vol-type-$TS"
   KEYPAIR_NAME="${prefix}keypair-$TS"
   FLAVOR_NAME="${prefix}flavor-$TS"
   MIG_FLAVOR_NAME="${prefix}mig-flavor-$TS"
@@ -63,7 +63,7 @@ create_preconditions() {
   VOLUME_GROUP_TYPE_NAME="${prefix}vol-group-type-$TS"
   VOLUME_GROUP_NAME="${prefix}vol-group-$TS"
 
-  # 1. INT-CON-007 — 볼륨 타입 생성 (사전조건 전용 → PRECONDITION_VOLUME_TYPE_*)
+  # 1. INT-CON-007 — 볼륨 타입 생성 (사전조건 전용 → QA_VOLUME_TYPE_*)
   create_volume_type() {
     local tc="${CB_CREATE_STEP_TC_ID:-}"
     local title="${CB_CREATE_STEP_TITLE:-Volume Type 생성}"
@@ -71,7 +71,7 @@ create_preconditions() {
     stderr_f=$(mktemp)
     if ! resp=$(safe_curl "Volume Type 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
       "volumeType": {
-        "name":"'"$PRECONDITION_VOLUME_TYPE_NAME"'",
+        "name":"'"$QA_VOLUME_TYPE_NAME"'",
         "description":"test",
         "osVolumeTypeAccessIsPublic":true,
         "extraSpecs": {
@@ -92,12 +92,12 @@ create_preconditions() {
       return 1
     fi
 
-    PRECONDITION_VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp")
-    if [[ -z "$PRECONDITION_VOLUME_TYPE_ID" || "$PRECONDITION_VOLUME_TYPE_ID" == "null" ]]; then
+    QA_VOLUME_TYPE_ID=$(safe_jq '.data.volumeType.id // .data.id // .id' "$resp")
+    if [[ -z "$QA_VOLUME_TYPE_ID" || "$QA_VOLUME_TYPE_ID" == "null" ]]; then
       cb_create_fail_validate "$tc" "$title" "응답에서 Volume Type ID를 찾을 수 없습니다" "HTTP: ${SAFE_CURL_HTTP_CODE:-200}" "returnCode: ${rc:-200}"
       return 1
     fi
-    cb_create_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-200}" "returnCode: ${rc:-200}" "Precondition Volume Type: $PRECONDITION_VOLUME_TYPE_NAME ($PRECONDITION_VOLUME_TYPE_ID)"
+    cb_create_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-200}" "returnCode: ${rc:-200}" "QA Volume Type: $QA_VOLUME_TYPE_NAME ($QA_VOLUME_TYPE_ID)"
     return 0
   }
 
@@ -699,7 +699,7 @@ create_preconditions() {
         "description": "",
         "availabilityZone": "nova",
         "groupType": "'"$VOLUME_GROUP_TYPE_ID"'",
-        "volumeTypes": ["'"$PRECONDITION_VOLUME_TYPE_ID"'"]
+        "volumeTypes": ["'"$QA_VOLUME_TYPE_ID"'"]
       }
     }' 2>"$stderr_f"); then
       cb_create_fail_http "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-}" "$stderr_f"
@@ -783,12 +783,12 @@ create_preconditions() {
   echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
   echo "# Enhanced Preconditions created at $(date '+%Y-%m-%d %H:%M:%S') " >> "$IDS_FILE"
   cat >> "$IDS_FILE" <<EOF
-# 사전조건에서 생성한 볼륨 타입 (볼륨 그룹 등). 삭제 시 PRECONDITION_VOLUME_TYPE_ID 사용 권장.
-export PRECONDITION_VOLUME_TYPE_ID=$PRECONDITION_VOLUME_TYPE_ID
-export PRECONDITION_VOLUME_TYPE_NAME=$PRECONDITION_VOLUME_TYPE_NAME
-# 아래 VOLUME_TYPE_* 는 직전 단계에서 선택(또는 배치 시 환경 변수). 사전조건 생성 타입과 별개.
-export VOLUME_TYPE_ID=$VOLUME_TYPE_ID
-export VOLUME_TYPE_NAME=$VOLUME_TYPE_NAME
+# 사전조건에서 생성한 볼륨 타입 (볼륨 그룹 등). 삭제 시 QA_VOLUME_TYPE_ID 사용 권장.
+export QA_VOLUME_TYPE_ID=$QA_VOLUME_TYPE_ID
+export QA_VOLUME_TYPE_NAME=$QA_VOLUME_TYPE_NAME
+# 아래 CUSTOMER_* 는 위저드 [4/4] 선택(또는 배치 시 환경). QA 볼륨 타입과 별개.
+export CUSTOMER_VOLUME_TYPE_ID=$CUSTOMER_VOLUME_TYPE_ID
+export CUSTOMER_VOLUME_TYPE_NAME=$CUSTOMER_VOLUME_TYPE_NAME
 export KEYPAIR_NAME=$KEYPAIR_NAME
 export FLAVOR_ID=$FLAVOR_ID
 export FLAVOR_NAME=$FLAVOR_NAME
@@ -819,10 +819,9 @@ export VOLUME_GROUP_ID=$VOLUME_GROUP_ID
 export VOLUME_GROUP_NAME=$VOLUME_GROUP_NAME
 EOF
 
-  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}"
-
   exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi
 }

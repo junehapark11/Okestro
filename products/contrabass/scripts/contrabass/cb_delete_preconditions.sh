@@ -227,8 +227,8 @@ delete_preconditions_resources() {
   # ids.env 파일에서 변수들 로드
   source "$IDS_FILE"
 
-  # 사전조건 스크립트가 만든 볼륨 타입만 삭제. VOLUME_TYPE_ID(select 선택값)은 절대 삭제하지 않음.
-  local _cb_pre_vt_id="${PRECONDITION_VOLUME_TYPE_ID:-}"
+  # 사전조건 스크립트가 만든 볼륨 타입만 삭제. CUSTOMER_VOLUME_TYPE_ID(위저드 선택)은 절대 삭제하지 않음.
+  local _cb_pre_vt_id="${QA_VOLUME_TYPE_ID:-}"
 
   # Static Route 삭제 (다른 리소스보다 먼저 실행)
   echo "🚫 [0] Static Route 삭제 시작"
@@ -242,7 +242,7 @@ delete_preconditions_resources() {
   if [[ -n "$_cb_pre_vt_id" && "$_cb_pre_vt_id" != "null" ]]; then
     deletes+=("🗑️ [3] VolumeType 삭제 (사전조건 생성): $_cb_pre_vt_id|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$_cb_pre_vt_id\"]}")
   else
-    echo "⏭️  [3] VolumeType 삭제 건너뜀: PRECONDITION_VOLUME_TYPE_ID 없음 (select로 고른 타입은 삭제하지 않음)"
+    echo "⏭️  [3] VolumeType 삭제 건너뜀: QA_VOLUME_TYPE_ID 없음 (CUSTOMER 위저드 선택 타입은 삭제하지 않음)"
   fi
   deletes+=(
     "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
@@ -299,11 +299,14 @@ delete_preconditions_resources() {
   local seconds=$((elapsed % 60))
   local elapsed_time=$(printf "%02d:%02d:%02d" $hours $minutes $seconds)
 
+  local _del_sr=0
+  (( total > 0 )) && _del_sr=$(( success * 100 / total ))
+
   echo
   echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
   echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
   echo "Elapsed Time    : $elapsed_time"
-  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
+  echo "Total           : $total ( ** Success Rate: ${_del_sr}%)"
   echo "Passed          : $success"
   echo "Failed          : $fail"
 
@@ -317,13 +320,12 @@ delete_preconditions_resources() {
   echo "======================================================================="
   echo
 
-  # 로그 파일에도 결과 기록
   {
     echo ""
     echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
     echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
     echo "Elapsed Time    : $elapsed_time"
-    echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
+    echo "Total           : $total ( ** Success Rate: ${_del_sr}%)"
     echo "Passed          : $success"
     echo "Failed          : $fail"
     if [[ ${#failed_steps[@]} -gt 0 ]]; then
@@ -336,7 +338,8 @@ delete_preconditions_resources() {
     echo "======================================================================="
   } >> "$LOG_FILE"
 
-  # 성공률이 100%이면 0, 아니면 1 반환
+  read -rp "계속하려면 Enter를 누르세요 > " _
+
   if [[ $fail -eq 0 ]]; then
     return 0
   else

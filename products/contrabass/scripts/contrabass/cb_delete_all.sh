@@ -229,7 +229,7 @@ delete_all_resources() {
       ((success++))
       echo "✅ Keypair ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
     fi
-    delete_attempt "VolumeType" "$VOLUME_TYPE_ID" "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$VOLUME_TYPE_ID\"]}" "false"
+    delete_attempt "VolumeType" "$CUSTOMER_VOLUME_TYPE_ID" "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$CUSTOMER_VOLUME_TYPE_ID\"]}" "false"
     delete_attempt "Router" "$ROUTER_ID" "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}" "false"
     delete_attempt "Security Group" "$SG_ID" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}" "false"
     

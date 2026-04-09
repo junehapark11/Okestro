@@ -60,23 +60,8 @@ select_contrabass_image() {
   fi
 
   local images_url="${DOMAIN%/}/compute/images?size=2000&page=0"
-  echo ""
-  echo "📌 선택된 공급자"
-  if [[ -n "${PROVIDER_NAME:-}" && "${PROVIDER_NAME}" != "$PROVIDER_ID" ]]; then
-    echo -e "   ${PURPLE}${PROVIDER_NAME}  ($PROVIDER_ID)${NC}"
-  else
-    echo -e "   ${PURPLE}${PROVIDER_ID:-}${NC}"
-  fi
-  echo ""
-  echo "📌 선택된 프로젝트"
-  if [[ -n "${PROJECT_NAME:-}" && "${PROJECT_NAME}" != "$PROJECT_ID" ]]; then
-    echo -e "   ${PURPLE}${PROJECT_NAME}  ($PROJECT_ID)${NC}"
-  else
-    echo -e "   ${PURPLE}${PROJECT_ID}${NC}"
-  fi
-  echo ""
+  _cb_print_selected_resources_summary image
   echo "🔎 이미지 목록 조회 (최근 업로드 10개)"
-  echo "   GET $images_url"
 
   local images_resp
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then

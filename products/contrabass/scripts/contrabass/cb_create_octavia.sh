@@ -50,6 +50,8 @@ create_octavia_resources() {
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
   max_attempts=60
 
+  cb_resolve_volume_type_from_precondition
+
   # [1] Octavia 인스턴스 1 생성 (DHCP)
   create_octavia_instance1() {
     local resp
@@ -406,7 +408,7 @@ create_octavia_resources() {
   cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요... " _
   fi
 

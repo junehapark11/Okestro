@@ -390,8 +390,8 @@ delete_nova_resources() {
       delete_and_count "$desc" "$url" "$data"
     fi
     
-    # 인스턴스 삭제 후 안정화를 위한 대기
-    [[ "$desc" == *"Instance"* ]] && { echo -n "⏳ 인스턴스 삭제 대기 중..."; sleep 10; echo " (10초 대기 완료)"; }
+    # 인스턴스(API INSTANCE_DELETE) 직후에만 대기 — desc에 "Instance"가 들어간 볼륨 단계([9-2] 등)는 제외
+    [[ "$data" == "INSTANCE_DELETE" ]] && { echo -n "⏳ 인스턴스 삭제 대기 중..."; sleep 10; echo " (10초 대기 완료)"; }
   done
 
   # stdout 복원

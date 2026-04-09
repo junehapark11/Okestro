@@ -90,10 +90,37 @@ fi
 # Contrabass 환경 설정 헤더 출력
 _cb_echo_contrabass_env_setup_line() {
   if [[ -n "${CONTRABASS_AUTH_MODE:-}" ]] && declare -f _cb_contrabass_auth_kind &>/dev/null; then
-    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "${CONTRABASS_AUTH_MODE}") ｜ 환경 설정"
+    echo "📍 제품: CONTRABASS ｜ 인증 방식: $(_cb_contrabass_auth_kind "${CONTRABASS_AUTH_MODE}") ｜ 환경 설정 (리소스 선택)"
   else
-    echo "📍 제품: CONTRABASS ｜ 환경 설정"
+    echo "📍 제품: CONTRABASS ｜ 환경 설정 (리소스 선택)"
   fi
+}
+
+# 리소스 선택 위저드: 공통 안내 + ▶ [n/4] 단계 제목
+# $3 이후: 선택적 --yellow-guides 다음 가이드 문구(한 줄씩) 들여쓰기 출력 (기본 BLUE)
+_cb_contrabass_resource_wizard_step_header() {
+  local n="$1"
+  local title="$2"
+  shift 2
+  : "${BLUE:=}" "${YELLOW:=}" "${NC:=}"
+  local _guide="${BLUE}"
+  if [[ "${1:-}" == "--yellow-guides" ]]; then
+    shift
+    _guide="${YELLOW}"
+  fi
+  echo ""
+  echo ""
+  echo "❯❯❯❯ 테스트에 사용할 리소스를 선택합니다."
+  echo ""
+  echo ""
+  echo -e "▶  [$n/4] ${BLUE}${title}${NC}"
+  if [[ $# -gt 0 ]]; then
+    local _g
+    for _g in "$@"; do
+      echo -e "   ${_guide}${_g}${NC}"
+    done
+  fi
+  echo ""
 }
 
 # Contrabass 선택 단계 공통 화면 초기화
@@ -102,20 +129,25 @@ _cb_contrabass_select_screen() {
   print_header
 }
 
-# Contrabass 1/3~3/3 선택 마법사 (0=성공, 1=실패, 2=환경설정 복귀)
+# Contrabass 1/4~4/4 선택 마법사 (0=성공, 1=실패, 2=환경설정 복귀)
 _run_contrabass_select_wizard() {
   [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]] || return 0
+
+  # 위저드는 contrabass_main보다 먼저 실행되므로 _cb_print_selected_resources_summary(cb_common) 선로드
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/scripts/contrabass/cb_common.sh"
 
   source "$PROJECT_ROOT/scripts/contrabass/cb_select_provider.sh"
   source "$PROJECT_ROOT/scripts/contrabass/cb_select_project.sh"
   source "$PROJECT_ROOT/scripts/contrabass/cb_select_image.sh"
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/scripts/contrabass/cb_select_vol_type.inc.sh"
 
-  local pvr=0 prc=0 img_rc=0
+  local pvr=0 prc=0 img_rc=0 vt_rc=0
   while true; do
     _cb_contrabass_select_screen
     _cb_echo_contrabass_env_setup_line
-    echo ""
-    echo "📌 [1/3] 공급자 선택"
+    _cb_contrabass_resource_wizard_step_header "1" "공급자 선택"
     select_contrabass_provider
     pvr=$?
     if [[ $pvr -eq 2 ]]; then
@@ -133,30 +165,34 @@ _run_contrabass_select_wizard() {
     echo "→ env.sh에 PROVIDER_ID, BF_PROVIDER_ID 반영됨"
     echo ""
 
+    # 볼륨 타입 [b] 뒤로가기 시 이미지(3단계)로만 이동 — 안쪽 continue 가 프로젝트부터 재시작되는 것을 방지
+    local _cb_wizard_skip_project=0
     while true; do
-      _cb_contrabass_select_screen
-      _cb_echo_contrabass_env_setup_line
-      echo ""
-      echo "📌 [2/3] 프로젝트 선택"
-      select_contrabass_project
-      prc=$?
-      if [[ $prc -eq 2 ]]; then
-        continue 2
+      if [[ $_cb_wizard_skip_project -eq 0 ]]; then
+        _cb_contrabass_select_screen
+        _cb_echo_contrabass_env_setup_line
+        _cb_contrabass_resource_wizard_step_header "2" "프로젝트 선택"
+        select_contrabass_project
+        prc=$?
+        if [[ $prc -eq 2 ]]; then
+          continue 2
+        fi
+        if [[ $prc -ne 0 ]]; then
+          echo "❌ 프로젝트 선택이 필요합니다."
+          read -rp "Press Enter to continue..." _
+          _abort_contrabass_after_token_daemon
+          break 2
+        fi
+        _write_env_var PROJECT_ID "$PROJECT_ID"
+        echo "→ env.sh에 PROJECT_ID 반영됨"
+        echo ""
+      else
+        _cb_wizard_skip_project=0
       fi
-      if [[ $prc -ne 0 ]]; then
-        echo "❌ 프로젝트 선택이 필요합니다."
-        read -rp "Press Enter to continue..." _
-        _abort_contrabass_after_token_daemon
-        break 2
-      fi
-      _write_env_var PROJECT_ID "$PROJECT_ID"
-      echo "→ env.sh에 PROJECT_ID 반영됨"
-      echo ""
 
       _cb_contrabass_select_screen
       _cb_echo_contrabass_env_setup_line
-      echo ""
-      echo "📌 [3/3] 이미지 선택"
+      _cb_contrabass_resource_wizard_step_header "3" "이미지 선택"
       select_contrabass_image
       img_rc=$?
       if [[ $img_rc -eq 2 ]]; then
@@ -171,6 +207,40 @@ _run_contrabass_select_wizard() {
       _write_env_var IMAGE_ID "$IMAGE_ID"
       echo "→ env.sh에 IMAGE_ID 반영됨"
       echo ""
+
+      export SCRIPT_DIR="$PROJECT_ROOT/scripts/contrabass"
+      : "${JQ_CMD:=jq}"
+
+      _cb_contrabass_select_screen
+      _cb_echo_contrabass_env_setup_line
+      _cb_contrabass_resource_wizard_step_header "4" "볼륨 타입 선택" --yellow-guides \
+        "⚠️ 고객 지정 볼륨 타입을 사용해야 하는 경우에만 선택합니다." \
+        "그렇지 않으면 [n] 또는 Enter로 미지정할 수 있습니다." \
+        "미지정 시 사전조건에서 생성된 볼륨 타입(QA)이 자동 사용됩니다."
+      select_volume_type_for_instances
+      vt_rc=$?
+      if [[ $vt_rc -eq 2 ]]; then
+        _cb_wizard_skip_project=1
+        continue
+      fi
+      if [[ $vt_rc -ne 0 ]]; then
+        echo "❌ 볼륨 타입 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      if [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]]; then
+        _write_env_var CUSTOMER_VOLUME_TYPE_ID "$CUSTOMER_VOLUME_TYPE_ID"
+        _write_env_var CUSTOMER_VOLUME_TYPE_NAME "${CUSTOMER_VOLUME_TYPE_NAME:-}"
+        echo "→ env.sh에 CUSTOMER_VOLUME_TYPE_ID, CUSTOMER_VOLUME_TYPE_NAME 반영됨"
+      else
+        _upsert_env_var_in_file "$ENV_FILE" "CUSTOMER_VOLUME_TYPE_ID" "" "false" || return 1
+        _upsert_env_var_in_file "$ENV_FILE" "CUSTOMER_VOLUME_TYPE_NAME" "" "false" || return 1
+        # shellcheck source=/dev/null
+        source "$ENV_FILE"
+        echo "→ CUSTOMER 볼륨 타입 미지정: env.sh에서 CUSTOMER_VOLUME_TYPE_* 비움 (생성 시 QA 볼륨 타입 사용)"
+      fi
+      echo ""
       break
     done
     break
@@ -179,7 +249,7 @@ _run_contrabass_select_wizard() {
   if [[ $pvr -eq 2 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 ]]; then
+  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 ]]; then
     return 1
   fi
   return 0
@@ -504,7 +574,7 @@ while true; do
             echo ""
             echo "👉 [1] 새로운 설정 적용을 선택하세요."
             echo ""
-            read -rp "Enter를 누르면 계속합니다..." _
+            read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
             continue
           fi
           break
