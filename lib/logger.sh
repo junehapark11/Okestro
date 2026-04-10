@@ -1,8 +1,7 @@
 #!/bin/bash
-# 로깅: 시나리오 tee, 로그 확인 UI, 실행 감사 로그(옵션)
-# 호출측: UI_TARGET_PRODUCT·LOG_VIEW_PRODUCT, show_logs용 LOG_DIR·LOG_CREATE_DIR·LOG_DELETE_DIR
+# 시나리오 tee·로그 확인 UI·실행 감사(옵션). 호출측: LOG_DIR, LOG_CREATE_DIR, LOG_DELETE_DIR, UI_TARGET_PRODUCT, LOG_VIEW_PRODUCT
 
-# --- PROJECT_ROOT / LOG_ROOT 보정 ---
+# PROJECT_ROOT·LOG_ROOT 초기화
 LOGGER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${PROJECT_ROOT:-}" ]]; then
     _LOGGER_REPO="$(cd "${LOGGER_DIR}/.." && pwd)"
@@ -19,8 +18,7 @@ fi
 
 CURRENT_LOG_FILE=""
 
-# --- 배너·제품 라벨·환경 스냅샷(내부) ---
-# 필요 시 ui.sh 로드
+# ui.sh가 없으면 로드
 _logger_ensure_ui() {
     if declare -f print_header >/dev/null 2>&1 && declare -f ui_divider >/dev/null 2>&1; then
         return 0
@@ -31,17 +29,16 @@ _logger_ensure_ui() {
     fi
 }
 
-# UI_TARGET_PRODUCT / LOG_VIEW_PRODUCT → 화면용 제품 라벨
+# 화면용 제품 라벨
 _logger_target_product_label() {
     case "${UI_TARGET_PRODUCT:-}" in
         CONTRABASS) echo "CONTRABASS" ;;
         VIOLA)      echo "VIOLA" ;;
-        CEPH)       echo "Ceph SDS+" ;;
         "")
             case "${LOG_VIEW_PRODUCT:-viola}" in
                 viola) echo "VIOLA" ;;
                 contrabass) echo "CONTRABASS" ;;
-                ceph) echo "Ceph SDS+" ;;
+                ceph) echo "CEPH (SDS+)" ;;
                 *) echo "${LOG_VIEW_PRODUCT:-viola}" ;;
             esac
             ;;
@@ -49,7 +46,7 @@ _logger_target_product_label() {
     esac
 }
 
-# 제품별 환경 스냅샷 (설정된 변수만)
+# 제품별로 설정된 환경 변수만 표시
 _logger_print_env_snapshot_if_any() {
     _logger_ensure_ui
     local printed=false
@@ -77,7 +74,7 @@ _logger_print_env_snapshot_if_any() {
             echo -e "${PURPLE}${PROJECT_ID}${NC}"
             printed=true
         fi
-    elif [[ "${UI_TARGET_PRODUCT:-}" == "CEPH" ]] || [[ "${LOG_VIEW_PRODUCT:-}" == "ceph" ]]; then
+    elif [[ "${UI_TARGET_PRODUCT:-}" == "CEPH (SDS+)" ]] || [[ "${LOG_VIEW_PRODUCT:-}" == "ceph" ]]; then
         if [[ -n "${CEPH_DOMAIN:-}" ]]; then
             printf '  • %-16s : ' "CEPH_DOMAIN"
             echo -e "${PURPLE}${CEPH_DOMAIN}${NC}"
@@ -95,7 +92,7 @@ _logger_print_env_snapshot_if_any() {
     echo ""
 }
 
-# print_header 시 제품 기본 서브헤더만 쓰도록 UI_SUB_HEADER 잠시 제거
+# 기본 배너만 출력(UI_SUB_HEADER 잠시 제거)
 _logger_print_header_product_default() {
     _logger_ensure_ui
     if [[ -n "${UI_SUB_HEADER+x}" ]]; then
@@ -108,7 +105,7 @@ _logger_print_header_product_default() {
     fi
 }
 
-# 배너 + 제품 라인 + 환경 블록 + 로그 요약·메뉴
+# 로그 메인 화면(배너·환경·목록)
 _logger_paint_log_main_screen() {
     local create_dir="$1"
     local delete_dir="$2"
@@ -120,8 +117,7 @@ _logger_paint_log_main_screen() {
     _print_log_menu_body "$create_dir" "$delete_dir" "$show_choice"
 }
 
-# --- 시나리오 tee(init_logging ↔ end_logging 쌍으로 사용) ---
-# 시나리오 로그 파일 열고 stdout/stderr를 tee
+# 시나리오 stdout/stderr를 로그 파일에 tee(init_logging ↔ end_logging)
 init_logging() {
     local requested_log_file="$1"
     local scenario_name="$2"
@@ -174,9 +170,9 @@ init_logging() {
     exec 1> >(tee -a "$target_log_file" >&3) 2>&1
 }
 
-# tee 복원 후 로그 파일에서 ANSI 제거
+# tee 해제 후 버퍼 반영 대기·로그에서 ANSI 제거
 end_logging() {
-    sleep 0.1 # tee 버퍼 반영 대기
+    sleep 0.1
 
     exec 1>&3 3>&-
 
@@ -196,8 +192,7 @@ end_logging() {
     fi
 }
 
-# --- 로그 경로·실행 감사(옵션) ---
-# LOG_DIR 비어 있으면 LOG_ROOT/LOG_VIEW_PRODUCT(기본 viola)
+# LOG_DIR를 절대 경로로 해석(비어 있으면 LOG_ROOT/LOG_VIEW_PRODUCT)
 _logger_resolve_dir() {
     local d="$1"
     if [[ -z "$d" ]]; then
@@ -209,7 +204,7 @@ _logger_resolve_dir() {
     fi
 }
 
-# ENABLE_EXECUTION_AUDIT_LOG=true 일 때 execution.log에 누적
+# 감사 로그가 켜져 있을 때만 execution.log에 기록
 log_execution() {
     local action="$1"
     local description="$2"
@@ -235,7 +230,6 @@ log_execution() {
     echo "----------------------------------------" >> "$resolved_log_dir/execution.log"
 }
 
-# --- 대화형 로그 확인(show_logs) ---
 # Enter만 허용
 _wait_enter_to_continue() {
     local line
@@ -244,18 +238,15 @@ _wait_enter_to_continue() {
         if [[ -z "$line" ]]; then
             return 0
         fi
-        echo -e "${YELLOW}잘못 누르셨습니다. 계속하시려면 Enter를 누르세요.${NC}"
+        echo -e "${YELLOW}⚠️ Enter만 눌러 주세요.${NC}"
     done
 }
 
-# $1 로그 파일, $2 less 시작 인자 (+1 | +G)
-# less는 전체 화면을 쓰므로 터미널 echo 안내는 보이지 않음 → -Ps로 하단에 키 안내( GNU/BSD less 공통)
+# less/more/cat으로 로그 페이징($2: +1 또는 +G)
 _logger_run_log_pager() {
     local f="$1" start="$2"
-    # -Ps는 폭이 좁으면 잘리고, 일부 문자열이 특수 해석될 수 있어 짧게 유지
     local _lp=' q 종료  g 맨위  G 맨아래 '
     if command -v less >/dev/null 2>&1; then
-        # +1: 첫 줄, +G: 마지막 줄에서 시작 — 이후 방향키·PgUp/Dn·g/G로 이동
         env LESS="${LESS:--R}" less -Ps"${_lp}" "${start}" -- "$f"
     elif command -v more >/dev/null 2>&1; then
         more "$f"
@@ -266,8 +257,7 @@ _logger_run_log_pager() {
     fi
 }
 
-# $1 로그 파일, $2 제목 — less로 스크롤 조회 후 [1] 맨 위 [2] 맨 아래 [Enter] 메뉴 복귀
-# less 없으면 more → cat 순으로 대체(스크롤 제한)
+# 페이저로 본 뒤 맨 위/아래/메뉴 복귀 선택
 _logger_view_log_fullscreen() {
     local logf="$1"
     local title="$2"
@@ -309,12 +299,12 @@ _logger_view_log_fullscreen() {
     done
 }
 
-# read → echo "" → 오류 1줄 가정: Select 프롬프트만 같은 화면에서 다시
+# 잘못 입력 후 Select 프롬프트만 같은 화면에서 다시 그림
 _logger_redraw_menu_prompt_after_invalid() {
     printf '%b' '\033[3A\r\033[0J'
 }
 
-# LOG_ROOT 하위 경로면 logs/... 형식으로 표시
+# LOG_ROOT 아래면 logs/... 형태로 표시
 _logger_rel_logs_display_path() {
     local abs="$1"
     if [[ -n "${LOG_ROOT:-}" && "$abs" == "${LOG_ROOT}/"* ]]; then
@@ -324,7 +314,7 @@ _logger_rel_logs_display_path() {
     fi
 }
 
-# 특정 로그 조회: 생성→삭제 순 번호, 디렉터리당 최대 5개·파일명 역순(최신에 가깝게), LOGGER_LOG_PICK_PATHS
+# 생성·삭제 각 최대 5개 번호 선택(LOGGER_LOG_PICK_PATHS 설정)
 _logger_paint_log_file_pick_screen() {
     local create_dir="$1" delete_dir="$2"
     local -a ca da
@@ -391,7 +381,7 @@ _logger_paint_log_file_pick_screen() {
     echo ""
 }
 
-# 최근 생성/삭제 로그 요약(디렉터리당 최대 5개·최신순) + 메뉴 항목
+# 최근 로그 요약과 조회·삭제 메뉴
 _print_log_menu_body() {
     local create_dir="$1"
     local delete_dir="$2"
@@ -451,7 +441,7 @@ _print_log_menu_body() {
     fi
 }
 
-# $1 디렉터리 절대 경로, $2 한글 구분(생성|삭제) — 해당 폴더의 *.log 전부 삭제 확인
+# 디렉터리 내 *.log 전부 삭제 확인
 _logger_prompt_delete_all_logs_in_dir() {
     local dir="$1"
     local label="$2"
@@ -472,7 +462,7 @@ _logger_prompt_delete_all_logs_in_dir() {
     _wait_enter_to_continue
 }
 
-# 대화형 로그 뷰어·삭제
+# 대화형 로그 조회·삭제
 show_logs() {
     while true; do
         clear
@@ -622,6 +612,7 @@ show_logs() {
                             fi
                             echo ""; _wait_enter_to_continue ;;
                         4)
+                            local _ld_skip_enter=false
                             echo "📄 특정 로그 파일 삭제"
                             echo ""
                             local -a LOGGER_DELETE_PICK_PATHS=()
@@ -672,6 +663,7 @@ show_logs() {
                                 echo ""
                                 if [[ "$log_number" == "0" ]]; then
                                     echo "취소되었습니다."
+                                    _ld_skip_enter=true
                                 elif [[ -z "$log_number" ]]; then
                                     echo -e "${YELLOW}⚠️ 번호를 입력해 주세요. (1~${_ld_total} 또는 0)${NC}"
                                 elif [[ ! "$log_number" =~ ^[0-9]+$ || "$log_number" -lt 1 || "$log_number" -gt "$_ld_total" ]]; then
@@ -700,7 +692,11 @@ show_logs() {
                                 fi
                                 unset LOGGER_DELETE_PICK_PATHS
                             fi
-                            echo ""; _wait_enter_to_continue ;;
+                            echo ""
+                            if [[ "$_ld_skip_enter" != "true" ]]; then
+                                _wait_enter_to_continue
+                            fi
+                            ;;
                         0)
                             break ;;
                         "")
