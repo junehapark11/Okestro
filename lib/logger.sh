@@ -248,6 +248,67 @@ _wait_enter_to_continue() {
     done
 }
 
+# $1 로그 파일, $2 less 시작 인자 (+1 | +G)
+# less는 전체 화면을 쓰므로 터미널 echo 안내는 보이지 않음 → -Ps로 하단에 키 안내( GNU/BSD less 공통)
+_logger_run_log_pager() {
+    local f="$1" start="$2"
+    # -Ps는 폭이 좁으면 잘리고, 일부 문자열이 특수 해석될 수 있어 짧게 유지
+    local _lp=' q 종료  g 맨위  G 맨아래 '
+    if command -v less >/dev/null 2>&1; then
+        # +1: 첫 줄, +G: 마지막 줄에서 시작 — 이후 방향키·PgUp/Dn·g/G로 이동
+        env LESS="${LESS:--R}" less -Ps"${_lp}" "${start}" -- "$f"
+    elif command -v more >/dev/null 2>&1; then
+        more "$f"
+    else
+        cat "$f"
+        echo ""
+        read -rp "$(echo -e "${YELLOW}less가 없어 전체를 출력했습니다. Enter로 계속...${NC}")" _
+    fi
+}
+
+# $1 로그 파일, $2 제목 — less로 스크롤 조회 후 [1] 맨 위 [2] 맨 아래 [Enter] 메뉴 복귀
+# less 없으면 more → cat 순으로 대체(스크롤 제한)
+_logger_view_log_fullscreen() {
+    local logf="$1"
+    local title="$2"
+    local key invalid_hint less_start="+1"
+
+    [[ -f "$logf" ]] || return 1
+    _logger_ensure_ui
+    invalid_hint=""
+
+    while true; do
+        clear
+        echo -e "${CYAN}${title}${NC}\n"
+        _logger_run_log_pager "$logf" "$less_start"
+        echo ""
+        ui_divider thin
+        if [[ -n "$invalid_hint" ]]; then
+            echo -e "${YELLOW}${invalid_hint}${NC}"
+            invalid_hint=""
+        fi
+        echo "다시 열 위치를 선택하세요."
+        echo -e " ${CYAN}[1]${NC} 맨 위에서 보기  ${CYAN}[2]${NC} 맨 아래에서 보기  ${CYAN}[Enter]${NC} 로그 메뉴로 돌아가기"
+        IFS= read -rs -n 1 key || true
+        echo ""
+        case "$key" in
+            1)
+                less_start="+1"
+                ;;
+            2)
+                less_start="+G"
+                ;;
+            "")
+                return 0
+                ;;
+            *)
+                invalid_hint="1, 2 또는 Enter만 사용할 수 있습니다."
+                less_start="+1"
+                ;;
+        esac
+    done
+}
+
 # read → echo "" → 오류 1줄 가정: Select 프롬프트만 같은 화면에서 다시
 _logger_redraw_menu_prompt_after_invalid() {
     printf '%b' '\033[3A\r\033[0J'
@@ -272,11 +333,15 @@ _logger_paint_log_file_pick_screen() {
     [[ -d "$create_dir" ]] && mapfile -t ca < <(find "$create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
     [[ -d "$delete_dir" ]] && mapfile -t da < <(find "$delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
     LOGGER_LOG_PICK_PATHS=("${ca[@]}" "${da[@]}")
+    local _pick_max_num=${#LOGGER_LOG_PICK_PATHS[@]}
+    local _idxw=${#_pick_max_num}
+    ((_idxw < 1)) && _idxw=1
     local idx=1
     local logf log_name log_size log_date
 
     ui_divider thin
-    echo "📄 로그 파일 선택"
+    echo "📄 로그 파일을 선택해 주세요."
+    ui_divider thin
     echo ""
 
     if [[ ${#ca[@]} -gt 0 ]]; then
@@ -286,7 +351,7 @@ _logger_paint_log_file_pick_screen() {
             log_name=$(basename "$logf")
             log_size=$(du -h "$logf" 2>/dev/null | cut -f1)
             log_date=$(stat -c %y "$logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
-            echo -e " ${CYAN}[${idx}]${NC} $log_name ($log_size, $log_date)"
+            echo -e " ${CYAN}[$(printf "%${_idxw}d" "$idx")]${NC} $log_name ($log_size, $log_date)"
             ((idx++)) || true
         done
         echo ""
@@ -299,7 +364,7 @@ _logger_paint_log_file_pick_screen() {
             log_name=$(basename "$logf")
             log_size=$(du -h "$logf" 2>/dev/null | cut -f1)
             log_date=$(stat -c %y "$logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
-            echo -e " ${CYAN}[${idx}]${NC} $log_name ($log_size, $log_date)"
+            echo -e " ${CYAN}[$(printf "%${_idxw}d" "$idx")]${NC} $log_name ($log_size, $log_date)"
             ((idx++)) || true
         done
         echo ""
@@ -316,7 +381,13 @@ _logger_paint_log_file_pick_screen() {
     echo "  • 삭제 로그 : $(_logger_rel_logs_display_path "$delete_dir")"
     ui_divider thin
     echo ""
-    echo -e " ${CYAN}[0]${NC} 🔙 뒤로가기"
+    local _pick_max=${#LOGGER_LOG_PICK_PATHS[@]}
+    echo "확인할 로그 번호를 입력하세요."
+    if [[ "$_pick_max" -gt 0 ]]; then
+        echo "(예: 1~${_pick_max}, 0 = 취소)"
+    else
+        echo "(0 = 취소)"
+    fi
     echo ""
 }
 
@@ -327,8 +398,10 @@ _print_log_menu_body() {
     local show_choice="${3:-}"
     _logger_ensure_ui
     ui_divider thin
+    echo "☰ 로그 목록"
+    ui_divider thin
     if [[ -d "$create_dir" ]]; then
-        echo -e "${CYAN}📦 생성 로그 (최대 5개, 최신순)${NC}"
+        echo -e "${BLUE}📦 생성 로그 (최대 5개, 최신순)${NC}"
         local create_logs
         create_logs=$(find "$create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
         if [[ -n "$create_logs" ]]; then
@@ -344,7 +417,7 @@ _print_log_menu_body() {
         echo ""
     fi
     if [[ -d "$delete_dir" ]]; then
-        echo -e "${CYAN}📦 삭제 로그 (최대 5개, 최신순)${NC}"
+        echo -e "${BLUE}📦 삭제 로그 (최대 5개, 최신순)${NC}"
         local delete_logs
         delete_logs=$(find "$delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
         if [[ -n "$delete_logs" ]]; then
@@ -362,21 +435,41 @@ _print_log_menu_body() {
     ui_divider thin
     echo ""
     echo "🔍 로그 조회"
-    echo -e " ${CYAN}[1]${NC} 최신 생성 로그"
-    echo -e " ${CYAN}[2]${NC} 최신 삭제 로그"
+    echo -e " ${CYAN}[1]${NC} 최신 생성 로그 보기"
+    echo -e " ${CYAN}[2]${NC} 최신 삭제 로그 보기"
     echo -e " ${CYAN}[3]${NC} 특정 로그 파일 조회"
     echo ""
     echo "🔧 로그 관리"
-    echo -e " ${CYAN}[4]${NC} 🗑️ 로그 삭제"
+    echo -e " ${CYAN}[4]${NC} 로그 삭제"
     echo ""
-    echo -e " ${CYAN}[0]${NC} 🔙 뒤로가기"
-    echo ""
-    ui_divider thin
+    echo "🔙 이동"
+    echo -e " ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
     echo ""
     if [[ -n "$show_choice" ]]; then
         echo "Select > ${show_choice}"
         echo ""
     fi
+}
+
+# $1 디렉터리 절대 경로, $2 한글 구분(생성|삭제) — 해당 폴더의 *.log 전부 삭제 확인
+_logger_prompt_delete_all_logs_in_dir() {
+    local dir="$1"
+    local label="$2"
+    local count=0
+    [[ -d "$dir" ]] && count=$(find "$dir" -name "*.log" -type f 2>/dev/null | wc -l)
+    if [[ "${count:-0}" -eq 0 ]]; then
+        echo -e "${YELLOW}⚠️ 삭제할 ${label} 로그가 없습니다.${NC}"
+    else
+        read -rp "${label} 로그 ${count}개를 삭제하시겠습니까? (y/N): " confirm
+        if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+            find "$dir" -name "*.log" -type f 2>/dev/null | while read -r f; do rm -f "$f"; done
+            echo -e "${GREEN}✅ ${label} 로그가 삭제되었습니다.${NC}"
+        else
+            echo "취소되었습니다."
+        fi
+    fi
+    echo ""
+    _wait_enter_to_continue
 }
 
 # 대화형 로그 뷰어·삭제
@@ -390,8 +483,10 @@ show_logs() {
             _logger_print_header_product_default
             echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
             _logger_print_env_snapshot_if_any
-            echo -e "${YELLOW}⚠️ 로그 디렉토리가 존재하지 않습니다:${NC} $resolved_log_dir"
-            echo -e "현재 확인할 로그 파일이 없습니다. 시나리오 실행 후 다시 확인하세요.\n"
+            echo -e "${YELLOW}⚠️ 로그 디렉토리가 존재하지 않습니다.${NC}"
+            echo "  - 경로: $resolved_log_dir"
+            echo "  - 시나리오 실행 후 다시 확인하세요."
+            echo ""
             read -rp "계속하려면 Enter를 누르세요..." _
             return 1
         fi
@@ -403,8 +498,8 @@ show_logs() {
             echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
             _logger_print_env_snapshot_if_any
             echo -e "${YELLOW}⚠️ 현재 확인할 로그 파일이 없습니다.${NC}"
-            echo "- 생성/삭제 작업을 수행하면 로그가 생성됩니다."
-            echo "- 경로: $resolved_log_dir"
+            echo "  - 경로: $resolved_log_dir"
+            echo "  - 생성/삭제 작업을 수행하면 로그가 생성됩니다."
             echo ""
             read -rp "계속하려면 Enter를 누르세요..." _
             return 0
@@ -454,7 +549,7 @@ show_logs() {
             case "$log_choice" in
                 1|2|3|4|0) break ;;
                 *)
-                    echo -e "${RED}❌ 잘못된 선택입니다.${NC}"
+                    echo -e "${YELLOW}⚠️ 1~4 또는 0을 입력해 주세요.${NC}"
                     sleep 1
                     _logger_redraw_menu_prompt_after_invalid
                     ;;
@@ -476,7 +571,7 @@ show_logs() {
                 echo "📄 선택 삭제"
                 echo -e " ${CYAN}[4]${NC} 특정 로그 파일 삭제"
                 echo ""
-                echo -e " ${CYAN}[0]${NC} 🔙 뒤로가기"
+                echo -e " ${CYAN}[0]${NC} 취소"
                 echo ""
                 ui_divider thin
                 echo "ℹ️ 로그 위치"
@@ -485,48 +580,22 @@ show_logs() {
                 ui_divider thin
                 echo ""
                 while true; do
-                    read -rp "Select > " del_choice
+                    read -rp "Select (1~4, 0=취소) > " del_choice
                     del_choice="${del_choice//[[:space:]]/}"
                     echo ""
                     case "$del_choice" in
                         1)
-                            local count=0
-                            [[ -d "$resolved_create_dir" ]] && count=$(find "$resolved_create_dir" -name "*.log" -type f 2>/dev/null | wc -l)
-                            if [[ "${count:-0}" -eq 0 ]]; then
-                                echo -e "${YELLOW}⚠️ 삭제할 생성 로그가 없습니다.${NC}"
-                            else
-                                read -rp "생성 로그 ${count}개를 삭제하시겠습니까? (y/N): " confirm
-                                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-                                    find "$resolved_create_dir" -name "*.log" -type f 2>/dev/null | while read -r f; do rm -f "$f"; done
-                                    echo -e "${GREEN}✅ 생성 로그가 삭제되었습니다.${NC}"
-                                else
-                                    echo "취소되었습니다."
-                                fi
-                            fi
-                            echo ""; _wait_enter_to_continue ;;
+                            _logger_prompt_delete_all_logs_in_dir "$resolved_create_dir" "생성" ;;
                         2)
-                            local count=0
-                            [[ -d "$resolved_delete_dir" ]] && count=$(find "$resolved_delete_dir" -name "*.log" -type f 2>/dev/null | wc -l)
-                            if [[ "${count:-0}" -eq 0 ]]; then
-                                echo -e "${YELLOW}⚠️ 삭제할 삭제 로그가 없습니다.${NC}"
-                            else
-                                read -rp "삭제 로그 ${count}개를 삭제하시겠습니까? (y/N): " confirm
-                                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-                                    find "$resolved_delete_dir" -name "*.log" -type f 2>/dev/null | while read -r f; do rm -f "$f"; done
-                                    echo -e "${GREEN}✅ 삭제 로그가 삭제되었습니다.${NC}"
-                                else
-                                    echo "취소되었습니다."
-                                fi
-                            fi
-                            echo ""; _wait_enter_to_continue ;;
+                            _logger_prompt_delete_all_logs_in_dir "$resolved_delete_dir" "삭제" ;;
                         3)
                             ui_divider thin
                             echo "📆 N일 이전 로그 삭제"
                             echo ""
-                            echo "삭제 기준 일수를 입력하세요."
-                            echo "(예: 7, 0 = 취소)"
+                            echo -e "${BLUE}삭제 기준 일수를 입력하세요.${NC}"
+                            echo "(예: 7 → 7일 이전 로그 삭제, 0 입력 시 취소)"
                             echo ""
-                            read -rp "➜ 입력 > " days
+                            read -rp "Select > " days
                             days="${days//[[:space:]]/}"
                             echo ""
                             if [[ "$days" == "0" ]]; then
@@ -549,41 +618,87 @@ show_logs() {
                                     fi
                                 fi
                             else
-                                echo -e "${RED}❌ 올바른 숫자를 입력해주세요.${NC}"
+                                echo -e "${YELLOW}⚠️ 0 또는 양의 정수(일수)만 입력해 주세요.${NC}"
                             fi
                             echo ""; _wait_enter_to_continue ;;
                         4)
-                            echo -e " ${CYAN}➤ 삭제할 로그 파일 선택:${NC}"
-                            local all_logs
-                            all_logs=$(find "$resolved_log_dir" -name "*.log" -type f 2>/dev/null | sort -r)
-                            if [[ -z "$all_logs" ]]; then
-                                echo -e "${YELLOW}⚠️ 로그 파일이 없습니다.${NC}"
+                            echo "📄 특정 로그 파일 삭제"
+                            echo ""
+                            local -a LOGGER_DELETE_PICK_PATHS=()
+                            mapfile -t LOGGER_DELETE_PICK_PATHS < <(
+                                {
+                                    [[ -d "$resolved_create_dir" ]] && find "$resolved_create_dir" -name "*.log" -type f -printf '%T@\t%p\n' 2>/dev/null
+                                    [[ -d "$resolved_delete_dir" ]] && find "$resolved_delete_dir" -name "*.log" -type f -printf '%T@\t%p\n' 2>/dev/null
+                                } | sort -t $'\t' -k1,1nr | cut -f2-
+                            )
+                            local _ld_total=${#LOGGER_DELETE_PICK_PATHS[@]}
+                            local _ldw=${#_ld_total}
+                            ((_ldw < 1)) && _ldw=1
+                            local _ld_idx=1
+                            local _ld_logf _ld_name _ld_size _ld_date _ld_tag
+
+                            if [[ "$_ld_total" -eq 0 ]]; then
+                                echo -e "${YELLOW}⚠️ 삭제할 로그 파일이 없습니다.${NC}"
+                                echo "  • 생성: $(_logger_rel_logs_display_path "$resolved_create_dir")"
+                                echo "  • 삭제: $(_logger_rel_logs_display_path "$resolved_delete_dir")"
                             else
-                                echo "$all_logs" | nl
+                                ui_divider thin
+                                echo "📋 생성·삭제 폴더의 .log 전체 (최신순 · 수정 시각 기준)"
+                                ui_divider thin
                                 echo ""
-                                read -rp "➜ 삭제할 로그 파일 번호 입력(0= 로그 확인메뉴로 뒤로가): " log_number
-                                if [[ -z "$log_number" || "$log_number" == "0" ]]; then
+                                for _ld_logf in "${LOGGER_DELETE_PICK_PATHS[@]}"; do
+                                    _ld_tag="[?]"
+                                    case "$_ld_logf" in
+                                        "$resolved_create_dir"/*) _ld_tag="[생성]" ;;
+                                        "$resolved_delete_dir"/*) _ld_tag="[삭제]" ;;
+                                    esac
+                                    _ld_name=$(basename "$_ld_logf")
+                                    _ld_size=$(du -h "$_ld_logf" 2>/dev/null | cut -f1)
+                                    _ld_date=$(stat -c %y "$_ld_logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
+                                    echo -e " ${CYAN}[$(printf "%${_ldw}d" "$_ld_idx")]${NC} ${_ld_tag} ${_ld_name} (${_ld_size}, ${_ld_date})"
+                                    ((_ld_idx++)) || true
+                                done
+                                echo ""
+                                ui_divider thin
+                                echo "ℹ️ 로그 위치"
+                                echo "  • 생성 로그 : $(_logger_rel_logs_display_path "$resolved_create_dir")"
+                                echo "  • 삭제 로그 : $(_logger_rel_logs_display_path "$resolved_delete_dir")"
+                                ui_divider thin
+                                echo ""
+                                echo -e "${BLUE}삭제할 항목의 번호를 입력하세요.${NC}"
+                                echo ""
+                                read -rp "Select (1~${_ld_total}, 0=취소) > " log_number
+                                log_number="${log_number//[[:space:]]/}"
+                                echo ""
+                                if [[ "$log_number" == "0" ]]; then
                                     echo "취소되었습니다."
+                                elif [[ -z "$log_number" ]]; then
+                                    echo -e "${YELLOW}⚠️ 번호를 입력해 주세요. (1~${_ld_total} 또는 0)${NC}"
+                                elif [[ ! "$log_number" =~ ^[0-9]+$ || "$log_number" -lt 1 || "$log_number" -gt "$_ld_total" ]]; then
+                                    echo -e "${YELLOW}⚠️ 1~${_ld_total} 또는 0을 입력해 주세요.${NC}"
                                 else
-                                    local del_count
-                                    del_count=$(echo "$all_logs" | wc -l)
-                                    if [[ ! "$log_number" =~ ^[0-9]+$ || "$log_number" -lt 1 || "$log_number" -gt "$del_count" ]]; then
-                                        echo -e "${RED}❌ 잘못된 번호입니다. (1~${del_count} 사이 번호를 입력하세요)${NC}"
-                                    else
-                                        local to_del
-                                        to_del=$(echo "$all_logs" | sed -n "${log_number}p")
-                                        if [[ -n "$to_del" && -f "$to_del" ]]; then
-                                            read -rp "$(basename "$to_del") 을(를) 삭제하시겠습니까? (y/N): " confirm
-                                            if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-                                                rm -f "$to_del" && echo -e "${GREEN}✅ 삭제되었습니다.${NC}" || echo -e "${RED}❌ 삭제 실패.${NC}"
+                                    local to_del="${LOGGER_DELETE_PICK_PATHS[$((log_number - 1))]}"
+                                    if [[ -n "$to_del" && -f "$to_del" ]]; then
+                                        local _ld_kind="로그"
+                                        case "$to_del" in
+                                            "$resolved_create_dir"/*) _ld_kind="생성 로그" ;;
+                                            "$resolved_delete_dir"/*) _ld_kind="삭제 로그" ;;
+                                        esac
+                                        read -rp "${_ld_kind}: $(basename "$to_del") — 이 파일을 삭제하시겠습니까? (y/N): " confirm
+                                        if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+                                            if rm -f "$to_del" 2>/dev/null; then
+                                                echo -e "${GREEN}✅ 로그 파일이 삭제되었습니다: $(basename "$to_del")${NC}"
                                             else
-                                                echo "취소되었습니다."
+                                                echo -e "${RED}❌ 삭제에 실패했습니다.${NC}"
                                             fi
                                         else
-                                            echo -e "${RED}❌ 잘못된 번호입니다.${NC}"
+                                            echo "취소되었습니다."
                                         fi
+                                    else
+                                        echo -e "${RED}❌ 파일을 찾을 수 없습니다.${NC}"
                                     fi
                                 fi
+                                unset LOGGER_DELETE_PICK_PATHS
                             fi
                             echo ""; _wait_enter_to_continue ;;
                         0)
@@ -591,42 +706,41 @@ show_logs() {
                         "")
                             ;;
                         *)
-                            echo -e "${RED}❌ 잘못된 선택입니다.${NC}"
-                            sleep 1.5
+                            echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 다시 선택해 주세요.${NC}"
+                            sleep 1
+                            _logger_redraw_menu_prompt_after_invalid
                             ;;
                     esac
                 done
                 ;;
             1)
-                local latest_create_log=$(find "$resolved_create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
+                local latest_create_log
+                latest_create_log=$(find "$resolved_create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
                 if [[ -n "$latest_create_log" ]]; then
-                    echo -e "${CYAN}📄 최신 생성 로그: $(basename "$latest_create_log")${NC}"
-                    echo "=================================================="
-                    cat "$latest_create_log"
-                    echo "=================================================="
+                    _logger_view_log_fullscreen "$latest_create_log" "📄 최신 생성 로그: $(basename "$latest_create_log")"
                 else
-                    echo -e "${YELLOW}⚠️ 생성 로그가 없습니다.${NC}"
+                    clear
+                    echo -e "${YELLOW}⚠️ 생성 로그가 없습니다.${NC}\n"
+                    _wait_enter_to_continue
                 fi
-                echo ""
-                read -rp "계속하려면 Enter를 누르세요..." ;;
+                ;;
             2)
-                local latest_delete_log=$(find "$resolved_delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
+                local latest_delete_log
+                latest_delete_log=$(find "$resolved_delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
                 if [[ -n "$latest_delete_log" ]]; then
-                    echo -e "${CYAN}📄 최신 삭제 로그: $(basename "$latest_delete_log")${NC}"
-                    echo "=================================================="
-                    cat "$latest_delete_log"
-                    echo "=================================================="
+                    _logger_view_log_fullscreen "$latest_delete_log" "📄 최신 삭제 로그: $(basename "$latest_delete_log")"
                 else
-                    echo -e "${YELLOW}⚠️ 삭제 로그가 없습니다.${NC}"
+                    clear
+                    echo -e "${YELLOW}⚠️ 삭제 로그가 없습니다.${NC}\n"
+                    _wait_enter_to_continue
                 fi
-                echo ""
-                read -rp "계속하려면 Enter를 누르세요..." ;;
+                ;;
             3)
                 _logger_ensure_ui
                 _logger_paint_log_file_pick_screen "$resolved_create_dir" "$resolved_delete_dir"
                 local pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
                 while true; do
-                    read -rp "➜ 확인할 로그 선택 > " log_number
+                    read -rp "Select > " log_number
                     log_number="${log_number//[[:space:]]/}"
                     echo ""
                     if [[ "$log_number" == "0" ]]; then
@@ -634,29 +748,25 @@ show_logs() {
                         break
                     fi
                     if [[ ${pick_total:-0} -eq 0 ]]; then
-                        echo -e "${YELLOW}⚠️ 확인할 로그 파일이 없습니다. 0으로 돌아가세요.${NC}"
-                        sleep 1.5
+                        echo -e "${YELLOW}⚠️ 확인할 로그 파일이 없습니다. (0 = 취소)${NC}"
+                        sleep 1
                         _logger_redraw_menu_prompt_after_invalid
                         continue
                     fi
                     if [[ -z "$log_number" || ! "$log_number" =~ ^[0-9]+$ ]] || (( log_number < 1 || log_number > pick_total )); then
-                        echo -e "${RED}❌ 1~${pick_total} 또는 0을 입력하세요.${NC}"
-                        sleep 1.5
+                        echo -e "${YELLOW}⚠️ 1~${pick_total} 또는 0을 입력해 주세요.${NC}"
+                        sleep 1
                         _logger_redraw_menu_prompt_after_invalid
                         continue
                     fi
                     local selected_log="${LOGGER_LOG_PICK_PATHS[$((log_number - 1))]}"
                     if [[ -n "$selected_log" && -f "$selected_log" ]]; then
-                        clear
-                        echo -e "${CYAN}📄 선택된 로그: $(basename "$selected_log")${NC}\n"
-                        cat "$selected_log"
-                        echo ""
-                        _wait_enter_to_continue
+                        _logger_view_log_fullscreen "$selected_log" "📄 선택된 로그: $(basename "$selected_log")"
                         unset LOGGER_LOG_PICK_PATHS
                         break
                     fi
-                    echo -e "${RED}❌ 로그 파일을 찾을 수 없습니다.${NC}"
-                    sleep 1.5
+                    echo -e "${YELLOW}⚠️ 해당 번호의 로그 파일을 찾을 수 없습니다.${NC}"
+                    sleep 1
                     _logger_redraw_menu_prompt_after_invalid
                     continue
                 done
