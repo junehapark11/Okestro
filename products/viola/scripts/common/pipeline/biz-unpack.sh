@@ -33,6 +33,16 @@ _pb_pipeline_resolve_project_root() {
 		echo "$base"
 		return 0
 	fi
+	# 통합 레포 루트(…/automation-unified)만 지정된 경우
+	if _pb_is_viola_tool_root "${base}/products/viola"; then
+		echo "${base}/products/viola"
+		return 0
+	fi
+	# Biz 스테이징 관례: TOOL_ROOT/automation-unified/products/viola (tar 한 겹)
+	if _pb_is_viola_tool_root "${base}/automation-unified/products/viola"; then
+		echo "${base}/automation-unified/products/viola"
+		return 0
+	fi
 	local found="" d vroot cand
 	shopt -s nullglob
 	for d in "$base"/*; do

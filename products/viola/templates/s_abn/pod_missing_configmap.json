@@ -1,0 +1,29 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "$ABN_POD_MISSING_CM",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "nginx",
+                    "image": "$IMAGE_A",
+                    "env": [
+                        {
+                            "name": "APP_MODE",
+                            "valueFrom": {
+                                "configMapKeyRef": {
+                                    "name": "$ABN_CONFIGMAP_FIX",
+                                    "key": "mode"
+                                }
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+}

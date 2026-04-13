@@ -167,12 +167,35 @@ format_error_message_display() {
 # =============================================================================
 # API 성공/실패 출력 공통 (call_api_*_with_parsing에서 사용)
 # =============================================================================
-# 성공 시: HTTP/success/resultCode/message 포맷 출력
+# step_name 예: "13-2. [AT-VLA-S01-028] Cluster Role Binding 확인 (GET)" → "Cluster Role Binding 확인"
+_vl_http_step_action_label() {
+    local s="${1:-}"
+    if [[ "$s" =~ ^[0-9]+-[0-9]+\.[[:space:]]*\[[^\]]+\][[:space:]]*(.+)$ ]]; then
+        s="${BASH_REMATCH[1]}"
+    fi
+    s="${s% (GET)}"
+    s="${s% (POST)}"
+    s="${s% (PUT)}"
+    printf '%s' "$s"
+}
+
+# 시나리오에서 api_get_with_status 수동 처리 시: "N-M. [AT-…] …" 한 줄만 출력 (이미지 포맷)
+vl_http_echo_step_line() {
+    local s="${1:-}"
+    [[ -n "$s" ]] && echo "  $s"
+}
+
+# 성공 시: (선택) step_line 한 줄 → header_label → HTTP/success/resultCode/message
+# step_line(5번째 인자): "N-M. [AT-…] …" 형식 (이미지와 동일하게 POST/GET 헤더 위에 출력)
 print_api_success() {
     local header_label="$1"
     local http_code="$2"
     local response_body="$3"
     local fallback_line="$4"
+    local step_line="${5:-}"
+    if [[ -n "$step_line" ]]; then
+        echo "  $step_line"
+    fi
     if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
         local success=$(echo "$response_body" | jq -r '.success // "unknown"')
         local result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
@@ -186,11 +209,16 @@ print_api_success() {
 }
 
 # 실패 시: 503/502/504 매핑, .message 추출, format_error_message_display, LAST_FAILURE_* 설정
+# step_name(4번째 인자, 선택): 실패 블록 앞에 한 줄 출력
 handle_api_failure() {
     local http_code="$1"
     local response_body="$2"
     local method_label="$3"
+    local step_name="${4:-}"
     local error_message=""
+    if [[ -n "$step_name" ]]; then
+        echo "  $step_name"
+    fi
     if command -v jq >/dev/null 2>&1 && [[ "$http_code" != "503" ]] && [[ "$http_code" != "502" ]] && [[ "$http_code" != "504" ]] && echo "$response_body" | jq -e . >/dev/null 2>&1; then
         local success=$(echo "$response_body" | jq -r '.success // "unknown"')
         local result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
@@ -371,10 +399,10 @@ call_api_put_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📮 PUT 결과:" "$http_code" "$response_body" "📮 PUT 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 PUT 결과:" "$http_code" "$response_body" "📮 PUT 성공: HTTP $http_code, $response_body" "$step_name"
         return 0
     else
-        handle_api_failure "$http_code" "$response_body" "PUT"
+        handle_api_failure "$http_code" "$response_body" "PUT" "$step_name"
         return 1
     fi
 }
@@ -483,11 +511,11 @@ call_api_post_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📮 POST 결과:" "$http_code" "$response_body" "📮 POST 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 POST 결과:" "$http_code" "$response_body" "📮 POST 성공: HTTP $http_code, $response_body" "$step_name"
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
-        handle_api_failure "$http_code" "$response_body" "POST"
+        handle_api_failure "$http_code" "$response_body" "POST" "$step_name"
         return 1
     fi
 }
@@ -513,11 +541,11 @@ call_api_post_multipart_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
-        print_api_success "📮 POST(multipart) 결과:" "$http_code" "$response_body" "📮 POST(multipart) 성공: HTTP $http_code, $response_body"
+        print_api_success "📮 POST(multipart) 결과:" "$http_code" "$response_body" "📮 POST(multipart) 성공: HTTP $http_code, $response_body" "$step_name"
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
-        handle_api_failure "$http_code" "$response_body" "POST(multipart)"
+        handle_api_failure "$http_code" "$response_body" "POST(multipart)" "$step_name"
         return 1
     fi
 }
@@ -533,10 +561,12 @@ call_api_get_with_parsing() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     # HTTP 코드에 따라 성공/실패 판단 (200, 201, 202만 성공)
     if [[ "$http_code" =~ ^(200|201|202)$ ]]; then
-        print_api_success "📮 GET 성공 → $step_name 확인 완료" "$http_code" "$response_body" "📮 GET 성공: HTTP $http_code, $step_name 확인 완료"
+        local action_label
+        action_label=$(_vl_http_step_action_label "$step_name")
+        print_api_success "📥 GET 성공 -> ${action_label} 완료" "$http_code" "$response_body" "📥 GET 성공: HTTP $http_code, ${action_label} 완료" "$step_name"
         return 0
     else
-        handle_api_failure "$http_code" "$response_body" "GET"
+        handle_api_failure "$http_code" "$response_body" "GET" "$step_name"
         return 1
     fi
 }
@@ -556,10 +586,10 @@ call_api_delete_with_parsing() {
     export LAST_HTTP_CODE="$http_code"
     # HTTP 코드에 따라 성공/실패 판단 (200, 204만 성공 - DELETE API의 일반적인 응답)
     if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        print_api_success "🗑️ DELETE 성공:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $resource_name 삭제 완료"
+        print_api_success "🗑️ DELETE 성공:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
         return 0
     else
-        handle_api_failure "$http_code" "$response_body" "DELETE"
+        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
         return 1
     fi
 }
@@ -578,10 +608,10 @@ call_api_delete_multipart_with_parsing() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     export LAST_HTTP_CODE="$http_code"
     if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        print_api_success "🗑️ DELETE(multipart) 성공:" "$http_code" "$response_body" "🗑️ DELETE(multipart) 성공: HTTP $http_code, $resource_name 삭제 완료"
+        print_api_success "🗑️ DELETE(multipart) 성공:" "$http_code" "$response_body" "🗑️ DELETE(multipart) 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
         return 0
     else
-        handle_api_failure "$http_code" "$response_body" "DELETE(multipart)"
+        handle_api_failure "$http_code" "$response_body" "DELETE(multipart)" "$step_name"
         return 1
     fi
 }

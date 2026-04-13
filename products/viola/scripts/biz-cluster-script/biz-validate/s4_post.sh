@@ -7,7 +7,7 @@ source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen4. HPA 기반 오토스케일링 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/post}"
+LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
 LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_4_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
@@ -26,25 +26,71 @@ fi
 NAMESPACE="$1"
 shift || true
 if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--deploy NAME | --label app=VALUE] [--hpa NAME] [--duration SEC]"
+  echo "사용법: $0 <NAMESPACE> [--deploy NAME | --label app=VALUE] [--hpa NAME] [--duration SEC] [--tc-report-environment|-e \"망이름\"]"
   echo "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
   exit 1
 fi
 
-DEPLOYMENT_NAME_ARG=""; LABEL_SELECTOR_ARG=""; HPA_NAME_ARG=""; DURATION=180
+DEPLOYMENT_NAME_ARG=""; LABEL_SELECTOR_ARG=""; HPA_NAME_ARG=""; DURATION=180; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --deploy|-d) DEPLOYMENT_NAME_ARG="$2"; shift 2 ;;
     --label|-l) LABEL_SELECTOR_ARG="$2"; shift 2 ;;
     --hpa) HPA_NAME_ARG="$2"; shift 2 ;;
     --duration) DURATION="$2"; shift 2 ;;
+    --tc-report-environment|-e) TC_REPORT_ENV_ARG="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 
-clear
+# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
+if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/config/ids/ids.env"
+fi
+if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
+  export TC_REPORT_POST_ENV_FROM_CLI=1
+fi
+if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+fi
+if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
+fi
+_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
+unset _REPO_ROOT
+declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
+  tc_report_prompt_run_network_post
+fi
+
+TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo "📥 시나리오 4 HPA 기반 오토스케일링 검증을 시작합니다."
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
+
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_4_post
 
 # 공통 함수들 -------------------------------------------------------
 check_hpa_conditions() {
@@ -161,6 +207,7 @@ fi
 POD_TARGET=$( kubectl get pod -n "$NAMESPACE" -l "$LABEL_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
 if [[ -z "$POD_TARGET" ]]; then
   echo "❌ 대상 파드를 찾지 못했습니다. selector=$LABEL_SELECTOR"
+  viola_tc_report_append_post "AT-VLA-S04-008" "FAIL" "대상 파드를 찾지 못했습니다. selector=$LABEL_SELECTOR"
   echo "❌ scen4. HPA 기반 오토스케일링 검증 Fail"; exit 1
 fi
 echo "- 대상 파드: $POD_TARGET (selector: $LABEL_SELECTOR)"
@@ -171,6 +218,7 @@ if [[ -z "$HPA_NAME_ARG" ]]; then
 fi
 if [[ -z "$HPA_NAME_ARG" ]]; then
   echo "❌ HPA 리소스를 찾지 못했습니다."
+  viola_tc_report_append_post "AT-VLA-S04-008" "FAIL" "HPA 리소스를 찾지 못했습니다."
   echo "❌ scen4. HPA 기반 오토스케일링 검증 Fail"; exit 1
 fi
 echo "- 대상 HPA: $HPA_NAME_ARG"
@@ -212,6 +260,7 @@ stress_pod=$( kubectl get pods -n "$NAMESPACE" -l "$LABEL_SELECTOR" --field-sele
 
 echo ""
 echo "✅ (INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+viola_tc_report_append_post "AT-VLA-S04-008" "PASS" ""
 echo ""
 
 echo "---------------------------------------------------------------------"
@@ -234,14 +283,21 @@ normal_pod=$( kubectl get pods -n "$NAMESPACE" -l "$LABEL_SELECTOR" --field-sele
 if [[ "$stress_pod" -gt "$normal_pod" ]]; then
   echo -e "\n==> 부하 후 스케일 인 확인: PASS"
   echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : PASS"
-  echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : PASS"
+  echo -e " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : PASS\n"
+  viola_tc_report_append_post "AT-VLA-S04-009" "PASS" ""
+  viola_tc_report_append_post "AT-VLA-S04-010" "PASS" ""
   echo ""
   echo -e "✅ scen4. HPA 기반 오토스케일링 검증 PASS"
+  if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+    tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+  fi
   exit 0
 else
   echo -e "\n==> 스케일 인이 감지되지 않았습니다. (부하 후 Pod 수=$stress_pod, 현재=$normal_pod)"
   echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : FAIL"
-  echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : FAIL"
+  echo -e " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : FAIL\n"
+  viola_tc_report_append_post "AT-VLA-S04-009" "FAIL" ""
+  viola_tc_report_append_post "AT-VLA-S04-010" "FAIL" ""
   echo ""
   echo -e "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
   exit 1

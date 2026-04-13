@@ -13,8 +13,19 @@ source "$PROJECT_ROOT/scripts/common/timing.sh"
 source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
 [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/logger.sh" ]] && source "${LIB_ROOT}/logger.sh"
 
-# 시나리오 단계 종료 시 호출 (인자는 vl_http·시나리오와의 호환용으로 유지)
-record_step_result() { :; }
+# TC 리포트: lib 공통 + Viola AT 맵/훅 (모든 시나리오에서 record_step_result → 리포트 연동)
+if [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/report/tc_report.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "${LIB_ROOT}/report/tc_report.sh"
+fi
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh"
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh"
+
+record_step_result() {
+    viola_tc_record_step_result_tc_report "$@"
+}
 
 # 실패 정보 수집 함수 (create/delete 공통, 중복 실패 방지)
 # message가 JSON이면 .message 추출, 아니면 format_error_message_display로 정제 후 저장
@@ -156,7 +167,7 @@ get_delete_endpoint() {
 delete_single_resource() {
     local resource_type="$1"
     local resource_name="$2"
-    local step_name="$resource_type 삭제"
+    local step_name="${3:-$resource_type 삭제}"
 
     if [[ -z "$resource_name" ]]; then
         echo -e "${RED}❌ $resource_type 이름이 지정되지 않았습니다.${NC}"

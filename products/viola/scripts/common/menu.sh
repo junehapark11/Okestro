@@ -30,6 +30,7 @@ get_scenario_script_and_func() {
         7)  [[ "$mode" == "create" ]] && echo "scenario_7_create.sh scenario_7_service_mesh_create"       || echo "scenario_7_delete.sh scenario_7_service_mesh_delete" ;;
         10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_mariadb_helm_create"     || echo "scenario_10_delete.sh scenario_10_mariadb_helm_delete" ;;
         11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_gpu_pod_load_create"    || echo "scenario_11_delete.sh scenario_11_gpu_pod_load_delete" ;;
+		90) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
         *)  echo "" ;;
     esac
 }
@@ -244,17 +245,6 @@ run_scenario_delete() {
 	_run_scenario "$scenario_number" "$scenario_name" "delete" "삭제 완료" "삭제 실패"
 }
 
-run_scenario_1() { select_scenario_action "1" "S01: 기본 리소스 생성 및 배포"; }
-run_scenario_2() { select_scenario_action "2" "S02: 배치 작업 및 스케줄"; }
-run_scenario_3() { select_scenario_action "3" "S03: 네트워크 검증"; }
-run_scenario_4() { select_scenario_action "4" "S04: HPA 오토스케일링"; }
-run_scenario_5() { select_scenario_action "5" "S05: VPA 오토스케일링"; }
-run_scenario_6() { select_scenario_action "6" "S06: 리소스 백업"; }
-run_scenario_7() { select_scenario_action "7" "S07: 서비스 메시 구성"; }
-run_scenario_10() { select_scenario_action "10" "S10: Helm 기반 MariaDB 배포/업그레이드/롤백"; }
-run_scenario_11() { select_scenario_action "11" "S11: GPU Pod 부하 테스트"; }
-
-
 menu_loop() {
 	while true; do
 		show_menu
@@ -352,12 +342,8 @@ menu_loop() {
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
 			90)
-                scen_header "비정상 dataset TC"
-                echo ">> Information : [비정상 dataset TC]는 스크립트 자동화가 없습니다."
-                echo "                 VIOLA UI 또는 수동 TC 절차에 따라 수행해주세요."
-                echo ""
-                read -rp "계속하려면 Enter를 누르세요..." _
-                ;;
+                scen_header "시나리오 #90: 비정상 dataset TC"
+                select_scenario_action "90" "시나리오 #90: 비정상 dataset TC" ;;
             91)
                 if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
                     bash "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh"

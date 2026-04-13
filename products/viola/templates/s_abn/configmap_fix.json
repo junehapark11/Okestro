@@ -1,0 +1,13 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "$ABN_CONFIGMAP_FIX",
+            "namespace": "$NAMESPACE"
+        },
+        "data": {
+            "mode": "production"
+        }
+    }
+}

@@ -1,0 +1,25 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "$ABN_POD_OVERLOAD",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "heavy-app",
+                    "image": "$IMAGE_A",
+                    "command": ["sleep", "3600"],
+                    "resources": {
+                        "requests": {
+                            "cpu": "100",
+                            "memory": "500Gi"
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

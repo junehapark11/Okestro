@@ -1,0 +1,22 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": "$ABN_SVC_PROBE_HOST",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "selector": {
+                "app": "readinessProbeHost"
+            },
+            "type": "ClusterIP",
+            "ports": [
+                {
+                    "port": 80,
+                    "targetPort": 80
+                }
+            ]
+        }
+    }
+}

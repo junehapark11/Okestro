@@ -462,39 +462,42 @@ change_token() {
     sleep 3
 }
 
-# X_PROVIDER_ID(및 Bearer 시 NAME)·노드 API로 NODE_NUM·WorkerNodeName 보조 설정
 change_provider_id() {
     local sdir="$1"
     source "$sdir/config/env.sh"
 
-    echo ""
-    echo "   >> [NOTE] 대시보드에서 X_PROVIDER_ID를 확인할 수 있습니다.(개발자 도구 활성화 필요)"
-    echo ""
-    printf '현재 X_PROVIDER_ID: %b%s%b\n' "${LIGHT_MAGENTA}" "$X_PROVIDER_ID" "${NC}"
-    echo ""
-    read -r -p "   ✏️ 새로운 X_PROVIDER_ID 입력 > " new_provider_id
+    echo -e "   [참고] 개발자 도구(F12) 켠 상태 > VIOLA 접속 && 클러스터 선택 > Network > Cluster-dashboard API"
+    echo -e "      > Header > 요청헤더 > X-Provider-Id && X_PROVIDER_NAME 값 복사\n"
+
+    echo -e "${CYAN}현재 X_PROVIDER_ID: $X_PROVIDER_ID${NC} \n"
+    read -r -p "   >> 새로운 X_PROVIDER_ID 입력 > " new_provider_id
     _step_input_handle "$new_provider_id" || return $?
     if [[ -z "$new_provider_id" ]]; then
         _print_keep_message "X_PROVIDER_ID를"
     else
+    if [[ -n "$new_provider_id" ]]; then
+        before=$(cat "$sdir/config/env.sh")
         export X_PROVIDER_ID="$new_provider_id"
         update_env_var_impl "X_PROVIDER_ID" "$new_provider_id" "$sdir/config/env.sh"
+        after=$(cat "$sdir/config/env.sh")
         echo -e "\n${GREEN}✅ X_PROVIDER_ID가 변경되었습니다:${NC} $X_PROVIDER_ID"
         log_execution "X_PROVIDER_ID 변경" "X_PROVIDER_ID를 $new_provider_id로 변경"
     fi
+    fi
     if [[ "$ENVIRONMENT" == "Bearer" ]]; then
         echo ""
-        printf '현재 X_PROVIDER_NAME: %b%s%b\n' "${LIGHT_MAGENTA}" "${X_PROVIDER_NAME:-"(empty)"}" "${NC}"
-        echo ""
-        read -r -p "   ✏️ 새로운 X_PROVIDER_NAME 입력 > " new_provider_name
+        echo -e "${CYAN}현재 X_PROVIDER_NAME: ${X_PROVIDER_NAME:-"(empty)"}${NC} \n"
+        read -r -p "   >> 새로운 X_PROVIDER_NAME 입력 > " new_provider_name
         _step_input_handle "$new_provider_name" || return $?
         if [[ -n "$new_provider_name" ]]; then
+            before=$(cat "$sdir/config/env.sh")
             export X_PROVIDER_NAME="$new_provider_name"
             if grep -q '^export X_PROVIDER_NAME=' "$sdir/config/env.sh"; then
                 update_env_var_impl "X_PROVIDER_NAME" "$new_provider_name" "$sdir/config/env.sh"
             else
                 echo "export X_PROVIDER_NAME=\"$new_provider_name\"" >> "$sdir/config/env.sh"
             fi
+            after=$(cat "$sdir/config/env.sh")
             echo -e "${GREEN}✅ X_PROVIDER_NAME가 변경되었습니다:${NC} $X_PROVIDER_NAME"
             log_execution "X_PROVIDER_NAME 변경" "X_PROVIDER_NAME를 $new_provider_name로 변경"
         else
@@ -502,10 +505,18 @@ change_provider_id() {
         fi
     fi
     if [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
-        local __saved_jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
+        local __saved_BEARER_TOKEN="$BEARER_TOKEN"
+        local __pr_mark="${PROJECT_ROOT+x}"
+        local __saved_PROJECT_ROOT="$PROJECT_ROOT"
+        export PROJECT_ROOT="$sdir"
+        # shellcheck source=/dev/null
         source "$sdir/scripts/common/vl_http.sh"
+        if [[ -n "$__pr_mark" ]]; then
+            export PROJECT_ROOT="$__saved_PROJECT_ROOT"
+        else
+            unset PROJECT_ROOT
+        fi
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
-            export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
         fi
         local resp=$(api_get_with_status "/multi-cluster/nodes" "4-1. worker_node_name (get)")
@@ -518,11 +529,51 @@ change_provider_id() {
                 elif .list then .list
                 elif .items then .items
                 else [] end')
-            local provider_nodes_json
-            provider_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
-                if $pid != "" then [.[] | select((.providerId // .provider_id // "") == $pid)] else . end')
-            local node_count
-            node_count=$(echo "$provider_nodes_json" | jq 'length')
+            # NODE_NUM: 전체 노드(control-plane 포함)를 대상으로 GET /nodes/{name} 후 NoSchedule taint 가 없는 노드만 집계
+            local all_target_nodes_json
+            all_target_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
+                if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end')
+            local worker_nodes_json
+            worker_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
+                [.[] | select((.role // "") != "control-plane")]
+                | if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end')
+            local node_count=0
+            local first_schedulable=""
+            local nname
+            while IFS= read -r nname; do
+                [[ -z "$nname" ]] && continue
+                local detail_resp
+                detail_resp=$(api_get_with_status "/nodes/${nname}" "NODE_NUM: node detail ($nname)" 2>/dev/null) || true
+                parse_api_response "$detail_resp"
+                if [[ ! "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
+                    echo -e "${YELLOW}⚠️ 노드 상세 조회 실패: $nname (HTTP ${API_PARSE_HTTP_CODE:-?}) → taint 미검사, 스케줄 가능으로 간주${NC}" >&2
+                    ((node_count++)) || true
+                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
+                        first_schedulable="$nname"
+                    fi
+                    continue
+                fi
+                local has_noschedule
+                has_noschedule=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '
+                    ((.data.data // .data // {}) | .spec.taints // [])
+                    | map((.effect // "") | ascii_downcase)
+                    | any(. == "noschedule")
+                ' 2>/dev/null)
+                if [[ -z "$has_noschedule" ]]; then
+                    echo -e "${YELLOW}⚠️ 노드 $nname taint 파싱 실패 → 스케줄 가능으로 간주${NC}" >&2
+                    ((node_count++)) || true
+                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
+                        first_schedulable="$nname"
+                    fi
+                    continue
+                fi
+                if [[ "$has_noschedule" != "true" ]]; then
+                    ((node_count++)) || true
+                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
+                        first_schedulable="$nname"
+                    fi
+                fi
+            done <<< "$(echo "$all_target_nodes_json" | jq -r '.[] | .name // empty')"
             [[ -z "$node_count" || "$node_count" -lt 0 ]] && node_count=0
             if [[ "$node_count" -ge 0 ]]; then
                 export NODE_NUM="$node_count"
@@ -531,19 +582,18 @@ change_provider_id() {
                 else
                     echo "export NODE_NUM=\"$node_count\"" >> "$sdir/config/env.sh"
                 fi
-                echo -e "\n${GREEN}✅ NODE_NUM 자동 설정:${NC} $NODE_NUM (providerId에 속한 노드 수)" >&2
+                echo -e "\n${GREEN}✅ NODE_NUM 자동 설정:${NC} $NODE_NUM (전체 노드 중 NoSchedule taint가 없는 노드 수)" >&2
             fi
-            local worker_nodes_json
-            worker_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
-                [.[] | select((.role // "") != "control-plane")]
-                | if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end')
-            local selected_worker_name
-            selected_worker_name=$(echo "$worker_nodes_json" | jq -r '.[0].name // empty')
+            local selected_worker_name="$first_schedulable"
+            if [[ -z "$selected_worker_name" ]]; then
+                selected_worker_name=$(echo "$worker_nodes_json" | jq -r '.[0].name // empty')
+            fi
             if [[ -z "$selected_worker_name" ]]; then
                 selected_worker_name=$(echo "$nodes_json" | jq -r '.[0].name // empty')
                 [[ -n "$selected_worker_name" ]] && echo -e "${YELLOW}ℹ️ control-plane이 아닌 노드 없음 → 첫 번째 노드 사용: $selected_worker_name${NC}" >&2
             fi
             if [[ -n "$selected_worker_name" ]]; then
+                before=$(cat "$sdir/config/env.sh")
                 local prev_worker_name
                 prev_worker_name=$(grep -E '^[[:space:]]*export[[:space:]]+WorkerNodeName=' "$sdir/config/env.sh" | sed -E 's/^[[:space:]]*export[[:space:]]+WorkerNodeName=\"?([^\"]*)\"?.*/\1/' | tail -1)
                 export WorkerNodeName="$selected_worker_name"
@@ -552,6 +602,7 @@ change_provider_id() {
                 else
                     echo "export WorkerNodeName=\"$selected_worker_name\"" >> "$sdir/config/env.sh"
                 fi
+                after=$(cat "$sdir/config/env.sh")
                 echo -e "\n${GREEN}✅ WORKER_NODE_NAME 자동 설정:${NC} $WorkerNodeName"
                 echo -e "\n>> 이전 값: ${prev_worker_name:-"(없음)"} → 새 값: $selected_worker_name"
             else
@@ -565,16 +616,16 @@ change_provider_id() {
             echo ""
         fi
         if [[ "$ENVIRONMENT" == "Auth" ]]; then
-            export ACCESS_TOKEN="$__saved_jwt"
-            export BEARER_TOKEN="$__saved_jwt"
+            export BEARER_TOKEN="$__saved_BEARER_TOKEN"
         fi
     else
-        echo -e "${YELLOW}⚠️ vl_http.sh 없음으로 사용자 조회 생략${NC}"
+        echo -e "${YELLOW}⚠️ vl_http.sh 없음으로 노드 자동 설정(NODE_NUM, WorkerNodeName) 생략${NC}"
     fi
     _print_env_saved_message
     source "$sdir/config/env.sh"
     sleep 5
 }
+
 
 # IMAGE_A(레지스트리 + nginx-golden 접미 보정)
 change_image_repo() {

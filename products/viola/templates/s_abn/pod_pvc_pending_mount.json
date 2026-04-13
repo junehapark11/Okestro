@@ -1,0 +1,32 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "$ABN_POD_PVC_MOUNT",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "nginx",
+                    "image": "$IMAGE_A",
+                    "volumeMounts": [
+                        {
+                            "name": "data",
+                            "mountPath": "/data"
+                        }
+                    ]
+                }
+            ],
+            "volumes": [
+                {
+                    "name": "data",
+                    "persistentVolumeClaim": {
+                        "claimName": "$ABN_PVC_INVALID_SC"
+                    }
+                }
+            ]
+        }
+    }
+}

@@ -1,0 +1,48 @@
+{
+    "value": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": "$ABN_DEPLOY_PROBE_HOST",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "replicas": 1,
+            "selector": {
+                "matchLabels": {
+                    "app": "readinessProbeHost"
+                }
+            },
+            "template": {
+                "metadata": {
+                    "labels": {
+                        "app": "readinessProbeHost"
+                    }
+                },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "nginx",
+                            "image": "$IMAGE_A",
+                            "ports": [
+                                {
+                                    "containerPort": 80,
+                                    "protocol": "TCP"
+                                }
+                            ],
+                            "readinessProbe": {
+                                "httpGet": {
+                                    "host": "192.168.1.1",
+                                    "path": "/",
+                                    "port": 80
+                                },
+                                "initialDelaySeconds": 5,
+                                "periodSeconds": 10
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

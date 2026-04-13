@@ -187,6 +187,17 @@ scenario_5_vpa_autoscaling_create() {
 	local scenario_name="5. VPA 기반 오토스케일링 검증"
 	start_scenario_common "$scenario_name" "scenario_5_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s5"
+
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		tc_report_init scenario_5
+		{
+			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export VIOLA_S5_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+		} >>"$PROJECT_ROOT/config/ids/ids.env"
+	fi
+
 	local success_stages=0
 	declare -a failed_stage_names=()
 
@@ -214,12 +225,16 @@ scenario_5_vpa_autoscaling_create() {
 	local dep_initial_ok=false
 	local dep_off_ok=false
 
+	# $6–$8: s5_auto_mat.tsv 의 AT 접미사 3자리 (001, 011, …)
 	create_and_check_deployment() {
 		local dep_name="$1"
 		local dep_template="$2"
 		local order="$3"
 		local mode_label="$4"
 		local banner_msg="$5"
+		local at_post="${6:-000}"
+		local at_get="${7:-000}"
+		local at_pod="${8:-000}"
 
 		if [[ -n "$banner_msg" ]]; then
 			echo "📋 $banner_msg"
@@ -227,7 +242,7 @@ scenario_5_vpa_autoscaling_create() {
 		fi
 
 	((step_count++))
-	local step_name="${order}-1. vpa ${mode_label} mode target - ${dep_name} deployment (post)"
+	local step_name="${order}-1. [AT-VLA-S05-${at_post}] vpa ${mode_label} mode target - ${dep_name} deployment (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_dep=$(envsubst < "$TEMPLATE_DIR/$dep_template")
@@ -246,7 +261,7 @@ scenario_5_vpa_autoscaling_create() {
 		echo ""
 
 		((step_count++))
-		step_name="${order}-2. vpa ${mode_label} mode target - ${dep_name} (get)"
+		step_name="${order}-2. [AT-VLA-S05-${at_get}] vpa ${mode_label} mode target - ${dep_name} (get)"
 		echo "📋 $step_name"
 		if ! check_deployment_exists_and_log "$dep_name" "$step_name"; then
 			return 1
@@ -255,7 +270,7 @@ scenario_5_vpa_autoscaling_create() {
 		echo ""
 
 		((step_count++))
-		step_name="${order}-3. vpa ${mode_label} mode target - ${dep_name} pod 확인 (get)"
+		step_name="${order}-3. [AT-VLA-S05-${at_pod}] vpa ${mode_label} mode target - ${dep_name} pod 확인 (get)"
 		echo "📋 $step_name"
 		if ! check_deployment_pod_running_and_log "$dep_name" "$step_name"; then
 			return 1
@@ -268,7 +283,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo ""
 
 	# Auto
-	if create_and_check_deployment "$DEPLOYMENT_AUTO_NAME" "deployment_auto.json" "1" "auto" "1.(INT-VLA-056) vpa mode 설정 - auto ) Deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_AUTO_NAME" "deployment_auto.json" "1" "auto" "1.(INT-VLA-056) vpa mode 설정 - auto ) Deployment 생성" "001" "002" "003" ; then
 		dep_auto_ok=true
 		((success_stages++))
 		echo ""
@@ -283,7 +298,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo "--------------------------------------------------"
 	echo ""
 	# Initial
-	if create_and_check_deployment "$DEPLOYMENT_INITIAL_NAME" "deployment_initial.json" "2" "initial" "2.(INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_INITIAL_NAME" "deployment_initial.json" "2" "initial" "2.(INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성" "011" "012" "013" ; then
 		dep_initial_ok=true
 		((success_stages++))
 		echo ""
@@ -298,7 +313,7 @@ scenario_5_vpa_autoscaling_create() {
 	echo "--------------------------------------------------"
 	echo ""
 	# Off
-	if create_and_check_deployment "$DEPLOYMENT_OFF_NAME" "deployment_off.json" "3" "off" "3.(INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"; then
+	if create_and_check_deployment "$DEPLOYMENT_OFF_NAME" "deployment_off.json" "3" "off" "3.(INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성" "019" "020" "021" ; then
 		dep_off_ok=true
 		((success_stages++))
 		echo ""
@@ -317,17 +332,20 @@ scenario_5_vpa_autoscaling_create() {
 	# =============================================================================
 	# 4~6. VPA 3종 생성 및 확인 (Auto, Initial, Off)
 	# =============================================================================
+	# $5–$6: s5_auto_mat.tsv AT 접미사 (004, 009, …)
 	create_and_check_vpa() {
 		local vpa_name="$1"
 		local vpa_template="$2"
 		local order="$3"
 		local mode_label="$4"
+		local at_post="${5:-000}"
+		local at_get="${6:-000}"
 
 		local vpa_post_ok=false
 		local vpa_get_ok=false
 
 	((step_count++))
-	local step_name="${order}-1. VPA(${mode_label}) 생성 (post)"
+	local step_name="${order}-1. [AT-VLA-S05-${at_post}] VPA(${mode_label}) 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_vpa=$(envsubst < "$TEMPLATE_DIR/$vpa_template")
@@ -348,7 +366,7 @@ scenario_5_vpa_autoscaling_create() {
 		sleep 60
 
 		((step_count++))
-		step_name="${order}-2. VPA(${mode_label}) 확인 (get)"
+		step_name="${order}-2. [AT-VLA-S05-${at_get}] VPA(${mode_label}) 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local vpa_resp=$(api_get_with_status "/namespaces/$NAMESPACE/verticalpodautoscalers/$vpa_name" "$step_name")
@@ -394,17 +412,17 @@ scenario_5_vpa_autoscaling_create() {
 	local step_name="4.(INT-VLA-057) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
 	echo "📋 $step_name"
 	echo ""
-	create_and_check_vpa "$VPA_AUTO_NAME" "vpa_auto.json" "4" "auto"
+	create_and_check_vpa "$VPA_AUTO_NAME" "vpa_auto.json" "4" "auto" "004" "005"
 
 	local step_name="5.(INT-VLA-066) vpa mode 설정 - initial"
 	echo "📋 $step_name"
 	echo ""
-	create_and_check_vpa "$VPA_INITIAL_NAME" "vpa_initial.json" "5" "initial"
+	create_and_check_vpa "$VPA_INITIAL_NAME" "vpa_initial.json" "5" "initial" "009" "010"
 
 	local step_name="6.(INT-VLA-071) vpa mode 설정 - Off"
 	echo "📋 $step_name"
 	echo ""
-	create_and_check_vpa "$VPA_OFF_NAME" "vpa_off.json" "6" "off"
+	create_and_check_vpa "$VPA_OFF_NAME" "vpa_off.json" "6" "off" "017" "018"
 
 	# =============================================================================
 	# 시나리오 종료 및 요약 (상위 단계 기준 성공/실패 집계)
@@ -432,6 +450,13 @@ scenario_5_vpa_autoscaling_create() {
 
 	local _success=0
 	[[ $failure_count -eq 0 ]] && _success=1
+
+	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		if tc_report_write_final; then
+			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+			echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+		fi
+	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
 

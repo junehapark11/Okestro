@@ -21,6 +21,17 @@ scenario_6_backup_and_schedule_create() {
 	local scenario_name="6. 백업/복원 및 스케줄 백업 확인 "
 	start_scenario_common "$scenario_name" "scenario_6_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s6"
+
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		tc_report_init scenario_6
+		{
+			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export VIOLA_S6_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+		} >>"$PROJECT_ROOT/config/ids/ids.env"
+	fi
+
 	local success_stages=0
 	declare -a failed_stage_names=()
 
@@ -224,12 +235,15 @@ scenario_6_backup_and_schedule_create() {
 # 백업/스케줄 백업 확인을 위한 configmap 생성
 # =============================================================================
 	# ConfigMap 생성 (POST) + 확인(GET)
+	# $3,$4: s6_auto_mat.tsv AT 접미사 (기본 001/002 — 백업 확인 리소스)
 	create_and_check_configmap() {
 		local order_prefix="$1"   # 예: 1
 		local cm_name="$2"
+		local at_post="${3:-001}"
+		local at_get="${4:-002}"
 
 		((step_count++))
-		local step_name="${order_prefix}-1. 백업 확인용 ConfigMap 생성 (post)"
+		local step_name="${order_prefix}-1. [AT-VLA-S06-${at_post}] 백업 확인용 ConfigMap 생성 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local body_cm=$(CONFIGMAP_NAME="$cm_name" envsubst < "$TEMPLATE_DIR/config.json")
@@ -247,7 +261,7 @@ scenario_6_backup_and_schedule_create() {
 		echo ""
 
 		((step_count++))
-		step_name="${order_prefix}-2. 백업 확인용 ConfigMap 확인 (get)"
+		step_name="${order_prefix}-2. [AT-VLA-S06-${at_get}] 백업 확인용 ConfigMap 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name")
@@ -290,12 +304,15 @@ scenario_6_backup_and_schedule_create() {
 # =============================================================================
 
 	# 단계 2: 백업 생성 (POST) 및 확인(GET)
+	# $3,$4: s6_auto_mat — 백업 생성 003/004
 	create_and_check_backup() {
 		local order_prefix="$1"   # 예: 2
 		local backup_name="$2"
+		local at_post="${3:-003}"
+		local at_get="${4:-004}"
 
 		((step_count++))
-		local step_name="${order_prefix}-1. 백업 생성 (post)"
+		local step_name="${order_prefix}-1. [AT-VLA-S06-${at_post}] 백업 생성 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local body_backup=$(BACKUP_NAME="$backup_name" NAMESPACE="$NAMESPACE" envsubst < "$TEMPLATE_DIR/backup.json")
@@ -312,7 +329,7 @@ scenario_6_backup_and_schedule_create() {
 		echo ""
 		
 		((step_count++))
-		step_name="${order_prefix}-2. 백업 확인 (get)"
+		step_name="${order_prefix}-2. [AT-VLA-S06-${at_get}] 백업 확인 (get)"
 		echo "📋 $step_name"
 		
 		local endpoint="/management/backups/$backup_name?backupType=Namespace"
@@ -396,7 +413,7 @@ scenario_6_backup_and_schedule_create() {
 		local backup_name="$3"
 
 		((step_count++))
-		local step_name="${order_prefix}-1. 복원 수행 준비 - configmap 리소스 삭제 (delete)"
+		local step_name="${order_prefix}-1. [AT-VLA-S06-005] 복원 수행 준비 - configmap 리소스 삭제 (delete)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name" "$cm_name"; then
@@ -412,7 +429,7 @@ scenario_6_backup_and_schedule_create() {
 		echo ""
 		
 		((step_count++))
-		step_name="${order_prefix}-2. 복원 수행 (post)"
+		step_name="${order_prefix}-2. [AT-VLA-S06-006] 복원 수행 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local body_restore=$(BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" envsubst < "$TEMPLATE_DIR/restore.json")
@@ -440,7 +457,7 @@ scenario_6_backup_and_schedule_create() {
 		echo ""
 		
 		((step_count++))
-		step_name="${order_prefix}-3. 복원 수행 (get)"
+		step_name="${order_prefix}-3. [AT-VLA-S06-007] 복원 수행 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		sleep 5
@@ -498,7 +515,7 @@ scenario_6_backup_and_schedule_create() {
 		echo ""
 		
 		((step_count++))
-		step_name="${order_prefix}-4. 복원 결과, configmap 리소스 확인 (get)"
+		step_name="${order_prefix}-4. [AT-VLA-S06-008] 복원 결과, configmap 리소스 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local r_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name")
@@ -552,7 +569,7 @@ scenario_6_backup_and_schedule_create() {
 
 	# 4-1 delete 기존 ConfigMap
 	((step_count++))
-	local step_name="4-1. 스케줄 백업 확인을 위해 이전에 생성한 configmap 리소스 삭제 (delete)"
+	local step_name="4-1. [AT-VLA-S06-005] 스케줄 백업 확인을 위해 이전에 생성한 configmap 리소스 삭제 (DELETE)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIGMAP_NAME" "$step_name" "$CONFIGMAP_NAME"; then
@@ -570,7 +587,7 @@ scenario_6_backup_and_schedule_create() {
 	# 4-2 post 스케줄용 ConfigMap
 	if [[ "$stage4_ok" == true ]]; then
 		((step_count++))
-		step_name="4-2. 스케줄 백업 확인용 ConfigMap 생성 (post)"
+		step_name="4-2. [AT-VLA-S06-009] 스케줄 백업 확인용 ConfigMap 생성 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local body_cm=$(CONFIGMAP_NAME="$cm_name_inline" envsubst < "$TEMPLATE_DIR/config.json")
@@ -591,7 +608,7 @@ scenario_6_backup_and_schedule_create() {
 	# 4-3 get 스케줄용 ConfigMap 확인
 	if [[ "$stage4_ok" == true ]]; then
 		((step_count++))
-		step_name="4-3. 스케줄 백업 확인용 ConfigMap 확인 (get)"
+		step_name="4-3. [AT-VLA-S06-010] 스케줄 백업 확인용 ConfigMap 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name")
@@ -635,7 +652,7 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
-		local step_name="5-1. 스케줄 백업 생성 (post)"
+		local step_name="5-1. [AT-VLA-S06-011] 스케줄 백업 생성 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local now_min=$(date +%M)
@@ -660,7 +677,7 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
-		step_name="5-2. 스케줄 백업 확인 (get)"
+		step_name="5-2. [AT-VLA-S06-012] 스케줄 백업 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		sleep 3
@@ -730,7 +747,7 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
-		step_name="5-4. 스케줄 백업에 의해 생성된 백업 파일 확인 (get)"
+		step_name="5-4. [AT-VLA-S06-013] 스케줄 백업에 의해 생성된 백업 파일 확인 (get)"
 		echo "📋 $step_name"
 		echo ""
 		start_step_timer "$step_name"
@@ -827,21 +844,25 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-1. 스케줄 복원 수행 준비 - 리소스 삭제 (delete)"
+		step_name="6-1. [AT-VLA-S06-014] 스케줄 복원 수행 준비 - 리소스 삭제 (delete)"
 		echo "📋 $step_name"
+		start_step_timer "$step_name"
 		if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name" "$cm_name_inline"; then
+			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			echo "  🎉 $step_name 완료"
 		else
+			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			echo "  ❌ $step_name 실패"
 			stage6_ok=false
 		fi
-		fi
+	fi
 
 	echo ""
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-2. 스케줄 백업에 의해 생성된 백업파일 복원 수행 (post)"
+		step_name="6-2. [AT-VLA-S06-015] 스케줄 백업에 의해 생성된 백업파일 복원 수행 (post)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 
@@ -858,8 +879,11 @@ scenario_6_backup_and_schedule_create() {
 				fi
 			fi
 			s6_print_restore_create_detail_from_body "$post_body"
+			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			echo "  🎉 $step_name 완료"
 		else
+			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			echo "  ❌ $step_name 실패"
 			stage6_ok=false
 			fi
@@ -869,7 +893,7 @@ scenario_6_backup_and_schedule_create() {
 	echo ""
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-3. 스케줄 복원 수행 (get)"
+		step_name="6-3. [AT-VLA-S06-016] 스케줄 복원 수행 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		sleep 5
@@ -927,7 +951,7 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-4. 스케줄 복원 결과 리소스 확인 (get)"
+		step_name="6-4. [AT-VLA-S06-017] 스케줄 복원 결과 리소스 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 		local r_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name")
@@ -983,6 +1007,13 @@ scenario_6_backup_and_schedule_create() {
 
 	local _success=0
 	[[ $failure_stages -eq 0 ]] && _success=1
+
+	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		if tc_report_write_final; then
+			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+			echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+		fi
+	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
 

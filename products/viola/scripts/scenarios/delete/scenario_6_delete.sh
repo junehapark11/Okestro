@@ -22,6 +22,7 @@ TEMPLATE_DIR="$S6_TEMPLATE_DIR"
 delete_backup_multi_cluster() {
 	local backup_name="$1"
 	local use_schedule_restore="${2:-false}"
+	local step_name_record="${3:-Backup 삭제}"
 
 	if [[ -z "$backup_name" ]]; then
 		echo "❌ Backup 이름이 지정되지 않았습니다."
@@ -36,19 +37,20 @@ delete_backup_multi_cluster() {
 	else
 		body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" envsubst < "$S6_TEMPLATE_DIR/backup_delete.json")
 	fi
-	start_step_timer "Backup 삭제"
-	if call_api_delete_with_parsing "/management/backups" "Backup 삭제" "$backup_name" "$body_json"; then
-		record_step_result "Backup 삭제" "true" "$(end_step_timer "Backup 삭제")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+	start_step_timer "$step_name_record"
+	if call_api_delete_with_parsing "/management/backups" "$step_name_record" "$backup_name" "$body_json"; then
+		record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		return 0
 	else
-		record_failure "Backup 삭제" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "Backup 삭제" "false" "$(end_step_timer "Backup 삭제")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+		record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		return 1
 	fi
 }
 
 delete_backup_schedule_multi_cluster() {
 	local schedule_name="$1"
+	local step_name_record="${2:-BackupSchedule 삭제}"
 
 	if [[ -z "$schedule_name" ]]; then
 		echo "❌ BackupSchedule 이름이 지정되지 않았습니다."
@@ -58,13 +60,13 @@ delete_backup_schedule_multi_cluster() {
 	fi
 
 	local body_sch=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_NAME="$schedule_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" envsubst < "$S6_TEMPLATE_DIR/schedule_backup_delete.json")
-	start_step_timer "BackupSchedule 삭제"
-	if call_api_delete_with_parsing "/management/backup-schedules" "BackupSchedule 삭제" "$schedule_name" "$body_sch"; then
-		record_step_result "BackupSchedule 삭제" "true" "$(end_step_timer "BackupSchedule 삭제")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+	start_step_timer "$step_name_record"
+	if call_api_delete_with_parsing "/management/backup-schedules" "$step_name_record" "$schedule_name" "$body_sch"; then
+		record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		return 0
 	else
-		record_failure "BackupSchedule 삭제" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "BackupSchedule 삭제" "false" "$(end_step_timer "BackupSchedule 삭제")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+		record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		return 1
 	fi
 }
@@ -76,6 +78,13 @@ delete_backup_schedule_multi_cluster() {
 scenario_6_backup_and_schedule_delete() {
 	local scenario_name="6. 백업/복원 및 스케줄 백업 확인  - 리소스 삭제"
 	start_scenario_common "$scenario_name" "scenario_6_delete" "delete"
+
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		export TC_REPORT_CONSOLE_ONLY=1
+		unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+	else
+		unset TC_REPORT_CONSOLE_ONLY
+	fi
 
 	# 리소스 ID 로드
 	if ! load_resource_ids; then
@@ -152,10 +161,7 @@ scenario_6_backup_and_schedule_delete() {
 		resources_to_delete+=("4:Backup:$schedule_backup_restore_name")
 	fi
 
-	# 그룹 판정 플래그 구성
 	local total_items=${#resources_to_delete[@]}
-	local -a stage_ok
-	for ((i=0; i<total_items; i++)); do stage_ok[$i]=true; done
 
 	for resource_info in "${resources_to_delete[@]}"; do
 		local step_number="${resource_info%%:*}"
@@ -163,20 +169,46 @@ scenario_6_backup_and_schedule_delete() {
 		local resource_type="${resource_type_info%%:*}"
 		local resource_name="${resource_type_info##*:}"
 
-		((step_count++))
+		local at_suffix=""
+		local res_label=""
+		case "${step_number}:${resource_type}" in
+			"1:ConfigMap") at_suffix="020"; res_label="ConfigMap(스케줄용)" ;;
+			"2:Backup") at_suffix="018"; res_label="백업" ;;
+			"3:BackupSchedule") at_suffix="019"; res_label="스케줄 백업" ;;
+			"4:Backup") at_suffix="021"; res_label="스케줄 산출 백업" ;;
+			*) at_suffix=""; res_label="$resource_type" ;;
+		esac
+
+		local step_get=""
+		local step_delete=""
+		if [[ -n "$at_suffix" ]]; then
+			local at_id="AT-VLA-S06-$at_suffix"
+			local tc_id=""
+			if viola_tc_lookup_at "$at_id"; then
+				tc_id="$VIOLA_TC_LOOKUP_TC_ID"
+			fi
+			local tc_paren=""
+			[[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
+			step_get="${step_number}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
+			step_delete="${step_number}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
+		else
+			step_get="${step_number}-1. ${res_label} 삭제 전 존재 확인 (GET)"
+			step_delete="${step_number}-2. ${res_label} 삭제 (DELETE)"
+		fi
 
 		if [[ -z "$resource_name" ]]; then
 			((failure_count++))
 			record_failure "$resource_type 삭제" "422" "리소스 이름이 정의되지 않음: $resource_type"
-			echo "❌ ${step_number}단계 $resource_type: 이름이 정의되지 않음"
-			stage_ok[$((step_number-1))]=false
+			echo -e "\n ${RED}❌ ${step_number}단계 $resource_type: 이름이 정의되지 않음${NC}\n "
 			echo ""
 			echo "--------------------------------------------------"
 			echo ""
 			continue
 		fi
 
-		echo "📋 ${step_number}단계: $resource_type 삭제"
+		echo "📋 ${step_number}단계: ${res_label} 삭제"
+
+		((step_count++))
 
 		# 존재 확인용 엔드포인트 계산
 		local api_check_endpoint=""
@@ -187,8 +219,7 @@ scenario_6_backup_and_schedule_delete() {
 			*)
 				((failure_count++))
 				record_failure "$resource_type 삭제" "" "지원하지 않는 리소스 타입: $resource_type"
-				echo "❌ ${step_number}단계 지원하지 않는 리소스 타입: $resource_type"
-				stage_ok[$((step_number-1))]=false
+				echo -e "\n ${RED}❌ ${step_number}단계 지원하지 않는 리소스 타입: $resource_type${NC}\n "
 				echo ""
 				echo "--------------------------------------------------"
 				echo ""
@@ -196,8 +227,11 @@ scenario_6_backup_and_schedule_delete() {
 				;;
 		esac
 
-		# 리소스 존재 확인
-		local check_response=$(api_get_with_status "$api_check_endpoint" "$resource_type 존재 확인")
+		local timestamp_get
+		timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+		start_step_timer "$step_get"
+		local check_response
+		check_response=$(api_get_with_status "$api_check_endpoint" "$step_get")
 		parse_api_response "$check_response"
 		local check_http_code="$API_PARSE_HTTP_CODE"
 		local check_body="$API_PARSE_RESPONSE_BODY"
@@ -214,24 +248,32 @@ scenario_6_backup_and_schedule_delete() {
 		fi
 
 		if [[ "$check_success" == "true" ]]; then
-			# 삭제 실행
+			vl_http_echo_step_line "$step_get"
+			echo "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료 "
+			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
+			echo ""
+
 			local delete_ok=false
 			case "$resource_type" in
 				ConfigMap)
-					start_step_timer "$resource_type 삭제"
-					if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$resource_name" "$resource_type 삭제" "$resource_name"; then
+					start_step_timer "$step_delete"
+					if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$resource_name" "$step_delete" "$resource_name"; then
+						record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 						delete_ok=true
+					else
+						record_failure "$step_delete" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+						record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 					fi
 					;;
 				Backup)
 					local use_schedule="false"
 					[[ "$resource_name" == "$schedule_backup_restore_name" ]] && use_schedule="true"
-					if delete_backup_multi_cluster "$resource_name" "$use_schedule"; then
+					if delete_backup_multi_cluster "$resource_name" "$use_schedule" "$step_delete"; then
 						delete_ok=true
 					fi
 					;;
 				BackupSchedule)
-					if delete_backup_schedule_multi_cluster "$resource_name"; then
+					if delete_backup_schedule_multi_cluster "$resource_name" "$step_delete"; then
 						delete_ok=true
 					fi
 					;;
@@ -239,21 +281,21 @@ scenario_6_backup_and_schedule_delete() {
 
 			if [[ "$delete_ok" == true ]]; then
 				((success_count++))
-				echo "✅ ${step_number}단계 $resource_type 삭제 완료: $resource_name"
+				echo -e "\n ${GREEN}✅ ${step_number}단계 ${res_label} 삭제 완료: $resource_name${NC}\n "
 			else
 				((failure_count++))
-				echo "❌ ${step_number}단계 $resource_type 삭제 실패: $resource_name"
-				record_failure "$resource_type 삭제" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-				stage_ok[$((step_number-1))]=false
+				echo -e "\n ${RED}❌ ${step_number}단계 ${res_label} 삭제 실패: $resource_name${NC}\n "
 			fi
 		else
 			((failure_count++))
-			local err_msg=$(echo "$check_body" | jq -r '.message // empty' 2>/dev/null)
+			vl_http_echo_step_line "$step_get"
+			record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$check_http_code" "$check_body" "$timestamp_get"
+			local err_msg
+			err_msg=$(echo "$check_body" | jq -r '.message // empty' 2>/dev/null)
 			[[ -z "$err_msg" || "$err_msg" == "null" ]] && err_msg="$resource_type가 존재하지 않음"
-			record_failure "$resource_type 삭제" "$check_http_code" "$err_msg"
-			echo "❌ ${step_number}단계 $resource_type가 존재하지 않음: $resource_name"
+			record_failure "$step_get" "$check_http_code" "$err_msg"
+			echo -e "\n ${RED}❌ ${step_number}단계 $resource_type가 존재하지 않음: $resource_name${NC}\n "
 			echo "  >> GET 확인 실패: HTTP $check_http_code: $err_msg"
-			stage_ok[$((step_number-1))]=false
 		fi
 
 		echo ""
@@ -323,6 +365,8 @@ scenario_6_backup_and_schedule_delete() {
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	print_scenario_result "$scenario_name" "$scenario_duration" "$step_count" "$success_count" "$failure_count"
+
+	unset TC_REPORT_CONSOLE_ONLY
 
 	local _success=0
 	[[ $failure_count -eq 0 ]] && _success=1

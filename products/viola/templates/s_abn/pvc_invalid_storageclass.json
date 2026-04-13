@@ -1,0 +1,23 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            "name": "$ABN_PVC_INVALID_SC",
+            "namespace": "$NAMESPACE",
+            "labels": {}
+        },
+        "spec": {
+            "resources": {
+                "requests": {
+                    "storage": "10Gi"
+                }
+            },
+            "accessModes": [
+                "ReadWriteMany"
+            ],
+            "volumeMode": "Filesystem",
+            "storageClassName": "t"
+        }
+    }
+}

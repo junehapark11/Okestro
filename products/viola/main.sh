@@ -114,6 +114,12 @@ if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/menu.sh"
 fi
 
+## 통합 파이프라인 (메뉴 [92] run_pipeline_wizard)
+if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh"
+fi
+
 # 최종 점검: 여전히 없으면 오류 안내 후 종료
 if ! declare -f menu_loop >/dev/null 2>&1; then
     echo -e "${RED}❌ menu_loop 함수를 로드하지 못했습니다.${NC}"

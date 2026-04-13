@@ -3,6 +3,8 @@
 # 통합 파이프라인 — 단계 실행·오케스트레이션 (Deploy에서 source)
 # 공통: pipeline-env.sh (env·SSH·rsync 등)
 # 메뉴(92): pipeline_precheck_confirm 후 1)[pre]~[3] · 2)post 검증 · 3)뒤로
+# Biz post 성공 후 TC 리포트 자동 rsync: TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST=1 로 끔
+# (92) 2)에서 run 폴더를 고르면 Deploy→Biz→post→Deploy leaf 동기화(전체 pull 대신 해당 폴더만)
 # API 시나리오(create/delete)는 메인 메뉴에서 수행, (92)의 2)는 Biz post만
 # menu.sh(92) 가 run_pipeline_wizard 호출
 # =============================================================================
@@ -21,6 +23,20 @@ if ! declare -f init_logging >/dev/null 2>&1; then
 	fi
 	unset _PL_LOGGER_LIB
 fi
+
+# 통합 레포 automation-unified/logs/viola/pipeline (products/viola/logs/pipeline 아님)
+# LOG_PIPELINE_DIR 이 절대경로로 설정된 경우만 그대로 사용
+pipeline_session_log_dir() {
+	if [[ -n "${LOG_PIPELINE_DIR:-}" && "$LOG_PIPELINE_DIR" == /* ]]; then
+		printf '%s\n' "$LOG_PIPELINE_DIR"
+		return 0
+	fi
+	local _repo_root
+	_repo_root="$(cd "${PIPELINE_PROJECT_ROOT}/../.." 2>/dev/null && pwd)" || return 1
+	local _lr="${LOG_ROOT:-$_repo_root/logs}"
+	[[ "$_lr" == /* ]] || _lr="$_repo_root/logs"
+	printf '%s\n' "$_lr/viola/pipeline"
+}
 
 # run_pipeline_wizard [pre]~[3] tee 세션: init_logging 성공 시 1, finalize에서 0으로 복귀
 _PIPELINE_PRE3_LOGGING_ACTIVE=0
@@ -400,11 +416,13 @@ pipeline_step_harbor_push() {
 	return 0
 }
 
-#  Biz: post 스크립트 (Deploy 측 콘솔·SSH 스트림을 logs/pipeline 에 tee — Biz 서버의 logs/post 는 별도)
+#  Biz: post 스크립트 (Deploy 측 콘솔·SSH 스트림을 automation-unified/logs/viola/pipeline 에 tee — Biz 서버의 logs/post 는 별도)
+# $4: TC run leaf (Deploy/Biz 공통 logs/viola/reports/<leaf>) — 비어 있으면 기존 동작
 pipeline_step_post_script() {
 	local root="$1"
 	local post_script="$2"
 	local ns="$3"
+	local tc_leaf="${4:-}"
 
 	if [[ -z "$post_script" ]]; then
 		return 0
@@ -413,19 +431,52 @@ pipeline_step_post_script() {
 	if ! remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")"; then
 		return 1
 	fi
+	local biz_au="${remote_proj%/products/viola}"
+	if [[ "$biz_au" == "$remote_proj" ]]; then
+		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
+		return 1
+	fi
+	local remote_reports="${biz_au}/logs/viola/reports"
+	local au_root local_reports
+	au_root="$(cd "$root/../.." && pwd)"
+	local_reports="${au_root}/logs/viola/reports"
+
 	local qr
 	qr="$(printf '%q' "$remote_proj")"
 	local qns
 	qns="$(printf '%q' "$ns")"
 	local post_path="scripts/biz-cluster-script/biz-validate/${post_script}"
-	local remote_line="cd $qr && set -a && source config/env.sh && set +a && bash $post_path $qns"
+	local remote_export=""
+	if [[ -n "$tc_leaf" ]]; then
+		if ! command -v rsync >/dev/null 2>&1; then
+			echo -e "   ${RED:-}❌ TC run 폴더 동기화에 rsync 가 필요합니다.${NC:-}" >&2
+			return 1
+		fi
+		local rd="${remote_reports}/${tc_leaf}"
+		echo -e "\n   ${CYAN}━━ Deploy → Biz: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
+		if ! pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$rd")"; then
+			return 1
+		fi
+		if ! pipeline_rsync_tc_report_leaf_to_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
+			return 1
+		fi
+		remote_export="export TC_REPORT_RUN_DIR=$(printf '%q' "$rd") TC_REPORT_RAW_TSV=$(printf '%q' "$rd/raw_steps.tsv") TC_REPORT_FINAL_CSV=$(printf '%q' "$rd/final_by_tc.csv") TC_REPORT_API_CSV=$(printf '%q' "$rd/api_result.csv") TC_REPORT_POST_CSV=$(printf '%q' "$rd/post_result.csv") && "
+	fi
+	local remote_line="${remote_export}cd $qr && set -a && source config/env.sh && set +a"
+	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+		remote_line+=" && export TC_REPORT_ENVIRONMENT=$(printf '%q' "$TC_REPORT_ENVIRONMENT") TC_REPORT_POST_ENV_FROM_CLI=1"
+	fi
+	remote_line+=" && bash $post_path $qns"
 
 	local _post_log_active=0
 	if declare -f init_logging >/dev/null 2>&1 && declare -f end_logging >/dev/null 2>&1; then
 		local _pts="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 		local _post_base="${post_script%.sh}"
 		_post_base="${_post_base//[^a-zA-Z0-9_.-]/_}"
-		if init_logging "${root}/logs/pipeline/pipeline_post_${_post_base}_${_pts}.log" "Biz post: ${post_script} (ns=${ns})"; then
+		local _plog
+		_plog="$(pipeline_session_log_dir)" || _plog="${PIPELINE_PROJECT_ROOT}/logs/pipeline"
+		mkdir -p "$_plog" || true
+		if init_logging "${_plog}/pipeline_post_${_post_base}_${_pts}.log" "Biz post: ${post_script} (ns=${ns})"; then
 			_post_log_active=1
 		fi
 	fi
@@ -446,6 +497,35 @@ pipeline_step_post_script() {
 		echo -e "\n ${CYAN}ℹ️  Deploy 측 post 세션 로그: ${CURRENT_LOG_FILE}${NC}"
 	fi
 	echo -e "\n ${GREEN}✅ 시나리오 별 POST 검증 완료${NC}"
+
+	# Biz → Deploy TC 리포트 (선택 run leaf 만 또는 전체)
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" && "${TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST:-0}" != "1" ]]; then
+		if [[ -n "$tc_leaf" ]]; then
+			echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
+			if command -v rsync >/dev/null 2>&1 && pipeline_rsync_tc_report_leaf_from_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
+				echo -e "   ${GREEN}✅ Deploy 의 logs/viola/reports/${tc_leaf} 에 반영되었습니다.${NC}"
+			elif ! command -v rsync >/dev/null 2>&1; then
+				echo -e "   ${YELLOW}⚠️  rsync 가 없어 run 폴더 동기화를 건너뜁니다.${NC}"
+			else
+				echo -e "   ${YELLOW}⚠️  TC run rsync 실패 — SSH/경로 확인${NC}"
+			fi
+		else
+			local _pull_sh="${__PIPELINE_THIS}/../report/pull_tc_report_from_biz.sh"
+			if [[ -f "$_pull_sh" && -n "${BIZ_SSH_HOST:-}" && -n "${BIZ_SSH_USER:-}" && -n "${BIZ_TOOL_ROOT:-}" ]]; then
+				echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 동기화 (rsync logs/viola/reports 전체) ━━${NC}"
+				if command -v rsync >/dev/null 2>&1 && bash "$_pull_sh"; then
+					echo -e "   ${GREEN}✅ TC 리포트가 Deploy 의 logs/viola/reports 에 반영되었습니다.${NC}"
+				elif ! command -v rsync >/dev/null 2>&1; then
+					echo -e "   ${YELLOW}⚠️  rsync 가 없어 자동 동기화를 건너뜁니다. 수동: bash ${_pull_sh}${NC}"
+				else
+					echo -e "   ${YELLOW}⚠️  TC 리포트 rsync 실패 — SSH/경로 확인 후 수동 실행: bash ${_pull_sh}${NC}"
+				fi
+			elif [[ ! -f "$_pull_sh" ]]; then
+				echo -e "   ${YELLOW}⚠️  pull 스크립트 없음: ${_pull_sh}${NC}" >&2
+			fi
+		fi
+	fi
+
 	return 0
 }
 
@@ -457,7 +537,10 @@ _pipeline_wizard_run_pre3() {
 	_PIPELINE_PRE3_LOGGING_ACTIVE=0
 	if declare -f init_logging >/dev/null 2>&1 && declare -f end_logging >/dev/null 2>&1; then
 		local _pw_ts="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
-		if init_logging "${root}/logs/pipeline/pipeline_${_pw_ts}.log" "Docker, Helm 이미지 ➜  Harbor push"; then
+		local _plog
+		_plog="$(pipeline_session_log_dir)" || _plog="${PIPELINE_PROJECT_ROOT}/logs/pipeline"
+		mkdir -p "$_plog" || true
+		if init_logging "${_plog}/pipeline_${_pw_ts}.log" "Docker, Helm 이미지 ➜  Harbor push"; then
 			_PIPELINE_PRE3_LOGGING_ACTIVE=1
 		fi
 	fi
@@ -518,8 +601,29 @@ _pipeline_wizard_run_post_only() {
 		return 1
 	fi
 
+	# TC 리포트 environment 컬럼 — Biz post 가 실행되는 망 (Enter=내부망, 또는 ids.env·create 시 값은 post 스크립트에서 재입력 가능)
+	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+		echo ""
+		read -r -p "   ➜ TC 리포트 실행 환경(망) — Biz 기준 (예: 운영망, 개발망 / Enter=내부망) > " _pw_tc_env
+		[[ -n "${_pw_tc_env// }" ]] && export TC_REPORT_ENVIRONMENT="$_pw_tc_env"
+	fi
+
+	local _tc_sync_leaf="${PIPELINE_TC_REPORT_SYNC_LEAF:-}"
+	if [[ -z "$_tc_sync_leaf" ]]; then
+		if ! pipeline_prompt_select_tc_report_folder "$root" _tc_sync_leaf; then
+			read -rp "계속하려면 Enter..." _
+			return 1
+		fi
+	fi
+
 	echo -e "\n   ${GREEN}→ Biz post: ${post_f} (namespace: ${NAMESPACE})${NC}"
-	if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE"; then
+	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+		echo -e "   ${CYAN}   (TC_REPORT_ENVIRONMENT=${TC_REPORT_ENVIRONMENT})${NC}"
+	fi
+	if [[ -n "$_tc_sync_leaf" ]]; then
+		echo -e "   ${CYAN}   (TC run 동기화: logs/viola/reports/${_tc_sync_leaf})${NC}"
+	fi
+	if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$_tc_sync_leaf"; then
 		read -rp "계속하려면 Enter..." _
 		return 1
 	fi

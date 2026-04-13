@@ -1,0 +1,32 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "$ABN_POD_READONLY",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "writer",
+                    "image": "$IMAGE_A",
+                    "command": ["sh", "-c", "echo test > /mnt/data/test.txt"],
+                    "volumeMounts": [
+                        {
+                            "name": "data-vol",
+                            "mountPath": "/mnt/data",
+                            "readOnly": true
+                        }
+                    ]
+                }
+            ],
+            "volumes": [
+                {
+                    "name": "data-vol",
+                    "emptyDir": {}
+                }
+            ]
+        }
+    }
+}

@@ -490,3 +490,102 @@ pipeline_select_and_rsync_docker_helm_archives() {
 	PIPELINE_LAST_ARCHIVE_COPIED="$m"
 	return 0
 }
+
+# =============================================================================
+# TC 리포트 run 폴더: Deploy logs/viola/reports ↔ Biz (통합 파이프라인 post)
+# 비대화형: PIPELINE_TC_REPORT_SYNC_LEAF=<폴더명> (빈 값이면 동기화 안 함)
+# =============================================================================
+
+pipeline_rsync_tc_report_leaf_to_biz() {
+	local local_base="$1"
+	local leaf="$2"
+	local remote_reports="$3"
+	local target port ssh_opts src
+	target="$(pipeline_biz_ssh_target)" || return 1
+	port="${BIZ_SSH_PORT:-22}"
+	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
+	src="${local_base%/}/$leaf/"
+	if [[ ! -d "${src%/}" ]]; then
+		echo -e "   ${RED:-}❌ 로컬 TC run 폴더 없음: ${src%/}${NC:-}" >&2
+		return 1
+	fi
+	# shellcheck disable=SC2086
+	rsync -az -e "ssh $ssh_opts -p $port" "$src" "${target}:${remote_reports}/${leaf}/" || return 1
+	return 0
+}
+
+pipeline_rsync_tc_report_leaf_from_biz() {
+	local local_base="$1"
+	local leaf="$2"
+	local remote_reports="$3"
+	local target port ssh_opts
+	target="$(pipeline_biz_ssh_target)" || return 1
+	port="${BIZ_SSH_PORT:-22}"
+	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
+	mkdir -p "${local_base%/}/$leaf" || return 1
+	# shellcheck disable=SC2086
+	rsync -az -e "ssh $ssh_opts -p $port" "${target}:${remote_reports}/${leaf}/" "${local_base%/}/$leaf/" || return 1
+	return 0
+}
+
+# $1: viola PROJECT_ROOT  $2: 출력 변수명 (문자열 이름, printf -v 로 대입)
+pipeline_prompt_select_tc_report_folder() {
+	local viola_root="$1"
+	local out_var="${2:-PIPELINE_SELECTED_TC_REPORT_LEAF}"
+	local base repo_root
+	repo_root="$(cd "$viola_root/../.." && pwd)" || return 1
+	base="$repo_root/logs/viola/reports"
+	mkdir -p "$base" 2>/dev/null || true
+
+	if [[ ! -t 0 ]]; then
+		printf -v "$out_var" '%s' "${PIPELINE_TC_REPORT_SYNC_LEAF:-}"
+		return 0
+	fi
+
+	echo -e "\n   ${CYAN:-}━━ TC 리포트 동기화 여부 선택 ━━${NC:-}\n"
+	echo -e "   [INFO] 아래의 폴더 리스트는 Deploy서버의 logs/viola/reports 경로의 폴더 리스트 입니다."
+	echo -e "    	  폴더 선택 시, post script 수행 후 생성된 report를 선택한 report 폴더와 result를 Deploy 서버에 동기화합니다.\n"
+	local -a dirs=()
+	local d sorted
+	shopt -s nullglob
+	for d in "$base"/*; do
+		[[ -d "$d" ]] && dirs+=("$(basename "$d")")
+	done
+	shopt -u nullglob
+
+	sorted=()
+	while IFS= read -r line; do
+		[[ -n "$line" ]] && sorted+=("$line")
+	done < <(printf '%s\n' "${dirs[@]}" | sort)
+	dirs=("${sorted[@]}")
+
+	if [[ ${#dirs[@]} -eq 0 ]]; then
+		echo "   (하위 폴더 없음) 0 = 동기화 안 함"
+		read -r -p "   ➜ 선택 [0] > " sel || true
+		sel="${sel:-0}"
+		if [[ "$sel" != "0" ]]; then
+			echo -e "   ${RED:-}❌ 폴더가 없습니다. create 단계 후 logs/viola/reports 를 확인하세요.${NC:-}" >&2
+			return 1
+		fi
+		printf -v "$out_var" '%s' ""
+		return 0
+	fi
+
+	local i
+	for ((i = 0; i < ${#dirs[@]}; i++)); do
+		echo "     $((i + 1))) ${dirs[$i]}"
+	done
+	echo -e "     0) post script 수행 후 생성된 report를 deploy서버의 report 폴더와 result를 동기화 안 합니다. (Biz 서버 에서만 run log 생성)\n"
+	read -r -p "   ➜ 번호 > " sel || true
+	sel="${sel:-0}"
+	if [[ "$sel" == "0" ]]; then
+		printf -v "$out_var" '%s' ""
+		return 0
+	fi
+	if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > ${#dirs[@]})); then
+		echo -e "   ${RED:-}❌ 잘못된 번호${NC:-}" >&2
+		return 1
+	fi
+	printf -v "$out_var" '%s' "${dirs[$((sel - 1))]}"
+	return 0
+}

@@ -7,7 +7,7 @@ source "$PROJECT_ROOT/scripts/common/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen1. 기본 리소스 생성 및 배포 자동화 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/post}"
+LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
 LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_1_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
@@ -18,11 +18,12 @@ fi
 NAMESPACE="$1"
 shift || true
 
-# 옵션 파싱: --deploy/-d, --label/-l, --mount/-m, --prefix/-p
+# 옵션 파싱: --deploy/-d, --label/-l, --mount/-m, --prefix/-p, --tc-report-environment/-e (리포트 environment 컬럼)
 DEPLOYMENT_NAME_ARG=""
 LABEL_SELECTOR_ARG=""
 MOUNT_PATH_ARG=""
 PREFIX_ARG=""
+TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --deploy|-d)
@@ -33,14 +34,64 @@ while [[ $# -gt 0 ]]; do
       MOUNT_PATH_ARG="$2"; shift 2 ;;
     --prefix|-p)
       PREFIX_ARG="$2"; shift 2 ;;
+    --tc-report-environment|-e)
+      TC_REPORT_ENV_ARG="$2"; shift 2 ;;
     *)
       shift ;;
   esac
 done
 
 # 사전 조건 안내
-clear
+# SSH/파이프라인 등에서 TERM 미설정 시 clear 가 경고 출력 — 기본값으로 한 번만 시도
+
+# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
+if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/config/ids/ids.env"
+fi
+if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
+  export TC_REPORT_POST_ENV_FROM_CLI=1
+fi
+if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+fi
+if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
+fi
+_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
+unset _REPO_ROOT
+declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
+  tc_report_prompt_run_network_post
+fi
+
+TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo "📥 시나리오 1 리소스 생성 완료 후, 배포 리소스 검증을 시작합니다."
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
+echo ""
+
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_1_post
 
 # ids.env 또는 kubectl로 대상 리소스/라벨/경로 결정
 DEPLOYMENT_NAME="${DEPLOYMENT_NAME_ARG}"
@@ -127,8 +178,8 @@ compare_value() {
   fi
 }
 
-# 1. (BQA-T158) nginx deployment 에 pv, pvc 적용 확인
-echo "📋 1. (INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인"
+# 1. (BQA-T158) nginx deployment 에 pv, pvc 적용 확인 — AT-VLA-S01-019
+echo "📋 1. (INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인"
 
 PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
 if [ "${#PODS[@]}" -lt 2 ]; then
@@ -161,9 +212,11 @@ echo "     - $test_txt2"
 echo ""
 
 if [[ "$test_txt1" == "$test_txt2" ]]; then
-  echo "(INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인: PASS"
+  echo "(INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-019" "PASS" ""
 else
-  echo "(INT-VLA-012) nginx deployment 에 pv, pvc 적용 확인: FAIL"
+  echo "(INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-019" "FAIL" "pv/pvc 공유 파일 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -173,8 +226,8 @@ echo ""
 echo "---------------------------------------"
 echo ""
 
-# 2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인
-echo "2. (INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인"
+# 2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인 — AT-VLA-S01-020
+echo "2. (INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인"
 
 POD_NAME="$POD1"
 
@@ -217,9 +270,11 @@ res_sec_2=$(compare_value "password" "$ACT_PASSWORD" "$PASSWORD_EXPECTED" | tr -
 echo ""
 
 if [[ "$res_cfg_1" == "PASS" && "$res_cfg_2" == "PASS" && "$res_sec_1" == "PASS" && "$res_sec_2" == "PASS" ]]; then
-  echo "(INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인: PASS"
+  echo "(INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-020" "PASS" ""
 else
-  echo "(INT-VLA-013) nginx deployment 에 secret, configmap 적용 확인: FAIL"
+  echo "(INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-020" "FAIL" "configmap/secret pod 환경변수 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -232,8 +287,8 @@ echo ""
 # 3. (BQA-T160) service  account 접근확인
 # 4. (BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 
-echo "3. (INT-VLA-014) service  account 접근확인"
-echo "4. (INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+echo "3. (INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인"
+echo "4. (INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 echo ""
 
 SERVICEACCOUNT="${SERVICEACCOUNT_NAME_COMPUTED:-$LABEL_VALUE}"
@@ -248,11 +303,15 @@ echo ">> pods 권한: get=$auth_get, watch=$auth_watch, list=$auth_list"
 echo ""
 
 if [[ "$auth_get" == "yes" && "$auth_watch" == "yes" && "$auth_list" == "yes" ]]; then
-  echo "(INT-VLA-014) service  account 접근확인 : PASS"
-  echo "(INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인 : PASS"
+  echo "(INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-021" "PASS" ""
+  viola_tc_report_append_post "AT-VLA-S01-023" "PASS" ""
 else
-  echo "(INT-VLA-014) service  account 접근확인 : FAIL"
-  echo "(INT-VLA-016) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인 : FAIL"
+  echo "(INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-021" "FAIL" "sa pod 권한"
+  viola_tc_report_append_post "AT-VLA-S01-023" "FAIL" "sa pod 권한"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -262,8 +321,8 @@ echo ""
 echo "---------------------------------------"
 echo ""
 
-# 5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인
-echo "5. (INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+# 5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인 — AT-VLA-S01-022
+echo "5. (INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
 echo ""
 
 auth_get2=$( kubectl auth can-i get deploy --as=system:serviceaccount:$NAMESPACE:$SERVICEACCOUNT --namespace=$NAMESPACE)
@@ -274,9 +333,11 @@ echo ">> service account($SERVICEACCOUNT)가 $NAMESPACE 내의 deployment에 대
 echo ">> deploy 권한: get=$auth_get2, watch=$auth_watch2, list=$auth_list2" #no no no가 나와야함
 echo ""
 if [[ "$auth_get2" == "no" && "$auth_watch2" == "no" && "$auth_list2" == "no" ]]; then
-  echo "(INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-022" "PASS" ""
 else
-  echo "(INT-VLA-015) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-022" "FAIL" "deploy 권한 기대와 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -286,8 +347,8 @@ echo ""
 echo "---------------------------------------"
 echo ""
 
-# 6. (BQA-T163) auto healing 확인
-echo "6. (INT-VLA-017) auto healing 확인 "
+# 6. (BQA-T163) auto healing 확인 — AT-VLA-S01-024
+echo "6. (INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 "
 echo ""
 
 OLD_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
@@ -391,11 +452,13 @@ else
    kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
 fi
 
-echo""
+echo ""
 if [[ "$result_1" == "pass" && "$result_2" == "pass" && "$result_3" == "pass" && "$result_4" == "pass" ]]; then
-  echo "(INT-VLA-017) auto healing 확인 : PASS"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : PASS"
+  viola_tc_report_append_post "AT-VLA-S01-024" "PASS" ""
 else
-  echo "(INT-VLA-017) auto healing 확인 : FAIL"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "auto healing 부분 실패"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
   exit 1
@@ -405,8 +468,8 @@ echo ""
 echo "---------------------------------------"
 echo ""
 
-# 7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인
-echo "7. (INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인"
+# 7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인 — AT-VLA-S01-029
+echo "7. (INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인"
 
 echo " 7.1. 임시 네임스페이스 생성"
 NAMESPACE2="test-namespace"
@@ -423,9 +486,11 @@ auth_list3=$( kubectl auth can-i list pods --as=system:serviceaccount:$NAMESPACE
 echo ">> pods(@$NAMESPACE2) 권한: get=$auth_get3, watch=$auth_watch3, list=$auth_list3"
 
 if [[ "$auth_get3" == "yes" && "$auth_watch3" == "no" && "$auth_list3" == "yes" ]]; then
-  echo "(INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인: PASS"
+  echo "(INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-029" "PASS" ""
 else
-  echo "(INT-VLA-021) service account에 cluster role, cluster role binding 적용 확인: FAIL"
+  echo "(INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-029" "FAIL" "다른 ns pod 권한 기대와 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
    kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
@@ -441,5 +506,9 @@ echo "---------------------------------------"
 echo ""
 
 echo "✅ scen1. 기본 리소스 생성 및 배포 자동화 완료 (모든 검증 PASS)"
+
+if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+fi
 
 exit 0

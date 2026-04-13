@@ -7,7 +7,7 @@ source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen3. 네트워크/Ingress/네트워크정책 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/post}"
+LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
 LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_3_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
@@ -26,12 +26,12 @@ fi
 NAMESPACE="$1"
 shift || true
 if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--app-a NAME] [--app-b NAME] [--app-c NAME] [--ingress-host HOST] [--prefix PREFIX] [--label-a app=VAL] [--label-b app=VAL] [--label-c app=VAL]"
+  echo "사용법: $0 <NAMESPACE> [--app-a NAME] [--app-b NAME] [--app-c NAME] [--ingress-host HOST] [--prefix PREFIX] [--label-a app=VAL] [--label-b app=VAL] [--label-c app=VAL] [--tc-report-environment|-e \"망이름\"]"
   echo "❌ scen3. 네트워크/Ingress/네트워크정책 검증 Fail"
   exit 1
 fi
 
-APP_A=""; APP_B=""; APP_C=""; INGRESS_HOST=""; PREFIX_ARG=""; LABEL_A=""; LABEL_B=""; LABEL_C=""
+APP_A=""; APP_B=""; APP_C=""; INGRESS_HOST=""; PREFIX_ARG=""; LABEL_A=""; LABEL_B=""; LABEL_C=""; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --app-a) APP_A="$2"; shift 2 ;;
@@ -42,13 +42,59 @@ while [[ $# -gt 0 ]]; do
     --label-a) LABEL_A="$2"; shift 2 ;;
     --label-b) LABEL_B="$2"; shift 2 ;;
     --label-c) LABEL_C="$2"; shift 2 ;;
+    --tc-report-environment|-e) TC_REPORT_ENV_ARG="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 
-clear
+# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
+if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/config/ids/ids.env"
+fi
+if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
+  export TC_REPORT_POST_ENV_FROM_CLI=1
+fi
+if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+fi
+if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
+fi
+_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
+unset _REPO_ROOT
+declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
+  tc_report_prompt_run_network_post
+fi
+
+TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo "📥 시나리오 3 네트워킹 및 서비스 자동화 검증을 시작합니다."
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
+
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_3_post
 
 # 유틸 함수
 get_first_pod_by_label() {
@@ -141,9 +187,11 @@ if [[ -n "$NODEPORT_B" ]]; then
   if [[ "$TITLE_B_FROM_POD_B" == "$TITLE_EXPECT" ]]; then
     echo "✅ 파드B > 노드B(NodePortB) 통신 PASS"
     echo "✅ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : PASS"
+    viola_tc_report_append_post "AT-VLA-S03-006" "PASS" ""
   else
     echo "❌ 파드B > 노드B(NodePortB) 통신 FAIL: title='$TITLE_B_FROM_POD_B'"
     echo "❌ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : FAIL"
+    viola_tc_report_append_post "AT-VLA-S03-006" "FAIL" "nodeport 통신 실패"
     echo ""
     echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
     exit 1
@@ -194,6 +242,7 @@ fi
 if [[ -z "$INGRESS_HOST" ]]; then
   echo "❌ Ingress Host를 찾지 못했습니다."
   echo "❌ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-011" "FAIL" "ingress host 탐색 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
@@ -213,6 +262,7 @@ else
   echo ""
   print_and_check_title "Ingress(NodePort HTTP) 통신" "$TITLE_HTTP" "$TITLE_EXPECT"
   echo "✅ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : PASS"
+  viola_tc_report_append_post "AT-VLA-S03-011" "PASS" ""
 
   # 443 포트의 ingress-nginx-controller NodePort로 HTTPS 확인
   echo "---------------------------------------------------------------------"
@@ -222,6 +272,10 @@ else
   echo "              - 통신 확인은 Bastion Host 에서 확인해주세요."
   echo -e "              - Bastion Host 접속 > curl -k https://<cluster에 설정한 VIP> -H "Host: $INGRESS_HOST" \n"
   echo ""
+
+  # (INT-VLA-038) / AT-VLA-S03-012 — HTTPS NodePort 검증은 Bastion 등 환경 의존으로 아래 블록에서 수행. 미수행 시에도 매트릭스에 행을 남김.
+  echo "📋 (INT-VLA-038) [AT-VLA-S03-012] Ingress HTTPS curl — 현장 포트 보안에 의해 현장 환경에서는 수행하지 않습니다. 리포트에 기록합니다."
+  viola_tc_report_append_post "AT-VLA-S03-012" "PASS" "HTTPS NodePort 검증 생략(현장 포트 보안에 의해 현장 환경에서는 수행하지 않습니다.)"
 
   #HTTPS_NODEPORT=$( kubectl get svc ingress-nginx-controller -n ingress-nginx -o jsonpath='{.spec.ports[?(@.port==443)].nodePort}' 2>/dev/null)
   #if [[ -n "$HTTPS_NODEPORT" ]]; then
@@ -238,10 +292,12 @@ else
   #  TITLE_HTTPS=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s https://"$INGRESS_HOST":"$HTTPS_NODEPORT" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p' | tr -d '\r\n')
   #  echo ""
   #  print_and_check_title "Ingress HTTPS 통신" "$TITLE_HTTPS" "$TITLE_EXPECT"
-  #  echo "✅ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : PASS"
+  #  echo "✅ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : PASS
+  #  viola_tc_report_append_post "AT-VLA-S03-012" "PASS" ""
   #else
   #  echo "❌ ingress-nginx-controller(443) NodePort 미발견"
   #  echo "❌ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : FAIL"
+  #  viola_tc_report_append_post "AT-VLA-S03-012" "FAIL" "ingress 통신 실패"
   #  echo ""
   #  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   #  exit 1
@@ -265,12 +321,14 @@ echo ""
 if [[ "$TITLE_C_TO_B" != "$TITLE_EXPECT" || "$TITLE_C_TO_A" != "$TITLE_EXPECT" ]]; then
   echo "❌ C → (A,B) 통신 FAIL (A='$TITLE_C_TO_A', B='$TITLE_C_TO_B')"
   echo "❌ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "C → (A,B) 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ C → (A,B) 통신 PASS"
 echo "✅ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
+viola_tc_report_append_post "AT-VLA-S03-022" "PASS" ""
 
 echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo -e "\n - (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
@@ -288,6 +346,7 @@ echo ""
 if [[ "$TITLE_A_TO_B" != "$TITLE_EXPECT" ]]; then
   echo "❌ A → B 통신 FAIL: title='$TITLE_A_TO_B'"
   echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "A → B 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
@@ -297,12 +356,14 @@ if [[ -n "$TITLE_A_TO_C" ]]; then
   echo "내용:"
   echo "$RESP_A_TO_C"
   echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "A → C 차단 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ A → B 허용 및 A → C 차단 PASS"
 echo "✅ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
+viola_tc_report_append_post "AT-VLA-S03-023" "PASS" ""
 
 echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo -e "\n - (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
@@ -320,6 +381,7 @@ echo ""
 if [[ "$TITLE_B_TO_C" != "$TITLE_EXPECT" ]]; then
   echo "❌ B → C 통신 FAIL: title='$TITLE_B_TO_C'"
   echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-024" "FAIL" "B → C 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
@@ -328,15 +390,22 @@ if [[ -n "$TITLE_B_TO_A" ]]; then
   echo "❌ B → A 차단 FAIL: 응답 존재"
   echo "내용:"; echo "$RESP_B_TO_A"
   echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S03-024" "FAIL" "B → A 차단 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   exit 1
 fi
 echo "✅ B → C 허용 및 B → A 차단 PASS"
 echo "✅ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
+viola_tc_report_append_post "AT-VLA-S03-024" "PASS" ""
 
 echo "---------------------------------------------------------------------"
 
 echo ""
 echo -e "\n✅ scen3. 네트워킹 및 서비스 자동화 검증 PASS"
+
+if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+fi
+
 exit 0

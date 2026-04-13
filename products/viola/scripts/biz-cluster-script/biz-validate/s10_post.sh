@@ -8,7 +8,7 @@ source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen10. Helm 기반 MariaDB 배포 사후 점검 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/post}"
+LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
 LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_10_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
@@ -25,7 +25,7 @@ fi
 
 # 입력 파라미터
 NAMESPACE_IN="$1"; shift || true
-RELEASE_ARG=""; SECRET_ARG=""; SC_ARG=""; TIMEOUT_ARG="120"; LABEL_ARG=""
+RELEASE_ARG=""; SECRET_ARG=""; SC_ARG=""; TIMEOUT_ARG="120"; LABEL_ARG=""; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --release|-r) RELEASE_ARG="$2"; shift 2 ;;
@@ -33,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --storage-class|-c) SC_ARG="$2"; shift 2 ;;
     --timeout|-t) TIMEOUT_ARG="$2"; shift 2 ;;
     --label|-l)   LABEL_ARG="$2"; shift 2 ;;
+    --tc-report-environment|-e) TC_REPORT_ENV_ARG="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -46,12 +47,38 @@ JOB_NAME_EFF="${JOB_ARG:-${JOB_NAME:-}}"
 LABEL_SELECTOR="${LABEL_ARG:-app.kubernetes.io/instance=$RELEASE_NAME}"
 
 if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--release NAME] [--secret NAME] [--storage-class NAME] [--timeout SEC] [--label key=value]"
+  echo "사용법: $0 <NAMESPACE> [--release NAME] [--secret NAME] [--storage-class NAME] [--timeout SEC] [--label key=value] [--tc-report-environment|-e \"망이름\"]"
   echo "❌ scen10. Helm 기반 MariaDB 배포 사후 점검 Fail"; exit 1
 fi
 
-clear
+# 본 검증 전 실행 환경(망) 입력 (TC 리포트 연동 시 TSV 경로용 ids.env 로드)
+if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/config/ids/ids.env"
+fi
+if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
+  export TC_REPORT_POST_ENV_FROM_CLI=1
+fi
+if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S10_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S10_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
+fi
+_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
+unset _REPO_ROOT
+declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
+  tc_report_prompt_run_network_post
+fi
+
+TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo "📥 시나리오 10 리소스 생성 완료 후, Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 확인 검증을 시작합니다."
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
 
 pass_all=true

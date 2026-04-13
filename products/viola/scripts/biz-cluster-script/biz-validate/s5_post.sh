@@ -8,7 +8,7 @@ source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen5. VPA 기반 오토스케일링 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/post}"
+LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
 LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_5_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
@@ -27,26 +27,72 @@ fi
 NAMESPACE="$1"
 shift || true
 
-VPA_AUTO_ARG=""; VPA_INITIAL_ARG=""; VPA_OFF_ARG=""; DURATION=180
+VPA_AUTO_ARG=""; VPA_INITIAL_ARG=""; VPA_OFF_ARG=""; DURATION=180; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --duration) DURATION="$2"; shift 2 ;;
     --vpa-auto) VPA_AUTO_ARG="$2"; shift 2 ;;
     --vpa-initial) VPA_INITIAL_ARG="$2"; shift 2 ;;
     --vpa-off) VPA_OFF_ARG="$2"; shift 2 ;;
+    --tc-report-environment|-e) TC_REPORT_ENV_ARG="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 
 if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--vpa-auto NAME] [--vpa-initial NAME] [--vpa-off NAME] [--duration SEC]"
+  echo "사용법: $0 <NAMESPACE> [--vpa-auto NAME] [--vpa-initial NAME] [--vpa-off NAME] [--duration SEC] [--tc-report-environment|-e \"망이름\"]"
   echo "❌ scen5. VPA 기반 오토스케일링 검증 Fail"
   exit 1
 fi
 
-clear
+# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
+if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/config/ids/ids.env"
+fi
+if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
+  export TC_REPORT_POST_ENV_FROM_CLI=1
+fi
+if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+fi
+if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
+elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
+  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
+fi
+_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
+unset _REPO_ROOT
+declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
+  tc_report_prompt_run_network_post
+fi
+
+TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo "📥 시나리오 5 VPA 기반 오토스케일링 검증을 시작합니다."
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
+
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_5_post
 
 # 공통 함수 -------------------------------------------------------
 convert_mem() { # 메모리 단위를 Mi로 단순 변환 표현
@@ -334,12 +380,17 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_A" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (INT-VLA-057) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : FAIL"
+  echo -e "❌ (INT-VLA-057) vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-004" "FAIL" "VPA Recommendation 조회 실패"
+  viola_tc_report_append_post "AT-VLA-S05-005" "FAIL" "VPA Recommendation 조회 실패"
+  echo ""
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 echo ""
-echo -e "\n ✅ (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-004" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-005" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -363,11 +414,17 @@ POD1=$(echo "$PODS_A" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_A")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (INT-VLA-056) Deployment  생성 : FAIL"
+  echo -e "❌ (INT-VLA-056) Deployment  생성 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-001" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-002" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-003" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 else
   echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
-  echo -e "\n ✅ (INT-VLA-056) Deployment  생성 : PASS"
+  echo -e "\n ✅ (INT-VLA-056) Deployment  생성 : PASS\n"
+  viola_tc_report_append_post "AT-VLA-S05-001" "PASS" ""
+  viola_tc_report_append_post "AT-VLA-S05-002" "PASS" ""
+  viola_tc_report_append_post "AT-VLA-S05-003" "PASS" ""
 fi
 
 echo -e "\n---------------------------------------------------------------------"
@@ -386,7 +443,8 @@ echo " -> stress tools을 활용한 memory 트래픽 과부하 "
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 
 run_stress_ng_and_monitor "$NAMESPACE" "$POD1" "$DURATION"
-echo -e "\n ✅ (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo -e "\n ✅ (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-006" "PASS" ""
 
 echo "---------------------------------------------------------------------"
 
@@ -397,7 +455,8 @@ echo "$RECO_RETEST_OUT"
 
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : FAIL"
+  echo -e "❌ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-007" "FAIL" "VPA Recommendation 재조회 실패"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
@@ -405,6 +464,7 @@ read cpu_before mem_before < <(get_target_values "$VPA_JSON_A")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_A_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
 echo -e "\n ✅ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : PASS"
+viola_tc_report_append_post "AT-VLA-S05-007" "PASS" ""
 
 echo "---------------------------------------------------------------------"
 
@@ -412,10 +472,11 @@ echo -e "\n-6) (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recomm
  kubectl delete pod "$POD1" -n "$NAMESPACE"
 sleep 40
 NEW_POD=$( kubectl get pods -n "$NAMESPACE" -l "$label_a" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
-[[ -z "$NEW_POD" ]] && echo "❌ 새로 생성된 Pod을 찾지 못했습니다." && exit 1
+[[ -z "$NEW_POD" ]] && echo -e "❌ 새로 생성된 Pod을 찾지 못했습니다.\n" && viola_tc_report_append_post "AT-VLA-S05-008" "FAIL" "새로 생성된 Pod을 찾지 못했습니다." && exit 1
 echo "새로 생성된 Pod: $NEW_POD"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD" "$NAMESPACE" "$AUTO_NAME"
-echo -e "\n ✅ (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-008" "PASS" ""
 
 echo "---------------------------------------------------------------------"
 
@@ -453,11 +514,15 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_B" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (INT-VLA-066) vpa mode 설정 - initial : FAIL"
+  echo -e "❌ (INT-VLA-066) vpa mode 설정 - initial : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-009" "FAIL" "VPA Recommendation 조회 실패"
+  viola_tc_report_append_post "AT-VLA-S05-010" "FAIL" "VPA Recommendation 조회 실패"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ""
-echo -e "\n ✅ (INT-VLA-066) vpa mode 설정 - initial : PASS"
+echo -e "\n ✅ (INT-VLA-066) vpa mode 설정 - initial : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-009" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-010" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -466,7 +531,7 @@ echo " - deployment recommendation 값 확인"
 
 label_b="app=$DEPLOYMENT_INITIAL_NAME"
 PODS_B=$( kubectl get pods -n "$NAMESPACE" -l "$label_b" -o jsonpath='{.items[*].metadata.name}')
-[[ -z "$PODS_B" ]] && echo "❌ 해당 Deployment의 Pod이 없습니다." && exit 1
+[[ -z "$PODS_B" ]] && echo -e "❌ 해당 Deployment의 Pod이 없습니다.\n" && viola_tc_report_append_post "AT-VLA-S05-011" "FAIL" "해당 Deployment의 Pod이 없습니다." && viola_tc_report_append_post "AT-VLA-S05-012" "FAIL" "해당 Deployment의 Pod이 없습니다." && viola_tc_report_append_post "AT-VLA-S05-013" "FAIL" "해당 Deployment의 Pod이 없습니다." && exit 1
 
 for POD in $PODS_B; do
   echo -e "\nPod: $POD"
@@ -482,12 +547,18 @@ POD2=$(echo "$PODS_B" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_B")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : FAIL"
+  echo -e "❌ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-011" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-012" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-013" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
 
-echo -e "\n ✅ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-011" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-012" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-013" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -496,7 +567,7 @@ echo " -> stress tools을 활용한 memory 트래픽 과부하"
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD2" "$DURATION"
 echo -e "\n ✅ (INT-VLA-068) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
-
+viola_tc_report_append_post "AT-VLA-S05-014" "PASS" ""
 echo -e "\n---------------------------------------------------------------------"
 
 echo -e "\n-4) (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인"
@@ -505,15 +576,16 @@ RECO_RETEST_OUT=$(print_vpa_recommendation "$VPA_JSON_B_RETEST" 2>/dev/null)
 echo "$RECO_RETEST_OUT"
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : FAIL"
+  echo -e "❌ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-015" "FAIL" "VPA Recommendation 재조회 실패"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 read cpu_before mem_before < <(get_target_values "$VPA_JSON_B")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_B_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
-echo -e "\n ✅ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : PASS"
-
+echo -e "\n ✅ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : PASS \n"
+viola_tc_report_append_post "AT-VLA-S05-015" "PASS" ""
 echo -e "\n---------------------------------------------------------------------"
 
 echo -e "\n-5) (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
@@ -521,7 +593,7 @@ scale_deployment "$NAMESPACE" "$DEPLOYMENT_INITIAL_NAME" 2
 sleep 20
 
 NEW_POD_B=$( kubectl get pods -n "$NAMESPACE" -l "$label_b" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
-[[ -z "$NEW_POD_B" ]] && echo "❌ 새로 생성된 Pod을 찾지 못했습니다." && exit 1
+[[ -z "$NEW_POD_B" ]] && echo -e "❌ 새로 생성된 Pod을 찾지 못했습니다.\n" && viola_tc_report_append_post "AT-VLA-S05-016" "FAIL" "새로 생성된 Pod을 찾지 못했습니다." && exit 1
 
 pod_yaml=$( kubectl get pod "$NEW_POD_B" -n "$NAMESPACE" -o yaml)
 container=$(echo "$pod_yaml" | grep 'name:' | awk '{print $2}' | head -n1)
@@ -533,7 +605,8 @@ echo ""
 printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\n" "$container" "$cpu_req" "$mem_req" "$mem_req_mi"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_B" "$NAMESPACE" "$INIT_NAME"
 
-echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-016" "PASS" ""
 echo -e "\n---------------------------------------------------------------------"
 
 # ----------------------------------------------------------------------------
@@ -559,13 +632,16 @@ RECO_OUT=$(print_vpa_recommendation "$VPA_JSON_C" 2>/dev/null)
 echo "$RECO_OUT"
 if [[ -z "$RECO_OUT" ]]; then
   echo "❌ VPA Recommendation 조회 실패"
-  echo "❌ (INT-VLA-071) vpa mode 설정 - Off : FAIL"
+  echo -e "❌ (INT-VLA-071) vpa mode 설정 - Off : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-017" "FAIL" "VPA Recommendation 조회 실패"
+  viola_tc_report_append_post "AT-VLA-S05-018" "FAIL" "VPA Recommendation 조회 실패"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 echo ""
-echo -e "\n ✅ (INT-VLA-071) vpa mode 설정 - Off : PASS"
-
+echo -e "\n ✅ (INT-VLA-071) vpa mode 설정 - Off : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-017" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-018" "PASS" ""
 echo -e "\n---------------------------------------------------------------------"
 
 echo -e "\n-2) (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"
@@ -573,7 +649,7 @@ echo " - deployment recommendation 값 확인"
 
 label_c="app=$DEPLOYMENT_OFF_NAME"
 PODS_C=$( kubectl get pods -n "$NAMESPACE" -l "$label_c" -o jsonpath='{.items[*].metadata.name}')
-[[ -z "$PODS_C" ]] && echo "❌ 해당 Deployment의 Pod이 없습니다." && exit 1
+[[ -z "$PODS_C" ]] && echo -e "❌ 해당 Deployment의 Pod이 없습니다.\n" && viola_tc_report_append_post "AT-VLA-S05-019" "FAIL" "해당 Deployment의 Pod이 없습니다." && viola_tc_report_append_post "AT-VLA-S05-020" "FAIL" "해당 Deployment의 Pod이 없습니다." && viola_tc_report_append_post "AT-VLA-S05-021" "FAIL" "해당 Deployment의 Pod이 없습니다." && exit 1
 
 for POD in $PODS_C; do
   echo -e "\nPod: $POD"
@@ -589,12 +665,18 @@ POD3=$(echo "$PODS_C" | awk '{print $1}')
 read rec_cpu rec_mem < <(get_target_values "$VPA_JSON_C")
 if [[ -z "$rec_cpu" && -z "$rec_mem" ]]; then
   echo "❌ Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
-  echo "❌ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : FAIL"
+  echo -e "❌ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-019" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-020" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
+  viola_tc_report_append_post "AT-VLA-S05-021" "FAIL" "Pod Recommendation(Target) 조회 실패 (VPA Target 비어있음)"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 echo ">> Recommendation(Target): CPU=$rec_cpu, Memory=$rec_mem"
 
-echo -e "\n ✅ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : PASS"
+echo -e "\n ✅ (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-019" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-020" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S05-021" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -602,7 +684,8 @@ echo -e "\n-3) (INT-VLA-073) vpa mode 설정 - Off) 검증용 트래픽 과부�
 echo " -> stress tools을 활용한 memory 트래픽 과부하"
 echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD3" "$DURATION"
-echo -e "\n ✅ (INT-VLA-073) vpa mode 설정 - Off ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
+echo -e "\n ✅ (INT-VLA-073) vpa mode 설정 - Off ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-022" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -613,14 +696,16 @@ echo "$RECO_RETEST_OUT"
 
 if [[ -z "$RECO_RETEST_OUT" ]]; then
   echo "❌ VPA Recommendation 재조회 실패"
-  echo "❌ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : FAIL"
+  echo -e "❌ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : FAIL \n"
+  viola_tc_report_append_post "AT-VLA-S05-023" "FAIL" "VPA Recommendation 재조회 실패"
   echo "❌ scen5. VPA 오토스케일링 검증 Fail"; exit 1
 fi
 
 read cpu_before mem_before < <(get_target_values "$VPA_JSON_C")
 read cpu_after mem_after < <(get_target_values "$VPA_JSON_C_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
-echo -e "\n ✅ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : PASS\n"
+viola_tc_report_append_post "AT-VLA-S05-023" "PASS" ""
 
 echo -e "\n---------------------------------------------------------------------"
 
@@ -629,7 +714,7 @@ scale_deployment "$NAMESPACE" "$DEPLOYMENT_OFF_NAME" 2
 sleep 20
 
 NEW_POD_C=$( kubectl get pods -n "$NAMESPACE" -l "$label_c" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
-[[ -z "$NEW_POD_C" ]] && echo "❌ 새로 생성된 Pod을 찾지 못했습니다." && exit 1
+[[ -z "$NEW_POD_C" ]] && echo -e "❌ 새로 생성된 Pod을 찾지 못했습니다.\n" && viola_tc_report_append_post "AT-VLA-S05-024" "FAIL" "새로 생성된 Pod을 찾지 못했습니다." && exit 1
 
 pod_yaml=$( kubectl get pod "$NEW_POD_C" -n "$NAMESPACE" -o yaml)
 container=$(echo "$pod_yaml" | grep 'name:' | awk '{print $2}' | head -n1)
@@ -642,8 +727,12 @@ printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_C" "$NAMESPACE" "$OFF_NAME"
 
 echo -e "\n ✅ (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
+viola_tc_report_append_post "AT-VLA-S05-024" "PASS" ""
 echo -e "\n---------------------------------------------------------------------"
 
 echo ""
 echo -e "\n✅ scen5. VPA 기반 오토스케일링 검증 PASS"
+if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+fi
 exit 0

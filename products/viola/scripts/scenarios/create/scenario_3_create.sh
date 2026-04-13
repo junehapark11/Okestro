@@ -98,6 +98,16 @@ scenario_3_network_resources_create() {
 	start_scenario_common "$scenario_name" "scenario_3_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s3"
 
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		tc_report_init scenario_3
+		{
+			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export VIOLA_S3_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+		} >>"$PROJECT_ROOT/config/ids/ids.env"
+	fi
+
     # 포맷팅 유틸 (실패 상세 출력 시 메시지 축약 및 리소스명 표시)
 	shorten_message() {
 		local msg="$1"
@@ -232,7 +242,7 @@ scenario_3_network_resources_create() {
 	# 1-1. Deployment 생성 1 (post)
 	# -----------------------------------------------------------------------------
 	((step_count++))
-	local step_name="1-1. Deployment 생성 1 (post)"
+	local step_name="1-1. [AT-VLA-S03-001] Deployment 생성 1 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_deploy1=$(envsubst < "$TEMPLATE_DIR/deployment1.json")
@@ -253,7 +263,7 @@ scenario_3_network_resources_create() {
 
 	# 1-2. Deployment 생성 2 (post)
 	((step_count++))
-	step_name="1-2. Deployment 생성 2 (post)"
+	step_name="1-2. [AT-VLA-S03-001] Deployment 생성 2 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_deploy2=$(envsubst < "$TEMPLATE_DIR/deployment2.json")
@@ -273,7 +283,7 @@ scenario_3_network_resources_create() {
 
 	# 1-3. Deployment 목록 확인 (get)
 	((step_count++))
-	step_name="1-3. Deployment 목록 확인 (get)"
+	step_name="1-3. [AT-VLA-S03-002] Deployment 목록 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 
@@ -327,7 +337,7 @@ scenario_3_network_resources_create() {
 
 	# 1-4. Deployment 파드 확인 (get)
 	((step_count++))
-	step_name="1-4. Deployment 파드 확인 (get)"
+	step_name="1-4. [AT-VLA-S03-003] Deployment 파드 확인 (get)"
 	echo "📋 $step_name"
 	echo "   🔄 pod running을 위해 10초 대기합니다.."
 	sleep 10
@@ -423,7 +433,7 @@ scenario_3_network_resources_create() {
 
 	# 2-1. Service(NodePort) 생성 1 (post)
 	((step_count++))
-	step_name="2-1. Service(NodePort) 생성 1 (post)"
+	step_name="2-1. [AT-VLA-S03-004] Service(NodePort) 생성 1 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 		echo ""
@@ -444,7 +454,7 @@ scenario_3_network_resources_create() {
 
 	# 2-2. Service(NodePort) 생성 2 (post)
 	((step_count++))
-	step_name="2-2. Service(NodePort) 생성 2 (post)"
+	step_name="2-2. [AT-VLA-S03-004] Service(NodePort) 생성 2 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	echo ""
@@ -464,7 +474,7 @@ scenario_3_network_resources_create() {
 
 	# 2-3. Service 목록 확인 (get)
 	((step_count++))
-	step_name="2-3. Service 목록 확인 (get)"
+	step_name="2-3. [AT-VLA-S03-005] Service 목록 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	# 상세 GET: 2-1, 2-2에서 생성한 두 서비스 각각 조회
@@ -566,7 +576,7 @@ scenario_3_network_resources_create() {
 
 	# 3-1. TLS Secret 생성 (post)
 	((step_count++))
-	step_name="3-1. TLS Secret 생성 (post)"
+	step_name="3-1. [AT-VLA-S03-007] TLS Secret 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_secret=$(envsubst < "$TEMPLATE_DIR/k8s_secret_tls.json")
@@ -587,7 +597,7 @@ scenario_3_network_resources_create() {
 
 	# 3-2. Secret 목록 확인 (get)
 	((step_count++))
-	step_name="3-2. Secret 목록 확인 (get)"
+	step_name="3-2. [AT-VLA-S03-008] Secret 목록 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	# 상세 GET: 대상 Secret 단건 상세 조회 및 필드 파싱 출력
@@ -658,7 +668,7 @@ scenario_3_network_resources_create() {
 
 	# 4-1. Ingress 생성 (post)
 	((step_count++))
-	step_name="4-1. Ingress 생성 (post)"
+	step_name="4-1. [AT-VLA-S03-009] Ingress 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_ingress=$(envsubst < "$TEMPLATE_DIR/ingress.json")
@@ -679,7 +689,7 @@ scenario_3_network_resources_create() {
 
 	# 4-2. Ingress 확인 (get)
 	((step_count++))
-	step_name="4-2. Ingress 확인 (get)"
+	step_name="4-2. [AT-VLA-S03-010] Ingress 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	# 상세 GET: Ingress 상세 출력 (이름/네임스페이스/생성시간/클래스/TLS/Hosts/Path)
@@ -764,7 +774,7 @@ scenario_3_network_resources_create() {
 
 	# 5-1. Deployment 생성 3 (post)
 	((step_count++))
-	step_name="5-1. Deployment 생성 3 (post)"
+	step_name="5-1. [AT-VLA-S03-013] Deployment 생성 3 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_deploy3=$(envsubst < "$TEMPLATE_DIR/deployment3.json")
@@ -784,7 +794,7 @@ scenario_3_network_resources_create() {
 
 	# 5-2. Deployment 확인 (get)
 	((step_count++))
-	step_name="5-2. Deployment 확인 (get)"
+	step_name="5-2. [AT-VLA-S03-014] Deployment 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local dep3_resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_3_NAME" "$step_name")
@@ -808,7 +818,7 @@ scenario_3_network_resources_create() {
 
 	# 5-3. Deployment 파드 확인 (get)
 	((step_count++))
-	step_name="5-3. Deployment 파드 확인 (get)"
+	step_name="5-3. [AT-VLA-S03-015] Deployment 파드 확인 (get)"
 	echo "📋 $step_name"
 	echo "   🔄 pod running을 위해 10초 대기합니다.."
 	sleep 10
@@ -854,7 +864,7 @@ scenario_3_network_resources_create() {
 
 	# 5-4. Service(NodePort) 생성 3 (post)
 	((step_count++))
-	step_name="5-4. Service(NodePort) 생성 3 (post)"
+	step_name="5-4. [AT-VLA-S03-016] Service(NodePort) 생성 3 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	if create_service_with_retry "$TEMPLATE_DIR/service3.json" "$step_name" "SERVICE_3" "$SERVICE_3_NAME" "NODE_PORT_3"; then
@@ -873,7 +883,7 @@ scenario_3_network_resources_create() {
 
 	# 5-5. Service 확인 (get)
 	((step_count++))
-	step_name="5-5. Service 확인 (get)"
+	step_name="5-5. [AT-VLA-S03-017] Service 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local svc3_resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_3_NAME" "$step_name")
@@ -932,7 +942,7 @@ scenario_3_network_resources_create() {
 
 	# 6-1. NetworkPolicy(Ingress) 생성 (post)
 	((step_count++))
-	step_name="6-1. NetworkPolicy(Ingress) 생성 (post)"
+	step_name="6-1. [AT-VLA-S03-018] NetworkPolicy(Ingress) 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_np_ing=$(envsubst < "$TEMPLATE_DIR/networkpolicy_ingress.json")
@@ -953,7 +963,7 @@ scenario_3_network_resources_create() {
 
 	# 6-2. NetworkPolicy(Egress) 생성 (post)
 	((step_count++))
-	step_name="6-2. NetworkPolicy(Egress) 생성 (post)"
+	step_name="6-2. [AT-VLA-S03-020] NetworkPolicy(Egress) 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_np_egr=$(envsubst < "$TEMPLATE_DIR/networkpolicy_egress.json")
@@ -973,7 +983,7 @@ scenario_3_network_resources_create() {
 
 	# 6-3. NetworkPolicy 목록 확인 (get)
 	((step_count++))
-	step_name="6-3. NetworkPolicy 목록 확인 (get)"
+	step_name="6-3. [AT-VLA-S03-019] [AT-VLA-S03-021] NetworkPolicy 목록 확인 (get)"
 	echo "📋 $step_name"
 	echo ""
 	start_step_timer "$step_name"
@@ -992,7 +1002,7 @@ scenario_3_network_resources_create() {
 			# Ingress Policy 세부 파싱/출력
 			local ing=$(echo "$np_items" | jq -c '.[] | select(.metadata.name=="'$NETWORK_POLICY_INGRESS_NAME'")' 2>/dev/null)
 			if [[ -n "$ing" ]]; then
-				echo "  🔐 [Ingress Policy #1]"
+				echo "  🔐 [Ingress Policy #1] ([AT-VLA-S03-019])"
 				local ing_name=$(echo "$ing" | jq -r '.metadata.name // empty' 2>/dev/null)
 				local ing_target=$(echo "$ing" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
 				echo "   💬 Name: ${ing_name:-$NETWORK_POLICY_INGRESS_NAME}"
@@ -1010,7 +1020,7 @@ scenario_3_network_resources_create() {
 			# Egress Policy 세부 파싱/출력
 			local egr=$(echo "$np_items" | jq -c '.[] | select(.metadata.name=="'$NETWORK_POLICY_EGRESS_NAME'")' 2>/dev/null)
 			if [[ -n "$egr" ]]; then
-				echo "   🎀 [Egress Policy #1]"
+				echo "   🎀 [Egress Policy #1] ([AT-VLA-S03-021])"
 				local egr_name=$(echo "$egr" | jq -r '.metadata.name // empty' 2>/dev/null)
 				local egr_source=$(echo "$egr" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
 				echo "   💬 Name: ${egr_name:-$NETWORK_POLICY_EGRESS_NAME}"
@@ -1091,5 +1101,12 @@ scenario_3_network_resources_create() {
 
 	local _success=0
 	[[ $failure_count -eq 0 ]] && _success=1
+
+	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		if tc_report_write_final; then
+			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+			echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+		fi
+	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }

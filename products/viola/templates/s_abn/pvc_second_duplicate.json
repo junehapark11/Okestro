@@ -1,0 +1,22 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            "name": "$ABN_PVC_SECOND",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "accessModes": [
+                "ReadWriteOnce"
+            ],
+            "resources": {
+                "requests": {
+                    "storage": "1Gi"
+                }
+            },
+            "storageClassName": "",
+            "volumeName": "$ABN_PV_BOUND"
+        }
+    }
+}

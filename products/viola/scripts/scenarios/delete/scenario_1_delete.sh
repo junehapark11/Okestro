@@ -19,6 +19,14 @@ scenario_1_delete_resources() {
     local scenario_name="1. 기본 리소스 생성 및 배포 자동화 - 삭제"
     start_scenario_common "$scenario_name" "scenario_1_delete" "delete"
 
+    # 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 📊 TC 줄 출력 (TC_REPORT_CONSOLE_ONLY)
+    if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+        export TC_REPORT_CONSOLE_ONLY=1
+        unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+    else
+        unset TC_REPORT_CONSOLE_ONLY
+    fi
+
     # ids.env 파일에서 리소스 ID 로드
     if ! load_resource_ids; then
         echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
@@ -47,10 +55,38 @@ scenario_1_delete_resources() {
         "ConfigMap:$CONFIGMAP_NAME"
     )
     
-    # 리소스 삭제 실행
+    # 리소스 삭제 실행 (각 리소스: GET 존재 확인 → DELETE)
+    local delete_idx=0
     for resource_info in "${resources_to_delete[@]}"; do
+        ((delete_idx++))
         local resource_type="${resource_info%%:*}"
         local resource_name="${resource_info##*:}"
+
+        local at_num=""
+        local res_label=""
+        case "$resource_type" in
+            ClusterRoleBinding) at_num="040"; res_label="Cluster Role Binding" ;;
+            ClusterRole)        at_num="039"; res_label="Cluster Role" ;;
+            Deployment)        at_num="038"; res_label="Deployment" ;;
+            ResourceQuota)     at_num="036"; res_label="Resource Quota" ;;
+            RoleBinding)       at_num="037"; res_label="Role Binding" ;;
+            Role)              at_num="035"; res_label="Role" ;;
+            ServiceAccount)    at_num="034"; res_label="Service Account" ;;
+            PVC)               at_num="032"; res_label="PVC" ;;
+            PV)                at_num="033"; res_label="PV" ;;
+            Secret)            at_num="031"; res_label="Secret" ;;
+            ConfigMap)         at_num="030"; res_label="ConfigMap" ;;
+            *)                 at_num="000"; res_label="$resource_type" ;;
+        esac
+        local at_id="AT-VLA-S01-$at_num"
+        local tc_id=""
+        if viola_tc_lookup_at "$at_id"; then
+            tc_id="$VIOLA_TC_LOOKUP_TC_ID"
+        fi
+        local tc_paren=""
+        [[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
+        local step_get="${delete_idx}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
+        local step_delete="${delete_idx}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
         
         # 리소스 이름이 비어있으면 실패로 처리
         if [[ -z "$resource_name" ]]; then
@@ -74,30 +110,36 @@ scenario_1_delete_resources() {
         fi
 
         # 리소스 존재 확인 (실제 API 호출)
-        local check_response=$(api_get_with_status "$api_endpoint" "$resource_type 존재 확인")
+        local timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+        start_step_timer "$step_get"
+        local check_response=$(api_get_with_status "$api_endpoint" "$step_get")
         parse_api_response "$check_response"
         local check_http_code="$API_PARSE_HTTP_CODE"
         local check_response_body="$API_PARSE_RESPONSE_BODY"
         local check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
         
         if [[ "$check_success_field" == "true" ]]; then
-            echo -e "${CYAN}🗑️ $resource_type 삭제 중: $resource_name${NC}"
-            
-            if delete_single_resource "$resource_type" "$resource_name"; then
+            vl_http_echo_step_line "$step_get"
+            echo -e "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료 \n  "
+            record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
+            echo ""
+            if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
                 ((success_count++))
-                echo -e "${GREEN}✅ $resource_type 삭제 완료: $resource_name${NC}"
+                echo -e "\n ${GREEN}✅ ${res_label} 삭제 완료: $resource_name${NC}\n "
             else
                 ((failure_count++))
-                echo -e "${RED}❌ $resource_type 삭제 실패: $resource_name${NC}"
+                echo -e "\n ${RED}❌ ${res_label} 삭제 실패: $resource_name${NC}\n "
             fi
         else
             ((failure_count++))
+            vl_http_echo_step_line "$step_get"
+            record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$check_http_code" "$check_response_body" "$timestamp_get"
             local error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
             if [[ -z "$error_message" || "$error_message" == "null" ]]; then
                 error_message="$resource_type가 존재하지 않음"
             fi
-            record_failure "$resource_type 삭제" "$check_http_code" "$error_message"
-            echo -e "${RED}❌ $resource_type가 존재하지 않음: $resource_name${NC}"
+            record_failure "$step_get" "$check_http_code" "$error_message"
+            echo -e "${RED}❌ $resource_type가 존재하지 않음: $resource_name${NC}\n "
         fi
         
         echo ""
@@ -112,5 +154,7 @@ scenario_1_delete_resources() {
 
     local _success=0
     [[ $failure_count -eq 0 ]] && _success=1
+
+    unset TC_REPORT_CONSOLE_ONLY
     finish_scenario_with_logging "$scenario_name" "$_success" 1
 } 

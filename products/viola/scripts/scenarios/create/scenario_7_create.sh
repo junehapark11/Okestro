@@ -21,6 +21,17 @@ scenario_7_service_mesh_create() {
 	local scenario_name="7. 서비스 메시 구성 및 연결 확인 "
 	start_scenario_common "$scenario_name" "scenario_7_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s7"
+
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		tc_report_init scenario_7
+		{
+			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export VIOLA_S7_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+		} >>"$PROJECT_ROOT/config/ids/ids.env"
+	fi
+
 	local success_stages=0
 	declare -a failed_stage_names=()
 
@@ -246,8 +257,8 @@ scenario_7_service_mesh_create() {
 	echo ""
 
 	((step_count++))
-	local step_name="1-1. Namespace Istio 활성화 (post)"
-	echo "📋 $step_name"
+	local step_name="1-1. [AT-VLA-S07-001] Namespace Istio 활성화 (post)"
+	# 📋 줄은 call_api_post_with_parsing → print_api_success 에서 동일 스텝명이 출력됨 (중복 방지)
 	start_step_timer "$step_name"
 
 	local body_ns_istio_raw=$(ISTIO_ENABLED="$ISTIO_ENABLED" envsubst < "$TEMPLATE_DIR/istio.json")
@@ -268,8 +279,7 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage1_ok" == true ]]; then
 		((step_count++))
-		step_name="1-2. Namespace Istio 상태 확인 (get)"
-		echo "📋 $step_name"
+		step_name="1-2. [AT-VLA-S07-002] Namespace Istio 상태 확인 (get)"
 		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE" "$step_name"
 		sleep 5
@@ -321,10 +331,10 @@ scenario_7_service_mesh_create() {
 	local stage2_ok=true
 
 	((step_count++))
-	local step_name="2-1. ConfigMap(v1) 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	local step_name="2-1. [AT-VLA-S07-003] ConfigMap(v1) 생성 (post)"
+	start_step_timer "$step_name"
 	local body_cfg1=$(CONFIG_1_NAME="$CONFIG_1_NAME" envsubst < "$TEMPLATE_DIR/config1.json")
-	if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg1" "$step_name" "CONFIGMAP_NAME" "$CONFIG_1_NAME"; then
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg1" "$step_name" "CONFIG_1_NAME" "$CONFIG_1_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
 	else
 		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage2_ok=false
@@ -334,8 +344,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
-		step_name="2-2. ConfigMap(v1) 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="2-2. [AT-VLA-S07-004] ConfigMap(v1) 확인 (get)"
+		start_step_timer "$step_name"
 		local get1=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name")
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name"
 		parse_api_response "$get1"
@@ -354,10 +364,10 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
-		step_name="2-3. ConfigMap(v2) 생성 (post)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="2-3. [AT-VLA-S07-003] ConfigMap(v2) 생성 (post)"
+		start_step_timer "$step_name"
 		local body_cfg2=$(CONFIG_2_NAME="$CONFIG_2_NAME" envsubst < "$TEMPLATE_DIR/config2.json")
-		if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg2" "$step_name" "CONFIGMAP_NAME" "$CONFIG_2_NAME"; then
+		if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg2" "$step_name" "CONFIG_2_NAME" "$CONFIG_2_NAME"; then
 			mark_success "$step_name" "$LAST_HTTP_CODE"
 		else
 			mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage2_ok=false
@@ -368,8 +378,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
-		step_name="2-4. ConfigMap(v2) 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="2-4. [AT-VLA-S07-004] ConfigMap(v2) 확인 (get)"
+		start_step_timer "$step_name"
 		local get2=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name")
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name"
 		parse_api_response "$get2"
@@ -407,11 +417,11 @@ scenario_7_service_mesh_create() {
 	echo ""
 
 	((step_count++))
-	step_name="3-1. Deployment(v1) 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	step_name="3-1. [AT-VLA-S07-005] Deployment(v1) 생성 (post)"
+	start_step_timer "$step_name"
 	local body_d1=$(DEPLOYMENT_1_NAME="$DEPLOYMENT_1_NAME" CONFIG_1_NAME="$CONFIG_1_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy1.json")
 
-	if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d1" "$step_name" "DEPLOYMENT_NAME" "$DEPLOYMENT_1_NAME"; then
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d1" "$step_name" "DEPLOYMENT_1_NAME" "$DEPLOYMENT_1_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
 	else
 		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage3_ok=false
@@ -422,8 +432,8 @@ scenario_7_service_mesh_create() {
 	if [[ "$stage3_ok" == true ]]; then
 		sleep 5
 		((step_count++))
-		step_name="3-2. Deployment(v1) 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="3-2. [AT-VLA-S07-006] Deployment(v1) 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name"
 		local g1=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name")
 		parse_api_response "$g1"
@@ -442,11 +452,11 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage3_ok" == true ]]; then
 		((step_count++))
-		step_name="3-3. Deployment(v2) 생성 (post)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="3-3. [AT-VLA-S07-005] Deployment(v2) 생성 (post)"
+		start_step_timer "$step_name"
 		local body_d2=$(DEPLOYMENT_2_NAME="$DEPLOYMENT_2_NAME" CONFIG_2_NAME="$CONFIG_2_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy2.json")
 
-		if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d2" "$step_name" "DEPLOYMENT_NAME" "$DEPLOYMENT_2_NAME"; then
+		if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d2" "$step_name" "DEPLOYMENT_2_NAME" "$DEPLOYMENT_2_NAME"; then
 			mark_success "$step_name" "$LAST_HTTP_CODE"
 		else
 			mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage3_ok=false
@@ -458,8 +468,8 @@ scenario_7_service_mesh_create() {
 	if [[ "$stage3_ok" == true ]]; then
 		sleep 5
 		((step_count++))
-		step_name="3-4. Deployment(v2) 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="3-4. [AT-VLA-S07-006] Deployment(v2) 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name"
 		local g2=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name")
 		parse_api_response "$g2"
@@ -479,7 +489,7 @@ scenario_7_service_mesh_create() {
 	# 3-5: 두 Deployment에서 생성된 Pod 상세 확인
 	if [[ "$stage3_ok" == true ]]; then
 		((step_count++))
-		step_name="3-5. Deployment로부터 생성된 Pod 상세 확인 (get)"
+		step_name="3-5. [AT-VLA-S07-007] Deployment로부터 생성된 Pod 상세 확인 (get)"
 		echo "📋 $step_name"
 		start_step_timer "$step_name"
 
@@ -568,8 +578,8 @@ scenario_7_service_mesh_create() {
 	local stage4_ok=true
 
 	((step_count++))
-	step_name="4-1. Service 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	step_name="4-1. [AT-VLA-S07-008] Service 생성 (post)"
+	start_step_timer "$step_name"
 	local body_svc=$(SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/service.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body_svc" "$step_name" "SERVICE_NAME" "$SERVICE_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -581,8 +591,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage4_ok" == true ]]; then
 		((step_count++))
-		step_name="4-2. Service 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="4-2. [AT-VLA-S07-009] Service 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name"
 		local gs=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name")
 		parse_api_response "$gs"
@@ -619,8 +629,8 @@ scenario_7_service_mesh_create() {
 	local stage5_ok=true
 
 	((step_count++))
-	step_name="5-1. VirtualService 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	step_name="5-1. [AT-VLA-S07-012] VirtualService 생성 (post)"
+	start_step_timer "$step_name"
 
 	local body_vs_raw=$(VIRTUAL_SERVICE_NAME="$VIRTUAL_SERVICE_NAME" GATEWAY_NAME="$GATEWAY_NAME" SERVICE_NAME="$SERVICE_NAME" WEIGHT_1="$WEIGHT_1" WEIGHT_2="$WEIGHT_2" envsubst < "$TEMPLATE_DIR/virtualservice.json")
 	local body_vs="$body_vs_raw"
@@ -639,8 +649,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
-		step_name="5-2. VirtualService 상세 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="5-2. [AT-VLA-S07-013] VirtualService 상세 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name"
 		local vsl=$(api_get_with_status "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name")
 		parse_api_response "$vsl"
@@ -679,8 +689,8 @@ scenario_7_service_mesh_create() {
 	local stage6_ok=true
 
 	((step_count++))
-	step_name="6-1. Gateway 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	step_name="6-1. [AT-VLA-S07-010] Gateway 생성 (post)"
+	start_step_timer "$step_name"
 	local body_gw=$(GATEWAY_NAME="$GATEWAY_NAME" envsubst < "$TEMPLATE_DIR/gateway.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/gateways" "$body_gw" "$step_name" "GATEWAY_NAME" "$GATEWAY_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -693,8 +703,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-2. Gateway 상세 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="6-2. [AT-VLA-S07-011] Gateway 상세 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name"
 		local gl=$(api_get_with_status "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name")
 		parse_api_response "$gl"
@@ -732,8 +742,8 @@ scenario_7_service_mesh_create() {
 	local stage7_ok=true
 
 	((step_count++))
-	step_name="7-1. Destination Rule 생성 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	step_name="7-1. [AT-VLA-S07-014] Destination Rule 생성 (post)"
+	start_step_timer "$step_name"
 	local body_dr=$(DESTINATION_RULE_NAME="$DESTINATION_RULE_NAME" SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/destinationrules.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/destinationrules" "$body_dr" "$step_name" "DESTINATION_RULE_NAME" "$DESTINATION_RULE_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -745,8 +755,8 @@ scenario_7_service_mesh_create() {
 
 	if [[ "$stage7_ok" == true ]]; then
 		((step_count++))
-		step_name="7-2. DestinationRule 목록 확인 (get)"
-		echo "📋 $step_name"; start_step_timer "$step_name"
+		step_name="7-2. [AT-VLA-S07-015] DestinationRule 목록 확인 (get)"
+		start_step_timer "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name"
 		local drl=$(api_get_with_status "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name")
 		parse_api_response "$drl"
@@ -801,5 +811,12 @@ scenario_7_service_mesh_create() {
 
 	local _success=0
 	[[ $failure_stages -eq 0 ]] && _success=1
+
+	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		if tc_report_write_final; then
+			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+			echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+		fi
+	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }

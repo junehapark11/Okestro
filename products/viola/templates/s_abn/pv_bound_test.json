@@ -1,0 +1,23 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "PersistentVolume",
+        "metadata": {
+            "name": "$ABN_PV_BOUND",
+            "labels": {}
+        },
+        "spec": {
+            "capacity": {
+                "storage": "1Gi"
+            },
+            "accessModes": [
+                "ReadWriteOnce"
+            ],
+            "volumeMode": "Filesystem",
+            "persistentVolumeReclaimPolicy": "Retain",
+            "hostPath": {
+                "path": "/tmp"
+            }
+        }
+    }
+}

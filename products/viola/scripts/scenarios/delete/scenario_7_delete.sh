@@ -47,6 +47,13 @@ scenario_7_service_mesh_delete() {
 	local scenario_name="7. 서비스 메시 구성 및 연결 확인  - 리소스 삭제 "
 	start_scenario_common "$scenario_name" "scenario_7_delete" "delete"
 
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		export TC_REPORT_CONSOLE_ONLY=1
+		unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+	else
+		unset TC_REPORT_CONSOLE_ONLY
+	fi
+
 	# 리소스 ID 로드
 	if ! load_resource_ids; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
@@ -63,7 +70,13 @@ scenario_7_service_mesh_delete() {
 	# 공통 변수
 	export NAMESPACE="$NAMESPACE"
 
-	# 로드된 리소스 이름
+	# 로드된 리소스 이름 (create 가 CONFIGMAP_NAME/DEPLOYMENT_NAME 만 쓰던 구 ids.env 는 키가 비어 있음 → 접두사로 보강)
+	if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+		CONFIG_1_NAME="${CONFIG_1_NAME:-$RESOURCE_PREFIX_NAME-config-v1}"
+		CONFIG_2_NAME="${CONFIG_2_NAME:-$RESOURCE_PREFIX_NAME-config-v2}"
+		DEPLOYMENT_1_NAME="${DEPLOYMENT_1_NAME:-$RESOURCE_PREFIX_NAME-deploy-v1}"
+		DEPLOYMENT_2_NAME="${DEPLOYMENT_2_NAME:-$RESOURCE_PREFIX_NAME-deploy-v2}"
+	fi
 	local config1_name="$CONFIG_1_NAME"
 	local config2_name="$CONFIG_2_NAME"
 	local deploy1_name="$DEPLOYMENT_1_NAME"
@@ -73,48 +86,94 @@ scenario_7_service_mesh_delete() {
 	local vs_name="$VIRTUAL_SERVICE_NAME"
 	local dr_name="$DESTINATION_RULE_NAME"
 
-	# 삭제 순서: VS -> DR -> GW -> SVC -> DEPLOY(2,1) -> CM(2,1)
-	# 존재 확인 엔드포인트: 네임스페이스 스코프 CRDs는 컬렉션 GET로 확인
-	delete_resource() {
-		local display="$1"; local type="$2"; local name="$3"; local endpoint="$4"; local list_endpoint="$5"
+	# 삭제 순서: VS -> DR -> GW -> SVC -> DEPLOY(2,1) -> CM(2,1) — AT는 s7_auto_mat.tsv DELETE 행과 정합
+	s7_delete_mesh_resource() {
+		local idx="$1" at_suffix="$2" res_label="$3" rtype="$4" name="$5" endpoint="$6" list_endpoint="${7:-}"
 		((step_count++))
-		echo "📋 $display"
-		start_step_timer "$display"
-		local exists=false
-		if [[ -n "$name" ]]; then
-			if [[ -n "$list_endpoint" ]]; then
-				local chk=$(api_get_with_status "$list_endpoint" "$type 존재 확인")
-				parse_api_response "$chk"
-				local code="$API_PARSE_HTTP_CODE"
-				local body="$API_PARSE_RESPONSE_BODY"
-				local ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-				if [[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
-					local hit=$(echo "$body" | jq -r --arg n "$name" '.data[]? | select(.metadata.name==$n or .name==$n) | "hit"' 2>/dev/null)
-					[[ "$hit" == "hit" ]] && exists=true
-				fi
-			else
-				local chk=$(api_get_with_status "$endpoint" "$type 존재 확인")
-				parse_api_response "$chk"
-				local code="$API_PARSE_HTTP_CODE"
-				local body="$API_PARSE_RESPONSE_BODY"
-				local ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-				[[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]] && exists=true
+
+		local at_id="" tc_id="" tc_paren="" step_get="" step_delete=""
+		if [[ -n "$at_suffix" ]]; then
+			at_id="AT-VLA-S07-$at_suffix"
+			tc_id=""
+			if viola_tc_lookup_at "$at_id"; then
+				tc_id="$VIOLA_TC_LOOKUP_TC_ID"
 			fi
+			tc_paren=""
+			[[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
+			step_get="${idx}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
+			step_delete="${idx}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
+		else
+			step_get="${idx}-1. ${res_label} 삭제 전 존재 확인 (GET)"
+			step_delete="${idx}-2. ${res_label} 삭제 (DELETE)"
 		fi
-		if [[ "$exists" == true ]]; then
-			if call_api_delete_with_parsing "$endpoint" "$display" "$name"; then
-				record_step_result "$display" "true" "$(end_step_timer "$display")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  🎉 $display 완료"
-				((success_count++))
-			else
-				record_failure "$display" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-				record_step_result "$display" "false" "$(end_step_timer "$display")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  ❌ $display 실패"; ((failure_count++))
+
+		if [[ -z "$name" ]]; then
+			((failure_count++))
+			record_failure "$rtype 삭제" "422" "리소스 이름이 정의되지 않음: $rtype"
+			echo -e "\n ${RED}❌ ${idx}단계 $rtype: 이름이 정의되지 않음${NC}\n"
+			echo "--------------------------------------------------"
+			echo ""
+			return
+		fi
+
+		echo "📋 ${idx}단계: ${res_label} 삭제"
+
+		local timestamp_get
+		timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+		start_step_timer "$step_get"
+		local exists=false
+		local code="" body="" ok=""
+
+		if [[ -n "$list_endpoint" ]]; then
+			local chk
+			chk=$(api_get_with_status "$list_endpoint" "$step_get")
+			parse_api_response "$chk"
+			code="$API_PARSE_HTTP_CODE"
+			body="$API_PARSE_RESPONSE_BODY"
+			ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
+			if [[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
+				local hit
+				hit=$(echo "$body" | jq -r --arg n "$name" '.data[]? | select(.metadata.name==$n or .name==$n) | "hit"' 2>/dev/null)
+				[[ "$hit" == "hit" ]] && exists=true
 			fi
 		else
-			record_failure "$display" "" "$type가 존재하지 않음"
-			record_step_result "$display" "false" "$(end_step_timer "$display")" "" "$type가 존재하지 않음" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $display 실패 ($type 미존재)"; ((failure_count++))
+			local chk
+			chk=$(api_get_with_status "$endpoint" "$step_get")
+			parse_api_response "$chk"
+			code="$API_PARSE_HTTP_CODE"
+			body="$API_PARSE_RESPONSE_BODY"
+			ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
+			[[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]] && exists=true
+		fi
+
+		if [[ "$exists" == true ]]; then
+			vl_http_echo_step_line "$step_get"
+			echo "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료"
+			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$code" "" "$timestamp_get"
+			echo ""
+
+			start_step_timer "$step_delete"
+			local ts_del
+			ts_del=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+			if call_api_delete_with_parsing "$endpoint" "$step_delete" "$name"; then
+				record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$LAST_HTTP_CODE" "" "$ts_del"
+				echo -e "  ${GREEN}🎉 ${res_label} 삭제 완료${NC}"
+				((success_count++))
+			else
+				record_failure "$step_delete" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+				record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts_del"
+				echo -e "  ${RED}❌ ${res_label} 삭제 실패${NC}"
+				((failure_count++))
+			fi
+		else
+			((failure_count++))
+			vl_http_echo_step_line "$step_get"
+			record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$code" "$body" "$timestamp_get"
+			local err_msg
+			err_msg=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
+			[[ -z "$err_msg" || "$err_msg" == "null" ]] && err_msg="$rtype가 존재하지 않음"
+			record_failure "$step_get" "$code" "$err_msg"
+			echo -e "  ${RED}❌ ${res_label} 미존재 또는 GET 실패${NC}"
 		fi
 		echo ""
 		echo "--------------------------------------------------"
@@ -123,14 +182,14 @@ scenario_7_service_mesh_delete() {
 
 	echo ""
 
-	delete_resource "1. VirtualService 삭제 (delete)" "VirtualService" "$vs_name" "/namespaces/$NAMESPACE/virtualservices/$vs_name" "/namespaces/$NAMESPACE/virtualservices"
-	delete_resource "2. DestinationRule 삭제 (delete)" "DestinationRule" "$dr_name" "/namespaces/$NAMESPACE/destinationrules/$dr_name" "/namespaces/$NAMESPACE/destinationrules"
-	delete_resource "3. Gateway 삭제 (delete)" "Gateway" "$gateway_name" "/namespaces/$NAMESPACE/gateways/$gateway_name" "/namespaces/$NAMESPACE/gateways"
-	delete_resource "4. Service 삭제 (delete)" "Service" "$service_name" "/namespaces/$NAMESPACE/services/$service_name"
-	delete_resource "5. Deployment(v2) 삭제 (delete)" "Deployment" "$deploy2_name" "/namespaces/$NAMESPACE/deployments/$deploy2_name"
-	delete_resource "6. Deployment(v1) 삭제 (delete)" "Deployment" "$deploy1_name" "/namespaces/$NAMESPACE/deployments/$deploy1_name"
-	delete_resource "7. ConfigMap(v2) 삭제 (delete)" "ConfigMap" "$config2_name" "/namespaces/$NAMESPACE/configmaps/$config2_name"
-	delete_resource "8. ConfigMap(v1) 삭제 (delete)" "ConfigMap" "$config1_name" "/namespaces/$NAMESPACE/configmaps/$config1_name"
+	s7_delete_mesh_resource 1 021 "VirtualService" "VirtualService" "$vs_name" "/namespaces/$NAMESPACE/virtualservices/$vs_name" "/namespaces/$NAMESPACE/virtualservices"
+	s7_delete_mesh_resource 2 022 "DestinationRule" "DestinationRule" "$dr_name" "/namespaces/$NAMESPACE/destinationrules/$dr_name" "/namespaces/$NAMESPACE/destinationrules"
+	s7_delete_mesh_resource 3 020 "Gateway" "Gateway" "$gateway_name" "/namespaces/$NAMESPACE/gateways/$gateway_name" "/namespaces/$NAMESPACE/gateways"
+	s7_delete_mesh_resource 4 019 "Service" "Service" "$service_name" "/namespaces/$NAMESPACE/services/$service_name" ""
+	s7_delete_mesh_resource 5 018 "Deployment(v2)" "Deployment" "$deploy2_name" "/namespaces/$NAMESPACE/deployments/$deploy2_name" ""
+	s7_delete_mesh_resource 6 018 "Deployment(v1)" "Deployment" "$deploy1_name" "/namespaces/$NAMESPACE/deployments/$deploy1_name" ""
+	s7_delete_mesh_resource 7 017 "ConfigMap(v2)" "ConfigMap" "$config2_name" "/namespaces/$NAMESPACE/configmaps/$config2_name" ""
+	s7_delete_mesh_resource 8 017 "ConfigMap(v1)" "ConfigMap" "$config1_name" "/namespaces/$NAMESPACE/configmaps/$config1_name" ""
 
 	# 네임스페이스 Istio 비활성화 (공통 함수 재사용)
 	((step_count++))
@@ -201,6 +260,8 @@ scenario_7_service_mesh_delete() {
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	print_scenario_result "$scenario_name" "$scenario_duration" "$step_count" "$success_count" "$failure_count"
+
+	unset TC_REPORT_CONSOLE_ONLY
 
 	local _success=0
 	[[ $failure_count -eq 0 ]] && _success=1

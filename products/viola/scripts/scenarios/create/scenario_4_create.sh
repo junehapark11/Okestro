@@ -22,6 +22,16 @@ scenario_4_autoscaling_create() {
 	start_scenario_common "$scenario_name" "scenario_4_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s4"
 
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		tc_report_init scenario_4
+		{
+			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export VIOLA_S4_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+		} >>"$PROJECT_ROOT/config/ids/ids.env"
+	fi
+
 	# =============================================================================
 	# 공통 변수 설정
 	# =============================================================================
@@ -52,7 +62,7 @@ scenario_4_autoscaling_create() {
 
 	# 1-1. CriticalPoint 생성 (post)
 	((step_count++))
-	local step_name="1-1. CriticalPoint 생성 (post)"
+	local step_name="1-1. [AT-VLA-S04-001] CriticalPoint 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_cp=$(envsubst < "$TEMPLATE_DIR/criticalpoints.json")
@@ -72,7 +82,7 @@ scenario_4_autoscaling_create() {
 
 	# 1-2. CriticalPoint 확인 (get)
 	((step_count++))
-	step_name="1-2. CriticalPoint 확인 (get)"
+	step_name="1-2. [AT-VLA-S04-002] CriticalPoint 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local cp_resp=$(api_get_with_status "/namespaces/$NAMESPACE/criticalpoints/$CRITICAL_POINT_NAME" "$step_name")
@@ -132,7 +142,7 @@ scenario_4_autoscaling_create() {
 
 	# 2-1. Deployment 생성 (post)
 	((step_count++))
-	step_name="2-1. Deployment 생성 (post)"
+	step_name="2-1. [AT-VLA-S04-005] Deployment 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_deploy=$(envsubst < "$TEMPLATE_DIR/deployment1.json")
@@ -152,7 +162,7 @@ scenario_4_autoscaling_create() {
 
 	# 2-2. Deployment 확인 (get)
 	((step_count++))
-	step_name="2-2. Deployment 확인 (get)"
+	step_name="2-2. [AT-VLA-S04-006] Deployment 확인 (get)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local dep_resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_NAME" "$step_name")
@@ -182,7 +192,7 @@ scenario_4_autoscaling_create() {
 
 	# 2-3. Deployment 파드 확인 (get)
 	((step_count++))
-	step_name="2-3. Deployment 파드 확인 (get)"
+	step_name="2-3. [AT-VLA-S04-007] Deployment 파드 확인 (get)"
 	echo "📋 $step_name"
 	echo "  🔄 pod running을 위해 10초 대기합니다.."
 	sleep 10
@@ -277,7 +287,7 @@ scenario_4_autoscaling_create() {
 
 	# 3-1. HPA 생성 (post)
 	((step_count++))
-	step_name="3-1. HPA 생성 (post)"
+	step_name="3-1. [AT-VLA-S04-003] HPA 생성 (post)"
 	echo "📋 $step_name"
 	start_step_timer "$step_name"
 	local body_hpa=$(envsubst < "$TEMPLATE_DIR/hpa.json")
@@ -297,7 +307,7 @@ scenario_4_autoscaling_create() {
 
 	# 3-2. HPA 확인 (get)
 	((step_count++))
-	step_name="3-2. HPA 확인 (get)"
+	step_name="3-2. [AT-VLA-S04-004] HPA 확인 (get)"
 	echo "📋 $step_name"
 	echo "  🔄 HPA 생성 후 HPA 활성화를 위해 2분 대기합니다.."
 	sleep 120
@@ -420,5 +430,12 @@ scenario_4_autoscaling_create() {
 
 	local _success=0
 	[[ $failure_count -eq 0 ]] && _success=1
+
+	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		if tc_report_write_final; then
+			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+			echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+		fi
+	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
