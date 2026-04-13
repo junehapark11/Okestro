@@ -551,15 +551,16 @@ show_logs() {
                 local _lcreate_disp _ldelete_disp
                 _lcreate_disp="$(_logger_rel_logs_display_path "$resolved_create_dir")"
                 _ldelete_disp="$(_logger_rel_logs_display_path "$resolved_delete_dir")"
+                ui_divider thin
+                echo "☷ 로그 삭제 메뉴"
+                ui_divider thin
+                echo ""
                 echo "🧹 전체 삭제"
                 echo -e " ${CYAN}[1]${NC} 생성 로그 전체 삭제"
                 echo -e " ${CYAN}[2]${NC} 삭제 로그 전체 삭제"
                 echo ""
                 echo "📆 조건 삭제"
                 echo -e " ${CYAN}[3]${NC} N일 이전 로그 삭제"
-                echo ""
-                echo "📄 선택 삭제"
-                echo -e " ${CYAN}[4]${NC} 특정 로그 파일 삭제"
                 echo ""
                 echo -e " ${CYAN}[0]${NC} 취소"
                 echo ""
@@ -570,14 +571,16 @@ show_logs() {
                 ui_divider thin
                 echo ""
                 while true; do
-                    read -rp "Select (1~4, 0=취소) > " del_choice
+                    read -rp "Select (1~3, 0=취소) > " del_choice
                     del_choice="${del_choice//[[:space:]]/}"
                     echo ""
                     case "$del_choice" in
                         1)
-                            _logger_prompt_delete_all_logs_in_dir "$resolved_create_dir" "생성" ;;
+                            _logger_prompt_delete_all_logs_in_dir "$resolved_create_dir" "생성"
+                            break ;;
                         2)
-                            _logger_prompt_delete_all_logs_in_dir "$resolved_delete_dir" "삭제" ;;
+                            _logger_prompt_delete_all_logs_in_dir "$resolved_delete_dir" "삭제"
+                            break ;;
                         3)
                             ui_divider thin
                             echo "📆 N일 이전 로그 삭제"
@@ -610,93 +613,8 @@ show_logs() {
                             else
                                 echo -e "${YELLOW}⚠️ 0 또는 양의 정수(일수)만 입력해 주세요.${NC}"
                             fi
-                            echo ""; _wait_enter_to_continue ;;
-                        4)
-                            local _ld_skip_enter=false
-                            echo "📄 특정 로그 파일 삭제"
-                            echo ""
-                            local -a LOGGER_DELETE_PICK_PATHS=()
-                            mapfile -t LOGGER_DELETE_PICK_PATHS < <(
-                                {
-                                    [[ -d "$resolved_create_dir" ]] && find "$resolved_create_dir" -name "*.log" -type f -printf '%T@\t%p\n' 2>/dev/null
-                                    [[ -d "$resolved_delete_dir" ]] && find "$resolved_delete_dir" -name "*.log" -type f -printf '%T@\t%p\n' 2>/dev/null
-                                } | sort -t $'\t' -k1,1nr | cut -f2-
-                            )
-                            local _ld_total=${#LOGGER_DELETE_PICK_PATHS[@]}
-                            local _ldw=${#_ld_total}
-                            ((_ldw < 1)) && _ldw=1
-                            local _ld_idx=1
-                            local _ld_logf _ld_name _ld_size _ld_date _ld_tag
-
-                            if [[ "$_ld_total" -eq 0 ]]; then
-                                echo -e "${YELLOW}⚠️ 삭제할 로그 파일이 없습니다.${NC}"
-                                echo "  • 생성: $(_logger_rel_logs_display_path "$resolved_create_dir")"
-                                echo "  • 삭제: $(_logger_rel_logs_display_path "$resolved_delete_dir")"
-                            else
-                                ui_divider thin
-                                echo "📋 생성·삭제 폴더의 .log 전체 (최신순 · 수정 시각 기준)"
-                                ui_divider thin
-                                echo ""
-                                for _ld_logf in "${LOGGER_DELETE_PICK_PATHS[@]}"; do
-                                    _ld_tag="[?]"
-                                    case "$_ld_logf" in
-                                        "$resolved_create_dir"/*) _ld_tag="[생성]" ;;
-                                        "$resolved_delete_dir"/*) _ld_tag="[삭제]" ;;
-                                    esac
-                                    _ld_name=$(basename "$_ld_logf")
-                                    _ld_size=$(du -h "$_ld_logf" 2>/dev/null | cut -f1)
-                                    _ld_date=$(stat -c %y "$_ld_logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
-                                    echo -e " ${CYAN}[$(printf "%${_ldw}d" "$_ld_idx")]${NC} ${_ld_tag} ${_ld_name} (${_ld_size}, ${_ld_date})"
-                                    ((_ld_idx++)) || true
-                                done
-                                echo ""
-                                ui_divider thin
-                                echo "ℹ️ 로그 위치"
-                                echo "  • 생성 로그 : $(_logger_rel_logs_display_path "$resolved_create_dir")"
-                                echo "  • 삭제 로그 : $(_logger_rel_logs_display_path "$resolved_delete_dir")"
-                                ui_divider thin
-                                echo ""
-                                echo -e "${BLUE}삭제할 항목의 번호를 입력하세요.${NC}"
-                                echo ""
-                                read -rp "Select (1~${_ld_total}, 0=취소) > " log_number
-                                log_number="${log_number//[[:space:]]/}"
-                                echo ""
-                                if [[ "$log_number" == "0" ]]; then
-                                    echo "취소되었습니다."
-                                    _ld_skip_enter=true
-                                elif [[ -z "$log_number" ]]; then
-                                    echo -e "${YELLOW}⚠️ 번호를 입력해 주세요. (1~${_ld_total} 또는 0)${NC}"
-                                elif [[ ! "$log_number" =~ ^[0-9]+$ || "$log_number" -lt 1 || "$log_number" -gt "$_ld_total" ]]; then
-                                    echo -e "${YELLOW}⚠️ 1~${_ld_total} 또는 0을 입력해 주세요.${NC}"
-                                else
-                                    local to_del="${LOGGER_DELETE_PICK_PATHS[$((log_number - 1))]}"
-                                    if [[ -n "$to_del" && -f "$to_del" ]]; then
-                                        local _ld_kind="로그"
-                                        case "$to_del" in
-                                            "$resolved_create_dir"/*) _ld_kind="생성 로그" ;;
-                                            "$resolved_delete_dir"/*) _ld_kind="삭제 로그" ;;
-                                        esac
-                                        read -rp "${_ld_kind}: $(basename "$to_del") — 이 파일을 삭제하시겠습니까? (y/N): " confirm
-                                        if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-                                            if rm -f "$to_del" 2>/dev/null; then
-                                                echo -e "${GREEN}✅ 로그 파일이 삭제되었습니다: $(basename "$to_del")${NC}"
-                                            else
-                                                echo -e "${RED}❌ 삭제에 실패했습니다.${NC}"
-                                            fi
-                                        else
-                                            echo "취소되었습니다."
-                                        fi
-                                    else
-                                        echo -e "${RED}❌ 파일을 찾을 수 없습니다.${NC}"
-                                    fi
-                                fi
-                                unset LOGGER_DELETE_PICK_PATHS
-                            fi
-                            echo ""
-                            if [[ "$_ld_skip_enter" != "true" ]]; then
-                                _wait_enter_to_continue
-                            fi
-                            ;;
+                            echo ""; _wait_enter_to_continue
+                            break ;;
                         0)
                             break ;;
                         "")
