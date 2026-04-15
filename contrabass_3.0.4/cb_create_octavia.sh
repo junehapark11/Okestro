@@ -142,7 +142,7 @@ create_octavia_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -215,7 +215,7 @@ create_octavia_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -288,7 +288,7 @@ create_octavia_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -551,7 +551,7 @@ create_octavia_resources() {
           "flavorRef": "'"$FLAVOR_ID"'",
           "networks": [{"uuid": "'"$DHCP_NETWORK_ID"'"}],
           "securityGroups": [{"name": "'"$SG_ID"'"}],
-          "userData": "IyEvYmluL2Jhc2gKZWNobyAicm9vdDpjbG91ZDEyMzQiIHwgY2hwYXNzd2Q=",
+          "userData": "",
           "osDcfDiskConfig": "AUTO",
           "configDrive": "True",
           "tags": [],

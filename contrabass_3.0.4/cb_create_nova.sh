@@ -162,7 +162,7 @@ create_nova_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -299,7 +299,7 @@ create_nova_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd\n",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -353,7 +353,7 @@ create_nova_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -864,7 +864,7 @@ create_nova_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -1292,7 +1292,7 @@ else:
             "bootIndex": 0
           }
         ],
-          "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+          "userData": "",
           "osDcfDiskConfig": "AUTO",
           "configDrive": false,
           "tags": []
