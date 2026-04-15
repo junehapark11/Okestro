@@ -104,14 +104,14 @@ create_cinder_resources() {
 
 
   # 사전조건 확인
-  if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$SG_NAME" || -z "$VOLUME_TYPE_ID" ]]; then
+  if [[ -z "$FLAVOR_ID" || -z "$DHCP_NETWORK_ID" || -z "$SG_NAME" || -z "$VOLUME_TYPE_ID" || -z "$IMAGE_ID" ]]; then
     echo "❌ 사전조건이 충족되지 않았습니다."
     echo "   다음 리소스들이 필요합니다:"
     echo "   - FLAVOR_ID: $FLAVOR_ID"
     echo "   - DHCP_NETWORK_ID: $DHCP_NETWORK_ID"
     echo "   - SG_NAME: $SG_NAME"
     echo "   - VOLUME_TYPE_ID: $VOLUME_TYPE_ID"
-    echo "   - IMAGE_ID2: $IMAGE_ID"
+    echo "   - IMAGE_ID: $IMAGE_ID"
     echo ""
     echo "   먼저 '사전조건'을 실행해주세요."
     read -rp "Press Enter to continue..."
@@ -371,7 +371,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -588,7 +588,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": false,
         "tags": []
@@ -653,7 +653,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": false,
         "tags": []
@@ -718,7 +718,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -974,20 +974,29 @@ create_cinder_resources() {
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       echo "✅ 공유 가능 볼륨을 인스턴스 2에 연결 성공"
       
-      # 볼륨이 여전히 in-use 상태인지 확인 (공유 가능 볼륨은 여러 인스턴스에 연결 가능)
-      echo "⏳ 볼륨 공유 연결 상태 확인 중..."
-      sleep 5
-      local final_volume_resp final_volume_status
-      final_volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
-      final_volume_status=$(echo "$final_volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
-      
-      echo "→ 최종 볼륨 상태: $final_volume_status"
+      # attaching → in-use 전환까지 폴링
+      echo "⏳ 볼륨이 in-use 상태가 될 때까지 대기 (인스턴스 2 연결 후, 최대 120초)"
+      local max_attempts=24
+      local final_volume_resp final_volume_status=""
+      for i in $(seq 1 $max_attempts); do
+        sleep 5
+        final_volume_resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID" 2>/dev/null)
+        final_volume_status=$(echo "$final_volume_resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+        echo -n "."
+        [[ "$final_volume_status" == "in-use" ]] && break
+        if [[ "$final_volume_status" == "error" ]]; then
+          echo " [$final_volume_status]"
+          echo "❌ 볼륨 오류 상태입니다."
+          return 1
+        fi
+      done
+      echo " [$final_volume_status]"
       
       if [[ "$final_volume_status" == "in-use" ]]; then
         echo "✅ 공유 가능 볼륨이 두 인스턴스에 성공적으로 연결됨"
         return 0
       else
-        echo "⚠️ 볼륨 상태가 예상과 다름: $final_volume_status"
+        echo "⚠️ 볼륨 상태가 예상과 다름: $final_volume_status (120초 타임아웃)"
         return 1
       fi
     else
@@ -1419,7 +1428,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -1672,6 +1681,239 @@ create_cinder_resources() {
     return 1
   }
 
+  # ── OS 이미지 기반 볼륨 → 볼륨으로 커스텀 이미지 생성 → 해당 이미지로 인스턴스 생성
+  create_cinder_os_image_based_volume() {
+    local TS=$(date +%y%m%d%H%M)
+    local VOL_NAME="304-osimgvol-$TS"
+    if [[ -z "$IMAGE_ID" || "$IMAGE_ID" == "null" ]]; then
+      echo "❌ IMAGE_ID가 없습니다. 사전조건을 먼저 실행해주세요."
+      return 1
+    fi
+    if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
+      echo "❌ VOLUME_TYPE_ID가 없습니다."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "OS 이미지 기반 볼륨 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes" -d '{
+      "volume": {
+        "name": "'"$VOL_NAME"'",
+        "description": "",
+        "ownerProjectId": "'"$PROJECT_ID"'",
+        "size": 12,
+        "volumeTypeId": "'"$VOLUME_TYPE_ID"'",
+        "imageId": "'"$IMAGE_ID"'"
+      }
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local vid=$(safe_jq '.data.volume.id // .data.id // .id' "$resp")
+    local vname=$(safe_jq '.data.volume.name' "$resp")
+    echo "→ OS 이미지 기반 볼륨 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Volume ID: $vid"
+    echo "  - Source IMAGE_ID: $IMAGE_ID"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ OS 이미지 기반 볼륨 생성 성공"
+      CINDER_OS_IMAGE_VOLUME_ID="$vid"
+      CINDER_OS_IMAGE_VOLUME_NAME="$vname"
+      return 0
+    fi
+    echo "❌ OS 이미지 기반 볼륨 생성 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_os_image_volume_available() {
+    if [[ -z "$CINDER_OS_IMAGE_VOLUME_ID" ]]; then
+      echo "❌ OS 이미지 기반 볼륨 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=60
+    echo -n "⏳ OS 이미지 기반 볼륨 AVAILABLE 대기 (최대 300초)"
+    local i status resp
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$CINDER_OS_IMAGE_VOLUME_ID" 2>/dev/null)
+      status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
+      echo -n "."
+      [[ "$status" == "available" ]] && break
+    done
+    echo " [$status]"
+    if [[ "$status" == "available" ]]; then
+      echo "→ OS 이미지 기반 볼륨 준비 완료 (AVAILABLE)"
+      return 0
+    fi
+    echo "❌ OS 이미지 기반 볼륨 상태 비정상: $status (300초 타임아웃)"
+    return 1
+  }
+
+  upload_cinder_os_image_volume_to_image() {
+    local TS=$(date +%y%m%d%H%M)
+    local IMG_NAME="304-osimg-$TS"
+    if [[ -z "$CINDER_OS_IMAGE_VOLUME_ID" ]]; then
+      echo "❌ OS 이미지 기반 볼륨 ID가 없습니다."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "볼륨을 이미지로 업로드" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_OS_IMAGE_VOLUME_ID/image" -d '{
+      "os-volume_upload_image": {
+        "image_name": "'"$IMG_NAME"'",
+        "disk_format": "raw",
+        "container_format": "bare",
+        "force": "false"
+      }
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local new_image_id
+    new_image_id=$(echo "$resp" | $JQ_CMD -r '.data.imageId // .data.image.id // .data.osVolumeUploadImage.image_id // .data.id // empty' 2>/dev/null || echo "")
+    if [[ -z "$new_image_id" || "$new_image_id" == "null" ]]; then
+      new_image_id=$(echo "$resp" | $JQ_CMD -r '.. | objects | .image_id? // empty' 2>/dev/null | head -1)
+    fi
+    echo "→ 볼륨 → 이미지 업로드 결과:"
+    echo "  - Return Code: $return_code"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      if [[ -n "$new_image_id" && "$new_image_id" != "null" ]]; then
+        echo "✅ 볼륨 이미지 업로드 요청 성공"
+        CINDER_VOLUME_UPLOAD_IMAGE_ID="$new_image_id"
+        CINDER_VOLUME_UPLOAD_IMAGE_NAME="$IMG_NAME"
+        return 0
+      fi
+      local list_resp
+      list_resp=$(safe_curl "이미지 목록 조회 (볼륨 업로드 이미지 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images?size=2000&page=0") || return 1
+      new_image_id=$(echo "$list_resp" | $JQ_CMD -r --arg n "$IMG_NAME" '.data[]? | select(.name == $n) | .id // empty' 2>/dev/null | head -1)
+      if [[ -z "$new_image_id" ]]; then
+        new_image_id=$(echo "$list_resp" | $JQ_CMD -r --arg n "$IMG_NAME" '.data.images[]? | select(.name == $n) | .id // empty' 2>/dev/null | head -1)
+      fi
+      if [[ -n "$new_image_id" && "$new_image_id" != "null" ]]; then
+        CINDER_VOLUME_UPLOAD_IMAGE_ID="$new_image_id"
+        CINDER_VOLUME_UPLOAD_IMAGE_NAME="$IMG_NAME"
+        echo "✅ 볼륨 이미지 업로드 요청 성공 (이미지 목록에서 ID 확인)"
+        return 0
+      fi
+      echo "❌ 볼륨 업로드 이미지 ID를 확인할 수 없습니다."
+      echo "  응답: $resp"
+      return 1
+    fi
+    echo "❌ 볼륨 이미지 업로드 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_volume_upload_image_active() {
+    if [[ -z "$CINDER_VOLUME_UPLOAD_IMAGE_ID" ]]; then
+      echo "❌ 볼륨 업로드 이미지 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=120
+    echo -n "⏳ 볼륨에서 생성한 이미지 ACTIVE 대기 (최대 600초)"
+    local i resp st st_lc
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images/$CINDER_VOLUME_UPLOAD_IMAGE_ID" 2>/dev/null)
+      st=$(echo "$resp" | $JQ_CMD -r '.data.image.status // .data.status // empty' 2>/dev/null || echo "")
+      st_lc=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
+      echo -n "."
+      [[ "$st_lc" == "active" ]] && break
+      if [[ "$st_lc" == "killed" || "$st_lc" == "deleted" ]]; then
+        echo " [$st]"
+        echo "❌ 이미지가 실패/삭제 상태입니다: $st"
+        return 1
+      fi
+    done
+    st_lc=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
+    echo " [$st]"
+    if [[ "$st_lc" == "active" ]]; then
+      echo "→ 볼륨에서 생성한 이미지 준비 완료 (ACTIVE)"
+      return 0
+    fi
+    echo "❌ 이미지 상태 비정상: $st (600초 타임아웃)"
+    return 1
+  }
+
+  create_instance_from_volume_upload_image() {
+    local TS=$(date +%y%m%d%H%M)
+    local SRV_NAME="304-osimg-inst-$TS"
+    if [[ -z "$CINDER_VOLUME_UPLOAD_IMAGE_ID" ]]; then
+      echo "❌ 볼륨 업로드 이미지 ID가 없습니다."
+      return 1
+    fi
+    local resp
+    resp=$(safe_curl "볼륨 업로드 커스텀 이미지로 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      "server": {
+        "name": "'"$SRV_NAME"'",
+        "description": "",
+        "imageRef": "'"$CINDER_VOLUME_UPLOAD_IMAGE_ID"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 12,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$CINDER_VOLUME_UPLOAD_IMAGE_ID"'",
+            "bootIndex": 0
+          }
+        ],
+        "userData": "",
+        "osDcfDiskConfig": "AUTO",
+        "configDrive": true,
+        "tags": []
+      },
+      "projectId": "'"$PROJECT_ID"'",
+      "osSchedulerHints": {}
+    }') || return 1
+    local return_code
+    return_code=$(safe_jq '.returnCode' "$resp")
+    local server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
+    local server_name=$(safe_jq '.data.server.name' "$resp")
+    echo "→ 볼륨 업로드 이미지 기반 인스턴스 생성 결과:"
+    echo "  - Return Code: $return_code"
+    echo "  - Server ID: $server_id"
+    echo "  - Image ID: $CINDER_VOLUME_UPLOAD_IMAGE_ID"
+    if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
+      echo "✅ 인스턴스 생성 요청 성공"
+      CINDER_INSTANCE_FROM_VOL_IMAGE_ID="$server_id"
+      CINDER_INSTANCE_FROM_VOL_IMAGE_NAME="$server_name"
+      return 0
+    fi
+    echo "❌ 인스턴스 생성 실패 (returnCode: $return_code)"
+    return 1
+  }
+
+  wait_cinder_instance_from_vol_image_active() {
+    if [[ -z "$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" ]]; then
+      echo "❌ 인스턴스 ID가 없습니다."
+      return 1
+    fi
+    local max_attempts=60
+    echo -n "⏳ 볼륨 업로드 이미지 인스턴스 ACTIVE 대기 (최대 300초)"
+    local i resp status
+    for i in $(seq 1 $max_attempts); do
+      sleep 5
+      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" 2>/dev/null)
+      status=$(echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo "")
+      echo -n "."
+      [[ "$status" == "ACTIVE" ]] && break
+    done
+    echo " [$status]"
+    if [[ "$status" == "ACTIVE" ]]; then
+      echo "→ 볼륨 업로드 이미지 인스턴스 준비 완료 (ACTIVE)"
+      return 0
+    fi
+    echo "❌ 인스턴스 상태 비정상: $status (300초 타임아웃)"
+    return 1
+  }
+
   # Cinder 리소스 생성 함수 순차 실행
   try_step "💾 [1] Cinder용 공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
   try_step "🖥️ [2] Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
@@ -1710,6 +1952,12 @@ create_cinder_resources() {
   try_step "⏳ [28] 빈 볼륨 스냅샷 AVAILABLE 상태 대기" wait_cinder_empty_vol_snapshot_available
   try_step "💾 [29] 스냅샷으로 볼륨 생성" create_volume_from_cinder_empty_snapshot
   try_step "⏳ [30] 스냅샷으로 생성한 볼륨 AVAILABLE 대기" wait_cinder_volume_from_empty_snapshot_available
+  try_step "💾 [31] OS 이미지 기반 볼륨 생성" create_cinder_os_image_based_volume
+  try_step "⏳ [32] OS 이미지 기반 볼륨 AVAILABLE 대기" wait_cinder_os_image_volume_available
+  try_step "🖼️ [33] 볼륨을 이미지로 업로드" upload_cinder_os_image_volume_to_image
+  try_step "⏳ [34] 볼륨 업로드 이미지 ACTIVE 대기" wait_cinder_volume_upload_image_active
+  try_step "🖥️ [35] 볼륨 업로드 이미지로 인스턴스 생성" create_instance_from_volume_upload_image
+  try_step "⏳ [36] 볼륨 업로드 이미지 인스턴스 ACTIVE 대기" wait_cinder_instance_from_vol_image_active
 
   # 결과를 ids.env 파일에 저장
   echo "" >> "$IDS_FILE"
@@ -1748,6 +1996,12 @@ export CINDER_EMPTY_VOL_SNAPSHOT_ID=$CINDER_EMPTY_VOL_SNAPSHOT_ID
 export CINDER_EMPTY_VOL_SNAPSHOT_NAME=$CINDER_EMPTY_VOL_SNAPSHOT_NAME
 export CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID=$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID
 export CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME=$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME
+export CINDER_OS_IMAGE_VOLUME_ID=$CINDER_OS_IMAGE_VOLUME_ID
+export CINDER_OS_IMAGE_VOLUME_NAME=$CINDER_OS_IMAGE_VOLUME_NAME
+export CINDER_VOLUME_UPLOAD_IMAGE_ID=$CINDER_VOLUME_UPLOAD_IMAGE_ID
+export CINDER_VOLUME_UPLOAD_IMAGE_NAME=$CINDER_VOLUME_UPLOAD_IMAGE_NAME
+export CINDER_INSTANCE_FROM_VOL_IMAGE_ID=$CINDER_INSTANCE_FROM_VOL_IMAGE_ID
+export CINDER_INSTANCE_FROM_VOL_IMAGE_NAME=$CINDER_INSTANCE_FROM_VOL_IMAGE_NAME
 EOF
 
   echo

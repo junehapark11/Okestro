@@ -183,6 +183,9 @@ delete_cinder_resources() {
 
   # Cinder 리소스 삭제 순서 (의존성 고려)
   local delete_items=(
+    "🗑️ [0-1] 볼륨 업로드 이미지 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_INSTANCE_FROM_VOL_IMAGE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+    "🗑️ [0-2] 볼륨에서 생성한 커스텀 이미지|$DOMAIN/compute/images|{\"imageIds\":[\"$CINDER_VOLUME_UPLOAD_IMAGE_ID\"]}"
+    "🗑️ [0-3] OS 이미지 기반 볼륨|$DOMAIN/block-storage/volumes|{\"volumeIds\":[\"$CINDER_OS_IMAGE_VOLUME_ID\"]}"
     "🗑️ [1] Cinder 볼륨 스냅샷 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$CINDER_VOL_SNAP_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [2] Cinder 볼륨 스냅샷|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$CINDER_VOLUME_SNAPSHOT_ID\"],\"projectId\":\"$PROJECT_ID\"}"
     "🗑️ [3] QoS 인스턴스|$DOMAIN/compute/servers|{\"serverIds\":[\"$QOS_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
@@ -206,7 +209,41 @@ delete_cinder_resources() {
     IFS='|' read -r desc url data <<< "$item"
     
     # ID가 비어있거나 null인 경우 스킵
-    if [[ "$desc" == *"QoS 인스턴스"* && (-z "$QOS_INSTANCE_ID" || "$QOS_INSTANCE_ID" == "null") ]]; then
+    if [[ "$desc" == *"볼륨 업로드 이미지 인스턴스"* && (-z "$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" || "$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ 볼륨 업로드 이미지 인스턴스 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"볼륨에서 생성한 커스텀 이미지"* && (-z "$CINDER_VOLUME_UPLOAD_IMAGE_ID" || "$CINDER_VOLUME_UPLOAD_IMAGE_ID" == "null") ]]; then
+      echo "➡️ $desc"
+      echo "⚠️ 볼륨 업로드 이미지 ID가 없어서 스킵"
+      echo ""
+      ((total++))
+      ((success++))
+      continue
+    elif [[ "$desc" == *"OS 이미지 기반 볼륨"* ]]; then
+      if [[ -n "$CINDER_OS_IMAGE_VOLUME_ID" && "$CINDER_OS_IMAGE_VOLUME_ID" != "null" ]]; then
+        echo "🔍 OS 이미지 기반 볼륨 상태 확인: $CINDER_OS_IMAGE_VOLUME_ID"
+        if wait_volume_available "$CINDER_OS_IMAGE_VOLUME_ID"; then
+          local vd_os="{\"volumeIds\":[\"$CINDER_OS_IMAGE_VOLUME_ID\"]}"
+          delete_and_count "$desc" "$url" "$vd_os"
+        else
+          echo "❌ 볼륨이 AVAILABLE이 되지 않아 삭제 스킵"
+          ((total++))
+          ((fail++))
+          failed_steps+=("$desc")
+        fi
+      else
+        echo "➡️ $desc"
+        echo "⚠️ OS 이미지 기반 볼륨 ID가 없어서 스킵"
+        echo ""
+        ((total++))
+        ((success++))
+      fi
+      continue
+    elif [[ "$desc" == *"QoS 인스턴스"* && (-z "$QOS_INSTANCE_ID" || "$QOS_INSTANCE_ID" == "null") ]]; then
       echo "➡️ $desc"
       echo "⚠️ QoS 인스턴스 ID가 없어서 스킵"
       echo ""
