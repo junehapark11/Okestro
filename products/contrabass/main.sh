@@ -133,7 +133,7 @@ _cb_contrabass_select_screen() {
 _run_contrabass_select_wizard() {
   [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]] || return 0
 
-  # 위저드는 contrabass_main보다 먼저 실행되므로 _cb_print_selected_resources_summary(cb_common) 선로드
+  # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
   # shellcheck source=/dev/null
   source "$PROJECT_ROOT/scripts/contrabass/cb_common.sh"
 
@@ -230,8 +230,12 @@ _run_contrabass_select_wizard() {
         break 2
       fi
       if [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]]; then
-        _write_env_var CUSTOMER_VOLUME_TYPE_ID "$CUSTOMER_VOLUME_TYPE_ID"
-        _write_env_var CUSTOMER_VOLUME_TYPE_NAME "${CUSTOMER_VOLUME_TYPE_NAME:-}"
+        # _write_env_var 가 매번 source 하므로, 한 번 쓴 뒤 env.sh 에 없던 다른 키는 빈 값으로 셸을 덮어씀.
+        # ID만 먼저 쓰면 NAME 이 사라지고, NAME 만 먼저 쓰면 ID 가 사라짐 → 선택값을 로컬에 고정 후 둘 다 명시 인자로 기록.
+        local _cb_vt_id="$CUSTOMER_VOLUME_TYPE_ID"
+        local _cb_vt_name="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
+        _write_env_var CUSTOMER_VOLUME_TYPE_NAME "$_cb_vt_name"
+        _write_env_var CUSTOMER_VOLUME_TYPE_ID "$_cb_vt_id"
         echo "→ env.sh에 CUSTOMER_VOLUME_TYPE_ID, CUSTOMER_VOLUME_TYPE_NAME 반영됨"
       else
         _upsert_env_var_in_file "$ENV_FILE" "CUSTOMER_VOLUME_TYPE_ID" "" "false" || return 1
@@ -311,7 +315,7 @@ _run_ceph_product() {
   clear
   print_header
   if [[ ! -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
-    echo "❌ Ceph SDS+ 스크립트를 찾을 수 없습니다."
+    echo "❌ CEPH (SDS+) 스크립트를 찾을 수 없습니다."
     read -rp "Press Enter to continue..." _
     return 2
   fi
@@ -395,6 +399,13 @@ while true; do
     echo ""
 
     read -rp "Select> " main_choice
+    main_choice="${main_choice//$'\r'/}"
+    main_choice="${main_choice#$'\xEF\xBB\xBF'}"
+    main_choice="${main_choice//[[:space:]]/}"
+    [[ "$main_choice" == "１" ]] && main_choice="1"
+    [[ "$main_choice" == "２" ]] && main_choice="2"
+    [[ "$main_choice" == "３" ]] && main_choice="3"
+    [[ "$main_choice" == "０" ]] && main_choice="0"
     case "$main_choice" in
       1)
         PRODUCT="CONTRABASS"
@@ -506,14 +517,6 @@ while true; do
       [[ "$env_setup_choice" == "２" ]] && env_setup_choice="2"
       [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
-        1|2|0) ;;
-        *)
-          if [[ "$env_setup_choice" =~ ^.*([0-2])$ ]]; then
-            env_setup_choice="${BASH_REMATCH[1]}"
-          fi
-          ;;
-      esac
-      case "$env_setup_choice" in
         1)
           # CONTRABASS / CEPH (SDS+) / BF 등 동일: env_setup.sh 의 input_env_values (변수별 입력 → 확인)
           input_env_values "$PRODUCT"
@@ -562,6 +565,9 @@ while true; do
             [[ -z "${CEPH_DOMAIN:-}" ]] && _missing+=("CEPH_DOMAIN")
             [[ -z "${CEPH_PROVIDER_ID:-}" ]] && _missing+=("CEPH_PROVIDER_ID")
             [[ -z "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]] && _missing+=("AUTH_COOKIE 또는 ACCESS_TOKEN (둘 중 하나 필수)")
+          elif [[ "$PRODUCT" == "BF" || "$PRODUCT" == "BootFactory API" ]]; then
+            [[ -z "${BF_PROVIDER_ID:-}" ]] && _missing+=("BF_PROVIDER_ID")
+            [[ -z "${BF_USER_USER_ID:-}" ]] && _missing+=("BF_USER_USER_ID")
           fi
           if [[ ${#_missing[@]} -gt 0 ]]; then
             echo ""
@@ -603,7 +609,7 @@ while true; do
           _prd_rc=$?
           [[ $_prd_rc -ne 0 ]] && continue
           ;;
-        Ceph|"CEPH (SDS+)")
+        "CEPH (SDS+)")
           _run_ceph_product
           _prd_rc=$?
           [[ $_prd_rc -ne 0 ]] && continue

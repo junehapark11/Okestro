@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ceph SDS+ 공통 함수/설정
+# CEPH (SDS+) 공통 함수/설정
 
 # 중복 로딩 방지
 if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
@@ -40,7 +40,7 @@ fi
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
 
-  # Ceph SDS+는 CEPH_DOMAIN과 인증정보(AUTH_COOKIE 또는 ACCESS_TOKEN)만 필수
+  # CEPH (SDS+)는 CEPH_DOMAIN과 인증정보(AUTH_COOKIE 또는 ACCESS_TOKEN)만 필수
   if [[ -n "$CEPH_DOMAIN" && (-n "$AUTH_COOKIE" || -n "$ACCESS_TOKEN") ]]; then
     echo "✅ 환경 변수 로딩 완료: config/env.sh"
     echo ""

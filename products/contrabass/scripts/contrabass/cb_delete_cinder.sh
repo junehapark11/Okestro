@@ -4,11 +4,21 @@
 
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# cb_step_emit_summary 제목 (cb_create_common.sh)
+CB_DELETE_TITLE_CINDER="Cinder 리소스 삭제"
 
 # 공통 함수 로드 (중복 로드 방지)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 delete_and_count() {
   local desc="$1"
@@ -159,10 +169,18 @@ wait_volume_available() {
 
 delete_cinder_resources() {
   local script_start_time="${1:-$(date +%s)}"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_cinder_${TIMESTAMP}.log"
+  local IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
   mkdir -p "$(dirname "$LOG_FILE")"
+
+  if [[ -f "$IDS_FILE" ]]; then
+    # shellcheck source=/dev/null
+    source "$IDS_FILE"
+  fi
 
   if [[ ! -f "$LOG_FILE" ]]; then
     echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
@@ -335,50 +353,15 @@ delete_cinder_resources() {
   # stdout 복원
   exec 1>&3 3>&-
 
-  # 최종 결과 출력
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
-  local elapsed_time=$(printf "%02d:%02d:%02d" $hours $minutes $seconds)
+  # 최종 결과 — cb_create_common.sh 의 cb_step_emit_summary (생성·사전조건 삭제와 동일 형식)
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  echo ""
 
-  echo
-  echo "=💾 Cinder 리소스 삭제 완료 ======================================"
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "Elapsed Time    : $elapsed_time"
-  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
-  echo "Passed          : $success"
-  echo "Failed          : $fail"
-
-  if [[ ${#failed_steps[@]} -gt 0 ]]; then
-    echo
-    echo "❌ Failed Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
+  # 배치 삭제 중에는 중간 Enter 대기를 생략한다.
+  # (기존 CB_BATCH_CREATE_RESOURCES 조건은 생성 배치용이라 삭제 플로우와 맞지 않음)
+  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요 > " _
   fi
-  echo "======================================================================="
-  echo
-
-  # 로그 파일에도 결과 기록
-  {
-    echo ""
-    echo "=💾 Cinder 리소스 삭제 완료 ======================================"
-    echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "Elapsed Time    : $elapsed_time"
-    echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
-    echo "Passed          : $success"
-    echo "Failed          : $fail"
-    if [[ ${#failed_steps[@]} -gt 0 ]]; then
-      echo
-      echo "❌ Failed Items:"
-      for step in "${failed_steps[@]}"; do
-        echo " - $step"
-      done
-    fi
-    echo "======================================================================="
-  } >> "$LOG_FILE"
 
   # 성공률이 100%이면 0, 아니면 1 반환
   if [[ $fail -eq 0 ]]; then

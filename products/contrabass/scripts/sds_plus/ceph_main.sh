@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ceph SDS+ 메인·메뉴 (ceph_common / ceph_* 모듈·ceph_rgw_ports.sh 와 함께 사용)
+# CEPH (SDS+) 메인·메뉴 (ceph_common / ceph_* 모듈·ceph_rgw_ports.sh 와 함께 사용)
 
 export CEPH_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_DIR")")}"
@@ -7,12 +7,19 @@ LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
 
 _ceph_lib() { printf '%s' "${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"; }
 
+_CEPH_LIB="$(_ceph_lib)"
+if [[ -f "$_CEPH_LIB/logger.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$_CEPH_LIB/logger.sh"
+fi
+unset _CEPH_LIB
+
 export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-$(_ceph_lib)/token_cli.sh}"
 
-# lib/token.sh 데몬 래퍼 (cb_main 과 동일)
+# lib/token.sh 데몬 래퍼 — main.sh 의 _run_ceph_product 등에서 사용
 start_ceph_token_daemon() {
   if [[ -n "${TOKEN_REFRESH_PID:-}" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
     token_print_already_running "$TOKEN_REFRESH_PID"
@@ -32,7 +39,18 @@ if [[ -f "$(_ceph_lib)/ui.sh" ]]; then
   # shellcheck source=/dev/null
   source "$(_ceph_lib)/ui.sh"
 fi
-: "${CYAN:=}${NC:=}${PURPLE:=}${BOLD:=}${LIGHT_CYAN:=}${BLUE:=}"
+: "${CYAN:=}${NC:=}${PURPLE:=}${BOLD:=}${LIGHT_CYAN:=}${BLUE:=}${YELLOW:=}"
+
+# cb_main / cb_create_menu 와 동일: 📍 제품 … ｜ 환경 … ｜ 화면명
+_ceph_menu_title_line() {
+  local screen="$1"
+  echo -e "📍 제품: ${PRODUCT:-"CEPH (SDS+)"} ｜ 환경: $(ui_auth_context_label) ｜ $screen"
+}
+
+_ceph_exit_test() {
+  export SUPPRESS_CLEANUP_MESSAGE=1
+  exit 0
+}
 
 # ceph_common 없이 JQ_CMD 만 필요할 때 (예: select_ceph_provider)
 _ceph_ensure_jq_cmd() {
@@ -100,84 +118,108 @@ _ceph_print_current_env() {
 
 _ceph_press_enter() { read -rp "Enter를 누르면 계속합니다. " _; }
 
-# 리소스 생성 서브메뉴 ([A] RGW 포트 디버그 포함)
-create_menu() {
+# 리소스 생성·삭제 서브메뉴 (생성 시 [A] RGW 포트만 추가)
+_ceph_resource_submenu() {
+  local mode="${1:-create}"
+  local title invalid_keys
+  if [[ "$mode" == create ]]; then
+    title="리소스 생성"
+    invalid_keys="0, 1, 2, 3, 4, 5, 9, A"
+  else
+    title="리소스 삭제"
+    invalid_keys="0, 1, 2, 3, 4, 5, 9"
+  fi
+
   while true; do
     clear
     print_header
     echo ""
-    echo "📍 CEPH SDS+ ｜ 리소스 생성"
+    _ceph_menu_title_line "$title"
+    _ceph_print_current_env
+    ui_divider thin 100
+    echo " ▶  실행할 작업을 선택하세요."
+    ui_divider thin 100
     echo ""
-    echo -e " ${CYAN}[1]${NC} Management — 관리·서비스·데몬 (NFS, MDS)"
-    echo -e " ${CYAN}[2]${NC} Cluster — 클러스터·Pool"
-    echo -e " ${CYAN}[3]${NC} Block — RBD"
-    echo -e " ${CYAN}[4]${NC} Object — RGW"
-    echo -e " ${CYAN}[5]${NC} File — CephFS"
-    echo -e " ${CYAN}[A]${NC} Check Ports — RGW 포트 조회 (테스트)"
+    echo " 🧩 카테고리"
+    echo -e "  ${CYAN}[1]${NC} Management — 관리·서비스·데몬 (NFS, MDS)"
+    echo -e "  ${CYAN}[2]${NC} Cluster — 클러스터·Pool"
+    echo -e "  ${CYAN}[3]${NC} Block — RBD"
+    echo -e "  ${CYAN}[4]${NC} Object — RGW"
+    echo -e "  ${CYAN}[5]${NC} File — CephFS"
+    if [[ "$mode" == create ]]; then
+      echo ""
+      echo " 🔧 디버그"
+      echo -e "  ${CYAN}[A]${NC} Check Ports — RGW 포트 조회 (테스트)"
+    fi
     echo ""
-    echo -e " ${CYAN}[6]${NC} Back"
-    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo " 🔙 이동"
+    echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+    echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
 
+    local choice=""
     read -rp "Select > " choice
+    choice="${choice//[[:space:]]/}"
+    echo ""
+
     case "$choice" in
-      1) clear; create_management_resources; _ceph_press_enter ;;
-      2) clear; create_cluster_resources; _ceph_press_enter ;;
-      3) clear; create_block_resources; _ceph_press_enter ;;
-      4) clear; create_object_resources; _ceph_press_enter ;;
-      5) clear; create_file_resources; _ceph_press_enter ;;
-      A|a) clear; check_rgw_ports; _ceph_press_enter ;;
-      6) return 0 ;;
-      0) export SUPPRESS_CLEANUP_MESSAGE=1; exit 0 ;;
+      1)
+        clear
+        if [[ "$mode" == create ]]; then create_management_resources; else delete_management_resources; fi
+        _ceph_press_enter
+        ;;
+      2)
+        clear
+        if [[ "$mode" == create ]]; then create_cluster_resources; else delete_cluster_resources; fi
+        _ceph_press_enter
+        ;;
+      3)
+        clear
+        if [[ "$mode" == create ]]; then create_block_resources; else delete_block_resources; fi
+        _ceph_press_enter
+        ;;
+      4)
+        clear
+        if [[ "$mode" == create ]]; then create_object_resources; else delete_object_resources; fi
+        _ceph_press_enter
+        ;;
+      5)
+        clear
+        if [[ "$mode" == create ]]; then create_file_resources; else delete_file_resources; fi
+        _ceph_press_enter
+        ;;
+      A|a)
+        if [[ "$mode" != create ]]; then
+          echo "⚠️ 잘못된 입력입니다. $invalid_keys 중에서 선택하세요."
+          sleep 1
+          continue
+        fi
+        clear
+        check_rgw_ports
+        _ceph_press_enter
+        ;;
+      9) return 0 ;;
+      0) _ceph_exit_test ;;
       *)
-        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+        if [[ -z "$choice" ]]; then
+          echo "⚠️ 입력이 비어 있습니다. $invalid_keys 중에서 선택하세요."
+        else
+          echo "⚠️ 잘못된 입력입니다. $invalid_keys 중에서 선택하세요."
+        fi
         sleep 1
         ;;
     esac
   done
 }
 
-# 리소스 삭제 서브메뉴
-delete_menu() {
-  while true; do
-    clear
-    print_header
-    echo ""
-    echo "📍 CEPH SDS+ ｜ 리소스 삭제"
-    echo ""
-    echo -e " ${CYAN}[1]${NC} Management — 관리·서비스·데몬 (NFS, MDS)"
-    echo -e " ${CYAN}[2]${NC} Cluster — 클러스터·Pool"
-    echo -e " ${CYAN}[3]${NC} Block — RBD"
-    echo -e " ${CYAN}[4]${NC} Object — RGW"
-    echo -e " ${CYAN}[5]${NC} File — CephFS"
-    echo ""
-    echo -e " ${CYAN}[6]${NC} Back"
-    echo -e " ${CYAN}[0]${NC} Exit Test"
-    echo ""
+create_menu() { _ceph_resource_submenu create; }
 
-    read -rp "Select > " choice
-    case "$choice" in
-      1) clear; delete_management_resources; _ceph_press_enter ;;
-      2) clear; delete_cluster_resources; _ceph_press_enter ;;
-      3) clear; delete_block_resources; _ceph_press_enter ;;
-      4) clear; delete_object_resources; _ceph_press_enter ;;
-      5) clear; delete_file_resources; _ceph_press_enter ;;
-      6) return 0 ;;
-      0) export SUPPRESS_CLEANUP_MESSAGE=1; exit 0 ;;
-      *)
-        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
-        sleep 1
-        ;;
-    esac
-  done
-}
+delete_menu() { _ceph_resource_submenu delete; }
 
 # config/ids/ids.ceph.env 초기화
 clear_ids_file() {
   local IDS_FILE="$CEPH_ROOT/config/ids/ids.ceph.env"
 
-  echo ""
-  echo "📍 CEPH SDS+ ｜ 저장된 리소스 ID 초기화"
   echo ""
   echo "🧹 ids.ceph.env 정리"
   echo "────────────────────────────────────────"
@@ -193,7 +235,7 @@ clear_ids_file() {
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
       {
         echo "#!/bin/bash"
-        echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+        echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
         echo "# Cleared at $(date '+%Y-%m-%d %H:%M:%S')"
         echo ""
         echo "# ====== Provider & Cluster ======"
@@ -229,8 +271,6 @@ show_ids_file() {
   local IDS_FILE="$CEPH_ROOT/config/ids/ids.ceph.env"
 
   echo ""
-  echo "📍 CEPH SDS+ ｜ 저장된 리소스 ID"
-  echo ""
   echo "📋 ids.ceph.env"
   echo "────────────────────────────────────────"
 
@@ -245,8 +285,6 @@ show_ids_file() {
 
 # GET …/provider 로 목록 조회 후 선택 → SELECTED_PROVIDER_ID 등 export. 0=성공, 1=실패, 2=이전(b)
 select_ceph_provider() {
-  local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-
   echo ""
   echo "ℹ️  Ceph Provider 목록을 조회합니다…"
 
@@ -373,6 +411,17 @@ select_ceph_provider() {
   return 1
 }
 
+_ceph_screen_with_ids_body() {
+  local body_fn="$1"
+  clear
+  print_header
+  echo ""
+  _ceph_menu_title_line "$2"
+  _ceph_print_current_env
+  "$body_fn"
+  _ceph_press_enter
+}
+
 # 진입: env·ceph_* 로드 후 메인 루프. CEPH_PROVIDER_ID 없으면 안내 후 return 1
 ceph_main() {
   SCRIPT_DIR="$CEPH_SCRIPT_DIR"
@@ -389,41 +438,51 @@ ceph_main() {
     echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
     echo ""
     echo "   환경 설정에서 CEPH_DOMAIN·인증·CEPH_PROVIDER_ID를 입력해 주세요."
-    echo "   → 상위 메뉴에서 Ceph SDS+ 선택 후 [1] 새로운 설정 적용 (Contrabass와 동일한 입력 플로우)"
+    echo "   → 상위 메뉴에서 CEPH (SDS+) 선택 후 [1] 새로운 설정 적용 (Contrabass와 동일한 입력 플로우)"
     echo ""
-    read -rp "Enter를 누르면 계속합니다. " _
+    _ceph_press_enter
     return 1
   fi
 
-  export CEPH_PROVIDER_ID="${SELECTED_PROVIDER_ID:-$CEPH_PROVIDER_ID}"
-  export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-
   source "$SCRIPT_DIR/ceph_common.sh" 2>/dev/null || true
-  export CEPH_PROVIDER_ID="${SELECTED_PROVIDER_ID:-$CEPH_PROVIDER_ID}"
-  export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
   source "$SCRIPT_DIR/ceph_cluster.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_management.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_block.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_object.sh" 2>/dev/null || true
   source "$SCRIPT_DIR/ceph_file.sh" 2>/dev/null || true
+  export CEPH_PROVIDER_ID="${SELECTED_PROVIDER_ID:-$CEPH_PROVIDER_ID}"
+  export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
 
   while true; do
     clear
     source "$CEPH_ROOT/config/env.sh"
     export DOMAIN="${CEPH_DOMAIN:-$DOMAIN}"
     print_header
-    echo -e "📍 제품: CEPH (SDS+) ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
+    _ceph_menu_title_line "메인 메뉴"
     _ceph_print_current_env
-    echo -e " ${CYAN}[1]${NC} Create Resources"
-    echo -e " ${CYAN}[2]${NC} Delete Resources"
-    echo -e " ${CYAN}[3]${NC} Show IDs"
-    echo -e " ${CYAN}[4]${NC} Clear IDs"
+    ui_divider thin 100
+    echo " ▶  실행할 작업을 선택하세요."
+    ui_divider thin 100
     echo ""
-    echo -e " ${CYAN}[5]${NC} Back"
-    echo -e " ${CYAN}[0]${NC} Exit Test"
+    echo " 🧩 시나리오 실행"
+    echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
+    echo -e "  ${CYAN}[2]${NC} 테스트 리소스 삭제"
+    echo ""
+    echo " ⚙️ 설정 / 관리"
+    echo -e "  ${CYAN}[3]${NC} 저장된 리소스 ID 보기 (ids.ceph.env)"
+    echo -e "  ${CYAN}[4]${NC} 리소스 ID 초기화 (ids.ceph.env)"
+    echo ""
+    echo " 📊 결과 확인"
+    echo -e "  ${CYAN}[5]${NC} 로그 확인"
+    echo ""
+    echo " 🔙 이동"
+    echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+    echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
 
+    local choice=""
     read -rp "Select > " choice
+    choice="${choice//[[:space:]]/}"
     echo ""
     case "$choice" in
       1)
@@ -433,25 +492,12 @@ ceph_main() {
         delete_menu
         ;;
       3)
-        clear
-        print_header
-        echo -e "📍 제품: Ceph SDS+ ｜ Show IDs"
-        _ceph_print_current_env
-        show_ids_file
-        read -rp "Press Enter to continue..." _
+        _ceph_screen_with_ids_body show_ids_file "저장된 리소스 ID"
         ;;
       4)
-        clear
-        print_header
-        echo -e "📍 제품: Ceph SDS+ ｜ Clear IDs"
-        _ceph_print_current_env
-        clear_ids_file
-        read -rp "Press Enter to continue..." _
+        _ceph_screen_with_ids_body clear_ids_file "리소스 ID 초기화"
         ;;
       5)
-        return 1  # Back to MAIN MENU
-        ;;
-      6)
         LOG_VIEW_PRODUCT=ceph
         export LOG_VIEW_PRODUCT
         if declare -f show_logs >/dev/null 2>&1; then
@@ -462,14 +508,20 @@ ceph_main() {
         fi
         unset LOG_VIEW_PRODUCT
         ;;
+      9)
+        return 1
+        ;;
       0)
-        export SUPPRESS_CLEANUP_MESSAGE=1
         echo ""
         echo "테스트를 종료합니다."
-        exit 0
+        _ceph_exit_test
         ;;
       *)
-        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+        if [[ -z "$choice" ]]; then
+          echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+        else
+          echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+        fi
         sleep 1
         ;;
     esac

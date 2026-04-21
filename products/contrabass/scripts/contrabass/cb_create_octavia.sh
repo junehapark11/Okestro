@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «시나리오»
+# cb_step_emit_summary «시나리오»
 CB_CREATE_TITLE_OCTAVIA="Octavia (로드밸런서) 리소스 생성"
 
 # cb_common.sh 로드 (공통 함수 및 설정)
@@ -31,7 +31,7 @@ create_octavia_resources() {
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_octavia_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-  cb_create_log_init "$LOG_FILE"
+  cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -39,7 +39,7 @@ create_octavia_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   OCTAVIA_INSTANCE1_NAME="304-lb1-$TS"      # 20자
@@ -365,6 +365,7 @@ create_octavia_resources() {
   # 실행 단계
   # ============================================================================
 
+  echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Octavia 리소스 생성 실행 중 — cb_create_octavia.sh"
   echo "🚀 [Octavia] 리소스 생성 시작"
   echo "📅 생성 시간: $(date '+%Y-%m-%d %H:%M:%S')"
   echo ""
@@ -405,7 +406,7 @@ create_octavia_resources() {
   # 최종 결과 출력
   # ============================================================================
 
-  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

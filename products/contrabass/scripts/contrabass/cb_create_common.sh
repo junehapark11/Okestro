@@ -1,5 +1,7 @@
 #!/bin/bash
-# cb_create_* 공통: 접두사·로그 헤더·종료 요약·JSON 덤프. 선행 cb_common.sh, lib/ui.sh.
+# cb_step_* 공통: 접두사·로그 헤더·종료 요약(cb_step_emit_summary)·JSON 덤프.
+# 생성·삭제 시나리오 모두 동일 요약 블록(📊 CONTRABASS 자동화 테스트 결과) 사용 가능.
+# 선행 cb_common.sh, lib/ui.sh(ui_divider·색상).
 
 # CB_RES_PREFIX(기본 bqa-); cb_res_name 은 접두사+인자
 cb_res_prefix() {
@@ -11,7 +13,7 @@ cb_res_name() {
 }
 
 # $1 로그 경로 — 최초만 [INIT], 매번 [RUN]·구분선 append
-cb_create_log_init() {
+cb_step_log_init() {
   local log_file="$1"
   local _log_ts
   _log_ts=$(date '+%Y-%m-%d %H:%M:%S')
@@ -28,7 +30,7 @@ cb_create_log_init() {
 }
 
 # $1~3 시작시각·표시용시각·시나리오제목, $4~6 total/success/fail, 이후 실패 스텝 문자열
-cb_create_emit_summary() {
+cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"
   local total="$4" success="$5" fail="$6"
   shift 6
@@ -44,22 +46,27 @@ cb_create_emit_summary() {
   success_rate=0
   ((total > 0)) && success_rate=$((success * 100 / total))
 
+  local _kw=0 _lab
+  for _lab in "시나리오" "실행 시각" "소요 시간" "총 작업 수" "성공률" "성공" "실패"; do
+    ((${#_lab} > _kw)) && _kw=${#_lab}
+  done
+
   ui_divider thick
   echo "📊 CONTRABASS 자동화 테스트 결과"
   ui_divider thick
   echo ""
   : "${BLUE:=}" "${NC:=}"
-  printf '📋 시나리오: %s%s%s\n' "${BLUE}" "$scenario_title" "${NC}"
-  printf '  - 실행 시각: %s\n' "$run_started_compact"
-  printf '  - 소요 시간: %02d:%02d:%02d\n' "$hours" "$minutes" "$seconds"
-  printf '  - 총 작업 수: %s%d%s\n' "${BLUE}" "$total" "${NC}"
+  printf '📋 %-*s : %s%s%s\n' "$_kw" "시나리오" "${BLUE}" "$scenario_title" "${NC}"
+  printf '  - %-*s : %s\n' "$_kw" "실행 시각" "$run_started_compact"
+  printf '  - %-*s : %02d:%02d:%02d\n' "$_kw" "소요 시간" "$hours" "$minutes" "$seconds"
+  printf '  - %-*s : %s%d%s\n' "$_kw" "총 작업 수" "${BLUE}" "$total" "${NC}"
   if ((total > 0)); then
-    printf '  - 성공률: %d%%\n' "$success_rate"
+    printf '  - %-*s : %d%%\n' "$_kw" "성공률" "$success_rate"
   else
-    echo '  - 성공률: -'
+    printf '  - %-*s : %s\n' "$_kw" "성공률" "-"
   fi
-  printf '  - 성공: %s%d%s\n' "${BLUE}" "$success" "${NC}"
-  printf '  - 실패: %s%d%s\n' "${BLUE}" "$fail" "${NC}"
+  printf '  - %-*s : %s%d%s\n' "$_kw" "성공" "${BLUE}" "$success" "${NC}"
+  printf '  - %-*s : %s%d%s\n' "$_kw" "실패" "${BLUE}" "$fail" "${NC}"
   if ((fail > 0)); then
     echo ""
     echo "❌ 실패 항목 상세"
@@ -72,7 +79,7 @@ cb_create_emit_summary() {
 }
 
 # $1 본문 $2 최대줄(기본 20); jq 실패 시 원문 잘라 출력
-cb_create_dump_json() {
+cb_step_dump_json() {
   local body="$1"
   local max_lines="${2:-20}"
   local _jq="${JQ_CMD:-jq}"

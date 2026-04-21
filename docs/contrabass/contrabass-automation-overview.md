@@ -1,7 +1,7 @@
 # Contrabass 3.0.4 Automation Script
 
 > **통합 API 자동화 테스트 도구**  
-> Contrabass 3.0.4, BF 3.0.4, Ceph SDS+ 서비스 자동화 테스트를 지원합니다.
+> Contrabass 3.0.4, BF 3.0.4, CEPH (SDS+) 서비스 자동화 테스트를 지원합니다.
 
 ## 📋 목차
 
@@ -18,13 +18,13 @@
 
 ## 🎯 개요
 
-이 프로젝트는 **Contrabass 3.0.4**, **BF 3.0.4**, **Ceph SDS+** 서비스의 API 자동화 테스트를 위한 통합 스크립트입니다.
+이 프로젝트는 **Contrabass 3.0.4**, **BF 3.0.4**, **CEPH (SDS+)** 서비스의 API 자동화 테스트를 위한 통합 스크립트입니다.
 
 ### 지원 모듈
 
 1. **Contrabass 3.0.4** - OpenStack 서비스 자동화 테스트
 2. **BF 3.0.4** - BootFactory 기능 테스트
-3. **Ceph SDS+** - Ceph 스토리지 서비스 테스트
+3. **CEPH (SDS+)** - Ceph 스토리지 서비스 테스트
 
 ### 주요 특징
 
@@ -44,7 +44,7 @@
 API AUTOMATION MENU >
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
  2) BF 3.0.4 (기능 테스트)
- 3) Ceph SDS+ (스토리지 테스트)
+ 3) CEPH (SDS+) (스토리지 테스트)
  0) Exit TEST
 ```
 
@@ -69,7 +69,7 @@ contrabass-3.0.4-automation/
 │   │   └── env.sh.template          # 환경 변수 템플릿
 │   ├── ids/                         # 리소스 ID (제품별)
 │   │   ├── ids.contrabass.env       # Contrabass 생성 리소스 ID
-│   │   └── ids.ceph.env             # Ceph SDS+ 생성 리소스 ID
+│   │   └── ids.ceph.env             # CEPH (SDS+) 생성 리소스 ID
 │   └── certs/                       # SSL 인증서 (server.pfx 등)
 ├── lib/                             # 제품 전용 lib (UI는 상위 common-rf/lib/ui.sh 사용)
 │   └── env_check.sh                 # 환경 확인 (curl, jq)
@@ -88,7 +88,7 @@ contrabass-3.0.4-automation/
 ├── scripts/bf_3.0.4.23/                     # BF 3.0.4 스크립트
 │   ├── bf_main.sh                    # BF 메인 스크립트
 │   └── ...                           # BF 관련 스크립트
-├── scripts/sds_plus/                    # Ceph SDS+ 스크립트
+├── scripts/sds_plus/                    # CEPH (SDS+) 스크립트
 │   ├── ceph_main.sh                  # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh               # Cluster/Pool 관리
 │   ├── ceph_block.sh                 # RBD 블록 스토리지
@@ -137,7 +137,7 @@ export BF_DOMAIN="https://tst.console.bf.okestro.cloud/v1/bootfactory"
 export BF_PROVIDER_ID="your-bf-provider-id"
 export BF_USER_USER_ID="your-bf-user-id"
 
-# Ceph SDS+ 설정
+# CEPH (SDS+) 설정
 export CEPH_DOMAIN="https://tst.console.bf.okestro.cloud/v1/storage/ceph/api"
 export CEPH_PROVIDER_ID="your-ceph-provider-id"
 export CEPH_CLUSTER_ID="your-ceph-cluster-id"
@@ -291,7 +291,7 @@ BootFactory 기능 테스트 모듈입니다.
 
 ---
 
-### 3. Ceph SDS+
+### 3. CEPH (SDS+)
 
 Ceph 스토리지 서비스 테스트 모듈입니다.
 
@@ -326,7 +326,7 @@ Ceph 스토리지 서비스 테스트 모듈입니다.
 #### 메뉴 구조
 
 ```bash
-CEPH SDS+ TEST MENU >
+CEPH (SDS+) TEST MENU >
  1) Create    - 리소스 생성
  2) Delete    - 리소스 삭제
  3) Show IDs  - 저장된 리소스 ID 보기

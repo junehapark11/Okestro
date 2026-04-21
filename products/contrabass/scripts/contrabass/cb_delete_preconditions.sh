@@ -1,353 +1,576 @@
 #!/bin/bash
-# Contrabass 사전조건 리소스 삭제 스크립트
-# cb_2_delete.sh와 동일한 구조로 사전조건 리소스만 삭제
+# Contrabass 사전조건 리소스 삭제 (ids.contrabass.env · INT-CON-057)
 
-# 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_DELETE_TITLE_PRECONDITIONS="사전조건 리소스 삭제"
 
-# 공통 함수 로드 (중복 로드 방지)
+# 공통·UI·생성 공통·단계 리포트
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_create_common.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
-delete_and_count() {
-  local desc="$1"
-  local url="$2"
-  local data="$3"
-  local resp code succ failc
-  ((total++))  # 총 시도 횟수 증가
-
-  echo "$desc"
-  
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before delete..."
-  # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $AUTH_COOKIE"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-    fi
-  else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      echo "✅ 새로운 토큰 발급 성공"
-      # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
-      ((fail++))
-      failed_steps+=("$desc")
-      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
-      echo ""
-      return
-    fi
+# 삭제 성공 시 PASS 직전 🗑️ 요약(CB_DELETE_RESOURCE_LINE_FN); $4·$5는 필드 라벨.
+_cb_prec_deleted_resource_line() {
+  local _label="${1:?}"
+  local _v1="${2:-}"
+  local _v2="${3:-}"
+  local _l1="${4:-이름}"
+  local _l2="${5:-ID}"
+  echo ""
+  echo "🗑️ 제거 완료: $_label"
+  if [[ -n "$_v1" && "$_v1" != "null" ]]; then
+    echo "   ${_l1}: $_v1"
   fi
-
-  # DELETE 요청 실행
-  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
-
-  # 디버깅(250801)
-  echo "🔍 curl 요청 정보:"
-  echo "URL: $url"
-  echo "Payload: $data"
- 
-  # 응답이 없거나 curl 실패 시 실패로 처리
-  if [[ -z "$resp" ]]; then
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
-    echo ""
-    return
+  if [[ -n "$_v2" && "$_v2" != "null" ]]; then
+    echo "   ${_l2}: $_v2"
   fi
-
-  # 응답에서 상태 코드와 성공/실패 카운트 파싱
-  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
-  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
-  failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
-
-  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
-  if (( succ >= 1 && failc == 0 )); then
-    ((success++))
-    echo "→ 삭제 성공: successCount=$succ"
-    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
-    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
-      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
-      sleep 8
-    else
-      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-      sleep 3
-    fi
-
-  # 2. 코드가 200 또는 COMMON_OK인 경우도 성공으로 간주
-  elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
-    ((success++))
-    echo "→ 삭제 성공: returnCode=$code"
-    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
-    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
-      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
-      sleep 8
-    else
-      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-      sleep 3
-    fi
-
-  # 3. 응답 구조가 없으면 실패로 처리
-  elif [[ -z "$code" && $succ -eq -1 && $failc -eq -1 ]]; then
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    echo "❌ 삭제 실패: 응답 구조 없음 (실제 삭제 여부 확인 필요)" >&2
-    echo "🔍 실제 응답: $response" >&2
-
-  # 4. 위 조건에 해당하지 않으면 실패 처리
-  else
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    if [[ -n "$code" ]]; then
-      echo "❌ 삭제 실패: returnCode=$code, failedCount=$failc" >&2
-    else
-      echo "❌ 삭제 실패: successCount=$succ, failedCount=$failc" >&2
-    fi
-  fi
-
-  echo ""  # 출력 마무리 공백
+  echo ""
 }
 
-## 라우터 정적경로 설정 해제 (put으로 설정되어, 따로 정의됨)
-remove_static_route_from_router() {
-  ((total++))  # 🔁 총 시도 횟수 증가
+# ids「사전조건 … 리소스」주석 중 파일 맨 아래(최신) 시각만 표시.
+_cb_prec_delete_print_block_timestamps() {
+  local f="${IDS_FILE:-}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "🎯 삭제 대상(사전조건 블록): 없음"
+    echo ""
+    return 0
+  fi
+  local _out
+  _out=$(awk '
+    /^#/ && /사전조건/ && /리소스/ {
+      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
+        last_ts = substr($0, RSTART, RLENGTH)
+    }
+    END {
+      if (length(last_ts) > 0) print last_ts
+    }
+  ' "$f")
+  if [[ -n "$_out" ]]; then
+    echo "🎯 삭제 대상(사전조건 블록)"
+    echo "$_out" | sed 's/^/   /'
+  else
+    echo "🎯 삭제 대상(사전조건 블록): 없음"
+  fi
+  echo ""
+}
 
-  echo "🚫 [0] Static Route 삭제"
+# 단계 삭제(생성 역순); ids에 ID 없으면 API 생략(PASS).
 
-  [[ -z "$ROUTER_ID" ]] && echo "❌ ROUTER_ID 비어 있음" && ((fail++)) && failed_steps+=("Static Route 삭제") && return 1
-  [[ -z "$STATIC_PORT_IP" ]] && echo "❌ STATIC_PORT_IP 비어 있음" && ((fail++)) && failed_steps+=("Static Route 삭제") && return 1
+# 1. INT-CON-057 - Static Route 삭제
+del_static_route_from_router() {
+  if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    cb_step_pass_here "ROUTER_ID 없음 — Static Route 삭제 생략"
+    return 0
+  fi
+  if [[ -z "${STATIC_PORT_IP:-}" || "$STATIC_PORT_IP" == "null" ]]; then
+    cb_step_pass_here "STATIC_PORT_IP 없음 — Static Route 삭제 생략"
+    return 0
+  fi
 
-  local resp
-  resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" -d '{
+  local _rn="${ROUTER_NAME:-}" _rid="${ROUTER_ID}" _nh="${STATIC_PORT_IP}"
+  local data='{
     "router": {
       "routes": [{
         "destination": "100.100.100.100/24",
-        "nexthop": "'"$STATIC_PORT_IP"'"
+        "nexthop": "'"${STATIC_PORT_IP}"'"
       }]
     }
-  }')
-
-  local code
-  code=$(echo "$resp" | jq -r '.returnCode // .status // empty')
-
-  if [[ "$code" == "200" || "$code" == 200 || "$code" == "COMMON_OK" ]]; then
-    ((success++))
-    echo "✅ Static Route 삭제 성공 (returnCode=$code)"
-    echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-    sleep 3
+  }'
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_prec_deleted_resource_line "Extraroute 100.100.100.100/24" "nexthop=${_nh}${_rn:+, router=${_rn}}" "$_rid" \
+      "nexthop·라우터" "라우터 ID"
+  }
+  if _cb_delete_put_ok "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" "$data" \
+    "destination: 100.100.100.100/24" "nexthop: $STATIC_PORT_IP"; then
     return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 2. INT-CON-057 - Volume Group 삭제
+del_volume_group() {
+  if [[ -z "${VOLUME_GROUP_ID:-}" || "$VOLUME_GROUP_ID" == "null" ]]; then
+    cb_step_pass_here "VOLUME_GROUP_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _vn="${VOLUME_GROUP_NAME:-}" _vi="${VOLUME_GROUP_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group" "$_vn" "$_vi" "볼륨 그룹 이름" "볼륨 그룹 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-groups" "{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_ID VOLUME_GROUP_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 3. INT-CON-057 - Volume Group Type 삭제
+del_volume_group_type() {
+  if [[ -z "${VOLUME_GROUP_TYPE_ID:-}" || "$VOLUME_GROUP_TYPE_ID" == "null" ]]; then
+    cb_step_pass_here "VOLUME_GROUP_TYPE_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _vn="${VOLUME_GROUP_TYPE_NAME:-}" _vi="${VOLUME_GROUP_TYPE_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group Type" "$_vn" "$_vi" "타입 이름" "타입 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-group-types" "{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 4. INT-CON-057 - Volume Type 삭제 (사전조건 생성, QA만·CUSTOMER 위저드 타입 제외)
+del_qa_volume_type_or_skip() {
+  local _id="${QA_VOLUME_TYPE_ID:-}"
+  if [[ -z "$_id" || "$_id" == "null" ]]; then
+    cb_step_pass_here "QA_VOLUME_TYPE_ID 없음 — 삭제 생략 (CUSTOMER 위저드 선택 타입은 삭제하지 않음)"
+    return 0
+  fi
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_prec_deleted_resource_line "QA Volume Type" "${QA_VOLUME_TYPE_NAME:-}" "$_id" "볼륨 타입 이름" "볼륨 타입 ID"
+  }
+  if _cb_delete_batch_delete "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$_id\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 5. INT-CON-057 - Keypair 삭제
+del_keypair() {
+  if [[ -z "${KEYPAIR_NAME:-}" || "$KEYPAIR_NAME" == "null" ]]; then
+    cb_step_pass_here "KEYPAIR_NAME 없음 — 삭제 생략"
+    return 0
+  fi
+  local _kn="${KEYPAIR_NAME:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Keypair" "$_kn" "" "키페어 이름"; }
+  if _cb_delete_batch_delete "$DOMAIN/compute/keypairs" "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"; then
+    rm -f "./${KEYPAIR_NAME}.pem"
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" KEYPAIR_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 6. INT-CON-057 - Flavor 삭제
+del_flavor() {
+  if [[ -z "${FLAVOR_ID:-}" || "$FLAVOR_ID" == "null" ]]; then
+    cb_step_pass_here "FLAVOR_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _fn="${FLAVOR_NAME:-}" _fi="${FLAVOR_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" FLAVOR_ID FLAVOR_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 7. INT-CON-057 - Migration Flavor 삭제
+del_mig_flavor() {
+  if [[ -z "${MIG_FLAVOR_ID:-}" || "$MIG_FLAVOR_ID" == "null" ]]; then
+    cb_step_pass_here "MIG_FLAVOR_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _fn="${MIG_FLAVOR_NAME:-}" _fi="${MIG_FLAVOR_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Migration Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" MIG_FLAVOR_ID MIG_FLAVOR_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 8. INT-CON-057 - Non-Stop Flavor 삭제
+del_nonstop_flavor() {
+  if [[ -z "${NONSTOP_FLAVOR_ID:-}" || "$NONSTOP_FLAVOR_ID" == "null" ]]; then
+    cb_step_pass_here "NONSTOP_FLAVOR_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _fn="${NONSTOP_FLAVOR_NAME:-}" _fi="${NONSTOP_FLAVOR_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Non-Stop Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 9. INT-CON-057 - STATIC Port 삭제
+del_static_port() {
+  if [[ -z "${PORT_ID:-}" || "$PORT_ID" == "null" ]]; then
+    cb_step_pass_here "PORT_ID 없음 — STATIC Port 삭제 생략"
+    return 0
+  fi
+  local _pn="${PORT_NAME:-}" _pi="${PORT_ID:-}" _px="${STATIC_PORT_IP:-}"
+  local _show="${_pn:+"$_pn, "}IP=${_px:-?}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Port" "$_show" "$_pi" "포트(이름·IP)" "포트 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$PORT_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" PORT_ID PORT_NAME STATIC_PORT_IP
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 10. INT-CON-057 - 추가 STATIC Port 삭제
+del_additional_static_port() {
+  if [[ -z "${ADDITIONAL_PORT_ID:-}" || "$ADDITIONAL_PORT_ID" == "null" ]]; then
+    cb_step_pass_here "ADDITIONAL_PORT_ID 없음 — 추가 STATIC Port 삭제 생략"
+    return 0
+  fi
+  local _pn="${ADDITIONAL_PORT_NAME:-}" _pi="${ADDITIONAL_PORT_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "추가 STATIC Port" "$_pn" "$_pi" "포트 이름" "포트 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 11. INT-CON-057 - Router STATIC Interface 제거
+del_router_static_interface() {
+  if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    cb_step_pass_here "ROUTER_ID 없음 — Router STATIC Interface 제거 생략"
+    return 0
+  fi
+  if [[ -z "${STATIC_SUBNET_ID:-}" || "$STATIC_SUBNET_ID" == "null" ]]; then
+    cb_step_pass_here "STATIC_SUBNET_ID 없음 — Router STATIC Interface 제거 생략"
+    return 0
+  fi
+  local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_prec_deleted_resource_line "Router interface (STATIC subnet)" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"
+  }
+  if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$STATIC_SUBNET_ID\"}"; then
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 12. INT-CON-057 - Router DHCP Interface 제거
+del_router_dhcp_interface() {
+  if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    cb_step_pass_here "ROUTER_ID 없음 — Router DHCP Interface 제거 생략"
+    return 0
+  fi
+  if [[ -z "${DHCP_SUBNET_ID:-}" || "$DHCP_SUBNET_ID" == "null" ]]; then
+    cb_step_pass_here "DHCP_SUBNET_ID 없음 — Router DHCP Interface 제거 생략"
+    return 0
+  fi
+  local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_prec_deleted_resource_line "Router interface (DHCP subnet)" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"
+  }
+  if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$DHCP_SUBNET_ID\"}"; then
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 13. INT-CON-057 - Router 삭제
+del_router() {
+  if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    cb_step_pass_here "ROUTER_ID 없음 — Router 삭제 생략"
+    return 0
+  fi
+  local _rn="${ROUTER_NAME:-}" _ri="${ROUTER_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Router" "$_rn" "$_ri" "라우터 이름" "라우터 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" ROUTER_ID ROUTER_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 14. INT-CON-057 - DHCP Subnet 삭제
+del_dhcp_subnet() {
+  if [[ -z "${DHCP_SUBNET_ID:-}" || "$DHCP_SUBNET_ID" == "null" ]]; then
+    cb_step_pass_here "DHCP_SUBNET_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Subnet" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" DHCP_SUBNET_ID DHCP_SUBNET_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 15. INT-CON-057 - STATIC Subnet 삭제
+del_static_subnet() {
+  if [[ -z "${STATIC_SUBNET_ID:-}" || "$STATIC_SUBNET_ID" == "null" ]]; then
+    cb_step_pass_here "STATIC_SUBNET_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Subnet" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" STATIC_SUBNET_ID STATIC_SUBNET_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 16. INT-CON-057 - DHCP Network 삭제
+del_dhcp_network() {
+  if [[ -z "${DHCP_NETWORK_ID:-}" || "$DHCP_NETWORK_ID" == "null" ]]; then
+    cb_step_pass_here "DHCP_NETWORK_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _nn="${DHCP_NETWORK_NAME:-}" _ni="${DHCP_NETWORK_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "네트워크 이름" "네트워크 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" DHCP_NETWORK_ID DHCP_NETWORK_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 17. INT-CON-057 - STATIC Network 삭제
+del_static_network() {
+  if [[ -z "${STATIC_NETWORK_ID:-}" || "$STATIC_NETWORK_ID" == "null" ]]; then
+    cb_step_pass_here "STATIC_NETWORK_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local _nn="${STATIC_NETWORK_NAME:-}" _ni="${STATIC_NETWORK_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "네트워크 이름" "네트워크 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" STATIC_NETWORK_ID STATIC_NETWORK_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 18. INT-CON-057 - Security Group 삭제
+del_security_group() {
+  if [[ -z "${SG_ID:-}" || "$SG_ID" == "null" ]]; then
+    cb_step_pass_here "SG_ID 없음 — Security Group 삭제 생략"
+    return 0
+  fi
+  local _gn="${SG_NAME:-}" _gi="${SG_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Security Group" "$_gn" "$_gi" "그룹 이름" "보안 그룹 ID"; }
+  if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}"; then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" SG_ID SG_NAME
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# ids: 변수마다 파일에서 마지막 export 한 줄만 제거(위쪽 옛 블록의 동일 변수명은 유지).
+_cb_prec_tac_file() {
+  if command -v tac >/dev/null 2>&1; then
+    tac "$1"
   else
-    ((fail++))
-    failed_steps+=("Static Route 삭제")
-    echo "⚠️ 응답 내용: $resp"
-    echo "❌ Static Route 삭제 실패 (code: $code)"
-    return 1
+    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}' "$1"
   fi
 }
 
+_cb_prec_tac_stdin() {
+  if command -v tac >/dev/null 2>&1; then
+    tac
+  else
+    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}'
+  fi
+}
+
+_cb_prec_remove_last_exports_for_vars() {
+  local ids_file="${1:-}"
+  shift
+  [[ -n "$ids_file" && -f "$ids_file" ]] || return 0
+  [[ $# -gt 0 ]] || return 0
+  local _tmp
+  local -a _vnames=("$@")
+  _tmp="$(mktemp "${ids_file}.cb_prec_rmlast.XXXXXX" 2>/dev/null)" || _tmp="${ids_file}.cb_prec_rmlast.$$"
+  _cb_prec_tac_file "$ids_file" | awk -v vargs="$*" '
+    BEGIN {
+      n = split(vargs, va, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        if (length(va[i]) > 0) need[va[i]] = 1
+      }
+    }
+    {
+      matched = 0
+      for (i = 1; i <= n; i++) {
+        v = va[i]
+        if (length(v) < 1) continue
+        if (need[v] != 1) continue
+        if (index($0, "export " v "=") == 1) {
+          need[v] = 0
+          matched = 1
+          break
+        }
+      }
+      if (!matched) print
+    }
+  ' | _cb_prec_tac_stdin > "$_tmp"
+  mv -f "$_tmp" "$ids_file"
+  for _v in "${_vnames[@]}"; do
+    unset -v "$_v" 2>/dev/null || true
+  done
+}
+
+# 사전조건 블록에 export가 없으면 구분선·제목·선행 빈 줄 제거(Nova/Cinder 블록은 제외).
+_cb_prec_delete_cleanup_precondition_block_headers() {
+  local f="${1:-}"
+  [[ -n "$f" && -f "$f" ]] || return 0
+  local _tmp
+  _tmp="$(mktemp "${f}.cb_prec_hdr.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_prec_hdr.$$"
+  awk '
+    function is_sep(l,    r) {
+      r = l
+      return (r ~ /^#[[:space:]]+-{20,}[[:space:]]*$/)
+    }
+    function is_prec_title(l,    r) {
+      r = l
+      return (index(r, "#") == 1 && index(r, "사전조건 리소스 (단계 성공 시 기록)") > 0)
+    }
+    { buf[++n] = $0 }
+    END {
+      if (n < 1) exit 0
+      for (i = 1; i <= n; i++) del[i] = 0
+      for (t = 1; t <= n; t++) {
+        if (!is_prec_title(buf[t])) continue
+        if (t < 2 || !is_sep(buf[t - 1])) continue
+        nextsep = 0
+        for (j = t + 1; j <= n; j++) {
+          if (is_sep(buf[j])) {
+            nextsep = j
+            break
+          }
+        }
+        end = (nextsep > 0 ? nextsep - 1 : n)
+        has = 0
+        for (j = t + 1; j <= end; j++) {
+          if (index(buf[j], "export ") == 1) {
+            has = 1
+            break
+          }
+        }
+        if (has) continue
+        del[t] = 1
+        del[t - 1] = 1
+        if (t >= 3 && buf[t - 2] == "") del[t - 2] = 1
+      }
+      outc = 0
+      for (i = 1; i <= n; i++) {
+        if (!del[i]) out[++outc] = buf[i]
+      }
+      a = 1
+      while (a <= outc && out[a] == "") a++
+      b = outc
+      while (b >= a && out[b] == "") b--
+      if (a > b) exit 0
+      for (i = a; i <= b; i++) print out[i]
+    }
+  ' "$f" > "$_tmp"
+  mv -f "$_tmp" "$f"
+}
+
+# 로그·ids·try_step·요약·Enter
 delete_preconditions_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  # 파일명 및 로그 설정
-  IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
-  LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_preconditions_${TIMESTAMP}.log"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
+  local TIMESTAMP
+  TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_preconditions_${TIMESTAMP}.log"
 
-  # logs 디렉토리가 없으면 생성
   mkdir -p "$(dirname "$LOG_FILE")"
+  cb_step_log_init "$LOG_FILE"
 
-  # 로그 파일 초기화 또는 분리선 추가
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "==================== New Preconditions Delete Log Created ====================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "-------------------- New Preconditions Delete Run --------------------" >> "$LOG_FILE"
-  fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
-  echo "" >> "$LOG_FILE"
-
-  # delete_preconditions_resources 함수의 출력을 로그 파일과 화면에 동시 출력
-  exec 3>&1  # 원래 stdout을 fd 3에 백업
+  exec 3>&1 4>&2
   exec > >(tee -a "$LOG_FILE") 2>&1
 
-  # 필수 파일 존재 확인
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+
   if [[ ! -f "$IDS_FILE" ]]; then
-    echo "❌ ids.env 파일이 존재하지 않습니다."
+    cb_step_fail_reason "INT-CON-057" "사전조건 리소스 삭제" "ids.contrabass.env 파일이 존재하지 않습니다."
+    exec 1>&3 2>&4 3>&- 4>&-
     return 1
   fi
 
-  echo "🧹 사전조건 리소스 삭제 시작"
-  echo "----------------------------------------------------------------------"
-
-  # 통계 변수 초기화
-  total=0
-  success=0
-  fail=0
-  failed_steps=()
-
-  # ids.env 파일에서 변수들 로드
+  # shellcheck source=/dev/null
   source "$IDS_FILE"
 
-  # 사전조건 스크립트가 만든 볼륨 타입만 삭제. CUSTOMER_VOLUME_TYPE_ID(위저드 선택)은 절대 삭제하지 않음.
-  local _cb_pre_vt_id="${QA_VOLUME_TYPE_ID:-}"
+  echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }사전조건 리소스 삭제 실행 중 — cb_delete_preconditions.sh"
+  ui_divider thick
+  echo ""
+  _cb_prec_delete_print_block_timestamps
 
-  # Static Route 삭제 (다른 리소스보다 먼저 실행)
-  echo "🚫 [0] Static Route 삭제 시작"
-  remove_static_route_from_router
+  try_step "INT-CON-057" "Static Route 삭제" del_static_route_from_router
+  try_step "INT-CON-057" "Volume Group 삭제" del_volume_group
+  try_step "INT-CON-057" "Volume Group Type 삭제" del_volume_group_type
+  try_step "INT-CON-057" "Volume Type 삭제 (사전조건 생성)" del_qa_volume_type_or_skip
+  try_step "INT-CON-057" "Keypair 삭제" del_keypair
+  try_step "INT-CON-057" "Flavor 삭제" del_flavor
+  try_step "INT-CON-057" "Migration Flavor 삭제" del_mig_flavor
+  try_step "INT-CON-057" "Non-Stop Flavor 삭제" del_nonstop_flavor
+  try_step "INT-CON-057" "STATIC Port 삭제" del_static_port
+  try_step "INT-CON-057" "추가 STATIC Port 삭제" del_additional_static_port
+  try_step "INT-CON-057" "Router STATIC Interface 제거" del_router_static_interface
+  try_step "INT-CON-057" "Router DHCP Interface 제거" del_router_dhcp_interface
+  try_step "INT-CON-057" "Router 삭제" del_router
+  try_step "INT-CON-057" "DHCP Subnet 삭제" del_dhcp_subnet
+  try_step "INT-CON-057" "STATIC Subnet 삭제" del_static_subnet
+  try_step "INT-CON-057" "DHCP Network 삭제" del_dhcp_network
+  try_step "INT-CON-057" "STATIC Network 삭제" del_static_network
+  try_step "INT-CON-057" "Security Group 삭제" del_security_group
 
-  # 사전조건 리소스 삭제 대상 목록
-  local deletes=(
-    "🗑️ [1] Volume Group 삭제: $VOLUME_GROUP_ID|$DOMAIN/block-storage/volume-groups|{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"
-    "🗑️ [2] Volume Group Type 삭제: $VOLUME_GROUP_TYPE_ID|$DOMAIN/block-storage/volume-group-types|{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"
-  )
-  if [[ -n "$_cb_pre_vt_id" && "$_cb_pre_vt_id" != "null" ]]; then
-    deletes+=("🗑️ [3] VolumeType 삭제 (사전조건 생성): $_cb_pre_vt_id|$DOMAIN/block-storage/volumes/volume-type|{\"volumeTypeIds\":[\"$_cb_pre_vt_id\"]}")
-  else
-    echo "⏭️  [3] VolumeType 삭제 건너뜀: QA_VOLUME_TYPE_ID 없음 (CUSTOMER 위저드 선택 타입은 삭제하지 않음)"
+  exec 1>&3 2>&4 3>&- 4>&-
+
+  if [[ $fail -eq 0 ]]; then
+    # CUSTOMER 볼륨 타입(ids만)·전체 성공 시에만 제거 후 빈 블록 헤더 정리
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
+    _cb_prec_delete_cleanup_precondition_block_headers "$IDS_FILE"
   fi
-  deletes+=(
-    "🗑️ [4] Keypair 삭제: $KEYPAIR_NAME|$DOMAIN/compute/keypairs|{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    "🗑️ [5] Flavor 삭제: $FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$FLAVOR_ID\"]}"
-    "🗑️ [6] Migration Flavor 삭제: $MIG_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"
-    "🗑️ [7] Non-Stop Flavor 삭제: $NONSTOP_FLAVOR_ID|$DOMAIN/compute/flavors|{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"
-    "🗑️ [8] STATIC Port 삭제: $PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$PORT_ID\"]}"
-    "🗑️ [9] 추가 STATIC Port 삭제: $ADDITIONAL_PORT_ID|$DOMAIN/network/ports|{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"
-    "🗑️ [10] Router STATIC Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$STATIC_SUBNET_ID\"}"
-    "🗑️ [11] Router DHCP Interface 제거: $ROUTER_ID|$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface|{\"subnetId\":\"$DHCP_SUBNET_ID\"}"
-    "🗑️ [12] Router 삭제: $ROUTER_ID|$DOMAIN/network/routers|{\"routerIds\":[\"$ROUTER_ID\"]}"
-    "🗑️ [13] DHCP Subnet 삭제: $DHCP_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"
-    "🗑️ [14] STATIC Subnet 삭제: $STATIC_SUBNET_ID|$DOMAIN/network/subnets|{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"
-    "🗑️ [15] DHCP Network 삭제: $DHCP_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"
-    "🗑️ [16] STATIC Network 삭제: $STATIC_NETWORK_ID|$DOMAIN/network/networks|{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"
-    "🗑️ [17] Security Group 삭제: $SG_ID|$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID|{\"securityGroupIds\":[\"$SG_ID\"]}"
-  )
 
-  # 각 리소스에 대해 DELETE 요청 수행
-  for entry in "${deletes[@]}"; do
-    IFS='|' read -r desc url data <<<"$entry"
-    
-    # 라우터 인터페이스 제거는 PUT 요청으로 처리
-    if [[ "$desc" == *"Interface 제거"* ]]; then
-      ((total++))  # 총 시도 횟수 증가
-      local resp
-      resp=$(curl -s "${CURL_OPTS[@]}" -X PUT "$url" -d "$data")
-      local return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty')
-      if [[ "$return_code" == "200" ]]; then
-        ((success++))
-        echo "→ $desc 성공"
-      else
-        ((fail++))
-        failed_steps+=("$desc")
-        echo "❌ $desc 실패: $return_code" >&2
-      fi
-      echo ""
-    else
-      delete_and_count "$desc" "$url" "$data"
-    fi
-    
-    # 키페어 삭제 시 PEM 파일도 삭제
-    [[ "$desc" == *"Keypair"* ]] && rm -f "./${KEYPAIR_NAME}.pem"
-  done
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
 
-  # stdout 복원
-  exec 1>&3 3>&-
-
-  # 최종 결과 출력
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
-  local elapsed_time=$(printf "%02d:%02d:%02d" $hours $minutes $seconds)
-
-  local _del_sr=0
-  (( total > 0 )) && _del_sr=$(( success * 100 / total ))
-
-  echo
-  echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "Elapsed Time    : $elapsed_time"
-  echo "Total           : $total ( ** Success Rate: ${_del_sr}%)"
-  echo "Passed          : $success"
-  echo "Failed          : $fail"
-
-  if [[ ${#failed_steps[@]} -gt 0 ]]; then
-    echo
-    echo "❌ Failed Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
+  # 배치(CB_BATCH_DELETE_RESOURCES)일 때 Enter 생략
+  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요 > " _
   fi
-  echo "======================================================================="
-  echo
-
-  {
-    echo ""
-    echo "=🔧 사전조건 리소스 삭제 완료 ==================================="
-    echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "Elapsed Time    : $elapsed_time"
-    echo "Total           : $total ( ** Success Rate: ${_del_sr}%)"
-    echo "Passed          : $success"
-    echo "Failed          : $fail"
-    if [[ ${#failed_steps[@]} -gt 0 ]]; then
-      echo
-      echo "❌ Failed Items:"
-      for step in "${failed_steps[@]}"; do
-        echo " - $step"
-      done
-    fi
-    echo "======================================================================="
-  } >> "$LOG_FILE"
-
-  read -rp "계속하려면 Enter를 누르세요 > " _
 
   if [[ $fail -eq 0 ]]; then
     return 0
-  else
-    return 1
   fi
+  return 1
 }
 
-# 스크립트가 직접 실행된 경우에만 함수 호출
+# 직접 실행 시 엔트리
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   delete_preconditions_resources
 fi

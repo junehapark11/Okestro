@@ -175,7 +175,7 @@ _ui_sub_header_for_product() {
   case "${UI_TARGET_PRODUCT:-}" in
     CONTRABASS) echo "CONTRABASS API Test" ;;
     CEPH|"CEPH (SDS+)"|CEPH_SDS)
-      echo "CEPH SDS+ API Test" ;;
+      echo "CEPH (SDS+) API Test" ;;
     VIOLA) echo "VIOLA API Test" ;;
     PRODUCT_MENU) echo "Select Solution" ;;
     *) echo "" ;;

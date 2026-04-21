@@ -1,8 +1,9 @@
-# create_*_resources() 내부에서만 source — local total/success/fail/failed_steps 와 같은 스코프
+# try_step: API 단계 실행(생성·삭제 등 공통). *resources() 내부에서만 source —
+# local total/success/fail/failed_steps 와 같은 스코프 필요.
 # 인자: (tc_id step_title cmd…) 또는 (step_title cmd…) — 후자는 tc_id 가 "-" 로 처리
 # 선행: SCRIPT_DIR, _ROOT, ui_divider, cb_token_refresh.sh
 
-_cb_create_reload_curl_opts() {
+_cb_try_step_reload_curl_opts() {
   source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
   CURL_OPTS=(
@@ -32,7 +33,6 @@ try_step() {
   ui_divider thin
   echo "📦 [$tc_id] $step_title"
   ui_divider thin
-  echo ""
   ((total++))
 
   # CB_CREATE_VERBOSE_TOKEN=true 권장. 구형: PRECONDITIONS_VERBOSE_TOKEN
@@ -54,12 +54,12 @@ try_step() {
     echo ""
     return 1
   fi
-  _cb_create_reload_curl_opts
+  _cb_try_step_reload_curl_opts
 
   if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]] && [[ -z "$AUTH_COOKIE" ]]; then
     echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      _cb_create_reload_curl_opts
+      _cb_try_step_reload_curl_opts
     else
       echo "❌ FAIL | $tc_id | $step_title"
       echo "   원인: 토큰 발급 실패"
@@ -74,8 +74,8 @@ try_step() {
     fi
   fi
 
-  export CB_CREATE_STEP_TC_ID="$tc_id"
-  export CB_CREATE_STEP_TITLE="$step_title"
+  export CB_TRY_STEP_TC_ID="$tc_id"
+  export CB_TRY_STEP_TITLE="$step_title"
 
   if "$@"; then
     ((success++))

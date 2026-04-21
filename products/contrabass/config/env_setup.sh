@@ -163,6 +163,23 @@ is_valid_contrabass_domain() {
   return $?
 }
 
+# CEPH_DOMAIN: 포털·베이스 URL → ${get_domain_base}/storage/ceph/api (CONTRABASS에서 DOMAIN 파생 시와 동일)
+# 이미 …/storage/ceph/api 가 포함된 전체 API URL이면 앞뒤 슬래시만 정리해 그대로 반환
+normalize_ceph_domain_input() {
+  local d="$1"
+  [[ -z "$d" ]] && { echo ""; return 1; }
+  [[ "$d" == *[[:space:]]* ]] && { echo ""; return 1; }
+  if [[ "$d" == *"/storage/ceph/api"* ]]; then
+    echo "${d%/}"
+    return 0
+  fi
+  local base
+  base=$(get_domain_base "$d")
+  [[ -z "$base" ]] && { echo ""; return 1; }
+  echo "${base}/storage/ceph/api"
+  return 0
+}
+
 # AUTH_COOKIE: CMP OAuth 프록시 쿠키(_oauth2_proxy=...) 권장
 is_valid_contrabass_auth_cookie() {
   local c="$1"
@@ -332,7 +349,7 @@ get_required_vars_for_product() {
   elif [[ "$product" == "BF" || "$product" == "BootFactory API" ]]; then
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
-  elif [[ "$product" == "Ceph" || "$product" == "CEPH (SDS+)" ]]; then
+  elif [[ "$product" == "CEPH (SDS+)" ]]; then
     vars+=("CEPH_DOMAIN")
     vars+=("CEPH_PROVIDER_ID")
   fi
@@ -383,7 +400,7 @@ _env_var_required_when_kept_empty() {
     BF|"BootFactory API")
       case "$var" in BF_PROVIDER_ID|BF_USER_USER_ID) return 0 ;; esac
       ;;
-    Ceph|"CEPH (SDS+)")
+    "CEPH (SDS+)")
       case "$var" in CEPH_DOMAIN|CEPH_PROVIDER_ID) return 0 ;; esac
       ;;
   esac
@@ -397,7 +414,7 @@ print_env_var_guide() {
     "DOMAIN"|"BF_DOMAIN"|"CEPH_DOMAIN")
       echo "   ℹ️  ${var} 설정 가이드"
       echo "      • 웹 포털(콘솔)에 접속할 때 사용하는 도메인 주소를 입력"
-      echo "      • 포털 기본 주소만 입력해도 자동 보정됨"
+      echo "      • 포털 기본 주소만 입력해도 자동 보정됨 (변수별 규칙 적용)"
       echo "      • 예시: https://tst.console.bf.okestro.cloud"
       ;;
     "PROJECT_ID")
@@ -882,7 +899,26 @@ input_env_values() {
         fi
         if [[ "$normalized_domain" != "$input" ]]; then
           echo ""
-          echo "   ℹ️  DOMAIN 자동 보정: ${normalized_domain}"
+          echo "   ℹ️  ${var} 자동 보정: ${normalized_domain}"
+          echo ""
+        fi
+        input="$normalized_domain"
+      elif [[ "$var" == "CEPH_DOMAIN" && "$product" == "CEPH (SDS+)" ]]; then
+        local normalized_domain
+        normalized_domain=$(normalize_ceph_domain_input "$input")
+        if [[ -z "$normalized_domain" ]]; then
+          echo ""
+          echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
+          echo "   • https:// 또는 http:// 로 시작해야 합니다."
+          echo "   • 예: https://tst.console.bf.okestro.cloud"
+          echo "   • DOMAIN 설정 가이드를 확인하세요."
+          echo ""
+          sleep 2
+          continue
+        fi
+        if [[ "$normalized_domain" != "$input" ]]; then
+          echo ""
+          echo "   ℹ️  ${var} 자동 보정: ${normalized_domain}"
           echo ""
         fi
         input="$normalized_domain"

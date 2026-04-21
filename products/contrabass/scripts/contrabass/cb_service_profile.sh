@@ -1,15 +1,19 @@
 #!/bin/bash
-# Contrabass: cb_service_profile.env — 배치 포함 서비스 ON/OFF
+# Contrabass: 배치에 포함할 서비스 ON/OFF 프로필(메뉴·cb_service_profile.env).
 
 CB_PROFILE_SERVICE_KEYS=(nova cinder keystone swift octavia barbican)
 CB_PROFILE_LABELS=("Nova" "Cinder" "Keystone" "Swift" "Octavia" "Barbican")
+# 메인 SERVICES 줄 라벨 구분(미설정 시 가운뎃점; CB_PROFILE_MENU_SERVICE_SEP로 변경)
+: "${CB_PROFILE_MENU_SERVICE_SEP:= · }"
 
 declare -A _cb_prof_on
 
+# 프로필 env 파일 경로
 _cb_service_profile_path() {
   printf '%s' "${CB_ROOT}/config/cb_service_profile.env"
 }
 
+# 메인 화면 SERVICES 줄에 쓸 활성 서비스 라벨 문자열
 _cb_profile_format_enabled_for_menu() {
   local _s="${CB_ENABLED_SERVICES:-}"
   local -A _on=()
@@ -24,10 +28,14 @@ _cb_profile_format_enabled_for_menu() {
     [[ "${_on[$k]:-0}" == "1" ]] && out+=("$label")
   done
   [[ ${#out[@]} -eq 0 ]] && return 0
-  local IFS=', '
-  printf '%s' "${out[*]}"
+  local _joined="" _sep="${CB_PROFILE_MENU_SERVICE_SEP}" _lbl
+  for _lbl in "${out[@]}"; do
+    _joined+="${_lbl}${_sep}"
+  done
+  printf '%s' "${_joined%"$_sep"}"
 }
 
+# 파일이 없으면 전부 ON으로 두고, 있으면 로드해 _cb_prof_on 채움
 _cb_profile_load_state() {
   local f="$1"
   local _s k
@@ -53,6 +61,7 @@ _cb_profile_load_state() {
   done
 }
 
+# 활성 서비스 키를 공백 구분 문자열로
 _cb_profile_enabled_to_string() {
   local out="" k
   for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
@@ -61,20 +70,20 @@ _cb_profile_enabled_to_string() {
   printf '%s' "${out%% }"
 }
 
+# 프로필 파일 기록
 _cb_profile_save() {
   local f="$1"
   local line
   line="$(_cb_profile_enabled_to_string)"
   mkdir -p "$(dirname "$f")"
   {
-    echo "# Contrabass 배치 생성/삭제에 포함할 서비스 (공백 구분, 아래 순서가 배치 순서)"
-    echo "# 사전조건(preconditions)은 배치 규칙상 생성 시 맨 앞·삭제 시 맨 뒤로 자동 처리되며 이 목록에는 넣지 않습니다."
-    echo "# 편집: cb_main → [4] 서비스 구성 또는 이 파일을 직접 수정"
+    echo "# 공백 구분·순서=배치 순서 (cb_main [4] 또는 직접 편집)"
     echo ""
     echo "export CB_ENABLED_SERVICES=\"$line\""
   } > "$f"
 }
 
+# 모든 서비스 플래그를 0/1로 통일
 _cb_profile_set_all() {
   local v="$1" k
   for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
@@ -82,6 +91,7 @@ _cb_profile_set_all() {
   done
 }
 
+# 서비스 구성 메뉴 한 행
 _cb_profile_print_row() {
   local idx="$1" label="$2" on="$3" max_w="$4"
   local pad=$((max_w - ${#label} + 2))
@@ -95,6 +105,7 @@ _cb_profile_print_row() {
   fi
 }
 
+# 대화형 서비스 구성 메뉴
 cb_service_profile_menu() {
   : "${GREEN:=}" "${LIGHT_GRAY:=}" "${BOLD:=}"
   local profile_file

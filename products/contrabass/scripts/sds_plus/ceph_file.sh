@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ceph SDS+ File Storage 관리 스크립트
+# CEPH (SDS+) File Storage 관리 스크립트
 # - CephFS 파일시스템 생성/삭제
 
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산
@@ -380,7 +380,7 @@ create_file_resources() {
   # ids.env 파일 업데이트
   {
     echo "#!/bin/bash"
-    echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+    echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
     echo "# ====== Provider & Cluster ======"
@@ -562,7 +562,7 @@ delete_file_resources() {
     source "$IDS_FILE"
     {
       echo "#!/bin/bash"
-      echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+      echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
       echo ""
       echo "# ====== Provider & Cluster ======"

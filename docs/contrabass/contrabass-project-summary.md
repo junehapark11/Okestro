@@ -3,14 +3,14 @@
 ## 📋 프로젝트 개요
 
 **프로젝트명**: API 자동화 테스트 통합 스크립트  
-**목적**: Contrabass 3.0.4, BF 3.0.4.23, Ceph SDS+ 서비스의 API 자동화 테스트  
+**목적**: Contrabass 3.0.4, BF 3.0.4.23, CEPH (SDS+) 서비스의 API 자동화 테스트  
 **최종 업데이트**: 2026년 2월 4일
 
 ### 지원 모듈
 
 1. **Contrabass 3.0.4** – OpenStack 서비스 자동화 테스트 (Nova, Cinder, Keystone, Swift, Octavia, Barbican 등)
 2. **BF 3.0.4.23** – BootFactory 기능 테스트
-3. **Ceph SDS+** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Management)
+3. **CEPH (SDS+)** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Management)
 
 ### 최근 변경 사항 (2026-02)
 
@@ -33,7 +33,7 @@ contrabass-3.0.4-automation/
 │   │   └── env.sh.template          # 환경 변수 템플릿
 │   ├── ids/                         # 리소스 ID (제품별)
 │   │   ├── ids.contrabass.env       # Contrabass 생성 리소스 ID
-│   │   └── ids.ceph.env             # Ceph SDS+ 생성 리소스 ID
+│   │   └── ids.ceph.env             # CEPH (SDS+) 생성 리소스 ID
 │   └── certs/                       # SSL 인증서 (Barbican 등, server.pfx)
 ├── lib/                             # 제품 전용 lib (UI는 상위 common-rf/lib/ui.sh 사용)
 │   └── env_check.sh                 # 환경 확인 (curl, jq)
@@ -64,7 +64,7 @@ contrabass-3.0.4-automation/
 │       └── contrabass-scripts-guide.md   # Contrabass 모듈 문서
 ├── scripts/bf_3.0.4.23/                     # BF 3.0.4.23 스크립트
 │   └── bf_main.sh                   # BF 메인 스크립트
-├── scripts/sds_plus/                   # Ceph SDS+ 스크립트
+├── scripts/sds_plus/                   # CEPH (SDS+) 스크립트
 │   ├── ceph_main.sh                 # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh              # Cluster/Pool 관리
 │   ├── ceph_block.sh                # RBD 블록 스토리지
@@ -88,7 +88,7 @@ contrabass-3.0.4-automation/
 API AUTOMATION MENU >
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
  2) BF 3.0.4 (기능 테스트)
- 3) Ceph SDS+ (스토리지 테스트)
+ 3) CEPH (SDS+) (스토리지 테스트)
  0) Exit TEST
 ```
 

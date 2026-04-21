@@ -6,7 +6,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «시나리오»
+# cb_step_emit_summary «시나리오»
 CB_CREATE_TITLE_KEYSTONE="Keystone 프로젝트 쿼터 제한 테스트"
 
 # cb_common.sh 로드 (공통 함수 및 설정)
@@ -30,7 +30,7 @@ create_keystone_resources() {
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_keystone_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-  cb_create_log_init "$LOG_FILE"
+  cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -38,7 +38,7 @@ create_keystone_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   PROJECT_NAME="304-quota-test-$TS"
@@ -623,6 +623,7 @@ create_keystone_resources() {
 
 
           # 테스트 실행
+          echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Keystone 리소스 생성 실행 중 — cb_create_keystone.sh"
           echo "🔐 Keystone 프로젝트 쿼터 제한 테스트 시작"
           echo "프로젝트명: $PROJECT_NAME"
           echo ""
@@ -634,7 +635,7 @@ create_keystone_resources() {
           try_step "첫 번째 인스턴스 생성" create_first_instance
           try_step "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
 
-  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

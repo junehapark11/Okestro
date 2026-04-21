@@ -4,6 +4,34 @@
 # 설정: CUSTOMER_VOLUME_TYPE_* (위저드). 미지정 시 빈 문자열 → 생성 단계에서 QA_VOLUME_TYPE_* 사용
 # 배치: CUSTOMER 우선, 없으면 QA(사전조건 생성 타입)
 
+# 리소스 위저드: 이미 고른 공급자·프로젝트·이미지 누적 표시 (인자: project | image | volume)
+# cb_select_project.sh · cb_select_image.sh 에서도 사용. 가드보다 위에 두어 재-source 시에도 유지.
+_cb_print_selected_resources_summary() {
+  local phase="${1:-volume}"
+  : "${PURPLE:=}" "${NC:=}"
+  echo ""
+  echo "📌 선택된 리소스"
+  if [[ -n "${PROVIDER_ID:-}" ]]; then
+    if [[ -n "${PROVIDER_NAME:-}" && "${PROVIDER_NAME}" != "${PROVIDER_ID}" ]]; then
+      echo -e "   • 공급자  : ${PURPLE}${PROVIDER_NAME} (${PROVIDER_ID})${NC}"
+    else
+      echo -e "   • 공급자  : ${PURPLE}${PROVIDER_ID}${NC}"
+    fi
+  fi
+  if [[ "$phase" == "image" || "$phase" == "volume" ]] && [[ -n "${PROJECT_ID:-}" ]]; then
+    if [[ -n "${PROJECT_NAME:-}" && "${PROJECT_NAME}" != "${PROJECT_ID}" ]]; then
+      echo -e "   • 프로젝트: ${PURPLE}${PROJECT_NAME} (${PROJECT_ID})${NC}"
+    else
+      echo -e "   • 프로젝트: ${PURPLE}${PROJECT_ID}${NC}"
+    fi
+  fi
+  if [[ "$phase" == "volume" ]] && [[ -n "${IMAGE_ID:-}" ]]; then
+    echo -e "   • 이미지  : ${PURPLE}${IMAGE_ID}${NC}"
+  fi
+  echo ""
+  echo ""
+}
+
 [[ "${CB_SELECT_VT_INC_LOADED:-}" == "true" ]] && return 0
 CB_SELECT_VT_INC_LOADED=true
 
@@ -36,14 +64,16 @@ select_volume_type_for_instances() {
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]]; then
     if [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]]; then
       export CUSTOMER_VOLUME_TYPE_NAME="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
-      echo "[BATCH] CUSTOMER_VOLUME_TYPE_ID=$CUSTOMER_VOLUME_TYPE_ID (환경 변수)"
+      echo "[BATCH] CUSTOMER_VOLUME_TYPE_ID: 지정됨 (고객 볼륨 타입 사용)"
+      echo "        ${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID} ($CUSTOMER_VOLUME_TYPE_ID)"
       return 0
     fi
     if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
-      echo "[BATCH] CUSTOMER 미지정 → QA(사전조건) 볼륨 타입 사용: ${QA_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID} ($QA_VOLUME_TYPE_ID)"
+      echo "[BATCH] CUSTOMER_VOLUME_TYPE_ID: 미지정 (사전조건(QA) 볼륨 타입 사용)"
+      echo "        ${QA_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID} ($QA_VOLUME_TYPE_ID)"
       return 0
     fi
-    echo "❌ 배치 모드: CUSTOMER_VOLUME_TYPE_ID 또는 QA_VOLUME_TYPE_ID 가 필요합니다."
+    echo "❌ 배치 모드: CUSTOMER 볼륨 타입과 QA(사전조건) 볼륨 타입이 모두 없습니다."
     return 1
   fi
 
@@ -160,7 +190,7 @@ select_volume_type_for_instances() {
   local i vid vname
   for ((i=0; i<count; i++)); do
     vid=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .id // .volumeType.id // .volumeTypeId // empty" 2>/dev/null)
-    vname=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .name // .volumeType.name // .displayName // empty" 2>/dev/null)
+    vname=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .name // .volumeType.name // .volumeType.volumeType.name // .displayName // .label // .volumeTypeLabel // .typeName // .volumeTypeName // empty" 2>/dev/null)
     if [[ -n "$vid" && "$vid" != "null" ]]; then
       vt_ids+=("$vid")
       vt_names+=("${vname:-$vid}")

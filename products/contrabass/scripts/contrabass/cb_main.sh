@@ -127,6 +127,11 @@ contrabass_main() {
     source "$_IDS_FILE"
     echo "✅ ids.contrabass.env 로드 완료"
   fi
+  # ids에 남은 빈 CUSTOMER_VOLUME_TYPE_* export가 위저드(env.sh) 값을 덮어쓰는 것을 막음 (배치 시 볼륨 타입 선택 스킵 등)
+  if [[ -f "${TOKEN_ENV_FILE:-}" ]]; then
+    # shellcheck source=/dev/null
+    source "$TOKEN_ENV_FILE"
+  fi
 
   local _CB_PROFILE_ENV="${CB_ROOT}/config/cb_service_profile.env"
   if [[ -f "$_CB_PROFILE_ENV" ]]; then
@@ -185,9 +190,10 @@ contrabass_main() {
       echo " ⚙️ 설정 / 관리"
       echo -e "  ${CYAN}[3]${NC} 리소스 ID 초기화 (ids.contrabass.env)"
       echo -e "  ${CYAN}[4]${NC} 서비스 구성"
+      echo -e "  ${CYAN}[5]${NC} 잔여 리소스 삭제"
       echo ""
       echo " 📊 결과 확인"
-      echo -e "  ${CYAN}[5]${NC} 로그 확인"
+      echo -e "  ${CYAN}[6]${NC} 로그 확인"
       echo ""
       echo " 🔙 이동"
       echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
@@ -203,12 +209,12 @@ contrabass_main() {
       choice="${choice//[[:space:]]/}"
       echo ""
       case "$choice" in
-        1|2|3|4|5|9|0) break ;;
+        1|2|3|4|5|6|9|0) break ;;
         *)
           if [[ -z "$choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 6, 9 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 9 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 6, 9 중에서 선택하세요."
           fi
           sleep 1.5
           _cb_redraw_menu_prompt_after_invalid
@@ -237,6 +243,11 @@ contrabass_main() {
         ;;
       4) cb_service_profile_menu ;;
       5)
+        start_contrabass_token_daemon
+        script_start_time=$(date +%s)
+        delete_all_resources "$script_start_time"
+        ;;
+      6)
         LOG_VIEW_PRODUCT=contrabass
         export LOG_VIEW_PRODUCT
         if declare -f show_logs >/dev/null 2>&1; then

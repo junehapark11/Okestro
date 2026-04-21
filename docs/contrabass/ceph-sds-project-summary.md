@@ -1,8 +1,8 @@
-# 🎯 Ceph SDS+ Automation Project Summary
+# 🎯 CEPH (SDS+) Automation Project Summary
 
 ## 📋 프로젝트 개요
 
-**프로젝트명**: Ceph SDS+ 테스트 자동화 스크립트  
+**프로젝트명**: CEPH (SDS+) 테스트 자동화 스크립트  
 **작업일**: 2025년 1월 12일 (최신 업데이트)  
 **목적**: Ceph 스토리지 서비스 (Cluster, Block, Object, File) 자동화 테스트 도구 개발  
 **현재 버전**: v1.0.0
@@ -11,7 +11,7 @@
 
 ### ✅ 완료된 작업
 
-#### **Ceph SDS+ 모듈 개발**
+#### **CEPH (SDS+) 모듈 개발**
 1. **Cluster 관리**
    - Pool 생성 (Replicated, Erasure Coded)
    - EC Profile 생성 및 관리
@@ -57,7 +57,7 @@
 
 ```
 api-auto/
-├── scripts/sds_plus/                    # Ceph SDS+ 모듈
+├── scripts/sds_plus/                    # CEPH (SDS+) 모듈
 │   ├── ceph_main.sh                  # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh               # Cluster/Pool 관리
 │   ├── ceph_block.sh                 # RBD 블록 스토리지
@@ -68,14 +68,14 @@ api-auto/
 │   ├── ceph_common.sh                # 공통 함수
 │   └── ids.env                       # 생성된 리소스 ID 저장
 └── docs/
-    └── ceph-sds-project-summary.md   # 본 문서 (Ceph SDS+ 프로젝트 요약)
+    └── ceph-sds-project-summary.md   # 본 문서 (CEPH (SDS+) 프로젝트 요약)
 ```
 
 ## 🚀 주요 기능
 
-### Ceph SDS+ 메뉴
+### CEPH (SDS+) 메뉴
 ```bash
-CEPH SDS+ TEST MENU >
+CEPH (SDS+) TEST MENU >
  1) Create    - 리소스 생성
  2) Delete    - 리소스 삭제
  3) Show IDs  - 저장된 리소스 ID 보기
@@ -132,7 +132,7 @@ vim config/env.sh  # 환경 변수 설정
 
 # 3. 실행
 ./main.sh
-# 메뉴에서 "3) Ceph SDS+ (스토리지 테스트)" 선택
+# 메뉴에서 "3) CEPH (SDS+) (스토리지 테스트)" 선택
 ```
 
 ## 🐛 주요 버그 수정 이력
@@ -165,7 +165,7 @@ vim config/env.sh  # 환경 변수 설정
 
 ## 🎯 프로젝트 목표 달성
 
-✅ **Ceph SDS+ 전용 모듈**: 독립적인 스크립트 구조  
+✅ **CEPH (SDS+) 전용 모듈**: 독립적인 스크립트 구조  
 ✅ **자동화 스크립트**: 완전 자동화된 테스트 도구  
 ✅ **모듈화**: Cluster, Block, Object, File, Management 별도 관리  
 ✅ **리소스 추적**: 생성된 리소스 ID 자동 저장 및 관리  
@@ -186,7 +186,7 @@ vim config/env.sh  # 환경 변수 설정
 ## 🔄 다음 단계
 
 1. **환경 설정**: `config/env.sh` 파일에서 실제 환경 변수 설정
-2. **테스트 실행**: 실제 Ceph SDS+ 환경에서 테스트 수행
+2. **테스트 실행**: 실제 CEPH (SDS+) 환경에서 테스트 수행
    - Cluster → Block → Object → File → Management 순서로 테스트 권장
 3. **로그 확인**: 테스트 결과 검증
    - `logs/` 디렉토리에서 각 스크립트별 로그 확인

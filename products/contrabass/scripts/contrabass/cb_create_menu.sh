@@ -4,6 +4,13 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
+# cb_main이 cb_create_preconditions.sh 를 먼저 source 하지 않은 경우(단독 로드·순서 이슈) 대비
+_cb_ensure_create_preconditions_loaded() {
+  declare -f create_preconditions &>/dev/null && return 0
+  # shellcheck source=/dev/null
+  [[ -f "$SCRIPT_DIR/cb_create_preconditions.sh" ]] && source "$SCRIPT_DIR/cb_create_preconditions.sh"
+}
+
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 elif [[ -f "${LIB_ROOT:-}/ui.sh" ]]; then
@@ -40,11 +47,9 @@ create_resources_batch() {
     sleep 2
     return 1
   fi
-
-  echo ""
-  echo "▶ 배치 생성: (1) 사전조건 → (2) 프로필에 켜진 서비스 순서"
-  echo "   활성 서비스: ${CB_ENABLED_SERVICES:-없음}"
-  echo ""
+  ui_divider thick
+  printf '\n▶ 배치 생성: (1) 사전조건 → (2) 프로필에 켜진 서비스 순서\n  활성 서비스: %s\n' "${CB_ENABLED_SERVICES:-없음}"
+  ui_divider thick
 
   # 배치 중간 단계는 요약 후 Enter 생략, 마지막 단계만 대기(CB_BATCH_FINAL_STEP=1)
   local -a _cb_batch_service_keys=()
@@ -59,6 +64,7 @@ create_resources_batch() {
   if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
     export CB_BATCH_FINAL_STEP=1
   fi
+  _cb_ensure_create_preconditions_loaded
   create_preconditions "$script_start_time"
   unset CB_BATCH_FINAL_STEP
 
@@ -129,7 +135,7 @@ create_resources() {
     echo " 🚀 일괄 실행"
     echo -e " ${CYAN}[8]${NC} 활성 서비스 전체 생성"
     echo ""
-    echo " ↩️ 이동"
+    echo " 🔙 이동"
     echo -e " ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
     echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
     echo ""
@@ -138,7 +144,15 @@ create_resources() {
     echo ""
 
     case "$resource_choice" in
-      1) create_preconditions "$script_start_time" ;;
+      1)
+        _cb_ensure_create_preconditions_loaded
+        if ! declare -f create_preconditions &>/dev/null; then
+          echo "❌ create_preconditions 를 불러올 수 없습니다. cb_create_preconditions.sh 경로를 확인하세요: $SCRIPT_DIR/cb_create_preconditions.sh"
+          sleep 2
+          continue
+        fi
+        create_preconditions "$script_start_time"
+        ;;
       2) create_nova_resources "$script_start_time" ;;
       3) create_cinder_resources "$script_start_time" ;;
       4) create_keystone_resources "$script_start_time" ;;

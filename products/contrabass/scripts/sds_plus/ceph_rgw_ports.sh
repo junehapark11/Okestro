@@ -12,7 +12,7 @@ check_rgw_ports() {
   print_header
 
   echo ""
-  echo "📍 CEPH SDS+ ｜ RGW 포트 조회 (디버그)"
+  echo "📍 CEPH (SDS+) ｜ RGW 포트 조회 (디버그)"
   echo ""
   echo "ℹ️  환경 변수를 불러옵니다…"
   source "$CEPH_ROOT/config/env.sh"

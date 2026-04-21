@@ -1,210 +1,107 @@
 #!/bin/bash
-# Contrabass Nova 리소스 삭제 스크립트
-# cb_2_delete.sh와 동일한 구조로 Nova 리소스만 삭제
+# Contrabass Nova 리소스 삭제 — ids.contrabass.env · try_step · _cb_delete_batch_delete
 
-# 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_DELETE_TITLE_NOVA="Nova 리소스 삭제"
 
-# 공통 함수 로드 (중복 로드 방지)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_create_common.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
-delete_and_count() {
-  local desc="$1"
-  local url="$2"
-  local data="$3"
-  local resp code succ failc
-  ((total++))  # 총 시도 횟수 증가
-
-  echo "$desc"
-
-  # 스마트 토큰 관리
-  echo "🔄 [TOKEN] Checking token validity..."
-  # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $AUTH_COOKIE"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "✅ 토큰 상태 확인 완료"
-    # 환경변수 재로드 (최신 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-    fi
+# ids.contrabass.env: 변수마다 *파일에서 마지막에 나온* export 한 줄만 제거(cb_delete_preconditions.sh 와 동일).
+_cb_ids_tac_file() {
+  if command -v tac >/dev/null 2>&1; then
+    tac "$1"
   else
-    echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
-    ((fail++))
-    failed_steps+=("$desc")
-    echo "❌ 삭제 실패: 토큰 확인 실패" >&2
-    echo ""
-    return
+    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}' "$1"
   fi
-  
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before delete..."
-  # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $AUTH_COOKIE"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-    fi
-  else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      echo "✅ 새로운 토큰 발급 성공"
-      # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
-      ((fail++))
-      failed_steps+=("$desc")
-      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
-      echo ""
-      return
-    fi
-  fi
-
-  # DELETE 요청 실행
-  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
-
-  # 디버깅(250801)
-  echo "🔍 curl 요청 정보:"
-  echo "URL: $url"
-  echo "Payload: $data"
-  echo "🔍 응답 내용:"
-  echo "$resp"
- 
-  # 응답이 없거나 curl 실패 시 실패로 처리
-  if [[ -z "$resp" ]]; then
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
-    echo ""
-    return
-  fi
-
-  # 응답에서 상태 코드와 성공/실패 카운트 파싱
-  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
-  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
-  failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
-
-  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
-  if (( succ >= 1 && failc == 0 )); then
-    ((success++))
-    echo "→ 삭제 성공: successCount=$succ"
-    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
-    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
-      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
-      sleep 8
-    else
-      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-      sleep 3
-    fi
-
-  # 2. 코드가 200 또는 COMMON_OK인 경우도 성공으로 간주
-  elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
-    ((success++))
-    echo "→ 삭제 성공: returnCode=$code"
-    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
-    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
-      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
-      sleep 8
-    else
-      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-      sleep 3
-    fi
-
-  # 3. 응답 구조가 없으면 실패로 처리
-  elif [[ -z "$code" && $succ -eq -1 && $failc -eq -1 ]]; then
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    echo "❌ 삭제 실패: 응답 구조 없음 (실제 삭제 여부 확인 필요)" >&2
-    echo "🔍 실제 응답: $response" >&2
-
-  # 4. 위 조건에 해당하지 않으면 실패 처리
-  else
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    if [[ -n "$code" ]]; then
-      echo "❌ 삭제 실패: returnCode=$code, failedCount=$failc" >&2
-    else
-      echo "❌ 삭제 실패: successCount=$succ, failedCount=$failc" >&2
-    fi
-  fi
-
-  echo ""  # 출력 마무리 공백
 }
 
-# 볼륨 상태 확인 및 AVAILABLE 상태 대기 함수
+_cb_ids_tac_stdin() {
+  if command -v tac >/dev/null 2>&1; then
+    tac
+  else
+    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}'
+  fi
+}
+
+_cb_ids_remove_last_exports_for_vars() {
+  local ids_file="${1:-}"
+  shift
+  [[ -n "$ids_file" && -f "$ids_file" ]] || return 0
+  [[ $# -gt 0 ]] || return 0
+  local _tmp
+  local -a _vnames=("$@")
+  _tmp="$(mktemp "${ids_file}.cb_nova_rmlast.XXXXXX" 2>/dev/null)" || _tmp="${ids_file}.cb_nova_rmlast.$$"
+  _cb_ids_tac_file "$ids_file" | awk -v vargs="$*" '
+    BEGIN {
+      n = split(vargs, va, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        if (length(va[i]) > 0) need[va[i]] = 1
+      }
+    }
+    {
+      matched = 0
+      for (i = 1; i <= n; i++) {
+        v = va[i]
+        if (length(v) < 1) continue
+        if (need[v] != 1) continue
+        if (index($0, "export " v "=") == 1) {
+          need[v] = 0
+          matched = 1
+          break
+        }
+      }
+      if (!matched) print
+    }
+  ' | _cb_ids_tac_stdin > "$_tmp"
+  mv -f "$_tmp" "$ids_file"
+  for _v in "${_vnames[@]}"; do
+    unset -v "$_v" 2>/dev/null || true
+  done
+}
+
+# 삭제 API 성공 시 PASS 직전에 출력(🗑️). $4·$5 = 첫·둘째 필드 라벨(생략 시 이름 / ID).
+_cb_nova_deleted_resource_line() {
+  local _label="${1:?}"
+  local _v1="${2:-}"
+  local _v2="${3:-}"
+  local _l1="${4:-이름}"
+  local _l2="${5:-ID}"
+  echo ""
+  echo "🗑️ 제거 완료: $_label"
+  if [[ -n "$_v1" && "$_v1" != "null" ]]; then
+    echo "   ${_l1}: $_v1"
+  fi
+  if [[ -n "$_v2" && "$_v2" != "null" ]]; then
+    echo "   ${_l2}: $_v2"
+  fi
+  echo ""
+}
+
+# 볼륨 상태 확인 및 AVAILABLE 대기 (선행: try_step 가 CURL_OPTS 설정)
 wait_volume_available() {
   local volume_id="$1"
-  local max_attempts=60  # 5분 대기 (60회 × 5초)
+  local max_attempts=60
   local interval=5
-  
+
   echo "⏳ 볼륨 상태 확인 중... (최대 5분)"
-  for i in $(seq 1 $max_attempts); do
-    sleep $interval
-    local resp status
-    resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
-    
-    # JSON 파싱 시도, 실패 시 빈 문자열 반환
-    status=$(echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo "")
-    
+  local i resp status
+  for ((i = 1; i <= max_attempts; i++)); do
+    sleep "$interval"
+    resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
+    status=$(safe_jq '.data.volume.status // empty' "$resp")
     echo -n "."
     if [[ "$status" == "available" ]]; then
       echo " [AVAILABLE]"
@@ -214,243 +111,381 @@ wait_volume_available() {
       return 1
     fi
   done
-  
   echo " [TIMEOUT]"
+  return 1
+}
+
+# ids 주석「Nova resources created at …」줄에서 기록 시각 추출 (cb_create_nova.sh 와 동일 형식).
+# 생성이 여러 번이면 동일 형식 주석이 여러 줄 쌓이므로, 파일 순서상 최신(마지막) 줄의 시각만 표시한다.
+_cb_nova_delete_print_block_timestamps() {
+  local f="${IDS_FILE:-}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "🎯 삭제 대상(Nova 블록): 없음"
+    echo ""
+    return 0
+  fi
+  local _out
+  _out=$(awk '
+    /^#/ && /Nova resources created at/ {
+      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
+        last_ts = substr($0, RSTART, RLENGTH)
+    }
+    END {
+      if (length(last_ts) > 0) print last_ts
+    }
+  ' "$f")
+  if [[ -n "$_out" ]]; then
+    echo "🎯 삭제 대상(Nova 블록)"
+    echo "$_out" | sed 's/^/   /'
+  else
+    echo "🎯 삭제 대상(Nova 블록): 없음"
+  fi
+  echo ""
+}
+
+# _cb_delete_batch_delete 성공 후 볼륨 스냅샷 단계용 추가 대기(내부 3초 + 5초 ≈ 기존 8초)
+_cb_delete_batch_delete_snapshot_extra_wait() {
+  if _cb_delete_batch_delete "$1" "$2"; then
+    sleep 5
+    return 0
+  fi
+  return 1
+}
+
+# 1. INT-CON-057 - Instance 1 삭제 (DHCP)
+del_nova_instance1() {
+  local id="${NOVA1_INSTANCE1_ID:-}"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_pass_here "NOVA1_INSTANCE1_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 1 (DHCP)" "$id" "" "인스턴스 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE1_ID INSTANCE_NAME1 INSTANCE1_VOLUME_ID
+    echo -n "⏳ 인스턴스 삭제 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 2. INT-CON-057 - Instance 2 삭제 (STATIC)
+del_nova_instance2() {
+  local id="${NOVA1_INSTANCE2_ID:-}"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_pass_here "NOVA1_INSTANCE2_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 2 (STATIC)" "$id" "" "인스턴스 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE2_ID INSTANCE_NAME2
+    echo -n "⏳ 인스턴스 삭제 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 3. INT-CON-057 - Instance 3 삭제 (NONSTOP)
+del_nova_instance3() {
+  local id="${NOVA1_INSTANCE3_ID:-}"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_pass_here "NOVA1_INSTANCE3_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 3 (NONSTOP)" "$id" "" "인스턴스 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE3_ID INSTANCE_NAME3
+    echo -n "⏳ 인스턴스 삭제 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 4. INT-CON-057 - 스냅샷 인스턴스 삭제
+del_nova_snap_instance() {
+  local id="${NOVA1_SNAP_INSTANCE_ID:-}"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_pass_here "NOVA1_SNAP_INSTANCE_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "스냅샷 인스턴스" "$id" "" "인스턴스 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_SNAP_INSTANCE_ID VOL_NOVA1_SNAP_INSTANCE_ID SNAP_INSTANCE_NAME VOL_SNAP_INSTANCE_NAME
+    echo -n "⏳ 인스턴스 삭제 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 5. INT-CON-057 - 배치 그룹 인스턴스 삭제
+del_nova_batch_instances() {
+  if [[ -z "${BATCH_ALL_INSTANCE_IDS:-}" || "$BATCH_ALL_INSTANCE_IDS" == "null" ]]; then
+    cb_step_pass_here "BATCH_ALL_INSTANCE_IDS 없음 — 삭제 생략"
+    return 0
+  fi
+  local -a batch_instance_ids_array=()
+  # shellcheck disable=SC2206
+  batch_instance_ids_array=($(echo "$BATCH_ALL_INSTANCE_IDS" | tr ',' ' '))
+  if [[ ${#batch_instance_ids_array[@]} -eq 0 ]]; then
+    cb_step_pass_here "배치 인스턴스 ID 목록이 비어 있음 — 삭제 생략"
+    return 0
+  fi
+  local batch_instance_ids_json
+  batch_instance_ids_json=$(printf '%s\n' "${batch_instance_ids_array[@]}" | $JQ_CMD -R . | $JQ_CMD -s . | $JQ_CMD -c .)
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_nova_deleted_resource_line "배치 그룹 인스턴스" "${BATCH_ALL_INSTANCE_IDS:-}" "" "인스턴스 ID 목록"
+  }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_ALL_INSTANCE_IDS BATCH_INSTANCE_ID BATCH_INSTANCE_NAME
+    echo -n "⏳ 인스턴스 삭제 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 6. INT-CON-057 - 인스턴스 스냅샷(이미지) 삭제
+del_nova_instance_snapshot_image() {
+  local id="${SNAPSHOT_ID:-}"
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_pass_here "SNAPSHOT_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/images"
+  local data="{\"imageIds\":[\"$id\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "인스턴스 스냅샷(이미지)" "$id" "" "이미지 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_ID VOLUME_SNAPSHOT_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 7. INT-CON-057 - 백업 스케줄 스냅샷 삭제
+del_nova_backup_snapshot() {
+  if [[ -z "${BACKUP_SNAPSHOT_ID:-}" || "$BACKUP_SNAPSHOT_ID" == "null" ]]; then
+    cb_step_pass_here "BACKUP_SNAPSHOT_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/images"
+  local data="{\"imageIds\":[\"$BACKUP_SNAPSHOT_ID\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "백업 스케줄 스냅샷" "$BACKUP_SNAPSHOT_ID" "" "이미지 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BACKUP_SNAPSHOT_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 8. INT-CON-057 - 백업 스케줄 볼륨 스냅샷 삭제
+del_nova_backup_volume_snapshot() {
+  if [[ -z "${BACKUP_VOLUME_SNAPSHOT_ID:-}" || "$BACKUP_VOLUME_SNAPSHOT_ID" == "null" ]]; then
+    cb_step_pass_here "BACKUP_VOLUME_SNAPSHOT_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/block-storage/volumes/snapshots"
+  local data="{\"snapshotIds\":[\"$BACKUP_VOLUME_SNAPSHOT_ID\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_nova_deleted_resource_line "백업 스케줄 볼륨 스냅샷" "${BACKUP_VOLUME_SNAPSHOT_ID:-}" "$BACKUP_VOLUME_SNAPSHOT_ID" "스냅샷 ID"
+  }
+  if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BACKUP_VOLUME_SNAPSHOT_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 9. INT-CON-057 - 자동 생성 볼륨 스냅샷 삭제
+del_nova_auto_volume_snapshot() {
+  if [[ -z "${SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID:-}" || "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" == "null" ]]; then
+    cb_step_pass_here "SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/block-storage/volumes/snapshots"
+  local data="{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_nova_deleted_resource_line "인스턴스 스냅샷 자동 생성 볼륨 스냅샷" "${SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID:-}" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "스냅샷 ID"
+  }
+  if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 10. INT-CON-057 - 인스턴스 스냅샷 원본 볼륨 삭제
+del_nova_snapshot_source_volume() {
+  local vid="${SNAPSHOT_SOURCE_VOLUME_ID:-}"
+  if [[ -z "$vid" || "$vid" == "null" ]]; then
+    cb_step_pass_here "SNAPSHOT_SOURCE_VOLUME_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  echo "🔍 볼륨 상태 확인: $vid"
+  if ! wait_volume_available "$vid"; then
+    cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
+    return 1
+  fi
+  local url="$DOMAIN/block-storage/volumes"
+  local data="{\"volumeIds\":[\"$vid\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_nova_deleted_resource_line "인스턴스 스냅샷 원본 볼륨" "${SNAPSHOT_SOURCE_VOLUME_ID:-}" "$vid" "볼륨 ID"
+  }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_SOURCE_VOLUME_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 11. INT-CON-057 - Instance 2 볼륨 삭제
+del_nova_instance2_volume() {
+  local vid="${INSTANCE2_VOLUME_ID:-}"
+  if [[ -z "$vid" || "$vid" == "null" ]]; then
+    cb_step_pass_here "INSTANCE2_VOLUME_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  echo "🔍 볼륨 상태 확인: $vid"
+  if ! wait_volume_available "$vid"; then
+    cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
+    return 1
+  fi
+  local url="$DOMAIN/block-storage/volumes"
+  local data="{\"volumeIds\":[\"$vid\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_nova_deleted_resource_line "Instance 2 볼륨" "${INSTANCE2_VOLUME_ID:-}" "$vid" "볼륨 ID"
+  }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" INSTANCE2_VOLUME_ID
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 12. INT-CON-057 - 배치 그룹 삭제
+del_nova_server_group() {
+  if [[ -z "${BATCH_GROUP_ID:-}" || "$BATCH_GROUP_ID" == "null" ]]; then
+    cb_step_pass_here "BATCH_GROUP_ID 없음 — 삭제 생략"
+    return 0
+  fi
+  local url="$DOMAIN/compute/server-groups"
+  local data="{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "배치 그룹" "${BATCH_GROUP_NAME:-}" "$BATCH_GROUP_ID" "그룹 이름" "그룹 ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_GROUP_ID BATCH_GROUP_NAME
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
   return 1
 }
 
 delete_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
-  # 파일명 및 로그 설정
-  IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_nova_${TIMESTAMP}.log"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
+  local TIMESTAMP
+  TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_nova_${TIMESTAMP}.log"
 
-  # logs 디렉토리가 없으면 생성
   mkdir -p "$(dirname "$LOG_FILE")"
+  cb_step_log_init "$LOG_FILE"
 
-  # 로그 파일 초기화 또는 분리선 추가
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "==================== New Nova Delete Log Created ====================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "-------------------- New Nova Delete Run --------------------" >> "$LOG_FILE"
-  fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
-  echo "" >> "$LOG_FILE"
-
-  # delete_nova_resources 함수의 출력을 로그 파일과 화면에 동시 출력
-  exec 3>&1  # 원래 stdout을 fd 3에 백업
+  exec 3>&1 4>&2
   exec > >(tee -a "$LOG_FILE") 2>&1
 
-  # 필수 파일 존재 확인
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+
   if [[ ! -f "$IDS_FILE" ]]; then
-    echo "❌ ids.env 파일이 존재하지 않습니다."
+    cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_NOVA" "ids.contrabass.env 파일이 존재하지 않습니다."
+    exec 1>&3 2>&4 3>&- 4>&-
     return 1
   fi
 
-  echo "🧹 Nova 리소스 삭제 시작"
-  echo "----------------------------------------------------------------------"
-
-  # 통계 변수 초기화
-  total=0
-  success=0
-  fail=0
-  failed_steps=()
-
-  # ids.env 파일에서 변수들 로드
+  # shellcheck source=/dev/null
   source "$IDS_FILE"
 
-  # Nova 리소스 삭제 대상 목록
-  # 배치 그룹 인스턴스들을 위한 JSON 배열 생성
-  local batch_instance_ids_json="[]"
-  if [[ -n "$BATCH_ALL_INSTANCE_IDS" && "$BATCH_ALL_INSTANCE_IDS" != "null" ]]; then
-    local batch_instance_ids_array=($(echo "$BATCH_ALL_INSTANCE_IDS" | tr ',' ' '))
-    if [[ ${#batch_instance_ids_array[@]} -gt 0 ]]; then
-      batch_instance_ids_json=$(printf '%s\n' "${batch_instance_ids_array[@]}" | $JQ_CMD -R . | $JQ_CMD -s . | $JQ_CMD -c .)
-    fi
+  echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Nova 리소스 삭제 실행 중 — cb_delete_nova.sh"
+  ui_divider thick
+  echo ""
+  _cb_nova_delete_print_block_timestamps
+
+  try_step "INT-CON-057" "Instance 1 삭제 (DHCP)" del_nova_instance1
+  try_step "INT-CON-057" "Instance 2 삭제 (STATIC)" del_nova_instance2
+  try_step "INT-CON-057" "Instance 3 삭제 (NONSTOP)" del_nova_instance3
+  try_step "INT-CON-057" "스냅샷 인스턴스 삭제" del_nova_snap_instance
+  try_step "INT-CON-057" "배치 그룹 인스턴스 삭제" del_nova_batch_instances
+  try_step "INT-CON-057" "인스턴스 스냅샷(이미지) 삭제" del_nova_instance_snapshot_image
+  try_step "INT-CON-057" "백업 스케줄 스냅샷 삭제" del_nova_backup_snapshot
+  try_step "INT-CON-057" "백업 스케줄 볼륨 스냅샷 삭제" del_nova_backup_volume_snapshot
+  try_step "INT-CON-057" "자동 생성 볼륨 스냅샷 삭제" del_nova_auto_volume_snapshot
+  try_step "INT-CON-057" "인스턴스 스냅샷 원본 볼륨 삭제" del_nova_snapshot_source_volume
+  try_step "INT-CON-057" "Instance 2 볼륨 삭제" del_nova_instance2_volume
+  try_step "INT-CON-057" "배치 그룹 삭제" del_nova_server_group
+
+  # 생성 시 기록된 조회용 메타(HOSTS_COUNT) — 개별 API 삭제 대상은 아니나, 전체 성공 시 ids 정리
+  if [[ $fail -eq 0 ]]; then
+    _cb_ids_remove_last_exports_for_vars "$IDS_FILE" HOSTS_COUNT
   fi
 
-  local deletes=(
-    "🗑️ [1] Instance 1 삭제 (DHCP): $NOVA1_INSTANCE1_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [2] Instance 2 삭제 (STATIC): $NOVA1_INSTANCE2_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [3] Instance 3 삭제 (NONSTOP): $NOVA1_INSTANCE3_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [4] 스냅샷 인스턴스 삭제: $NOVA1_SNAP_INSTANCE_ID|$DOMAIN/compute/servers|INSTANCE_DELETE"
-    "🗑️ [5] 배치 그룹 인스턴스들 삭제: $BATCH_ALL_INSTANCE_IDS|$DOMAIN/compute/servers|{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-    "🗑️ [6] 인스턴스 스냅샷 삭제: $SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$SNAPSHOT_ID\"]}"
-    "🗑️ [7] 백업 스케줄 스냅샷 삭제: $BACKUP_SNAPSHOT_ID|$DOMAIN/compute/images|{\"imageIds\":[\"$BACKUP_SNAPSHOT_ID\"]}"
-    "🗑️ [8] 백업 스케줄 볼륨 스냅샷 삭제: $BACKUP_VOLUME_SNAPSHOT_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$BACKUP_VOLUME_SNAPSHOT_ID\"]}"
-    "🗑️ [9] 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제: $SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID|$DOMAIN/block-storage/volumes/snapshots|{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
-    "🗑️ [9-1] 인스턴스 스냅샷 원본 볼륨 삭제: $SNAPSHOT_SOURCE_VOLUME_ID|$DOMAIN/block-storage/volumes|VOLUME_DELETE"
-    "🗑️ [9-2] Instance 2 볼륨 삭제: $INSTANCE2_VOLUME_ID|$DOMAIN/block-storage/volumes|VOLUME_DELETE"
-    "🗑️ [10] 배치 그룹 삭제: $BATCH_GROUP_ID|$DOMAIN/compute/server-groups|{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
-  )
+  exec 1>&3 2>&4 3>&- 4>&-
 
-  # 각 리소스에 대해 DELETE 요청 수행
-  for entry in "${deletes[@]}"; do
-    IFS='|' read -r desc url data <<<"$entry"
-    
-    # Instance 삭제는 특별 처리
-    if [[ "$data" == "INSTANCE_DELETE" ]]; then
-      # 인스턴스 ID 추출 (desc에서 ID 추출)
-      local instance_id=""
-      if [[ "$desc" == *"Instance 1"* ]]; then
-        instance_id="$NOVA1_INSTANCE1_ID"
-      elif [[ "$desc" == *"Instance 2"* ]]; then
-        instance_id="$NOVA1_INSTANCE2_ID"
-      elif [[ "$desc" == *"Instance 3"* ]]; then
-        instance_id="$NOVA1_INSTANCE3_ID"
-      elif [[ "$desc" == *"스냅샷 인스턴스"* ]]; then
-        instance_id="$NOVA1_SNAP_INSTANCE_ID"
-      else
-        instance_id="$INSTANCE_ID"  # 기존 호환성
-      fi
-      
-      # 3.0.4 API 스펙에 맞게 migGpuServerIds 필드 추가
-      local instance_data="{\"serverIds\":[\"$instance_id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-      delete_and_count "$desc" "$url" "$instance_data"
-    elif [[ "$desc" == *"백업 스케줄 스냅샷"* ]]; then
-      # 백업 스케줄 스냅샷 삭제는 특별 처리
-      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
-        delete_and_count "$desc" "$url" "$data"
-      else
-        echo "➡️ $desc"
-        echo "⚠️ 백업 스케줄 스냅샷 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
-        continue
-      fi
-    elif [[ "$desc" == *"백업 스케줄 볼륨 스냅샷"* ]]; then
-      # 백업 스케줄 볼륨 스냅샷 삭제는 특별 처리
-      if [[ -n "$BACKUP_VOLUME_SNAPSHOT_ID" && "$BACKUP_VOLUME_SNAPSHOT_ID" != "null" ]]; then
-        delete_and_count "$desc" "$url" "$data"
-      else
-        echo "➡️ $desc"
-        echo "⚠️ 백업 스케줄 볼륨 스냅샷 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
-        continue
-      fi
-    elif [[ "$desc" == *"배치 그룹 인스턴스들"* ]]; then
-      # 배치 그룹 인스턴스들 삭제는 특별 처리
-      if [[ -n "$BATCH_ALL_INSTANCE_IDS" && "$BATCH_ALL_INSTANCE_IDS" != "null" ]]; then
-        delete_and_count "$desc" "$url" "$data"
-      else
-        echo "➡️ $desc"
-        echo "⚠️ 배치 그룹 인스턴스 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
-        continue
-      fi
-    elif [[ "$data" == "VOLUME_DELETE" ]]; then
-      # 볼륨 삭제는 특별 처리 (상태 확인 후 삭제)
-      local volume_id=""
-      if [[ "$desc" == *"인스턴스 스냅샷 원본 볼륨"* ]]; then
-        volume_id="$SNAPSHOT_SOURCE_VOLUME_ID"
-      elif [[ "$desc" == *"Instance 2 볼륨"* ]]; then
-        volume_id="$INSTANCE2_VOLUME_ID"
-      fi
-      
-      if [[ -n "$volume_id" && "$volume_id" != "null" ]]; then
-        echo "🔍 볼륨 상태 확인: $volume_id"
-        if wait_volume_available "$volume_id"; then
-          echo "✅ 볼륨이 AVAILABLE 상태로 변경됨, 삭제 진행"
-          local volume_data="{\"volumeIds\":[\"$volume_id\"]}"
-          delete_and_count "$desc" "$url" "$volume_data"
-        else
-          echo "❌ 볼륨이 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
-          ((total++))
-          ((fail++))
-          failed_steps+=("$desc")
-        fi
-      else
-        echo "➡️ $desc"
-        echo "⚠️ 볼륨 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
-        continue
-      fi
-    elif [[ "$desc" == *"배치 그룹"* ]]; then
-      # 배치 그룹 삭제는 특별 처리
-      if [[ -n "$BATCH_GROUP_ID" && "$BATCH_GROUP_ID" != "null" ]]; then
-        delete_and_count "$desc" "$url" "$data"
-      else
-        echo "➡️ $desc"
-        echo "⚠️ 배치 그룹 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
-        continue
-      fi
-    else
-      delete_and_count "$desc" "$url" "$data"
-    fi
-    
-    # 인스턴스(API INSTANCE_DELETE) 직후에만 대기 — desc에 "Instance"가 들어간 볼륨 단계([9-2] 등)는 제외
-    [[ "$data" == "INSTANCE_DELETE" ]] && { echo -n "⏳ 인스턴스 삭제 대기 중..."; sleep 10; echo " (10초 대기 완료)"; }
-  done
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  echo ""
 
-  # stdout 복원
-  exec 1>&3 3>&-
-
-  # 최종 결과 출력
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
-  local elapsed_time=$(printf "%02d:%02d:%02d" $hours $minutes $seconds)
-
-  echo
-  echo "=🖥️ Nova 리소스 삭제 완료 ======================================"
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "Elapsed Time    : $elapsed_time"
-  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
-  echo "Passed          : $success"
-  echo "Failed          : $fail"
-
-  if [[ ${#failed_steps[@]} -gt 0 ]]; then
-    echo
-    echo "❌ Failed Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
+  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요 > " _
   fi
-  echo "======================================================================="
-  echo
 
-  # 로그 파일에도 결과 기록
-  {
-    echo ""
-    echo "=🖥️ Nova 리소스 삭제 완료 ======================================"
-    echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "Elapsed Time    : $elapsed_time"
-    echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
-    echo "Passed          : $success"
-    echo "Failed          : $fail"
-    if [[ ${#failed_steps[@]} -gt 0 ]]; then
-      echo
-      echo "❌ Failed Items:"
-      for step in "${failed_steps[@]}"; do
-        echo " - $step"
-      done
-    fi
-    echo "======================================================================="
-  } >> "$LOG_FILE"
-
-  # 성공률이 100%이면 0, 아니면 1 반환
   if [[ $fail -eq 0 ]]; then
     return 0
-  else
-    return 1
   fi
+  return 1
 }
 
-# 스크립트가 직접 실행된 경우에만 함수 호출
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   delete_nova_resources
 fi

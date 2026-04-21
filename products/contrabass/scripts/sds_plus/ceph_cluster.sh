@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ceph SDS+ Cluster 관리 스크립트
+# CEPH (SDS+) Cluster 관리 스크립트
 # - Pool 생성/삭제
 
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산
@@ -231,7 +231,7 @@ create_cluster_resources() {
   # ids.env 파일 업데이트
   {
     echo "#!/bin/bash"
-    echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+    echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
     echo "# ====== Provider & Cluster ======"
@@ -482,7 +482,7 @@ delete_cluster_resources() {
     source "$IDS_FILE"
     {
       echo "#!/bin/bash"
-      echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+      echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
       echo ""
       echo "# ====== Cluster ======"

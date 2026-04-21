@@ -6,7 +6,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «시나리오»
+# cb_step_emit_summary «시나리오»
 CB_CREATE_TITLE_SWIFT="Swift 볼륨 백업 스케줄링"
 
 # cb_common.sh 로드 (공통 함수 및 설정)
@@ -30,7 +30,7 @@ create_swift_resources() {
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_swift_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-  cb_create_log_init "$LOG_FILE"
+  cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -38,7 +38,7 @@ create_swift_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
   TS=$(date +%y%m%d%H%M)    # 10자리로 단축 (년도 2자리, 초 제거)
   SWIFT_INSTANCE_NAME="304-swift-backup-$TS"      # 30자 이하
@@ -645,6 +645,7 @@ create_swift_resources() {
   }
 
   # 테스트 실행
+  echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Swift 리소스 생성 실행 중 — cb_create_swift.sh"
   echo "☁️ Swift 볼륨 백업 스케줄링 테스트 시작"
   echo "인스턴스명: $SWIFT_INSTANCE_NAME"
   echo ""
@@ -662,7 +663,7 @@ create_swift_resources() {
   try_step "복원된 볼륨으로 인스턴스 생성" create_instance_from_restored_volume
   try_step "복원된 인스턴스 ACTIVE 대기" wait_restored_instance_active
 
-  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_SWIFT" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_SWIFT" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

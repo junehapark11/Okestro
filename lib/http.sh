@@ -124,7 +124,7 @@ http_request() {
   return 1
 }
 
-# SAFE_CURL_HTTP_CODE_FILE 설정 시(Contrabass cb_create_safe_curl_into) 해당 파일에도 기록
+# SAFE_CURL_HTTP_CODE_FILE 설정 시(Contrabass cb_step_safe_curl_into) 해당 파일에도 기록
 # PPID 파일은 구형 호출·fail 복구용(환경에 따라 PPID≠부모 $$ 인 경우가 있어 보조)
 _safe_curl_persist_http_code() {
   local code="${1:-}"
@@ -163,6 +163,7 @@ http_safe() {
       echo "   (본문 없음)" >&2
     fi
     if [[ -n "$HTTP_STDERR" ]]; then
+      echo "" >&2
       echo "   curl stderr:" >&2
       echo "$HTTP_STDERR" | head -5 | sed 's/^/   /' >&2
     fi
@@ -297,6 +298,7 @@ safe_curl() {
       [[ $(echo "$http_body" | wc -l) -gt 20 ]] && echo "   ... (이하 생략)" >&2
     fi
     if [[ -n "$curl_stderr" ]]; then
+      echo "" >&2
       echo "   curl stderr (연결·SSL·프록시 등):" >&2
       echo "$curl_stderr" | head -15 | sed 's/^/   /' >&2
       [[ $(echo "$curl_stderr" | wc -l) -gt 15 ]] && echo "   ... (이하 생략)" >&2

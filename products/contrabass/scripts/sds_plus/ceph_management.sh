@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ceph SDS+ Management 관리 스크립트
+# CEPH (SDS+) Management 관리 스크립트
 # - 서비스 / 데몬 생성/삭제
 
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산
@@ -187,7 +187,7 @@ create_management_resources() {
   # ids.env 파일 업데이트 (RGW 서비스 생성 제거 - 포트 충돌 방지)
   {
     echo "#!/bin/bash"
-    echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+    echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
     echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
     echo ""
     echo "# ====== Provider & Cluster ======"
@@ -452,7 +452,7 @@ delete_management_resources() {
     
     {
       echo "#!/bin/bash"
-      echo "# Ceph SDS+ 생성된 리소스 ID 저장 파일"
+      echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
       echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
       echo ""
       echo "# ====== Provider & Cluster ======"

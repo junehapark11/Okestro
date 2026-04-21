@@ -1,5 +1,5 @@
 #!/bin/bash
-# ceph_token_refresh.sh — Ceph SDS+ 토큰 CLI (lib/token_cli.sh 위임, cb_token_refresh.sh 와 동일 패턴)
+# ceph_token_refresh.sh — CEPH (SDS+) 토큰 CLI (lib/token_cli.sh 위임, cb_token_refresh.sh 와 동일 패턴)
 # 사용법: bash ceph_token_refresh.sh {issue|refresh|ensure_valid_token|daemon}
 # 데몬 시작/중지는 lib/token.sh 의 start_token_daemon / stop_token_daemon (ceph_main 래퍼)
 # TOKEN_ENV_FILE 등은 contrabass main / ceph_main bootstrap에서 설정됨

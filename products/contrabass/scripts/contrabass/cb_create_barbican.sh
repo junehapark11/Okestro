@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_create_emit_summary «시나리오»
+# cb_step_emit_summary «시나리오»
 CB_CREATE_TITLE_BARBICAN="Barbican SSL 인증서 업로드"
 
 # cb_common.sh 로드 (공통 함수 및 설정)
@@ -31,7 +31,7 @@ create_barbican_resources() {
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_barbican_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-  cb_create_log_init "$LOG_FILE"
+  cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
   exec > >(tee -a "$LOG_FILE") 2>&1
@@ -52,7 +52,7 @@ create_barbican_resources() {
   INSTANCE_WAIT_TIMEOUT=300  # 60회 × 5초 = 300초 (5분)
   max_attempts=60
 
-  source "$SCRIPT_DIR/cb_create_try_step.inc.sh"
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
   cb_resolve_volume_type_from_precondition
 
@@ -482,6 +482,7 @@ create_barbican_resources() {
   # 실행 단계
   # ============================================================================
 
+  echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Barbican 리소스 생성 실행 중 — cb_create_barbican.sh"
   echo "🚀 [Barbican] SSL 인증서 업로드 및 인스턴스 생성 시작"
   echo "📅 생성 시간: $(date '+%Y-%m-%d %H:%M:%S')"
   echo ""
@@ -548,7 +549,7 @@ create_barbican_resources() {
   # 결과 요약
   # ============================================================================
 
-  cb_create_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
