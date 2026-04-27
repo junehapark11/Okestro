@@ -563,7 +563,7 @@ call_api_get_with_parsing() {
     if [[ "$http_code" =~ ^(200|201|202)$ ]]; then
         local action_label
         action_label=$(_vl_http_step_action_label "$step_name")
-        print_api_success "📥 GET 성공 -> ${action_label} 완료" "$http_code" "$response_body" "📥 GET 성공: HTTP $http_code, ${action_label} 완료" "$step_name"
+        print_api_success "📥 GET 결과:" "$http_code" "$response_body" "📥 GET 성공: HTTP $http_code, ${action_label}" "$step_name"
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "GET" "$step_name"

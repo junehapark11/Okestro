@@ -2,6 +2,7 @@
 # =============================================================================
 # K8s API 자동화 - 시나리오 90: 비정상 dataset TC (INT-VLA-ABN-001 ~ ABN-033)
 # =============================================================================
+# AT/INT/tc_name 매핑: lib/report/tc_registry/viola/s_abn_auto_mat.tsv
 # 이 시나리오는 의도적으로 잘못된 설정을 가진 리소스를 생성하고,
 # 각 리소스가 예상된 에러 상태(STOPPED/PENDING/CRASHLOOPBACKOFF 등)에
 # 진입하는지를 검증합니다.
@@ -13,10 +14,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
-source "$PROJECT_ROOT/scripts/common/abn_resource_names.sh"
+source "$PROJECT_ROOT/scripts/scenarios/create/abn_resource_names.sh"
 
 # 템플릿: products/viola/templates/s_abn
-TEMPLATE_DIR="${TEMPLATE_DIR:-$PROJECT_ROOT/templates/s_abn}"
+# 메뉴 셸에서 다른 시나리오(예: S12)를 먼저 source 하면 TEMPLATE_DIR 가 남아 s12를 가리키는 버그 방지
+ABN_TEMPLATE_DIR="${ABN_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s_abn}"
+TEMPLATE_DIR="$ABN_TEMPLATE_DIR"
 
 # ABN_* 이름은 시나리오 시작 시 yymmddhhmm 접미사와 함께 abn_export_resource_names 로 설정하고,
 # config/ids/ids.env 에 export 줄로 기록합니다 (delete 시 동일 파일 source).
@@ -264,7 +267,7 @@ _check_deploy_stopped() {
         return 0
     fi
     echo -e "  ${RED}❌ FAIL — '$name' readyReplicas=$ready (0 예상)${NC}"
-    record_failure "$step_name" "VERIFY" "readyReplicas=$ready (0 예상)"
+    record_failure "$step_name" "GET" "readyReplicas=$ready (0 예상)"
     return 1
 }
 
@@ -313,7 +316,7 @@ _check_pod_error_state() {
         return 0
     fi
     echo -e "  ${RED}❌ FAIL — '$name' type=$phase (예상: $expected_phase)${NC}"
-    record_failure "$step_name" "VERIFY" "pod type=$phase (예상: $expected_phase)"
+    record_failure "$step_name" "GET" "pod type=$phase (예상: $expected_phase)"
     return 1
 }
 
@@ -342,7 +345,7 @@ _check_service_no_pods() {
         return 0
     fi
     echo -e "  ${RED}❌ FAIL — 연결된 파드 ${pod_count}개 (0 예상)${NC}"
-    record_failure "$step_name" "VERIFY" "연결된 파드=${pod_count} (0 예상)"
+    record_failure "$step_name" "GET" "연결된 파드=${pod_count} (0 예상)"
     return 1
 }
 
@@ -393,7 +396,7 @@ _check_hpa_scaling_disabled() {
         return 0
     fi
     echo -e "  ${RED}❌ FAIL — HPA ScalingActive=$scaling_status, reason=$scaling_reason${NC}"
-    record_failure "$step_name" "VERIFY" "HPA ScalingActive=$scaling_status (False 예상)"
+    record_failure "$step_name" "GET" "HPA ScalingActive=$scaling_status (False 예상)"
     return 1
 }
 
@@ -435,7 +438,7 @@ _check_pvc_pending() {
         return 0
     fi
     echo -e "  ${RED}❌ FAIL — '$name' PVC type=$phase (Pending 예상)${NC}"
-    record_failure "$step_name" "VERIFY" "pvc type=$phase (예상: Pending)"
+    record_failure "$step_name" "GET" "pvc type=$phase (예상: Pending)"
     return 1
 }
 
@@ -502,7 +505,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-001: Deployment (invalid httpGet path)
     echo ""
     ((step_count++))
-    local step_name="[ABN-001] Deployment 생성 (invalid readinessProbe httpGet)"
+    local step_name="[AT-VLA-ABN-001] [ABN-001] Deployment 생성 (invalid readinessProbe httpGet) (POST)"
     start_step_timer "$step_name"
     local ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local data; data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_http_invalid.json")
@@ -518,7 +521,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-002: Service
     echo ""
     ((step_count++))
-    step_name="[ABN-002] Service 생성 (bqa-probe-svc)"
+    step_name="[AT-VLA-ABN-004] [ABN-002] Service 생성 (bqa-probe-svc) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe.json")
@@ -534,7 +537,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-003: Pod (curl 검증용)
     echo ""
     ((step_count++))
-    step_name="[ABN-003] Pod 생성 (curl 검증용)"
+    step_name="[AT-VLA-ABN-006] [ABN-003] Pod 생성 (curl 검증용) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_probe_curl.json")
@@ -550,14 +553,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: Deployment readyReplicas == 0
     echo ""
     ((step_count++))
-    step_name="[ABN-001 검증] Deployment STOPPED 상태 확인"
+    step_name="[AT-VLA-ABN-002] [ABN-001 검증] Deployment STOPPED 상태 확인 (httpGet 404) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_deploy_stopped "$ABN_DEPLOY_PROBE_HTTP" "$step_name" 30 "statuscode: 404"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage1_ok=false
     fi
 
@@ -579,7 +582,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-004: Deployment (invalid TCP port)
     echo ""
     ((step_count++))
-    step_name="[ABN-004] Deployment 생성 (invalid tcpSocket port 9999)"
+    step_name="[AT-VLA-ABN-011] [ABN-004] Deployment 생성 (invalid tcpSocket port 9999) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_tcp_invalid.json")
@@ -595,7 +598,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-005: Service (tcp probe용)
     echo ""
     ((step_count++))
-    step_name="[ABN-005] Service 생성 (bqa-probe-svc-tcp)"
+    step_name="[AT-VLA-ABN-014] [ABN-005] Service 생성 (bqa-probe-svc-tcp) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_tcp.json")
@@ -611,14 +614,14 @@ scenario_90_abnormal_dataset_create() {
     # ABN-006: 에러 상태 검증 (ABN-003 Pod 재활용, Deployment 상태 확인)
     echo ""
     ((step_count++))
-    step_name="[ABN-004 검증] Deployment STOPPED 상태 확인 (tcpSocket)"
+    step_name="[AT-VLA-ABN-012] [ABN-004 검증] Deployment STOPPED 상태 확인 (tcpSocket) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_deploy_stopped "$ABN_DEPLOY_PROBE_TCP" "$step_name" 30 "Readiness probe failed"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage2_ok=false
     fi
 
@@ -640,7 +643,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-007: Service
     echo ""
     ((step_count++))
-    step_name="[ABN-007] Service 생성 (bqa-probe-svc-exec)"
+    step_name="[AT-VLA-ABN-020] [ABN-007] Service 생성 (bqa-probe-svc-exec) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_exec.json")
@@ -656,7 +659,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-008: Deployment (exec probe: 파일 없음)
     echo ""
     ((step_count++))
-    step_name="[ABN-008] Deployment 생성 (exec probe: 존재하지 않는 파일)"
+    step_name="[AT-VLA-ABN-022] [ABN-008] Deployment 생성 (exec probe: 존재하지 않는 파일) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_exec_missing.json")
@@ -672,14 +675,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-008 검증] Deployment STOPPED 상태 확인 (exec probe 파일 없음)"
+    step_name="[AT-VLA-ABN-023] [ABN-008 검증] Deployment STOPPED 상태 확인 (exec probe 파일 없음) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_deploy_stopped "$ABN_DEPLOY_PROBE_EXEC" "$step_name" 30 "No such file or directory"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage3_ok=false
     fi
 
@@ -701,7 +704,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-009: Service
     echo ""
     ((step_count++))
-    step_name="[ABN-009] Service 생성 (bqa-probe-svc-exec2)"
+    step_name="[AT-VLA-ABN-028] [ABN-009] Service 생성 (bqa-probe-svc-exec2) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_exec2.json")
@@ -717,7 +720,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-010: Deployment (exec probe: /etc/hosts 권한 오류)
     echo ""
     ((step_count++))
-    step_name="[ABN-010] Deployment 생성 (exec probe: /etc/hosts 권한 오류)"
+    step_name="[AT-VLA-ABN-030] [ABN-010] Deployment 생성 (exec probe: /etc/hosts 권한 오류) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_exec_permission.json")
@@ -733,14 +736,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-010 검증] Deployment STOPPED 상태 확인 (exec probe 권한 오류)"
+    step_name="[AT-VLA-ABN-031] [ABN-010 검증] Deployment STOPPED 상태 확인 (exec probe 권한 오류) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_deploy_stopped "$ABN_DEPLOY_PROBE_EXEC2" "$step_name" 30 "permission denied"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage4_ok=false
     fi
 
@@ -762,7 +765,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-011: Service
     echo ""
     ((step_count++))
-    step_name="[ABN-011] Service 생성 (bqa-probe-svc-host)"
+    step_name="[AT-VLA-ABN-036] [ABN-011] Service 생성 (bqa-probe-svc-host) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_host.json")
@@ -778,7 +781,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-012: Deployment (external IP probe)
     echo ""
     ((step_count++))
-    step_name="[ABN-012] Deployment 생성 (httpGet host: 192.168.1.1 timeout)"
+    step_name="[AT-VLA-ABN-038] [ABN-012] Deployment 생성 (httpGet host: 192.168.1.1 timeout) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_host_timeout.json")
@@ -794,14 +797,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-012 검증] Deployment STOPPED 상태 확인 (외부 IP timeout)"
+    step_name="[AT-VLA-ABN-039] [ABN-012 검증] Deployment STOPPED 상태 확인 (외부 IP timeout) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_deploy_stopped "$ABN_DEPLOY_PROBE_HOST" "$step_name" 30 "context deadline exceeded"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage5_ok=false
     fi
 
@@ -823,7 +826,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-013: PVC (invalid StorageClass)
     echo ""
     ((step_count++))
-    step_name="[ABN-013] PVC 생성 (storageClassName: t — 존재하지 않는 SC)"
+    step_name="[AT-VLA-ABN-044] [ABN-013] PVC 생성 (storageClassName: t — 존재하지 않는 SC) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_invalid_storageclass.json")
@@ -839,21 +842,21 @@ scenario_90_abnormal_dataset_create() {
     # PVC Pending 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-013 검증] PVC Pending 상태 확인"
+    step_name="[AT-VLA-ABN-045] [ABN-013 검증] PVC Pending 상태 확인 (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pvc_pending "$ABN_PVC_INVALID_SC" "$step_name" 10; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage6_ok=false
     fi
 
     # ABN-014: Pod (pending PVC 마운트)
     echo ""
     ((step_count++))
-    step_name="[ABN-014] Pod 생성 (Pending PVC 마운트)"
+    step_name="[AT-VLA-ABN-048] [ABN-014] Pod 생성 (Pending PVC 마운트) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_pvc_pending_mount.json")
@@ -869,14 +872,14 @@ scenario_90_abnormal_dataset_create() {
     # Pod Pending 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-014 검증] Pod PENDING 상태 확인 (PVC 미연결)"
+    step_name="[AT-VLA-ABN-049] [ABN-014 검증] Pod PENDING 상태 확인 (PVC 미연결) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_PVC_MOUNT" "Pending" "$step_name" 15 "pod has unbound immediate PersistentVolumeClaims"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage6_ok=false
     fi
 
@@ -898,7 +901,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-015: Pod (label: app=mismatch, version=v1)
     echo ""
     ((step_count++))
-    step_name="[ABN-015] Pod 생성 (label: app=mismatch, version=v1)"
+    step_name="[AT-VLA-ABN-052] [ABN-015] Pod 생성 (label: app=mismatch, version=v1) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_label_mismatch.json")
@@ -914,7 +917,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-016: Service (selector: app=mismatch, version=v2)
     echo ""
     ((step_count++))
-    step_name="[ABN-016] Service 생성 (selector: app=mismatch, version=v2 — 불일치)"
+    step_name="[AT-VLA-ABN-055] [ABN-016] Service 생성 (selector: app=mismatch, version=v2 — 불일치) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_label_mismatch.json")
@@ -930,7 +933,7 @@ scenario_90_abnormal_dataset_create() {
     # Pod Running 검증 (Pod는 정상 Running, 단 Service Endpoint가 없어야 함)
     echo ""
     ((step_count++))
-    step_name="[ABN-015 검증] Pod RUNNING 상태 확인 (label mismatch — pod는 정상)"
+    step_name="[AT-VLA-ABN-053] [ABN-015 검증] Pod RUNNING 상태 확인 (label mismatch — pod는 정상) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     echo "  ⏳ Pod '$ABN_POD_MISMATCH' 상태 확인 (20초 대기)..."
@@ -938,11 +941,11 @@ scenario_90_abnormal_dataset_create() {
     local pod_phase; pod_phase=$(_get_pod_phase "$ABN_POD_MISMATCH")
     echo "  type       : ${pod_phase:-알 수 없음}"
     if [[ "$pod_phase" == "Running" || -z "$pod_phase" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
         echo -e "  ${GREEN}✅ PASS — Pod '$ABN_POD_MISMATCH' Running (label mismatch 서비스 연결 없음)${NC}"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-INFO" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-INFO" "" "$ts"
         ((success_count++))
         echo -e "  ${YELLOW}⚠️  Pod '$ABN_POD_MISMATCH' type=$pod_phase${NC}"
     fi
@@ -950,14 +953,14 @@ scenario_90_abnormal_dataset_create() {
     # ABN-016 검증: Service에 연결된 파드 없음 확인
     echo ""
     ((step_count++))
-    step_name="[ABN-016 검증] Service 연결 파드 없음 (selector 불일치)"
+    step_name="[AT-VLA-ABN-058] [ABN-016 검증] Service 연결 파드 없음 (selector 불일치) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_service_no_pods "$ABN_SVC_MISMATCH" "$step_name"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage7_ok=false
     fi
 
@@ -979,7 +982,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-017: Service
     echo ""
     ((step_count++))
-    step_name="[ABN-017] Service 생성 (bqa-sidecar-svc)"
+    step_name="[AT-VLA-ABN-059] [ABN-017] Service 생성 (bqa-sidecar-svc) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_sidecar.json")
@@ -995,7 +998,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-018: Pod (invalid sidecar image: nginx:non-existent-9999)
     echo ""
     ((step_count++))
-    step_name="[ABN-018] Pod 생성 (sidecar image: nginx:non-existent-9999)"
+    step_name="[AT-VLA-ABN-061] [ABN-018] Pod 생성 (sidecar image: nginx:non-existent-9999) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_sidecar_invalid_image.json")
@@ -1011,14 +1014,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: Pending 또는 Running (IMAGEPULLBACKOFF는 containerStatuses에 표시)
     echo ""
     ((step_count++))
-    step_name="[ABN-018 검증] Pod IMAGEPULLBACKOFF 상태 확인"
+    step_name="[AT-VLA-ABN-062] [ABN-018 검증] Pod IMAGEPULLBACKOFF 상태 확인 (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_SIDECAR" "Pending/Running" "$step_name" 20 "ErrImagePull"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage8_ok=false
     fi
 
@@ -1040,7 +1043,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-019: Pod (cpu: 100, memory: 500Gi)
     echo ""
     ((step_count++))
-    step_name="[ABN-019] Pod 생성 (cpu: 100, memory: 500Gi — 노드 한계 초과)"
+    step_name="[AT-VLA-ABN-066] [ABN-019] Pod 생성 (cpu: 100, memory: 500Gi — 노드 한계 초과) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_resource_overload.json")
@@ -1056,14 +1059,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: Pending
     echo ""
     ((step_count++))
-    step_name="[ABN-019 검증] Pod PENDING 상태 확인 (자원 초과 — 스케줄링 불가)"
+    step_name="[AT-VLA-ABN-067] [ABN-019 검증] Pod PENDING 상태 확인 (자원 초과 — 스케줄링 불가) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_OVERLOAD" "Pending" "$step_name" 15 "Insufficient cpu"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage9_ok=false
     fi
 
@@ -1085,7 +1088,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-020: Pod (readOnly: true 볼륨에 쓰기)
     echo ""
     ((step_count++))
-    step_name="[ABN-020] Pod 생성 (readOnly 볼륨에 쓰기 시도)"
+    step_name="[AT-VLA-ABN-070] [ABN-020] Pod 생성 (readOnly 볼륨에 쓰기 시도) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_readonly_write.json")
@@ -1101,7 +1104,7 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: CrashLoopBackOff (Running/Pending phase + restart 증가)
     echo ""
     ((step_count++))
-    step_name="[ABN-020 검증] Pod CrashLoopBackOff 상태 확인"
+    step_name="[AT-VLA-ABN-071] [ABN-020 검증] Pod CrashLoopBackOff 상태 확인 (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     echo "  ⏳ Pod '$ABN_POD_READONLY' 상태 확인 (25초 대기)..."
@@ -1110,11 +1113,11 @@ scenario_90_abnormal_dataset_create() {
     echo "  type       : ${rphase:-알 수 없음}"
     _show_pod_warning_events "$ABN_POD_READONLY" "Back-off restarting"
     if [[ "$rphase" == "Running" || "$rphase" == "Pending" || -z "$rphase" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
         echo -e "  ${GREEN}✅ PASS — Pod '$ABN_POD_READONLY' CrashLoopBackOff (type=$rphase)${NC}"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage10_ok=false
         echo -e "  ${RED}❌ FAIL — Pod '$ABN_POD_READONLY' 예상 밖 상태: $rphase${NC}"
     fi
@@ -1137,7 +1140,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-021: Pod (missing configmap)
     echo ""
     ((step_count++))
-    step_name="[ABN-021] Pod 생성 (존재하지 않는 ConfigMap 참조)"
+    step_name="[AT-VLA-ABN-075] [ABN-021] Pod 생성 (존재하지 않는 ConfigMap 참조) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_missing_configmap.json")
@@ -1153,21 +1156,21 @@ scenario_90_abnormal_dataset_create() {
     # Pod 에러 상태 검증: CREATECONTAINERCONFIGERROR (Pending phase)
     echo ""
     ((step_count++))
-    step_name="[ABN-021 검증] Pod CREATECONTAINERCONFIGERROR 상태 확인"
+    step_name="[AT-VLA-ABN-076] [ABN-021 검증] Pod CREATECONTAINERCONFIGERROR 상태 확인 (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_CM" "Pending/Running" "$step_name" 15 "non-existent-config"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage11_ok=false
     fi
 
     # ABN-022: ConfigMap 생성 (fix) → Pod Running으로 전환
     echo ""
     ((step_count++))
-    step_name="[ABN-022] ConfigMap 생성 (non-existent-config — 수정 검증)"
+    step_name="[AT-VLA-ABN-079] [ABN-022] ConfigMap 생성 (non-existent-config — 수정 검증) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/configmap_fix.json")
@@ -1192,7 +1195,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-023: Pod (missing secret)
     echo ""
     ((step_count++))
-    step_name="[ABN-023] Pod 생성 (존재하지 않는 Secret 참조)"
+    step_name="[AT-VLA-ABN-082] [ABN-023] Pod 생성 (존재하지 않는 Secret 참조) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_missing_secret.json")
@@ -1208,21 +1211,21 @@ scenario_90_abnormal_dataset_create() {
     # ABN-023 에러 상태 검증
     echo ""
     ((step_count++))
-    step_name="[ABN-023 검증] Pod CREATECONTAINERCONFIGERROR 상태 확인 (Secret 없음)"
+    step_name="[AT-VLA-ABN-083] [ABN-023 검증] Pod CREATECONTAINERCONFIGERROR 상태 확인 (Secret 없음) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_SECRET" "Pending/Running" "$step_name" 15 "non-existent-secret"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage11_ok=false
     fi
 
     # ABN-024: Secret 생성 (fix) → Pod Running으로 전환
     echo ""
     ((step_count++))
-    step_name="[ABN-024] Secret 생성 (non-existent-secret — 수정 검증)"
+    step_name="[AT-VLA-ABN-086] [ABN-024] Secret 생성 (non-existent-secret — 수정 검증) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/secret_fix.json")
@@ -1262,7 +1265,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-025: PV 생성
     echo ""
     ((step_count++))
-    step_name="[ABN-025] PV 생성 (bound-test-pv)"
+    step_name="[AT-VLA-ABN-089] [ABN-025] PV 생성 (bound-test-pv) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_bound_test.json")
@@ -1278,7 +1281,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-026: 첫 번째 PVC → PV와 Bound
     echo ""
     ((step_count++))
-    step_name="[ABN-026] PVC 생성 (bqa-first-pvc — bound-test-pv에 Bind)"
+    step_name="[AT-VLA-ABN-092] [ABN-026] PVC 생성 (bqa-first-pvc — bound-test-pv에 Bind) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_first_bound.json")
@@ -1305,7 +1308,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-027: 두 번째 PVC → 동일 PV 재사용 (Pending/Warning 예상)
     echo ""
     ((step_count++))
-    step_name="[ABN-027] PVC 생성 (bqa-second-pvc — 이미 Bound된 PV 재사용 시도)"
+    step_name="[AT-VLA-ABN-096] [ABN-027] PVC 생성 (bqa-second-pvc — 이미 Bound된 PV 재사용 시도) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_second_duplicate.json")
@@ -1321,14 +1324,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: bqa-second-pvc Pending
     echo ""
     ((step_count++))
-    step_name="[ABN-027 검증] bqa-second-pvc Pending 상태 확인 (PV 이미 Bound)"
+    step_name="[AT-VLA-ABN-097] [ABN-027 검증] bqa-second-pvc Pending 상태 확인 (PV 이미 Bound) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pvc_pending "$ABN_PVC_SECOND" "$step_name" 10 1; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage12_ok=false
     fi
 
@@ -1350,7 +1353,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-028: PV (RWO)
     echo ""
     ((step_count++))
-    step_name="[ABN-028] PV 생성 (rwo-pv — accessMode: ReadWriteOnce)"
+    step_name="[AT-VLA-ABN-100] [ABN-028] PV 생성 (rwo-pv — accessMode: ReadWriteOnce) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_rwo.json")
@@ -1366,7 +1369,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-029: PVC (RWX — 불일치)
     echo ""
     ((step_count++))
-    step_name="[ABN-029] PVC 생성 (rwx-pvc — accessMode: ReadWriteMany, PV는 RWO)"
+    step_name="[AT-VLA-ABN-103] [ABN-029] PVC 생성 (rwx-pvc — accessMode: ReadWriteMany, PV는 RWO) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_rwx_mismatch.json")
@@ -1382,14 +1385,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: rwx-pvc Pending
     echo ""
     ((step_count++))
-    step_name="[ABN-029 검증] rwx-pvc Pending 상태 확인 (AccessMode 불일치)"
+    step_name="[AT-VLA-ABN-104] [ABN-029 검증] rwx-pvc Pending 상태 확인 (AccessMode 불일치) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pvc_pending "$ABN_PVC_RWX" "$step_name" 10 1; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage13_ok=false
     fi
 
@@ -1411,7 +1414,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-030: PV (1Gi)
     echo ""
     ((step_count++))
-    step_name="[ABN-030] PV 생성 (bqa-small-pv — 1Gi)"
+    step_name="[AT-VLA-ABN-107] [ABN-030] PV 생성 (bqa-small-pv — 1Gi) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_small_capacity.json")
@@ -1427,7 +1430,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-031: PVC (5Gi — 불일치)
     echo ""
     ((step_count++))
-    step_name="[ABN-031] PVC 생성 (large-pvc — 5Gi 요청, PV는 1Gi)"
+    step_name="[AT-VLA-ABN-110] [ABN-031] PVC 생성 (large-pvc — 5Gi 요청, PV는 1Gi) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_large_capacity.json")
@@ -1443,14 +1446,14 @@ scenario_90_abnormal_dataset_create() {
     # 에러 상태 검증: large-pvc Pending
     echo ""
     ((step_count++))
-    step_name="[ABN-031 검증] large-pvc Pending 상태 확인 (용량 불일치)"
+    step_name="[AT-VLA-ABN-111] [ABN-031 검증] large-pvc Pending 상태 확인 (용량 불일치) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pvc_pending "$ABN_PVC_LARGE" "$step_name" 10 1; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage14_ok=false
     fi
 
@@ -1472,7 +1475,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-032: HPA 먼저 생성 (타겟 Deployment 없어도 HPA는 생성 가능)
     echo ""
     ((step_count++))
-    step_name="[ABN-032] HPA 생성 (starving-hpa — 리소스 limit 없는 Deployment 타겟)"
+    step_name="[AT-VLA-ABN-114] [ABN-032] HPA 생성 (starving-hpa — 리소스 limit 없는 Deployment 타겟) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/hpa_no_limit_target.json")
@@ -1488,7 +1491,7 @@ scenario_90_abnormal_dataset_create() {
     # ABN-033: Deployment (resource limits 없음)
     echo ""
     ((step_count++))
-    step_name="[ABN-033] Deployment 생성 (no-limit-deploy — resources.limits/requests 없음)"
+    step_name="[AT-VLA-ABN-117] [ABN-033] Deployment 생성 (no-limit-deploy — resources.limits/requests 없음) (POST)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_no_resource_limit.json")
@@ -1504,7 +1507,7 @@ scenario_90_abnormal_dataset_create() {
     # HPA 상태 검증: ScalingActive=False (resource limits 없어 CPU 메트릭 수집 불가)
     echo ""
     ((step_count++))
-    step_name="[ABN-032 검증] HPA ScalingActive 비활성 확인 (resource limits 없음)"
+    step_name="[AT-VLA-ABN-115] [ABN-032 검증] HPA ScalingActive 비활성 확인 (resource limits 없음) (GET)"
     start_step_timer "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     echo "  ⏳ HPA 및 Deployment 상태 확인 (20초 대기)..."
@@ -1512,10 +1515,10 @@ scenario_90_abnormal_dataset_create() {
     local no_limit_ready; no_limit_ready=$(_get_deploy_ready "$ABN_DEPLOY_NO_LIMIT")
     echo "  readyReplicas: ${no_limit_ready:-0}"
     if _check_hpa_scaling_disabled "$ABN_HPA_STARVING" "$step_name"; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
         ((failure_count++)); stage15_ok=false
     fi
 
@@ -1523,7 +1526,7 @@ scenario_90_abnormal_dataset_create() {
     if [[ "$stage15_ok" == true ]]; then
         echo ""
         ((step_count++))
-        step_name="[ABN-033 검증] CPU 메트릭 + HPA 미작동 (파드 수 유지) 검증"
+        step_name="[AT-VLA-ABN-120] [ABN-033 검증] CPU 메트릭 + HPA 미작동 (파드 수 유지) 검증 (GET)"
         start_step_timer "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
         local nl_pods_body nl_pod
@@ -1531,17 +1534,17 @@ scenario_90_abnormal_dataset_create() {
         nl_pod=$(echo "$nl_pods_body" | jq -r '.data[0].name // empty' 2>/dev/null)
         if [[ -z "$nl_pod" || "$nl_pod" == "null" ]]; then
             echo -e "  ${RED}❌ FAIL — no-limit-deploy 파드 이름 조회 실패${NC}"
-            record_failure "$step_name" "VERIFY" "파드 이름 없음"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+            record_failure "$step_name" "GET" "파드 이름 없음"
+            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
             ((failure_count++)); stage15_ok=false
         else
             echo "  파드: $nl_pod"
             if _abn_hpa_no_limit_verify "$nl_pod" "$ABN_DEPLOY_NO_LIMIT"; then
-                record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "VERIFY-OK" "" "$ts"
+                record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
                 ((success_count++))
             else
-                record_failure "$step_name" "VERIFY" "CPU 메트릭 미수집 또는 HPA 스케일링 발생"
-                record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "VERIFY-FAIL" "" "$ts"
+                record_failure "$step_name" "GET" "CPU 메트릭 미수집 또는 HPA 스케일링 발생"
+                record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "" "$ts"
                 ((failure_count++)); stage15_ok=false
             fi
         fi

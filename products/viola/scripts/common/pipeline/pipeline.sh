@@ -57,6 +57,8 @@ get_scenario_post_script() {
 		5)  echo "s5_post.sh" ;;
 		7)  echo "s7_post.sh" ;;
 		10) echo "s10_post.sh" ;;
+		12) echo "s12_post.sh" ;;
+		90) echo "s_abn_post.sh" ;;
 		*)  echo "" ;;
 	esac
 }
@@ -583,7 +585,9 @@ _pipeline_wizard_run_post_only() {
 	echo -e "     ${LIGHT_BLUE}(4)${NC}  시나리오 4: HPA 기반 오토스케일링 검증"
 	echo -e "     ${LIGHT_BLUE}(5)${NC}  시나리오 5: VPA 기반 오토스케일링 검증"
 	echo -e "     ${LIGHT_BLUE}(7)${NC}  시나리오 7: 서비스 메시 구성 및 연결 확인"
-	echo -e "     ${LIGHT_BLUE}(10)${NC} 시나리오 10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 \n"
+	echo -e "     ${LIGHT_BLUE}(10)${NC} 시나리오 10: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 "
+	echo -e "     ${LIGHT_BLUE}(12)${NC} 시나리오 12: 고객사 CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 \n"
+	echo -e "     ${LIGHT_BLUE}(90)${NC} 시나리오 90: ABN 시나리오 생성 및 검증\n"
 
 	read -r -p "   ➜ 시나리오 번호 > " scen_num
 	if [[ -z "$scen_num" ]]; then

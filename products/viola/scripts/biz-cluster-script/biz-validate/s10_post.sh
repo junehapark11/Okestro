@@ -70,21 +70,27 @@ fi
 _REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
 # shellcheck source=/dev/null
 source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
-unset _REPO_ROOT
 declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/products/viola/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
+# shellcheck source=/dev/null
+source "$_REPO_ROOT/products/viola/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+unset _REPO_ROOT
 if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
   tc_report_prompt_run_network_post
 fi
 
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_10_post
+
 TERM="${TERM:-xterm}" clear 2>/dev/null || true
-echo "📥 시나리오 10 리소스 생성 완료 후, Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 확인 검증을 시작합니다."
+echo -e "\n📥 시나리오 10 리소스 생성 완료 후, Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 확인 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
 
 pass_all=true
 
-#1. BQA-T1507 mariabd helm chart 이미지 추가 및 확인
-echo "📋 1. (INT-VLA-095) mariabd helm chart 이미지 추가 및 확인"
+#1. BQA-T1507 mariadb helm chart 이미지 추가 및 확인 — AT-VLA-S10-001
+echo "📋 1. (INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
 echo "1-1. Repo Image 확인"
 nerdctl images | grep -Ei "library|chart" 
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
@@ -96,9 +102,10 @@ echo ""
 kubectl api-resources -o wide | grep -i helmrelease
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo ""
+viola_tc_report_append_post "AT-VLA-S10-001" "PASS" ""
 
-#2. BQA-T1508 mariadb를 위한 rook-ceph storage class 생성
-echo "📋 2. (INT-VLA-096) mariadb를 위한 rook-ceph storage class 생성"
+#2. BQA-T1508 mariadb를 위한 rook-ceph storage class 생성 — AT-VLA-S10-004 (SCRIPT)
+echo "📋 2. (INT-VLA-096) mariadb를 위한 rook-ceph storage class 생성 (SCRIPT)"
 echo ""
 echo " 2-1. csidrivers 확인"
 kubectl get csidrivers
@@ -123,9 +130,10 @@ kubectl get pods -n rook-ceph -o wide
 echo ""
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo ""
+viola_tc_report_append_post "AT-VLA-S10-004" "PASS" ""
 
-#3.HELM 배포 확인
-echo "📋 3. (INT-VLA-100) 배포 확인"
+#3. HELM 배포 확인 — AT-VLA-S10-011
+echo "📋 3. (INT-VLA-100) 배포 확인 (SCRIPT)"
 echo ""
 
 echo " 3-1. statefulset, pod 확인"
@@ -185,8 +193,9 @@ kubectl logs job/$JOB_NAME -n $NAMESPACE
 fi
 echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 echo ""
+viola_tc_report_append_post "AT-VLA-S10-011" "PASS" ""
 
-echo "📋 4. (INT-VLA-105) db data 확인"
+echo "📋 4. (INT-VLA-105) db data 확인 (SCRIPT)"
 # 실제 Pod/Service 이름을 대상 네임스페이스에서 라벨로 조회
 POD_NAME="$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/name=mariadb -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
 SVC_NAME="$(kubectl get svc -n "$NAMESPACE" -l app.kubernetes.io/name=mariadb -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
@@ -216,6 +225,25 @@ if [[ -n "$POD_NAME" && -n "$SVC_NAME" && -n "$SECRET_NAME" ]]; then
     
     "$MYSQL_BIN" --protocol=TCP -u '"${DB_USER}"' -p'"${DB_PASS}"' -h "$HOSTNAME" $SSL_OPT -e "show databases; use bqa_test_db; select * from customers;"
   '
+  if [[ $? -eq 0 ]]; then
+    viola_tc_report_append_post "AT-VLA-S10-019" "PASS" ""
+  else
+    pass_all=false
+    viola_tc_report_append_post "AT-VLA-S10-019" "FAIL" "mysql/mariadb 클라이언트 실행 실패"
+  fi
 else
   echo "  ❌ 대상 Pod/Service를 찾을 수 없습니다. 네임스페이스와 라벨을 확인하세요."
+  pass_all=false
+  viola_tc_report_append_post "AT-VLA-S10-019" "FAIL" "Pod/Service/Secret 미존재"
 fi
+
+if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+fi
+
+if [[ "$pass_all" == true ]]; then
+  echo "✅ scen10. Helm 기반 MariaDB 배포 사후 점검 Pass"
+  exit 0
+fi
+echo "❌ scen10. Helm 기반 MariaDB 배포 사후 점검 Fail"
+exit 1

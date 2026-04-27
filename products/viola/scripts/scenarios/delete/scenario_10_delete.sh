@@ -23,6 +23,15 @@ scenario_10_mariadb_helm_delete() {
     return 1
   fi
 
+  if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+    if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
+      export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
+    elif [[ -n "${VIOLA_S10_REPORT_RAW_TSV:-}" ]]; then
+      export TC_REPORT_RAW_TSV="$VIOLA_S10_REPORT_RAW_TSV"
+    fi
+    declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
+  fi
+
   # 시작 정보 표시
   echo "📋 삭제할 시나리오: $SCENARIO_NAME"
   echo "📋 리소스 접두사: $RESOURCE_PREFIX_NAME"
@@ -104,23 +113,23 @@ scenario_10_mariadb_helm_delete() {
 
   # 1) Secret 삭제 (DELETE with body)
   local _s_before=$success_count
-  delete_resource "1. Secret 삭제 (delete)" "Secret" "$SECRET_NAME" "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" ""
+  delete_resource "1. [AT-VLA-S10-023] (INT-VLA-097) Secret 삭제 (delete)" "Secret" "$SECRET_NAME" "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" ""
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 2) ServiceCatalog 삭제 (DELETE by id in path)
   _s_before=$success_count
-  delete_resource "2. ServiceCatalog 삭제 (delete)" "ServiceCatalog" "$catalog_id" "/service-catalogs/catalogs/$catalog_id" "" "" "true"
+  delete_resource "2. [AT-VLA-S10-024] (INT-VLA-098) ServiceCatalog 삭제 (delete)" "ServiceCatalog" "$catalog_id" "/service-catalogs/catalogs/$catalog_id" "" "" "true"
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 3) Catalog statefulset 삭제 (DELETE with body: deployType=helm)
   _s_before=$success_count
-  delete_resource "3. Catalog statefulset 삭제 (delete)" "Catalogstatefulset" "$catalog_statefulset_name" "/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$catalog_statefulset_name?deployType=helm" ""
+  delete_resource "3. [AT-VLA-S10-025] (INT-VLA-099) Catalog statefulset 삭제 (delete)" "Catalogstatefulset" "$catalog_statefulset_name" "/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$catalog_statefulset_name?deployType=helm" ""
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 4) StorageClass로 생성된 PVC/PV 삭제
-  echo "📋 4. StorageClass로 생성된 PVC/PV 삭제"
+  echo "📋 4. (INT-VLA-096) [AT-VLA-S10-020]~[AT-VLA-S10-022] StorageClass로 생성된 PVC/PV 삭제"
   ((step_count++))
-  local step_name="4-1. StorageClass PVC 목록 조회 (GET)"
+  local step_name="4-1. (INT-VLA-096) StorageClass PVC 목록 조회 (GET)"
   echo " 📋 $step_name"
   start_step_timer "$step_name"
   local pvc_list_resp=$(api_get_with_status "/storage-class/$STORAGE_CLASS_NAME/pvc" "$step_name")
@@ -141,7 +150,7 @@ scenario_10_mariadb_helm_delete() {
       local pvc_name=$(echo "$item" | jq -r '.name')
       local pv_name=$(echo "$item" | jq -r '.persistentVolume')
       echo " 📋4-2. PVC 삭제 ($pvc_name)"
-      delete_resource "  4-2. PVC 삭제 ($pvc_name)" "PVC" "$pvc_name" "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "" "" "true" "true"
+      delete_resource "  4-2. [AT-VLA-S10-021] PVC 삭제 ($pvc_name)" "PVC" "$pvc_name" "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "" "" "true" "true"
 
       echo ""
       # PVC Bound 해제 대기 및 재시도 (최대 3회)
@@ -167,7 +176,7 @@ scenario_10_mariadb_helm_delete() {
         echo ""
       fi
       echo " 📋4-3. PV 삭제 ($pv_name)"
-      delete_resource "  4-3. PV 삭제 ($pv_name)" "PV" "$pv_name" "/persistentvolumes/$pv_name" "" "" "true" "true"
+      delete_resource "  4-3. [AT-VLA-S10-022] PV 삭제 ($pv_name)" "PV" "$pv_name" "/persistentvolumes/$pv_name" "" "" "true" "true"
     done
   else
     record_failure "$step_name" "$pvc_http" "$pvc_body"
@@ -181,12 +190,12 @@ scenario_10_mariadb_helm_delete() {
   # 5) StorageClass 삭제 (DELETE with body)
   _s_before=$success_count
   local body_sc_del=$(STORAGE_CLASS_NAME="$STORAGE_CLASS_NAME" X_PROVIDER_ID="$X_PROVIDER_ID" envsubst < "$PROJECT_ROOT/templates/s10/storageclass_delete.json")
-  delete_resource "5. StorageClass 삭제 (delete)" "StorageClass" "$STORAGE_CLASS_NAME" "/multi-cluster/storage-class" "$body_sc_del"
+  delete_resource "5. [AT-VLA-S10-020] (INT-VLA-096) StorageClass 삭제 (delete)" "StorageClass" "$STORAGE_CLASS_NAME" "/multi-cluster/storage-class" "$body_sc_del"
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 6) Job 삭제 (DELETE with body)
   _s_before=$success_count
-  delete_resource "6. Job 삭제 (delete)" "Job" "$JOB_NAME" "/namespaces/$NAMESPACE/jobs/$JOB_NAME" ""
+  delete_resource "6. [AT-VLA-S10-026] (INT-VLA-103) Job 삭제 (delete)" "Job" "$JOB_NAME" "/namespaces/$NAMESPACE/jobs/$JOB_NAME" ""
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 요약 및 종료 (메인 6단계 기준)
@@ -197,6 +206,12 @@ scenario_10_mariadb_helm_delete() {
 
   local _success=0
   [[ $stage_failure_count -eq 0 ]] && _success=1
+
+  if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+    if declare -F tc_report_write_final >/dev/null 2>&1 && tc_report_write_final; then
+      echo -e "\n ${CYAN}📊 TC 리포트 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}${NC}\n"
+    fi
+  fi
   finish_scenario_with_logging "$scenario_name" "$_success" 1
 }
 

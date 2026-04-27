@@ -90,7 +90,7 @@ if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_net
 fi
 
 TERM="${TERM:-xterm}" clear 2>/dev/null || true
-echo "📥 시나리오 3 네트워킹 및 서비스 자동화 검증을 시작합니다."
+echo -e "\n📥 시나리오 3 네트워킹 및 서비스 자동화 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
 

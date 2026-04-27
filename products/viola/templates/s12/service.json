@@ -1,0 +1,28 @@
+{
+    "value":{
+        "apiVersion":"v1",
+        "kind":"Service",
+        "metadata":{
+            "name":"$SERVICE_NAME",
+            "namespace":"$NAMESPACE",
+            "labels":{
+                "app":"$STATEFULSET_NAME",
+                "service-type":"primary"
+            }
+        },
+        "spec":{
+            "type":"ClusterIP",
+            "selector":{
+                "app":"$STATEFULSET_NAME"
+            },
+            "ports":[
+                {
+                    "name":"mariadb",
+                    "port": $MYSQL_PORT,
+                    "targetPort": $MYSQL_PORT,
+                    "protocol":"TCP"
+                }
+            ]
+        }
+    }
+}

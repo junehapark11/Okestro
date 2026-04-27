@@ -1,0 +1,13 @@
+{
+ "value":{
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "$CONFIGMAP_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "data": {
+            "init.sql": "CREATE DATABASE IF NOT EXISTS testdb;\nUSE testdb;\n\nCREATE TABLE IF NOT EXISTS t1 (\n  id INT PRIMARY KEY,\n  v VARCHAR(20)\n);\n\nINSERT INTO t1 VALUES (1, \"one\")\nON DUPLICATE KEY UPDATE v=\"one\";\n"
+        }
+    }
+}

@@ -30,6 +30,7 @@ get_scenario_script_and_func() {
         7)  [[ "$mode" == "create" ]] && echo "scenario_7_create.sh scenario_7_service_mesh_create"       || echo "scenario_7_delete.sh scenario_7_service_mesh_delete" ;;
         10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_mariadb_helm_create"     || echo "scenario_10_delete.sh scenario_10_mariadb_helm_delete" ;;
         11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_gpu_pod_load_create"    || echo "scenario_11_delete.sh scenario_11_gpu_pod_load_delete" ;;
+        12) [[ "$mode" == "create" ]] && echo "scenario_12_create.sh scenario_12_nfs_mariadb_create"     || echo "scenario_12_delete.sh scenario_12_nfs_mariadb_delete" ;;
 		90) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
         *)  echo "" ;;
     esac
@@ -106,7 +107,7 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[9]${NC}  S09: 추가 클러스터 생성 및 검증"
 	echo -e " ${CYAN}[10]${NC} S10: Helm 기반 MariaDB 배포/업그레이드/롤백"
 	echo -e " ${CYAN}[11]${NC} S11: GPU Pod 부하 테스트"
-	echo -e " ${CYAN}[12]${NC} S12: NFS CSI 기반 MariaDB 배포/업그레이드/롤백"
+	echo -e " ${CYAN}[12]${NC} S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
 	echo -e " ${CYAN}[13]${NC} S13: Grafana 연동 확인"
 	echo ""
 	echo -e " ${CYAN}[90]${NC} 비정상 dataset TC - K8S 환경에서 비정상 dataset 에 대한 동작을 확인합니다."
@@ -316,19 +317,8 @@ menu_loop() {
 				select_scenario_action "11" "S11: GPU Pod 부하 테스트"
 				;;
 			12)
-				scen_header "S12: NFS CSI 기반 MariaDB 배포/업그레이드/롤백"
-				echo ">> Information : [시나리오 12. nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백]는 3.0.4버전부터 수행 가능합니다."
-				echo -e "  ${YELLOW}🚧 시나리오 #12: nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 - 준비 중입니다.${NC} \n"
-				echo -e "  >> (INT-VLA-113) [nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백1] nfs csi 기반  MariaDB 서비스 배포"
-				echo -e "     (INT-VLA-114) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 2] Mariadb를 위한 secret 생성 "
-				echo -e "     (INT-VLA-115) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] nfs storageclass 생성"
-				echo -e "     (INT-VLA-116) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 4] MariaDB(bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증1 - service 생성"
-				echo -e "     (INT-VLA-117) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 5] MariaDB(lts-ubi9) StatefulSet 배포 및 초기 접속 검증2 - statefulset 생성"
-				echo -e "     (INT-VLA-118) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 6] 데이터 지속성(PVC Persistency) 검증"
-				echo -e "     (INT-VLA-119) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드"
-				echo -e "     (INT-VLA-120) [nfs csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 8] MariaDB 이미지 원복"
-				echo "" 
-				read -rp "계속하려면 Enter를 누르세요..." _ 
+				scen_header "S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
+				select_scenario_action "12" "S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
 				;;
 			13)
 				scen_header "S13: Grafana 연동 확인"

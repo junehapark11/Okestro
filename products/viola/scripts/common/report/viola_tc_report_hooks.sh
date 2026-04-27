@@ -26,7 +26,7 @@ viola_tc_record_step_result_tc_report() {
     [[ "$_csv" -eq 0 && "$_console" -eq 0 ]] && return 0
 
     local at
-    # step_name 안의 모든 AT-VLA-Sxx-xxx (시나리오 01~99, 중복 제거)
+    # step_name 안의 모든 AT-VLA-Sxx-xxx 또는 AT-VLA-ABN-xxx (중복 제거)
     while read -r at; do
         [[ -z "$at" ]] && continue
         viola_tc_lookup_at "$at" || continue
@@ -49,7 +49,7 @@ viola_tc_record_step_result_tc_report() {
         if [[ "$_csv" -eq 1 ]]; then
             tc_report_append_raw api "$VIOLA_TC_LOOKUP_TC_ID" "$at" "$VIOLA_TC_LOOKUP_TC_NAME" "$res" "$note"
         fi
-    done < <(printf '%s\n' "$step_name" | grep -oE 'AT-VLA-S[0-9]{2}-[0-9]{3}' | sort -u)
+    done < <(printf '%s\n' "$step_name" | grep -oE 'AT-VLA-(S[0-9]{2}|ABN)-[0-9]{3}' | sort -u)
 }
 
 # post-script 구간 1건 (AT ID 는 맵에 있어야 함)

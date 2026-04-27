@@ -1,0 +1,21 @@
+{
+    "value":{
+        "apiVersion":"storage.k8s.io/v1",
+        "kind":"StorageClass",
+        "metadata":{
+            "name":"$STORAGE_CLASS_NAME"
+        },
+        "provisioner":"nfs.csi.k8s.io",
+        "parameters":{
+            "server":"$NFS_SERVER",
+            "share":"$NFS_SHARE",
+            "mountPermissions":"777"
+        },
+        "mountOptions":[
+            "nolock"
+        ],
+        "reclaimPolicy":"Delete",
+        "allowVolumeExpansion":true,
+        "volumeBindingMode":"Immediate"
+    }
+}
