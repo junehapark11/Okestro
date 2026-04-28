@@ -170,6 +170,23 @@ EOF
 # Contrabass 3.0.4 함수 불러오기
 source ./contrabass_3.0.4/cb_main.sh
 
+# common/env.sh 단일 변수 갱신 (환경 설정 메뉴 4·5 등)
+_cb_write_env_var() {
+  local name="$1" val="$2"
+  local ENV_FILE="./common/env.sh"
+  [[ -z "$val" ]] && return 0
+  if grep -q "^export ${name}=" "$ENV_FILE" 2>/dev/null; then
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      sed -i '' "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+    else
+      sed -i "s|^export ${name}=.*|export ${name}=\"${val}\"|" "$ENV_FILE" 2>/dev/null || true
+    fi
+  else
+    echo "export ${name}=\"${val}\"" >> "$ENV_FILE"
+  fi
+  source "$ENV_FILE"
+}
+
 # BF 3.0.4.23 함수 불러오기
 source ./BF_3.0.4.23/bf_main.sh
 
@@ -241,6 +258,10 @@ EOF
       echo "1) 환경변수 설정 (새로 입력)"
       echo "2) 기존 설정 사용"
       echo "3) 현재 설정 확인"
+      if [[ "$main_choice" == "1" ]]; then
+        echo "4) 프로젝트 재선택 (환경변수 설정 완료 후 사용)"
+        echo "5) 이미지 재선택 (환경변수 설정 완료 후 사용)"
+      fi
       echo "0) ❮❮ 이전항목으로 돌아가기"
       echo ""
       printf "Select> "
@@ -250,6 +271,8 @@ EOF
       [[ "$env_setup_choice" == "１" ]] && env_setup_choice="1"
       [[ "$env_setup_choice" == "２" ]] && env_setup_choice="2"
       [[ "$env_setup_choice" == "３" ]] && env_setup_choice="3"
+      [[ "$env_setup_choice" == "４" ]] && env_setup_choice="4"
+      [[ "$env_setup_choice" == "５" ]] && env_setup_choice="5"
       [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
         1)
@@ -318,6 +341,100 @@ EOF
           show_current_env "$PRODUCT"
           echo ""
           read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다. > " _
+          ;;
+        4)
+          if [[ "$main_choice" != "1" ]]; then
+            echo "❌ Contrabass(메인 메뉴 1번)에서만 사용할 수 있습니다."
+            sleep 2
+            continue
+          fi
+          clear
+          print_header "프로젝트 재선택"
+          source ./common/env.sh 2>/dev/null || true
+          echo "🔄 [TOKEN] Contrabass 토큰 데몬 시작(또는 유지)..."
+          if ! start_contrabass_token_daemon; then
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          source ./common/env.sh
+          source ./contrabass_3.0.4/cb_select_provider.sh
+          source ./contrabass_3.0.4/cb_select_project.sh
+          if [[ -z "${PROVIDER_ID:-}" ]]; then
+            echo ""
+            echo "📌 공급자(PROVIDER_ID)가 없습니다. 먼저 공급자를 선택합니다."
+            select_contrabass_provider
+            pvr=$?
+            if [[ $pvr -eq 2 ]]; then
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            if [[ $pvr -ne 0 ]]; then
+              echo "❌ 공급자 선택이 필요합니다."
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            _cb_write_env_var PROVIDER_ID "$PROVIDER_ID"
+            _cb_write_env_var BF_PROVIDER_ID "$PROVIDER_ID"
+            echo "→ env.sh에 PROVIDER_ID 반영됨"
+          fi
+          echo ""
+          echo "📌 프로젝트 선택"
+          if ! select_contrabass_project; then
+            prc=$?
+            if [[ $prc -eq 2 ]]; then
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            echo "❌ 프로젝트 선택이 필요합니다."
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          _cb_write_env_var PROJECT_ID "$PROJECT_ID"
+          echo "→ env.sh에 PROJECT_ID 반영됨"
+          echo ""
+          read -rp "Press Enter to continue..." _
+          ;;
+        5)
+          if [[ "$main_choice" != "1" ]]; then
+            echo "❌ Contrabass(메인 메뉴 1번)에서만 사용할 수 있습니다."
+            sleep 2
+            continue
+          fi
+          clear
+          print_header "이미지 재선택"
+          source ./common/env.sh 2>/dev/null || true
+          if [[ -z "${PROVIDER_ID:-}" || -z "${PROJECT_ID:-}" ]]; then
+            echo "❌ PROVIDER_ID와 PROJECT_ID가 env.sh에 필요합니다."
+            echo "   먼저 「4) 프로젝트 재선택」에서 공급자·프로젝트를 맞추거나, 환경변수 설정(1)으로 입력하세요."
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          echo "🔄 [TOKEN] Contrabass 토큰 데몬 시작(또는 유지)..."
+          if ! start_contrabass_token_daemon; then
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          source ./common/env.sh
+          source ./contrabass_3.0.4/cb_select_image.sh
+          source ./contrabass_3.0.4/cb_apply_unlimited_quota.sh
+          echo ""
+          echo "📌 이미지 선택"
+          if ! select_contrabass_image; then
+            rc=$?
+            if [[ $rc -eq 2 ]]; then
+              read -rp "Press Enter to continue..." _
+              continue
+            fi
+            echo "❌ 이미지 선택이 필요합니다."
+            read -rp "Press Enter to continue..." _
+            continue
+          fi
+          _cb_write_env_var IMAGE_ID "$IMAGE_ID"
+          echo "→ env.sh에 IMAGE_ID 반영됨"
+          echo ""
+          prompt_apply_unlimited_quota_optional
+          echo ""
+          read -rp "Press Enter to continue..." _
           ;;
         0)
           break
