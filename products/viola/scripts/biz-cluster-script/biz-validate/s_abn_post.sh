@@ -2,8 +2,8 @@
 # =============================================================================
 # ABN TC post 검증 스크립트
 # AT/INT 매핑: lib/report/tc_registry/viola/s_abn_auto_mat.tsv
-# 대상 INT: 002,005,007,009,011,017(Service endpoints) + 020(Pod CrashLoop)
-# Biz post(kubectl) 전용 AT: AT-VLA-ABN-123~129 (Registry CSV 는 AT-122 까지 — Biz post 는 TSV 보강 SCRIPT 행)
+# 대상 INT: 003,006,008,010,012,018(Service endpoints) + 020(Pod CrashLoop)
+# Biz post(kubectl) SCRIPT AT: AT-VLA-ABN-010,019,027,035,043,065,074
 # 목적: readinessProbe 실패 시 Service Endpoint 격리 확인 (kubectl get endpoints)
 #       + INT-VLA-ABN-020 ReadOnly 볼륨 CrashLoopBackOff 확인
 # 실행 전제: 시나리오 90 (scenario_abn_create) 실행 완료 후 Biz 노드에서 실행
@@ -142,14 +142,14 @@ echo "📥 ABN TC post 검증을 시작합니다."
 echo "   NAMESPACE : $NAMESPACE"
 echo "   PREFIX    : $PREFIX_ARG"
 echo ""
-echo "   [탐색된 리소스] (post 리포트 AT-123~129, METHOD=SCRIPT)"
-echo "   INT-002 SVC (AT-123) : ${ABN_SVC_PROBE:-(없음)}"
-echo "   INT-005 SVC (AT-124) : ${ABN_SVC_PROBE_TCP:-(없음)}"
-echo "   INT-007 SVC (AT-125) : ${ABN_SVC_PROBE_EXEC:-(없음)}"
-echo "   INT-009 SVC (AT-126) : ${ABN_SVC_PROBE_EXEC2:-(없음)}"
-echo "   INT-011 SVC (AT-127) : ${ABN_SVC_PROBE_HOST:-(없음)}"
-echo "   INT-017 SVC (AT-128) : ${ABN_SVC_SIDECAR:-(없음)}"
-echo "   INT-020 POD (AT-129) : ${ABN_POD_READONLY:-(없음)}"
+echo "   [탐색된 리소스] (post 리포트 SCRIPT AT 반영)"
+echo "   INT-003 SVC (AT-010) : ${ABN_SVC_PROBE:-(없음)}"
+echo "   INT-006 SVC (AT-019) : ${ABN_SVC_PROBE_TCP:-(없음)}"
+echo "   INT-008 SVC (AT-027) : ${ABN_SVC_PROBE_EXEC:-(없음)}"
+echo "   INT-010 SVC (AT-035) : ${ABN_SVC_PROBE_EXEC2:-(없음)}"
+echo "   INT-012 SVC (AT-043) : ${ABN_SVC_PROBE_HOST:-(없음)}"
+echo "   INT-018 SVC (AT-065) : ${ABN_SVC_SIDECAR:-(없음)}"
+echo "   INT-020 POD (AT-074) : ${ABN_POD_READONLY:-(없음)}"
 echo ""
 
 # =============================================================================
@@ -198,7 +198,7 @@ check_endpoints_empty() {
   fi
 }
 
-# Pod CrashLoopBackOff / 재시작 확인 (ABN-020 전용)
+# Pod CrashLoopBackOff / 재시작 확인 (INT-VLA-ABN-020 전용)
 # 인자: pod_name  tc_id  wait_sec
 check_pod_crashloop() {
   local pod="$1" tc_id="$2" wait_sec="${3:-0}"
@@ -254,81 +254,81 @@ _record_result() {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 1. INT-VLA-ABN-002 (AT-VLA-ABN-123, SCRIPT): httpGet 404 probe Service — endpoints 격리
+# 1. INT-VLA-ABN-003 (AT-VLA-ABN-010, SCRIPT): httpGet 404 probe Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 1.(INT-VLA-ABN-002) [AT-VLA-ABN-123] readinessProbe httpGet 404 — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 1.(INT-VLA-ABN-003) [AT-VLA-ABN-010] readinessProbe httpGet 404 — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_PROBE:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_PROBE" "INT-VLA-ABN-002"
+check_endpoints_empty "$ABN_SVC_PROBE" "INT-VLA-ABN-003"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-123" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-010" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. INT-VLA-ABN-005 (AT-VLA-ABN-124, SCRIPT): tcpSocket probe Service — endpoints 격리
+# 2. INT-VLA-ABN-006 (AT-VLA-ABN-019, SCRIPT): tcpSocket probe Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 2.(INT-VLA-ABN-005) [AT-VLA-ABN-124] readinessProbe tcpSocket 연결 거부 — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 2.(INT-VLA-ABN-006) [AT-VLA-ABN-019] readinessProbe tcpSocket 연결 거부 — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_PROBE_TCP:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_PROBE_TCP" "INT-VLA-ABN-005"
+check_endpoints_empty "$ABN_SVC_PROBE_TCP" "INT-VLA-ABN-006"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-124" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-019" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. INT-VLA-ABN-007 (AT-VLA-ABN-125, SCRIPT): exec probe Service — endpoints 격리
+# 3. INT-VLA-ABN-008 (AT-VLA-ABN-027, SCRIPT): exec probe Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 3.(INT-VLA-ABN-007) [AT-VLA-ABN-125] readinessProbe exec 파일 없음 — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 3.(INT-VLA-ABN-008) [AT-VLA-ABN-027] readinessProbe exec 파일 없음 — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_PROBE_EXEC:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_PROBE_EXEC" "INT-VLA-ABN-007"
+check_endpoints_empty "$ABN_SVC_PROBE_EXEC" "INT-VLA-ABN-008"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-125" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-027" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. INT-VLA-ABN-009 (AT-VLA-ABN-126, SCRIPT): exec2 probe Service — endpoints 격리
+# 4. INT-VLA-ABN-010 (AT-VLA-ABN-035, SCRIPT): exec2 probe Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 4.(INT-VLA-ABN-009) [AT-VLA-ABN-126] readinessProbe exec 권한 오류 — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 4.(INT-VLA-ABN-010) [AT-VLA-ABN-035] readinessProbe exec 권한 오류 — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_PROBE_EXEC2:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_PROBE_EXEC2" "INT-VLA-ABN-009"
+check_endpoints_empty "$ABN_SVC_PROBE_EXEC2" "INT-VLA-ABN-010"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-126" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-035" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. INT-VLA-ABN-011 (AT-VLA-ABN-127, SCRIPT): host probe Service — endpoints 격리
+# 5. INT-VLA-ABN-012 (AT-VLA-ABN-043, SCRIPT): host probe Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 5.(INT-VLA-ABN-011) [AT-VLA-ABN-127] readinessProbe 외부 IP timeout — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 5.(INT-VLA-ABN-012) [AT-VLA-ABN-043] readinessProbe 외부 IP timeout — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_PROBE_HOST:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_PROBE_HOST" "INT-VLA-ABN-011"
+check_endpoints_empty "$ABN_SVC_PROBE_HOST" "INT-VLA-ABN-012"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-127" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-043" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 6. INT-VLA-ABN-017 (AT-VLA-ABN-128, SCRIPT): sidecar Service — endpoints 격리
+# 6. INT-VLA-ABN-018 (AT-VLA-ABN-065, SCRIPT): sidecar Service — endpoints 격리
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 6.(INT-VLA-ABN-017) [AT-VLA-ABN-128] sidecar 이미지 오류 — Service endpoints 격리 확인 (SCRIPT)"
+echo "📋 6.(INT-VLA-ABN-018) [AT-VLA-ABN-065] sidecar 이미지 오류 — Service endpoints 격리 확인 (SCRIPT)"
 echo "   Service: ${ABN_SVC_SIDECAR:-(미탐색)}"
-check_endpoints_empty "$ABN_SVC_SIDECAR" "INT-VLA-ABN-017"
+check_endpoints_empty "$ABN_SVC_SIDECAR" "INT-VLA-ABN-018"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-128" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-065" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 7. INT-VLA-ABN-020 (AT-VLA-ABN-129, SCRIPT): ReadOnly 볼륨 쓰기 — Pod CrashLoopBackOff
+# 7. INT-VLA-ABN-020 (AT-VLA-ABN-074, SCRIPT): ReadOnly 볼륨 쓰기 — Pod CrashLoopBackOff
 #    (단독 Pod, 연결 Service 없음 → endpoints 대신 Pod 상태 직접 확인)
 # ─────────────────────────────────────────────────────────────────────────────
-echo "📋 7.(INT-VLA-ABN-020) [AT-VLA-ABN-129] ReadOnly 볼륨 쓰기 시도 — Pod CrashLoopBackOff 확인 (SCRIPT)"
+echo "📋 7.(INT-VLA-ABN-020) [AT-VLA-ABN-074] ReadOnly 볼륨 쓰기 시도 — Pod CrashLoopBackOff 확인 (SCRIPT)"
 echo "   Pod: ${ABN_POD_READONLY:-(미탐색)}"
 check_pod_crashloop "$ABN_POD_READONLY" "INT-VLA-ABN-020"
 _rc=$?
 _record_result "$_rc"
-_abn_post_tc_append "AT-VLA-ABN-129" "$_rc"
+_abn_post_tc_append "AT-VLA-ABN-074" "$_rc"
 echo ""; echo "--------------------------------------------------"; echo ""
 
 # =============================================================================
@@ -343,6 +343,10 @@ echo "   ❌ FAIL      : $fail_count"
 echo "   ⚠️  SKIP      : $skip_count"
 echo "=================================================="
 echo ""
+
+if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
+  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+fi
 
 if [[ "$fail_count" -eq 0 && "$skip_count" -eq 0 ]]; then
   echo "✅ scen_abn. readinessProbe 격리 및 이상 상태 검증 완료 (모든 검증 PASS)"

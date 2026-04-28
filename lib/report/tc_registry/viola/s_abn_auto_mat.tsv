@@ -5,8 +5,8 @@ AT-VLA-ABN-003	INT-VLA-ABN-001	존재하지 않는 엔드포인트(path) 입력 
 AT-VLA-ABN-004	INT-VLA-ABN-002	서비스 생성 (Service) (POST)
 AT-VLA-ABN-005	INT-VLA-ABN-002	서비스 생성 (Service) (DELETE)
 AT-VLA-ABN-006	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (POST)
-AT-VLA-ABN-007	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (GET)
-AT-VLA-ABN-008	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (GET)
+AT-VLA-ABN-007	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (GET) — 리소스
+AT-VLA-ABN-008	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (GET) — 이벤트
 AT-VLA-ABN-009	INT-VLA-ABN-003	파드 생성 (curl 검증용) (Pod) (DELETE)
 AT-VLA-ABN-010	INT-VLA-ABN-003	파드 생성 (curl 검증용) (SCRIPT)
 AT-VLA-ABN-011	INT-VLA-ABN-004	존재하지 않는 포트 입력 (Deployment) (POST)
@@ -43,8 +43,8 @@ AT-VLA-ABN-041	INT-VLA-ABN-012	외부 IP(host) 참조 설정 (Pod) (GET)
 AT-VLA-ABN-042	INT-VLA-ABN-012	외부 IP(host) 참조 설정 (Pod) (GET)
 AT-VLA-ABN-043	INT-VLA-ABN-012	외부 IP(host) 참조 설정 (SCRIPT)
 AT-VLA-ABN-044	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (POST)
-AT-VLA-ABN-045	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (GET)
-AT-VLA-ABN-046	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (GET)
+AT-VLA-ABN-045	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (GET) — phase
+AT-VLA-ABN-046	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (GET) — 재확인·이벤트
 AT-VLA-ABN-047	INT-VLA-ABN-013	존재하지 않는 StorageClass 입력 (PVC) (DELETE)
 AT-VLA-ABN-048	INT-VLA-ABN-014	Pending PVC 마운트 파드 생성 (Pod) (POST)
 AT-VLA-ABN-049	INT-VLA-ABN-014	Pending PVC 마운트 파드 생성 (Pod) (GET)
@@ -95,22 +95,22 @@ AT-VLA-ABN-093	INT-VLA-ABN-026	첫 번째 PVC 생성 (PV Bind) (PVC) (GET)
 AT-VLA-ABN-094	INT-VLA-ABN-026	첫 번째 PVC 생성 (PV Bind) (PV) (GET)
 AT-VLA-ABN-095	INT-VLA-ABN-026	첫 번째 PVC 생성 (PV Bind) (PVC) (DELETE)
 AT-VLA-ABN-096	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (POST)
-AT-VLA-ABN-097	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (GET)
-AT-VLA-ABN-098	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (GET)
+AT-VLA-ABN-097	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (GET) — phase
+AT-VLA-ABN-098	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (GET) — 재확인·이벤트
 AT-VLA-ABN-099	INT-VLA-ABN-027	두 번째 PVC 생성 (Bound PV 재사용 시도) (PVC) (DELETE)
 AT-VLA-ABN-100	INT-VLA-ABN-028	PV 생성 (ReadWriteOnce) (PV) (POST)
 AT-VLA-ABN-101	INT-VLA-ABN-028	PV 생성 (ReadWriteOnce) (PV) (GET)
 AT-VLA-ABN-102	INT-VLA-ABN-028	PV 생성 (ReadWriteOnce) (PV) (DELETE)
 AT-VLA-ABN-103	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (POST)
-AT-VLA-ABN-104	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (GET)
-AT-VLA-ABN-105	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (GET)
+AT-VLA-ABN-104	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (GET) — phase
+AT-VLA-ABN-105	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (GET) — 재확인·이벤트
 AT-VLA-ABN-106	INT-VLA-ABN-029	PVC 생성 (ReadWriteMany — AccessMode 불일치) (PVC) (DELETE)
 AT-VLA-ABN-107	INT-VLA-ABN-030	PV 생성 (1Gi) (PV) (POST)
 AT-VLA-ABN-108	INT-VLA-ABN-030	PV 생성 (1Gi) (PV) (GET)
 AT-VLA-ABN-109	INT-VLA-ABN-030	PV 생성 (1Gi) (PV) (DELETE)
 AT-VLA-ABN-110	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (POST)
-AT-VLA-ABN-111	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (GET)
-AT-VLA-ABN-112	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (GET)
+AT-VLA-ABN-111	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (GET) — phase
+AT-VLA-ABN-112	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (GET) — 재확인·이벤트
 AT-VLA-ABN-113	INT-VLA-ABN-031	PVC 생성 (5Gi 요청 — 용량 불일치) (PVC) (DELETE)
 AT-VLA-ABN-114	INT-VLA-ABN-032	HPA 생성 (resource limit 없는 Deployment 타겟) (HPA) (POST)
 AT-VLA-ABN-115	INT-VLA-ABN-032	HPA 생성 (resource limit 없는 Deployment 타겟) (HPA) (GET)
@@ -118,13 +118,6 @@ AT-VLA-ABN-116	INT-VLA-ABN-032	HPA 생성 (resource limit 없는 Deployment 타�
 AT-VLA-ABN-117	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Deployment) (POST)
 AT-VLA-ABN-118	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Deployment) (GET)
 AT-VLA-ABN-119	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Deployment) (DELETE)
-AT-VLA-ABN-120	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod) (GET)
-AT-VLA-ABN-121	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod) (GET)
-AT-VLA-ABN-122	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod) (GET)
-AT-VLA-ABN-123	INT-VLA-ABN-002	readinessProbe httpGet 404 Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-124	INT-VLA-ABN-005	readinessProbe tcpSocket 연결 거부 Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-125	INT-VLA-ABN-007	readinessProbe exec 파일 없음 Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-126	INT-VLA-ABN-009	readinessProbe exec 권한 오류 Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-127	INT-VLA-ABN-011	readinessProbe 외부 IP timeout Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-128	INT-VLA-ABN-017	sidecar 이미지 오류 Service endpoints 격리 확인 (Biz post kubectl) (SCRIPT)
-AT-VLA-ABN-129	INT-VLA-ABN-020	ReadOnly 볼륨 쓰기 시도 Pod CrashLoopBackOff 확인 (Biz post kubectl) (SCRIPT)
+AT-VLA-ABN-120	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod metrics) (GET) — 1차
+AT-VLA-ABN-121	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod metrics) (GET) — 2차
+AT-VLA-ABN-122	INT-VLA-ABN-033	Deployment 생성 (resource limit 없음) (Pod 목록·파드 수) (GET)

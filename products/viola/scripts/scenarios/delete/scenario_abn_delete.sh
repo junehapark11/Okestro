@@ -24,6 +24,7 @@ _delete_hpa() {
     ((step_count++))
     start_step_timer "$step_name"
     local ts; ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+    echo "  $step_name"
 
     # 존재 확인
     local check; check=$(api_get_with_status "/namespaces/$NAMESPACE/horizontalpodautoscalers/$name" "$step_name")
@@ -142,80 +143,80 @@ scenario_90_abnormal_dataset_delete() {
     echo "=================================================="
     echo ""
 
-    # ── TC 1 (ABN-001~003): readinessProbe httpGet 404
-    echo -e "${CYAN}[ TC 1 (ABN-001~003) — readinessProbe httpGet 404 ]${NC}"
+    # ── TC 1 (INT-VLA-ABN-001~003): readinessProbe httpGet 404
+    echo -e "${CYAN}[ TC 1 (INT-VLA-ABN-001~003) — readinessProbe httpGet 404 ]${NC}"
     _safe_delete "Pod"        "$ABN_POD_PROBE"        "[AT-VLA-ABN-009] Pod 삭제 (DELETE)"
     _safe_delete "Service"    "$ABN_SVC_PROBE"       "[AT-VLA-ABN-005] Service 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_HTTP" "[AT-VLA-ABN-003] Deployment 삭제 (DELETE)"
 
-    # ── TC 2 (ABN-004~006): readinessProbe tcpSocket 연결 거부
-    echo -e "${CYAN}[ TC 2 (ABN-004~006) — readinessProbe tcpSocket 연결 거부 ]${NC}"
+    # ── TC 2 (INT-VLA-ABN-004~006): readinessProbe tcpSocket 연결 거부
+    echo -e "${CYAN}[ TC 2 (INT-VLA-ABN-004~006) — readinessProbe tcpSocket 연결 거부 ]${NC}"
     _safe_delete "Service"    "$ABN_SVC_PROBE_TCP"    "[AT-VLA-ABN-015] Service 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_TCP" "[AT-VLA-ABN-013] Deployment 삭제 (DELETE)"
 
-    # ── TC 3 (ABN-007~008): readinessProbe exec 파일 없음
-    echo -e "${CYAN}[ TC 3 (ABN-007~008) — readinessProbe exec 파일 없음 ]${NC}"
+    # ── TC 3 (INT-VLA-ABN-007~008): readinessProbe exec 파일 없음
+    echo -e "${CYAN}[ TC 3 (INT-VLA-ABN-007~008) — readinessProbe exec 파일 없음 ]${NC}"
     _safe_delete "Service"    "$ABN_SVC_PROBE_EXEC"   "[AT-VLA-ABN-021] Service 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_EXEC" "[AT-VLA-ABN-024] Deployment 삭제 (DELETE)"
 
-    # ── TC 4 (ABN-009~010): readinessProbe exec 권한 오류
-    echo -e "${CYAN}[ TC 4 (ABN-009~010) — readinessProbe exec 권한 오류 ]${NC}"
+    # ── TC 4 (INT-VLA-ABN-009~010): readinessProbe exec 권한 오류
+    echo -e "${CYAN}[ TC 4 (INT-VLA-ABN-009~010) — readinessProbe exec 권한 오류 ]${NC}"
     _safe_delete "Service"    "$ABN_SVC_PROBE_EXEC2"  "[AT-VLA-ABN-029] Service 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_EXEC2" "[AT-VLA-ABN-032] Deployment 삭제 (DELETE)"
 
-    # ── TC 5 (ABN-011~012): readinessProbe 외부 IP timeout
-    echo -e "${CYAN}[ TC 5 (ABN-011~012) — readinessProbe 외부 IP timeout ]${NC}"
+    # ── TC 5 (INT-VLA-ABN-011~012): readinessProbe 외부 IP timeout
+    echo -e "${CYAN}[ TC 5 (INT-VLA-ABN-011~012) — readinessProbe 외부 IP timeout ]${NC}"
     _safe_delete "Service"    "$ABN_SVC_PROBE_HOST"  "[AT-VLA-ABN-037] Service 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_HOST" "[AT-VLA-ABN-040] Deployment 삭제 (DELETE)"
 
-    # ── TC 6 (ABN-013~014): 존재하지 않는 StorageClass 참조
-    echo -e "${CYAN}[ TC 6 (ABN-013~014) — 존재하지 않는 StorageClass ]${NC}"
+    # ── TC 6 (INT-VLA-ABN-013~014): 존재하지 않는 StorageClass 참조
+    echo -e "${CYAN}[ TC 6 (INT-VLA-ABN-013~014) — 존재하지 않는 StorageClass ]${NC}"
     _safe_delete "Pod" "$ABN_POD_PVC_MOUNT" "[AT-VLA-ABN-051] Pod 삭제 (DELETE)"
     _safe_delete "PVC" "$ABN_PVC_INVALID_SC" "[AT-VLA-ABN-047] PVC 삭제 (DELETE)"
 
-    # ── TC 7 (ABN-015~016): 파드/서비스 label mismatch
-    echo -e "${CYAN}[ TC 7 (ABN-015~016) — label mismatch ]${NC}"
+    # ── TC 7 (INT-VLA-ABN-015~016): 파드/서비스 label mismatch
+    echo -e "${CYAN}[ TC 7 (INT-VLA-ABN-015~016) — label mismatch ]${NC}"
     _safe_delete "Pod"     "$ABN_POD_MISMATCH" "[AT-VLA-ABN-054] Pod 삭제 (DELETE)"
     _safe_delete "Service" "$ABN_SVC_MISMATCH" "[AT-VLA-ABN-057] Service 삭제 (DELETE)"
 
-    # ── TC 8 (ABN-017~018): 사이드카 컨테이너 이미지 오류
-    echo -e "${CYAN}[ TC 8 (ABN-017~018) — 사이드카 이미지 오류 ]${NC}"
+    # ── TC 8 (INT-VLA-ABN-017~018): 사이드카 컨테이너 이미지 오류
+    echo -e "${CYAN}[ TC 8 (INT-VLA-ABN-017~018) — 사이드카 이미지 오류 ]${NC}"
     _safe_delete "Pod"     "$ABN_POD_SIDECAR" "[AT-VLA-ABN-064] Pod 삭제 (DELETE)"
     _safe_delete "Service" "$ABN_SVC_SIDECAR" "[AT-VLA-ABN-060] Service 삭제 (DELETE)"
 
-    # ── TC 9 (ABN-019): 노드 물리 자원 초과
-    echo -e "${CYAN}[ TC 9 (ABN-019) — 노드 자원 초과 ]${NC}"
+    # ── TC 9 (INT-VLA-ABN-019): 노드 물리 자원 초과
+    echo -e "${CYAN}[ TC 9 (INT-VLA-ABN-019) — 노드 자원 초과 ]${NC}"
     _safe_delete "Pod" "$ABN_POD_OVERLOAD" "[AT-VLA-ABN-069] Pod 삭제 (DELETE)"
 
-    # ── TC 10 (ABN-020): ReadOnly 볼륨 쓰기 시도
-    echo -e "${CYAN}[ TC 10 (ABN-020) — ReadOnly 볼륨 쓰기 ]${NC}"
+    # ── TC 10 (INT-VLA-ABN-020): ReadOnly 볼륨 쓰기 시도
+    echo -e "${CYAN}[ TC 10 (INT-VLA-ABN-020) — ReadOnly 볼륨 쓰기 ]${NC}"
     _safe_delete "Pod" "$ABN_POD_READONLY" "[AT-VLA-ABN-073] Pod 삭제 (DELETE)"
 
-    # ── TC 11 (ABN-021~024): 존재하지 않는 ConfigMap/Secret 참조
-    echo -e "${CYAN}[ TC 11 (ABN-021~024) — 존재하지 않는 ConfigMap/Secret ]${NC}"
+    # ── TC 11 (INT-VLA-ABN-021~024): 존재하지 않는 ConfigMap/Secret 참조
+    echo -e "${CYAN}[ TC 11 (INT-VLA-ABN-021~024) — 존재하지 않는 ConfigMap/Secret ]${NC}"
     _safe_delete "Pod"       "$ABN_POD_MISSING_CM" "[AT-VLA-ABN-078] Pod 삭제 (DELETE)"
     _safe_delete "Pod"       "$ABN_POD_MISSING_SECRET" "[AT-VLA-ABN-085] Pod 삭제 (DELETE)"
     _safe_delete "ConfigMap" "$ABN_CONFIGMAP_FIX" "[AT-VLA-ABN-081] ConfigMap 삭제 (DELETE)"
     _safe_delete "Secret"    "$ABN_SECRET_FIX" "[AT-VLA-ABN-088] Secret 삭제 (DELETE)"
 
-    # ── TC 12 (ABN-025~027): 이미 Bound된 PV 재사용 요청
-    echo -e "${CYAN}[ TC 12 (ABN-025~027) — Bound PV 재사용 ]${NC}"
+    # ── TC 12 (INT-VLA-ABN-025~027): 이미 Bound된 PV 재사용 요청
+    echo -e "${CYAN}[ TC 12 (INT-VLA-ABN-025~027) — Bound PV 재사용 ]${NC}"
     _safe_delete "PVC" "$ABN_PVC_SECOND" "[AT-VLA-ABN-099] PVC 삭제 (DELETE)"
     _safe_delete "PVC" "$ABN_PVC_FIRST" "[AT-VLA-ABN-095] PVC 삭제 (DELETE)"
     _safe_delete "PV"  "$ABN_PV_BOUND" "[AT-VLA-ABN-091] PV 삭제 (DELETE)"
 
-    # ── TC 13 (ABN-028~029): AccessMode 불일치 (RWO vs RWX)
-    echo -e "${CYAN}[ TC 13 (ABN-028~029) — AccessMode 불일치 ]${NC}"
+    # ── TC 13 (INT-VLA-ABN-028~029): AccessMode 불일치 (RWO vs RWX)
+    echo -e "${CYAN}[ TC 13 (INT-VLA-ABN-028~029) — AccessMode 불일치 ]${NC}"
     _safe_delete "PVC" "$ABN_PVC_RWX" "[AT-VLA-ABN-106] PVC 삭제 (DELETE)"
     _safe_delete "PV"  "$ABN_PV_RWO" "[AT-VLA-ABN-102] PV 삭제 (DELETE)"
 
-    # ── TC 14 (ABN-030~031): PV/PVC 용량 불일치
-    echo -e "${CYAN}[ TC 14 (ABN-030~031) — PV/PVC 용량 불일치 ]${NC}"
+    # ── TC 14 (INT-VLA-ABN-030~031): PV/PVC 용량 불일치
+    echo -e "${CYAN}[ TC 14 (INT-VLA-ABN-030~031) — PV/PVC 용량 불일치 ]${NC}"
     _safe_delete "PVC" "$ABN_PVC_LARGE" "[AT-VLA-ABN-113] PVC 삭제 (DELETE)"
     _safe_delete "PV"  "$ABN_PV_SMALL" "[AT-VLA-ABN-109] PV 삭제 (DELETE)"
 
-    # ── TC 15 (ABN-032~033): resource limit 없는 Deployment HPA
-    echo -e "${CYAN}[ TC 15 (ABN-032~033) — HPA 임계치 작동 ]${NC}"
+    # ── TC 15 (INT-VLA-ABN-032~033): resource limit 없는 Deployment HPA
+    echo -e "${CYAN}[ TC 15 (INT-VLA-ABN-032~033) — HPA 임계치 작동 ]${NC}"
     _delete_hpa "$ABN_HPA_STARVING" "[AT-VLA-ABN-116] HPA 삭제 (DELETE)"
     _safe_delete "Deployment" "$ABN_DEPLOY_NO_LIMIT" "[AT-VLA-ABN-119] Deployment 삭제 (DELETE)"
 
