@@ -380,6 +380,7 @@ EOF
             source ./contrabass_3.0.4/cb_select_provider.sh
             source ./contrabass_3.0.4/cb_select_project.sh
             source ./contrabass_3.0.4/cb_select_image.sh
+            source ./contrabass_3.0.4/cb_apply_unlimited_quota.sh
             echo ""
             echo "📌 1/3 공급자 선택 (선택한 값은 env.sh에 즉시 저장됩니다)"
             select_contrabass_provider
@@ -424,6 +425,8 @@ EOF
             fi
             _write_env_var IMAGE_ID "$IMAGE_ID"
             echo "→ env.sh에 IMAGE_ID 반영됨"
+            echo ""
+            prompt_apply_unlimited_quota_optional
             echo ""
           fi
           # 토큰 데몬은 이미 선택 단계 전에 시작됨 (유효한 토큰 사용)
