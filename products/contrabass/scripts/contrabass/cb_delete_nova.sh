@@ -431,7 +431,7 @@ delete_nova_resources() {
   cb_step_log_init "$LOG_FILE"
 
   exec 3>&1 4>&2
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()
@@ -473,7 +473,7 @@ delete_nova_resources() {
 
   exec 1>&3 2>&4 3>&- 4>&-
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "${failed_steps[@]}"
   echo ""
 
   if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then

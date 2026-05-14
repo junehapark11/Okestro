@@ -34,7 +34,7 @@ create_barbican_resources() {
   cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()

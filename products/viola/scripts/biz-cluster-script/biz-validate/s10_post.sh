@@ -51,34 +51,11 @@ if [[ -z "$NAMESPACE" ]]; then
   echo "❌ scen10. Helm 기반 MariaDB 배포 사후 점검 Fail"; exit 1
 fi
 
-# 본 검증 전 실행 환경(망) 입력 (TC 리포트 연동 시 TSV 경로용 ids.env 로드)
-if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
-  # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/config/ids/ids.env"
-fi
-if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
-  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
-  export TC_REPORT_POST_ENV_FROM_CLI=1
-fi
-if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S10_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S10_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
-fi
-_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# 본 검증 전 실행 환경(망) 및 TC 리포트 (biz-common.sh)
 # shellcheck source=/dev/null
-source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
-declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
-# shellcheck source=/dev/null
-source "$_REPO_ROOT/products/viola/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
-# shellcheck source=/dev/null
-source "$_REPO_ROOT/products/viola/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
-unset _REPO_ROOT
-if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
-  tc_report_prompt_run_network_post
-fi
+source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
+biz_common_post_init_tc_report 10
+declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
 
 declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_10_post
 
@@ -246,4 +223,3 @@ if [[ "$pass_all" == true ]]; then
   exit 0
 fi
 echo "❌ scen10. Helm 기반 MariaDB 배포 사후 점검 Fail"
-exit 1

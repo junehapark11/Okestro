@@ -1,12 +1,14 @@
 #!/bin/bash
 # =============================================================================
 # TC 리포트 공통 (원시 API / Post → tc_id 단위 final CSV)
-# 위치: lib/report — Viola·Contrabass·Ceph 등 제품에서 source 후 사용.
+# 위치: report/ (레포 루트) — Viola·Contrabass·Ceph 등 제품에서 source 후 사용.
 # - 시나리오 시작: tc_report_init <scenario_key>
 # - 스텝마다: tc_report_append_raw
 # - 종료: tc_report_write_final (선택)
 # - 삭제 시나리오 등: TC_REPORT_CONSOLE_ONLY=1 + TSV 없음 → CSV 없이 콘솔만
-# - TC_REPORT_PRODUCT 기본 viola; TC_REPORT_BASE_DIR 기본 logs/<product>/reports
+# - TC_REPORT_PRODUCT 기본 viola; TC_REPORT_BASE_DIR 기본 report/product-result/<product>
+# - run 디렉터리: <base>/<scenario_key>/<run_id>/ (scenario_key 는 경로용으로 슬래시·백슬래시 치환, run_id 는 TC_REPORT_RUN_ID·TIMESTAMP·date)
+# - 산출물 파일명: run 폴더 basename 과 동일 접미 (예: raw_steps_20260513_120000.tsv, final_result_20260513_120000.csv)
 # - environment: TC_REPORT_ENVIRONMENT, VIOLA_TC_REPORT_ENVIRONMENT(ids.env Enter 기본값)
 #   대화형(TTY): 시나리오 create/post마다 망을 다시 묻음(동일 셸의 이전 TC 재사용 안 함)
 # - TC_REPORT_SKIP_ENV_PROMPT=1 이면 대화형 입력 생략(미설정 시 VIOLA_TC_REPORT_ENVIRONMENT·내부망)
@@ -70,10 +72,8 @@ tc_report_apply_pinned_run_dir_from_env() {
     fi
     local rd="${TC_REPORT_RUN_DIR:-}"
     [[ -n "$rd" && -d "$rd" ]] || return 0
-    export TC_REPORT_RAW_TSV="$rd/raw_steps.tsv"
-    export TC_REPORT_FINAL_CSV="$rd/final_by_tc.csv"
-    export TC_REPORT_API_CSV="$rd/api_result.csv"
-    export TC_REPORT_POST_CSV="$rd/post_result.csv"
+    export TC_REPORT_RUN_DIR="$rd"
+    tc_report_apply_default_artifact_paths
     return 0
 }
 
@@ -91,6 +91,10 @@ tc_report__repo_root() {
     if [[ "$_here" == */lib/report ]]; then
         (cd "$_here/../.." && pwd) && return 0
     fi
+    # 레포 루트의 report/ 디렉터리(tc_report_aggregate.awk · tc_registry 와 동위)
+    if [[ -f "$_here/tc_report_aggregate.awk" && -d "$_here/tc_registry" ]]; then
+        (cd "$_here/.." && pwd) && return 0
+    fi
     if [[ -n "${PROJECT_ROOT:-}" ]]; then
         (cd "${PROJECT_ROOT}/../.." && pwd) 2>/dev/null && return 0
     fi
@@ -99,6 +103,30 @@ tc_report__repo_root() {
 
 tc_report__sanitize_field() {
     printf '%s' "${1:-}" | tr '\t\n\r' '   ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+# 시나리오 키 등 경로 한 단에 쓸 문자열(슬래시·백슬래시 제거)
+tc_report__fs_segment() {
+    printf '%s' "${1:-unknown}" | tr '/\\' '__' | tr -d '\n\r'
+}
+
+# TC_REPORT_RUN_DIR 의 basename 을 파일 접미로 사용 (run 폴더와 산출물 이름이 대응)
+tc_report_apply_default_artifact_paths() {
+    local rd="${TC_REPORT_RUN_DIR:-}"
+    [[ -n "$rd" ]] || return 1
+    local stamp
+    stamp="$(basename "$rd")"
+    if [[ -f "$rd/raw_steps_${stamp}.tsv" ]]; then
+        export TC_REPORT_RAW_TSV="$rd/raw_steps_${stamp}.tsv"
+    elif [[ -f "$rd/raw_steps.tsv" ]]; then
+        export TC_REPORT_RAW_TSV="$rd/raw_steps.tsv"
+    else
+        export TC_REPORT_RAW_TSV="$rd/raw_steps_${stamp}.tsv"
+    fi
+    export TC_REPORT_POST_CSV="$rd/post_result_${stamp}.csv"
+    export TC_REPORT_API_CSV="$rd/api_result_${stamp}.csv"
+    export TC_REPORT_FINAL_CSV="$rd/final_result_${stamp}.csv"
+    return 0
 }
 
 tc_report_csv_escape_field() {
@@ -120,28 +148,27 @@ tc_report_init() {
     tc_report_prompt_run_network
     local root
     root=$(tc_report__repo_root) || {
-        echo "tc_report_init: TC_REPORT_REPO_ROOT, PROJECT_ROOT, 또는 lib/report 기준 레포 루트를 결정할 수 없습니다." >&2
+        echo "tc_report_init: TC_REPORT_REPO_ROOT, PROJECT_ROOT, 또는 report/ 기준 레포 루트를 결정할 수 없습니다." >&2
         return 1
     }
 
-    local base="${TC_REPORT_BASE_DIR:-$root/logs/${TC_REPORT_PRODUCT}/reports}"
+    local base="${TC_REPORT_BASE_DIR:-$root/report/product-result/${TC_REPORT_PRODUCT}}"
     if [[ "${TC_REPORT_REUSE_RUN_DIR:-0}" == "1" && -n "${TC_REPORT_RUN_DIR:-}" && -d "${TC_REPORT_RUN_DIR}" ]]; then
         :
     else
-        local run_id
+        local run_id scen_safe
+        scen_safe="$(tc_report__fs_segment "$scenario_key")"
         if [[ -n "${TC_REPORT_RUN_ID:-}" ]]; then
             run_id="$TC_REPORT_RUN_ID"
         else
-            run_id="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}_${BASHPID:-$$}_$RANDOM"
+            run_id="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
         fi
-        TC_REPORT_RUN_DIR="$base/${TC_REPORT_PRODUCT}_${scenario_key}_$run_id"
+        TC_REPORT_RUN_DIR="$base/$scen_safe/$run_id"
     fi
     mkdir -p "$TC_REPORT_RUN_DIR" || return 1
 
-    export TC_REPORT_RUN_DIR TC_REPORT_RAW_TSV="${TC_REPORT_RUN_DIR}/raw_steps.tsv"
-    export TC_REPORT_FINAL_CSV="${TC_REPORT_RUN_DIR}/final_by_tc.csv"
-    export TC_REPORT_API_CSV="${TC_REPORT_RUN_DIR}/api_result.csv"
-    export TC_REPORT_POST_CSV="${TC_REPORT_RUN_DIR}/post_result.csv"
+    export TC_REPORT_RUN_DIR
+    tc_report_apply_default_artifact_paths || return 1
 
     printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV"
     return 0
@@ -173,10 +200,11 @@ tc_report_write_final() {
     fi
 
     local run_dir="${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
-    local api_csv post_csv final_csv
-    api_csv="${TC_REPORT_API_CSV:-$run_dir/api_result.csv}"
-    post_csv="${TC_REPORT_POST_CSV:-$run_dir/post_result.csv}"
-    final_csv="${TC_REPORT_FINAL_CSV:-$run_dir/final_by_tc.csv}"
+    local api_csv post_csv final_csv stamp
+    stamp="$(basename "$run_dir")"
+    api_csv="${TC_REPORT_API_CSV:-$run_dir/api_result_${stamp}.csv}"
+    post_csv="${TC_REPORT_POST_CSV:-$run_dir/post_result_${stamp}.csv}"
+    final_csv="${TC_REPORT_FINAL_CSV:-$run_dir/final_result_${stamp}.csv}"
 
     TC_REPORT_API_CSV="$api_csv"
     TC_REPORT_POST_CSV="$post_csv"

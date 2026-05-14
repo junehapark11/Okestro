@@ -2,7 +2,7 @@
 # =============================================================================
 # K8s API 자동화 - 시나리오 90: 비정상 dataset TC (INT-VLA-ABN-001 ~ INT-VLA-ABN-033)
 # =============================================================================
-# AT/INT/tc_name 매핑: lib/report/tc_registry/viola/s_abn_auto_mat.tsv
+# AT/INT/tc_name 매핑: report/tc_registry/viola/s_abn_auto_mat.tsv
 # 이 시나리오는 의도적으로 잘못된 설정을 가진 리소스를 생성하고,
 # 각 리소스가 예상된 에러 상태(STOPPED/PENDING/CRASHLOOPBACKOFF 등)에
 # 진입하는지를 검증합니다.
@@ -2101,7 +2101,7 @@ scenario_90_abnormal_dataset_create() {
     if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
         if declare -F tc_report_write_final >/dev/null 2>&1 && tc_report_write_final; then
             echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-            echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+            echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
         fi
     fi
 

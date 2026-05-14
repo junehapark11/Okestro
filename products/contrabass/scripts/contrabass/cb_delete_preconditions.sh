@@ -508,7 +508,7 @@ delete_preconditions_resources() {
   cb_step_log_init "$LOG_FILE"
 
   exec 3>&1 4>&2
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()
@@ -557,7 +557,7 @@ delete_preconditions_resources() {
     _cb_prec_delete_cleanup_precondition_block_headers "$IDS_FILE"
   fi
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}"
 
   # 배치(CB_BATCH_DELETE_RESOURCES)일 때 Enter 생략
   if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then

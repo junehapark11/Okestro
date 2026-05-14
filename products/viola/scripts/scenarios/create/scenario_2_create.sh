@@ -1485,7 +1485,7 @@ scenario_2_batch_jobs_create() {
     if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
         if tc_report_write_final; then
             echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-            echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+            echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
         fi
     fi
     finish_scenario_with_logging "$scenario_name" "$_success" 0

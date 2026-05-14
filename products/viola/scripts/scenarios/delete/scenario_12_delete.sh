@@ -2,7 +2,7 @@
 # =============================================================================
 # K8s API 자동화 - 시나리오 12: 고객사 CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 (Delete)
 # =============================================================================
-# AT/INT/tc_name 매핑: lib/report/tc_registry/viola/s12_auto_mat.tsv (DELETE 024~029)
+# AT/INT/tc_name 매핑: report/tc_registry/viola/s12_auto_mat.tsv (DELETE 024~029)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"

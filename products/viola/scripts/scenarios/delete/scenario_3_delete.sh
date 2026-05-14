@@ -139,7 +139,7 @@ scenario_3_network_resources_delete() {
 	)
 
 	# 리소스 삭제 실행 — (step_number-1) GET → (step_number-2) DELETE
-	# AT 접미사는 lib/report/tc_registry/viola/s3_auto_mat.tsv 삭제 행과 일치해야 📊 TC 이름이 맞음
+	# AT 접미사는 report/tc_registry/viola/s3_auto_mat.tsv 삭제 행과 일치해야 📊 TC 이름이 맞음
 	for resource_info in "${resources_to_delete[@]}"; do
 		local step_number="${resource_info%%:*}"
 		local resource_type_info="${resource_info#*:}"

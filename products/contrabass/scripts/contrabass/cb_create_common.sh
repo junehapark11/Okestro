@@ -29,6 +29,25 @@ cb_step_log_init() {
   fi
 }
 
+cb_step_log_redirect_tee() {
+  local log_file="${1:?log file}"
+  if command -v perl >/dev/null 2>&1; then
+    exec > >(tee >(perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' >>"$log_file")) 2>&1
+  else
+    exec > >(tee >(LC_ALL=C sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' >>"$log_file")) 2>&1
+  fi
+}
+
+cb_step_emit_summary_tee_log() {
+  local log_file="${1:?log file}"
+  shift
+  if command -v perl >/dev/null 2>&1; then
+    cb_step_emit_summary "$@" | tee >(perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' >>"$log_file")
+  else
+    cb_step_emit_summary "$@" | tee >(LC_ALL=C sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' >>"$log_file")
+  fi
+}
+
 # $1~3 시작시각·표시용시각·시나리오제목, $4~6 total/success/fail, 이후 실패 스텝 문자열
 cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"

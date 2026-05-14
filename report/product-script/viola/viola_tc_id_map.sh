@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
 # Viola — automation_id(AT-VLA-Sxx-xxx) → tc_id, tc_name
-# 데이터 원본: lib/report/tc_registry/viola/s*_auto_mat.tsv (시나리오별, 탭 구분 3열)
+# 데이터 원본: report/tc_registry/viola/s*_auto_mat.tsv (시나리오별, 탭 구분 3열)
 # 디렉터리 덮어쓰기: export VIOLA_TC_REGISTRY_DIR=/path/to/viola
 # 단일 파일만 쓰기: export VIOLA_TC_MAP_TSV=/path/to/file.tsv
 #   (구명) VIOLA_S1_MAP_TSV — 레거시 호환 (단일 파일)
@@ -18,14 +18,14 @@ viola_tc_lookup_at() {
     _dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if [[ -n "${VIOLA_TC_REGISTRY_DIR:-}" ]]; then
         _tc_dir="${VIOLA_TC_REGISTRY_DIR}"
-    elif [[ -n "${LIB_ROOT:-}" && -d "${LIB_ROOT}/report/tc_registry/viola" ]]; then
-        _tc_dir="${LIB_ROOT}/report/tc_registry/viola"
+    elif [[ -n "${LIB_ROOT:-}" && -d "$(dirname "$LIB_ROOT")/report/tc_registry/viola" ]]; then
+        _tc_dir="$(dirname "$LIB_ROOT")/report/tc_registry/viola"
     elif [[ -n "${PROJECT_ROOT:-}" ]]; then
         _repo="$(cd "${PROJECT_ROOT}/../.." && pwd)" || return 1
-        _tc_dir="$_repo/lib/report/tc_registry/viola"
+        _tc_dir="$_repo/report/tc_registry/viola"
     else
-        _repo="$(cd "$_dir/../../../../.." && pwd)" || return 1
-        _tc_dir="$_repo/lib/report/tc_registry/viola"
+        _repo="$(cd "$_dir/../../.." && pwd)" || return 1
+        _tc_dir="$_repo/report/tc_registry/viola"
     fi
 
     local -a _maps=()

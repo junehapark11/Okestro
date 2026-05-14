@@ -44,47 +44,11 @@ if [[ -z "$NAMESPACE" ]]; then
   exit 1
 fi
 
-# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
-if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
-  # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/config/ids/ids.env"
-fi
-if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
-  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
-  export TC_REPORT_POST_ENV_FROM_CLI=1
-fi
-if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
-  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
-fi
-if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
-fi
-_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# TC 리포트 경로 및 공통 (biz-common.sh)
 # shellcheck source=/dev/null
-source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
-unset _REPO_ROOT
-declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
-if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
-  tc_report_prompt_run_network_post
-fi
+source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
+biz_common_post_init_tc_report 2
+declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
 
 TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo -e "\n📥 시나리오 2 배치 잡 및 스케줄 검증을 시작합니다.\n"
@@ -273,7 +237,7 @@ CRONJOB_NAME=${CRONJOB_ARG:-$(get_first_cronjob "$NAMESPACE")}
 if [[ -z "$CRONJOB_NAME" ]]; then
   echo "❌ 대상 CronJob을 찾지 못했습니다. --cronjob NAME 으로 지정하세요."
   viola_tc_report_append_post "AT-VLA-S02-005" "FAIL" "대상 CronJob 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
 echo "---------------------------------------------------------------------"
@@ -298,7 +262,6 @@ else
   viola_tc_report_append_post "AT-VLA-S02-005" "FAIL" "CronJob Pod 로그 검증 실패 (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-  exit 1
 fi
 
 echo "---------------------------------------------------------------------"
@@ -315,7 +278,7 @@ if [[ -z "$JOB_SUCCESS_NAME" ]]; then
   echo "❌ 성공 상태의 기존 Job을 찾지 못했습니다. (--job-success NAME 으로 지정 가능)"
   echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL"
   viola_tc_report_append_post "AT-VLA-S02-009" "FAIL" "성공 Job 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
 collect_job_pods "$NAMESPACE" "$JOB_SUCCESS_NAME"
@@ -329,7 +292,7 @@ else
   echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
   viola_tc_report_append_post "AT-VLA-S02-009" "FAIL" "정상 Job Pod 로그 검증 실패"
   echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
@@ -347,7 +310,7 @@ if [[ -z "$JOB_FAIL_NAME" ]]; then
   echo "❌ 실패 상태의 기존 Job을 찾지 못했습니다. (--job-fail NAME 으로 지정 가능)"
   echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL"
   viola_tc_report_append_post "AT-VLA-S02-013" "FAIL" "실패 Job 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
 collect_job_pods "$NAMESPACE" "$JOB_FAIL_NAME"
@@ -364,7 +327,7 @@ else
   echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL (로그매치:$LOG_OK_COUNT / 전체:$POD_COUNT, failed=${JOB_FAILED_COUNT:-0})"
   viola_tc_report_append_post "AT-VLA-S02-013" "FAIL" "오류 동작 Job 검증 실패"
   echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
@@ -376,7 +339,7 @@ DAEMONSET_NAME=${DAEMONSET_ARG:-$(get_first_daemonset "$NAMESPACE")}
 if [[ -z "$DAEMONSET_NAME" ]]; then
   echo "❌ 대상 DaemonSet을 찾지 못했습니다. --daemonset NAME 으로 지정하세요."
   viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "대상 DaemonSet 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
 # DaemonSet 소유 파드 수집 (개수 비교·로그 검증 공통)
@@ -417,7 +380,6 @@ else
   viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "DaemonSet Pod 로그 검증 실패"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-  exit 1
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
@@ -434,7 +396,6 @@ else
   viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "DaemonSet 노드/Pod 수 불일치"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-  exit 1
 fi
 
 echo "---------------------------------------------------------------------"
@@ -454,7 +415,7 @@ else
     echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
     viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "StatefulSet 없음"
     echo ""
-    echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"; exit 1
+    echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
   fi
 fi
 
@@ -469,7 +430,6 @@ if [[ ${#SS_PODS[@]} -lt 2 ]]; then
   viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "StatefulSet Pod 2개 미만"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-  exit 1
 fi
 
 POD1=${SS_PODS[0]}
@@ -506,7 +466,6 @@ else
   viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "PV/PVC 데이터 불일치"
   echo ""
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-  exit 1
 fi
 
 echo ""

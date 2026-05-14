@@ -2,7 +2,7 @@
 # =============================================================================
 # K8s API 자동화 - 시나리오 12: 고객사 CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 (Create)
 # =============================================================================
-# AT/INT/tc_name 매핑: lib/report/tc_registry/viola/s12_auto_mat.tsv
+# AT/INT/tc_name 매핑: report/tc_registry/viola/s12_auto_mat.tsv
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
@@ -332,7 +332,7 @@ scenario_12_nfs_mariadb_create() {
     if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
       if tc_report_write_final; then
         echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-        echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+        echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
       fi
     fi
     finish_scenario_with_logging "$scenario_name" 0 0
@@ -407,7 +407,7 @@ scenario_12_nfs_mariadb_create() {
   if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
     if declare -F tc_report_write_final >/dev/null 2>&1 && tc_report_write_final; then
       echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-      echo -e "${CYAN}   · api_result.csv / post_result.csv / final_by_tc.csv${NC} \n"
+      echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
     fi
   fi
   finish_scenario_with_logging "$scenario_name" "$_success" 0

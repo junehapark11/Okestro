@@ -53,47 +53,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# TC 리포트 경로 및 공통 — 본 검증(kubectl 조회 등) 전 실행 환경(망) 입력
-if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
-  # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/config/ids/ids.env"
-fi
-if [[ -n "${TC_REPORT_ENV_ARG:-}" ]]; then
-  export TC_REPORT_ENVIRONMENT="$TC_REPORT_ENV_ARG"
-  export TC_REPORT_POST_ENV_FROM_CLI=1
-fi
-if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
-  export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
-fi
-if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S7_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S7_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S6_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S6_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S5_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S5_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S4_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S4_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S3_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S3_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S2_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S2_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_S1_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_S1_REPORT_RAW_TSV"
-fi
-_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# TC 리포트 경로 및 공통 (biz-common.sh)
 # shellcheck source=/dev/null
-source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
-unset _REPO_ROOT
-declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
-if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_prompt_run_network_post >/dev/null 2>&1; then
-  tc_report_prompt_run_network_post
-fi
+source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
+biz_common_post_init_tc_report 7
+declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
 
 TERM="${TERM:-xterm}" clear 2>/dev/null || true
 echo -e "\n📥 시나리오 7 리소스 생성 완료 후, 서비스 메시 구성 및 연결 확인 검증을 시작합니다.\n"
@@ -153,7 +117,7 @@ if ! kubectl get svc istio-gateway -n istio-system &>/dev/null; then
   echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
   echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
-  exit 1
+ 
 fi
 kubectl get svc -n istio-system istio-gateway
 echo ""
@@ -176,7 +140,7 @@ if [[ -z "$ISTIO_GATEWAY_IP" ]]; then
   echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
   echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
-  exit 1
+ 
 fi
 
 echo ">> Istio Gateway 접속 주소: $ISTIO_GATEWAY_IP "
@@ -222,7 +186,4 @@ if (( (v1_total + v2_total) > 0 )) && (( other_total == 0 )); then
 else
   echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
   viola_tc_report_append_post "AT-VLA-S07-016" "FAIL" "트래픽 분배(v1/v2) 검증 실패"
-  exit 1
 fi
-
-

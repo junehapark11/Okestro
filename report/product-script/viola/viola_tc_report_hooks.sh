@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
 # Viola 전 시나리오 — tc_report 연동 (API: record_step_result / Post: 구간별 호출)
-# 선행: scenario_common.sh 가 lib/report/tc_report.sh · viola_tc_id_map.sh 를 로드한 뒤 source
+# 선행: scenario_common.sh 가 report/tc_report.sh · viola_tc_id_map.sh 를 로드한 뒤 source
 # =============================================================================
 
 # record_step_result 와 동일 인자: step_name, 성공여부, duration, http_code, body, timestamp
@@ -84,7 +84,7 @@ viola_tc_report_append_post() {
 }
 
 # Biz 등 다른 호스트에서 post 실행 시 ids.env 의 TSV 경로가 Deploy 절대경로로만 있으면 -f 검사 실패 → post 가 CSV 에 안 쌓임.
-# $1: scenario_key — run 폴더 leaf 재사용. post 스크립트는 scenario_N_post 로 호출 → viola_scenario_N_post_<timestamp>_...
+# $1: scenario_key — 신규 run 시 <base>/<scenario_key>/<run_id>/ (run_id 는 TC_REPORT_RUN_ID·TIMESTAMP·date)
 viola_tc_report_ensure_writable_raw_tsv() {
     local scenario_key="${1:-unknown}"
     [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
@@ -94,39 +94,67 @@ viola_tc_report_ensure_writable_raw_tsv() {
     fi
     [[ -z "$repo_root" || ! -d "$repo_root" ]] && return 0
 
-    local base="${TC_REPORT_BASE_DIR:-$repo_root/logs/viola/reports}"
+    local base="${TC_REPORT_BASE_DIR:-$repo_root/report/product-result/${TC_REPORT_PRODUCT:-viola}}"
     local tsv="${TC_REPORT_RAW_TSV:-}"
     if [[ -n "$tsv" && -f "$tsv" ]]; then
         if [[ -w "$tsv" ]] || [[ -w "$(dirname "$tsv")" ]]; then
             export TC_REPORT_RUN_DIR="${TC_REPORT_RUN_DIR:-$(dirname "$tsv")}"
-            export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$TC_REPORT_RUN_DIR/final_by_tc.csv}"
-            export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$TC_REPORT_RUN_DIR/api_result.csv}"
-            export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$TC_REPORT_RUN_DIR/post_result.csv}"
+            export TC_REPORT_RAW_TSV="$tsv"
+            local _st
+            _st="$(basename "$TC_REPORT_RUN_DIR")"
+            export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$TC_REPORT_RUN_DIR/final_result_${_st}.csv}"
+            export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$TC_REPORT_RUN_DIR/api_result_${_st}.csv}"
+            export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$TC_REPORT_RUN_DIR/post_result_${_st}.csv}"
             return 0
         fi
     fi
 
-    local leaf=""
     if [[ -n "${TC_REPORT_RUN_DIR:-}" ]]; then
-        leaf="$(basename "$TC_REPORT_RUN_DIR")"
-    elif [[ -n "$tsv" ]]; then
-        leaf="$(basename "$(dirname "$tsv")")"
-    fi
-    if [[ -z "$leaf" || "$leaf" == "." ]]; then
-        leaf="${TC_REPORT_PRODUCT:-viola}_${scenario_key}_$(date '+%Y%m%d_%H%M%S')_${BASHPID:-$$}_$RANDOM"
+        mkdir -p "$TC_REPORT_RUN_DIR" 2>/dev/null || true
+        if [[ -d "$TC_REPORT_RUN_DIR" ]] && { [[ -w "$TC_REPORT_RUN_DIR" ]] || [[ -w "$(dirname "$TC_REPORT_RUN_DIR")" ]]; }; then
+            export TC_REPORT_RUN_DIR
+            if declare -F tc_report_apply_default_artifact_paths >/dev/null 2>&1; then
+                tc_report_apply_default_artifact_paths || return 1
+            else
+                local _st
+                _st="$(basename "$TC_REPORT_RUN_DIR")"
+                export TC_REPORT_RAW_TSV="${TC_REPORT_RAW_TSV:-$TC_REPORT_RUN_DIR/raw_steps_${_st}.tsv}"
+                export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$TC_REPORT_RUN_DIR/final_result_${_st}.csv}"
+                export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$TC_REPORT_RUN_DIR/api_result_${_st}.csv}"
+                export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$TC_REPORT_RUN_DIR/post_result_${_st}.csv}"
+            fi
+            if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
+                printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
+                echo "   ⚠️  TC 리포트: ids.env 의 TSV 경로가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
+                echo -e "       API(create) 단계가 비어 있습니다. Deploy 의 동일 run 폴더에서 raw TSV 를 복사한 뒤 post 를 다시 실행하면 통합됩니다. \n" >&2
+            fi
+            return 0
+        fi
     fi
 
-    export TC_REPORT_RUN_DIR="$base/$leaf"
+    local scen_safe run_id
+    if declare -F tc_report__fs_segment >/dev/null 2>&1; then
+        scen_safe="$(tc_report__fs_segment "$scenario_key")"
+    else
+        scen_safe="$(printf '%s' "${scenario_key:-unknown}" | tr '/\\' '__' | tr -d '\n\r')"
+    fi
+    run_id="${TC_REPORT_RUN_ID:-${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}}"
+
+    export TC_REPORT_RUN_DIR="$base/$scen_safe/$run_id"
     mkdir -p "$TC_REPORT_RUN_DIR" || return 1
-    export TC_REPORT_RAW_TSV="$TC_REPORT_RUN_DIR/raw_steps.tsv"
-    export TC_REPORT_FINAL_CSV="$TC_REPORT_RUN_DIR/final_by_tc.csv"
-    export TC_REPORT_API_CSV="$TC_REPORT_RUN_DIR/api_result.csv"
-    export TC_REPORT_POST_CSV="$TC_REPORT_RUN_DIR/post_result.csv"
+    if declare -F tc_report_apply_default_artifact_paths >/dev/null 2>&1; then
+        tc_report_apply_default_artifact_paths || return 1
+    else
+        export TC_REPORT_RAW_TSV="$TC_REPORT_RUN_DIR/raw_steps_${run_id}.tsv"
+        export TC_REPORT_FINAL_CSV="$TC_REPORT_RUN_DIR/final_result_${run_id}.csv"
+        export TC_REPORT_API_CSV="$TC_REPORT_RUN_DIR/api_result_${run_id}.csv"
+        export TC_REPORT_POST_CSV="$TC_REPORT_RUN_DIR/post_result_${run_id}.csv"
+    fi
 
     if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
         printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
-        echo "   ⚠️  TC 리포트: ids.env 의 TSV 경로가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 raw_steps.tsv 를 만들었습니다." >&2
-        echo -e "       API(create) 단계가 비어 있습니다. Deploy 의 동일 run 폴더에서 raw_steps.tsv 를 복사한 뒤 post 를 다시 실행하면 통합됩니다. \n" >&2
+        echo "   ⚠️  TC 리포트: ids.env 의 TSV 경로가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
+        echo -e "       API(create) 단계가 비어 있습니다. Deploy 의 동일 run 폴더에서 raw TSV 를 복사한 뒤 post 를 다시 실행하면 통합됩니다. \n" >&2
     fi
     return 0
 }

@@ -13,15 +13,15 @@ source "$PROJECT_ROOT/scripts/common/timing.sh"
 source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
 [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/logger.sh" ]] && source "${LIB_ROOT}/logger.sh"
 
-# TC 리포트: lib 공통 + Viola AT 맵/훅 (모든 시나리오에서 record_step_result → 리포트 연동)
-if [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/report/tc_report.sh" ]]; then
+# TC 리포트: 레포 루트 report/ + Viola AT 맵/훅 (모든 시나리오에서 record_step_result → 리포트 연동)
+if [[ -n "${LIB_ROOT:-}" && -f "$(dirname "$LIB_ROOT")/report/tc_report.sh" ]]; then
     # shellcheck source=/dev/null
-    source "${LIB_ROOT}/report/tc_report.sh"
+    source "$(dirname "$LIB_ROOT")/report/tc_report.sh"
 fi
 # shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh"
+source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/product-script/viola/viola_tc_id_map.sh"
 # shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh"
+source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/product-script/viola/viola_tc_report_hooks.sh"
 
 record_step_result() {
     viola_tc_record_step_result_tc_report "$@"

@@ -6,6 +6,12 @@
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_common.sh"
+fi
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 delete_all_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -28,7 +34,7 @@ delete_all_resources() {
 
   # delete_all_resources 함수의 출력을 로그 파일과 화면에 동시 출력
   exec 3>&1  # 원래 stdout을 fd 3에 백업
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   # 필수 파일 존재 확인
   if [[ ! -f "$IDS_FILE" ]]; then

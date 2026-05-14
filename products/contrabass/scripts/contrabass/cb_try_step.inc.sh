@@ -3,6 +3,28 @@
 # 인자: (tc_id step_title cmd…) 또는 (step_title cmd…) — 후자는 tc_id 가 "-" 로 처리
 # 선행: SCRIPT_DIR, _ROOT, ui_divider, cb_token_refresh.sh
 
+_cb_try_step_invoke_tc_report_hook() {
+  declare -F cb_try_step_tc_report_hook >/dev/null 2>&1 || return 0
+  cb_try_step_tc_report_hook "$@"
+}
+
+_cb_try_step_header_label() {
+  local tc="${1:--}"
+  local title="${2:-}"
+  if declare -F cb_tc_lookup_step >/dev/null 2>&1 && cb_tc_lookup_step "$tc" "$title" 2>/dev/null; then
+    local at="${CB_TC_LOOKUP_AT:-}"
+    if [[ -n "$at" ]]; then
+      if [[ "$tc" == "-" ]]; then
+        printf '%s' "$at"
+        return 0
+      fi
+      printf '%s · %s' "$at" "$tc"
+      return 0
+    fi
+  fi
+  printf '%s' "$tc"
+}
+
 _cb_try_step_reload_curl_opts() {
   source "$_ROOT/config/env.sh"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
@@ -30,12 +52,13 @@ try_step() {
     step_title="$1"
     shift
   fi
+  local _cb_try_step_lbl
+  _cb_try_step_lbl="$(_cb_try_step_header_label "$tc_id" "$step_title")"
   ui_divider thin
-  echo "📦 [$tc_id] $step_title"
+  echo "📦 [$_cb_try_step_lbl] $step_title"
   ui_divider thin
   ((total++))
 
-  # CB_CREATE_VERBOSE_TOKEN=true 권장. 구형: PRECONDITIONS_VERBOSE_TOKEN
   local verbose_token="${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}"
   if [[ "$verbose_token" == "true" ]]; then
     unset TOKEN_QUIET TOKEN_LOG_QUIET 2>/dev/null || true
@@ -43,7 +66,7 @@ try_step() {
     export TOKEN_QUIET=1
   fi
   if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "❌ FAIL | $tc_id | $step_title"
+    echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
     echo "   원인: 토큰 확인 실패"
     ((fail++))
     if [[ "$tc_id" == "-" ]]; then
@@ -51,6 +74,9 @@ try_step() {
     else
       failed_steps+=("[$tc_id] $step_title")
     fi
+    export CB_TRY_STEP_TC_ID="$tc_id"
+    export CB_TRY_STEP_TITLE="$step_title"
+    _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" 1 "토큰 확인 실패"
     echo ""
     return 1
   fi
@@ -61,7 +87,7 @@ try_step() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       _cb_try_step_reload_curl_opts
     else
-      echo "❌ FAIL | $tc_id | $step_title"
+      echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
       echo "   원인: 토큰 발급 실패"
       ((fail++))
       if [[ "$tc_id" == "-" ]]; then
@@ -69,6 +95,9 @@ try_step() {
       else
         failed_steps+=("[$tc_id] $step_title")
       fi
+      export CB_TRY_STEP_TC_ID="$tc_id"
+      export CB_TRY_STEP_TITLE="$step_title"
+      _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" 1 "토큰 발급 실패"
       echo ""
       return 1
     fi
@@ -77,8 +106,10 @@ try_step() {
   export CB_TRY_STEP_TC_ID="$tc_id"
   export CB_TRY_STEP_TITLE="$step_title"
 
+  local _cb_try_step_st=1
   if "$@"; then
     ((success++))
+    _cb_try_step_st=0
   else
     ((fail++))
     if [[ "$tc_id" == "-" ]]; then
@@ -87,6 +118,7 @@ try_step() {
       failed_steps+=("[$tc_id] $step_title")
     fi
   fi
+  _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" "$_cb_try_step_st"
 
   echo ""
 }

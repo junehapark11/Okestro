@@ -56,25 +56,12 @@ if [[ -z "$NAMESPACE" ]]; then
   exit 1
 fi
 
-# TC 리포트 (create 와 동일 run 의 raw_steps.tsv 가 있으면 post 행 추가)
-if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
-  # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/config/ids/ids.env"
-fi
-if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_TC_REPORT_RAW_TSV"
-elif [[ -n "${VIOLA_ABN_REPORT_RAW_TSV:-}" ]]; then
-  export TC_REPORT_RAW_TSV="$VIOLA_ABN_REPORT_RAW_TSV"
-fi
-_REPO_ROOT="$(cd "$PROJECT_ROOT/../.." && pwd)"
+# TC 리포트 (create 와 동일 run 의 raw_steps.tsv 가 있으면 post 행 추가) — biz-common.sh
 # shellcheck source=/dev/null
-source "$_REPO_ROOT/lib/report/tc_report.sh" 2>/dev/null || true
-unset _REPO_ROOT
-declare -F tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && tc_report_apply_pinned_run_dir_from_env
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_id_map.sh" 2>/dev/null || true
-# shellcheck source=/dev/null
-source "$PROJECT_ROOT/scripts/common/report/viola_tc_report_hooks.sh" 2>/dev/null || true
+source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
+biz_common_post_init_tc_report abn
+declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
+
 declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_abn_post
 
 _abn_post_tc_append() {

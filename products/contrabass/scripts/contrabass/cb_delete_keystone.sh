@@ -10,6 +10,8 @@ IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contr
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -26,7 +28,7 @@ delete_keystone_resources() {
   fi
 
   exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()

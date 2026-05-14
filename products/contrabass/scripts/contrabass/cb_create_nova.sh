@@ -44,7 +44,7 @@ create_nova_resources() {
 
   # fd 3: 원래 stdout 보관 — 마지막에 요약만 터미널로 복구
   exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()

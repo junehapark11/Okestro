@@ -19,6 +19,10 @@ source "$SCRIPT_DIR/cb_create_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_select_vol_type.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # try_step 21단계(생성 20 + 볼륨 타입 선택 1)·로그·ids.contrabass.env 단계별 갱신
 create_preconditions() {
   local script_start_time="${1:-$(date +%s)}"
@@ -32,7 +36,7 @@ create_preconditions() {
   cb_step_log_init "$LOG_FILE"
 
   exec 3>&1 4>&2
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()
@@ -41,6 +45,10 @@ create_preconditions() {
   source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin
+  fi
 
   local prefix
   prefix="$(cb_res_prefix)"
@@ -762,8 +770,12 @@ create_preconditions() {
   try_step "INT-CON-016" "이미지 메타데이터 추가 (QEMU 활성화)" add_image_metadata
   try_step "볼륨 타입 선택 (인스턴스/볼륨 생성용)" _cb_prec_select_volume_type_for_instances
 
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
+
   exec 1>&3 2>&4 3>&- 4>&-
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}"
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi

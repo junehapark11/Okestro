@@ -9,6 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_create_common.sh"
 
 delete_and_count() {
   local desc="$1"
@@ -155,7 +157,7 @@ delete_barbican_resources() {
   fi
 
   exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  cb_step_log_redirect_tee "$LOG_FILE"
 
   local total=0 success=0 fail=0
   local -a failed_steps=()

@@ -419,7 +419,7 @@ pipeline_step_harbor_push() {
 }
 
 #  Biz: post 스크립트 (Deploy 측 콘솔·SSH 스트림을 automation-unified/logs/viola/pipeline 에 tee — Biz 서버의 logs/post 는 별도)
-# $4: TC run leaf (Deploy/Biz 공통 logs/viola/reports/<leaf>) — 비어 있으면 기존 동작
+# $4: TC run leaf (report/product-result/viola/<scenario>/<run_id> 또는 레거시 단일 폴더) — 비어 있으면 기존 동작
 pipeline_step_post_script() {
 	local root="$1"
 	local post_script="$2"
@@ -438,10 +438,10 @@ pipeline_step_post_script() {
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
 	fi
-	local remote_reports="${biz_au}/logs/viola/reports"
+	local remote_reports="${biz_au}/report/product-result/viola"
 	local au_root local_reports
 	au_root="$(cd "$root/../.." && pwd)"
-	local_reports="${au_root}/logs/viola/reports"
+	local_reports="${au_root}/report/product-result/viola"
 
 	local qr
 	qr="$(printf '%q' "$remote_proj")"
@@ -455,6 +455,8 @@ pipeline_step_post_script() {
 			return 1
 		fi
 		local rd="${remote_reports}/${tc_leaf}"
+		local _tc_stamp
+		_tc_stamp="$(basename "$rd")"
 		echo -e "\n   ${CYAN}━━ Deploy → Biz: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
 		if ! pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$rd")"; then
 			return 1
@@ -462,7 +464,7 @@ pipeline_step_post_script() {
 		if ! pipeline_rsync_tc_report_leaf_to_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
 			return 1
 		fi
-		remote_export="export TC_REPORT_RUN_DIR=$(printf '%q' "$rd") TC_REPORT_RAW_TSV=$(printf '%q' "$rd/raw_steps.tsv") TC_REPORT_FINAL_CSV=$(printf '%q' "$rd/final_by_tc.csv") TC_REPORT_API_CSV=$(printf '%q' "$rd/api_result.csv") TC_REPORT_POST_CSV=$(printf '%q' "$rd/post_result.csv") && "
+		remote_export="export TC_REPORT_RUN_DIR=$(printf '%q' "$rd") TC_REPORT_RAW_TSV=$(printf '%q' "$rd/raw_steps_${_tc_stamp}.tsv") TC_REPORT_FINAL_CSV=$(printf '%q' "$rd/final_result_${_tc_stamp}.csv") TC_REPORT_API_CSV=$(printf '%q' "$rd/api_result_${_tc_stamp}.csv") TC_REPORT_POST_CSV=$(printf '%q' "$rd/post_result_${_tc_stamp}.csv") && "
 	fi
 	local remote_line="${remote_export}cd $qr && set -a && source config/env.sh && set +a"
 	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
@@ -505,18 +507,19 @@ pipeline_step_post_script() {
 		if [[ -n "$tc_leaf" ]]; then
 			echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
 			if command -v rsync >/dev/null 2>&1 && pipeline_rsync_tc_report_leaf_from_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
-				echo -e "   ${GREEN}✅ Deploy 의 logs/viola/reports/${tc_leaf} 에 반영되었습니다.${NC}"
+				echo -e "   ${GREEN}✅ Deploy 의 report/product-result/viola/${tc_leaf} 에 반영되었습니다.${NC}"
 			elif ! command -v rsync >/dev/null 2>&1; then
 				echo -e "   ${YELLOW}⚠️  rsync 가 없어 run 폴더 동기화를 건너뜁니다.${NC}"
 			else
 				echo -e "   ${YELLOW}⚠️  TC run rsync 실패 — SSH/경로 확인${NC}"
 			fi
 		else
-			local _pull_sh="${__PIPELINE_THIS}/../report/pull_tc_report_from_biz.sh"
+			local _pull_sh
+			_pull_sh="$(cd "${PIPELINE_PROJECT_ROOT}/../.." && pwd)/report/product-script/viola/pull_tc_report_from_biz.sh"
 			if [[ -f "$_pull_sh" && -n "${BIZ_SSH_HOST:-}" && -n "${BIZ_SSH_USER:-}" && -n "${BIZ_TOOL_ROOT:-}" ]]; then
-				echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 동기화 (rsync logs/viola/reports 전체) ━━${NC}"
+				echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 동기화 (rsync report/product-result/viola 전체) ━━${NC}"
 				if command -v rsync >/dev/null 2>&1 && bash "$_pull_sh"; then
-					echo -e "   ${GREEN}✅ TC 리포트가 Deploy 의 logs/viola/reports 에 반영되었습니다.${NC}"
+					echo -e "   ${GREEN}✅ TC 리포트가 Deploy 의 report/product-result/viola 에 반영되었습니다.${NC}"
 				elif ! command -v rsync >/dev/null 2>&1; then
 					echo -e "   ${YELLOW}⚠️  rsync 가 없어 자동 동기화를 건너뜁니다. 수동: bash ${_pull_sh}${NC}"
 				else
@@ -625,7 +628,7 @@ _pipeline_wizard_run_post_only() {
 		echo -e "   ${CYAN}   (TC_REPORT_ENVIRONMENT=${TC_REPORT_ENVIRONMENT})${NC}"
 	fi
 	if [[ -n "$_tc_sync_leaf" ]]; then
-		echo -e "   ${CYAN}   (TC run 동기화: logs/viola/reports/${_tc_sync_leaf})${NC}"
+		echo -e "   ${CYAN}   (TC run 동기화: report/product-result/viola/${_tc_sync_leaf})${NC}"
 	fi
 	if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$_tc_sync_leaf"; then
 		read -rp "계속하려면 Enter..." _

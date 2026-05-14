@@ -106,7 +106,7 @@ scenario_4_autoscaling_delete() {
 	export NAMESPACE="$NAMESPACE"
 
 	# 삭제 순서 (의존관계 고려: HPA -> CriticalPoint -> Deployment)
-	# AT 는 lib/report/tc_registry/viola/s4_auto_mat.tsv 삭제 행(011~013)과 일치
+	# AT 는 report/tc_registry/viola/s4_auto_mat.tsv 삭제 행(011~013)과 일치
 	local resources_to_delete=()
 	resources_to_delete+=(
 		"1:HorizontalPodAutoscaler:$HPA_NAME"

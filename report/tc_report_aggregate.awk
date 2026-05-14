@@ -1,4 +1,4 @@
-# tc_report_aggregate.awk — raw_steps.tsv → api/post CSV + final_by_tc.csv
+# tc_report_aggregate.awk — raw_steps*.tsv → api/post CSV + final_result*.csv (출력 경로는 호출부 인자)
 # 실행: awk -f tc_report_aggregate.awk raw.tsv api.csv post.csv final.csv
 BEGIN {
     FS = OFS = "\t"

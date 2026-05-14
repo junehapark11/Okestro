@@ -492,8 +492,9 @@ pipeline_select_and_rsync_docker_helm_archives() {
 }
 
 # =============================================================================
-# TC 리포트 run 폴더: Deploy logs/viola/reports ↔ Biz (통합 파이프라인 post)
-# 비대화형: PIPELINE_TC_REPORT_SYNC_LEAF=<폴더명> (빈 값이면 동기화 안 함)
+# TC 리포트 run 폴더: Deploy report/product-result/viola ↔ Biz (통합 파이프라인 post)
+# leaf 형식: <scenario_key>/<run_id> (예: scenario_1/20260513_165625) 또는 레거시 단일 폴더명
+# 비대화형: PIPELINE_TC_REPORT_SYNC_LEAF=<leaf> (빈 값이면 동기화 안 함)
 # =============================================================================
 
 pipeline_rsync_tc_report_leaf_to_biz() {
@@ -509,8 +510,9 @@ pipeline_rsync_tc_report_leaf_to_biz() {
 		echo -e "   ${RED:-}❌ 로컬 TC run 폴더 없음: ${src%/}${NC:-}" >&2
 		return 1
 	fi
+	# --inplace: drvfs(/mnt/c 등)에서 임시파일→rename 시 Permission denied(13) 나는 경우 완화
 	# shellcheck disable=SC2086
-	rsync -az -e "ssh $ssh_opts -p $port" "$src" "${target}:${remote_reports}/${leaf}/" || return 1
+	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "ssh $ssh_opts -p $port" "$src" "${target}:${remote_reports}/${leaf}/" || return 1
 	return 0
 }
 
@@ -523,8 +525,9 @@ pipeline_rsync_tc_report_leaf_from_biz() {
 	port="${BIZ_SSH_PORT:-22}"
 	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
 	mkdir -p "${local_base%/}/$leaf" || return 1
+	# --inplace: 수신측이 /mnt/c(Windows 마운트)일 때 rename 실패 방지 (rsync code 23 등)
 	# shellcheck disable=SC2086
-	rsync -az -e "ssh $ssh_opts -p $port" "${target}:${remote_reports}/${leaf}/" "${local_base%/}/$leaf/" || return 1
+	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "ssh $ssh_opts -p $port" "${target}:${remote_reports}/${leaf}/" "${local_base%/}/$leaf/" || return 1
 	return 0
 }
 
@@ -534,7 +537,7 @@ pipeline_prompt_select_tc_report_folder() {
 	local out_var="${2:-PIPELINE_SELECTED_TC_REPORT_LEAF}"
 	local base repo_root
 	repo_root="$(cd "$viola_root/../.." && pwd)" || return 1
-	base="$repo_root/logs/viola/reports"
+	base="$repo_root/report/product-result/viola"
 	mkdir -p "$base" 2>/dev/null || true
 
 	if [[ ! -t 0 ]]; then
@@ -543,13 +546,24 @@ pipeline_prompt_select_tc_report_folder() {
 	fi
 
 	echo -e "\n   ${CYAN:-}━━ TC 리포트 동기화 여부 선택 ━━${NC:-}\n"
-	echo -e "   [INFO] 아래의 폴더 리스트는 Deploy서버의 logs/viola/reports 경로의 폴더 리스트 입니다."
-	echo -e "    	  폴더 선택 시, post script 수행 후 생성된 report를 선택한 report 폴더와 result를 Deploy 서버에 동기화합니다.\n"
+	echo -e "   [INFO] Deploy 서버 report/product-result/viola 기준 run 목록입니다."
+	echo -e "    	  (형식: scenario_<N>/<run_id> 또는 예전 단일 폴더) — post 후 해당 run 과 Deploy 를 동기화합니다.\n"
 	local -a dirs=()
-	local d sorted
+	local d sorted scen run
 	shopt -s nullglob
 	for d in "$base"/*; do
-		[[ -d "$d" ]] && dirs+=("$(basename "$d")")
+		[[ -d "$d" ]] || continue
+		if [[ -f "$d/raw_steps.tsv" ]] || compgen -G "$d/raw_steps_*.tsv" >/dev/null 2>&1; then
+			dirs+=("$(basename "$d")")
+			continue
+		fi
+		scen="$(basename "$d")"
+		for run in "$d"/*; do
+			[[ -d "$run" ]] || continue
+			if [[ -f "$run/raw_steps.tsv" ]] || compgen -G "$run/raw_steps_*.tsv" >/dev/null 2>&1; then
+				dirs+=("$scen/$(basename "$run")")
+			fi
+		done
 	done
 	shopt -u nullglob
 
@@ -564,7 +578,7 @@ pipeline_prompt_select_tc_report_folder() {
 		read -r -p "   ➜ 선택 [0] > " sel || true
 		sel="${sel:-0}"
 		if [[ "$sel" != "0" ]]; then
-			echo -e "   ${RED:-}❌ 폴더가 없습니다. create 단계 후 logs/viola/reports 를 확인하세요.${NC:-}" >&2
+			echo -e "   ${RED:-}❌ 폴더가 없습니다. create 단계 후 report/product-result/viola 를 확인하세요.${NC:-}" >&2
 			return 1
 		fi
 		printf -v "$out_var" '%s' ""
