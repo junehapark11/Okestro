@@ -1,31 +1,120 @@
 #!/bin/bash
-# Contrabass 3.0.4 Keystone 리소스 삭제 스크립트
-# - 프로젝트 쿼터 제한 테스트를 위해 생성된 리소스 삭제
+# Contrabass Keystone — 쿼터 테스트용 리소스 삭제
+# ids·단계 처리·ids 정리 패턴: cb_delete_preconditions.sh 와 동일
 
-# 현재 파일이 위치한 디렉터리 기준으로 경로 고정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
-# cb_common.sh 로드 (중복 로드 방지)
+CB_DELETE_TITLE_KEYSTONE="Keystone 프로젝트 쿼터 제한 테스트 리소스 삭제"
+
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
-# shellcheck source=/dev/null
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
 source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_report.inc.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_delete_preconditions.sh"
+
+# ids「Keystone 쿼터 …」주석 중 파일 맨 아래(최신) 시각만 표시 (사전조건 삭제와 동형)
+_cb_key_delete_print_quota_block_ts() {
+  local f="${IDS_FILE:-}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "🎯 삭제 대상(Keystone 쿼터 블록): 없음"
+    echo ""
+    return 0
+  fi
+  local _out
+  _out=$(awk '
+    /^#/ && /Keystone/ && /쿼터 테스트 리소스/ {
+      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
+        last_ts = substr($0, RSTART, RLENGTH)
+    }
+    END {
+      if (length(last_ts) > 0) print last_ts
+    }
+  ' "$f")
+  if [[ -n "$_out" ]]; then
+    echo "🎯 삭제 대상(Keystone 쿼터 블록)"
+    echo "$_out" | sed 's/^/   /'
+  else
+    echo "🎯 삭제 대상(Keystone 쿼터 블록): 없음"
+  fi
+  echo ""
+}
+
+# export 가 없으면 구분선·제목·선행 빈 줄 제거 (cb_delete_preconditions 의 블록 정리와 동형)
+_cb_key_delete_cleanup_keystone_quota_block_headers() {
+  local f="${1:-}"
+  [[ -n "$f" && -f "$f" ]] || return 0
+  local _tmp
+  _tmp="$(mktemp "${f}.cb_key_hdr.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_key_hdr.$$"
+  awk '
+    function is_sep(l,    r) {
+      r = l
+      return (r ~ /^#[[:space:]]+-{20,}[[:space:]]*$/)
+    }
+    function is_key_title(l,    r) {
+      r = l
+      return (index(r, "#") == 1 && index(r, "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)") > 0)
+    }
+    { buf[++n] = $0 }
+    END {
+      if (n < 1) exit 0
+      for (i = 1; i <= n; i++) del[i] = 0
+      for (t = 1; t <= n; t++) {
+        if (!is_key_title(buf[t])) continue
+        if (t < 2 || !is_sep(buf[t - 1])) continue
+        nextsep = 0
+        for (j = t + 1; j <= n; j++) {
+          if (is_sep(buf[j])) {
+            nextsep = j
+            break
+          }
+        }
+        end = (nextsep > 0 ? nextsep - 1 : n)
+        has = 0
+        for (j = t + 1; j <= end; j++) {
+          if (index(buf[j], "export ") == 1) {
+            has = 1
+            break
+          }
+        }
+        if (has) continue
+        del[t] = 1
+        del[t - 1] = 1
+        if (t >= 3 && buf[t - 2] == "") del[t - 2] = 1
+      }
+      outc = 0
+      for (i = 1; i <= n; i++) {
+        if (!del[i]) out[++outc] = buf[i]
+      }
+      a = 1
+      while (a <= outc && out[a] == "") a++
+      b = outc
+      while (b >= a && out[b] == "") b--
+      if (a > b) exit 0
+      for (i = a; i <= b; i++) print out[i]
+    }
+  ' "$f" >"$_tmp"
+  mv -f "$_tmp" "$f"
+}
 
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
+  local run_started_compact
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_keystone_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
-
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
-  fi
+  cb_step_log_init "$LOG_FILE"
 
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
@@ -33,310 +122,233 @@ delete_keystone_resources() {
   local total=0 success=0 fail=0
   local -a failed_steps=()
 
-  try_step() {
-    local step_desc="$1"
-    shift
-    echo "➡️ $step_desc"
-    ((total++))
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
-    if "$@"; then
-      ((success++))
-    else
-      ((fail++))
-      failed_steps+=("$step_desc")
-    fi
-
-    echo ""
-  }
-
-  # ids.env에서 필요한 변수 로드
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
+  if [[ ! -f "$IDS_FILE" ]]; then
+    cb_step_fail_reason "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" "ids.contrabass.env 파일이 존재하지 않습니다." "$(basename "$IDS_FILE")"
+    exec 1>&3 2>&4 3>&- 4>&-
+    return 1
   fi
 
-  # [1] 쿼터 테스트 인스턴스 삭제
-  delete_quota_instances() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-    if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-      echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Cookie: $AUTH_COOKIE"
-      )
-    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
-      return 1
-    fi
-    
-    local resp
-    local deleted_count=0
-    
-    if [[ -n "$QUOTA_INSTANCE1_ID" ]]; then
-      # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
-      local custom_curl_opts=("${CURL_OPTS[@]}")
-      # 기존 X-Project-Id 헤더를 쿼터 프로젝트 ID로 교체
-      for i in "${!custom_curl_opts[@]}"; do
-        if [[ "${custom_curl_opts[$i]}" == "X-Project-Id:"* ]]; then
-          custom_curl_opts[$i]="X-Project-Id: $QUOTA_PROJECT_ID"
-          break
-        fi
-      done
-      
-      # 3.0.4 API 스펙에 맞게 인스턴스 삭제 (DELETE 방식)
-      local instance_data="{\"serverIds\":[\"$QUOTA_INSTANCE1_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$QUOTA_PROJECT_ID\"}"
-      resp=$(safe_curl "첫 번째 쿼터 인스턴스 삭제" "${custom_curl_opts[@]}" -X DELETE "$DOMAIN/compute/servers" -d "$instance_data")
-      if [[ $? -eq 0 ]]; then
-        echo "✅ 첫 번째 쿼터 인스턴스 삭제 성공: $QUOTA_INSTANCE1_ID"
-        ((deleted_count++))
-      else
-        echo "❌ 첫 번째 쿼터 인스턴스 삭제 실패"
-      fi
-    fi
-    
-    # 두 번째 인스턴스는 쿼터 초과로 생성되지 않았으므로 삭제할 필요 없음
-    
-    if [[ $deleted_count -gt 0 ]]; then
-      echo "✅ 총 $deleted_count 개의 쿼터 인스턴스 삭제 완료"
-      return 0
-    else
-      echo "⚠️ 삭제할 쿼터 인스턴스가 없음"
-      return 0
-    fi
-  }
+  # shellcheck source=/dev/null
+  source "$IDS_FILE"
 
-  # [2] 쿼터 테스트 보안 그룹 삭제
-  delete_quota_security_group() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-    if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-      echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Cookie: $AUTH_COOKIE"
-      )
-    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
-      return 1
-    fi
-    
-    local resp
-    if [[ -n "$QUOTA_SG_ID" ]]; then
-      # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
-      local custom_curl_opts=("${CURL_OPTS[@]}")
-      # 기존 X-Project-Id 헤더를 쿼터 프로젝트 ID로 교체
-      for i in "${!custom_curl_opts[@]}"; do
-        if [[ "${custom_curl_opts[$i]}" == "X-Project-Id:"* ]]; then
-          custom_curl_opts[$i]="X-Project-Id: $QUOTA_PROJECT_ID"
-          break
-        fi
-      done
-      
-      resp=$(safe_curl "쿼터 테스트 보안 그룹 삭제" "${custom_curl_opts[@]}" -X DELETE "$DOMAIN/network/security-groups" -d "{\"securityGroupIds\":[\"$QUOTA_SG_ID\"]}")
-      if [[ $? -eq 0 ]]; then
-        echo "✅ 쿼터 테스트 보안 그룹 삭제 성공: $QUOTA_SG_ID"
-        echo -n "⏳ 보안 그룹 삭제 대기 중..."; sleep 5; echo " (5초 대기 완료)"
+  # X-Project-Id 를 쿼터 프로젝트로 바꾼 CURL 옵션 배열 (cb_create_keystone.sh 와 동일)
+  _cb_keystone_curl_opts_quota_project() {
+    local -n _target="$1"
+    _target=("${CURL_OPTS[@]}")
+    local i
+    for i in "${!_target[@]}"; do
+      if [[ "${_target[$i]}" == "X-Project-Id:"* ]]; then
+        _target[$i]="X-Project-Id: $QUOTA_PROJECT_ID"
         return 0
-      else
-        echo "❌ 쿼터 테스트 보안 그룹 삭제 실패"
-        return 1
       fi
-    else
-      echo "⚠️ 삭제할 쿼터 테스트 보안 그룹이 없음"
-      return 0
-    fi
-  }
-
-  # [3] 쿼터 테스트 프로젝트 삭제
-  delete_quota_project() {
-    # 스마트 토큰 관리
-    echo "🔄 [TOKEN] Checking token validity..."
-    # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-    if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-      echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-        -H "Cookie: $AUTH_COOKIE"
-      )
-    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-      echo "✅ 토큰 상태 확인 완료"
-      # 환경변수 재로드 (최신 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 확인 실패, 삭제를 건너뜀"
-      return 1
-    fi
-    
-    local resp
-    if [[ -n "$QUOTA_PROJECT_ID" ]]; then
-      resp=$(safe_curl "쿼터 테스트 프로젝트 삭제" "${CURL_OPTS[@]}" -X DELETE "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d "{\"projectIds\":[\"$QUOTA_PROJECT_ID\"]}")
-      if [[ $? -eq 0 ]]; then
-        echo "✅ 쿼터 테스트 프로젝트 삭제 성공: $QUOTA_PROJECT_ID"
-        return 0
-      else
-        echo "❌ 쿼터 테스트 프로젝트 삭제 실패"
-        return 1
-      fi
-    else
-      echo "⚠️ 삭제할 쿼터 테스트 프로젝트가 없음"
-      return 0
-    fi
-  }
-
-  # [4] 삭제 확인
-  verify_deletion() {
-    local resp
-    if [[ -n "$QUOTA_PROJECT_ID" ]]; then
-      # 쿼터 프로젝트 ID로 X-Project-Id 헤더를 동적으로 설정
-      local custom_curl_opts=("${CURL_OPTS[@]}")
-      # 기존 X-Project-Id 헤더를 쿼터 프로젝트 ID로 교체
-      for i in "${!custom_curl_opts[@]}"; do
-        if [[ "${custom_curl_opts[$i]}" == "X-Project-Id:"* ]]; then
-          custom_curl_opts[$i]="X-Project-Id: $QUOTA_PROJECT_ID"
-          break
-        fi
-      done
-      
-      resp=$(safe_curl "쿼터 테스트 리소스 삭제 확인" "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID")
-      
-      if [[ $? -eq 0 ]]; then
-        local instance_count=$(echo "$resp" | $JQ_CMD '.servers | length // 0')
-        if [[ $instance_count -eq 0 ]]; then
-          echo "✅ 모든 쿼터 테스트 인스턴스 삭제 확인됨"
-          return 0
-        else
-          echo "⚠️ 아직 $instance_count 개의 쿼터 테스트 인스턴스가 남아있음"
-          return 1
-        fi
-      else
-        echo "❌ 쿼터 테스트 리소스 삭제 확인 실패"
-        return 1
-      fi
-    else
-      echo "⚠️ 확인 대상 쿼터 테스트 프로젝트가 없음"
-      return 0
-    fi
-  }
-
-  # [5] ids.env 정리
-  cleanup_ids_file() {
-    if [[ -f "$IDS_FILE" ]]; then
-      local temp_file=$(mktemp)
-      grep -v "export QUOTA_" "$IDS_FILE" > "$temp_file"
-      mv "$temp_file" "$IDS_FILE"
-      echo "✅ ids.env 파일에서 쿼터 테스트 관련 변수 정리 완료"
-      return 0
-    else
-      echo "⚠️ ids.env 파일이 존재하지 않음"
-      return 0
-    fi
-  }
-
-  # 테스트 실행
-  echo "🗑️ Keystone 프로젝트 쿼터 제한 테스트 리소스 삭제 시작"
-  echo ""
-
-        try_step "쿼터 테스트 인스턴스 삭제" delete_quota_instances
-        echo -n "⏳ 인스턴스 삭제 후 안정화 대기 중..."; sleep 15; echo " (15초 대기 완료)"
-        try_step "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
-  try_step "쿼터 테스트 프로젝트 삭제" delete_quota_project
-  try_step "삭제 확인" verify_deletion
-
-  # 결과 요약
-  local script_end_time=$(date +%s)
-  local elapsed_time=$((script_end_time - script_start_time))
-  local elapsed_formatted=$(printf "%02d:%02d:%02d" $((elapsed_time/3600)) $((elapsed_time%3600/60)) $((elapsed_time%60)))
-
-  echo ""
-  echo "=🗑️ Keystone 프로젝트 쿼터 제한 테스트 리소스 삭제 요약 ==================="
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "Elapsed Time    : $elapsed_formatted"
-  echo "Total           : $total ( ** Success Rate: $(( success * 100 / total ))%)"
-  echo "Passed          : $success"
-  echo "Failed          : $fail"
-
-  if [[ $fail -gt 0 ]]; then
-    echo ""
-    echo "❌ Failed Test Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
     done
+    cb_step_fail_reason_here "헤더 구성 오류" "CURL_OPTS에 X-Project-Id 가 없습니다"
+    return 1
+  }
+
+  # INT-CON-046 — 쿼터 테스트 인스턴스 삭제 (배치 API, _cb_delete_batch_delete + 쿼터 CURL)
+  delete_quota_instances() {
+    local tc="${CB_TRY_STEP_TC_ID:-}"
+    local title="${CB_TRY_STEP_TITLE:-쿼터 테스트 인스턴스 삭제}"
+    local -a ids=()
+    local instance_data custom_curl_opts
+    local _idlist
+
+    [[ -n "${QUOTA_INSTANCE1_ID:-}" ]] && ids+=("$QUOTA_INSTANCE1_ID")
+    [[ -n "${QUOTA_INSTANCE2_ID:-}" ]] && ids+=("$QUOTA_INSTANCE2_ID")
+
+    if ((${#ids[@]} == 0)); then
+      cb_step_pass "$tc" "$title" "삭제할 인스턴스 없음 (QUOTA_INSTANCE*_ID 미설정)"
+      return 0
+    fi
+    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
+      cb_step_fail_validate "$tc" "$title" "QUOTA_PROJECT_ID 없음" "instance_ids: ${ids[*]}"
+      return 1
+    fi
+
+    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+      return 1
+    fi
+
+    instance_data=$(printf '%s\n' "${ids[@]}" | $JQ_CMD -R . | $JQ_CMD -s --arg pid "$QUOTA_PROJECT_ID" \
+      '{serverIds: ., migGpuServerIds: [], projectId: $pid}')
+    _idlist="${ids[*]}"
+
+    CB_DELETE_RESOURCE_LINE_FN() {
+      _cb_prec_deleted_resource_line "쿼터 테스트 인스턴스(배치)" "$_idlist" "$QUOTA_PROJECT_ID" "serverIds" "projectId"
+    }
+    if _cb_delete_batch_delete "$DOMAIN/compute/servers" "$instance_data" "${custom_curl_opts[@]}"; then
+      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
+      return 0
+    fi
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 1
+  }
+
+  # INT-CON-046 — 쿼터 테스트 보안 그룹 삭제
+  delete_quota_security_group() {
+    local tc="${CB_TRY_STEP_TC_ID:-}"
+    local title="${CB_TRY_STEP_TITLE:-쿼터 테스트 보안 그룹 삭제}"
+    local sg_data custom_curl_opts
+    local _gn="${QUOTA_SG_NAME:-}" _gi="${QUOTA_SG_ID:-}"
+
+    if [[ -z "${QUOTA_SG_ID:-}" ]]; then
+      cb_step_pass "$tc" "$title" "삭제할 보안 그룹 ID 없음 (QUOTA_SG_ID 미설정)"
+      return 0
+    fi
+    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
+      cb_step_fail_validate "$tc" "$title" "QUOTA_PROJECT_ID 없음" "securityGroup_id: $QUOTA_SG_ID"
+      return 1
+    fi
+
+    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+      return 1
+    fi
+
+    sg_data=$($JQ_CMD -n --arg id "$QUOTA_SG_ID" '{securityGroupIds: [$id]}')
+    CB_DELETE_RESOURCE_LINE_FN() {
+      _cb_prec_deleted_resource_line "쿼터 테스트 보안 그룹" "$_gn" "$_gi" "이름" "보안 그룹 ID"
+    }
+    if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" "$sg_data" "${custom_curl_opts[@]}"; then
+      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_SG_ID QUOTA_SG_NAME
+      return 0
+    fi
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 1
+  }
+
+  # INT-CON-046 — 프로젝트 삭제 전, 잔여 인스턴스 없음 확인
+  verify_quota_instances_gone() {
+    local tc="${CB_TRY_STEP_TC_ID:-}"
+    local title="${CB_TRY_STEP_TITLE:-인스턴스 삭제 확인}"
+    local resp custom_curl_opts rc msg instance_count
+
+    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
+      cb_step_pass "$tc" "$title" "QUOTA_PROJECT_ID 없음 — 확인 생략"
+      return 0
+    fi
+
+    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+      return 1
+    fi
+    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET \
+      "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
+      cb_step_fail_http_after_safe_curl
+      return 1
+    fi
+
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      return 1
+    fi
+
+    instance_count=$(safe_jq 'if (.data | type) == "array" then (.data | length) elif (.servers | type) == "array" then (.servers | length) else 0 end' "$resp")
+
+    echo "요청 결과"
+    printf '   %-20s : %s\n' "returnCode" "${rc:-—}"
+    printf '   %-20s : %s\n' "projectId" "$QUOTA_PROJECT_ID"
+    printf '   %-20s : %s\n' "instance_count" "$instance_count"
+
+    if [[ ${instance_count:-0} -eq 0 ]]; then
+      cb_step_pass_here "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "잔여 인스턴스 없음"
+      return 0
+    fi
+    cb_step_fail_validate_here "인스턴스가 아직 남아 있음" "instance_count: ${instance_count:-?}"
+    return 1
+  }
+
+  # INT-CON-046 — 쿼터 테스트 프로젝트 삭제 (기본 프로젝트 스코프 CURL_OPTS)
+  delete_quota_project() {
+    local tc="${CB_TRY_STEP_TC_ID:-}"
+    local title="${CB_TRY_STEP_TITLE:-쿼터 테스트 프로젝트 삭제}"
+    local resp data code succ failc msg
+    local _pn="${QUOTA_PROJECT_NAME:-}" _pi="${QUOTA_PROJECT_ID:-}"
+
+    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
+      cb_step_pass "$tc" "$title" "삭제할 프로젝트 ID 없음"
+      return 0
+    fi
+
+    CB_DELETE_RESOURCE_LINE_FN() {
+      _cb_prec_deleted_resource_line "쿼터 테스트 프로젝트" "$_pn" "$_pi" "이름" "프로젝트 ID"
+    }
+
+    data=$($JQ_CMD -n --arg id "$QUOTA_PROJECT_ID" '{projectIds: [$id]}')
+
+    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X DELETE \
+      "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d "$data"; then
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      cb_step_fail_http_after_safe_curl
+      return 1
+    fi
+
+    code=$(safe_jq 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' "$resp")
+    succ=$(safe_jq '.data.successCount // -1' "$resp")
+    failc=$(safe_jq '.data.failedCount // -1' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+
+    if [[ -n "$code" ]] && ! cb_step_rc_ok "$code"; then
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$code" "$msg"
+      return 1
+    fi
+    if ((succ >= 1 && failc == 0)); then
+      _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${code:-200}" "projectId: $QUOTA_PROJECT_ID"
+      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      return 0
+    fi
+    if cb_step_rc_ok "$code"; then
+      _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $code" "projectId: $QUOTA_PROJECT_ID"
+      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      return 0
+    fi
+    if [[ -z "$code" && "$succ" -eq -1 && "$failc" -eq -1 ]]; then
+      _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: —" "배치 카운트 없음 — HTTP 성공으로 간주" "projectId: $QUOTA_PROJECT_ID"
+      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      return 0
+    fi
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
+    return 1
+  }
+
+  echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Keystone 쿼터 테스트 리소스 삭제 — cb_delete_keystone.sh"
+  ui_divider thick
+  echo ""
+  _cb_key_delete_print_quota_block_ts
+
+  try_step "INT-CON-046" "쿼터 테스트 인스턴스 삭제" delete_quota_instances
+  cb_step_wait_async_done 15
+  try_step "INT-CON-046" "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
+  try_step "INT-CON-046" "인스턴스 삭제 확인" verify_quota_instances_gone
+  try_step "INT-CON-046" "쿼터 테스트 프로젝트 삭제" delete_quota_project
+
+  exec 1>&3 2>&4 3>&- 4>&-
+
+  if ((fail == 0)); then
+    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" \
+      QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME \
+      QUOTA_SG_ID QUOTA_SG_NAME QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+    _cb_key_delete_cleanup_keystone_quota_block_headers "$IDS_FILE"
   fi
 
-  echo "======================================================================"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
 
-  # 원래 stdout으로 복원
-  exec 1>&3 3>&-
-  
-  # 완료 후 잠시 대기
-  read -rp "Press Enter to continue..."
+  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
+    read -rp "계속하려면 Enter를 누르세요 > " _
+  fi
+
+  if ((fail > 0)); then
+    return 1
+  fi
+  return 0
 }
 
-# 스크립트가 직접 실행된 경우에만 함수 호출
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   delete_keystone_resources "$@"
 fi

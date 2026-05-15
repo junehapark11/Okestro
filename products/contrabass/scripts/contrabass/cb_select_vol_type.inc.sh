@@ -26,7 +26,11 @@ _cb_print_selected_resources_summary() {
     fi
   fi
   if [[ "$phase" == "volume" ]] && [[ -n "${IMAGE_ID:-}" ]]; then
-    echo -e "   • 이미지  : ${PURPLE}${IMAGE_ID}${NC}"
+    if [[ -n "${IMAGE_NAME:-}" ]]; then
+      echo -e "   • 이미지  : ${PURPLE}${IMAGE_NAME} (${IMAGE_ID})${NC}"
+    else
+      echo -e "   • 이미지  : ${PURPLE}${IMAGE_ID}${NC}"
+    fi
   fi
   echo ""
   echo ""

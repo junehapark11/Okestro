@@ -121,7 +121,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -130,7 +130,8 @@ create_preconditions() {
       cb_step_fail_validate "$tc" "$title" "응답에서 Volume Type ID를 찾을 수 없습니다" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}"
       return 1
     fi
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "QA Volume Type: $QA_VOLUME_TYPE_NAME ($QA_VOLUME_TYPE_ID)"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$QA_VOLUME_TYPE_NAME" "ID" "$QA_VOLUME_TYPE_ID"
     _cb_prec_append_ids_exports QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
     return 0
   }
@@ -149,7 +150,8 @@ create_preconditions() {
     if [[ "$resp" == -----BEGIN\ *PRIVATE\ KEY-----* ]]; then
       echo "$resp" > "${KEYPAIR_NAME}.pem"
       chmod 600 "${KEYPAIR_NAME}.pem"
-      cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "개인키: ${KEYPAIR_NAME}.pem"
+      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${SAFE_CURL_HTTP_CODE:-200}" \
+        "Name" "$KEYPAIR_NAME" "Private key file" "${KEYPAIR_NAME}.pem"
       _cb_prec_append_ids_exports KEYPAIR_NAME
       return 0
     fi
@@ -171,7 +173,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     FLAVOR_ID=$(safe_jq '.data.flavor.id // .data.id // .id' "$resp")
@@ -180,7 +182,8 @@ create_preconditions() {
       return 1
     fi
     FLAVOR_ID="$FLAVOR_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "flavor_name: $FLAVOR_NAME" "flavor_id: $FLAVOR_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$FLAVOR_NAME" "ID" "$FLAVOR_ID"
     _cb_prec_append_ids_exports FLAVOR_ID FLAVOR_NAME
     return 0
   }
@@ -199,7 +202,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     MIG_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp")
@@ -208,7 +211,8 @@ create_preconditions() {
       return 1
     fi
     MIG_FLAVOR_ID="$MIG_FLAVOR_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Migration Flavor Name: $MIG_FLAVOR_NAME" "Migration Flavor ID: $MIG_FLAVOR_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$MIG_FLAVOR_NAME" "ID" "$MIG_FLAVOR_ID"
     _cb_prec_append_ids_exports MIG_FLAVOR_ID MIG_FLAVOR_NAME
     return 0
   }
@@ -227,7 +231,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     NONSTOP_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp")
@@ -236,7 +240,8 @@ create_preconditions() {
       return 1
     fi
     NONSTOP_FLAVOR_ID="$NONSTOP_FLAVOR_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Non-Stop Flavor Name: $NONSTOP_FLAVOR_NAME" "Non-Stop Flavor ID: $NONSTOP_FLAVOR_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$NONSTOP_FLAVOR_NAME" "ID" "$NONSTOP_FLAVOR_ID"
     _cb_prec_append_ids_exports NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
     return 0
   }
@@ -263,7 +268,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     DHCP_NETWORK_ID=$(safe_jq '.data.id // .data.network.id // .id' "$resp")
@@ -272,7 +277,8 @@ create_preconditions() {
       return 1
     fi
     DHCP_NETWORK_ID="$DHCP_NETWORK_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "DHCP Network Name: $DHCP_NETWORK_NAME" "DHCP Network ID: $DHCP_NETWORK_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$DHCP_NETWORK_NAME" "ID" "$DHCP_NETWORK_ID"
     _cb_prec_append_ids_exports DHCP_NETWORK_ID DHCP_NETWORK_NAME
     return 0
   }
@@ -299,7 +305,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     STATIC_NETWORK_ID=$(safe_jq '.data.id' "$resp")
@@ -308,7 +314,8 @@ create_preconditions() {
       return 1
     fi
     STATIC_NETWORK_ID="$STATIC_NETWORK_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "STATIC Network Name: $STATIC_NETWORK_NAME" "STATIC Network ID: $STATIC_NETWORK_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$STATIC_NETWORK_NAME" "ID" "$STATIC_NETWORK_ID"
     _cb_prec_append_ids_exports STATIC_NETWORK_ID STATIC_NETWORK_NAME
     return 0
   }
@@ -339,7 +346,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     DHCP_SUBNET_ID=$(safe_jq '.data.id' "$resp")
@@ -348,7 +355,8 @@ create_preconditions() {
       return 1
     fi
     DHCP_SUBNET_ID="$DHCP_SUBNET_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "DHCP Subnet Name: $DHCP_SUBNET_NAME" "DHCP Subnet ID: $DHCP_SUBNET_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$DHCP_SUBNET_NAME" "ID" "$DHCP_SUBNET_ID"
     _cb_prec_append_ids_exports DHCP_SUBNET_ID DHCP_SUBNET_NAME
     return 0
   }
@@ -379,7 +387,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     STATIC_SUBNET_ID=$(safe_jq '.data.id' "$resp")
@@ -388,7 +396,8 @@ create_preconditions() {
       return 1
     fi
     STATIC_SUBNET_ID="$STATIC_SUBNET_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "STATIC Subnet Name: $STATIC_SUBNET_NAME" "STATIC Subnet ID: $STATIC_SUBNET_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$STATIC_SUBNET_NAME" "ID" "$STATIC_SUBNET_ID"
     _cb_prec_append_ids_exports STATIC_SUBNET_ID STATIC_SUBNET_NAME
     return 0
   }
@@ -411,7 +420,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     SG_ID=$(safe_jq '.data.securityGroup.id // .data.id // .id' "$resp")
@@ -420,7 +429,8 @@ create_preconditions() {
       return 1
     fi
     SG_ID="$SG_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Security Group Name: $SG_NAME" "Security Group ID: $SG_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$SG_NAME" "ID" "$SG_ID"
     _cb_prec_append_ids_exports SG_ID SG_NAME
     return 0
   }
@@ -448,10 +458,11 @@ create_preconditions() {
     return_code=$(safe_jq '.returnCode' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$return_code"; then
-      cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $return_code" "TCP 80 허용 규칙 추가 완료"
+      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
+        "Result" "TCP 80 허용 규칙 추가 완료"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${return_code:-?}" "$msg"
+    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
     return 1
   }
 
@@ -475,7 +486,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     ROUTER_ID=$(safe_jq '.data.router.id // .data.id // .id' "$resp")
@@ -484,7 +495,8 @@ create_preconditions() {
       return 1
     fi
     ROUTER_ID="$ROUTER_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Router Name: $ROUTER_NAME" "Router ID: $ROUTER_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$ROUTER_NAME" "ID" "$ROUTER_ID"
     _cb_prec_append_ids_exports ROUTER_ID ROUTER_NAME
     return 0
   }
@@ -504,11 +516,12 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Port ID: $port_id"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Result" "DHCP 서브넷 라우터 연결 완료" "Port ID" "${port_id:--}"
     return 0
   }
 
@@ -527,11 +540,12 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Port ID: $port_id"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Result" "STATIC 서브넷 라우터 연결 완료" "Port ID" "${port_id:--}"
     return 0
   }
 
@@ -558,7 +572,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     PORT_ID=$(safe_jq '.data.id' "$resp")
@@ -570,7 +584,8 @@ create_preconditions() {
     PORT_ID="$PORT_ID"
     STATIC_PORT_IP="$port_ip"
     export STATIC_PORT_IP
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "STATIC Port ID: $PORT_ID" "STATIC Port IP: $port_ip"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$PORT_NAME" "ID" "$PORT_ID" "IP" "$port_ip"
     _cb_prec_append_ids_exports PORT_ID PORT_NAME STATIC_PORT_IP
     return 0
   }
@@ -598,7 +613,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     ADDITIONAL_PORT_ID=$(safe_jq '.data.id' "$resp")
@@ -608,7 +623,8 @@ create_preconditions() {
       return 1
     fi
     ADDITIONAL_PORT_ID="$ADDITIONAL_PORT_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "추가 STATIC Port ID: $ADDITIONAL_PORT_ID" "추가 STATIC Port IP: $port_ip"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$ADDITIONAL_PORT_NAME" "ID" "$ADDITIONAL_PORT_ID" "IP" "$port_ip"
     _cb_prec_append_ids_exports ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
     return 0
   }
@@ -642,10 +658,11 @@ create_preconditions() {
     code=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$code"; then
-      cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $code" "destination: 100.100.100.100/24" "nexthop: $STATIC_PORT_IP"
+      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$code" \
+        "Destination" "100.100.100.100/24" "Nexthop" "$STATIC_PORT_IP"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${code:-?}" "$msg"
+    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
     return 1
   }
 
@@ -667,7 +684,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     VOLUME_GROUP_TYPE_ID=$(safe_jq '.data.groupType.id' "$resp")
@@ -676,7 +693,8 @@ create_preconditions() {
       return 1
     fi
     VOLUME_GROUP_TYPE_ID="$VOLUME_GROUP_TYPE_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Volume Group Type Name: $VOLUME_GROUP_TYPE_NAME" "Volume Group Type ID: $VOLUME_GROUP_TYPE_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$VOLUME_GROUP_TYPE_NAME" "ID" "$VOLUME_GROUP_TYPE_ID"
     _cb_prec_append_ids_exports VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
     return 0
   }
@@ -701,7 +719,7 @@ create_preconditions() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "$rc" "$msg"
+      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     VOLUME_GROUP_ID=$(safe_jq '.data.group.id' "$resp")
@@ -710,7 +728,8 @@ create_preconditions() {
       return 1
     fi
     VOLUME_GROUP_ID="$VOLUME_GROUP_ID"
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Volume Group Name: $VOLUME_GROUP_NAME" "Volume Group ID: $VOLUME_GROUP_ID"
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$VOLUME_GROUP_NAME" "ID" "$VOLUME_GROUP_ID"
     _cb_prec_append_ids_exports VOLUME_GROUP_ID VOLUME_GROUP_NAME
     return 0
   }
@@ -736,10 +755,13 @@ create_preconditions() {
     return_code=$(safe_jq '.returnCode' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$return_code"; then
-      cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $return_code" "hw_require_fsfreeze: yes" "hw_qemu_guest_agent: yes" "os: Ubuntu 22.04"
+      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
+        "Result" "이미지 QEMU 메타데이터 적용 완료" \
+        "Image ID" "${IMAGE_ID:--}" \
+        "hw_require_fsfreeze" "yes" "hw_qemu_guest_agent" "yes" "os" "Ubuntu 22.04"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${return_code:-?}" "$msg"
+    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
     return 1
   }
 

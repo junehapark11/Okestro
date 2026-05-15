@@ -137,7 +137,9 @@ cb_resolve_volume_type_from_precondition() {
     if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
       export VOLUME_TYPE_ID="$QA_VOLUME_TYPE_ID"
       export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
-      echo "ℹ️  CUSTOMER 볼륨 타입 미지정 → QA(사전조건) 타입 사용: ${VOLUME_TYPE_NAME} ($VOLUME_TYPE_ID)"
+      if [[ "${CB_RESOLVE_VOLUME_TYPE_QUIET:-}" != "1" ]]; then
+        echo "ℹ️  CUSTOMER 볼륨 타입 미지정 → QA(사전조건) 타입 사용: ${VOLUME_TYPE_NAME} ($VOLUME_TYPE_ID)"
+      fi
     fi
   else
     export VOLUME_TYPE_ID="$CUSTOMER_VOLUME_TYPE_ID"

@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 CB_DELETE_TITLE_PRECONDITIONS="사전조건 리소스 삭제"
 
-# 공통·UI·생성 공통·단계 리포트
+# cb_common·ui·cb_create_common·cb_step_report 로드
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
@@ -19,26 +19,22 @@ fi
 source "$SCRIPT_DIR/cb_create_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
+export CB_STEP_FAIL_HTTP_CAUSE='삭제 API 호출 실패'
 
-# 삭제 성공 시 PASS 직전 🗑️ 요약(CB_DELETE_RESOURCE_LINE_FN); $4·$5는 필드 라벨.
+# 삭제 PASS 블록용; $1 무시·$2·$3 값·$4·$5 라벨(기본 Name·ID).
 _cb_prec_deleted_resource_line() {
-  local _label="${1:?}"
-  local _v1="${2:-}"
-  local _v2="${3:-}"
-  local _l1="${4:-이름}"
+  local _v1="${2:-}" _v2="${3:-}"
+  local _l1="${4:-Name}"
   local _l2="${5:-ID}"
-  echo ""
-  echo "🗑️ 제거 완료: $_label"
   if [[ -n "$_v1" && "$_v1" != "null" ]]; then
-    echo "   ${_l1}: $_v1"
+    cb_delete_result_pair "$_l1" "$_v1"
   fi
-  if [[ -n "$_v2" && "$_v2" != "null" ]]; then
-    echo "   ${_l2}: $_v2"
+  if [[ -n "$_v2" && "$_v2" != "null" && "$_v2" != "${_v1:-}" ]]; then
+    cb_delete_result_pair "$_l2" "$_v2"
   fi
-  echo ""
 }
 
-# ids「사전조건 … 리소스」주석 중 파일 맨 아래(최신) 시각만 표시.
+# ids 파일에서 «사전조건 … 리소스» 블록의 최신 타임스탬프만 출력.
 _cb_prec_delete_print_block_timestamps() {
   local f="${IDS_FILE:-}"
   if [[ -z "$f" || ! -f "$f" ]]; then
@@ -58,14 +54,12 @@ _cb_prec_delete_print_block_timestamps() {
   ' "$f")
   if [[ -n "$_out" ]]; then
     echo "🎯 삭제 대상(사전조건 블록)"
-    echo "$_out" | sed 's/^/   /'
+    printf '   %-12s : %s\n' "실행 시간" "$_out"
   else
     echo "🎯 삭제 대상(사전조건 블록): 없음"
   fi
   echo ""
 }
-
-# 단계 삭제(생성 역순); ids에 ID 없으면 API 생략(PASS).
 
 # 1. INT-CON-057 - Static Route 삭제
 del_static_route_from_router() {
@@ -88,11 +82,12 @@ del_static_route_from_router() {
     }
   }'
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_prec_deleted_resource_line "Extraroute 100.100.100.100/24" "nexthop=${_nh}${_rn:+, router=${_rn}}" "$_rid" \
-      "nexthop·라우터" "라우터 ID"
+    cb_delete_result_pair "Destination" "100.100.100.100/24"
+    cb_delete_result_pair "Nexthop" "${_nh}"
+    [[ -n "${ROUTER_NAME:-}" && "${ROUTER_NAME}" != "null" ]] && cb_delete_result_pair "Name" "${ROUTER_NAME}"
+    cb_delete_result_pair "ID" "${_rid}"
   }
-  if _cb_delete_put_ok "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" "$data" \
-    "destination: 100.100.100.100/24" "nexthop: $STATIC_PORT_IP"; then
+  if _cb_delete_put_ok "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" "$data"; then
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -106,7 +101,7 @@ del_volume_group() {
     return 0
   fi
   local _vn="${VOLUME_GROUP_NAME:-}" _vi="${VOLUME_GROUP_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group" "$_vn" "$_vi" "볼륨 그룹 이름" "볼륨 그룹 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group" "$_vn" "$_vi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-groups" "{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_ID VOLUME_GROUP_NAME
     return 0
@@ -122,7 +117,7 @@ del_volume_group_type() {
     return 0
   fi
   local _vn="${VOLUME_GROUP_TYPE_NAME:-}" _vi="${VOLUME_GROUP_TYPE_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group Type" "$_vn" "$_vi" "타입 이름" "타입 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group Type" "$_vn" "$_vi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-group-types" "{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
     return 0
@@ -139,7 +134,7 @@ del_qa_volume_type_or_skip() {
     return 0
   fi
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_prec_deleted_resource_line "QA Volume Type" "${QA_VOLUME_TYPE_NAME:-}" "$_id" "볼륨 타입 이름" "볼륨 타입 ID"
+    _cb_prec_deleted_resource_line "QA Volume Type" "${QA_VOLUME_TYPE_NAME:-}" "$_id" "Name" "ID"
   }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$_id\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
@@ -156,7 +151,7 @@ del_keypair() {
     return 0
   fi
   local _kn="${KEYPAIR_NAME:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Keypair" "$_kn" "" "키페어 이름"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "" "$_kn" "" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/keypairs" "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"; then
     rm -f "./${KEYPAIR_NAME}.pem"
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" KEYPAIR_NAME
@@ -173,7 +168,7 @@ del_flavor() {
     return 0
   fi
   local _fn="${FLAVOR_NAME:-}" _fi="${FLAVOR_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" FLAVOR_ID FLAVOR_NAME
     return 0
@@ -189,7 +184,7 @@ del_mig_flavor() {
     return 0
   fi
   local _fn="${MIG_FLAVOR_NAME:-}" _fi="${MIG_FLAVOR_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Migration Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Migration Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" MIG_FLAVOR_ID MIG_FLAVOR_NAME
     return 0
@@ -205,7 +200,7 @@ del_nonstop_flavor() {
     return 0
   fi
   local _fn="${NONSTOP_FLAVOR_NAME:-}" _fi="${NONSTOP_FLAVOR_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Non-Stop Flavor" "$_fn" "$_fi" "Flavor 이름" "Flavor ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Non-Stop Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
     return 0
@@ -221,8 +216,10 @@ del_static_port() {
     return 0
   fi
   local _pn="${PORT_NAME:-}" _pi="${PORT_ID:-}" _px="${STATIC_PORT_IP:-}"
-  local _show="${_pn:+"$_pn, "}IP=${_px:-?}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Port" "$_show" "$_pi" "포트(이름·IP)" "포트 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() {
+    _cb_prec_deleted_resource_line "" "$_pn" "$_pi" "Name" "ID"
+    [[ -n "${_px:-}" && "${_px}" != "null" ]] && cb_delete_result_pair "IP" "$_px"
+  }
   if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$PORT_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" PORT_ID PORT_NAME STATIC_PORT_IP
     return 0
@@ -238,7 +235,7 @@ del_additional_static_port() {
     return 0
   fi
   local _pn="${ADDITIONAL_PORT_NAME:-}" _pi="${ADDITIONAL_PORT_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "추가 STATIC Port" "$_pn" "$_pi" "포트 이름" "포트 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "추가 STATIC Port" "$_pn" "$_pi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
     return 0
@@ -259,7 +256,7 @@ del_router_static_interface() {
   fi
   local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_prec_deleted_resource_line "Router interface (STATIC subnet)" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"
+    _cb_prec_deleted_resource_line "Router interface (STATIC subnet)" "$_sn" "$_si" "Name" "ID"
   }
   if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$STATIC_SUBNET_ID\"}"; then
     return 0
@@ -280,7 +277,7 @@ del_router_dhcp_interface() {
   fi
   local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_prec_deleted_resource_line "Router interface (DHCP subnet)" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"
+    _cb_prec_deleted_resource_line "Router interface (DHCP subnet)" "$_sn" "$_si" "Name" "ID"
   }
   if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$DHCP_SUBNET_ID\"}"; then
     return 0
@@ -296,7 +293,7 @@ del_router() {
     return 0
   fi
   local _rn="${ROUTER_NAME:-}" _ri="${ROUTER_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Router" "$_rn" "$_ri" "라우터 이름" "라우터 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Router" "$_rn" "$_ri" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" ROUTER_ID ROUTER_NAME
     return 0
@@ -312,7 +309,7 @@ del_dhcp_subnet() {
     return 0
   fi
   local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Subnet" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Subnet" "$_sn" "$_si" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" DHCP_SUBNET_ID DHCP_SUBNET_NAME
     return 0
@@ -328,7 +325,7 @@ del_static_subnet() {
     return 0
   fi
   local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Subnet" "$_sn" "$_si" "서브넷 이름" "서브넷 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Subnet" "$_sn" "$_si" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" STATIC_SUBNET_ID STATIC_SUBNET_NAME
     return 0
@@ -344,7 +341,7 @@ del_dhcp_network() {
     return 0
   fi
   local _nn="${DHCP_NETWORK_NAME:-}" _ni="${DHCP_NETWORK_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "네트워크 이름" "네트워크 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" DHCP_NETWORK_ID DHCP_NETWORK_NAME
     return 0
@@ -360,7 +357,7 @@ del_static_network() {
     return 0
   fi
   local _nn="${STATIC_NETWORK_NAME:-}" _ni="${STATIC_NETWORK_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "네트워크 이름" "네트워크 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" STATIC_NETWORK_ID STATIC_NETWORK_NAME
     return 0
@@ -376,7 +373,7 @@ del_security_group() {
     return 0
   fi
   local _gn="${SG_NAME:-}" _gi="${SG_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Security Group" "$_gn" "$_gi" "그룹 이름" "보안 그룹 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Security Group" "$_gn" "$_gi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}"; then
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" SG_ID SG_NAME
     return 0
@@ -385,7 +382,7 @@ del_security_group() {
   return 1
 }
 
-# ids: 변수마다 파일에서 마지막 export 한 줄만 제거(위쪽 옛 블록의 동일 변수명은 유지).
+# 파일 역순 출력(tac 없으면 awk).
 _cb_prec_tac_file() {
   if command -v tac >/dev/null 2>&1; then
     tac "$1"
@@ -394,6 +391,7 @@ _cb_prec_tac_file() {
   fi
 }
 
+# stdin 역순 출력.
 _cb_prec_tac_stdin() {
   if command -v tac >/dev/null 2>&1; then
     tac
@@ -402,6 +400,7 @@ _cb_prec_tac_stdin() {
   fi
 }
 
+# ids에서 지정 변수의 «맨 아래 export 한 줄»만 제거 후 셸 변수 unset.
 _cb_prec_remove_last_exports_for_vars() {
   local ids_file="${1:-}"
   shift
@@ -438,7 +437,7 @@ _cb_prec_remove_last_exports_for_vars() {
   done
 }
 
-# 사전조건 블록에 export가 없으면 구분선·제목·선행 빈 줄 제거(Nova/Cinder 블록은 제외).
+# 사전조건 리소스 블록에 export가 없으면 구분선·제목·앞 빈 줄 제거.
 _cb_prec_delete_cleanup_precondition_block_headers() {
   local f="${1:-}"
   [[ -n "$f" && -f "$f" ]] || return 0
@@ -495,7 +494,7 @@ _cb_prec_delete_cleanup_precondition_block_headers() {
   mv -f "$_tmp" "$f"
 }
 
-# 로그·ids·try_step·요약·Enter
+# 로그·try_step 삭제·ids 정리·요약·Enter(배치 시 조건부).
 delete_preconditions_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -552,15 +551,15 @@ delete_preconditions_resources() {
   exec 1>&3 2>&4 3>&- 4>&-
 
   if [[ $fail -eq 0 ]]; then
-    # CUSTOMER 볼륨 타입(ids만)·전체 성공 시에만 제거 후 빈 블록 헤더 정리
+    # 성공 시에만 CUSTOMER 볼륨 타입 export 제거·빈 사전조건 블록 헤더 정리
     _cb_prec_remove_last_exports_for_vars "$IDS_FILE" CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
     _cb_prec_delete_cleanup_precondition_block_headers "$IDS_FILE"
   fi
 
   cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}"
 
-  # 배치(CB_BATCH_DELETE_RESOURCES)일 때 Enter 생략
-  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
+  # 비배치 또는 배치 마지막 단계만 Enter(로그 확인·메뉴 clear 전 대기).
+  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi
 
@@ -570,7 +569,7 @@ delete_preconditions_resources() {
   return 1
 }
 
-# 직접 실행 시 엔트리
+# 스크립트 직접 실행 시 메인 진입.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   delete_preconditions_resources
 fi

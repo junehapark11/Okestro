@@ -146,6 +146,7 @@ select_contrabass_image() {
     esac
     if [[ -n "$manual_id" ]]; then
       export IMAGE_ID="$manual_id"
+      unset IMAGE_NAME 2>/dev/null || true
       return 0
     fi
     return 1
@@ -181,6 +182,7 @@ select_contrabass_image() {
     esac
     if [[ -n "$manual_id" ]]; then
       export IMAGE_ID="$manual_id"
+      unset IMAGE_NAME 2>/dev/null || true
       return 0
     fi
     return 1
@@ -240,6 +242,11 @@ select_contrabass_image() {
 
   if [[ -n "$selected_id" ]]; then
     export IMAGE_ID="$selected_id"
+    if [[ -n "${selected_name:-}" && "${selected_name}" != "${selected_id}" ]]; then
+      export IMAGE_NAME="$selected_name"
+    else
+      unset IMAGE_NAME 2>/dev/null || true
+    fi
     return 0
   fi
   return 1

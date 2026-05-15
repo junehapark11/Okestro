@@ -2,6 +2,16 @@
 # local total/success/fail/failed_steps 와 같은 스코프 필요.
 # 인자: (tc_id step_title cmd…) 또는 (step_title cmd…) — 후자는 tc_id 가 "-" 로 처리
 # 선행: SCRIPT_DIR, _ROOT, ui_divider, cb_token_refresh.sh
+# 토큰 실패 시 cb_step_fail_reason 사용(선택): cb_step_report.inc.sh 한 번 source
+
+_cb_try_step_source_report_once() {
+  [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]] && return 0
+  [[ "${_CB_TRY_STEP_REPORT_LOADED:-}" == "1" ]] && return 0
+  [[ -n "${SCRIPT_DIR:-}" && -f "$SCRIPT_DIR/cb_step_report.inc.sh" ]] || return 0
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_step_report.inc.sh" || return 0
+  _CB_TRY_STEP_REPORT_LOADED=1
+}
 
 _cb_try_step_invoke_tc_report_hook() {
   declare -F cb_try_step_tc_report_hook >/dev/null 2>&1 || return 0
@@ -59,6 +69,9 @@ try_step() {
   ui_divider thin
   ((total++))
 
+  _cb_try_step_source_report_once
+
+  # CB_CREATE_VERBOSE_TOKEN=true 권장. 구형: PRECONDITIONS_VERBOSE_TOKEN
   local verbose_token="${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}"
   if [[ "$verbose_token" == "true" ]]; then
     unset TOKEN_QUIET TOKEN_LOG_QUIET 2>/dev/null || true
@@ -68,6 +81,14 @@ try_step() {
   if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
     echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
     echo "   원인: 토큰 확인 실패"
+    if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then
+      cb_step_fail_reason "$tc_id" "$step_title" "토큰 확인 실패" \
+        "cb_token_refresh.sh ensure_valid_token 실패 (로그 참조)"
+    else
+      echo "❌ FAIL | $tc_id | $step_title"
+      echo "   원인: 토큰 확인 실패"
+      echo ""
+    fi
     ((fail++))
     if [[ "$tc_id" == "-" ]]; then
       failed_steps+=("$step_title")
@@ -89,6 +110,14 @@ try_step() {
     else
       echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
       echo "   원인: 토큰 발급 실패"
+      if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then
+        cb_step_fail_reason "$tc_id" "$step_title" "토큰 발급 실패" \
+          "cb_token_refresh.sh issue 실패 (로그 참조)"
+      else
+        echo "❌ FAIL | $tc_id | $step_title"
+        echo "   원인: 토큰 발급 실패"
+        echo ""
+      fi
       ((fail++))
       if [[ "$tc_id" == "-" ]]; then
         failed_steps+=("$step_title")

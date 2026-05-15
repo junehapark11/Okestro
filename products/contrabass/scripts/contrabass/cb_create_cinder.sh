@@ -138,7 +138,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -206,7 +206,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -284,7 +284,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -343,7 +343,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -384,7 +384,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -423,7 +423,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -484,7 +484,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -543,7 +543,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -599,7 +599,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -649,7 +649,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -689,7 +689,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -724,7 +724,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -770,7 +770,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -878,7 +878,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -927,7 +927,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -973,7 +973,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -1001,7 +1001,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -1042,7 +1042,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -1078,7 +1078,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -1159,7 +1159,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi
@@ -1216,7 +1216,7 @@ create_cinder_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "$rc" "$msg"
+      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       cb_step_dump_json "$resp"
       return 1
     fi

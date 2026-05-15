@@ -18,6 +18,7 @@ fi
 source "$SCRIPT_DIR/cb_create_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
+export CB_STEP_FAIL_HTTP_CAUSE='삭제 API 호출 실패'
 
 # ids.contrabass.env: 변수마다 *파일에서 마지막에 나온* export 한 줄만 제거(cb_delete_preconditions.sh 와 동일).
 _cb_ids_tac_file() {
@@ -72,22 +73,17 @@ _cb_ids_remove_last_exports_for_vars() {
   done
 }
 
-# 삭제 API 성공 시 PASS 직전에 출력(🗑️). $4·$5 = 첫·둘째 필드 라벨(생략 시 이름 / ID).
+# 삭제 API 성공 시 PASS 직전에 출력. $4·$5 = 첫·둘째 필드 라벨(생략 시 Name / ID).
 _cb_nova_deleted_resource_line() {
-  local _label="${1:?}"
-  local _v1="${2:-}"
-  local _v2="${3:-}"
-  local _l1="${4:-이름}"
+  local _v1="${2:-}" _v2="${3:-}"
+  local _l1="${4:-Name}"
   local _l2="${5:-ID}"
-  echo ""
-  echo "🗑️ 제거 완료: $_label"
   if [[ -n "$_v1" && "$_v1" != "null" ]]; then
-    echo "   ${_l1}: $_v1"
+    cb_delete_result_pair "$_l1" "$_v1"
   fi
-  if [[ -n "$_v2" && "$_v2" != "null" ]]; then
-    echo "   ${_l2}: $_v2"
+  if [[ -n "$_v2" && "$_v2" != "null" && "$_v2" != "${_v1:-}" ]]; then
+    cb_delete_result_pair "$_l2" "$_v2"
   fi
-  echo ""
 }
 
 # 볼륨 상태 확인 및 AVAILABLE 대기 (선행: try_step 가 CURL_OPTS 설정)
@@ -161,7 +157,7 @@ del_nova_instance1() {
   fi
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 1 (DHCP)" "$id" "" "인스턴스 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${INSTANCE_NAME1:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE1_ID INSTANCE_NAME1 INSTANCE1_VOLUME_ID
     echo -n "⏳ 인스턴스 삭제 대기 중..."
@@ -183,7 +179,7 @@ del_nova_instance2() {
   fi
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 2 (STATIC)" "$id" "" "인스턴스 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${INSTANCE_NAME2:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE2_ID INSTANCE_NAME2
     echo -n "⏳ 인스턴스 삭제 대기 중..."
@@ -205,7 +201,7 @@ del_nova_instance3() {
   fi
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "Instance 3 (NONSTOP)" "$id" "" "인스턴스 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${INSTANCE_NAME3:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_INSTANCE3_ID INSTANCE_NAME3
     echo -n "⏳ 인스턴스 삭제 대기 중..."
@@ -227,7 +223,7 @@ del_nova_snap_instance() {
   fi
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "스냅샷 인스턴스" "$id" "" "인스턴스 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${SNAP_INSTANCE_NAME:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" NOVA1_SNAP_INSTANCE_ID VOL_NOVA1_SNAP_INSTANCE_ID SNAP_INSTANCE_NAME VOL_SNAP_INSTANCE_NAME
     echo -n "⏳ 인스턴스 삭제 대기 중..."
@@ -258,7 +254,8 @@ del_nova_batch_instances() {
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "배치 그룹 인스턴스" "${BATCH_ALL_INSTANCE_IDS:-}" "" "인스턴스 ID 목록"
+    cb_delete_result_pair "Result" "배치 그룹 인스턴스 삭제"
+    cb_delete_result_pair "Instance IDs" "${BATCH_ALL_INSTANCE_IDS:-}"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_ALL_INSTANCE_IDS BATCH_INSTANCE_ID BATCH_INSTANCE_NAME
@@ -281,7 +278,7 @@ del_nova_instance_snapshot_image() {
   fi
   local url="$DOMAIN/compute/images"
   local data="{\"imageIds\":[\"$id\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "인스턴스 스냅샷(이미지)" "$id" "" "이미지 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_ID VOLUME_SNAPSHOT_ID
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -299,7 +296,7 @@ del_nova_backup_snapshot() {
   fi
   local url="$DOMAIN/compute/images"
   local data="{\"imageIds\":[\"$BACKUP_SNAPSHOT_ID\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "백업 스케줄 스냅샷" "$BACKUP_SNAPSHOT_ID" "" "이미지 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$BACKUP_SNAPSHOT_ID" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BACKUP_SNAPSHOT_ID
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -318,7 +315,7 @@ del_nova_backup_volume_snapshot() {
   local url="$DOMAIN/block-storage/volumes/snapshots"
   local data="{\"snapshotIds\":[\"$BACKUP_VOLUME_SNAPSHOT_ID\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "백업 스케줄 볼륨 스냅샷" "${BACKUP_VOLUME_SNAPSHOT_ID:-}" "$BACKUP_VOLUME_SNAPSHOT_ID" "스냅샷 ID"
+    _cb_nova_deleted_resource_line "" "-" "$BACKUP_VOLUME_SNAPSHOT_ID" "Name" "ID"
   }
   if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BACKUP_VOLUME_SNAPSHOT_ID
@@ -338,7 +335,7 @@ del_nova_auto_volume_snapshot() {
   local url="$DOMAIN/block-storage/volumes/snapshots"
   local data="{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "인스턴스 스냅샷 자동 생성 볼륨 스냅샷" "${SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID:-}" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "스냅샷 ID"
+    _cb_nova_deleted_resource_line "" "-" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "Name" "ID"
   }
   if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
@@ -364,7 +361,7 @@ del_nova_snapshot_source_volume() {
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "인스턴스 스냅샷 원본 볼륨" "${SNAPSHOT_SOURCE_VOLUME_ID:-}" "$vid" "볼륨 ID"
+    _cb_nova_deleted_resource_line "" "-" "$vid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" SNAPSHOT_SOURCE_VOLUME_ID
@@ -390,7 +387,7 @@ del_nova_instance2_volume() {
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "Instance 2 볼륨" "${INSTANCE2_VOLUME_ID:-}" "$vid" "볼륨 ID"
+    _cb_nova_deleted_resource_line "" "-" "$vid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" INSTANCE2_VOLUME_ID
@@ -409,7 +406,7 @@ del_nova_server_group() {
   fi
   local url="$DOMAIN/compute/server-groups"
   local data="{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "배치 그룹" "${BATCH_GROUP_NAME:-}" "$BATCH_GROUP_ID" "그룹 이름" "그룹 ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${BATCH_GROUP_NAME:-}" "$BATCH_GROUP_ID" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     _cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_GROUP_ID BATCH_GROUP_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
