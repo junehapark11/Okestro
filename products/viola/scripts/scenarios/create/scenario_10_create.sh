@@ -351,7 +351,7 @@ scen10_1(){
 
         # DOMAIN(.../v1/k8s)은 그대로 두고, endpoint에 image-registry 경로만 붙임
         local harbor_prefix="/image-registry/0/project"
-        local image_name="nginx"
+        local image_name="mariadb"
         local check_success=false
         local http_code="" http_code_lib=""
         local body="" body_lib=""
