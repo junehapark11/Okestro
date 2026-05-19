@@ -359,6 +359,7 @@ EOF
           source ./common/env.sh
           source ./contrabass_3.0.4/cb_select_provider.sh
           source ./contrabass_3.0.4/cb_select_project.sh
+          source ./contrabass_3.0.4/cb_apply_unlimited_quota.sh
           if [[ -z "${PROVIDER_ID:-}" ]]; then
             echo ""
             echo "📌 공급자(PROVIDER_ID)가 없습니다. 먼저 공급자를 선택합니다."
@@ -392,6 +393,9 @@ EOF
           _cb_write_env_var PROJECT_ID "$PROJECT_ID"
           echo "→ env.sh에 PROJECT_ID 반영됨"
           echo ""
+          source ./common/env.sh
+          prompt_apply_unlimited_quota_optional
+          echo ""
           read -rp "Press Enter to continue..." _
           ;;
         5)
@@ -416,7 +420,6 @@ EOF
           fi
           source ./common/env.sh
           source ./contrabass_3.0.4/cb_select_image.sh
-          source ./contrabass_3.0.4/cb_apply_unlimited_quota.sh
           echo ""
           echo "📌 이미지 선택"
           if ! select_contrabass_image; then
@@ -431,8 +434,6 @@ EOF
           fi
           _cb_write_env_var IMAGE_ID "$IMAGE_ID"
           echo "→ env.sh에 IMAGE_ID 반영됨"
-          echo ""
-          prompt_apply_unlimited_quota_optional
           echo ""
           read -rp "Press Enter to continue..." _
           ;;
@@ -529,6 +530,9 @@ EOF
             _write_env_var PROJECT_ID "$PROJECT_ID"
             echo "→ env.sh에 PROJECT_ID 반영됨"
             echo ""
+            source ./common/env.sh
+            prompt_apply_unlimited_quota_optional
+            echo ""
             echo "📌 3/3 이미지 선택"
             if ! select_contrabass_image; then
               rc=$?
@@ -542,8 +546,6 @@ EOF
             fi
             _write_env_var IMAGE_ID "$IMAGE_ID"
             echo "→ env.sh에 IMAGE_ID 반영됨"
-            echo ""
-            prompt_apply_unlimited_quota_optional
             echo ""
           fi
           # 토큰 데몬은 이미 선택 단계 전에 시작됨 (유효한 토큰 사용)
