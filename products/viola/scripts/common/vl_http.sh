@@ -75,7 +75,10 @@ else
         [[ -z "$root" || ! -d "$root" ]] && return 1
         [[ -f "$root/env_check.sh" ]] && . "$root/env_check.sh" 2>/dev/null || true
         [[ -r "$root/http.sh" ]] && _vl_source_lib "$root/http.sh" || return 1
-        [[ "${LIB_TOKEN_LOADED:-}" != "true" && -r "$root/token.sh" ]] && _vl_source_lib "$root/token.sh" 2>/dev/null || true
+        if ! declare -f reload_bearer_token &>/dev/null && [[ -r "$root/token.sh" ]]; then
+            [[ "${LIB_TOKEN_LOADED:-}" == "true" ]] && unset LIB_TOKEN_LOADED
+            _vl_source_lib "$root/token.sh" 2>/dev/null || true
+        fi
         declare -f http_request &>/dev/null
     }
     if [[ -n "$_VH_LIB_ROOT" ]]; then
@@ -96,6 +99,16 @@ else
         echo "❌ vl_http: lib/http.sh 로드 실패 (LIB_ROOT=${LIB_ROOT:-없음}). lib 인코딩(CRLF→LF) 후 재시도: sed -i 's/\\r$//' \"\$LIB_ROOT\"/*.sh" >&2
     fi
     unset -f _vl_try_load 2>/dev/null || true
+fi
+# main.sh 등에서 export된 LIB_TOKEN_LOADED만 있는 서브셸(bash script)에서는 함수가 없음 → token.sh 재로드
+if ! declare -f reload_bearer_token &>/dev/null && [[ -n "${LIB_ROOT:-}" && -r "${LIB_ROOT}/token.sh" ]]; then
+    unset LIB_TOKEN_LOADED 2>/dev/null || true
+    if declare -f _vl_source_lib &>/dev/null; then
+        _vl_source_lib "${LIB_ROOT}/token.sh" 2>/dev/null || true
+    else
+        # shellcheck source=/dev/null
+        . "${LIB_ROOT}/token.sh" 2>/dev/null || true
+    fi
 fi
 unset -f _vl_source_lib 2>/dev/null || true
 

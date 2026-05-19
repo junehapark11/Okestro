@@ -283,6 +283,34 @@ scenario_10_mariadb_helm_create() {
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
 
+# Harbor image-registry API 응답 로그 (단계별 구분용)
+scen10_harbor_print_api() {
+  local label="$1" http_code="$2" body="$3"
+  local _succ _rcode _msg
+  echo ""
+  echo "  ── ${label} ──"
+  _succ=$(echo "$body" | jq -r '.success // "-"' 2>/dev/null)
+  _rcode=$(echo "$body" | jq -r '.resultCode // "-"' 2>/dev/null)
+  _msg=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
+  echo "     HTTP ${http_code}  |  success=${_succ}  |  resultCode=${_rcode}"
+  [[ -n "$_msg" ]] && echo "     message: ${_msg}"
+}
+
+# artifacts GET: .../project/{charts|library}/repository/artifacts?repositoryName=...
+scen10_harbor_fetch_artifacts() {
+  local harbor_prefix="$1" project="$2" image_name="$3" step_label="$4"
+  local _ep="${harbor_prefix}/${project}/repository/artifacts?repositoryName=${image_name}"
+  local _resp _code _body
+  _resp=$(api_get_with_status "$_ep" "${step_label}")
+  parse_api_response "$_resp"
+  _code="$API_PARSE_HTTP_CODE"
+  _body="$API_PARSE_RESPONSE_BODY"
+  scen10_harbor_print_api "${project} · GET ${_ep}" "$_code" "$_body"
+  SCEN10_HARBOR_ART_CODE="$_code"
+  SCEN10_HARBOR_ART_BODY="$_body"
+  [[ "$_code" =~ ^(200|201|202)$ ]]
+}
+
 scen10_1(){
     # Step 1: mariabd helm chart 이미지 추가 및 확인
     echo "📋 1. (INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
@@ -314,118 +342,134 @@ scen10_1(){
 
     echo ""
 
-    # Step 1-2: Harbor에 mariadb 차트(21.0.6, 21.0.7) 존재 확인 (POST)
+    # Step 1-2: Harbor에 mariadb 차트(21.0.6, 21.0.7) 존재 확인 (GET: image-registry)
     if [[ "$stage1_ok" == true ]]; then
         ((step_count++))
-        local step_name="1-2. [AT-VLA-S10-001] Harbor mariadb 아티팩트 확인 (POST)"
+        local step_name="1-2. [AT-VLA-S10-001] Harbor mariadb 아티팩트 확인 (GET)"
         echo "📋 $step_name"
         start_step_timer "$step_name"
 
-     # DOMAIN을 Harbor API로 일시 변경 (/v1/viola/admin/v1/harbor/artifact/list)
-     local original_DOMAIN="$DOMAIN"
-     local base_for_api="${DOMAIN%%/v1*}"
-     [[ -z "$base_for_api" ]] && base_for_api="$DOMAIN"
-     local harbor_artifact_url="$base_for_api/v1/viola/admin/v1/harbor/artifact/list"
-     export DOMAIN="$harbor_artifact_url"
+        # DOMAIN(.../v1/k8s)은 그대로 두고, endpoint에 image-registry 경로만 붙임
+        local harbor_prefix="/image-registry/0/project"
+        local image_name="nginx"
+        local check_success=false
+        local http_code="" http_code_lib=""
+        local body="" body_lib=""
+        local ok_charts="" ok_lib=""
+        local has_path_charts=false
+        local has_path_lib=false
+        local versions_charts=""
+        local versions_lib=""
 
-     # 요청 데이터 (charts, library 모두 확인)
-     local req='{"projectName":"charts","imageName":"mariadb"}'
-     local req_lib='{"projectName":"library","imageName":"mariadb"}'
+        echo -e "\n  ▶ Harbor image-registry 조회 (repository: ${image_name}) \n"
 
-      # charts 조회 (공통 파서 포함: HTTP/success/resultCode/message 출력)
-      call_api_post_with_parsing "" "$req" "$step_name (charts)"
-      local http_code="$LAST_HTTP_CODE"
-      local body="$LAST_RESPONSE_BODY"
-      
-      # 응답 요약(화살표 표기 - jq 실패해도 기본값으로 출력)
-      local _succ_c _rcode_c _msg_c
-      _succ_c=$(echo "$body" | jq -r '.success // "-"' 2>/dev/null)
-      _rcode_c=$(echo "$body" | jq -r '.resultCode // "-"' 2>/dev/null)
-      _msg_c=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
-      echo "    -> HTTP $http_code, success=${_succ_c}, resultCode=${_rcode_c}"
-      [[ -n "$_msg_c" ]] && echo "    -> message=${_msg_c}"
+        # 프로젝트 목록
+        local proj_resp
+        proj_resp=$(api_get_with_status "${harbor_prefix}" "$step_name (projects)")
+        parse_api_response "$proj_resp"
+        local proj_code="$API_PARSE_HTTP_CODE"
+        local proj_body="$API_PARSE_RESPONSE_BODY"
+        scen10_harbor_print_api "projects · GET ${harbor_prefix}" "$proj_code" "$proj_body"
 
-      # library 조회 (공통 파서 포함: HTTP/success/resultCode/message 출력)
-      call_api_post_with_parsing "" "$req_lib" "$step_name (library)"
-       local http_code_lib="$LAST_HTTP_CODE"
-       local body_lib="$LAST_RESPONSE_BODY"
-       # 응답 요약(화살표 표기 - jq 실패해도 기본값으로 출력)
-       local _succ_l _rcode_l _msg_l
-       _succ_l=$(echo "$body_lib" | jq -r '.success // "-"' 2>/dev/null)
-       _rcode_l=$(echo "$body_lib" | jq -r '.resultCode // "-"' 2>/dev/null)
-       _msg_l=$(echo "$body_lib" | jq -r '.message // empty' 2>/dev/null)
-       echo "    -> HTTP $http_code_lib, success=${_succ_l}, resultCode=${_rcode_l}"
-       [[ -n "$_msg_l" ]] && echo "    -> message=${_msg_l}"
+        for _harbor_project in charts library; do
+            echo -e "\n  ▶ 프로젝트: ${_harbor_project}"
+            local _repos_resp _repos_code _repos_body _art_code _art_body
 
-      # DOMAIN 복구
-      export DOMAIN="$original_DOMAIN"
-      local check_success=false
+            _repos_resp=$(api_get_with_status "${harbor_prefix}/${_harbor_project}/repositories" "$step_name (${_harbor_project}/repositories)")
+            parse_api_response "$_repos_resp"
+            _repos_code="$API_PARSE_HTTP_CODE"
+            _repos_body="$API_PARSE_RESPONSE_BODY"
+            scen10_harbor_print_api "${_harbor_project} · GET ${harbor_prefix}/${_harbor_project}/repositories" "$_repos_code" "$_repos_body"
 
-      # 유효성: charts (HTTP 2xx면 success 필드가 없어도 계속 진행)
-      local ok_charts=""
-      if [[ "$http_code" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$body" | jq -e . >/dev/null 2>&1; then
-          ok_charts=$(echo "$body" | jq -r '.success // empty')
-          [[ -z "$ok_charts" ]] && ok_charts="true"
-      fi
+            local _art_ep="${harbor_prefix}/${_harbor_project}/repository/artifacts?repositoryName=${image_name}"
+            echo -e "\n     · artifacts API:"
+            echo "       ${DOMAIN%/}${_art_ep}"
 
-      # 유효성: library (HTTP 2xx면 success 필드가 없어도 계속 진행)
-      local ok_lib=""
-      if [[ "$http_code_lib" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$body_lib" | jq -e . >/dev/null 2>&1; then
-          ok_lib=$(echo "$body_lib" | jq -r '.success // empty')
-          [[ -z "$ok_lib" ]] && ok_lib="true"
-      fi
+            scen10_harbor_fetch_artifacts "$harbor_prefix" "$_harbor_project" "$image_name" "$step_name (${_harbor_project}/artifacts)" || true
+            _art_code="$SCEN10_HARBOR_ART_CODE"
+            _art_body="$SCEN10_HARBOR_ART_BODY"
 
-      echo ""
-    
-     # 경로/버전 수집
-     local has_path_charts=false
-     local has_path_lib=false
-     local versions_charts=""
-     local versions_lib=""
-      if [[ "$ok_charts" == "true" ]]; then
-          has_path_charts=$(echo "$body" | jq -r '
-            [ ((.data // .list // .content // [])[] | select((.type // "") == "CHART"))
-              | ( .addition_links // {} | to_entries[]? | .value.href // "" )
-              | contains("/projects/charts/repositories/mariadb/")
-            ] | any')
-          versions_charts=$(echo "$body" | jq -r '((.data // .list // .content // [])[] | select((.type // "") == "CHART")) | [(.tags[]?.name // empty), (.extra_attrs.version // empty), (.annotations["org.opencontainers.image.version"] // empty)] | .[]' | sort -u)
-           # 버전-sha 출력
-          echo "   - charts 프로젝트 아티팩트(버전, sha):"
-          echo "$body" | jq -r '((.data // .list // .content // [])[] | select((.type // "") == "CHART")) | [(.extra_attrs.version // .annotations["org.opencontainers.image.version"] // (.tags[0].name // "-")), (.digest // "-")] | @tsv' | while IFS=$'\t' read -r v dg; do
-               echo "     · $v  ($dg)"
-           done
-      fi
+            local _ok="" _has_path=false
+            if [[ "$_art_code" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$_art_body" | jq -e . >/dev/null 2>&1; then
+                _ok=$(echo "$_art_body" | jq -r '.success // empty' 2>/dev/null)
+                [[ -z "$_ok" || "$_ok" == "null" ]] && _ok="true"
+                local _data_len
+                _data_len=$(echo "$_art_body" | jq -r '(.data // []) | length' 2>/dev/null)
+                [[ "${_data_len:-0}" -gt 0 ]] && _has_path=true
+            fi
 
-      if [[ "$ok_lib" == "true" ]]; then
-          has_path_lib=$(echo "$body_lib" | jq -r '
-            [ ((.data // .list // .content // [])[] )
-              | ( .addition_links // {} | to_entries[]? | .value.href // "" )
-              | contains("/projects/library/repositories/mariadb/")
-            ] | any')
-          versions_lib=$(echo "$body_lib" | jq -r '((.data // .list // .content // [])[]) | [(.tags[]?.name // empty), (.extra_attrs.version // empty), (.annotations["org.opencontainers.image.version"] // empty)] | .[]' | sort -u)
-           echo "   - library 프로젝트 아티팩트(버전, sha):"
-          echo "$body_lib" | jq -r '((.data // .list // .content // [])[]) | [(.extra_attrs.version // .annotations["org.opencontainers.image.version"] // (.tags[0].name // "-")), (.digest // "-")] | @tsv' | while IFS=$'\t' read -r v dg; do
-               echo "     · $v  ($dg)"
-           done
-      fi
+            if [[ "$_harbor_project" == "charts" ]]; then
+                http_code="$_art_code"
+                body="$_art_body"
+                ok_charts="$_ok"
+                has_path_charts="$_has_path"
+                if [[ "$_ok" == "true" ]]; then
+                    versions_charts=$(echo "$_art_body" | jq -r '
+                      ((.data // [])[] | select((.type // "") == "CHART")) |
+                      [
+                        (.architecture.chartVersion // empty),
+                        (.tags[]?.name // empty)
+                      ] | .[]' 2>/dev/null | sort -u)
 
-     # 통합 판정: 경로가 charts 또는 library에서 확인되고, 21.0.6/21.0.7이 모두 존재
-     local has_path_any="false"
-     if [[ "$has_path_charts" == "true" || "$has_path_lib" == "true" ]]; then has_path_any="true"; fi
+                    echo -e "\n     · charts / ${image_name} 아티팩트 (chartVersion, digest):"
+                    echo "$_art_body" | jq -r '
+                      (.data // [])[] | select((.type // "") == "CHART") |
+                      [
+                        (.architecture.chartVersion // (.tags[0].name // "-")),
+                        (.digest // "-")
+                      ] | @tsv' 2>/dev/null | while IFS=$'\t' read -r v dg; do
+                        echo "       · $v  ($dg)"
+                    done
+                fi
+            else
+                http_code_lib="$_art_code"
+                body_lib="$_art_body"
+                ok_lib="$_ok"
+                has_path_lib="$_has_path"
+                if [[ "$_ok" == "true" ]]; then
+                    versions_lib=$(echo "$_art_body" | jq -r '
+                      ((.data // [])[]) |
+                      [
+                        (.architecture.chartVersion // empty),
+                        (.tags[]?.name // empty)
+                      ] | .[]' 2>/dev/null | sort -u)
+                    
+                    echo -e "\n     · library / ${image_name} 아티팩트 (chartVersion·tag, digest):"
+                    echo "$_art_body" | jq -r '
+                      (.data // [])[] |
+                      [
+                        (.architecture.chartVersion // (.tags[0].name // "-")),
+                        (.digest // "-")
+                      ] | @tsv' 2>/dev/null | while IFS=$'\t' read -r v dg; do
+                        echo "       · $v  ($dg)"
+                    done
+                fi
+            fi
+        done
 
-     local versions_combined=$(printf "%s\n%s\n" "$versions_charts" "$versions_lib" | sort -u)
-     local v606=$(echo "$versions_combined" | grep -E '^21\.0\.6$' || true)
-     local v607=$(echo "$versions_combined" | grep -E '^21\.0\.7$' || true)
-     if [[ "$has_path_any" == "true" && -n "$v606" && -n "$v607" ]]; then
-         echo "  ✅ charts/library 경로 및 버전 확인"
-         check_success=true
-     else
-         echo "  ❌ 아티팩트 확인 실패: 경로 또는 버전 누락"
-         echo "   - has_path(charts): $has_path_charts, has_path(library): $has_path_lib"
-         echo "   - detected versions (combined):"
-         echo "$versions_combined" | sed 's/^/     · /'
-     fi
+        echo -e "\n  ── 검증 결과 ── \n"
 
+        local has_path_any="false"
+        if [[ "$has_path_charts" == "true" || "$has_path_lib" == "true" ]]; then has_path_any="true"; fi
+        local versions_combined
+        versions_combined=$(printf "%s\n%s\n" "$versions_charts" "$versions_lib" | sort -u)
+        local v606 v607
+        v606=$(echo "$versions_combined" | grep -E '^21\.0\.6$' || true)
+        v607=$(echo "$versions_combined" | grep -E '^21\.0\.7$' || true)
+        if [[ "$has_path_any" == "true" && -n "$v606" && -n "$v607" ]]; then
+            echo -e "\n  ✅ charts/library mariadb 아티팩트 및 버전(21.0.6, 21.0.7) 확인\n"
+            check_success=true
+        else
+            echo -e "\n  ❌ 아티팩트 확인 실패: 경로 또는 버전 누락\n"
+            echo "     has_path(charts) : $has_path_charts"
+            echo "     has_path(library): $has_path_lib"
+            echo "     detected versions (combined):"
+            if [[ -n "$(echo "$versions_combined" | sed '/^$/d')" ]]; then
+                echo "$versions_combined" | sed '/^$/d' | sed 's/^/     · /'
+            else
+                echo "     · (없음)"
+            fi
+        fi
         if [[ "$check_success" == "true" ]]; then
             record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             ((success_count++))

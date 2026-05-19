@@ -9,6 +9,7 @@
         "resources": [
             "configmaps",
             "persistentvolumeclaims",
+            "persistentvolumes",
             "pods",
             "replicationcontrollers",
             "secrets",

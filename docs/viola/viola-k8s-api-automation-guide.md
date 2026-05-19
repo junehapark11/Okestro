@@ -67,7 +67,7 @@ vl_305/
 │   │   ├── token_refresh.sh         # Bearer 발급/자동갱신 데몬, 토큰 유틸
 │   │   ├── scenario_common.sh       # 시나리오 공통 함수
 │   │   ├── resource_ids.sh          # 리소스 ID 저장/조회
-│   │   ├── curl_common.sh           # CURL 래퍼, 재시도/타임아웃/헤더
+│   │   ├── vl_http.sh               # HTTP/CURL 래퍼, 재시도/타임아웃/헤더
 │   │   └── pipeline/                # 통합 파이프라인
 │   │       ├── pipeline.sh          # 위저드·단계 오케스트레이션
 │   │       ├── pipeline-env.sh      # Biz SSH, rsync, env 복사 등
@@ -272,7 +272,7 @@ cd ./scripts/biz-cluster-script/biz-validate
 
 ## 🔁 CURL 호출/재시도/오류 처리
 
-- 공통 래퍼: `scripts/common/curl_common.sh`
+- 공통 래퍼: `scripts/common/vl_http.sh`
   - 헤더: Cookie(Token), X-Provider-Id(옵션), Content-Type
   - 재시도/타임아웃: MAX_RETRIES, RETRY_DELAY, TIMEOUT_SECONDS
   - 응답 파싱: HTTP_CODE, TIME, 본문(JSON은 jq 요약)

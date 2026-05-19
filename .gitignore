@@ -21,3 +21,4 @@ config/ids/
 .DS_Store
 *.zip
 #*.tar.gz
+report/product-result/*

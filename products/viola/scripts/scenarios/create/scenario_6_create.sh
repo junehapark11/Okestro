@@ -335,6 +335,21 @@ scenario_6_backup_and_schedule_create() {
 		local endpoint="/management/backups/$backup_name?backupType=Namespace"
 		start_step_timer "$step_name"
 
+		# 목록에서 ${NAMESPACE}- 접두 백업 중 creationDateTime 최신 선택
+        local list_resp list_body latest
+        list_resp=$(api_get_with_status "/management/backups" "$step_name")
+        parse_api_response "$list_resp"
+        list_body="$API_PARSE_RESPONSE_BODY"
+        latest=$(echo "$list_body" | jq -r --arg p "${NAMESPACE}-" '
+        	((.data // []) | map(select(.name? | startswith($p)))
+        	| sort_by(.creationDateTime // .startTimestamp // "")
+        	| last | .name) // empty' 2>/dev/null)
+        if [[ -n "$latest" && "$latest" != "null" ]]; then
+        	[[ "$latest" != "$backup_name" ]] && echo "  >> Created 최신: $latest (요청명: $backup_name)"
+        	backup_name="$latest"
+        	export BACKUP_NAME="$backup_name"
+        fi
+
 		echo "  ⏳ Backup파일 상태 확인 중..."
 		sleep 5
 		local max_retries=3
@@ -659,7 +674,7 @@ scenario_6_backup_and_schedule_create() {
 		local now_hour=$(date +%H)
 		local next_min=$(( (10#$now_min + 2) % 60 )) # 현재 분 +2분
 		local carry_hour=$(( (10#$now_min + 2) / 60 ))
-		local cron_min=$(printf "%02d" "$next_min")
+		local cron_min="$next_min"
 		local backup_schedule="$cron_min * * * *"
 		local body_sch=$(SCHEDULE_BACKUP_NAME="$schedule_name_inline" NAMESPACE="$NAMESPACE" BACKUP_SCHEDULE="$backup_schedule" envsubst < "$TEMPLATE_DIR/schedule_backup.json")
 		if call_api_post_with_parsing "/management/backup-schedules" "$body_sch" "$step_name" "SCHEDULE_BACKUP_NAME" "$schedule_name_inline"; then
@@ -760,7 +775,7 @@ scenario_6_backup_and_schedule_create() {
 			local found_name=""
 			local list_code=""; local list_body=""
 			while (( find_attempt < max_find_attempts )); do
-				local list_resp=$(api_get_with_status "/management/backups?backupType=Namespace" "$step_name")
+				local list_resp=$(api_get_with_status "/management/backups" "$step_name")
 				parse_api_response "$list_resp"
 				list_code="$API_PARSE_HTTP_CODE"
 				list_body="$API_PARSE_RESPONSE_BODY"
