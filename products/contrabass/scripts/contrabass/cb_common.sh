@@ -34,43 +34,81 @@ source "$HTTP_SH" || {
 }
 
 # env.sh 로드 (필수 환경변수 검사는 main.sh에서만 수행)
-[[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
-
-echo "✅ env.sh 로드 완료"
+if [[ -f "$ENV_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$ENV_FILE"
+  if [[ "${CB_COMMON_QUIET:-}" != "1" ]]; then
+    echo "✅ env.sh 로드 완료"
+  fi
+else
+  if [[ "${CB_COMMON_QUIET:-}" != "1" ]]; then
+    echo "⚠️ env.sh 없음 (건너뜀): $ENV_FILE" >&2
+  fi
+fi
 
 resolve_jq_cmd "$_ROOT"
-build_curl_opts --with-project
 
-# 토큰 확인/갱신 후 env 재로드 및 CURL_OPTS 갱신 (try_step 외 API 호출 전에 재사용 가능)
+# env 재로드 + CURL_OPTS (try_step·삭제·cb_ensure_token 공통)
+cb_reload_env_and_curl_opts() {
+  if [[ -f "$ENV_FILE" ]]; then
+    # shellcheck source=/dev/null
+    source "$ENV_FILE"
+  fi
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID PROVIDER_ID AUTH_COOKIE USER_ID
+  if declare -f build_curl_opts >/dev/null 2>&1; then
+    build_curl_opts --with-project
+    if declare -f http_append_cmp_session_headers >/dev/null 2>&1; then
+      http_append_cmp_session_headers
+    fi
+  else
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: ${PROJECT_ID:-}"
+      -H "X-Provider-Id: ${PROVIDER_ID:-}"
+    )
+    if [[ -n "${ACCESS_TOKEN:-}" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
+    fi
+  fi
+}
+
+cb_reload_env_and_curl_opts
+
+# 토큰 확인/갱신 후 env·CURL_OPTS 갱신 (try_step 외 API 호출 전)
 # mode: ensure_valid_token (기본) | refresh_or_issue
 cb_ensure_token_and_curl_opts() {
   local mode="${1:-ensure_valid_token}"
-  if [[ -n "${AUTH_COOKIE:-}" ]]; then
-    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-    [[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
-    build_curl_opts --with-project
-    export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
+  local _quiet=0
+  [[ "${TOKEN_QUIET:-}" == "1" || "${CB_COMMON_QUIET:-}" == "1" ]] && _quiet=1
+
+  # Cookie 전용(ACCESS_TOKEN 없음) — Bearer 우선 정책과 동일
+  if [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]; then
+    [[ "$_quiet" -eq 0 ]] && echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
+    cb_reload_env_and_curl_opts
     return 0
   fi
+
   if [[ "$mode" == "refresh_or_issue" ]]; then
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh 2>/dev/null; then
-      echo "✅ 토큰 갱신 성공"
+      [[ "$_quiet" -eq 0 ]] && echo "✅ 토큰 갱신 성공"
     elif bash "$SCRIPT_DIR/cb_token_refresh.sh" issue 2>/dev/null; then
-      echo "✅ 새로운 토큰 발급 성공"
+      [[ "$_quiet" -eq 0 ]] && echo "✅ 새로운 토큰 발급 성공"
     else
-      echo "❌ 토큰 갱신/발급 실패"
+      [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 갱신/발급 실패" >&2
       return 1
     fi
   else
     if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token 2>/dev/null; then
-      echo "❌ 토큰 확인 실패"
+      [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 확인 실패" >&2
       return 1
     fi
-    echo "✅ 토큰 상태 확인 완료"
+    [[ "$_quiet" -eq 0 ]] && echo "✅ 토큰 상태 확인 완료"
   fi
-  [[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
-  build_curl_opts --with-project
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
+
+  cb_reload_env_and_curl_opts
   return 0
 }
 

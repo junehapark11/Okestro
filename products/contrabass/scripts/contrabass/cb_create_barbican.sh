@@ -36,7 +36,7 @@ create_barbican_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   # 로컬 인증서 파일 경로 (config/certs/에서 공통 관리)
@@ -194,7 +194,7 @@ create_barbican_resources() {
   # ─────────────────────────────────────────────────────────────
   create_barbican_instance1() {
     local resp
-    resp=$(safe_curl "Barbican 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(cb_step_safe_curl "Barbican 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$BARBICAN_INSTANCE1_NAME"'",
         "imageRef": "'"$IMAGE_ID"'",
@@ -239,31 +239,15 @@ create_barbican_resources() {
   # 4. Barbican 인스턴스 1 ACTIVE 상태 대기
   # ─────────────────────────────────────────────────────────────
   wait_barbican_instance1_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
-    echo -n "⏳ Barbican 인스턴스 1이 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    
-    for i in $(seq 1 $max_attempts); do
-      sleep 5
-      local resp status
-      resp=$(safe_curl "인스턴스 1 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE1_ID" 2>/dev/null)
-      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
-      
-      echo -n "."
-      
-      if [[ "$status" == "ACTIVE" ]]; then
-        echo " [ACTIVE]"
-        echo "✅ Barbican 인스턴스 1이 ACTIVE 상태가 되었습니다!"
-        return 0
-      elif [[ "$status" == "ERROR" ]]; then
-        echo " [ERROR]"
-        echo "❌ Barbican 인스턴스 1이 ERROR 상태입니다!"
-        return 1
-      fi
-    done
-    
-    echo " [TIMEOUT]"
-    echo "❌ Barbican 인스턴스 1이 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
-    return 1
+    if [[ -z "$BARBICAN_INSTANCE1_ID" || "$BARBICAN_INSTANCE1_ID" == "null" ]]; then
+      cb_step_fail_validate_here "BARBICAN_INSTANCE1_ID 없음"
+      return 1
+    fi
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=pass
+    export CB_STEP_POLL_INDENT=0
+    cb_step_poll_server_until_status "$BARBICAN_INSTANCE1_ID" ACTIVE "$BARBICAN_INSTANCE1_NAME" \
+      "${INSTANCE_WAIT_TIMEOUT:-300}" 5 "Barbican 인스턴스 1 ID 없음"
   }
 
   # ─────────────────────────────────────────────────────────────
@@ -271,7 +255,7 @@ create_barbican_resources() {
   # ─────────────────────────────────────────────────────────────
   create_barbican_instance2() {
     local resp
-    resp=$(safe_curl "Barbican 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(cb_step_safe_curl "Barbican 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$BARBICAN_INSTANCE2_NAME"'",
         "imageRef": "'"$IMAGE_ID"'",
@@ -316,31 +300,15 @@ create_barbican_resources() {
   # 6. Barbican 인스턴스 2 ACTIVE 상태 대기
   # ─────────────────────────────────────────────────────────────
   wait_barbican_instance2_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
-    echo -n "⏳ Barbican 인스턴스 2가 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    
-    for i in $(seq 1 $max_attempts); do
-      sleep 5
-      local resp status
-      resp=$(safe_curl "인스턴스 2 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE2_ID" 2>/dev/null)
-      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
-      
-      echo -n "."
-      
-      if [[ "$status" == "ACTIVE" ]]; then
-        echo " [ACTIVE]"
-        echo "✅ Barbican 인스턴스 2가 ACTIVE 상태가 되었습니다!"
-        return 0
-      elif [[ "$status" == "ERROR" ]]; then
-        echo " [ERROR]"
-        echo "❌ Barbican 인스턴스 2가 ERROR 상태입니다!"
-        return 1
-      fi
-    done
-    
-    echo " [TIMEOUT]"
-    echo "❌ Barbican 인스턴스 2가 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
-    return 1
+    if [[ -z "$BARBICAN_INSTANCE2_ID" || "$BARBICAN_INSTANCE2_ID" == "null" ]]; then
+      cb_step_fail_validate_here "BARBICAN_INSTANCE2_ID 없음"
+      return 1
+    fi
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=pass
+    export CB_STEP_POLL_INDENT=0
+    cb_step_poll_server_until_status "$BARBICAN_INSTANCE2_ID" ACTIVE "$BARBICAN_INSTANCE2_NAME" \
+      "${INSTANCE_WAIT_TIMEOUT:-300}" 5 "Barbican 인스턴스 2 ID 없음"
   }
 
   # ─────────────────────────────────────────────────────────────
@@ -350,13 +318,15 @@ create_barbican_resources() {
     echo "🔍 Barbican 인스턴스 IP 주소 및 메타데이터 조회 중..."
     
     # 인스턴스 1 상세 조회
-    local resp1=$(safe_curl "인스턴스 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE1_ID")
+    local resp1
+    resp1=$(cb_step_safe_curl "인스턴스 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE1_ID") || return 1
     
     # IP 주소
     BARBICAN_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp1")
     
     # 인스턴스 2 IP 조회
-    local resp2=$(safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE2_ID")
+    local resp2
+    resp2=$(cb_step_safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$BARBICAN_INSTANCE2_ID") || return 1
     BARBICAN_INSTANCE2_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp2")
     
     echo "→ 인스턴스 1 IP: $BARBICAN_INSTANCE1_IP"
@@ -388,7 +358,7 @@ create_barbican_resources() {
     echo "   Instance 1 IP: $BARBICAN_INSTANCE1_IP"
     echo "   Instance 2 IP: $BARBICAN_INSTANCE2_IP"
     
-    resp=$(safe_curl "SSL 로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
+    resp=$(cb_step_safe_curl "SSL 로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
       "loadBalancerCreateRequest": {
         "loadbalancer": {
           "name": "'"$BARBICAN_LB_NAME"'",
@@ -549,7 +519,7 @@ create_barbican_resources() {
   # 결과 요약
   # ============================================================================
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

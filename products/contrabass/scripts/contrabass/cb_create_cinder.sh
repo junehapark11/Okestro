@@ -22,16 +22,6 @@ fi
 source "$SCRIPT_DIR/cb_create_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
-# Nova _nova_get_instance_status 와 동일: 폴링 시 quiet curl + 타임아웃
-_cinder_get_instance_status() {
-  local instance_id="$1" resp
-  local _cto="${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}"
-  local _mto="${CINDER_STATUS_POLL_MAX_TIME:-45}"
-  resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
-    -X GET "$DOMAIN/compute/servers/$instance_id" 2>/dev/null)
-  echo "$resp" | $JQ_CMD -r '.data.server.status // empty' 2>/dev/null || echo ""
-}
-
 _cinder_get_volume_status() {
   local volume_id="$1" resp
   local _cto="${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}"
@@ -41,30 +31,16 @@ _cinder_get_volume_status() {
   echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo ""
 }
 
-# $1=instance_id $2=Name 표시 $3=대기 제목(⏳ 제외) $4=pass 메시지 $5=실패 문구 앞부분 $6=max_attempts(기본 60)
+# $1=instance_id $2=Name $3=max_attempts(기본 60, 5초 간격) — 제목·PASS는 try_step(CB_TRY_STEP_TITLE) 사용
 _cinder_poll_instance_until_active() {
-  local instance_id="$1"
-  local name_disp="$2"
-  local wait_title="$3"
-  local pass_msg="$4"
-  local fail_base="$5"
-  local max_attempts="${6:-60}"
-  local status=""
-  echo "⏳ ${wait_title} (최대 $((max_attempts * 5))초)"
-  printf '   %-14s : %s\n' "Name" "$name_disp"
-  local _i
-  for _i in $(seq 1 $max_attempts); do
-    sleep 5
-    status=$(_cinder_get_instance_status "$instance_id")
-    [[ "$status" == "ACTIVE" ]] && break
-  done
-  printf '   %-14s : %s\n' "최종 상태" "${status:-}"
-  if [[ "$status" == "ACTIVE" ]]; then
-    cb_step_pass_here "$pass_msg"
-    return 0
-  fi
-  cb_step_fail_validate_here "${fail_base} (최종: ${status:-?})"
-  return 1
+  unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
+    CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
+  export CB_STEP_POLL_OUTCOME=pass
+  export CB_STEP_POLL_INDENT=0
+  export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
+  unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
+  cb_step_poll_server_until_status "$1" ACTIVE "$2" $(( ${3:-60} * 5 )) 5 \
+    "인스턴스 ID 없음"
 }
 
 # $1=volume_id $2=기대 status $3=대기 제목 $4=pass $5=실패 앞부분 $6=max_attempts(기본 24) $7=비어있지 않으면 volumeId 한 줄 출력
@@ -107,7 +83,7 @@ create_cinder_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
@@ -133,13 +109,12 @@ create_cinder_resources() {
           "multiattach": "<is> True"
         }
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -149,7 +124,6 @@ create_cinder_resources() {
     multiattach=$(safe_jq '.data.volumeType.extraSpecs.multiattach' "$resp")
     if [[ -z "$volume_type_id" || "$volume_type_id" == "null" ]]; then
       cb_step_fail_validate_here "볼륨 타입 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_VOLUME_TYPE_ID="$volume_type_id"
@@ -201,13 +175,12 @@ create_cinder_resources() {
         "tags": []
       },
       "projectId": "'"$PROJECT_ID"'"
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -217,7 +190,6 @@ create_cinder_resources() {
     server_status=$(safe_jq '.data.server.status' "$resp")
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 1 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_INSTANCE_ID1="$server_id"
@@ -238,8 +210,7 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_INSTANCE_ID1 없음"
       return 1
     fi
-    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID1" "${CINDER_INSTANCE_NAME1:-?}" \
-      "인스턴스 1 ACTIVE 대기" "인스턴스 1 ACTIVE" "인스턴스 1 ACTIVE 실패" 60
+    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID1" "${CINDER_INSTANCE_NAME1:-?}" 60
   }
 
   # 4. INT-CON-038 — DHCP 인스턴스 2 생성
@@ -279,13 +250,12 @@ create_cinder_resources() {
         "tags": []
       },
       "projectId": "'"$PROJECT_ID"'"
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -295,7 +265,6 @@ create_cinder_resources() {
     server_status=$(safe_jq '.data.server.status' "$resp")
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 2 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_INSTANCE_ID2="$server_id"
@@ -316,8 +285,7 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_INSTANCE_ID2 없음"
       return 1
     fi
-    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID2" "${CINDER_INSTANCE_NAME2:-?}" \
-      "인스턴스 2 ACTIVE 대기" "인스턴스 2 ACTIVE" "인스턴스 2 ACTIVE 실패" 60
+    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID2" "${CINDER_INSTANCE_NAME2:-?}" 60
   }
 
   # 6. INT-CON-038 — 공유 볼륨 생성 (멀티어태치)
@@ -338,13 +306,12 @@ create_cinder_resources() {
         "volumeTypeId": "'"$CINDER_VOLUME_TYPE_ID"'",
         "imageId": "'"$IMAGE_ID"'"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -353,7 +320,6 @@ create_cinder_resources() {
     volume_name=$(safe_jq '.data.volume.name' "$resp")
     if [[ -z "$volume_id" || "$volume_id" == "null" ]]; then
       cb_step_fail_validate_here "공유 볼륨 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     SHARED_VOLUME_FOR_INSTANCES_ID="$volume_id"
@@ -379,13 +345,12 @@ create_cinder_resources() {
   # 8. INT-CON-038 — 공유 볼륨 → 인스턴스 1 연결
   attach_shared_volume_to_instance1() {
     local resp rc msg
-    cb_step_safe_curl_into resp "공유 볼륨 → 인스턴스 1 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID1/action/attach-server" -d '{}' || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "공유 볼륨 → 인스턴스 1 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID1/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -418,13 +383,12 @@ create_cinder_resources() {
     fi
 
     local resp rc msg
-    cb_step_safe_curl_into resp "공유 볼륨 → 인스턴스 2 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID2/action/attach-server" -d '{}' || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "공유 볼륨 → 인스턴스 2 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID2/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -479,13 +443,12 @@ create_cinder_resources() {
       },
       "projectId": "'"$PROJECT_ID"'",
       "osSchedulerHints": {}
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -495,7 +458,6 @@ create_cinder_resources() {
     server_status=$(safe_jq '.data.server.status' "$resp")
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_INSTANCE_ID="$server_id"
@@ -516,8 +478,7 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_INSTANCE_ID 없음"
       return 1
     fi
-    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID" "${CINDER_INSTANCE_NAME:-?}" \
-      "스냅샷용 인스턴스 ACTIVE 대기" "인스턴스 ACTIVE" "ACTIVE 도달 실패" 60
+    _cinder_poll_instance_until_active "$CINDER_INSTANCE_ID" "${CINDER_INSTANCE_NAME:-?}" 60
   }
 
   # 12. INT-CON-039 — 인스턴스용 볼륨 1 생성
@@ -538,13 +499,12 @@ create_cinder_resources() {
         "size": 10,
         "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -553,7 +513,6 @@ create_cinder_resources() {
     volume_name=$(safe_jq '.data.volume.name' "$resp")
     if [[ -z "$volume_id" || "$volume_id" == "null" ]]; then
       cb_step_fail_validate_here "볼륨 1 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_VOLUME1_ID="$volume_id"
@@ -594,13 +553,12 @@ create_cinder_resources() {
         "size": 10,
         "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -609,7 +567,6 @@ create_cinder_resources() {
     volume_name=$(safe_jq '.data.volume.name' "$resp")
     if [[ -z "$volume_id" || "$volume_id" == "null" ]]; then
       cb_step_fail_validate_here "볼륨 2 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_VOLUME2_ID="$volume_id"
@@ -644,13 +601,12 @@ create_cinder_resources() {
     fi
 
     local resp rc msg
-    cb_step_safe_curl_into resp "볼륨 1 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME1_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "볼륨 1 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME1_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -684,13 +640,12 @@ create_cinder_resources() {
     fi
 
     local resp rc msg
-    cb_step_safe_curl_into resp "볼륨 2 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME2_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "볼륨 2 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$CINDER_VOLUME2_ID/server/$CINDER_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -719,13 +674,12 @@ create_cinder_resources() {
       return 1
     fi
     local resp rc msg
-    cb_step_safe_curl_into resp "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -765,13 +719,12 @@ create_cinder_resources() {
         "volumeId": "'"$CINDER_VOLUME_ID"'",
         "force": true
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -779,7 +732,6 @@ create_cinder_resources() {
     volume_snapshot_id=$(safe_jq '.data.snapshot.id // .data.id // .id' "$resp")
     if [[ -z "$volume_snapshot_id" || "$volume_snapshot_id" == "null" ]]; then
       cb_step_fail_validate_here "스냅샷 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_VOLUME_SNAPSHOT_ID="$volume_snapshot_id"
@@ -822,14 +774,12 @@ create_cinder_resources() {
       if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
         echo
         cb_step_fail_validate_here "스냅샷 오류 상태: $status"
-        cb_step_dump_json "$resp" 30
         return 1
       fi
     done
 
     echo
     cb_step_fail_validate_here "available 타임아웃 (마지막 상태: ${status:-?})"
-    cb_step_dump_json "$resp" 30
     return 1
   }
 
@@ -873,13 +823,12 @@ create_cinder_resources() {
       },
       "projectId": "'"$PROJECT_ID"'",
       "osSchedulerHints": {}
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -889,7 +838,6 @@ create_cinder_resources() {
     server_status=$(safe_jq '.data.server.status' "$resp")
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_VOL_SNAP_INSTANCE_ID="$server_id"
@@ -909,8 +857,7 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_VOL_SNAP_INSTANCE_ID 없음"
       return 1
     fi
-    _cinder_poll_instance_until_active "$CINDER_VOL_SNAP_INSTANCE_ID" "${CINDER_VOL_SNAP_INSTANCE_NAME:-?}" \
-      "스냅샷 부트 인스턴스 ACTIVE 대기" "스냅샷 인스턴스 ACTIVE" "ACTIVE 도달 실패" 60
+    _cinder_poll_instance_until_active "$CINDER_VOL_SNAP_INSTANCE_ID" "${CINDER_VOL_SNAP_INSTANCE_NAME:-?}" 60
   }
 
   # 23. INT-CON-041 — 볼륨 QoS 생성
@@ -922,13 +869,12 @@ create_cinder_resources() {
         "name": "'"$CINDER_QOS_NAME"'",
         "consumer": "front-end"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -939,7 +885,6 @@ create_cinder_resources() {
 
     if [[ -z "$qos_id" || "$qos_id" == "null" ]]; then
       cb_step_fail_validate_here "QoS ID 추출 실패" "qos_id: ${qos_id:-}"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_QOS_ID="$qos_id"
@@ -968,13 +913,12 @@ create_cinder_resources() {
         "read_iops_sec": "100",
         "write_iops_sec": "100"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -996,13 +940,12 @@ create_cinder_resources() {
         "osVolumeTypeAccessIsPublic": true,
         "extraSpecs": {}
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -1011,7 +954,6 @@ create_cinder_resources() {
     volume_type_name=$(safe_jq '.data.volumeType.name' "$resp")
     if [[ -z "$volume_type_id" || "$volume_type_id" == "null" ]]; then
       cb_step_fail_validate_here "QoS 볼륨 타입 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     CINDER_QOS_VOLUME_TYPE_ID="$volume_type_id"
@@ -1037,13 +979,12 @@ create_cinder_resources() {
     fi
 
     local resp rc msg
-    cb_step_safe_curl_into resp "Cinder용 볼륨 타입과 QoS 연결" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/volume-type-qos/$CINDER_QOS_ID/associate?volumeTypeId=$CINDER_QOS_VOLUME_TYPE_ID" || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "Cinder용 볼륨 타입과 QoS 연결" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/volume-type-qos/$CINDER_QOS_ID/associate?volumeTypeId=$CINDER_QOS_VOLUME_TYPE_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -1073,13 +1014,12 @@ create_cinder_resources() {
         "volumeTypeId": "'"$CINDER_QOS_VOLUME_TYPE_ID"'",
         "imageId": "'"$IMAGE_ID"'"
       }
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -1090,7 +1030,6 @@ create_cinder_resources() {
     volume_status=$(safe_jq '.data.volume.status' "$resp")
     if [[ -z "$volume_id" || "$volume_id" == "null" ]]; then
       cb_step_fail_validate_here "볼륨 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     QOS_VOLUME_ID="$volume_id"
@@ -1154,13 +1093,12 @@ create_cinder_resources() {
       },
       "projectId": "'"$PROJECT_ID"'",
       "osSchedulerHints": {}
-    }' || { cb_step_fail_http_after_safe_curl; return 1; }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -1174,7 +1112,6 @@ create_cinder_resources() {
     [[ -z "$server_status" || "$server_status" == "null" ]] && server_status="(아직 없음 · 202 수락 후 비동기 생성)"
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 ID 추출 실패"
-      cb_step_dump_json "$resp"
       return 1
     fi
     QOS_INSTANCE_ID="$server_id"
@@ -1195,8 +1132,7 @@ create_cinder_resources() {
       cb_step_fail_validate_here "QOS_INSTANCE_ID 없음"
       return 1
     fi
-    _cinder_poll_instance_until_active "$QOS_INSTANCE_ID" "${QOS_INSTANCE_NAME:-?}" \
-      "ACTIVE 상태 대기" "QoS 인스턴스 ACTIVE" "ACTIVE 도달 실패" 60
+    _cinder_poll_instance_until_active "$QOS_INSTANCE_ID" "${QOS_INSTANCE_NAME:-?}" 60
   }
 
   # 31. INT-CON-041 — QoS 볼륨 인스턴스 연결
@@ -1211,13 +1147,12 @@ create_cinder_resources() {
     fi
 
     local resp rc msg
-    cb_step_safe_curl_into resp "QoS 볼륨 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID/server/$QOS_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_http_after_safe_curl; return 1; }
+    cb_step_safe_curl_into resp "QoS 볼륨 인스턴스 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$QOS_VOLUME_ID/server/$QOS_INSTANCE_ID/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -1306,7 +1241,7 @@ export CINDER_VOLUME2_ID=$CINDER_VOLUME2_ID
 export CINDER_VOLUME2_NAME=$CINDER_VOLUME2_NAME
 EOF
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

@@ -36,7 +36,7 @@ create_octavia_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
@@ -55,7 +55,7 @@ create_octavia_resources() {
   # [1] Octavia 인스턴스 1 생성 (DHCP)
   create_octavia_instance1() {
     local resp
-    resp=$(safe_curl "Octavia 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(cb_step_safe_curl "Octavia 인스턴스 1 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$OCTAVIA_INSTANCE1_NAME"'",
         "imageRef": "'"$IMAGE_ID"'",
@@ -98,37 +98,21 @@ create_octavia_resources() {
 
   # [2] Octavia 인스턴스 1 ACTIVE 상태 대기
   wait_octavia_instance1_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
-    echo -n "⏳ Octavia 인스턴스 1이 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    
-    for i in $(seq 1 $max_attempts); do
-      sleep 5
-      local resp status
-      resp=$(safe_curl "인스턴스 1 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID" 2>/dev/null)
-      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
-      
-      echo -n "."
-      
-      if [[ "$status" == "ACTIVE" ]]; then
-        echo " [ACTIVE]"
-        echo "✅ Octavia 인스턴스 1이 ACTIVE 상태가 되었습니다!"
-        return 0
-      elif [[ "$status" == "ERROR" ]]; then
-        echo " [ERROR]"
-        echo "❌ Octavia 인스턴스 1이 ERROR 상태입니다!"
-        return 1
-      fi
-    done
-    
-    echo " [TIMEOUT]"
-    echo "❌ Octavia 인스턴스 1이 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
-    return 1
+    if [[ -z "$OCTAVIA_INSTANCE1_ID" || "$OCTAVIA_INSTANCE1_ID" == "null" ]]; then
+      cb_step_fail_validate_here "OCTAVIA_INSTANCE1_ID 없음"
+      return 1
+    fi
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=pass
+    export CB_STEP_POLL_INDENT=0
+    cb_step_poll_server_until_status "$OCTAVIA_INSTANCE1_ID" ACTIVE "$OCTAVIA_INSTANCE1_NAME" \
+      "${INSTANCE_WAIT_TIMEOUT:-300}" 5 "Octavia 인스턴스 1 ID 없음"
   }
 
   # [3] Octavia 인스턴스 2 생성 (DHCP)
   create_octavia_instance2() {
     local resp
-    resp=$(safe_curl "Octavia 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    resp=$(cb_step_safe_curl "Octavia 인스턴스 2 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$OCTAVIA_INSTANCE2_NAME"'",
         "imageRef": "'"$IMAGE_ID"'",
@@ -171,31 +155,15 @@ create_octavia_resources() {
 
   # [4] Octavia 인스턴스 2 ACTIVE 상태 대기
   wait_octavia_instance2_active() {
-    local max_attempts=$((INSTANCE_WAIT_TIMEOUT / 5))  # 5초 간격
-    echo -n "⏳ Octavia 인스턴스 2가 ACTIVE 상태가 될 때까지 대기 중... (최대 ${INSTANCE_WAIT_TIMEOUT}초)"
-    
-    for i in $(seq 1 $max_attempts); do
-      sleep 5
-      local resp status
-      resp=$(safe_curl "인스턴스 2 상태 확인" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID" 2>/dev/null)
-      status=$(safe_jq '.data.server.status' "$resp" 2>/dev/null || echo "")
-      
-      echo -n "."
-      
-      if [[ "$status" == "ACTIVE" ]]; then
-        echo " [ACTIVE]"
-        echo "✅ Octavia 인스턴스 2가 ACTIVE 상태가 되었습니다!"
-        return 0
-      elif [[ "$status" == "ERROR" ]]; then
-        echo " [ERROR]"
-        echo "❌ Octavia 인스턴스 2가 ERROR 상태입니다!"
-        return 1
-      fi
-    done
-    
-    echo " [TIMEOUT]"
-    echo "❌ Octavia 인스턴스 2가 ${INSTANCE_WAIT_TIMEOUT}초 내에 ACTIVE 상태가 되지 않았습니다!"
-    return 1
+    if [[ -z "$OCTAVIA_INSTANCE2_ID" || "$OCTAVIA_INSTANCE2_ID" == "null" ]]; then
+      cb_step_fail_validate_here "OCTAVIA_INSTANCE2_ID 없음"
+      return 1
+    fi
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=pass
+    export CB_STEP_POLL_INDENT=0
+    cb_step_poll_server_until_status "$OCTAVIA_INSTANCE2_ID" ACTIVE "$OCTAVIA_INSTANCE2_NAME" \
+      "${INSTANCE_WAIT_TIMEOUT:-300}" 5 "Octavia 인스턴스 2 ID 없음"
   }
 
   # [5] 인스턴스 메타데이터 조회
@@ -203,7 +171,8 @@ create_octavia_resources() {
     echo "🔍 Octavia 인스턴스 IP 주소 및 메타데이터 조회 중..."
     
     # 인스턴스 1 상세 조회
-    local resp1=$(safe_curl "인스턴스 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID")
+    local resp1
+    resp1=$(cb_step_safe_curl "인스턴스 1 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE1_ID") || return 1
     
     # IP 주소
     OCTAVIA_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp1")
@@ -215,7 +184,8 @@ create_octavia_resources() {
     OCTAVIA_HYPERVISOR_HOSTNAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp1")
     
     # 인스턴스 2 IP 조회
-    local resp2=$(safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID")
+    local resp2
+    resp2=$(cb_step_safe_curl "인스턴스 2 IP 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$OCTAVIA_INSTANCE2_ID") || return 1
     OCTAVIA_INSTANCE2_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp2")
     
     echo "→ 인스턴스 1 IP: $OCTAVIA_INSTANCE1_IP"
@@ -246,7 +216,7 @@ create_octavia_resources() {
     local POOL_NAME="304-lb-pool-$TS"
     local HEALTH_MONITOR_NAME="304-lb-health-$TS"
     
-    resp=$(safe_curl "로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
+    resp=$(cb_step_safe_curl "로드밸런서 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
       "loadBalancerCreateRequest": {
         "loadbalancer": {
           "name": "'"$LB_NAME"'",
@@ -406,7 +376,7 @@ create_octavia_resources() {
   # 최종 결과 출력
   # ============================================================================
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

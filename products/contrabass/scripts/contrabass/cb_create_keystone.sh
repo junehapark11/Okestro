@@ -32,7 +32,7 @@ create_keystone_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
@@ -142,7 +142,7 @@ create_keystone_resources() {
       rc=$(safe_jq '.returnCode // empty' "$resp")
       msg=$(safe_jq '.message // .data.message // empty' "$resp")
       if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-        cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+        cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
         return 1
       fi
       project_id=$(safe_jq '.data.project.id // .project.id // .data.id // .id // empty' "$resp")
@@ -153,7 +153,7 @@ create_keystone_resources() {
       fi
 
       if ! cb_step_safe_curl_into list_resp "$title (프로젝트 목록)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000"; then
-        cb_step_fail_http_after_safe_curl
+        cb_step_fail_after_safe_curl "${resp:-}"
         return 1
       fi
       found_project_id=$(_cb_keystone_find_project_id_in_list "$list_resp")
@@ -168,7 +168,7 @@ create_keystone_resources() {
 
     if [[ "$http_code" == "409" ]]; then
       if ! cb_step_safe_curl_into list_resp "$title (409 대응·목록 조회)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000"; then
-        cb_step_fail_http_after_safe_curl
+        cb_step_fail_after_safe_curl "${resp:-}"
         return 1
       fi
       found_project_id=$(_cb_keystone_find_project_id_in_list "$list_resp")
@@ -181,7 +181,7 @@ create_keystone_resources() {
       return 1
     fi
 
-    cb_step_fail_http_after_safe_curl
+    cb_step_fail_after_safe_curl "${resp:-}"
     return 1
   }
 
@@ -196,14 +196,14 @@ create_keystone_resources() {
     fi
 
     if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota?providerId=$PROVIDER_ID"; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -247,14 +247,14 @@ create_keystone_resources() {
         "securityGroupRule": 100
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -279,21 +279,20 @@ create_keystone_resources() {
         "projectId": "'"$QUOTA_PROJECT_ID"'"
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
     sg_id=$(safe_jq '.data.securityGroup.id // .securityGroup.id // .data.id // .id // empty' "$resp")
     if [[ -z "$sg_id" || "$sg_id" == "null" ]]; then
       cb_step_fail_validate "$tc" "$title" "보안 그룹 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
-      cb_step_dump_json "$resp" 40
       return 1
     fi
 
@@ -343,21 +342,20 @@ create_keystone_resources() {
         ]
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
     instance_id=$(safe_jq '.data.server.id // .server.id // .data.id // .id // empty' "$resp")
     if [[ -z "$instance_id" || "$instance_id" == "null" ]]; then
       cb_step_fail_validate "$tc" "$title" "인스턴스 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
-      cb_step_dump_json "$resp" 40
       return 1
     fi
 
@@ -441,15 +439,14 @@ create_keystone_resources() {
     fi
 
     if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      cb_step_dump_json "$resp" 40
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -484,7 +481,7 @@ create_keystone_resources() {
   # try_step "INT-CON-046" "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
   # try_step "INT-CON-046" "인스턴스 목록·쿼터 적용 확인" check_instances
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then

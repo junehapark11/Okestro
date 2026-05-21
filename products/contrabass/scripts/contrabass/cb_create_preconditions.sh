@@ -38,7 +38,7 @@ create_preconditions() {
   exec 3>&1 4>&2
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   # PASS/FAIL·returnCode 판별: cb_step_report.inc.sh — CB_CREATE_VERBOSE_TOKEN=true → 토큰 상세(try_step)
@@ -115,13 +115,13 @@ create_preconditions() {
         }
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -144,7 +144,7 @@ create_preconditions() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/keypairs" -d '{
       "keypair": {"type":"ssh","name":"'"$KEYPAIR_NAME"'"}
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     if [[ "$resp" == -----BEGIN\ *PRIVATE\ KEY-----* ]]; then
@@ -167,13 +167,13 @@ create_preconditions() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
       "flavor":{"name":"'"$FLAVOR_NAME"'","description":"","vcpus":4,"ram":4096,"disk":0,"ephemeral":0,"checked":false}
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     FLAVOR_ID=$(safe_jq '.data.flavor.id // .data.id // .id' "$resp")
@@ -196,13 +196,13 @@ create_preconditions() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
       "flavor":{"name":"'"$MIG_FLAVOR_NAME"'","description":"","vcpus":12,"ram":12288,"disk":0,"ephemeral":0,"checked":false}
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     MIG_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp")
@@ -225,13 +225,13 @@ create_preconditions() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors" -d '{
       "flavor":{"name":"'"$NONSTOP_FLAVOR_NAME"'","description":"","vcpus":8,"ram":8192,"disk":0,"ephemeral":0,"checked":false}
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     NONSTOP_FLAVOR_ID=$(safe_jq '.data.flavor.id' "$resp")
@@ -262,13 +262,13 @@ create_preconditions() {
         "portSecurityEnabled": true
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     DHCP_NETWORK_ID=$(safe_jq '.data.id // .data.network.id // .id' "$resp")
@@ -299,13 +299,13 @@ create_preconditions() {
         "portSecurityEnabled": true
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     STATIC_NETWORK_ID=$(safe_jq '.data.id' "$resp")
@@ -340,13 +340,13 @@ create_preconditions() {
         "hostRoutes": []
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     DHCP_SUBNET_ID=$(safe_jq '.data.id' "$resp")
@@ -381,13 +381,13 @@ create_preconditions() {
         "hostRoutes": []
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     STATIC_SUBNET_ID=$(safe_jq '.data.id' "$resp")
@@ -414,13 +414,13 @@ create_preconditions() {
         "projectId": "'"$PROJECT_ID"'"
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     SG_ID=$(safe_jq '.data.securityGroup.id // .data.id // .id' "$resp")
@@ -452,7 +452,7 @@ create_preconditions() {
         "remoteIpPrefix": "0.0.0.0/0"
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -462,7 +462,7 @@ create_preconditions() {
         "Result" "TCP 80 허용 규칙 추가 완료"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
     return 1
   }
 
@@ -480,13 +480,13 @@ create_preconditions() {
         "availabilityZoneHints": ["nova"]
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     ROUTER_ID=$(safe_jq '.data.router.id // .data.id // .id' "$resp")
@@ -510,13 +510,13 @@ create_preconditions() {
       "subnetId": "'"$DHCP_SUBNET_ID"'",
       "networkId": "'"$DHCP_NETWORK_ID"'"
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
@@ -534,13 +534,13 @@ create_preconditions() {
       "subnetId": "'"$STATIC_SUBNET_ID"'",
       "networkId": "'"$STATIC_NETWORK_ID"'"
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
@@ -566,13 +566,13 @@ create_preconditions() {
         "securityGroups": ["'"$SG_ID"'"]
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     PORT_ID=$(safe_jq '.data.id' "$resp")
@@ -607,13 +607,13 @@ create_preconditions() {
         "securityGroups": ["'"$SG_ID"'"]
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     ADDITIONAL_PORT_ID=$(safe_jq '.data.id' "$resp")
@@ -652,7 +652,7 @@ create_preconditions() {
           }]
         }
       }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     code=$(safe_jq '.returnCode // .status // empty' "$resp")
@@ -662,7 +662,7 @@ create_preconditions() {
         "Destination" "100.100.100.100/24" "Nexthop" "$STATIC_PORT_IP"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
     return 1
   }
 
@@ -678,13 +678,13 @@ create_preconditions() {
         "isPublic": true
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     VOLUME_GROUP_TYPE_ID=$(safe_jq '.data.groupType.id' "$resp")
@@ -713,13 +713,13 @@ create_preconditions() {
         "volumeTypes": ["'"$QA_VOLUME_TYPE_ID"'"]
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
     VOLUME_GROUP_ID=$(safe_jq '.data.group.id' "$resp")
@@ -749,7 +749,7 @@ create_preconditions() {
         "project_id": "'"$PROJECT_ID"'"
       }
     }'; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
     return_code=$(safe_jq '.returnCode' "$resp")
@@ -761,7 +761,7 @@ create_preconditions() {
         "hw_require_fsfreeze" "yes" "hw_qemu_guest_agent" "yes" "os" "Ubuntu 22.04"
       return 0
     fi
-    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
     return 1
   }
 
@@ -797,7 +797,7 @@ create_preconditions() {
   fi
 
   exec 1>&3 2>&4 3>&- 4>&-
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi

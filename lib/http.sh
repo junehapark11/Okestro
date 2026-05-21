@@ -291,6 +291,7 @@ safe_curl() {
     if [[ -z "$http_body" ]]; then
       echo "   (본문 없음)" >&2
     elif safe_parse_json '.' "$http_body" &>/dev/null; then
+      export CB_STEP_HTTP_JSON_STDERR_DUMPED=1
       safe_parse_json '.' "$http_body" | sed 's/^/   /' | head -20 >&2
       [[ $(safe_parse_json '.' "$http_body" | wc -l) -gt 20 ]] && echo "   ... (이하 생략)" >&2
     else
@@ -304,8 +305,10 @@ safe_curl() {
       [[ $(echo "$curl_stderr" | wc -l) -gt 15 ]] && echo "   ... (이하 생략)" >&2
     fi
     _safe_curl_persist_http_code "${http_code:-}"
+    printf '%s' "$http_body"
     return 1
   fi
+  unset CB_STEP_HTTP_JSON_STDERR_DUMPED 2>/dev/null || true
   _safe_curl_persist_http_code "${http_code:-}"
   printf '%s' "$http_body"
   return 0

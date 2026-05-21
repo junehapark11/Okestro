@@ -49,63 +49,6 @@ _cb_key_delete_print_quota_block_ts() {
   echo ""
 }
 
-# export 가 없으면 구분선·제목·선행 빈 줄 제거 (cb_delete_preconditions 의 블록 정리와 동형)
-_cb_key_delete_cleanup_keystone_quota_block_headers() {
-  local f="${1:-}"
-  [[ -n "$f" && -f "$f" ]] || return 0
-  local _tmp
-  _tmp="$(mktemp "${f}.cb_key_hdr.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_key_hdr.$$"
-  awk '
-    function is_sep(l,    r) {
-      r = l
-      return (r ~ /^#[[:space:]]+-{20,}[[:space:]]*$/)
-    }
-    function is_key_title(l,    r) {
-      r = l
-      return (index(r, "#") == 1 && index(r, "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)") > 0)
-    }
-    { buf[++n] = $0 }
-    END {
-      if (n < 1) exit 0
-      for (i = 1; i <= n; i++) del[i] = 0
-      for (t = 1; t <= n; t++) {
-        if (!is_key_title(buf[t])) continue
-        if (t < 2 || !is_sep(buf[t - 1])) continue
-        nextsep = 0
-        for (j = t + 1; j <= n; j++) {
-          if (is_sep(buf[j])) {
-            nextsep = j
-            break
-          }
-        }
-        end = (nextsep > 0 ? nextsep - 1 : n)
-        has = 0
-        for (j = t + 1; j <= end; j++) {
-          if (index(buf[j], "export ") == 1) {
-            has = 1
-            break
-          }
-        }
-        if (has) continue
-        del[t] = 1
-        del[t - 1] = 1
-        if (t >= 3 && buf[t - 2] == "") del[t - 2] = 1
-      }
-      outc = 0
-      for (i = 1; i <= n; i++) {
-        if (!del[i]) out[++outc] = buf[i]
-      }
-      a = 1
-      while (a <= outc && out[a] == "") a++
-      b = outc
-      while (b >= a && out[b] == "") b--
-      if (a > b) exit 0
-      for (i = a; i <= b; i++) print out[i]
-    }
-  ' "$f" >"$_tmp"
-  mv -f "$_tmp" "$f"
-}
-
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -119,7 +62,7 @@ delete_keystone_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   # shellcheck source=/dev/null
@@ -161,7 +104,8 @@ delete_keystone_resources() {
     [[ -n "${QUOTA_INSTANCE2_ID:-}" ]] && ids+=("$QUOTA_INSTANCE2_ID")
 
     if ((${#ids[@]} == 0)); then
-      cb_step_pass "$tc" "$title" "삭제할 인스턴스 없음 (QUOTA_INSTANCE*_ID 미설정)"
+      cb_step_skip_here "Cause" "QUOTA_INSTANCE1_ID·QUOTA_INSTANCE2_ID 미설정" "Action" "삭제 생략" \
+        "Note" "생성 단계 실패 또는 ids.contrabass.env 미저장 가능"
       return 0
     fi
     if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
@@ -181,7 +125,7 @@ delete_keystone_resources() {
       _cb_prec_deleted_resource_line "쿼터 테스트 인스턴스(배치)" "$_idlist" "$QUOTA_PROJECT_ID" "serverIds" "projectId"
     }
     if _cb_delete_batch_delete "$DOMAIN/compute/servers" "$instance_data" "${custom_curl_opts[@]}"; then
-      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
       return 0
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -196,7 +140,7 @@ delete_keystone_resources() {
     local _gn="${QUOTA_SG_NAME:-}" _gi="${QUOTA_SG_ID:-}"
 
     if [[ -z "${QUOTA_SG_ID:-}" ]]; then
-      cb_step_pass "$tc" "$title" "삭제할 보안 그룹 ID 없음 (QUOTA_SG_ID 미설정)"
+      cb_step_skip_missing_id_here "QUOTA_SG_ID"
       return 0
     fi
     if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
@@ -213,7 +157,7 @@ delete_keystone_resources() {
       _cb_prec_deleted_resource_line "쿼터 테스트 보안 그룹" "$_gn" "$_gi" "이름" "보안 그룹 ID"
     }
     if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" "$sg_data" "${custom_curl_opts[@]}"; then
-      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_SG_ID QUOTA_SG_NAME
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_SG_ID QUOTA_SG_NAME
       return 0
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -227,7 +171,7 @@ delete_keystone_resources() {
     local resp custom_curl_opts rc msg instance_count
 
     if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
-      cb_step_pass "$tc" "$title" "QUOTA_PROJECT_ID 없음 — 확인 생략"
+      cb_step_skip_missing_id_here "QUOTA_PROJECT_ID" "확인 생략"
       return 0
     fi
 
@@ -236,14 +180,14 @@ delete_keystone_resources() {
     fi
     if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET \
       "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
@@ -270,7 +214,7 @@ delete_keystone_resources() {
     local _pn="${QUOTA_PROJECT_NAME:-}" _pi="${QUOTA_PROJECT_ID:-}"
 
     if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
-      cb_step_pass "$tc" "$title" "삭제할 프로젝트 ID 없음"
+      cb_step_skip_missing_id_here "QUOTA_PROJECT_ID"
       return 0
     fi
 
@@ -283,7 +227,7 @@ delete_keystone_resources() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X DELETE \
       "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d "$data"; then
       unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-      cb_step_fail_http_after_safe_curl
+      cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
 
@@ -294,26 +238,26 @@ delete_keystone_resources() {
 
     if [[ -n "$code" ]] && ! cb_step_rc_ok "$code"; then
       unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-      cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$code" "$msg"
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$code" "$msg"
       return 1
     fi
     if ((succ >= 1 && failc == 0)); then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${code:-200}" "projectId: $QUOTA_PROJECT_ID"
-      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     if cb_step_rc_ok "$code"; then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $code" "projectId: $QUOTA_PROJECT_ID"
-      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     if [[ -z "$code" && "$succ" -eq -1 && "$failc" -eq -1 ]]; then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: —" "배치 카운트 없음 — HTTP 성공으로 간주" "projectId: $QUOTA_PROJECT_ID"
-      _cb_prec_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-    cb_step_fail_business "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
     return 1
   }
 
@@ -331,13 +275,13 @@ delete_keystone_resources() {
   exec 1>&3 2>&4 3>&- 4>&-
 
   if ((fail == 0)); then
-    _cb_prec_remove_last_exports_for_vars "$IDS_FILE" \
+    cb_ids_remove_last_exports_for_vars "$IDS_FILE" \
       QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME \
       QUOTA_SG_ID QUOTA_SG_NAME QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
-    _cb_key_delete_cleanup_keystone_quota_block_headers "$IDS_FILE"
+    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)"
   fi
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "${failed_steps[@]}" | tee -a "$LOG_FILE"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}" | tee -a "$LOG_FILE"
 
   if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _

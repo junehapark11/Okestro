@@ -1,5 +1,5 @@
 # try_step: API 단계 실행(생성·삭제 등 공통). *resources() 내부에서만 source —
-# local total/success/fail/failed_steps 와 같은 스코프 필요.
+# local total/success/fail/skip/failed_steps 와 같은 스코프 필요.
 # 인자: (tc_id step_title cmd…) 또는 (step_title cmd…) — 후자는 tc_id 가 "-" 로 처리
 # 선행: SCRIPT_DIR, _ROOT, ui_divider, cb_token_refresh.sh
 # 토큰 실패 시 cb_step_fail_reason 사용(선택): cb_step_report.inc.sh 한 번 source
@@ -36,17 +36,18 @@ _cb_try_step_header_label() {
 }
 
 _cb_try_step_reload_curl_opts() {
-  source "$_ROOT/config/env.sh"
-  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID AUTH_COOKIE
-  CURL_OPTS=(
-    -ks
-    -H "Content-Type: application/json"
-    -H "X-Project-Id: $PROJECT_ID"
-    -H "X-Provider-Id: $PROVIDER_ID"
-  )
-  if [[ -n "$ACCESS_TOKEN" ]]; then
+  if declare -F cb_reload_env_and_curl_opts >/dev/null 2>&1; then
+    cb_reload_env_and_curl_opts
+    return 0
+  fi
+  # cb_common 미로드 시 최소 폴백
+  # shellcheck source=/dev/null
+  [[ -f "${_ROOT}/config/env.sh" ]] && source "${_ROOT}/config/env.sh"
+  export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID PROVIDER_ID AUTH_COOKIE
+  CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: ${PROJECT_ID:-}" -H "X-Provider-Id: ${PROVIDER_ID:-}")
+  if [[ -n "${ACCESS_TOKEN:-}" ]]; then
     CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  elif [[ -n "$AUTH_COOKIE" ]]; then
+  elif [[ -n "${AUTH_COOKIE:-}" ]]; then
     CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
   fi
 }
@@ -137,7 +138,12 @@ try_step() {
 
   local _cb_try_step_st=1
   if "$@"; then
-    ((success++))
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]]; then
+      ((skip++))
+      unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
+    else
+      ((success++))
+    fi
     _cb_try_step_st=0
   else
     ((fail++))

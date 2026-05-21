@@ -19,125 +19,8 @@ else
   unset -v _CB_LIB_UI
 fi
 source "$SCRIPT_DIR/cb_create_common.sh"
-
-delete_and_count() {
-  local desc="$1"
-  local url="$2"
-  local data="$3"
-  local resp code succ failc
-  ((total++))  # 총 시도 횟수 증가
-
-  echo "$desc"
-  
-  # 토큰 갱신 로직 추가
-  echo "🔄 [TOKEN] Refreshing before delete..."
-  # AUTH_COOKIE 모드가 아니고 ACCESS_TOKEN이 필요할 때만 토큰 관리
-  if [[ -n "$AUTH_COOKIE" && -z "${ACCESS_TOKEN:-}" ]]; then
-    echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (AUTH_COOKIE 모드)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-      -H "Cookie: $AUTH_COOKIE"
-    )
-  elif bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh; then
-    echo "✅ 토큰 갱신 성공"
-    # 환경변수 재로드 (업데이트된 토큰 반영)
-    source "$_ROOT/config/env.sh"
-    # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-    CURL_OPTS=(
-      -ks
-      -H "Content-Type: application/json"
-      -H "X-Project-Id: $PROJECT_ID"
-      -H "X-Provider-Id: $PROVIDER_ID"
-    )
-    # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-    if [[ -n "$ACCESS_TOKEN" ]]; then
-      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-    elif [[ -n "$AUTH_COOKIE" ]]; then
-      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-    fi
-  else
-    echo "❌ 토큰 갱신 실패, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
-      echo "✅ 새로운 토큰 발급 성공"
-      # 환경변수 재로드 (새로 발급된 토큰 반영)
-      source "$_ROOT/config/env.sh"
-      # CURL_OPTS 업데이트 (인증 모드에 따라 적절한 헤더 추가)
-      CURL_OPTS=(
-        -ks
-        -H "Content-Type: application/json"
-        -H "X-Project-Id: $PROJECT_ID"
-        -H "X-Provider-Id: $PROVIDER_ID"
-      )
-      # ACCESS_TOKEN이 있으면 Bearer 우선 (env 잔여 AUTH_COOKIE보다 우선)
-      if [[ -n "$ACCESS_TOKEN" ]]; then
-        CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-      elif [[ -n "$AUTH_COOKIE" ]]; then
-        CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
-      fi
-    else
-      echo "❌ 토큰 발급도 실패, 삭제를 건너뜀"
-      ((fail++))
-      failed_steps+=("$desc")
-      echo "❌ 삭제 실패: 토큰 발급 실패" >&2
-      echo ""
-      return
-    fi
-  fi
-
-  # DELETE 요청 실행
-  resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
-
-  # 디버깅(250801)
-  echo "🔍 curl 요청 정보:"
-  echo "URL: $url"
-  echo "Payload: $data"
- 
-  # 응답이 없거나 curl 실패 시 실패로 처리
-  if [[ -z "$resp" ]]; then
-    ((fail++))
-    failed_steps+=("$desc")  # 실패 항목 기록
-    echo "❌ 삭제 실패: 응답 없음 (curl 실패 또는 빈 응답)" >&2
-    echo ""
-    return
-  fi
-
-  # 응답에서 상태 코드와 성공/실패 카운트 파싱
-  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
-  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
-  failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
-
-  # 1. 성공 조건: 성공 카운트 ≥ 1, 실패 0
-  if (( succ >= 1 && failc == 0 )); then
-    ((success++))
-    echo "→ 삭제 성공: successCount=$succ"
-    # 볼륨 스냅샷 삭제는 더 긴 대기 시간 적용
-    if [[ "$desc" == *"볼륨 스냅샷"* ]]; then
-      echo "⏳ 비동기 처리 완료 대기 중... (8초)"
-      sleep 8
-    else
-      echo "⏳ 비동기 처리 완료 대기 중... (3초)"
-      sleep 3
-    fi
-  # 2. 실패 조건: 실패 카운트 > 0 또는 성공 카운트가 0
-  elif (( failc > 0 || succ == 0 )); then
-    ((fail++))
-    failed_steps+=("$desc")
-    echo "❌ 삭제 실패: failedCount=$failc, successCount=$succ" >&2
-    echo "→ 응답: $resp" >&2
-  # 3. 기타 (성공 카운트가 -1인 경우 등)
-  else
-    ((fail++))
-    failed_steps+=("$desc")
-    echo "❌ 삭제 실패: 예상치 못한 응답 형식" >&2
-    echo "→ 응답: $resp" >&2
-  fi
-  echo ""
-}
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
 wait_volume_available() {
   local volume_id="$1"
@@ -192,7 +75,7 @@ delete_cinder_resources() {
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
-  local total=0 success=0 fail=0
+  local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   echo "=💾 Cinder 리소스 삭제 시작 ======================================"
@@ -222,81 +105,37 @@ delete_cinder_resources() {
     
     # ID가 비어있거나 null인 경우 스킵
     if [[ "$desc" == *"QoS 인스턴스"* && (-z "$QOS_INSTANCE_ID" || "$QOS_INSTANCE_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ QoS 인스턴스 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "QOS_INSTANCE_ID"
       continue
     elif [[ "$desc" == *"Cinder 인스턴스 1"* && (-z "$CINDER_INSTANCE_ID1" || "$CINDER_INSTANCE_ID1" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 인스턴스 1 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_INSTANCE_ID1"
       continue
     elif [[ "$desc" == *"Cinder 인스턴스 2"* && (-z "$CINDER_INSTANCE_ID2" || "$CINDER_INSTANCE_ID2" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 인스턴스 2 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_INSTANCE_ID2"
       continue
     elif [[ "$desc" == *"Cinder 인스턴스 (기존)"* && (-z "$CINDER_INSTANCE_ID" || "$CINDER_INSTANCE_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 인스턴스 (기존) ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_INSTANCE_ID"
       continue
     elif [[ "$desc" == *"QoS 볼륨"* && (-z "$QOS_VOLUME_ID" || "$QOS_VOLUME_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ QoS 볼륨 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "QOS_VOLUME_ID"
       continue
     elif [[ "$desc" == *"공유 가능 볼륨 (인스턴스 연결용)"* && (-z "$SHARED_VOLUME_FOR_INSTANCES_ID" || "$SHARED_VOLUME_FOR_INSTANCES_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ 공유 가능 볼륨 (인스턴스 연결용) ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "SHARED_VOLUME_FOR_INSTANCES_ID"
       continue
     elif [[ "$desc" == *"Cinder QoS 볼륨 타입"* && (-z "$CINDER_QOS_VOLUME_TYPE_ID" || "$CINDER_QOS_VOLUME_TYPE_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder QoS 볼륨 타입 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_QOS_VOLUME_TYPE_ID"
       continue
     elif [[ "$desc" == *"Cinder 공유 가능 볼륨 타입"* && (-z "$CINDER_VOLUME_TYPE_ID" || "$CINDER_VOLUME_TYPE_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 공유 가능 볼륨 타입 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_VOLUME_TYPE_ID"
       continue
     elif [[ "$desc" == *"Cinder 볼륨 QoS"* && (-z "$CINDER_QOS_ID" || "$CINDER_QOS_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 볼륨 QoS ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_QOS_ID"
       continue
     elif [[ "$desc" == *"Cinder 볼륨 스냅샷"* && (-z "$CINDER_VOLUME_SNAPSHOT_ID" || "$CINDER_VOLUME_SNAPSHOT_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 볼륨 스냅샷 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_VOLUME_SNAPSHOT_ID"
       continue
     elif [[ "$desc" == *"Cinder 볼륨 스냅샷 인스턴스"* && (-z "$CINDER_VOL_SNAP_INSTANCE_ID" || "$CINDER_VOL_SNAP_INSTANCE_ID" == "null") ]]; then
-      echo "➡️ $desc"
-      echo "⚠️ Cinder 볼륨 스냅샷 인스턴스 ID가 없어서 스킵"
-      echo ""
-      ((total++))
-      ((success++))
+      cb_delete_skip_missing_id "-" "$desc" "CINDER_VOL_SNAP_INSTANCE_ID"
       continue
     elif [[ "$desc" == *"Cinder 인스턴스용 볼륨 1"* ]]; then
       # 볼륨 1 삭제는 특별 처리 (상태 확인 후 삭제)
@@ -305,7 +144,7 @@ delete_cinder_resources() {
         if wait_volume_available "$CINDER_VOLUME1_ID"; then
           echo "✅ 볼륨 1이 AVAILABLE 상태로 변경됨, 삭제 진행"
           local volume_data="{\"volumeIds\":[\"$CINDER_VOLUME1_ID\"]}"
-          delete_and_count "$desc" "$url" "$volume_data"
+          cb_delete_invoke_step_batch "$desc" "$url" "$volume_data"
         else
           echo "❌ 볼륨 1이 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
           ((total++))
@@ -313,11 +152,7 @@ delete_cinder_resources() {
           failed_steps+=("$desc")
         fi
       else
-        echo "➡️ $desc"
-        echo "⚠️ 볼륨 1 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
+        cb_delete_skip_missing_id "-" "$desc" "CINDER_VOLUME1_ID"
       fi
       continue
     elif [[ "$desc" == *"Cinder 인스턴스용 볼륨 2"* ]]; then
@@ -327,7 +162,7 @@ delete_cinder_resources() {
         if wait_volume_available "$CINDER_VOLUME2_ID"; then
           echo "✅ 볼륨 2가 AVAILABLE 상태로 변경됨, 삭제 진행"
           local volume_data="{\"volumeIds\":[\"$CINDER_VOLUME2_ID\"]}"
-          delete_and_count "$desc" "$url" "$volume_data"
+          cb_delete_invoke_step_batch "$desc" "$url" "$volume_data"
         else
           echo "❌ 볼륨 2가 AVAILABLE 상태로 변경되지 않음, 삭제 스킵"
           ((total++))
@@ -335,16 +170,12 @@ delete_cinder_resources() {
           failed_steps+=("$desc")
         fi
       else
-        echo "➡️ $desc"
-        echo "⚠️ 볼륨 2 ID가 없어서 스킵"
-        echo ""
-        ((total++))
-        ((success++))
+        cb_delete_skip_missing_id "-" "$desc" "CINDER_VOLUME2_ID"
       fi
       continue
     fi
     
-    delete_and_count "$desc" "$url" "$data"
+    cb_delete_invoke_step_batch "$desc" "$url" "$data"
     
     # 인스턴스 삭제 후 안정화를 위한 대기
     [[ "$desc" == *"인스턴스"* ]] && { echo -n "⏳ 인스턴스 삭제 대기 중..."; sleep 10; echo " (10초 대기 완료)"; }
@@ -354,7 +185,7 @@ delete_cinder_resources() {
   exec 1>&3 3>&-
 
   # 최종 결과 — cb_create_common.sh 의 cb_step_emit_summary (생성·사전조건 삭제와 동일 형식)
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "${failed_steps[@]}"
+  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   echo ""
 
   # 배치 삭제 중에는 중간 Enter 대기를 생략한다.
