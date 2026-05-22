@@ -135,6 +135,7 @@ try_step() {
 
   export CB_TRY_STEP_TC_ID="$tc_id"
   export CB_TRY_STEP_TITLE="$step_title"
+  unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
 
   local _cb_try_step_st=1
   if "$@"; then

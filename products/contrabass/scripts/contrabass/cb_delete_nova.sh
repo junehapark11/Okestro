@@ -44,16 +44,18 @@ wait_volume_available() {
     sleep "$interval"
     resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
     status=$(safe_jq '.data.volume.status // empty' "$resp")
-    echo -n "."
     if [[ "$status" == "available" ]]; then
-      echo " [AVAILABLE]"
+      echo "   ✔ AVAILABLE 상태 확인"
+      echo ""
       return 0
     elif [[ "$status" == "error" ]]; then
-      echo " [ERROR]"
+      echo "   ✖ 볼륨 ERROR 상태 (삭제 불가)"
+      echo ""
       return 1
     fi
   done
-  echo " [TIMEOUT]"
+  echo "   ✖ AVAILABLE 대기 시간 초과"
+  echo ""
   return 1
 }
 
@@ -181,38 +183,162 @@ del_nova_snap_instance() {
   return 1
 }
 
+# 마지막 성공 DELETE 응답 — 배치 인스턴스 삭제 결과 블록용
+_cb_nova_capture_delete_response_codes() {
+  local resp="${1:-}" http="${2:-${SAFE_CURL_HTTP_CODE:-?}}"
+  local code
+  code=$(safe_jq '.returnCode // .status // empty' "$resp")
+  [[ -z "$code" || "$code" == "null" ]] && code="$http"
+  export _CB_NOVA_LAST_DELETE_HTTP="$http"
+  export _CB_NOVA_LAST_DELETE_RC="$code"
+}
+
+# ids BATCH_ALL_INSTANCE_IDS(쉼표 구분) → _CB_NOVA_BATCH_IDS_COLLECTED[]
+_cb_nova_batch_instance_ids_collect() {
+  _CB_NOVA_BATCH_IDS_COLLECTED=()
+  local raw="${BATCH_ALL_INSTANCE_IDS:-}" part
+  if [[ -n "$raw" && "$raw" != "null" ]]; then
+    local IFS=,
+    for part in $raw; do
+      part="${part#"${part%%[![:space:]]*}"}"
+      part="${part%"${part##*[![:space:]]}"}"
+      [[ -z "$part" || "$part" == "null" ]] && continue
+      _CB_NOVA_BATCH_IDS_COLLECTED+=("$part")
+    done
+  fi
+}
+
+# 서버 1대 DELETE (배치 API, PASS 블록 없음 — 폴백용).
+_cb_nova_delete_server_one_quiet() {
+  local id="$1"
+  local resp http code succ failc
+  local data
+  data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X DELETE "$DOMAIN/compute/servers" -d "$data"; then
+    return 1
+  fi
+  http="${SAFE_CURL_HTTP_CODE:-?}"
+  if [[ "$http" == "204" && -z "$resp" ]]; then
+    _cb_nova_capture_delete_response_codes "" "$http"
+    return 0
+  fi
+  if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
+    return 1
+  fi
+  code=$(safe_jq '.returnCode // .status // empty' "$resp")
+  succ=$(safe_jq '.data.successCount // -1' "$resp")
+  failc=$(safe_jq '.data.failedCount // -1' "$resp")
+  succ=$((${succ:-0}))
+  failc=$((${failc:-0}))
+  if (( succ >= 1 && failc == 0 )); then
+    _cb_nova_capture_delete_response_codes "$resp" "$http"
+    return 0
+  fi
+  if [[ "$succ" -eq -1 && "$failc" -eq -1 ]] && cb_step_rc_ok "$code"; then
+    _cb_nova_capture_delete_response_codes "$resp" "$http"
+    return 0
+  fi
+  return 1
+}
+
+# serverIds 일괄 DELETE — successCount가 기대 건수와 같을 때만 성공.
+_cb_nova_delete_servers_batch_checked() {
+  local expected="$1"
+  shift
+  local -a ids=("$@")
+  local instance_data resp http code succ failc
+  if [[ -z "${PROJECT_ID:-}" || "$PROJECT_ID" == "null" ]]; then
+    cb_step_fail_validate_here "PROJECT_ID 없음" "배치 인스턴스 삭제에 projectId 필요"
+    return 1
+  fi
+  instance_data=$(printf '%s\n' "${ids[@]}" | $JQ_CMD -R . | $JQ_CMD -s --arg pid "$PROJECT_ID" \
+    '{serverIds: ., migGpuServerIds: [], projectId: $pid}')
+  if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X DELETE "$DOMAIN/compute/servers" \
+    -d "$instance_data"; then
+    _cb_step_http_curl_non2xx_fail "${SAFE_CURL_HTTP_CODE:-?}" "$resp"
+    return 1
+  fi
+  http="${SAFE_CURL_HTTP_CODE:-?}"
+  if [[ "$http" == "204" && -z "$resp" ]]; then
+    _cb_nova_capture_delete_response_codes "" "$http"
+    return 0
+  fi
+  if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
+    return 1
+  fi
+  code=$(safe_jq '.returnCode // .status // empty' "$resp")
+  succ=$(safe_jq '.data.successCount // -1' "$resp")
+  failc=$(safe_jq '.data.failedCount // -1' "$resp")
+  succ=$((${succ:-0}))
+  failc=$((${failc:-0}))
+  if (( succ == expected && failc == 0 )); then
+    _cb_nova_capture_delete_response_codes "$resp" "$http"
+    return 0
+  fi
+  if [[ "$succ" -eq -1 && "$failc" -eq -1 ]] && cb_step_rc_ok "$code" && (( expected == 1 )); then
+    _cb_nova_capture_delete_response_codes "$resp" "$http"
+    return 0
+  fi
+  return 1
+}
+
 # 5. INT-CON-057 - 배치 그룹 인스턴스 삭제
 del_nova_batch_instances() {
-  if [[ -z "${BATCH_ALL_INSTANCE_IDS:-}" || "$BATCH_ALL_INSTANCE_IDS" == "null" ]]; then
-    cb_step_skip_missing_id_here "BATCH_ALL_INSTANCE_IDS"
+  export CB_NOVA_BATCH_INSTANCE_DELETE_DONE=0
+  _cb_nova_batch_instance_ids_collect
+  local -a batch_instance_ids_array=("${_CB_NOVA_BATCH_IDS_COLLECTED[@]}")
+
+  if ((${#batch_instance_ids_array[@]} == 0)); then
+    export CB_NOVA_BATCH_INSTANCE_DELETE_DONE=skip
+    cb_step_skip_missing_id_here "BATCH_ALL_INSTANCE_IDS" \
+      "삭제 생략" "Nova 배치 생성 미완료 또는 ids.contrabass.env에 BATCH_ALL_INSTANCE_IDS 없음"
     return 0
   fi
-  local -a batch_instance_ids_array=()
-  # shellcheck disable=SC2206
-  batch_instance_ids_array=($(echo "$BATCH_ALL_INSTANCE_IDS" | tr ',' ' '))
-  if [[ ${#batch_instance_ids_array[@]} -eq 0 ]]; then
-    cb_step_skip_here "Cause" "BATCH_ALL_INSTANCE_IDS 목록 비어 있음" "Action" "삭제 생략" \
-      "Note" "생성 단계 실패 또는 ids.contrabass.env 미저장 가능"
-    return 0
+
+  local _cnt=${#batch_instance_ids_array[@]}
+  local _lw=20 id
+  echo "📄 조회 결과"
+  printf '   %-*s : %s\n' "$_lw" "인스턴스 수" "$_cnt"
+  echo "   Instance IDs"
+  for id in "${batch_instance_ids_array[@]}"; do
+    printf '     - %s\n' "$id"
+  done
+  echo ""
+
+  local _batch_ok=0
+  if _cb_nova_delete_servers_batch_checked "${#batch_instance_ids_array[@]}" "${batch_instance_ids_array[@]}"; then
+    _batch_ok=1
+  else
+    echo "⚠️ 일괄 삭제 실패 또는 successCount 불일치 — 인스턴스별 삭제 시도" >&2
+    local id _one_ok=0 _one_fail=0
+    for id in "${batch_instance_ids_array[@]}"; do
+      if _cb_nova_delete_server_one_quiet "$id"; then
+        ((_one_ok++))
+      else
+        ((_one_fail++))
+      fi
+    done
+    if ((_one_fail > 0)); then
+      cb_step_fail_reason_here "배치 인스턴스 개별 삭제 실패" \
+        "성공: ${_one_ok}/${#batch_instance_ids_array[@]}" "실패: ${_one_fail}"
+      return 1
+    fi
+    _batch_ok=1
   fi
-  local batch_instance_ids_json
-  batch_instance_ids_json=$(printf '%s\n' "${batch_instance_ids_array[@]}" | $JQ_CMD -R . | $JQ_CMD -s . | $JQ_CMD -c .)
-  local url="$DOMAIN/compute/servers"
-  local data="{\"serverIds\":$batch_instance_ids_json,\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  CB_DELETE_RESOURCE_LINE_FN() {
-    cb_delete_result_pair "Result" "배치 그룹 인스턴스 삭제"
-    cb_delete_result_pair "Instance IDs" "${BATCH_ALL_INSTANCE_IDS:-}"
-  }
-  if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_ALL_INSTANCE_IDS BATCH_INSTANCE_ID BATCH_INSTANCE_NAME
-    echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
-    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-    return 0
+
+  if ((_batch_ok == 0)); then
+    return 1
   fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+
+  _cb_delete_invoke_resource_line_then_pass_and_wait \
+    "HTTP: ${_CB_NOVA_LAST_DELETE_HTTP:-?}" \
+    "returnCode: ${_CB_NOVA_LAST_DELETE_RC:-?}"
+  cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_ALL_INSTANCE_IDS
+  export CB_NOVA_BATCH_INSTANCE_DELETE_DONE=1
+  echo -n "⏳ 인스턴스 삭제 대기 중..."
+  sleep 10
+  echo " (10초 대기 완료)"
+  return 0
 }
 
 # 6. INT-CON-057 - 인스턴스 스냅샷(이미지) 삭제
@@ -299,7 +425,6 @@ del_nova_snapshot_source_volume() {
     cb_step_skip_missing_id_here "SNAPSHOT_SOURCE_VOLUME_ID"
     return 0
   fi
-  echo "🔍 볼륨 상태 확인: $vid"
   if ! wait_volume_available "$vid"; then
     cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
     return 1
@@ -325,7 +450,6 @@ del_nova_instance2_volume() {
     cb_step_skip_missing_id_here "INSTANCE2_VOLUME_ID"
     return 0
   fi
-  echo "🔍 볼륨 상태 확인: $vid"
   if ! wait_volume_available "$vid"; then
     cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
     return 1
@@ -350,9 +474,18 @@ del_nova_server_group() {
     cb_step_skip_missing_id_here "BATCH_GROUP_ID"
     return 0
   fi
+  # ids에 배치 인스턴스 ID가 있었는데 삭제 단계가 끝나지 않았으면 그룹만 지우지 않음 (VM 잔류 방지)
+  if [[ "${_CB_NOVA_IDS_HAD_BATCH_INSTANCES:-0}" -eq 1 && "${CB_NOVA_BATCH_INSTANCE_DELETE_DONE:-0}" != "1" ]]; then
+    cb_step_fail_validate_here \
+      "배치 인스턴스 삭제 미완료로 server-group 삭제 중단" \
+      "BATCH_GROUP_ID" "${BATCH_GROUP_ID}" \
+      "Instance delete" "${CB_NOVA_BATCH_INSTANCE_DELETE_DONE:-?}" \
+      "→ ids.contrabass.env의 BATCH_ALL_INSTANCE_IDS 확인 후 배치 인스턴스 삭제 재실행"
+    return 1
+  fi
   local url="$DOMAIN/compute/server-groups"
   local data="{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${BATCH_GROUP_NAME:-}" "$BATCH_GROUP_ID" "Name" "ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$BATCH_GROUP_ID" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_last_exports_for_vars "$IDS_FILE" BATCH_GROUP_ID BATCH_GROUP_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -391,6 +524,12 @@ delete_nova_resources() {
   # shellcheck source=/dev/null
   source "$IDS_FILE"
 
+  export _CB_NOVA_IDS_HAD_BATCH_INSTANCES=0
+  if [[ -n "${BATCH_ALL_INSTANCE_IDS:-}" && "${BATCH_ALL_INSTANCE_IDS}" != "null" ]]; then
+    _CB_NOVA_IDS_HAD_BATCH_INSTANCES=1
+  fi
+  export CB_NOVA_BATCH_INSTANCE_DELETE_DONE=0
+
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Nova 리소스 삭제 실행 중 — cb_delete_nova.sh"
   ui_divider thick
   echo ""
@@ -409,7 +548,7 @@ delete_nova_resources() {
   try_step "INT-CON-057" "Instance 2 볼륨 삭제" del_nova_instance2_volume
   try_step "INT-CON-057" "배치 그룹 삭제" del_nova_server_group
 
-  # 생성 시 기록된 조회용 메타(HOSTS_COUNT) — 전체 성공 시 export·빈 Nova 블록 헤더 정리
+  # 레거시 ids(HOSTS_COUNT 등) — 전체 성공 시 export·빈 Nova 블록 헤더 정리
   if [[ $fail -eq 0 ]]; then
     cb_ids_remove_last_exports_for_vars "$IDS_FILE" HOSTS_COUNT
     cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Nova 리소스 (단계 성공 시 기록)"
