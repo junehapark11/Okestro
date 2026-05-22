@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# K8s API 자동화 - 시나리오 6: 백업/복원 및 스케줄 백업 확인 (Create)
+# K8s API 자동화 - 시나리오 6: 서비스 메시 구성 및 연결 확인 (Create)
 # =============================================================================
 
 # 스크립트 디렉토리 찾기
@@ -14,11 +14,11 @@ source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s6"
 
 # =============================================================================
-# 시나리오 6: 백업/복원 및 스케줄 백업 확인 
+# 시나리오 7: 서비스 메시 구성 및 연결 확인
 # =============================================================================
 
-scenario_6_backup_and_schedule_create() {
-	local scenario_name="6. 백업/복원 및 스케줄 백업 확인 "
+scenario_6_service_mesh_create() {
+	local scenario_name="6. 서비스 메시 구성 및 연결 확인 "
 	start_scenario_common "$scenario_name" "scenario_6_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s6"
 
@@ -38,608 +38,572 @@ scenario_6_backup_and_schedule_create() {
 	# =============================================================================
 	# 공통 변수 설정
 	# =============================================================================
-
 	export NAMESPACE="$NAMESPACE"
 	export CONTAINER_NAME="$CONTAINER_NAME"
-	export IMAGE_NAME="$IMAGE_A"
-	export X_PROVIDER_ID="$X_PROVIDER_ID"
-	export USER_ID="$USER_ID"
-	export USER_EMAIL="$USER_EMAIL"
+	export IMAGE_A="$IMAGE_A"
+	export WORKER_NODE_NAME="$WorkerNodeName"
 
 	# 리소스 이름들
-	export CONFIGMAP_NAME="$resource_prefix-config"
-	export BACKUP_NAME="$NAMESPACE-$(date +%y%m%d-%H%M%S)"
-	export SCHEDULE_BACKUP_NAME="$resource_prefix-schedule"
+	export ISTIO_ENABLED="true"
+	export CONFIG_1_NAME="$resource_prefix-config-v1"
+	export CONFIG_2_NAME="$resource_prefix-config-v2"
+	export DEPLOYMENT_1_NAME="$resource_prefix-deploy-v1"
+	export DEPLOYMENT_2_NAME="$resource_prefix-deploy-v2"
+	export SERVICE_NAME="$resource_prefix-svc"
+	export GATEWAY_NAME="$resource_prefix-gw"
+	export VIRTUAL_SERVICE_NAME="$resource_prefix-vs"
+	export DESTINATION_RULE_NAME="$resource_prefix-dr"
 
+	# 트래픽 가중치 (기본 50/50)
+	export WEIGHT_1=50
+	export WEIGHT_2=50
 
-	# 스케줄 대기 시간
-	export S6_SCHEDULE_WAIT_SECS=200
+	# =============================================================================
+	# 공통 함수 설정
+	# =============================================================================
 
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: ConfigMap GET 응답 파싱/출력 공통 함수
-	# -----------------------------------------------------------------------------
-	s6_print_configmap_detail_from_body() {
+	# 유틸: 성공/실패 기록 래퍼
+	mark_success() {
+		local name="$1"; local code="$2"; local started_at="$3"
+		record_step_result "$name" "true" "$(end_step_timer "$name")" "$code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		echo "  🎉 $name 완료"
+	}
+	mark_failure() {
+		local name="$1"; local code="$2"; local msg="$3"
+		record_failure "$name" "$code" "$msg"
+		record_step_result "$name" "false" "$(end_step_timer "$name")" "$code" "$msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		echo "  ❌ $name 실패"
+	}
+
+	# 유틸: ConfigMap index.html 출력 공통 함수
+	s6_print_configmap_index_html_from_body() {
 		local body="$1"
+		# jq 사용 가능 여부 확인 및 JSON 유효성 검사
 		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
 			echo "$body"
 			return 0
 		fi
-		local kind=$(echo "$body" | jq -r '.data.data.kind // .data.kind // "ConfigMap"' 2>/dev/null)
-		echo "   ✅ Kind: \"$kind\""
-		echo "$body" | jq -r '
-			.data.data.data // .data.data // .data
-			| to_entries[]
-			| "   ✅ \(.key): \"\(.value)\""' 2>/dev/null
-		return 0
-	}
-
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: Backup GET 응답 파싱/출력 공통 함수
-	# -----------------------------------------------------------------------------
-	s6_print_backup_detail_from_body() {
-		local body="$1"
-		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
-			echo "$body"
-			return 0
-		fi
-		local name=$(echo "$body" | jq -r '.data.backupDetail.name // "-"' 2>/dev/null)
-		local status=$(echo "$body" | jq -r '.data.backupDetail.status // "-"' 2>/dev/null)
-		local type=$(echo "$body" | jq -r '.data.backupDetail.type // "-"' 2>/dev/null)
-		local targets=$(echo "$body" | jq -r '[.data.backupDetail.target[]?] | join(", ")' 2>/dev/null)
-		local created=$(echo "$body" | jq -r '.data.backupDetail.creationDateTime // "-"' 2>/dev/null)
-		local start_ts=$(echo "$body" | jq -r '.data.backupDetail.startTimestamp // "-"' 2>/dev/null)
-		local complete_ts=$(echo "$body" | jq -r '.data.backupDetail.completionTimestamp // "-"' 2>/dev/null)
-		local total_items=$(echo "$body" | jq -r '.data.backupDetail.totalItems // "-"' 2>/dev/null)
-		local items_backed=$(echo "$body" | jq -r '.data.backupDetail.itemsBackedUp // "-"' 2>/dev/null)
-		local cluster=$(echo "$body" | jq -r '.data.backupDetail.clusterName // "-"' 2>/dev/null)
-		local provider=$(echo "$body" | jq -r '.data.backupDetail.providerId // "-"' 2>/dev/null)
-
-		echo "  🧾 Backup Name: \"$name\""
-		echo "  📍 Status: \"$status\""
-		echo "  📦 Type: \"$type\""
-		echo "  🎯 Targets: $targets"
-		echo "  🗓️ Created: $created"
-		echo "  ⏱ Start: $start_ts / Completion: $complete_ts"
-		echo "  📁 Total Items: $total_items / Backed Up: $items_backed"
-		echo "  🧭 Cluster: $cluster"
-		echo "  🆔 Provider ID: \"$provider\""
-		echo "  🔧 Resource Types:"
-		echo "$body" | jq -r '.data.backupResources.resources[]? | "      - \"\(.)\""' 2>/dev/null
-		return 0
-	}
-
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: Backup 상태 추출 함수
-	# -----------------------------------------------------------------------------
-	s6_get_backup_status_from_body() {
-		local body="$1"
-		if command -v jq >/dev/null 2>&1 && echo "$body" | jq -e . >/dev/null 2>&1; then
-			local st=$(echo "$body" | jq -r '
-				.data.backupDetail.status //
-				.data.status //
-				.status //
-				.data.backup.status //
-				.data.backupDetailList[0].status //
-				"-"' 2>/dev/null)
-			echo "$st"
-			return 0
-		fi
+		local cm_name=$(echo "$body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // .data.name // "-"' 2>/dev/null)
+		local index_html=$(echo "$body" | jq -r '.data.data.data["index.html"] // .data.data["index.html"] // .data.data.binaryData["index.html"] // "-"' 2>/dev/null)
+		echo ""
+		echo "   ✔ ConfigMap 출력"
+		echo "     >> ConfigMap Name: \"$cm_name\""
+		echo "     >> Index.html Content: $index_html"
 		echo ""
 		return 0
 	}
 
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: Restore POST 응답 파싱/출력 공통 함수
-	# -----------------------------------------------------------------------------
-	s6_print_restore_create_detail_from_body() {
-		local body="$1"
-		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
-			echo "$body"
+	# 유틸: DestinationRule 상세 출력 (Name/Namespace/Host/Subsets/Applied VS)
+	s6_print_destinationrule_detail_from_body() {
+		local dr_body="$1"
+		if ! command -v jq >/dev/null 2>&1 || ! echo "$dr_body" | jq -e . >/dev/null 2>&1; then
+			echo "$dr_body"
 			return 0
 		fi
-		local name=$(echo "$body" | jq -r '.data.name // "-"' 2>/dev/null)
-		local restore_name=$(echo "$body" | jq -r '.data.restoreName // "-"' 2>/dev/null)
-		local type=$(echo "$body" | jq -r '.data.type // "-"' 2>/dev/null)
-		local target=$(echo "$body" | jq -r '
-			.data.target
-			| if type=="array" then (map(tostring) | join(", ")) else tostring end
-			// "-"' 2>/dev/null)
-		local creation=$(echo "$body" | jq -r '.data.creationDateTime // "-"' 2>/dev/null)
-		local cluster=$(echo "$body" | jq -r '.data.clusterName // "-"' 2>/dev/null)
-		local provider=$(echo "$body" | jq -r '.data.providerId // "-"' 2>/dev/null)
-		local executor_id=$(echo "$body" | jq -r '.data.executorId // "-"' 2>/dev/null)
-		local executor_email=$(echo "$body" | jq -r '.data.executorUserEmail // "-"' 2>/dev/null)
-
-		echo ""
-		echo "    📄 name: \"$name\""
-		echo "    📄 restoreName: \"$restore_name\""
-		echo "    📦 type: \"$type\""
-		echo "    🎯 target: \"$target\""
-		echo "    🗓️ creationDateTime: \"$creation\""
-		echo "    🧭 clusterName: \"$cluster\""
-		echo "    🔌 providerId: \"$provider\""
-		echo "    👤 executorId: \"$executor_id\""
-		echo "    📧 executorUserEmail: \"$executor_email\""
-		echo ""
-		return 0
-	}
-
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: Restore GET 응답 파싱/출력 공통 함수
-	# -----------------------------------------------------------------------------
-	s6_print_restore_get_detail_from_body() {
-		local body="$1"
-		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
-			echo "$body"
-			return 0
-		fi
-		# 다양한 경로 대비
-		local name=$(echo "$body" | jq -r '.data.name // .data.restoreDetail.name // "-"' 2>/dev/null)
-		local restore_name=$(echo "$body" | jq -r '.data.restoreName // .data.restoreDetail.restoreName // "-"' 2>/dev/null)
-		local type=$(echo "$body" | jq -r '.data.type // .data.restoreDetail.type // "-"' 2>/dev/null)
-		local target=$(echo "$body" | jq -r '
-			(.data.target // .data.restoreDetail.target)
-			| if type=="array" then (map(tostring) | join(", ")) else tostring end
-			// "-"' 2>/dev/null)
-		local status=$(echo "$body" | jq -r '.data.status // .data.restoreDetail.status // "-"' 2>/dev/null)
-		local creation=$(echo "$body" | jq -r '.data.creationDateTime // .data.restoreDetail.creationDateTime // "-"' 2>/dev/null)
-		local cluster=$(echo "$body" | jq -r '.data.clusterName // .data.restoreDetail.clusterName // "-"' 2>/dev/null)
-		local provider=$(echo "$body" | jq -r '.data.providerId // .data.restoreDetail.providerId // "-"' 2>/dev/null)
-
-		echo ""
-		echo "📄 name: \"$name\""
-		echo "📄 restoreName: \"$restore_name\""
-		echo "📦 type: \"$type\""
-		echo "🎯 target: \"$target\""
-		echo "📍 status: \"$status\""
-		echo "🗓️ creationDateTime: \"$creation\""
-		echo "🧭 clusterName: \"$cluster\""
-		echo "🔌 providerId: \"$provider\""
-		echo ""
-		return 0
-	}
-
-	# -----------------------------------------------------------------------------
-	# 시나리오6 전용: Restore 목록에서 단일 아이템 상세 출력 함수
-	# -----------------------------------------------------------------------------
-	s6_print_restore_list_item_detail() {
-		local item_json="$1"
-		if ! command -v jq >/dev/null 2>&1 || ! echo "$item_json" | jq -e . >/dev/null 2>&1; then
-			echo "$item_json"
-			return 0
-		fi
-		local name=$(echo "$item_json" | jq -r '.name // "-"' 2>/dev/null)
-		local restore_name=$(echo "$item_json" | jq -r '.restoreName // "-"' 2>/dev/null)
-		local type=$(echo "$item_json" | jq -r '.type // "-"' 2>/dev/null)
-		local target=$(echo "$item_json" | jq -r '(.target | if type=="array" then (map(tostring) | join(", ")) else tostring end) // "-"' 2>/dev/null)
-		local creation=$(echo "$item_json" | jq -r '.creationDateTime // "-"' 2>/dev/null)
-		local cluster=$(echo "$item_json" | jq -r '.clusterName // "-"' 2>/dev/null)
-		local provider=$(echo "$item_json" | jq -r '.providerId // "-"' 2>/dev/null)
-		local executor_id=$(echo "$item_json" | jq -r '.executorId // "-"' 2>/dev/null)
-		local executor_email=$(echo "$item_json" | jq -r '.executorUserEmail // "-"' 2>/dev/null)
-		local status=$(echo "$item_json" | jq -r '.status // "-"' 2>/dev/null)
-
-		echo "  🧾 name: \"$name\""
-		echo "  📄 restoreName: \"$restore_name\""
-		echo "  📦 type: \"$type\""
-		echo "  🎯 target: \"$target\""
-		echo "  🗓️ creationDateTime: \"$creation\""
-		echo "  🧭 clusterName: \"$cluster\""
-		echo "  🔌 providerId: \"$provider\""
-		echo "  👤 executorId: \"$executor_id\""
-		echo "  📧 executorUserEmail: \"$executor_email\""
-		echo "  📍 status: \"$status\""
-		return 0
-	}
-# =============================================================================
-# 백업/스케줄 백업 확인을 위한 configmap 생성
-# =============================================================================
-	# ConfigMap 생성 (POST) + 확인(GET)
-	# $3,$4: s6_auto_mat.tsv AT 접미사 (기본 001/002 — 백업 확인 리소스)
-	create_and_check_configmap() {
-		local order_prefix="$1"   # 예: 1
-		local cm_name="$2"
-		local at_post="${3:-001}"
-		local at_get="${4:-002}"
-
-		((step_count++))
-		local step_name="${order_prefix}-1. [AT-VLA-S06-${at_post}] 백업 확인용 ConfigMap 생성 (post)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local body_cm=$(CONFIGMAP_NAME="$cm_name" envsubst < "$TEMPLATE_DIR/config.json")
-		local post_cm_endpoint="/namespaces/$NAMESPACE/configmaps"
-		if call_api_post_with_parsing "$post_cm_endpoint" "$body_cm" "$step_name" "CONFIGMAP_NAME" "$cm_name"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
-		fi
+		local name=$(echo "$dr_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // "-"' 2>/dev/null)
+		local ns=$(echo "$dr_body" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .metadata.namespace // "-"' 2>/dev/null)
+		local host=$(echo "$dr_body" | jq -r '.data.data.spec.host // .data.spec.host // .spec.host // "-"' 2>/dev/null)
+		local subsets=$(echo "$dr_body" | jq -r '(.data.data.spec.subsets // .data.spec.subsets // .spec.subsets // []) | map(.name // .labels.version // "-") | join(", ")' 2>/dev/null)
 		
 		echo ""
-
-		((step_count++))
-		step_name="${order_prefix}-2. [AT-VLA-S06-${at_get}] 백업 확인용 ConfigMap 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name")
-		parse_api_response "$get_resp"
-		local get_code="$API_PARSE_HTTP_CODE"
-		local get_body="$API_PARSE_RESPONSE_BODY"
-		local get_success=$(echo "$get_body" | jq -r '.success // empty' 2>/dev/null)
-		if [[ "$get_code" == "200" && "$get_success" == "true" ]]; then
-			s6_print_configmap_detail_from_body "$get_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$get_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$get_code" "$get_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$get_code" "$get_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
+		echo "  📄 DestinationRule #1"
+		echo "   ...  Name                : \"$name\""
+		echo "   ...  Namespace           : \"$ns\""
+		echo "   ...  Host                : \"$host\""
+		echo "   ...  Subsets             : \"$subsets\""
+		if [[ -n "$VIRTUAL_SERVICE_NAME" ]]; then
+			echo "   ...  Applied VirtualServices : \"$VIRTUAL_SERVICE_NAME\""
 		fi
+		echo "    +++++++++++++++++++++++++++++++++++++++++++++++++++"
+		echo ""
+		return 0
 	}
 
-	# 단계 1: ConfigMap 생성 및 확인	
-	echo "📋 1. (INT-VLA-076) 백업 확인을 위한 리소스 생성"
-	echo ""
-	if create_and_check_configmap "1" "$CONFIGMAP_NAME"; then
-		((success_stages++))
-		echo ""
-		echo " 🎉 1단계 완료: ConfigMap($CONFIGMAP_NAME) 생성 완료"
-	else
-		((failure_count++))
-		echo ""
-		echo " ❌ 1단계 실패: 백업 확인을 위한 리소스 생성 실패"
-		failed_stage_names+=("1단계: C백업 확인을 위한 리소스 생성 실패")
-	fi
-
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
-# =============================================================================
-#  백업 확인 
-# =============================================================================
-
-	# 단계 2: 백업 생성 (POST) 및 확인(GET)
-	# $3,$4: s6_auto_mat — 백업 생성 003/004
-	create_and_check_backup() {
-		local order_prefix="$1"   # 예: 2
-		local backup_name="$2"
-		local at_post="${3:-003}"
-		local at_get="${4:-004}"
-
-		((step_count++))
-		local step_name="${order_prefix}-1. [AT-VLA-S06-${at_post}] 백업 생성 (post)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local body_backup=$(BACKUP_NAME="$backup_name" NAMESPACE="$NAMESPACE" envsubst < "$TEMPLATE_DIR/backup.json")
-		if call_api_post_with_parsing "/management/backups" "$body_backup" "$step_name" "BACKUP_NAME" "$backup_name"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
-		fi
-
-		echo ""
-		
-		((step_count++))
-		step_name="${order_prefix}-2. [AT-VLA-S06-${at_get}] 백업 확인 (get)"
-		echo "📋 $step_name"
-		
-		local endpoint="/management/backups/$backup_name?backupType=Namespace"
-		start_step_timer "$step_name"
-
-		# 목록에서 ${NAMESPACE}- 접두 백업 중 creationDateTime 최신 선택
-        local list_resp list_body latest
-        list_resp=$(api_get_with_status "/management/backups" "$step_name")
-        parse_api_response "$list_resp"
-        list_body="$API_PARSE_RESPONSE_BODY"
-        latest=$(echo "$list_body" | jq -r --arg p "${NAMESPACE}-" '
-        	((.data // []) | map(select(.name? | startswith($p)))
-        	| sort_by(.creationDateTime // .startTimestamp // "")
-        	| last | .name) // empty' 2>/dev/null)
-        if [[ -n "$latest" && "$latest" != "null" ]]; then
-        	[[ "$latest" != "$backup_name" ]] && echo "  >> Created 최신: $latest (요청명: $backup_name)"
-        	backup_name="$latest"
-        	export BACKUP_NAME="$backup_name"
-        fi
-
-		echo "  ⏳ Backup파일 상태 확인 중..."
+	# 유틸: Deployment 출력 통합 함수 (요약 + 상세)
+	s6_print_deployment_from_body() {
+		local body="$1"
 		sleep 5
-		local max_retries=3
-		local attempt=0
-		local status=""
-		local status_lower=""
-		local last_code=""
-		local last_body=""
-		local was_completed=false
-		while :; do
-			local resp=$(api_get_with_status "$endpoint" "$step_name")
-			parse_api_response "$resp"
-			local code="$API_PARSE_HTTP_CODE"
-			local body="$API_PARSE_RESPONSE_BODY"
-			local ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-			last_code="$code"; last_body="$body"
-			if [[ "$code" != "200" || "$ok" != "true" ]]; then
-				break
-			fi
-			status=$(s6_get_backup_status_from_body "$body")
-			status_lower=$(echo "$status" | tr '[:upper:]' '[:lower:]')
-			if [[ "$status_lower" == "completed" ]]; then
-				echo ""
-				echo "   ✅ 백업 확인 완료"
-				s6_print_backup_detail_from_body "$body"
-				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				was_completed=true
-				break
-			else
-				if (( attempt < max_retries )); then
-					((attempt++))
-					echo "    >> 현재 상태: \"$status\" (재확인 ${attempt}/${max_retries} - 30초 대기)"
-					sleep 30
-					continue
-				else
-					break
-				fi
-			fi
-		done
-		
 		echo ""
 
-		# 완료되었으면 성공 반환
-		if [[ "$was_completed" == true ]]; then
-			echo "  🎉 $step_name 완료"
+		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
+			echo "$body"
 			return 0
 		fi
-		# 여기에 도달하면 완료되지 못했거나 응답이 비정상인 경우
-		record_failure "$step_name" "$last_code" "$last_body"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "$last_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
-		return 1
+		local name=$(echo "$body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // "-"' 2>/dev/null)
+		local ns=$(echo "$body" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .metadata.namespace // "-"' 2>/dev/null)
+		local ready=$(echo "$body" | jq -r '.data.data.status.readyReplicas // 0' 2>/dev/null)
+		local replicas=$(echo "$body" | jq -r '.data.data.spec.replicas // 0' 2>/dev/null)
+		local image=$(echo "$body" | jq -r '.data.data.spec.template.spec.containers[0].image // "-"' 2>/dev/null)
+		local selector=$(echo "$body" | jq -r '.data.data.spec.selector.matchLabels // .data.spec.selector.matchLabels // .spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null)
+		echo "   📄 Deployment"
+		echo "     - Name      : \"$name\""
+		echo "     - Selector  : \"$selector\""
+		echo "     - Namespace : \"$ns\""
+		echo "     - Replicas  : $ready/$replicas"
+		echo "     - Image     : $image"
+		echo "    ++++++++++++++++++++++++++++++++++++++++++++++++++"	
+		echo ""
+		return 0
 	}
 
-	echo "📋 2. (INT-VLA-077) 백업 생성"
-	echo ""
-	if create_and_check_backup "2" "$BACKUP_NAME"; then
-		((success_stages++))
-		echo ""
-		echo " 🎉 2단계 완료: 백업 생성 완료"
-	else
-		((failure_count++))
-		echo ""
-		echo " ❌ 2단계 실패: 백업 생성 실패"
-		failed_stage_names+=("2단계: 백업 생성 실패")
-	fi
-
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
-	# 단계 3: 리소스 삭제 후 복원 및 확인
-	restore_from_backup_and_check() {
-		local order_prefix="$1"   # 예: 3
-		local cm_name="$2"
-		local backup_name="$3"
-
-		((step_count++))
-		local step_name="${order_prefix}-1. [AT-VLA-S06-005] 복원 수행 준비 - configmap 리소스 삭제 (delete)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name" "$cm_name"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
+	# 유틸: Service 상세 출력 공통 함수 (이름/네임스페이스/타입/클러스터IP/셀렉터/포트들)
+	s6_print_service_detail_from_body() {
+		local body="$1"
+		if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
+			echo "$body"
+			return 0
 		fi
 
+		local name=$(echo "$body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // "-"' 2>/dev/null)
+		local ns=$(echo "$body" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .metadata.namespace // "-"' 2>/dev/null)
+		local stype=$(echo "$body" | jq -r '.data.data.spec.type // .data.spec.type // .spec.type // "-"' 2>/dev/null)
+		local cip=$(echo "$body" | jq -r '.data.data.spec.clusterIP // .data.spec.clusterIP // .spec.clusterIP // "-"' 2>/dev/null)
+		local selector=$(echo "$body" | jq -c '.data.data.spec.selector // .data.spec.selector // .spec.selector // {}' 2>/dev/null)
+		
 		echo ""
-		
-		((step_count++))
-		step_name="${order_prefix}-2. [AT-VLA-S06-006] 복원 수행 (post)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local body_restore=$(BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" envsubst < "$TEMPLATE_DIR/restore.json")
-		# 공통 함수로 POST (표준 결과 출력 포함) - BACKUP_NAME 저장하지 않음
-		if call_api_post_with_parsing "/management/restores" "$body_restore" "$step_name"; then
-			echo ""
-			local post_body="$LAST_RESPONSE_BODY"
-			# restoreName 저장
-			if command -v jq >/dev/null 2>&1 && echo "$post_body" | jq -e . >/dev/null 2>&1; then
-				local restore_name_from_post=$(echo "$post_body" | jq -r '.data.restoreName // .data.name // empty' 2>/dev/null)
-				if [[ -n "$restore_name_from_post" && "$restore_name_from_post" != "null" ]]; then
-					export RESTORE_NAME="$restore_name_from_post"
-				fi
-			fi
-			s6_print_restore_create_detail_from_body "$post_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
-		fi
-
-		echo ""
-		
-		((step_count++))
-		step_name="${order_prefix}-3. [AT-VLA-S06-007] 복원 수행 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		sleep 5
-		
-		# 3-3: /management/restores 목록에서 RESTORE_NAME 상태가 Completed가 될 때까지 폴링(최대 3회, 30초 간격)
-		local max_retries=3
-		local attempt=0
-		local was_completed=false
-		local last_code=""
-		local last_body=""
-		while :; do
-			local g_resp=$(api_get_with_status "/management/restores" "$step_name")
-			parse_api_response "$g_resp"
-			local g_code="$API_PARSE_HTTP_CODE"
-			local g_body="$API_PARSE_RESPONSE_BODY"
-			last_code="$g_code"; last_body="$g_body"
-			local matched_item=""
-			if command -v jq >/dev/null 2>&1 && echo "$g_body" | jq -e . >/dev/null 2>&1; then
-				matched_item=$(echo "$g_body" | jq -c --arg rn "$RESTORE_NAME" '.data[]? | select(.restoreName==$rn)')
-			fi
-			local g_status=""
-			if [[ -n "$matched_item" ]]; then
-				g_status=$(echo "$matched_item" | jq -r '.status // ""')
-			fi
-			local g_status_lower=$(echo "$g_status" | tr '[:upper:]' '[:lower:]')
-			if [[ "$g_code" =~ ^(200|201|202)$ && -n "$g_status" && "$g_status_lower" == "completed" ]]; then
-				echo ""
-				echo "   ✅ 복원 수행 완료"
-				s6_print_restore_list_item_detail "$matched_item"
-				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$g_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  🎉 $step_name 완료"
-				was_completed=true
-				break
-			else
-				if (( attempt < max_retries )); then
-					((attempt++))
-					echo "  ⏳ 현재 상태: \"${g_status:-Unknown}\" (재확인 ${attempt}/${max_retries} - 30초 대기)"
-					sleep 30
-					continue
-				else
-					break
-				fi
-			fi
+		echo "   📄 Kubernetes Service Info"
+		echo "     - Name       : \"$name\""
+		echo "     - Namespace  : \"$ns\""
+		echo "     - Type       : \"$stype\""
+		echo "     - Cluster IP : \"$cip\""
+		echo "     - Selector   : $selector"
+		# Ports
+		local ports_json=$(echo "$body" | jq -c '.data.data.spec.ports // .data.spec.ports // .spec.ports // []' 2>/dev/null)
+		local idx=1
+		echo "     - Ports"
+		echo "$ports_json" | jq -c '.[]' | while IFS= read -r p; do
+			local port=$(echo "$p" | jq -r '.port // "-"')
+			local protocol=$(echo "$p" | jq -r '.protocol // "-"')
+			local tport=$(echo "$p" | jq -r '.targetPort // "-"')
+			echo "      ㄴ Port #$idx"
+			echo "        •  Port       : \"$port\""
+			echo "        •  Protocol   : \"$protocol\""
+			echo "        •  Target Port: \"$tport\""
+			idx=$((idx+1))
 		done
-		if [[ "$was_completed" == true ]]; then
-			:
-		else
-			local fail_msg="restore status: ${g_status:-Unknown}"
-			record_failure "$step_name" "$last_code" "$last_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "$fail_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
-		fi
-
 		echo ""
-		
-		((step_count++))
-		step_name="${order_prefix}-4. [AT-VLA-S06-008] 복원 결과, configmap 리소스 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local r_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name" "$step_name")
-		parse_api_response "$r_resp"
-		local r_code="$API_PARSE_HTTP_CODE"
-		local r_body="$API_PARSE_RESPONSE_BODY"
-		local r_ok=$(echo "$r_body" | jq -r '.success // empty' 2>/dev/null)
-		if [[ "$r_code" == "200" && "$r_ok" == "true" ]]; then
-			s6_print_configmap_detail_from_body "$r_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$r_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$r_code" "$r_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$r_code" "$r_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			return 1
-		fi
+		return 0
 	}
 
-	echo "📋 3. (INT-VLA-078) 복원 수행 및 확인"
-	echo ""
-	if restore_from_backup_and_check "3" "$CONFIGMAP_NAME" "$BACKUP_NAME"; then
-		((success_stages++))
+	# 유틸: VirtualService 상세 출력 (게이트웨이 정보 포함)
+	s6_print_virtualservice_detail_from_bodies() {
+		local vs_body="$1"
+		if ! command -v jq >/dev/null 2>&1 || ! echo "$vs_body" | jq -e . >/dev/null 2>&1; then
+			echo "$vs_body"
+			return 0
+		fi
+		local name=$(echo "$vs_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // "-"' 2>/dev/null)
+		local ns=$(echo "$vs_body" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .metadata.namespace // "-"' 2>/dev/null)
+		local gateway=$(echo "$vs_body" | jq -r '.data.data.spec.gateways[0] // .data.spec.gateways[0] // .spec.gateways[0] // "-"' 2>/dev/null)
+		# 목적지 서비스(host) 목록과 고유 개수
+		local hosts=$(echo "$vs_body" | jq -r '.data.data.spec.hosts // .data.spec.hosts // .spec.hosts // [] | join(", ")' 2>/dev/null)
+		local routes=$(echo "$vs_body" | jq -c '.data.data.spec.http[0].route // .data.spec.http[0].route // .spec.http[0].route // []')
+		local route1_host=$(echo "$routes" | jq -r '.[0].destination.host // "-"')
+		local route1_subset=$(echo "$routes" | jq -r '.[0].destination.subset // "-"')
+		local route1_weight=$(echo "$routes" | jq -r '.[0].weight // "-"')
+		local route2_host=$(echo "$routes" | jq -r '.[1].destination.host // "-"')
+		local route2_subset=$(echo "$routes" | jq -r '.[1].destination.subset // "-"')
+		local route2_weight=$(echo "$routes" | jq -r '.[1].weight // "-"')
+		local unique_count=$(echo "$routes" | jq -r '[.[].destination.host] | unique | length' 2>/dev/null)
+
+		echo "  📄 VirtualService #1"
+		echo "   ...  Name                : \"$name\""
+		echo "   ...  Namespace           : \"$ns\""
+		echo "   ...  Gateway             : \"$gateway\""
+		echo "   ...  Hosts               : \"$hosts\""
+		echo "   ...  Route #1            : host=\"$route1_host\", subset=\"$route1_subset\", weight=$route1_weight"
+		echo "   ...  Route #2            : host=\"$route2_host\", subset=\"$route2_subset\", weight=$route2_weight"
+		echo "   ...  Connected SVC Count : \"$unique_count\""
 		echo ""
-		echo " 🎉 3단계 완료: 복원 수행 및 확인"
+		return 0
+	}
+
+	# 유틸: Gateway 상세 출력 (연결된 VirtualService 이름 포함)
+	s6_print_gateway_detail_from_bodies() {
+		local gw_body="$1"
+		if ! command -v jq >/dev/null 2>&1 || ! echo "$gw_body" | jq -e . >/dev/null 2>&1; then
+			echo "$gw_body"
+			return 0
+		fi
+		local name=$(echo "$gw_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .metadata.name // "-"' 2>/dev/null)
+		local ns=$(echo "$gw_body" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .metadata.namespace // "-"' 2>/dev/null)
+		local portnum=$(echo "$gw_body" | jq -r '.data.data.spec.servers[0].port.number // .data.spec.servers[0].port.number // .spec.servers[0].port.number // "-"' 2>/dev/null)
+		local selector=$(echo "$gw_body" | jq -r '(.data.data.spec.selector // .data.spec.selector // .spec.selector // {}) | to_entries | map("\(.key)=\(.value)") | join(",") // "-"' 2>/dev/null)
+
+		local kind=$(echo "$gw_body" | jq -r '.data.data.kind // .data.kind // .kind // "Gateway"' 2>/dev/null)
+		local hosts_join=$(echo "$gw_body" | jq -r '.data.data.spec.servers[0].hosts // .data.spec.servers[0].hosts // .spec.servers[0].hosts // [] | join(", ")' 2>/dev/null)
+		local protocol=$(echo "$gw_body" | jq -r '.data.data.spec.servers[0].port.protocol // .data.spec.servers[0].port.protocol // .spec.servers[0].port.protocol // "-"' 2>/dev/null)
+
+		echo ""
+		echo "  📄 Gateway #1"
+		echo "   ...  Name       : \"$name\""
+		echo "   ...  Kind       : \"$kind\""
+		echo "   ...  Namespace  : \"$ns\""
+		echo "   ...  Hosts      : \"$hosts_join\""
+		echo "   ...  Port       : $protocol : $portnum"
+		echo "   ...  Selector   : \"$selector\""
+		echo ""
+		return 0
+	}
+
+# =============================================================================
+# 서비스 메시 구성 및 연결 확인
+# =============================================================================
+	# -----------------------------------------------------------------------------
+	# 1단계: 네임스페이스 Istio 활성화
+	# -----------------------------------------------------------------------------
+	echo "📋 1. (INT-VLA-082) service-mesh pre-setting 1 - namespace에 istio 비활성화 > 활성화로 변경"
+	local stage1_ok=true
+	echo ""
+
+	((step_count++))
+	local step_name="1-1. [AT-VLA-S06-001] Namespace Istio 활성화 (post)"
+	# 📋 줄은 call_api_post_with_parsing → print_api_success 에서 동일 스텝명이 출력됨 (중복 방지)
+	start_step_timer "$step_name"
+
+	local body_ns_istio_raw=$(ISTIO_ENABLED="$ISTIO_ENABLED" envsubst < "$TEMPLATE_DIR/istio.json")
+	local body_ns_istio="$body_ns_istio_raw"
+	if command -v jq >/dev/null 2>&1 && echo "$body_ns_istio_raw" | jq -e . >/dev/null 2>&1; then
+		body_ns_istio=$(echo "$body_ns_istio_raw" | jq '.istio = ((.istio|tostring|ascii_downcase) == "true")')
+	fi
+
+	# 공통 파서 사용: POST 결과 형식화 출력
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/istio-injected" "$body_ns_istio" "$step_name"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+		stage1_ok=false
+	fi
+
+	echo ""
+
+	if [[ "$stage1_ok" == true ]]; then
+		((step_count++))
+		step_name="1-2. [AT-VLA-S06-002] Namespace Istio 상태 확인 (get)"
+		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE" "$step_name"
+		sleep 5
+		echo ""
+
+		local chk_resp=$(api_get_with_status "/namespaces/$NAMESPACE" "$step_name")
+		parse_api_response "$chk_resp"
+		local chk_code="$API_PARSE_HTTP_CODE"
+		local chk_body="$API_PARSE_RESPONSE_BODY"
+		local chk_ok=$(echo "$chk_body" | jq -r '.success // empty' 2>/dev/null)
+
+		# 파싱: Namespace 이름과 istio-injection 라벨
+		local ns_name=$(echo "$chk_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .data.name // "-"' 2>/dev/null)
+		local istio_injection=$(echo "$chk_body" | jq -r '.data.data.metadata.labels["istio-injection"] // .data.metadata.labels["istio-injection"] // "-"' 2>/dev/null)
+		local istio_injection_lc=$(echo "$istio_injection" | tr '[:upper:]' '[:lower:]')
+		if [[ "$chk_code" =~ ^(200|201|202)$ && "$chk_ok" == "true" && ("$istio_injection_lc" == "enabled" ) ]]; then
+			echo "   ✔ Namespace Istio 활성화 완료"
+			echo "    >> Namespace:  \"${ns_name:-\"-\"}\""
+			echo "    >> Istio Injection:  \"${istio_injection:-\"-\"}\""
+			mark_success "$step_name" "$chk_code"
+		else
+			echo "   ✔ Namespace Istio 활성화 실패"
+			echo "    >> Namespace:  \"${ns_name:-\"-\"}\""
+			echo "    >> Istio Injection:  \"${istio_injection:-\"-\"}\""
+			mark_failure "$step_name" "$chk_code" "$chk_body"; stage1_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage1_ok" == true ]]; then
+		((success_stages++))
+		echo " 🎉 1단계 완료: 네임스페이스 Istio 활성화"
 	else
 		((failure_count++))
-		echo ""
-		echo " ❌ 3단계 실패: 복원 수행 및 확인 실패"
-		failed_stage_names+=("3단계: 복원 수행 및 확인 실패")
+		echo " ❌ 1단계 실패: 네임스페이스 Istio 활성화 실패"
+		failed_stage_names+=("1단계: 네임스페이스 Istio 활성화 실패")
 	fi
 
 	echo ""
 	echo "--------------------------------------------------"
 	echo ""
 
-# =============================================================================
-# 스케줄 백업 확인 
-# =============================================================================
-
-
-	local schedule_name_inline="$SCHEDULE_BACKUP_NAME"
-	local cm_name_inline="$resource_prefix-config-schedule"
-
-	# -------------------------------
-	# 4단계: 스케줄용 ConfigMap 재생성 (4-1 delete, 4-2 post, 4-3 get)
-	# -------------------------------
-	echo "📋 4. (INT-VLA-079) 스케줄 백업 확인을 위한 리소스 생성"
+	# -----------------------------------------------------------------------------
+	# 2단계: 버전별 페이지 설정(ConfigMap) 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 2. (INT-VLA-083) service-mesh pre-setting 2 - configmap 생성"
 	echo ""
+	local stage2_ok=true
+
+	((step_count++))
+	local step_name="2-1. [AT-VLA-S06-003] ConfigMap(v1) 생성 (post)"
+	start_step_timer "$step_name"
+	local body_cfg1=$(CONFIG_1_NAME="$CONFIG_1_NAME" envsubst < "$TEMPLATE_DIR/config1.json")
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg1" "$step_name" "CONFIG_1_NAME" "$CONFIG_1_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage2_ok=false
+	fi
+
+	echo ""
+
+	if [[ "$stage2_ok" == true ]]; then
+		((step_count++))
+		step_name="2-2. [AT-VLA-S06-004] ConfigMap(v1) 확인 (get)"
+		start_step_timer "$step_name"
+		local get1=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name")
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name"
+		parse_api_response "$get1"
+		local code1="$API_PARSE_HTTP_CODE"
+		local body1="$API_PARSE_RESPONSE_BODY"
+		local ok1=$(echo "$body1" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$code1" =~ ^(200|201|202)$ && "$ok1" == "true" ]]; then
+			s6_print_configmap_index_html_from_body "$body1"
+			mark_success "$step_name" "$code1"
+		else
+			mark_failure "$step_name" "$code1" "$body1"; stage2_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage2_ok" == true ]]; then
+		((step_count++))
+		step_name="2-3. [AT-VLA-S06-003] ConfigMap(v2) 생성 (post)"
+		start_step_timer "$step_name"
+		local body_cfg2=$(CONFIG_2_NAME="$CONFIG_2_NAME" envsubst < "$TEMPLATE_DIR/config2.json")
+		if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg2" "$step_name" "CONFIG_2_NAME" "$CONFIG_2_NAME"; then
+			mark_success "$step_name" "$LAST_HTTP_CODE"
+		else
+			mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage2_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage2_ok" == true ]]; then
+		((step_count++))
+		step_name="2-4. [AT-VLA-S06-004] ConfigMap(v2) 확인 (get)"
+		start_step_timer "$step_name"
+		local get2=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name")
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name"
+		parse_api_response "$get2"
+		local code2="$API_PARSE_HTTP_CODE"
+		local body2="$API_PARSE_RESPONSE_BODY"
+		local ok2=$(echo "$body2" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$code2" =~ ^(200|201|202)$ && "$ok2" == "true" ]]; then
+			s6_print_configmap_index_html_from_body "$body2"
+			mark_success "$step_name" "$code2"
+		else
+			mark_failure "$step_name" "$code2" "$body2"; stage2_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage2_ok" == true ]]; then
+		((success_stages++))
+		echo " 🎉 2단계 완료: ConfigMap 생성/확인"
+	else
+		((failure_count++))
+		echo " ❌ 2단계 실패: ConfigMap 생성/확인 실패"
+		failed_stage_names+=("2단계: ConfigMap 생성/확인 실패")
+	fi
+
+	echo ""
+	echo "--------------------------------------------------"
+	echo ""
+
+	# -----------------------------------------------------------------------------
+	# 3단계: 버전별 Deployment 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 3. (INT-VLA-084) servicemesh - deployment 생성"
+	local stage3_ok=true
+	echo ""
+
+	((step_count++))
+	step_name="3-1. [AT-VLA-S06-005] Deployment(v1) 생성 (post)"
+	start_step_timer "$step_name"
+	local body_d1=$(DEPLOYMENT_1_NAME="$DEPLOYMENT_1_NAME" CONFIG_1_NAME="$CONFIG_1_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy1.json")
+
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d1" "$step_name" "DEPLOYMENT_1_NAME" "$DEPLOYMENT_1_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage3_ok=false
+	fi
+
+	echo ""
+
+	if [[ "$stage3_ok" == true ]]; then
+		sleep 5
+		((step_count++))
+		step_name="3-2. [AT-VLA-S06-006] Deployment(v1) 확인 (get)"
+		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name"
+		local g1=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name")
+		parse_api_response "$g1"
+		local c1="$API_PARSE_HTTP_CODE"
+		local b1="$API_PARSE_RESPONSE_BODY"
+		local ok=$(echo "$b1" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$c1" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
+			s6_print_deployment_from_body "$b1"
+			mark_success "$step_name" "$c1"
+		else
+			mark_failure "$step_name" "$c1" "$b1"; stage3_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage3_ok" == true ]]; then
+		((step_count++))
+		step_name="3-3. [AT-VLA-S06-005] Deployment(v2) 생성 (post)"
+		start_step_timer "$step_name"
+		local body_d2=$(DEPLOYMENT_2_NAME="$DEPLOYMENT_2_NAME" CONFIG_2_NAME="$CONFIG_2_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy2.json")
+
+		if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d2" "$step_name" "DEPLOYMENT_2_NAME" "$DEPLOYMENT_2_NAME"; then
+			mark_success "$step_name" "$LAST_HTTP_CODE"
+		else
+			mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage3_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage3_ok" == true ]]; then
+		sleep 5
+		((step_count++))
+		step_name="3-4. [AT-VLA-S06-006] Deployment(v2) 확인 (get)"
+		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name"
+		local g2=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name")
+		parse_api_response "$g2"
+		local c2="$API_PARSE_HTTP_CODE"
+		local b2="$API_PARSE_RESPONSE_BODY"
+		local ok2=$(echo "$b2" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$c2" =~ ^(200|201|202)$ && "$ok2" == "true" ]]; then
+			s6_print_deployment_from_body "$b2"
+			mark_success "$step_name" "$c2"
+		else
+			mark_failure "$step_name" "$c2" "$b2"; stage3_ok=false
+		fi
+	fi
+
+	echo ""
+
+	# 3-5: 두 Deployment에서 생성된 Pod 상세 확인
+	if [[ "$stage3_ok" == true ]]; then
+		((step_count++))
+		step_name="3-5. [AT-VLA-S06-007] Deployment로부터 생성된 Pod 상세 확인 (get)"
+		echo "📋 $step_name"
+		start_step_timer "$step_name"
+
+		echo "   ⏱ Pod running을 위해 10초 대기..."
+		sleep 10
+		echo ""
+
+		local pods_resp=$(api_get_with_status "/namespaces/$NAMESPACE/pods" "$step_name")
+		parse_api_response "$pods_resp"
+		local pods_code="$API_PARSE_HTTP_CODE"
+		local pods_body="$API_PARSE_RESPONSE_BODY"
+		local pods_ok=$(echo "$pods_body" | jq -r '.success // empty' 2>/dev/null)
+		
+		# selector: label app=service-mesh, version in {v1, v2}
+		local matched_list=$(echo "$pods_body" | jq -c '.data.items // .data.data.items // [] | map(select(.metadata.labels.app=="service-mesh" and (.metadata.labels.version=="v1" or .metadata.labels.version=="v2")))' 2>/dev/null)
+		local all_running=true
+		local matched_count=0
+		
+		if [[ "$pods_code" =~ ^(200|201|202)$ && "$pods_ok" == "true" ]]; then
+			# iterate and print like screenshot (no subshell for state updates)
+			while IFS= read -r pod; do
+				[[ -z "$pod" ]] && continue
+				local pod_name=$(echo "$pod" | jq -r '.metadata.name')
+				local ns=$(echo "$pod" | jq -r '.metadata.namespace')
+				local phase=$(echo "$pod" | jq -r '.status.phase')
+				local pod_ip=$(echo "$pod" | jq -r '.status.podIP // "-"')
+				local host_ip=$(echo "$pod" | jq -r '.status.hostIP // "-"')
+				local node_name=$(echo "$pod" | jq -r '.spec.nodeName // "-"')
+				echo "    ✔ Matched Pod: \"$pod_name\""
+				echo "     - Namespace : \"$ns\""
+				echo "     - Phase     : \"$phase\""
+				echo "     - Pod IP    : \"$pod_ip\""
+				echo "     - Host IP   : \"$host_ip\""
+				echo "     - Node      : \"$node_name\""
+				echo ""
+				# containers
+				echo "$pod" | jq -c '.spec.containers[]' | while IFS= read -r c; do
+					local cname=$(echo "$c" | jq -r '.name')
+					local cimg=$(echo "$c" | jq -r '.image')
+					# 상태는 status.containerStatuses와 매칭 필요
+					local cstatus=$(echo "$pod" | jq -r --arg n "$cname" '.status.containerStatuses[]? | select(.name==$n) | .ready')
+					local crestart=$(echo "$pod" | jq -r --arg n "$cname" '.status.containerStatuses[]? | select(.name==$n) | .restartCount')
+					echo "     - Container: $cname"
+					echo "        - Image  : $cimg"
+					echo "        - Ready  : \"${cstatus:-"-"}\""
+					echo "        - Restart: \"${crestart:-"-"}\""
+					echo ""
+				done
+				# pass condition
+				if [[ "$(echo "$phase" | tr '[:upper:]' '[:lower:]')" != "running" ]]; then
+					all_running=false
+				fi
+				matched_count=$((matched_count+1))
+			done < <(echo "$matched_list" | jq -c '.[]')
+			if [[ "$all_running" == true && $matched_count -gt 0 ]]; then
+				mark_success "$step_name" "$pods_code"
+			else
+				mark_failure "$step_name" "$pods_code" "$pods_body"
+				stage3_ok=false
+			fi
+		else
+			mark_failure "$step_name" "$pods_code" "$pods_body"
+			stage3_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage3_ok" == true ]]; then
+		((success_stages++))
+		echo " 🎉 3단계 완료: Deployment 생성/확인"
+	else
+		((failure_count++))
+		echo " ❌ 3단계 실패: Deployment 생성/확인 실패"
+		failed_stage_names+=("3단계: Deployment 생성/확인 실패")
+	fi
+
+	echo ""
+	echo "--------------------------------------------------"
+	echo ""
+
+	# -----------------------------------------------------------------------------
+	# 4단계: Service 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 4. (INT-VLA-085) servicemesh - service 생성"
 	local stage4_ok=true
 
-	# 4-1 delete 기존 ConfigMap
 	((step_count++))
-	local step_name="4-1. [AT-VLA-S06-005] 스케줄 백업 확인을 위해 이전에 생성한 configmap 리소스 삭제 (DELETE)"
-	echo "📋 $step_name"
+	step_name="4-1. [AT-VLA-S06-008] Service 생성 (post)"
 	start_step_timer "$step_name"
-	if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIGMAP_NAME" "$step_name" "$CONFIGMAP_NAME"; then
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+	local body_svc=$(SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/service.json")
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body_svc" "$step_name" "SERVICE_NAME" "$SERVICE_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
 	else
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
-		stage4_ok=false
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage4_ok=false
 	fi
 
 	echo ""
 
-	# 4-2 post 스케줄용 ConfigMap
 	if [[ "$stage4_ok" == true ]]; then
 		((step_count++))
-		step_name="4-2. [AT-VLA-S06-009] 스케줄 백업 확인용 ConfigMap 생성 (post)"
-		echo "📋 $step_name"
+		step_name="4-2. [AT-VLA-S06-009] Service 확인 (get)"
 		start_step_timer "$step_name"
-		local body_cm=$(CONFIGMAP_NAME="$cm_name_inline" envsubst < "$TEMPLATE_DIR/config.json")
-		local post_cm_endpoint="/namespaces/$NAMESPACE/configmaps"
-		if call_api_post_with_parsing "$post_cm_endpoint" "$body_cm" "$step_name" "CONFIGMAP_NAME" "$cm_name_inline"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name"
+		local gs=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name")
+		parse_api_response "$gs"
+		local cs="$API_PARSE_HTTP_CODE"
+		local bs="$API_PARSE_RESPONSE_BODY"
+		local oks=$(echo "$bs" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$cs" =~ ^(200|201|202)$ && "$oks" == "true" ]]; then
+			s6_print_service_detail_from_body "$bs"
+			mark_success "$step_name" "$cs"
 		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage4_ok=false
-		fi
-	fi
-
-	echo ""
-
-	# 4-3 get 스케줄용 ConfigMap 확인
-	if [[ "$stage4_ok" == true ]]; then
-		((step_count++))
-		step_name="4-3. [AT-VLA-S06-010] 스케줄 백업 확인용 ConfigMap 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name")
-		parse_api_response "$get_resp"
-		local get_code="$API_PARSE_HTTP_CODE"
-		local get_body="$API_PARSE_RESPONSE_BODY"
-		local get_success=$(echo "$get_body" | jq -r '.success // empty' 2>/dev/null)
-		if [[ "$get_code" == "200" && "$get_success" == "true" ]]; then
-			s6_print_configmap_detail_from_body "$get_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$get_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$get_code" "$get_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$get_code" "$get_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage4_ok=false
+			mark_failure "$step_name" "$cs" "$bs"; stage4_ok=false
 		fi
 	fi
 
@@ -647,342 +611,112 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage4_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 4단계 완료: 스케줄 백업 확인을 위한 리소스 생성"
+		echo " 🎉 4단계 완료: 서비스 생성/확인"
 	else
 		((failure_count++))
-		echo " ❌ 4단계 실패: 스케줄 백업 확인을 위한 리소스 생성 실패"
-		failed_stage_names+=("4단계: 스케줄 백업 확인을 위한 리소스 생성 실패")
+		echo " ❌ 4단계 실패: 서비스 생성/확인 실패"
+		failed_stage_names+=("4단계: 서비스 생성/확인 실패")
 	fi
 
 	echo ""
 	echo "--------------------------------------------------"
 	echo ""
 
-	# -------------------------------
-	# 5단계: 스케줄 백업 생성/확인/대기 및 생성 파일 확인
-	# -------------------------------
-	echo "📋 5. (INT-VLA-080) 스케줄 백업 생성"
-	echo ""
+	# -----------------------------------------------------------------------------
+	# 5단계: VirtualService 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 5. (INT-VLA-087) servicemesh - virtualservice 생성"
 	local stage5_ok=true
 
-	if [[ "$stage5_ok" == true ]]; then
-		((step_count++))
-		local step_name="5-1. [AT-VLA-S06-011] 스케줄 백업 생성 (post)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local now_min=$(date +%M)
-		local now_hour=$(date +%H)
-		local next_min=$(( (10#$now_min + 2) % 60 )) # 현재 분 +2분
-		local carry_hour=$(( (10#$now_min + 2) / 60 ))
-		local cron_min="$next_min"
-		local backup_schedule="$cron_min * * * *"
-		local body_sch=$(SCHEDULE_BACKUP_NAME="$schedule_name_inline" NAMESPACE="$NAMESPACE" BACKUP_SCHEDULE="$backup_schedule" envsubst < "$TEMPLATE_DIR/schedule_backup.json")
-		if call_api_post_with_parsing "/management/backup-schedules" "$body_sch" "$step_name" "SCHEDULE_BACKUP_NAME" "$schedule_name_inline"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage5_ok=false
-		fi
-		fi
+	((step_count++))
+	step_name="5-1. [AT-VLA-S06-012] VirtualService 생성 (post)"
+	start_step_timer "$step_name"
 
-    echo ""
-
-	if [[ "$stage5_ok" == true ]]; then
-		((step_count++))
-		step_name="5-2. [AT-VLA-S06-012] 스케줄 백업 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		sleep 3
-		# 목록 조회
-		local sch_resp=$(api_get_with_status "/management/backup-schedules" "$step_name")
-		parse_api_response "$sch_resp"
-		local sch_code="$API_PARSE_HTTP_CODE"
-		local sch_body="$API_PARSE_RESPONSE_BODY"
-		
-		# 해당 스케줄 아이템 선택 (호환 경로 지원)
-		local sch_item=$(echo "$sch_body" | jq -c --arg n "$schedule_name_inline" '.data.scheduleList[]? | select(.name==$n)' 2>/dev/null)
-		if [[ -z "$sch_item" || "$sch_item" == "null" ]]; then
-			sch_item=$(echo "$sch_body" | jq -c --arg n "$schedule_name_inline" '.data[]? | select(.name==$n)' 2>/dev/null)
-		fi
-		if [[ -z "$sch_item" || "$sch_item" == "null" ]]; then
-			sch_item=$(echo "$sch_body" | jq -c --arg n "$schedule_name_inline" '.data.backupScheduleList[]? | select(.name==$n)' 2>/dev/null)
-		fi
-		# 필드 파싱
-		local f_name=$(echo "$sch_item" | jq -r '.name // "-"' 2>/dev/null)
-		local f_status=$(echo "$sch_item" | jq -r '.status // "-"' 2>/dev/null)
-		local f_type=$(echo "$sch_item" | jq -r '.type // "-"' 2>/dev/null)
-		local f_target=$(echo "$sch_item" | jq -r '(.target | if type=="array" then (map(tostring) | join(", ")) else tostring end) // "-"' 2>/dev/null)
-		local f_cron=$(echo "$sch_item" | jq -r '.schedule // .cron // .cronExpression // "-"' 2>/dev/null)
-		local f_last=$(echo "$sch_item" | jq -r '.lastBackup // .lastBackupTime // .lastBackupTimestamp // "-"' 2>/dev/null)
-		local f_created=$(echo "$sch_item" | jq -r '.creationDateTime // .created // "-"' 2>/dev/null)
-		local f_cluster=$(echo "$sch_item" | jq -r '.clusterName // "-"' 2>/dev/null)
-		local f_provider=$(echo "$sch_item" | jq -r '.providerId // "-"' 2>/dev/null)
-
-		# 출력 (이미지 예시 스타일)
-		if [[ -n "$sch_item" && "$sch_item" != "null" ]]; then
-			echo "  📅 Backup Schedule: \"$f_name\""
-			echo "  🧷 Status: \"$f_status\""
-			echo "  📦 Type: \"$f_type\""
-			echo "  🎯 Target: $f_target"
-			echo "  ⏲️ Schedule (cron): $f_cron"
-			echo "  📀 Last Backup: $f_last"
-			echo "  🗓️ Created: $f_created"
-			echo "  🧭 Cluster: \"$f_cluster\""
-			echo "  🆔 Provider ID: \"$f_provider\""
-		fi
-
-		# 상태 판정: status가 Enabled일 때만 통과
-		local status_lc=$(echo "$f_status" | tr '[:upper:]' '[:lower:]')
-		echo ""
-		if [[ "$sch_code" =~ ^(200|201|202)$ && -n "$sch_item" && "$sch_item" != "null" && "$status_lc" == "enabled" ]]; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$sch_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$sch_code" "$sch_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$sch_code" "status: ${f_status:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage5_ok=false
-		fi
-		fi
-
-	echo ""
-
-	if [[ "$stage5_ok" == true ]]; then
-		((step_count++))
-		step_name="5-3. 스케줄 실행 대기 ${S6_SCHEDULE_WAIT_SECS}초 (wait)"
-		echo "📋 $step_name"
-		echo "  ⏳ ${S6_SCHEDULE_WAIT_SECS}초 대기합니다.."
-		sleep "$S6_SCHEDULE_WAIT_SECS"
+	local body_vs_raw=$(VIRTUAL_SERVICE_NAME="$VIRTUAL_SERVICE_NAME" GATEWAY_NAME="$GATEWAY_NAME" SERVICE_NAME="$SERVICE_NAME" WEIGHT_1="$WEIGHT_1" WEIGHT_2="$WEIGHT_2" envsubst < "$TEMPLATE_DIR/virtualservice.json")
+	local body_vs="$body_vs_raw"
+	# weight 값이 문자열로 들어온 경우 정수로 변환
+	if command -v jq >/dev/null 2>&1 && echo "$body_vs_raw" | jq -e . >/dev/null 2>&1; then
+		body_vs=$(echo "$body_vs_raw" | jq '.value.spec.http[0].route[0].weight |= (.|tostring|tonumber) | .value.spec.http[0].route[1].weight |= (.|tostring|tonumber)')
+	fi
+	
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/virtualservices" "$body_vs" "$step_name" "VIRTUAL_SERVICE_NAME" "$VIRTUAL_SERVICE_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage5_ok=false
 	fi
 
 	echo ""
 
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
-		step_name="5-4. [AT-VLA-S06-013] 스케줄 백업에 의해 생성된 백업 파일 확인 (get)"
-		echo "📋 $step_name"
-		echo ""
+		step_name="5-2. [AT-VLA-S06-013] VirtualService 상세 확인 (get)"
 		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name"
+		local vsl=$(api_get_with_status "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name")
+		parse_api_response "$vsl"
+		local vsc="$API_PARSE_HTTP_CODE"
+		local vsb="$API_PARSE_RESPONSE_BODY"
+		local vsok=$(echo "$vsb" | jq -r '.success // empty' 2>/dev/null)
 
-		# 발견한 백업 이름으로 개별 상태 확인 (최대 3회, 30초 간격)
-		if [[ "$stage5_ok" == true ]]; then
-			# 항상 최신 스케줄 산출 백업 파일명을 재탐색하여 사용
-			local find_attempt=0
-			local max_find_attempts=3   # 최대 3회, 20초 간격으로 2분 대기
-			local found_name=""
-			local list_code=""; local list_body=""
-			while (( find_attempt < max_find_attempts )); do
-				local list_resp=$(api_get_with_status "/management/backups" "$step_name")
-				parse_api_response "$list_resp"
-				list_code="$API_PARSE_HTTP_CODE"
-				list_body="$API_PARSE_RESPONSE_BODY"
-
-				# 폴백: 접두사 기반 (RESOURCE_PREFIX-schedule-)
-				if [[ -z "$found_name" || "$found_name" == "null" ]]; then
-					found_name=$(echo "$list_body" | jq -r --arg p "$resource_prefix" '((.data // []) | map(select(.name?|startswith($p+"-schedule-"))) | sort_by(.creationDateTime // .startTimestamp // .completionTimestamp // .resourceVersion // "") | last | .name) // empty' 2>/dev/null)
-				fi
-				if [[ -n "$found_name" && "$found_name" != "null" ]]; then
-					break
-				fi
-				((find_attempt++))
-				echo "  >> 스케줄 백업 파일 대기중... (${find_attempt}/${max_find_attempts})"
-				sleep 20
-			done
-			if [[ -n "$found_name" && "$found_name" != "null" ]]; then
-				export SCHEDULE_BACKUP_RESTORE_NAME="$found_name"
-				save_resource_id "SCHEDULE_BACKUP_RESTORE_NAME" "$SCHEDULE_BACKUP_RESTORE_NAME"
-				printf "  ✅ 스케줄 백업 파일 발견: %s\n" "$SCHEDULE_BACKUP_RESTORE_NAME"
-			else
-				record_failure "$step_name" "$list_code" "스케줄 백업 파일 미발견"
-				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$list_code" "${list_body:-schedule backup not found}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				stage5_ok=false
-			fi
-		fi
-
-		echo ""
-
-		# 발견한 백업 이름으로 개별 상태 확인
-		if [[ "$stage5_ok" == true ]]; then
-			# 이름에 개행/CR이 섞였을 수 있으니 정규화
-			local clean_name=$(echo "$SCHEDULE_BACKUP_RESTORE_NAME" | tr -d '\r')
-			local endpoint="/management/backups/$clean_name?backupType=Namespace"
-			# 단일 상태 확인: completed면 PASS, 그 외는 FAIL
-			local resp=$(api_get_with_status "$endpoint" "$step_name")
-			parse_api_response "$resp"
-			local code="$API_PARSE_HTTP_CODE"
-			local body="$API_PARSE_RESPONSE_BODY"
-			local st=$(s6_get_backup_status_from_body "$body")
-			local succ=$(echo "$body" | jq -r '.success // "-"' 2>/dev/null)
-			local rc=$(echo "$body" | jq -r '.resultCode // "-"' 2>/dev/null)
-			local msg=$(echo "$body" | jq -r '.message // "-"' 2>/dev/null)
-			echo "  -> HTTP ${code:--}, success=${succ}, resultCode=${rc}, status=${st}"
-			[[ -n "$msg" && "$msg" != "-" ]] && echo "  -> message=${msg}"
-			local st_lc=$(echo "$st" | tr '[:upper:]' '[:lower:]')
-			if [[ "$code" =~ ^(200|201|202)$ && "$st_lc" == "completed" ]]; then
-				echo ""
-				echo "  ✅ 스케줄 백업 파일 상태 확인 완료"
-				s6_print_backup_detail_from_body "$body"
-				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  🎉 $step_name 완료"
-			else
-				record_failure "$step_name" "$code" "$body"
-				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$code" "backup status: ${st:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  ❌ $step_name 실패"
-				stage5_ok=false
-			fi
+		if [[ "$vsc" =~ ^(200|201|202)$ && "$vsok" == "true" ]]; then
+			echo ""
+			s6_print_virtualservice_detail_from_bodies "$vsb"
+			mark_success "$step_name" "$vsc"
+		else
+			mark_failure "$step_name" "$vsc" "$vsb"; stage5_ok=false
 		fi
 	fi
 
 	echo ""
+
 	if [[ "$stage5_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 5단계 완료: 스케줄 백업 생성"
+		echo " 🎉 5단계 완료: VirtualService 생성/확인"
 	else
 		((failure_count++))
-		echo " ❌ 5단계 실패: 스케줄 백업 생성 실패"
-		failed_stage_names+=("5단계: 스케줄 백업 생성 실패")
+		echo " ❌ 5단계 실패: VirtualService 생성/확인 실패"
+		failed_stage_names+=("5단계: VirtualService 생성/확인 실패")
 	fi
 
 	echo ""
 	echo "--------------------------------------------------"
 	echo ""
 
-	# -------------------------------
-	# 6단계: 스케줄 복원 및 결과 확인
-	# -------------------------------
-	echo "📋 6. (INT-VLA-081) 스케줄 복원 수행 및 확인"
-	echo ""
+	# -----------------------------------------------------------------------------
+	# 6단계: Gateway 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 6. (INT-VLA-086) servicemesh - gateway 생성"
 	local stage6_ok=true
 
-	if [[ "$stage6_ok" == true ]]; then
-		((step_count++))
-		step_name="6-1. [AT-VLA-S06-014] 스케줄 복원 수행 준비 - 리소스 삭제 (delete)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		if call_api_delete_with_parsing "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name" "$cm_name_inline"; then
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage6_ok=false
-		fi
+	((step_count++))
+	step_name="6-1. [AT-VLA-S06-010] Gateway 생성 (post)"
+	start_step_timer "$step_name"
+	local body_gw=$(GATEWAY_NAME="$GATEWAY_NAME" envsubst < "$TEMPLATE_DIR/gateway.json")
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/gateways" "$body_gw" "$step_name" "GATEWAY_NAME" "$GATEWAY_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage6_ok=false
 	fi
 
 	echo ""
+	sleep 10
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
-		step_name="6-2. [AT-VLA-S06-015] 스케줄 백업에 의해 생성된 백업파일 복원 수행 (post)"
-		echo "📋 $step_name"
+		step_name="6-2. [AT-VLA-S06-011] Gateway 상세 확인 (get)"
 		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name"
+		local gl=$(api_get_with_status "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name")
+		parse_api_response "$gl"
+		local gc="$API_PARSE_HTTP_CODE"
+		local gb="$API_PARSE_RESPONSE_BODY"
+		local gok=$(echo "$gb" | jq -r '.success // empty' 2>/dev/null)
 
-		echo ""
-		if [[ "$stage6_ok" == true ]]; then
-		local body_restore_sch=$(SCHEDULE_BACKUP_RESTORE_NAME="$SCHEDULE_BACKUP_RESTORE_NAME" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" envsubst < "$TEMPLATE_DIR/schedule_backup_restore.json")
-		if call_api_post_with_parsing "/management/restores" "$body_restore_sch" "$step_name" "SCHEDULE_BACKUP_RESTORE_NAME" "$SCHEDULE_BACKUP_RESTORE_NAME"; then
-			local post_body="$LAST_RESPONSE_BODY"
-			# restoreName 저장 및 상세 출력
-			if command -v jq >/dev/null 2>&1 && echo "$post_body" | jq -e . >/dev/null 2>&1; then
-				local restore_name_from_post=$(echo "$post_body" | jq -r '.data.restoreName // .data.name // empty' 2>/dev/null)
-				if [[ -n "$restore_name_from_post" && "$restore_name_from_post" != "null" ]]; then
-					export RESTORE_NAME="$restore_name_from_post"
-				fi
-			fi
-			s6_print_restore_create_detail_from_body "$post_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
+		if [[ "$gc" =~ ^(200|201|202)$ && "$gok" == "true" ]]; then
+			s6_print_gateway_detail_from_bodies "$gb"
+			mark_success "$step_name" "$gc"
 		else
-			record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage6_ok=false
-			fi
-		fi
-		fi
-
-	echo ""
-	if [[ "$stage6_ok" == true ]]; then
-		((step_count++))
-		step_name="6-3. [AT-VLA-S06-016] 스케줄 복원 수행 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		sleep 5
-		# /management/restores 목록에서 RESTORE_NAME 상태가 Completed가 될 때까지 폴링(최대 3회, 30초 간격)
-		local max_retries=3
-		local attempt=0
-		local was_completed=false
-		local last_code=""
-		local last_body=""
-		while :; do
-			local g_resp=$(api_get_with_status "/management/restores" "$step_name")
-			parse_api_response "$g_resp"
-			local g_code="$API_PARSE_HTTP_CODE"
-			local g_body="$API_PARSE_RESPONSE_BODY"
-			last_code="$g_code"; last_body="$g_body"
-			local matched_item=""
-			if command -v jq >/dev/null 2>&1 && echo "$g_body" | jq -e . >/dev/null 2>&1; then
-				matched_item=$(echo "$g_body" | jq -c --arg rn "$RESTORE_NAME" '.data[]? | select(.restoreName==$rn)')
-			fi
-			local g_status=""
-			if [[ -n "$matched_item" ]]; then
-				g_status=$(echo "$matched_item" | jq -r '.status // ""')
-			fi
-			local g_status_lower=$(echo "$g_status" | tr '[:upper:]' '[:lower:]')
-			if [[ "$g_code" =~ ^(200|201|202)$ && -n "$g_status" && "$g_status_lower" == "completed" ]]; then
-				echo "   ✅ 복원 수행 완료"
-				s6_print_restore_list_item_detail "$matched_item"
-				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$g_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  🎉 $step_name 완료"
-				was_completed=true
-				break
-			else
-				if (( attempt < max_retries )); then
-					((attempt++))
-					echo "  ⏳ 현재 상태: \"${g_status:-Unknown}\" (재확인 ${attempt}/${max_retries} - 30초 대기)"
-					sleep 30
-					continue
-				else
-					break
-				fi
-			fi
-		done
-		if [[ "$was_completed" == true ]]; then
-			:
-		else
-			local fail_msg="restore status: ${g_status:-Unknown}"
-			record_failure "$step_name" "$last_code" "$last_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "$fail_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage6_ok=false
-		fi
-	fi
-
-	echo ""
-
-	if [[ "$stage6_ok" == true ]]; then
-		((step_count++))
-		step_name="6-4. [AT-VLA-S06-017] 스케줄 복원 결과 리소스 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-		local r_resp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$cm_name_inline" "$step_name")
-		parse_api_response "$r_resp"
-		local r_code="$API_PARSE_HTTP_CODE"
-		local r_body="$API_PARSE_RESPONSE_BODY"
-		local r_ok=$(echo "$r_body" | jq -r '.success // empty' 2>/dev/null)
-		if [[ "$r_code" == "200" && "$r_ok" == "true" ]]; then
-			s6_print_configmap_detail_from_body "$r_body"
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$r_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
-		else
-			record_failure "$step_name" "$r_code" "$r_body"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$r_code" "$r_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
-			stage6_ok=false
+			mark_failure "$step_name" "$gc" "$gb"; stage6_ok=false
 		fi
 	fi
 
@@ -990,21 +724,73 @@ scenario_6_backup_and_schedule_create() {
 
 	if [[ "$stage6_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 6단계 완료: 스케줄 복원 수행 및 확인"
+		echo " 🎉 6단계 완료: Gateway 생성/확인"
 	else
 		((failure_count++))
-		echo " ❌ 6단계 실패: 스케줄 복원 수행 및 확인 실패"
-		failed_stage_names+=("6단계: 스케줄 복원 수행 및 확인 실패")
+		echo " ❌ 6단계 실패: Gateway 생성/확인 실패"
+		failed_stage_names+=("6단계: Gateway 생성/확인 실패")
 	fi
 
 	echo ""
 	echo "--------------------------------------------------"
 	echo ""
+
+	# -----------------------------------------------------------------------------
+	# 7단계: DestinationRule 생성 및 확인
+	# -----------------------------------------------------------------------------
+	echo "📋 7. (INT-VLA-088) servicemesh - 트래픽 정책 생성"
+	local stage7_ok=true
+
+	((step_count++))
+	step_name="7-1. [AT-VLA-S06-014] Destination Rule 생성 (post)"
+	start_step_timer "$step_name"
+	local body_dr=$(DESTINATION_RULE_NAME="$DESTINATION_RULE_NAME" SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/destinationrules.json")
+	if call_api_post_with_parsing "/namespaces/$NAMESPACE/destinationrules" "$body_dr" "$step_name" "DESTINATION_RULE_NAME" "$DESTINATION_RULE_NAME"; then
+		mark_success "$step_name" "$LAST_HTTP_CODE"
+	else
+		mark_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"; stage7_ok=false
+	fi
+
+	echo ""
+
+	if [[ "$stage7_ok" == true ]]; then
+		((step_count++))
+		step_name="7-2. [AT-VLA-S06-015] DestinationRule 목록 확인 (get)"
+		start_step_timer "$step_name"
+		call_api_get_with_parsing "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name"
+		local drl=$(api_get_with_status "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name")
+		parse_api_response "$drl"
+		local drc="$API_PARSE_HTTP_CODE"
+		local drb="$API_PARSE_RESPONSE_BODY"
+		local drok=$(echo "$drb" | jq -r '.success // empty' 2>/dev/null)
+		if [[ "$drc" =~ ^(200|201|202)$ && "$drok" == "true" ]]; then
+			s6_print_destinationrule_detail_from_body "$drb"
+			mark_success "$step_name" "$drc"
+		else
+			mark_failure "$step_name" "$drc" "$drb"; stage7_ok=false
+		fi
+	fi
+
+	echo ""
+
+	if [[ "$stage7_ok" == true ]]; then
+		((success_stages++))
+		echo " 🎉 7단계 완료: DestinationRule 생성/확인"
+	else
+		((failure_count++))
+		echo " ❌ 7단계 실패: DestinationRule 생성/확인 실패"
+		failed_stage_names+=("7단계: DestinationRule 생성/확인 실패")
+	fi
+
+	echo ""
+	echo "--------------------------------------------------"
+	echo ""
+
 
 	# =============================================================================
 	# 시나리오 종료 및 요약
 	# =============================================================================
-	local total_stages=6
+	local total_stages=7
 	local failure_stages=$((total_stages - success_stages))
 
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
@@ -1012,11 +798,14 @@ scenario_6_backup_and_schedule_create() {
 	echo ""
 	echo "=================================================="
 	echo "✅ 생성된 리소스들:"
-	echo "  - ConfigMap: $CONFIGMAP_NAME"
-	echo "  - ConfigMap(schedule): $cm_name_inline"
-	echo "  - Backup: $BACKUP_NAME"
-	echo "  - Schedule Backup: $SCHEDULE_BACKUP_NAME"
-	echo "  - Schedule Backup에 의해 생성된 Backup: $SCHEDULE_BACKUP_RESTORE_NAME"
+	echo "  - ConfigMap(v1): $CONFIG_1_NAME"
+	echo "  - ConfigMap(v2): $CONFIG_2_NAME"
+	echo "  - Deployment(v1): $DEPLOYMENT_1_NAME"
+	echo "  - Deployment(v2): $DEPLOYMENT_2_NAME"
+	echo "  - Service: $SERVICE_NAME"
+	echo "  - Gateway: $GATEWAY_NAME"
+	echo "  - VirtualService: $VIRTUAL_SERVICE_NAME"
+	echo "  - DestinationRule: $DESTINATION_RULE_NAME"
 
 	print_scenario_result "$scenario_name" "$scenario_duration" "$total_stages" "$success_stages" "$failure_stages"
 
@@ -1031,6 +820,3 @@ scenario_6_backup_and_schedule_create() {
 	fi
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
-
-
-

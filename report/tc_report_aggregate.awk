@@ -46,6 +46,9 @@ NR == 1 { next }
         tc_any_fail[tc_id] = 1
         if (!(tc_id in tc_first_fail_note) || tc_first_fail_note[tc_id] == "")
             tc_first_fail_note[tc_id] = note
+        # final: 실패한 스텝의 tc_name 사용 (접미사는 final_tc_name_strip_suffix 에서 제거)
+        if (!(tc_id in tc_fail_name) || tc_fail_name[tc_id] == "")
+            tc_fail_name[tc_id] = tc_name
         if (automation_id != "") {
             if (tc_fail_ats[tc_id] != "")
                 tc_fail_ats[tc_id] = tc_fail_ats[tc_id] "; " automation_id
@@ -61,14 +64,15 @@ function csv_field(s) {
     return "\"" s "\""
 }
 
-# [3] final: 스프레드시트처럼 (POST)/(GET)/(SCRIPT)/(DELETE) 접미 제거한 표시용 이름
+# [3] final: 표시용 — (POST)/(GET)/(PUT)/(SCRIPT)/(DELETE) 접미사 모두 제거
 function final_tc_name_strip_suffix(s, t) {
     t = s
     sub(/[[:space:]]*\(DELETE\)$/, "", t)
     sub(/[[:space:]]*\(SCRIPT_\)$/, "", t)
     sub(/[[:space:]]*\(SCRIPT\)$/, "", t)
-    sub(/\(POST\)$/, "", t)
-    sub(/\(GET\)$/, "", t)
+    sub(/[[:space:]]*\(PUT\)$/, "", t)
+    sub(/[[:space:]]*\(POST\)$/, "", t)
+    sub(/[[:space:]]*\(GET\)$/, "", t)
     gsub(/[[:space:]]+$/, "", t)
     return t
 }
@@ -103,7 +107,10 @@ END {
     for (i = 1; i <= n; i++) {
         tid = order[i]
         prod = tc_first_product[tid]
-        tname = final_tc_name_strip_suffix(tc_first_name[tid])
+        if (tc_any_fail[tid] && tid in tc_fail_name && tc_fail_name[tid] != "")
+            tname = final_tc_name_strip_suffix(tc_fail_name[tid])
+        else
+            tname = final_tc_name_strip_suffix(tc_first_name[tid])
         env = tc_first_env[tid]
         if (tc_any_fail[tid]) {
             res = "FAIL"

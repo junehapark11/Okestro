@@ -7,9 +7,9 @@ source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
-SCENARIO_NAME_DISPLAY="scen7. 서비스 메시 구성 및 연결 확인 검증 (post-script)"
+SCENARIO_NAME_DISPLAY="scen6. 서비스 메시 구성 및 연결 확인 검증 (post-script)"
 LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
-LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_7_post_${TIMESTAMP_INSTANCE}.log"
+LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_6_post_${TIMESTAMP_INSTANCE}.log"
 if command -v init_logging >/dev/null 2>&1; then
   init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
   trap 'end_logging' EXIT
@@ -19,7 +19,7 @@ fi
 KUBECTL_BIN="$(command -v kubectl 2>/dev/null || true)"
 if [[ -z "$KUBECTL_BIN" ]]; then
   echo "❌ kubectl 명령을 찾을 수 없습니다. PATH를 확인하세요."
-  echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
+  echo "❌ scen6. 서비스 메시 구성 및 연결 확인 검증 Fail"
   exit 1
 fi
 
@@ -29,7 +29,7 @@ COUNT=10  # curl 요청 횟수
 
 if [[ -z "$NAMESPACE" ]]; then
   echo "사용법: $0 <NAMESPACE> [--deploy NAME | --label app=VALUE | --prefix PREFIX] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
+  echo "❌ scen6. 서비스 메시 구성 및 연결 확인 검증 Fail"
   exit 1
 fi
 
@@ -56,15 +56,15 @@ done
 # TC 리포트 경로 및 공통 (biz-common.sh)
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
-biz_common_post_init_tc_report 7
+biz_common_post_init_tc_report 6
 declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
 
 TERM="${TERM:-xterm}" clear 2>/dev/null || true
-echo -e "\n📥 시나리오 7 리소스 생성 완료 후, 서비스 메시 구성 및 연결 확인 검증을 시작합니다.\n"
+echo -e "\n📥 시나리오 6 리소스 생성 완료 후, 서비스 메시 구성 및 연결 확인 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
 
-declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_7_post
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_6_post
 
 # 대상 Deployment 및 라벨 결정 
 DEPLOYMENT_NAME="$DEPLOYMENT_NAME_ARG"
@@ -116,7 +116,7 @@ if ! kubectl get svc istio-gateway -n istio-system &>/dev/null; then
   echo "❌ istio-system 네임스페이스에 istio-gateway 서비스를 찾을 수 없습니다."
   echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
-  echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
+  echo "❌ scen6. 서비스 메시 구성 및 연결 확인 검증 Fail"
  
 fi
 kubectl get svc -n istio-system istio-gateway
@@ -139,7 +139,7 @@ if [[ -z "$ISTIO_GATEWAY_IP" ]]; then
   echo "❌ istio-gateway 의 접속 주소(EXTERNAL-IP/hostname/CLUSTER-IP)를 확인할 수 없습니다."
   echo "❌(INT-VLA-089) Service mesh 확인 Fail"
   echo ""
-  echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
+  echo "❌ scen6. 서비스 메시 구성 및 연결 확인 검증 Fail"
  
 fi
 
@@ -177,13 +177,13 @@ echo -e "\n"
 
 
 if (( (v1_total + v2_total) > 0 )) && (( other_total == 0 )); then
-  echo "✅ scen7. 서비스 메시 구성 및 연결 확인 검증 PASS"
-  viola_tc_report_append_post "AT-VLA-S07-016" "PASS" ""
+  echo "✅ scen6. 서비스 메시 구성 및 연결 확인 검증 PASS"
+  viola_tc_report_append_post "AT-VLA-S06-016" "PASS" ""
   if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
     tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
   fi
   exit 0
 else
-  echo "❌ scen7. 서비스 메시 구성 및 연결 확인 검증 Fail"
-  viola_tc_report_append_post "AT-VLA-S07-016" "FAIL" "트래픽 분배(v1/v2) 검증 실패"
+  echo "❌ scen6. 서비스 메시 구성 및 연결 확인 검증 Fail"
+  viola_tc_report_append_post "AT-VLA-S06-016" "FAIL" "트래픽 분배(v1/v2) 검증 실패"
 fi

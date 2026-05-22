@@ -1,0 +1,21 @@
+{
+    "value": {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            "name": "$PVC_NAME",
+            "namespace": "$NAMESPACE"
+        },
+        "spec": {
+            "accessModes": ["ReadWriteMany"],
+            "volumeMode": "Filesystem",
+            "storageClassName": "",
+            "resources": {
+                "requests": {
+                    "storage": "$S9_STORAGE_SIZE"
+                }
+            },
+            "volumeName": "$PV_NAME"
+        }
+    }
+}

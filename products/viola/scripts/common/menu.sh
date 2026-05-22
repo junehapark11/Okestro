@@ -26,11 +26,10 @@ get_scenario_script_and_func() {
         3)  [[ "$mode" == "create" ]] && echo "scenario_3_create.sh scenario_3_network_resources_create" || echo "scenario_3_delete.sh scenario_3_network_resources_delete" ;;
         4)  [[ "$mode" == "create" ]] && echo "scenario_4_create.sh scenario_4_autoscaling_create"         || echo "scenario_4_delete.sh scenario_4_autoscaling_delete" ;;
         5)  [[ "$mode" == "create" ]] && echo "scenario_5_create.sh scenario_5_vpa_autoscaling_create"   || echo "scenario_5_delete.sh scenario_5_vpa_autoscaling_delete" ;;
-        6)  [[ "$mode" == "create" ]] && echo "scenario_6_create.sh scenario_6_backup_and_schedule_create" || echo "scenario_6_delete.sh scenario_6_backup_and_schedule_delete" ;;
-        7)  [[ "$mode" == "create" ]] && echo "scenario_7_create.sh scenario_7_service_mesh_create"       || echo "scenario_7_delete.sh scenario_7_service_mesh_delete" ;;
-        10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_mariadb_helm_create"     || echo "scenario_10_delete.sh scenario_10_mariadb_helm_delete" ;;
-        11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_gpu_pod_load_create"    || echo "scenario_11_delete.sh scenario_11_gpu_pod_load_delete" ;;
-        12) [[ "$mode" == "create" ]] && echo "scenario_12_create.sh scenario_12_nfs_mariadb_create"     || echo "scenario_12_delete.sh scenario_12_nfs_mariadb_delete" ;;
+        6)  [[ "$mode" == "create" ]] && echo "scenario_6_create.sh scenario_6_service_mesh_create"       || echo "scenario_6_delete.sh scenario_6_service_mesh_delete" ;;
+        9)  [[ "$mode" == "create" ]] && echo "scenario_9_create.sh scenario_9_mariadb_helm_create"     || echo "scenario_9_delete.sh scenario_9_mariadb_helm_delete" ;;
+        10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_gpu_pod_load_create"    || echo "scenario_10_delete.sh scenario_10_gpu_pod_load_delete" ;;
+        11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_csi_mariadb_create"      || echo "scenario_11_delete.sh scenario_11_nfs_mariadb_delete" ;;
 		90) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
         *)  echo "" ;;
     esac
@@ -96,19 +95,18 @@ show_admin_tools() {
 show_test_scenarios() {
 	echo "📝 테스트 시나리오"
 	echo ""
-	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성 및 배포"
+	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
 	echo -e " ${CYAN}[2]${NC}  S02: 배치 작업 및 스케줄"
 	echo -e " ${CYAN}[3]${NC}  S03: 네트워크 검증"
 	echo -e " ${CYAN}[4]${NC}  S04: HPA 오토스케일링"
 	echo -e " ${CYAN}[5]${NC}  S05: VPA 오토스케일링"
-	echo -e " ${CYAN}[6]${NC}  S06: 리소스 백업"
-	echo -e " ${CYAN}[7]${NC}  S07: 서비스 메시 구성"
-	echo -e " ${CYAN}[8]${NC}  S08: 대시보드 확인"
-	echo -e " ${CYAN}[9]${NC}  S09: 추가 클러스터 생성 및 검증"
-	echo -e " ${CYAN}[10]${NC} S10: Helm 기반 MariaDB 배포/업그레이드/롤백"
-	echo -e " ${CYAN}[11]${NC} S11: GPU Pod 부하 테스트"
-	echo -e " ${CYAN}[12]${NC} S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
-	echo -e " ${CYAN}[13]${NC} S13: Grafana 연동 확인"
+	echo -e " ${CYAN}[6]${NC}  S06: 서비스 메시 구성"
+	echo -e " ${CYAN}[7]${NC}  S07: 대시보드 확인"
+	echo -e " ${CYAN}[8]${NC}  S08: 추가 클러스터 생성 및 검증"
+	echo -e " ${CYAN}[9]${NC}  S09: Helm 기반 MariaDB 배포/업그레이드/롤백"
+	echo -e " ${CYAN}[10]${NC} S10: GPU Pod 부하 테스트"
+	echo -e " ${CYAN}[11]${NC} S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
+	echo -e " ${CYAN}[12]${NC} S12: Grafana 연동 확인"
 	echo ""
 	echo -e " ${CYAN}[90]${NC} 비정상 dataset TC - K8S 환경에서 비정상 dataset 에 대한 동작을 확인합니다."
 	echo -e " ${CYAN}[91]${NC} 🧹 잔여 리소스 전체 삭제"
@@ -262,14 +260,14 @@ menu_loop() {
 		[[ "$choice" == "７" ]] && choice="7"
 		[[ "$choice" == "８" ]] && choice="8"
 		[[ "$choice" == "９" ]] && choice="9"
-		if [[ ! "$choice" =~ ^(0|90|91|92|100|101|102|10|11|12|13|[1-9])$ ]]; then
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–13, 90-92, 100–102)를 입력해 주세요.${NC}"
+		if [[ ! "$choice" =~ ^(0|90|91|92|100|101|102|10|11|12|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, 90-92, 100–102)를 입력해 주세요.${NC}"
 			sleep 1
 			continue
 		fi
 		case "$choice" in
-			1) scen_header "S01: 기본 리소스 생성 및 배포"
-			   select_scenario_action "1" "S01: 기본 리소스 생성 및 배포" ;;
+			1) scen_header "S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
+			   select_scenario_action "1" "S01: 기본 리소스 생성·배포 및 스케줄 백업/복원" ;;
 			2) scen_header "S02: 배치 작업 및 스케줄"
 			   select_scenario_action "2" "S02: 배치 작업 및 스케줄" ;;
 			3) scen_header "S03: 네트워크 검증"
@@ -278,33 +276,31 @@ menu_loop() {
 			   select_scenario_action "4" "S04: HPA 오토스케일링" ;;
 			5) scen_header "S05: VPA 오토스케일링"
 			   select_scenario_action "5" "S05: VPA 오토스케일링" ;;
-			6) scen_header "S06: 리소스 백업"
-			   select_scenario_action "6" "S06: 리소스 백업" ;;
-			7) scen_header "S07: 서비스 메시 구성"
-			   select_scenario_action "7" "S07: 서비스 메시 구성" ;;
-			8)
-                scen_header "S08: 대시보드 확인"
-                echo ">> warning : [시나리오 8. 대시보드 확인]은 스크립트로 수행이 불가합니다."
+			6) scen_header "S06: 서비스 메시 구성"
+			   select_scenario_action "6" "S06: 서비스 메시 구성" ;;
+			7)
+                scen_header "S07: 대시보드 확인"
+                echo ">> warning : [시나리오 7. 대시보드 확인]은 스크립트로 수행이 불가합니다."
                 echo -e "             직접 VIOLA UI 화면으로 확인해주세요\n"
 				echo "             >> (INT-VLA-090) 대시보드 확인"
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
-			9)
-				scen_header "S09: 추가 클러스터 생성 및 검증"
-                echo ">> Information : [시나리오 9.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
-				echo -e "  ${YELLOW}🚧 시나리오 #9: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
+			8)
+				scen_header "S08: 추가 클러스터 생성 및 검증"
+                echo ">> Information : [시나리오 8.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
+				echo -e "  ${YELLOW}🚧 시나리오 #8: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
 				echo -e "\n  >> (INT-VLA-091) [추가 클러스터 생성 및 동작 확인1]신규 클러스터 생성"
 				echo -e "     (INT-VLA-092) [추가 클러스터 생성 및 동작 확인2]생성된 노드 확인"
 				echo -e "     (INT-VLA-093) [추가 클러스터 생성 및 동작 확인3]신규 클러스터 동작 확인- 서비스 배포"
 				echo -e "     (INT-VLA-094) [추가 클러스터 생성 및 동작 확인4]서비스 동작 확인 - db 생성 및 확인"
 				echo "" 
 				read -rp "계속하려면 Enter를 누르세요..." _ ;;
-			10) scen_header "S10: Helm 기반 MariaDB 배포/업그레이드/롤백"
-			   select_scenario_action "10" "S10: Helm 기반 MariaDB 배포/업그레이드/롤백" ;;
-			11)
-				scen_header "S11: GPU Pod 부하 테스트"
-			 	echo ">> Information : [시나리오 11. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
+			9) scen_header "S09: Helm 기반 MariaDB 배포/업그레이드/롤백"
+			   select_scenario_action "9" "S09: Helm 기반 MariaDB 배포/업그레이드/롤백" ;;
+			10)
+				scen_header "S10: GPU Pod 부하 테스트"
+			 	echo ">> Information : [시나리오 10. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
 				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n"
 				echo -e "    >> (INT-VLA-106) [gpu 사용하는 pod 부하 확인1] gpu cluster에 namespace 생성"
 				echo -e "       (INT-VLA-107) [gpu 사용하는 pod 부하 확인2] gpu 리소스 확인"
@@ -314,16 +310,16 @@ menu_loop() {
 				echo -e "       (INT-VLA-111) [gpu 사용하는 pod 부하 확인6] 부하 후, graph 확인2"
 				echo -e "       (INT-VLA-112) [gpu 사용하는 pod 부하 확인7] 부하 후, graph 확인3 \n"
 				sleep 5
-				select_scenario_action "11" "S11: GPU Pod 부하 테스트"
+				select_scenario_action "10" "S10: GPU Pod 부하 테스트"
+				;;
+			11)
+				scen_header "S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
+				select_scenario_action "11" "S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
 				;;
 			12)
-				scen_header "S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
-				select_scenario_action "12" "S12: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
-				;;
-			13)
-				scen_header "S13: Grafana 연동 확인"
-				echo ">> Information : [시나리오 13. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
-				echo -e "\n>> warning : [시나리오 13. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
+				scen_header "S12: Grafana 연동 확인"
+				echo ">> Information : [시나리오 12. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
+				echo -e "\n>> warning : [시나리오 12. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
                 echo -e "             직접 VIOLA UI 화면으로 확인해주세요 \n"
 				echo "             >> (INT-VLA-121) [grafana 연동 확인1] 대시보드 grafana 연동 확인"
 				echo "                (INT-VLA-122) [grafana 연동 확인2] cilium grafana 연동 확인"

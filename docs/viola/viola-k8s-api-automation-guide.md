@@ -40,7 +40,7 @@
 ## 📁 프로젝트 구조
 
 ```
-vl_305/
+product/viola
 ├── main.sh                          # 진입점(환경 선택, 메뉴, jq 자동 설치 등)
 ├── config/
 │   ├── env.sh.template              # 환경 변수 템플릿(값 포함) → env.sh로 복사
@@ -67,7 +67,7 @@ vl_305/
 │   │   ├── token_refresh.sh         # Bearer 발급/자동갱신 데몬, 토큰 유틸
 │   │   ├── scenario_common.sh       # 시나리오 공통 함수
 │   │   ├── resource_ids.sh          # 리소스 ID 저장/조회
-│   │   ├── vl_http.sh               # HTTP/CURL 래퍼, 재시도/타임아웃/헤더
+│   │   ├── curl_common.sh           # CURL 래퍼, 재시도/타임아웃/헤더
 │   │   └── pipeline/                # 통합 파이프라인
 │   │       ├── pipeline.sh          # 위저드·단계 오케스트레이션
 │   │       ├── pipeline-env.sh      # Biz SSH, rsync, env 복사 등
@@ -79,15 +79,14 @@ vl_305/
 │       ├── harbor-image-push/       # Harbor 이미지/차트 push 스크립트
 │       │   ├── docker-image-push.sh # tar 이미지들을 Harbor로 일괄 push
 │       │   └── helm-push.sh         # tgz 차트들을 Harbor로 일괄 push
-│       └── biz-validate/        # s1_post.sh ~ s10_post.sh, s_abn_post.sh 등 사후 검증
+│       └── biz-validate/        # s1_post.sh ~ s11_post.sh, s_abn_post.sh 등 사후 검증
 └── templates/                       # 시나리오별 API 요청 JSON(값 기본 포함)
-    ├── s1/                          # 시나리오 1번에서 사용되는 JSON
+    ├── s1/                          # 시나리오 1 (K8s 리소스 + 스케줄 백업/복원 JSON)
     ├── s2/                          # 시나리오 2번에서 사용되는 JSON
     ├── s3/                          # 시나리오 3번에서 사용되는 JSON
     ├── s4/                          # 시나리오 4번에서 사용되는 JSON
     ├── s5/                          # 시나리오 5번에서 사용되는 JSON
     ├── s6/                          # 시나리오 6번에서 사용되는 JSON
-    ├── s7/                          # 시나리오 7번에서 사용되는 JSON
     ├── s9/                          # 시나리오 9번에서 사용되는 JSON
     ├── s10/                         # 시나리오 10번에서 사용되는 JSON
     ├── s11/                         # 시나리오 11번에서 사용되는 JSON
@@ -150,7 +149,7 @@ cd ./scripts/biz-cluster-script/harbor-image-push   # in Biz Cluster server
 
 ```text
 ./main.sh
-  → 메인 메뉴에서 시나리오(1~13, 90)로 API 생성/삭제, (91) 잔여 리소스 일괄 삭제
+  → 메인 메뉴에서 시나리오(1~12, 90)로 API 생성/삭제, (91) 잔여 리소스 일괄 삭제
   → (선택) (92) 통합 파이프라인: 반입·Harbor·또는 Biz post만 진행
 ```
 
@@ -172,7 +171,7 @@ cd ./scripts/biz-cluster-script/biz-validate
 ```text
 [ Flow ]
 환경 선택(Auth/Bearer)
-  → 메인 메뉴에서 시나리오(1~13, 90)로 API 생성/삭제, (91) 잔여 리소스 전체 삭제
+  → 메인 메뉴에서 시나리오(1~12, 90)로 API 생성/삭제, (91) 잔여 리소스 전체 삭제
   → 필요 시 (92) 통합 파이프라인(반입 / Harbor / Biz post)
 
 [ Tools ]
@@ -185,10 +184,10 @@ cd ./scripts/biz-cluster-script/biz-validate
 
 | 번호 | 요약 |
 | --- | --- |
-| 1~7, 10, 11 | Create/Delete 스크립트 연동 |
-| 8, 13 | VIOLA UI에서 수동 확인(스크립트 자동화 없음) |
-| 9, 12 | 메뉴 안내상 3.0.4+ 등; 현재는 준비 중 메시지 위주 |
-| 90 | 비정상 dataset TC (`scenario_abn_create` / `templates/s_abn/`) |
+| 1~6, 9, 10, 11 | Create/Delete 스크립트 연동 |
+| 7, 12 | VIOLA UI에서 수동 확인(스크립트 자동화 없음) |
+| 8 | 메뉴 안내상 3.0.4+ 등; 현재는 준비 중 메시지 위주 |
+| 90 | 비정상 dataset TC  |
 | 91 | `all_scenarios_delete.sh`로 잔여 리소스 일괄 삭제 |
 | 92 | 통합 파이프라인 |
 
@@ -203,7 +202,7 @@ cd ./scripts/biz-cluster-script/biz-validate
 
 2. **구간 선택**
    - **1) [pre]~[3]** — Deploy→Biz 반입, Biz에서 툴·검증 이미지 해제·배치, Harbor push. **API는 포함되지 않음.**
-   - **2) post 검증** — 메인 메뉴에서 API(create)를 수행한 뒤, Biz `sN_post.sh`만 원격 실행. **자동 연결되는 시나리오 번호:** 1, 2, 3, 4, 5, 7, 10. 시나리오 90은 `s_abn_post.sh`를 Biz에서 별도 실행합니다.
+   - **2) post 검증** — 메인 메뉴에서 API(create)를 수행한 뒤, Biz `sN_post.sh`만 원격 실행. **자동 연결되는 시나리오 번호:** 1, 2, 3, 4, 5, 6, 9, 11. 시나리오 90은 `s_abn_post.sh`를 Biz에서 별도 실행합니다.
    - **3) 뒤로가기** (`0`, `b` 동일) — 메인 메뉴
 
 3. **Harbor([3])**  
@@ -213,7 +212,7 @@ cd ./scripts/biz-cluster-script/biz-validate
    - `[pre]~[3]`: `logs/pipeline/pipeline_<타임스탬프>.log`  
    - `2) post 검증`: `logs/pipeline/pipeline_post_<스크립트>_<타임스탬프>.log`
 
-**API(create/delete)** 는 **메인 메뉴 시나리오(1~13, 90)** 에서만 실행합니다.
+**API(create/delete)** 는 **메인 메뉴 시나리오(1~12, 90)** 에서만 실행합니다.
 
 ---
 
@@ -248,31 +247,29 @@ cd ./scripts/biz-cluster-script/biz-validate
 | 3 | 네트워크 검증 | Service, Ingress, TLS Secret, NetworkPolicy |
 | 4 | HPA 오토스케일링 | HPA, Deployment, 임계치 설정 |
 | 5 | VPA 오토스케일링 | VPA, Deployment |
-| 6 | 리소스 백업 | Backup, ScheduleBackup, Restore |
-| 7 | 서비스 메시(Istio) | Istio 활성화, DestinationRule, VirtualService, Gateway |
-| 8 | 대시보드 확인 | UI Dashboard 확인 |
-| 9 | 추가 클러스터 | 클러스터 생성 및 동작 확인 |
-| 10 | MariaDB Helm 배포/업그레이드/롤백 | Service-Catalog, Service-Deploy(Deployment, Service 등) |
-| 11 | GPU 부하 테스트 | GPU Pod 동작/부하 확인 |
-| 12 | nfs csi 기반  MariaDB 서비스 배포 및 버전 업그레이드·롤백 | nfs daemonset, Service-Deploy(Deployment, Service 등) |
-| 13 | Grafana 연동 확인 | VIOLA UI에서 대시보드·Cilium·로그 Grafana 연동 수동 확인(3.0.5+ 안내) |
+| 6 | 서비스 메시(Istio) | Istio 활성화, DestinationRule, VirtualService, Gateway |
+| 7 | 대시보드 확인 | UI Dashboard 확인 |
+| 8 | 추가 클러스터 | 클러스터 생성 및 동작 확인 |
+| 9 | MariaDB Helm 배포/업그레이드/롤백 | Service-Catalog, Service-Deploy(Deployment, Service 등), StorageClass or PV.PVC |
+| 10 | GPU 부하 테스트 | GPU Pod 동작/부하 확인 |
+| 11 | 고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 | StatefulSet, Service, Storage Class |
+| 12 | Grafana 연동 확인 | VIOLA UI에서 대시보드·Cilium·로그 Grafana 연동 수동 확인(3.0.5+ 안내) |
 | 90 | 비정상 dataset TC | 잘못된 스펙·프로브·용량 등 비정상 케이스 API 검증 (`templates/s_abn/`) |
 
-시나리오 8·13은 메뉴에서 안내하듯 UI 확인이 중심이며, 9·12는 버전 안내 후 “준비 중” 안내가 표시될 수 있습니다.
+시나리오 7·12는 메뉴에서 안내하듯 UI 확인이 중심이며, 8은 버전 안내 후 “준비 중” 안내가 표시될 수 있습니다.
 
 ---
 
 ## 📦 템플릿 사용 안내
 
 - `templates/`에 시나리오별 API 요청 JSON이 준비되어 있어 바로 실행 가능합니다.
-- 시나리오 90은 `templates/s_abn/` 디렉터리를 사용합니다.
 - 필요한 필드만 환경에 맞게 최소 수정 후 사용하세요.
 
 ---
 
 ## 🔁 CURL 호출/재시도/오류 처리
 
-- 공통 래퍼: `scripts/common/vl_http.sh`
+- 공통 래퍼: `scripts/common/curl_common.sh`
   - 헤더: Cookie(Token), X-Provider-Id(옵션), Content-Type
   - 재시도/타임아웃: MAX_RETRIES, RETRY_DELAY, TIMEOUT_SECONDS
   - 응답 파싱: HTTP_CODE, TIME, 본문(JSON은 jq 요약)

@@ -1,0 +1,26 @@
+{
+    "value": {
+        "kind": "PersistentVolume",
+        "apiVersion": "v1",
+        "metadata": {
+            "name": "$PV_NAME",
+            "labels": {
+                "scenario": "s9",
+                "app": "mariadb"
+            }
+        },
+        "spec": {
+            "capacity": {
+                "storage": "$S9_STORAGE_SIZE"
+            },
+            "accessModes": ["ReadWriteMany"],
+            "storageClassName": "",
+            "volumeMode": "Filesystem",
+            "persistentVolumeReclaimPolicy": "Retain",
+            "hostPath": {
+                "path": "$HOST_PATH",
+                "type": "DirectoryOrCreate"
+            }
+        }
+    }
+}

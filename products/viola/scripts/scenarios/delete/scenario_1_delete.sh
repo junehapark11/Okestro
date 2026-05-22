@@ -10,13 +10,72 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 
+S1_BACKUP_TEMPLATE_DIR="${S1_BACKUP_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s1}"
+
+# =============================================================================
+# 스케줄 백업·백업스케줄 삭제 (all_scenarios_delete.sh 에서도 재사용)
+# =============================================================================
+delete_backup_multi_cluster() {
+    local backup_name="$1"
+    local use_schedule_restore="${2:-false}"
+    local step_name_record="${3:-Backup 삭제}"
+
+    if [[ -z "$backup_name" ]]; then
+        echo "❌ Backup 이름이 지정되지 않았습니다."
+        export LAST_FAILURE_HTTP_CODE="422"
+        export LAST_FAILURE_MESSAGE="Backup 이름이 지정되지 않음"
+        return 1
+    fi
+
+    local body_json=""
+    if [[ "$use_schedule_restore" == "true" || "$use_schedule_restore" == "1" ]]; then
+        body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_RESTORE_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
+            envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_delete_backup.json")
+    else
+        body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
+            envsubst < "$S1_BACKUP_TEMPLATE_DIR/backup_delete.json")
+    fi
+    start_step_timer "$step_name_record"
+    if call_api_delete_with_parsing "/management/backups" "$step_name_record" "$backup_name" "$body_json"; then
+        record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        return 0
+    fi
+    record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+    record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    return 1
+}
+
+delete_backup_schedule_multi_cluster() {
+    local schedule_name="$1"
+    local step_name_record="${2:-BackupSchedule 삭제}"
+
+    if [[ -z "$schedule_name" ]]; then
+        echo "❌ BackupSchedule 이름이 지정되지 않았습니다."
+        export LAST_FAILURE_HTTP_CODE="422"
+        export LAST_FAILURE_MESSAGE="BackupSchedule 이름이 지정되지 않음"
+        return 1
+    fi
+
+    local body_sch
+    body_sch=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_NAME="$schedule_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
+        envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_delete.json")
+    start_step_timer "$step_name_record"
+    if call_api_delete_with_parsing "/management/backup-schedules" "$step_name_record" "$schedule_name" "$body_sch"; then
+        record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        return 0
+    fi
+    record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+    record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    return 1
+}
+
 # =============================================================================
 # 시나리오 1 리소스 삭제 함수 (ids.env 파일 기반)
 # - get_delete_endpoint, delete_single_resource 는 scenario_common.sh 제공
 # =============================================================================
 
 scenario_1_delete_resources() {
-    local scenario_name="1. 기본 리소스 생성 및 배포 자동화 - 삭제"
+    local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원 - 삭제"
     start_scenario_common "$scenario_name" "scenario_1_delete" "delete"
 
     # 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 📊 TC 줄 출력 (TC_REPORT_CONSOLE_ONLY)
@@ -39,6 +98,34 @@ scenario_1_delete_resources() {
     echo ""
     echo "=================================================="
     echo ""
+
+    # 백업/스케줄 리소스 먼저 삭제 (ids.env: S1_* 키 — K8s 이름과 분리)
+    if [[ -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
+        ((step_count++))
+        local step_bk_file="[AT-VLA-S01-050] Schedule Backup File 삭제"
+        echo -e "${CYAN}🗑️ $step_bk_file: $S1_SCHEDULE_BACKUP_FILE_NAME${NC}"
+        if delete_backup_multi_cluster "$S1_SCHEDULE_BACKUP_FILE_NAME" "true" "$step_bk_file"; then
+            ((success_count++))
+        else
+            ((failure_count++))
+        fi
+        echo ""
+        echo "--------------------------------------------------"
+        echo ""
+    fi
+    if [[ -n "${S1_SCHEDULE_BACKUP_NAME:-}" ]]; then
+        ((step_count++))
+        local step_bk_sch="[AT-VLA-S01-049] BackupSchedule 삭제"
+        echo -e "${CYAN}🗑️ $step_bk_sch: $S1_SCHEDULE_BACKUP_NAME${NC}"
+        if delete_backup_schedule_multi_cluster "$S1_SCHEDULE_BACKUP_NAME" "$step_bk_sch"; then
+            ((success_count++))
+        else
+            ((failure_count++))
+        fi
+        echo ""
+        echo "--------------------------------------------------"
+        echo ""
+    fi
     
     # 삭제할 리소스 목록 정의 (역순으로 삭제 - 의존성 고려)
     local resources_to_delete=(
@@ -65,18 +152,18 @@ scenario_1_delete_resources() {
         local at_num=""
         local res_label=""
         case "$resource_type" in
-            ClusterRoleBinding) at_num="040"; res_label="Cluster Role Binding" ;;
-            ClusterRole)        at_num="039"; res_label="Cluster Role" ;;
-            Deployment)        at_num="038"; res_label="Deployment" ;;
-            ResourceQuota)     at_num="036"; res_label="Resource Quota" ;;
-            RoleBinding)       at_num="037"; res_label="Role Binding" ;;
-            Role)              at_num="035"; res_label="Role" ;;
-            ServiceAccount)    at_num="034"; res_label="Service Account" ;;
-            PVC)               at_num="032"; res_label="PVC" ;;
-            PV)                at_num="033"; res_label="PV" ;;
-            Secret)            at_num="031"; res_label="Secret" ;;
-            ConfigMap)         at_num="030"; res_label="ConfigMap" ;;
-            *)                 at_num="000"; res_label="$resource_type" ;;
+            ClusterRoleBinding) at_num="048"; res_label="Cluster Role Binding" ;;
+            ClusterRole)        at_num="047"; res_label="Cluster Role" ;;
+            Deployment)         at_num="046"; res_label="Deployment" ;;
+            ResourceQuota)      at_num="044"; res_label="Resource Quota" ;;
+            RoleBinding)        at_num="045"; res_label="Role Binding" ;;
+            Role)               at_num="043"; res_label="Role" ;;
+            ServiceAccount)     at_num="042"; res_label="Service Account" ;;
+            PVC)                at_num="040"; res_label="PVC" ;;
+            PV)                 at_num="041"; res_label="PV" ;;
+            Secret)             at_num="039"; res_label="Secret" ;;
+            ConfigMap)          at_num="038"; res_label="ConfigMap" ;;
+            *)                  at_num="000"; res_label="$resource_type" ;;
         esac
         local at_id="AT-VLA-S01-$at_num"
         local tc_id=""

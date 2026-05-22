@@ -18,8 +18,8 @@
             "ports":[
                 {
                     "name":"mysql",
-                    "port":$MYSQL_PORT,
-                    "targetPort":$MYSQL_PORT,
+                    "port": $MYSQL_PORT,
+                    "targetPort": $MYSQL_PORT,
                     "protocol":"TCP"
                 }
             ]

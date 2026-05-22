@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_ROOT/scripts/scenarios/create/scenario_1_create_sub.sh"
 
 # 템플릿 디렉토리 설정
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s1"
@@ -18,7 +20,7 @@ TEMPLATE_DIR="$PROJECT_ROOT/templates/s1"
 # =============================================================================
 
 scenario_1_basic_resources_create() {
-    local scenario_name="1. 기본 리소스 생성 및 배포 자동화"
+    local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원"
     start_scenario_common "$scenario_name" "scenario_1_create" "create"
     start_create_scenario_resources "$scenario_name" "bqa-s1"
 
@@ -63,8 +65,8 @@ scenario_1_basic_resources_create() {
     export RESOURCEQUOTA_NAME="$resource_prefix-quota"
     export POD_LIMIT="4"
 
-    # 시나리오 1 메인 단계 수 (결과 요약용, 서브스텝이 아닌 1~13단계 기준)
-    local stage_count=13
+    # 시나리오 1 메인 단계 수 (결과 요약용, 서브스텝이 아닌 1~16단계 기준)
+    local stage_count=16
     local stage_success_count=0
 
     # =============================================================================
@@ -1562,6 +1564,92 @@ scenario_1_basic_resources_create() {
     echo ""
 
     # =============================================================================
+    # 14. 스케줄 백업 생성 및 백업 파일 확인
+    # =============================================================================
+    echo -e "${CYAN}📋 14.(INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인${NC}"
+    echo ""
+
+    export S1_SCHEDULE_BACKUP_NAME="${resource_prefix}-schedule"
+    export S1_SCHEDULE_WAIT_SECS="${S1_SCHEDULE_WAIT_SECS:-200}"
+    s1_freeze_k8s_resource_ids
+
+    local stage14_ok=false
+    if s1_run_schedule_backup_flow "$S1_SCHEDULE_BACKUP_NAME" "$S1_SCHEDULE_WAIT_SECS"; then
+        stage14_ok=true
+        ((stage_success_count++))
+        echo -e "  ${GREEN}✅ 14단계 완료: 스케줄 백업 생성 및 파일 확인 성공!${NC}"
+    else
+        ((failure_count++))
+        echo -e "  ${RED}❌ 14단계 실패: 스케줄 백업 생성 또는 파일 확인 실패${NC}"
+    fi
+    echo ""
+    echo "--------------------------------------------------"
+    echo ""
+
+    # =============================================================================
+    # 15. 백업 확인 후 1~13단계 리소스 삭제
+    # =============================================================================
+    echo -e "${CYAN}📋 15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)${NC}"
+    echo ""
+
+    local stage15_ok=false
+    if [[ "$stage14_ok" == true ]]; then
+        if s1_run_delete_k8s_after_backup_stage; then
+            stage15_ok=true
+            ((stage_success_count++))
+            echo -e "  ${GREEN}✅ 15단계 완료: 기존 K8s 리소스 삭제 성공!${NC}"
+        else
+            ((failure_count++))
+            echo -e "  ${RED}❌ 15단계 실패: 기존 K8s 리소스 삭제 실패${NC}"
+        fi
+    else
+        ((failure_count++))
+        local step15_skip_name="15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)"
+        local step15_skip_msg="14단계 실패로 건너뜀"
+        record_failure "$step15_skip_name" "SKIP" "$step15_skip_msg"
+        record_step_result "$step15_skip_name" "false" "0" "SKIP" "$step15_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        echo -e "  ${RED}❌ 15단계 건너뜀: 14단계 실패${NC}"
+    fi
+    echo ""
+    echo "--------------------------------------------------"
+    echo ""
+
+    # =============================================================================
+    # 16. 스케줄 백업 복원 및 리소스 확인 (PV/PVC 데이터는 post-script에서 검증)
+    # =============================================================================
+    echo -e "${CYAN}📋 16.(INT-VLA-081) 백업파일 확인 및 복원 확인${NC}"
+    echo ""
+
+    local stage16_ok=false
+    if [[ "$stage14_ok" == true && "$stage15_ok" == true && -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
+        if s1_run_schedule_restore_flow "$S1_SCHEDULE_BACKUP_FILE_NAME"; then
+            stage16_ok=true
+            ((stage_success_count++))
+            echo -e "  ${GREEN}✅ 16단계 완료: 백업파일 확인 및 복원 확인 성공!${NC}"
+        else
+            ((failure_count++))
+            echo -e "  ${RED}❌ 16단계 실패: 백업파일 확인 및 복원 확인 실패${NC}"
+        fi
+    else
+        ((failure_count++))
+        local step16_skip_name="16.(INT-VLA-081) 백업파일 확인 및 복원 확인"
+        local step16_skip_msg="14·15단계 실패 또는 백업 파일 미확인"
+        if [[ "$stage14_ok" != true ]]; then
+            step16_skip_msg="14단계 실패로 건너뜀"
+        elif [[ "$stage15_ok" != true ]]; then
+            step16_skip_msg="15단계 실패로 건너뜀"
+        elif [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
+            step16_skip_msg="백업 파일 미확인"
+        fi
+        record_failure "$step16_skip_name" "SKIP" "$step16_skip_msg"
+        record_step_result "$step16_skip_name" "false" "0" "SKIP" "$step16_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        echo -e "  ${RED}❌ 16단계 건너뜀: ${step16_skip_msg}${NC}"
+    fi
+    echo ""
+    echo "--------------------------------------------------"
+    echo ""
+
+    # =============================================================================
     # 시나리오 완료
     # =============================================================================
     
@@ -1582,6 +1670,8 @@ scenario_1_basic_resources_create() {
     echo "     * Deployment: $resource_prefix-deployment"
     echo "     * ClusterRole: $resource_prefix-clusterrole"
     echo "     * ClusterRoleBinding: $resource_prefix-clusterrolebinding"
+    echo "     * Schedule Backup: ${S1_SCHEDULE_BACKUP_NAME:-$resource_prefix-schedule}"
+    echo "     * Schedule Backup File: ${S1_SCHEDULE_BACKUP_FILE_NAME:-N/A}"
 
     print_scenario_result "$scenario_name" "$duration" "$stage_count" "$stage_success_count" "$stage_failure_count"
 

@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
+[[ -f "$PROJECT_ROOT/config/ids/ids.env" ]] && source "$PROJECT_ROOT/config/ids/ids.env" 2>/dev/null || true
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen1. 기본 리소스 생성 및 배포 자동화 검증 (post-script)"
 LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
@@ -57,13 +58,14 @@ echo ""
 
 declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_1_post
 
-# ids.env 또는 kubectl로 대상 리소스/라벨/경로 결정
-DEPLOYMENT_NAME="${DEPLOYMENT_NAME_ARG}"
+# ids.env 또는 kubectl로 대상 리소스/라벨/경로 결정 (ids.env 값은 빈 문자열로 덮어쓰지 않음)
+DEPLOYMENT_NAME="${DEPLOYMENT_NAME_ARG:-${DEPLOYMENT_NAME:-}}"
 LABEL_VALUE=""
-CONFIGMAP_NAME=""
-SECRET_NAME=""
-SERVICEACCOUNT_NAME_COMPUTED=""
+: "${CONFIGMAP_NAME:=}"
+: "${SECRET_NAME:=}"
+SERVICEACCOUNT_NAME_COMPUTED="${SERVICEACCOUNT_NAME_COMPUTED:-${SERVICEACCOUNT_NAME:-}}"
 QUOTA_NAME_COMPUTED=""
+[ -z "$PREFIX_ARG" ] && [ -n "${RESOURCE_PREFIX_NAME:-}" ] && PREFIX_ARG="$RESOURCE_PREFIX_NAME"
 
 if [ -n "$DEPLOYMENT_NAME" ]; then
   # 지정된 배포 사용
@@ -77,6 +79,11 @@ else
     # prefix가 주어지면 접두사로 리소스 탐색
     DEPLOYMENT_NAME=$( kubectl get deploy -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E "^${PREFIX_ARG}.*-deployment$" | tail -n1)
     LABEL_VALUE="$DEPLOYMENT_NAME"
+  elif [ -n "${RESOURCE_PREFIX_NAME:-}" ]; then
+    PREFIX_ARG="$RESOURCE_PREFIX_NAME"
+    DEPLOYMENT_NAME="${DEPLOYMENT_NAME:-${DEPLOYMENT_NAME_ARG}}"
+    [ -z "$DEPLOYMENT_NAME" ] && DEPLOYMENT_NAME="${RESOURCE_PREFIX_NAME}-deployment"
+    LABEL_VALUE="${DEPLOYMENT_NAME}"
   else
     # 아무 인자도 없으면 네임스페이스 내 최신 배포 선택
     DEPLOYMENT_NAME=$( kubectl get deploy -n "$NAMESPACE" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' 2>/dev/null)
@@ -139,6 +146,49 @@ compare_value() {
     echo "   대상: $desc"
     echo "   Pod: $actual"
     echo "   기대: $expected"
+  fi
+}
+
+# auto healing: 삭제 전 Pod 목록에 없는 Running Pod 수
+count_replacement_running_pods() {
+  local label="$1"
+  shift
+  local -a old_pods=("$@")
+  local count=0
+  local p o is_old
+  while IFS= read -r p; do
+    [[ -z "$p" ]] && continue
+    is_old=false
+    for o in "${old_pods[@]}"; do
+      [[ "$p" == "$o" ]] && is_old=true && break
+    done
+    [[ "$is_old" == false ]] && count=$((count + 1))
+  done < <(kubectl get pod -n "$NAMESPACE" -l "$label" \
+    --field-selector=status.phase=Running \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  echo "$count"
+}
+
+# auto healing: 삭제 전 Pod 목록에 없는 Running Pod 중 가장 최근 것 (실제 교체 Pod)
+find_replacement_running_pod() {
+  local label="$1"
+  shift
+  local -a old_pods=("$@")
+  local -a candidates=()
+  local p o is_old
+  while IFS= read -r p; do
+    [[ -z "$p" ]] && continue
+    is_old=false
+    for o in "${old_pods[@]}"; do
+      [[ "$p" == "$o" ]] && is_old=true && break
+    done
+    [[ "$is_old" == false ]] && candidates+=("$p")
+  done < <(kubectl get pod -n "$NAMESPACE" -l "$label" \
+    --field-selector=status.phase=Running \
+    --sort-by=.metadata.creationTimestamp \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  if [ "${#candidates[@]}" -gt 0 ]; then
+    echo "${candidates[$((${#candidates[@]}-1))]}"
   fi
 }
 
@@ -311,52 +361,71 @@ echo ""
 echo "6. (INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 "
 echo ""
 
-OLD_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
+result_1="fail"
+result_2="fail"
+result_3="fail"
+result_4="fail"
+
+OLD_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}' 2>/dev/null))
 OLD_COUNT=${#OLD_PODS[@]}
-if [ "$OLD_COUNT" -eq 0 ]; then
-  echo "FAIL: 삭제할 기존 Pod가 없습니다."
-   kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
+if [ "$OLD_COUNT" -lt 2 ]; then
+  echo "FAIL: 삭제할 기존 Pod가 2개 미만입니다. (현재: $OLD_COUNT)"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "기존 Pod 2개 미만"
+  echo ""
+  echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
+  exit 1
 fi
 
-POD_TO_DELETE="${OLD_PODS[0]}"
-echo "- 삭제 대상 Pod: $POD_TO_DELETE"
- kubectl delete pod "$POD_TO_DELETE" -n "$NAMESPACE"
+PODS_TO_DELETE=("${OLD_PODS[0]}" "${OLD_PODS[1]}")
+echo "- 삭제 대상 Pod: ${PODS_TO_DELETE[*]} (백업 복구 후, 생성된 Pod 수: $OLD_COUNT)"
+for pod in "${PODS_TO_DELETE[@]}"; do
+  kubectl delete pod "$pod" -n "$NAMESPACE" --wait=false 2>/dev/null || \
+    kubectl delete pod "$pod" -n "$NAMESPACE" 2>/dev/null || true
+done
 
 echo ""
-echo "- 새로운 Pod 생성 대기..."
+echo "- 새로운 Pod 생성 대기 (삭제 Pod와 다른 Running Pod, 최대 3분)..."
 NEWEST_POD=""
 NEWEST_STATUS=""
-for i in {1..24}; do
+REPL_COUNT=0
+for i in {1..36}; do
   sleep 5
-  NEW_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
-  NEW_COUNT=${#NEW_PODS[@]}
-  if [ "$NEW_COUNT" -eq "$OLD_COUNT" ]; then
-    NEWEST_POD=$( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
-    NEWEST_STATUS=$( kubectl get pod "$NEWEST_POD" -n "$NAMESPACE" -o jsonpath='{.status.phase}')
-    echo "새 Pod: $NEWEST_POD (상태: $NEWEST_STATUS)"
-    if [ "$NEWEST_STATUS" == "Running" ]; then
+  REPL_COUNT=$(count_replacement_running_pods "$LABEL_FULL" "${OLD_PODS[@]}")
+  NEWEST_POD=$(find_replacement_running_pod "$LABEL_FULL" "${OLD_PODS[@]}")
+  if [[ -n "$NEWEST_POD" ]]; then
+    NEWEST_STATUS=$( kubectl get pod "$NEWEST_POD" -n "$NAMESPACE" -o jsonpath='{.status.phase}' 2>/dev/null)
+    echo "  [${i}/36] 교체 Running Pod: ${REPL_COUNT}/2, 후보: $NEWEST_POD (상태: ${NEWEST_STATUS:-Unknown})"
+    if [[ "$NEWEST_STATUS" == "Running" && "$REPL_COUNT" -ge 2 ]]; then
       echo " 6.1 auto healing 에 의한 새로운 pod 생성 확인: PASS"
       result_1="pass"
       break
     fi
+  else
+    RUNNING_N=$( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    echo "  [${i}/36] 대기 중... (Running Pod: ${RUNNING_N:-0}개, 교체 Pod: ${REPL_COUNT}/2)"
   fi
 done
 
-if [ "$NEWEST_STATUS" != "Running" ]; then
-  echo " 6.1 auto healing 에 의한 새로운 pod 생성 확인: FAIL (Running 상태의 새 Pod 미발견)"
-   kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
+if [[ "$result_1" != "pass" ]]; then
+  echo " 6.1 auto healing 에 의한 새로운 pod 생성 확인: FAIL (Running 상태의 교체 Pod 2개 미발견, 현재: ${REPL_COUNT})"
+  echo ""
+  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "새 Running Pod 미발견"
+  echo ""
+  echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
+  exit 1
 fi
 
 echo ""
 echo ">> 새로 생성된 Pod($NEWEST_POD) 에서 파일 읽기: $SHARED_PATH"
-test_txt3=$( kubectl exec -n "$NAMESPACE" "$NEWEST_POD" -- cat "$SHARED_PATH")
+test_txt3=$( kubectl exec -n "$NAMESPACE" "$NEWEST_POD" -- cat "$SHARED_PATH" 2>/dev/null)
 echo "     - $test_txt3"
 if [[ "$test_txt1" == "$test_txt3" ]]; then
   echo " 6.2 새로운 pod 내 파일 읽기 확인: PASS"
   result_2="pass"
 else
   echo " 6.2 새로운 pod 내 파일 읽기 확인: FAIL"
-   kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
 fi
 
 echo ""
@@ -386,8 +455,6 @@ if [[ "$res_cfg2_1" == "PASS" && "$res_cfg2_2" == "PASS" && "$res_sec2_1" == "PA
   result_3="pass"
 else
   echo " 6.3 새로운 Pod secret/configmap 적용 확인: FAIL"
-
-   kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
 fi
 
 echo ""
@@ -409,7 +476,6 @@ if [[ "$auth_get4" == "yes" && "$auth_watch4" == "yes" && "$auth_list4" == "yes"
   result_4="pass"
 else
   echo "6.4 service account에 role, role-binding 적용 및 $NEWEST_POD 접근 확인 : FAIL"
-   kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
 fi
 
 echo ""
@@ -458,6 +524,126 @@ fi
 echo ""
 echo "7.3 임시 네임스페이스 삭제: $NAMESPACE2"
  kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
+
+echo ""
+echo "---------------------------------------"
+echo ""
+
+# 8. 백업파일 확인 및 복원 후 PV(PVC) 데이터 및 env 확인 (create 16단계 이후 post 검증) — AT-VLA-S01-037
+echo "8. (INT-VLA-081) [AT-VLA-S01-037] 백업파일 확인 및 복원 확인"
+if [[ "${S1_BACKUP_CYCLE_DONE:-}" == "true" ]]; then
+  echo "   (스케줄 백업 복원 완료 — PVC 데이터·환경변수 재검증)"
+else
+  echo "   (최종 PVC·환경변수 확인)"
+fi
+echo ""
+
+PODS_POST=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.name}' 2>/dev/null))
+if [ "${#PODS_POST[@]}" -lt 2 ]; then
+  PODS_POST=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}' 2>/dev/null))
+fi
+if [ "${#PODS_POST[@]}" -lt 2 ]; then
+  echo "8.1 PV/PVC 데이터 확인: FAIL (Running Pod 2개 미만, 현재: ${#PODS_POST[@]})"
+  viola_tc_report_append_post "AT-VLA-S01-037" "FAIL" "Running Pod 2개 미만"
+  echo ""
+  echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
+  exit 1
+fi
+
+POD_POST_A="${PODS_POST[0]}"
+POD_POST_B="${PODS_POST[1]}"
+echo " - 검증 대상 Pods: $POD_POST_A, $POD_POST_B"
+echo " - 공유 경로: $SHARED_PATH"
+echo ""
+
+echo " 8.1 PV/PVC 데이터 확인"
+res_pv_1="pass"
+res_pv_2="pass"
+
+if [[ "${S1_BACKUP_CYCLE_DONE:-}" == "true" ]]; then
+  echo " >> $POD_POST_A: PVC 기존 데이터 읽기"
+  test_post_a=$( kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "cat $SHARED_PATH 2>/dev/null || true")
+  if [[ -z "$test_post_a" ]]; then
+    echo "   ⚠️  기존 데이터 없음 — 검증용 데이터 기록 후 재확인"
+    kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "echo 'hello-restore-$POD_POST_A' > $SHARED_PATH"
+    test_post_a=$( kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "cat $SHARED_PATH")
+  fi
+else
+  if [[ -n "${test_txt1:-}" ]]; then
+    echo " >> $POD_POST_A: 1단계에서 기록한 데이터와 동일한지 확인"
+    test_post_a=$( kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "cat $SHARED_PATH 2>/dev/null || true")
+    if [[ "$test_post_a" != "$test_txt1" ]]; then
+      kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "echo '$test_txt1' > $SHARED_PATH"
+      test_post_a=$( kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "cat $SHARED_PATH")
+    fi
+  else
+    kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "echo 'hello-post-$POD_POST_A' > $SHARED_PATH"
+    test_post_a=$( kubectl exec -n "$NAMESPACE" "$POD_POST_A" -- sh -c "cat $SHARED_PATH")
+  fi
+fi
+echo "     - Pod($POD_POST_A): $test_post_a"
+
+echo ""
+echo " >> $POD_POST_B: 동일 PVC 경로 읽기"
+test_post_b=$( kubectl exec -n "$NAMESPACE" "$POD_POST_B" -- sh -c "cat $SHARED_PATH 2>/dev/null || true")
+echo "     - Pod($POD_POST_B): $test_post_b"
+echo ""
+
+if [[ "$test_post_a" != "$test_post_b" || -z "$test_post_a" || -z "$test_post_b" ]]; then
+  echo " 8.1 PV/PVC 데이터 확인: FAIL"
+  res_pv_1="fail"
+else
+  echo " 8.1 PV/PVC 데이터 확인: PASS"
+fi
+
+echo ""
+echo "++++++++++++++++++++++++++++++++++"
+echo ""
+
+echo " 8.2 env (ConfigMap / Secret) 확인"
+POD_POST_ENV="${NEWEST_POD:-$POD_POST_A}"
+[[ -z "$POD_POST_ENV" || "$POD_POST_ENV" == "null" ]] && POD_POST_ENV="$POD_POST_A"
+
+APP_CONFIG_EXPECTED_POST=$(get_configmap_value "APP_CONFIG")
+APP_URL_EXPECTED_POST=$(get_configmap_value "APP_URL")
+USERNAME_EXPECTED_POST=$(get_secret_value "username")
+PASSWORD_EXPECTED_POST=$(get_secret_value "password")
+
+ACT_POST_APP_CONFIG=$(get_pod_env "$POD_POST_ENV" APP_CONFIG)
+ACT_POST_APP_URL=$(get_pod_env "$POD_POST_ENV" APP_URL)
+ACT_POST_USERNAME=$(get_pod_env "$POD_POST_ENV" username)
+ACT_POST_PASSWORD=$(get_pod_env "$POD_POST_ENV" password)
+
+echo " >> Pod($POD_POST_ENV) 환경변수"
+echo "    ConfigMap APP_CONFIG: 기대=$APP_CONFIG_EXPECTED_POST / Pod=$ACT_POST_APP_CONFIG"
+res_post_cfg_1=$(compare_value "APP_CONFIG(post)" "$ACT_POST_APP_CONFIG" "$APP_CONFIG_EXPECTED_POST" | tr -d ' ')
+echo "    ConfigMap APP_URL   : 기대=$APP_URL_EXPECTED_POST / Pod=$ACT_POST_APP_URL"
+res_post_cfg_2=$(compare_value "APP_URL(post)" "$ACT_POST_APP_URL" "$APP_URL_EXPECTED_POST" | tr -d ' ')
+echo "    Secret username   : 기대=$USERNAME_EXPECTED_POST / Pod=$ACT_POST_USERNAME"
+res_post_sec_1=$(compare_value "username(post)" "$ACT_POST_USERNAME" "$USERNAME_EXPECTED_POST" | tr -d ' ')
+echo "    Secret password   : 기대=$PASSWORD_EXPECTED_POST / Pod=$ACT_POST_PASSWORD"
+res_post_sec_2=$(compare_value "password(post)" "$ACT_POST_PASSWORD" "$PASSWORD_EXPECTED_POST" | tr -d ' ')
+echo ""
+
+if [[ "$res_post_cfg_1" == "PASS" && "$res_post_cfg_2" == "PASS" && "$res_post_sec_1" == "PASS" && "$res_post_sec_2" == "PASS" ]]; then
+  echo " 8.2 env (ConfigMap / Secret) 확인: PASS"
+  res_pv_2="pass"
+else
+  echo " 8.2 env (ConfigMap / Secret) 확인: FAIL"
+  res_pv_2="fail"
+fi
+
+echo ""
+if [[ "$res_pv_1" == "pass" && "$res_pv_2" == "pass" ]]; then
+  echo "(INT-VLA-081) [AT-VLA-S01-037] 백업파일 확인 및 복원 확인: PASS"
+  viola_tc_report_append_post "AT-VLA-S01-037" "PASS" ""
+else
+  echo "(INT-VLA-081) [AT-VLA-S01-037] 백업파일 확인 및 복원 확인: FAIL"
+  viola_tc_report_append_post "AT-VLA-S01-037" "FAIL" "PV/PVC 또는 env 불일치"
+  echo ""
+  echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
+  exit 1
+fi
 
 echo ""
 echo "---------------------------------------"

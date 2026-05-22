@@ -25,11 +25,16 @@ viola_tc_record_step_result_tc_report() {
     [[ "${TC_REPORT_CONSOLE_ONLY:-0}" == "1" ]] && _console=1
     [[ "$_csv" -eq 0 && "$_console" -eq 0 ]] && return 0
 
-    local at
+    local at _hint
+    _hint="$(viola_tc_phase_hint_from_text "$step_name")"
     # step_name 안의 모든 AT-VLA-Sxx-xxx 또는 AT-VLA-ABN-xxx (중복 제거)
     while read -r at; do
         [[ -z "$at" ]] && continue
-        viola_tc_lookup_at "$at" || continue
+        if [[ -n "$_hint" ]]; then
+            viola_tc_lookup_at "$at" "$_hint" || continue
+        else
+            viola_tc_lookup_at "$at" || continue
+        fi
         if [[ "$_console" -eq 1 ]]; then
             if [[ -n "${GREEN:-}" && -n "${RED:-}" && -n "${CYAN:-}" && -n "${NC:-}" ]]; then
                 local res_disp="${GREEN}PASS${NC}"
@@ -61,7 +66,16 @@ viola_tc_report_append_post() {
     local at="${1:-}"
     local res="${2:-PASS}"
     local note="${3:-}"
-    viola_tc_lookup_at "$at" || return 0
+    # post 검증은 맵상 (SCRIPT) 행만 사용 — 구버전 037=DELETE 오매칭 방지
+    if ! viola_tc_lookup_at "$at" "SCRIPT"; then
+        echo "⚠️  TC 맵 조회 실패: post automation_id=$at (SCRIPT 행 없음). s1_auto_mat.tsv 확인." >&2
+        return 0
+    fi
+
+    if [[ "$VIOLA_TC_LOOKUP_TC_NAME" != *"(SCRIPT)"* ]]; then
+        echo "⚠️  TC 레지스트리 불일치: post automation_id=$at → ($VIOLA_TC_LOOKUP_TC_ID) $VIOLA_TC_LOOKUP_TC_NAME" >&2
+        return 0
+    fi
 
     if [[ "${TC_REPORT_SKIP_POST_ECHO:-0}" != "1" ]]; then
         if [[ -n "${GREEN:-}" && -n "${RED:-}" && -n "${CYAN:-}" && -n "${NC:-}" ]]; then

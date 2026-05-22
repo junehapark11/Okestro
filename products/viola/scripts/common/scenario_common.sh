@@ -312,3 +312,129 @@ finish_scenario_with_logging() {
     end_logging
     return 0
 }
+
+# =============================================================================
+# StorageClass / PVC 공통 (scen9·scen11·all delete)
+# =============================================================================
+
+storageclass_fetch_pvcs() {
+    local storage_class_name="$1"
+    local step_label="${2:-StorageClass PVC 목록 조회}"
+    api_get_with_status "/storage-class/$storage_class_name/pvc" "$step_label"
+}
+
+storage_pvc_prefix_for_catalog_statefulset() {
+    local sts_name="${1:-${CATALOG_STATEFULSET_NAME:-}}"
+    [[ -z "$sts_name" ]] && return 1
+    echo "data-${sts_name}-"
+}
+
+storage_pvc_prefix_for_mariadb_sts() {
+    local sts_name="${1:-}"
+    [[ -z "$sts_name" && -n "${RESOURCE_PREFIX_NAME:-}" ]] && sts_name="${RESOURCE_PREFIX_NAME}-mariadb"
+    [[ -z "$sts_name" ]] && return 1
+    echo "mariadb-data-${sts_name}-"
+}
+
+storage_pvc_is_owned() {
+    local pvc_name="$1"
+    local prefix="${2:-}"
+    local exact="${3:-}"
+    local contains="${4:-}"
+
+    [[ -z "$pvc_name" || "$pvc_name" == "null" ]] && return 1
+    [[ -n "$exact" && "$pvc_name" == "$exact" ]] && return 0
+    [[ -n "$prefix" && "$pvc_name" == "$prefix"* ]] && return 0
+    [[ -n "$contains" && "$pvc_name" == *"$contains"* ]] && return 0
+    return 1
+}
+
+storage_pvc_is_owned_from_ids() {
+    local pvc_name="$1"
+    local scenario="${2:-s9}"
+
+    if storage_pvc_is_owned "$pvc_name" "" "${PVC_NAME:-}" ""; then
+        return 0
+    fi
+    if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]] && storage_pvc_is_owned "$pvc_name" "" "" "$RESOURCE_PREFIX_NAME"; then
+        return 0
+    fi
+
+    case "$scenario" in
+        s9)
+            local _pfx
+            _pfx=$(storage_pvc_prefix_for_catalog_statefulset "${CATALOG_STATEFULSET_NAME:-}") || true
+            if [[ -n "$_pfx" ]] && storage_pvc_is_owned "$pvc_name" "$_pfx" ""; then
+                return 0
+            fi
+            if storage_pvc_is_owned "$pvc_name" "" "" "-s9-"; then
+                return 0
+            fi
+            if storage_pvc_is_owned "$pvc_name" "" "" "bqa-s9"; then
+                return 0
+            fi
+            ;;
+        s11)
+            local _pfx11
+            _pfx11=$(storage_pvc_prefix_for_mariadb_sts "${STATEFULSET_NAME:-}") || true
+            [[ -n "$_pfx11" ]] && storage_pvc_is_owned "$pvc_name" "$_pfx11" "" && return 0
+            ;;
+    esac
+    return 1
+}
+
+storageclass_is_owned_by_resource_prefix() {
+    local sc_name="$1"
+    [[ -z "$sc_name" || "$sc_name" == "null" ]] && return 1
+    [[ -n "${RESOURCE_PREFIX_NAME:-}" && "$sc_name" == *"${RESOURCE_PREFIX_NAME}"* ]] && return 0
+    [[ "$sc_name" == *"-s9-"* || "$sc_name" == bqa-s9* ]] && return 0
+    return 1
+}
+
+storage_pvc_jq_select_by_prefix() {
+    local pvc_body="$1"
+    local prefix="$2"
+    echo "$pvc_body" | jq -c --arg pfx "$prefix" '.data[]? | select((.name // "") | startswith($pfx))' 2>/dev/null
+}
+
+storage_pvc_count_by_prefix() {
+    local pvc_body="$1"
+    local prefix="$2"
+    echo "$pvc_body" | jq -r --arg pfx "$prefix" '[.data[]? | select((.name // "") | startswith($pfx))] | length' 2>/dev/null
+}
+
+storage_print_matched_pvcs_by_prefix() {
+    local pvc_body="$1"
+    local prefix="$2"
+    echo "$pvc_body" | jq -r --arg pfx "$prefix" '.data[]? | select((.name // "") | startswith($pfx)) | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
+}
+
+storage_pvc_should_delete_bound_pv() {
+    local scenario="${1:-s9}"
+    [[ "$scenario" == "s9" ]]
+}
+
+storage_wait_pvc_released_from_storageclass() {
+    local storage_class_name="$1"
+    local pvc_name="$2"
+    local max_retry="${3:-5}"
+    local wait_sec="${4:-30}"
+    local attempt=0
+    local last_status=""
+
+    while (( attempt < max_retry )); do
+        echo "  ⏰ PVC 상태 확인 대기: ${wait_sec}초 (재시도 $((attempt+1))/${max_retry})"
+        sleep "$wait_sec"
+        local chk_resp chk_body
+        chk_resp=$(storageclass_fetch_pvcs "$storage_class_name" "PVC 상태 확인")
+        parse_api_response "$chk_resp"
+        chk_body="$API_PARSE_RESPONSE_BODY"
+        last_status=$(echo "$chk_body" | jq -r --arg n "$pvc_name" '.data[]? | select(.name==$n) | .status // empty' 2>/dev/null)
+        if [[ -z "$last_status" || "$last_status" == "null" || "$last_status" != "Bound" ]]; then
+            return 0
+        fi
+        ((attempt++))
+    done
+    echo "  ⚠️ PVC가 Bound 상태를 유지합니다(status=$last_status). PV 상태 확인 후, 수동 삭제 시도해주세요."
+    return 1
+}

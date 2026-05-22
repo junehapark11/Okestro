@@ -19,7 +19,7 @@ biz_common_export_tc_report_environment() {
   fi
 }
 
-# $1: 시나리오 식별자 — 1|2|3|4|5|7|10|12|abn (기존 각 s*_post 의 VIOLA_S* 우선순위 유지)
+# $1: 시나리오 식별자 — 1|2|3|4|5|6|7|9|10|11|abn (기존 각 s*_post 의 VIOLA_S* 우선순위 유지)
 biz_common_export_tc_report_raw_tsv_for_scenario() {
   local scen="$1"
   if [[ -n "${VIOLA_TC_REPORT_RAW_TSV:-}" ]]; then
@@ -43,14 +43,15 @@ biz_common_export_tc_report_raw_tsv_for_scenario() {
     5)
       varnames=(VIOLA_S5_REPORT_RAW_TSV VIOLA_S7_REPORT_RAW_TSV VIOLA_S6_REPORT_RAW_TSV VIOLA_S4_REPORT_RAW_TSV VIOLA_S3_REPORT_RAW_TSV VIOLA_S2_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
       ;;
-    7)
-      varnames=(VIOLA_S7_REPORT_RAW_TSV VIOLA_S6_REPORT_RAW_TSV VIOLA_S5_REPORT_RAW_TSV VIOLA_S4_REPORT_RAW_TSV VIOLA_S3_REPORT_RAW_TSV VIOLA_S2_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
+    6)
+      varnames=(VIOLA_S6_REPORT_RAW_TSV VIOLA_S5_REPORT_RAW_TSV VIOLA_S4_REPORT_RAW_TSV VIOLA_S3_REPORT_RAW_TSV VIOLA_S2_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
       ;;
-    10)
-      varnames=(VIOLA_S10_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
+    9)
+      varnames=(VIOLA_S9_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
       ;;
-    12)
-      varnames=(VIOLA_S12_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
+    11)
+      # VIOLA_S12_* 는 예전 create 스크립트 오타(11번인데 S12로 export) — ids.env 호환용 폴백만
+      varnames=(VIOLA_S11_REPORT_RAW_TSV VIOLA_S12_REPORT_RAW_TSV VIOLA_TC_REPORT_RAW_TSV VIOLA_S1_REPORT_RAW_TSV)
       ;;
     abn)
       varnames=(VIOLA_ABN_REPORT_RAW_TSV)

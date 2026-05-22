@@ -12,19 +12,65 @@ unset _RI_DIR
 # 리소스 ID 관리 함수
 # =============================================================================
 
+# ids.env export 변수명 결정 (기본: TYPE → TYPE_NAME, 예외 키는 그대로)
+_resource_ids_var_name() {
+    local resource_type="$1"
+    if [[ "$resource_type" == *"_NAME" || "$resource_type" == "S1_BACKUP_CYCLE_DONE" || "$resource_type" == "S9_USE_STATIC_PVC" ]]; then
+        echo "$resource_type"
+    elif [[ "$resource_type" == "RESOURCE_PREFIX" ]]; then
+        echo "RESOURCE_PREFIX_NAME"
+    else
+        echo "$(echo "$resource_type" | tr '[:lower:]' '[:upper:]')_NAME"
+    fi
+}
+
+# ids.env 에서 특정 export 키 한 줄을 갱신 (동일 키 중복 방지)
+rewrite_resource_id() {
+    local resource_type="$1"
+    local resource_name="$2"
+    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
+
+    local variable_name
+    variable_name="$(_resource_ids_var_name "$resource_type")"
+
+    mkdir -p "$PROJECT_ROOT/config/ids"
+    local line="export ${variable_name}=\"${resource_name}\""
+    if [[ -f "$ids_file" ]]; then
+        grep -v "^export ${variable_name}=" "$ids_file" > "${ids_file}.tmp" 2>/dev/null || true
+        {
+            cat "${ids_file}.tmp" 2>/dev/null
+            echo "$line"
+        } > "$ids_file"
+        rm -f "${ids_file}.tmp"
+    else
+        echo "$line" >> "$ids_file"
+    fi
+}
+
+# 시나리오1 K8s 리소스 이름을 ids.env 에 고정 (백업 API 저장 시 덮어쓰기 방지)
+s1_freeze_k8s_resource_ids() {
+    rewrite_resource_id "CONFIGMAP_NAME" "${CONFIGMAP_NAME:-}"
+    rewrite_resource_id "SECRET_NAME" "${SECRET_NAME:-}"
+    rewrite_resource_id "PVC_NAME" "${PVC_NAME:-}"
+    rewrite_resource_id "PV_NAME" "${PV_NAME:-}"
+    rewrite_resource_id "SERVICEACCOUNT_NAME" "${SERVICEACCOUNT_NAME:-}"
+    rewrite_resource_id "ROLE_NAME" "${ROLE_NAME:-}"
+    rewrite_resource_id "ROLEBINDING_NAME" "${ROLEBINDING_NAME:-}"
+    rewrite_resource_id "RESOURCEQUOTA_NAME" "${RESOURCEQUOTA_NAME:-}"
+    rewrite_resource_id "DEPLOYMENT_NAME" "${DEPLOYMENT_NAME:-}"
+    rewrite_resource_id "CLUSTERROLE_NAME" "${CLUSTERROLE_NAME:-}"
+    rewrite_resource_id "CLUSTERROLEBINDING_NAME" "${CLUSTERROLEBINDING_NAME:-}"
+    rewrite_resource_id "RESOURCE_PREFIX_NAME" "${resource_prefix:-}"
+}
+
 # 리소스 ID 저장 함수
 save_resource_id() {
     local resource_type="$1"
     local resource_name="$2"
     local ids_file="$PROJECT_ROOT/config/ids/ids.env"
     
-    # 이미 _NAME이 포함되어 있으면 그대로 사용, 아니면 _NAME 추가
     local variable_name
-    if [[ "$resource_type" == *"_NAME" ]]; then
-        variable_name="$resource_type"
-    else
-        variable_name="$(echo "$resource_type" | tr '[:lower:]' '[:upper:]')_NAME"
-    fi
+    variable_name="$(_resource_ids_var_name "$resource_type")"
     
     # 동일한 key-value 라인이 이미 있으면 중복 추가하지 않음
     local line="export $variable_name=\"$resource_name\""
