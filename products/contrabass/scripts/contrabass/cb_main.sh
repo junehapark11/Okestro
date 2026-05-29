@@ -34,18 +34,28 @@ _cb_contrabass_env_display() {
   fi
 }
 
-# 현재 환경 (솔루션 버전 + DOMAIN + PROJECT_ID)
-# main.sh에서 공급자/프로젝트/이미지 선택은 contrabass_main 진입 전에 실행되므로,
-# solution_version.sh는 여기서도 지연 로드한다 (그렇지 않으면 fetch 미정의 → 항상 "(조회 실패)").
-_cb_print_current_env_contrabass() {
+_cb_fetch_contrabass_solution_version() {
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
     _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
     [[ -f "$_CB_LIB/solution_version.sh" ]] && source "$_CB_LIB/solution_version.sh"
   fi
-  local sv=""
-  if declare -f fetch_installed_solution_version &>/dev/null; then
-    sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+    return 1
   fi
+  local sv=""
+  sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+  if [[ -z "$sv" ]] && { [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]] || [[ -n "${ACCESS_TOKEN:-}" ]]; }; then
+    if declare -f cb_ensure_token_and_curl_opts &>/dev/null; then
+      TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token 2>/dev/null || true
+      sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+    fi
+  fi
+  [[ -n "$sv" ]] && printf '%s' "$sv"
+}
+
+_cb_print_current_env_contrabass() {
+  local sv=""
+  sv="$(_cb_fetch_contrabass_solution_version 2>/dev/null || true)"
   [[ -z "$sv" ]] && sv="(조회 실패)"
   local _ver_disp="$sv"
   if [[ "$sv" != "(조회 실패)" && "$sv" != v* ]]; then
@@ -57,8 +67,16 @@ _cb_print_current_env_contrabass() {
   echo -e "${PURPLE}${_ver_disp}${NC}"
   printf '  • %-10s : ' "DOMAIN"
   echo -e "${PURPLE}${DOMAIN:-}${NC}"
-  printf '  • %-10s : ' "PROJECT_ID"
-  echo -e "${PURPLE}${PROJECT_ID:-}${NC}"
+  local _proj_disp=""
+  if [[ -n "${PROJECT_ID:-}" ]]; then
+    if [[ -n "${PROJECT_NAME:-}" && "${PROJECT_NAME}" != "${PROJECT_ID}" ]]; then
+      _proj_disp="${PROJECT_NAME} (${PROJECT_ID})"
+    else
+      _proj_disp="${PROJECT_ID}"
+    fi
+  fi
+  printf '  • %-10s : ' "PROJECT"
+  echo -e "${PURPLE}${_proj_disp}${NC}"
   if declare -f _cb_profile_format_enabled_for_menu &>/dev/null; then
     local _cb_svc_disp
     _cb_svc_disp="$(_cb_profile_format_enabled_for_menu)"

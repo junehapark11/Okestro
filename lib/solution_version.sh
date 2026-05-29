@@ -47,6 +47,21 @@ _sv_jq_cmd() {
   fi
 }
 
+_sv_sync_auth_env_from_file() {
+  if declare -f reload_token_env &>/dev/null; then
+    reload_token_env 2>/dev/null || true
+    return 0
+  fi
+  local _ef=""
+  for _ef in "${TOKEN_ENV_FILE:-}" "${ENV_FILE:-}"; do
+    if [[ -n "$_ef" && -f "$_ef" ]]; then
+      # shellcheck source=/dev/null
+      source "$_ef"
+      return 0
+    fi
+  done
+}
+
 # 설치 솔루션 목록에서 지정 타입의 버전 문자열을 stdout에 출력
 # 인자: [solution_type] — 기본 CONTRABASS
 # 성공 시 0, 못 찾거나 호출 불가 시 1
@@ -59,6 +74,7 @@ fetch_installed_solution_version() {
   if [[ -z "$bf_base" ]]; then
     return 1
   fi
+  _sv_sync_auth_env_from_file
   if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
     return 1
   fi

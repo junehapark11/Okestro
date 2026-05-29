@@ -183,8 +183,11 @@ _run_contrabass_select_wizard() {
           _abort_contrabass_after_token_daemon
           break 2
         fi
-        _write_env_var PROJECT_ID "$PROJECT_ID"
-        echo "→ env.sh에 PROJECT_ID 반영됨"
+        local _cb_wiz_project_id="${PROJECT_ID}" _cb_wiz_project_name="${PROJECT_NAME:-${PROJECT_ID}}"
+        _write_env_vars_flush \
+          PROJECT_ID "$_cb_wiz_project_id" \
+          PROJECT_NAME "$_cb_wiz_project_name"
+        echo "→ env.sh에 PROJECT_ID, PROJECT_NAME 반영됨"
         echo ""
       else
         _cb_wizard_skip_project=0
@@ -230,12 +233,11 @@ _run_contrabass_select_wizard() {
         break 2
       fi
       if [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]]; then
-        # _write_env_var 가 매번 source 하므로, 한 번 쓴 뒤 env.sh 에 없던 다른 키는 빈 값으로 셸을 덮어씀.
-        # ID만 먼저 쓰면 NAME 이 사라지고, NAME 만 먼저 쓰면 ID 가 사라짐 → 선택값을 로컬에 고정 후 둘 다 명시 인자로 기록.
         local _cb_vt_id="$CUSTOMER_VOLUME_TYPE_ID"
         local _cb_vt_name="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
-        _write_env_var CUSTOMER_VOLUME_TYPE_NAME "$_cb_vt_name"
-        _write_env_var CUSTOMER_VOLUME_TYPE_ID "$_cb_vt_id"
+        _write_env_vars_flush \
+          CUSTOMER_VOLUME_TYPE_ID "$_cb_vt_id" \
+          CUSTOMER_VOLUME_TYPE_NAME "$_cb_vt_name"
         echo "→ env.sh에 CUSTOMER_VOLUME_TYPE_ID, CUSTOMER_VOLUME_TYPE_NAME 반영됨"
       else
         _upsert_env_var_in_file "$ENV_FILE" "CUSTOMER_VOLUME_TYPE_ID" "" "false" || return 1
@@ -446,6 +448,17 @@ while true; do
       local name="$1" val="$2"
       [[ -z "$val" ]] && return 0
       _upsert_env_var_in_file "$ENV_FILE" "$name" "$val" "false" || return 1
+      source "$ENV_FILE"
+    }
+    _write_env_vars_flush() {
+      local name val
+      while [[ $# -ge 2 ]]; do
+        name="$1"
+        val="$2"
+        shift 2
+        [[ -z "$val" ]] && continue
+        _upsert_env_var_in_file "$ENV_FILE" "$name" "$val" "false" || return 1
+      done
       source "$ENV_FILE"
     }
     # env.sh가 없으면 template 기반으로 생성

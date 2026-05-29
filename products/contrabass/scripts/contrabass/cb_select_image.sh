@@ -31,15 +31,16 @@ select_contrabass_image() {
     echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
     return 1
   fi
-  # env.sh가 빈 PROVIDER_ID·PROJECT_ID를 넣을 수 있어 source 전 값 보존 (PROJECT_NAME은 env에 없을 수 있음)
   local _saved_provider="${PROVIDER_ID:-}"
   local _saved_project="${PROJECT_ID:-}"
   local _saved_project_name="${PROJECT_NAME:-}"
   local _saved_provider_name="${PROVIDER_NAME:-}"
   source "$ENV_FILE"
   [[ -n "$_saved_provider" ]] && export PROVIDER_ID="$_saved_provider"
-  [[ -n "$_saved_project" ]] && export PROJECT_ID="$_saved_project"
-  [[ -n "$_saved_project_name" ]] && export PROJECT_NAME="$_saved_project_name"
+  if [[ -n "$_saved_project" ]]; then
+    export PROJECT_ID="$_saved_project"
+    export PROJECT_NAME="${_saved_project_name:-${PROJECT_NAME:-}}"
+  fi
   [[ -n "$_saved_provider_name" ]] && export PROVIDER_NAME="$_saved_provider_name"
 
   if [[ -z "$DOMAIN" ]]; then
