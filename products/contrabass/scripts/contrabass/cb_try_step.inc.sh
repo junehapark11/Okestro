@@ -80,13 +80,11 @@ try_step() {
     export TOKEN_QUIET=1
   fi
   if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
-    echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
-    echo "   원인: 토큰 확인 실패"
     if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then
       cb_step_fail_reason "$tc_id" "$step_title" "토큰 확인 실패" \
         "cb_token_refresh.sh ensure_valid_token 실패 (로그 참조)"
     else
-      echo "❌ FAIL | $tc_id | $step_title"
+      echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
       echo "   원인: 토큰 확인 실패"
       echo ""
     fi
@@ -109,13 +107,11 @@ try_step() {
     if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
       _cb_try_step_reload_curl_opts
     else
-      echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
-      echo "   원인: 토큰 발급 실패"
       if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then
         cb_step_fail_reason "$tc_id" "$step_title" "토큰 발급 실패" \
           "cb_token_refresh.sh issue 실패 (로그 참조)"
       else
-        echo "❌ FAIL | $tc_id | $step_title"
+        echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
         echo "   원인: 토큰 발급 실패"
         echo ""
       fi

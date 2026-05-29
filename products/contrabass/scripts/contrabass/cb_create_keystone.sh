@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass Keystone — 프로젝트 쿼터 제한 생성·검증
+# Contrabass Keystone — 프로젝트 쿼터 제한 생성·검증 (INT-CON-046)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
@@ -29,6 +29,7 @@ create_keystone_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
+  # stdout → 로그 tee, fd 3 은 종료 시 요약 출력용
   exec 3>&1
   cb_step_log_redirect_tee "$LOG_FILE"
 
@@ -37,41 +38,35 @@ create_keystone_resources() {
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
-  TS=$(date +%y%m%d%H%M)
-  local prefix
+  TS=$(date +%y%m%d%H%M%S)
   prefix="$(cb_res_prefix)"
-  PROJECT_NAME="${prefix}proj-quota-$TS"
-  INSTANCE_NAME1="${prefix}vm-quota-1-$TS"
-  INSTANCE_NAME2="${prefix}vm-quota-2-$TS"
-  SG_NAME="${prefix}sg-quota-$TS"
 
   cb_resolve_volume_type_from_precondition
 
-  cb_step_require_env_vars "Keystone 쿼터 테스트" \
-    FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || return 1
-
-  # ids 로드 — source 후 QUOTA_PROJECT_* 는 동일 키가 여러 줄이면 마지막 export 줄만 재적용 (%q 호환)
+  # ids·사전조건 env
   if [[ ! -f "$IDS_FILE" ]]; then
-    cb_step_fail_reason "-" "Keystone 쿼터 테스트" "ids 파일이 없습니다." "$(basename "$IDS_FILE")" "→ 사전조건을 먼저 실행하세요."
+    cb_step_fail_reason "-" "$CB_CREATE_TITLE_KEYSTONE" "ids 파일이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "사전조건을 먼저 실행하세요."
     if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
       read -rp "계속하려면 Enter를 누르세요 > " _
     fi
     return 1
   fi
+  # shellcheck source=/dev/null
   source "$IDS_FILE"
+  unset QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
 
-  # 동일 키가 여러 줄일 때 마지막 export 만 반영 (printf %q 저장 형식과 호환)
-  _cb_keystone_reload_last_export_line() {
-    local key="$1" _l
-    _l=$(grep "^export ${key}=" "$IDS_FILE" 2>/dev/null | tail -1) || return 0
-    [[ -z "$_l" ]] && return 0
-    eval "${_l#export }"
-  }
-  _cb_keystone_reload_last_export_line QUOTA_PROJECT_ID
-  _cb_keystone_reload_last_export_line QUOTA_PROJECT_NAME
+  # 이번 실행 리소스 이름 (env.sh PROJECT_NAME 과 별도)
+  QUOTA_PROJECT_NAME="${prefix}proj-quota-$TS"
+  INSTANCE_NAME1="${prefix}vm-quota-1-$TS"
+  INSTANCE_NAME2="${prefix}vm-quota-2-$TS"
+  SG_NAME="${prefix}sg-quota-$TS"
 
-  # ids 기록 — cb_create_nova.sh 의 _cb_nova_append_ids_exports 와 동일 패턴 (%q·헤더·mkdir)
-  _cb_keystone_ids_header_done=0
+  cb_step_require_env_vars "Keystone 쿼터 테스트" \
+    FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || return 1
+
+  local _cb_keystone_ids_header_done=0
+  # 단계 성공 시 ids.contrabass.env 에 export append (%q)
   _cb_keystone_append_ids_exports() {
     [[ -n "${IDS_FILE:-}" ]] || return 0
     local var _v
@@ -89,7 +84,7 @@ create_keystone_resources() {
     done
   }
 
-  # 내부 헬퍼 — 쿼터용 CURL 복사·프로젝트 목록/이름 검색·ids에 QUOTA_* 반영
+  # X-Project-Id 를 쿼터 테스트 프로젝트 ID 로 치환한 CURL_OPTS 복사본
   _cb_keystone_curl_opts_quota_project() {
     local -n _target="$1"
     _target=("${CURL_OPTS[@]}")
@@ -104,80 +99,113 @@ create_keystone_resources() {
     return 1
   }
 
-  _cb_keystone_find_project_id_in_list() {
-    local list_resp="$1"
-    echo "$list_resp" | $JQ_CMD -r --arg name "$PROJECT_NAME" '.data[]? | select(.name == $name) | .id // empty'
+  # 1단계 프로젝트 생성 성공 후에만 이후 단계 진행
+  _cb_keystone_require_quota_project() {
+    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
+      cb_step_fail_validate_here "프로젝트 생성 단계 미성공 (QUOTA_PROJECT_ID 없음)"
+      return 1
+    fi
+    return 0
   }
 
-  _cb_keystone_persist_quota_project() {
-    local pid="$1"
-    export QUOTA_PROJECT_ID="$pid"
-    export QUOTA_PROJECT_NAME="$PROJECT_NAME"
-    _cb_keystone_append_ids_exports QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+  # 쿼터 GET/PUT 응답 — Contrabass: data.compute.instances (요청 본문은 computeQuota)
+  _cb_keystone_extract_compute_instances() {
+    local _resp="$1"
+    local -n _out_inst="$2"
+    _out_inst=$(safe_jq '
+      .data.compute.instances //
+      .data.computeQuota.instances //
+      .compute.instances //
+      .computeQuota.instances //
+      empty
+    ' "$_resp")
   }
 
-  # 1. INT-CON-046 — 프로젝트 생성
+  # instances 추출 실패 시 data 최상위 키 힌트 (디버그용)
+  _cb_keystone_quota_response_hint() {
+    safe_jq '
+      if (.data | type) == "object" then
+        (.data | keys | if length > 0 then join(", ") else "—" end)
+      elif (.data | type) == "array" then
+        "array(len=\(.data | length))"
+      elif (.data | type) == "string" then
+        .data
+      else
+        (keys | if length > 0 then join(", ") else "—" end)
+      end
+    ' "${1:-}"
+  }
+
+  # compute/servers POST 본문 (1·2차 인스턴스 공통)
+  _cb_keystone_server_post_json() {
+    local server_name="$1" server_desc="$2"
+    printf '%s' '{
+      "server": {
+        "name": "'"$server_name"'",
+        "description": "'"$server_desc"'",
+        "imageRef": "'"$IMAGE_ID"'",
+        "flavorRef": "'"$FLAVOR_ID"'",
+        "networks": [
+          {
+            "uuid": "'"$DHCP_NETWORK_ID"'"
+          }
+        ],
+        "securityGroups": [
+          {
+            "name": "'"$QUOTA_SG_NAME"'"
+          }
+        ],
+        "blockDeviceMappingV2": [
+          {
+            "volumeSize": 10,
+            "volumeType": "'"$VOLUME_TYPE_ID"'",
+            "deleteOnTermination": true,
+            "destinationType": "volume",
+            "sourceType": "image",
+            "uuid": "'"$IMAGE_ID"'",
+            "bootIndex": 0
+          }
+        ]
+      }
+    }'
+  }
+
+  # 1. INT-CON-046 — 쿼터 테스트용 신규 프로젝트 생성 (메인 PROJECT_ID 와 별도)
   create_project() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-프로젝트 생성}"
-    local resp list_resp found_project_id
-    local curl_exit_code http_code project_id rc msg
+    local resp rc msg project_id
 
-    resp=$(safe_curl "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d '{
+    if cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-프로젝트 생성}" "${CURL_OPTS[@]}" -X POST "$DOMAIN/identity/projects?providerId=$PROVIDER_ID" -d '{
       "project": {
         "domainId": "default",
-        "name": "'"$PROJECT_NAME"'",
+        "name": "'"$QUOTA_PROJECT_NAME"'",
         "description": "쿼터 테스트용 프로젝트",
         "enabled": true,
         "tags": []
       }
-    }')
-
-    curl_exit_code=$?
-    # $(safe_curl …) 서브셸이라 SAFE_CURL_HTTP_CODE 가 부모에 없음 → 캐시 파일에서 복구
-    cb_step_sync_safe_curl_http
-    http_code="${SAFE_CURL_HTTP_CODE:-}"
-
-    if [[ $curl_exit_code -eq 0 ]]; then
+    }'; then
       rc=$(safe_jq '.returnCode // empty' "$resp")
       msg=$(safe_jq '.message // .data.message // empty' "$resp")
       if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-        cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+        cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
         return 1
       fi
       project_id=$(safe_jq '.data.project.id // .project.id // .data.id // .id // empty' "$resp")
       if [[ -n "$project_id" && "$project_id" != "null" ]]; then
-        _cb_keystone_persist_quota_project "$project_id"
-        cb_step_pass "$tc" "$title" "HTTP: ${http_code:-?}" "returnCode: ${rc:-200}" "project_id: $project_id" "project_name: $PROJECT_NAME"
+        if [[ -n "${PROJECT_ID:-}" && "$project_id" == "$PROJECT_ID" ]]; then
+          cb_step_fail_validate_here "쿼터 전용 프로젝트가 아님 (메인 테스트 PROJECT_ID 와 동일)" \
+            "ID: $project_id" "PROJECT_ID: $PROJECT_ID" "RequestedName: $QUOTA_PROJECT_NAME"
+          return 1
+        fi
+        export QUOTA_PROJECT_ID="$project_id"
+        _cb_keystone_append_ids_exports QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+        cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+          "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+          "Name" "$QUOTA_PROJECT_NAME" "ID" "$project_id"
         return 0
       fi
 
-      if ! cb_step_safe_curl_into list_resp "$title (프로젝트 목록)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000"; then
-        cb_step_fail_after_safe_curl "${resp:-}"
-        return 1
-      fi
-      found_project_id=$(_cb_keystone_find_project_id_in_list "$list_resp")
-      if [[ -n "$found_project_id" && "$found_project_id" != "null" ]]; then
-        _cb_keystone_persist_quota_project "$found_project_id"
-        cb_step_pass "$tc" "$title" "HTTP: ${http_code:-?}" "returnCode: ${rc:-200}" "목록에서 ID 확보" "project_id: $found_project_id" "project_name: $PROJECT_NAME"
-        return 0
-      fi
-      cb_step_fail_validate "$tc" "$title" "응답·목록에서 프로젝트 ID를 찾을 수 없음" "project_name: $PROJECT_NAME"
-      return 1
-    fi
-
-    if [[ "$http_code" == "409" ]]; then
-      if ! cb_step_safe_curl_into list_resp "$title (409 대응·목록 조회)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/identity/projects?page=0&size=2000"; then
-        cb_step_fail_after_safe_curl "${resp:-}"
-        return 1
-      fi
-      found_project_id=$(_cb_keystone_find_project_id_in_list "$list_resp")
-      if [[ -n "$found_project_id" && "$found_project_id" != "null" ]]; then
-        _cb_keystone_persist_quota_project "$found_project_id"
-        cb_step_pass "$tc" "$title" "HTTP: 409 Conflict" "기존 프로젝트 사용" "project_id: $found_project_id" "project_name: $PROJECT_NAME"
-        return 0
-      fi
-      cb_step_fail_validate "$tc" "$title" "409 후 목록에서 이름 일치 프로젝트 없음" "project_name: $PROJECT_NAME"
+      cb_step_fail_validate_here "응답에서 프로젝트 ID 추출 실패" \
+        "Name: $QUOTA_PROJECT_NAME" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
       return 1
     fi
 
@@ -185,17 +213,19 @@ create_keystone_resources() {
     return 1
   }
 
-  # 2. INT-CON-046 — 프로젝트 쿼터 조회
+  # 2. INT-CON-046 — 프로젝트 쿼터 조회 (신규 프로젝트 computeQuota 값 확인·표시)
   get_project_quota() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-프로젝트 쿼터 조회}"
-    local resp custom_curl_opts rc msg
+    local resp custom_curl_opts rc msg q_inst
+
+    if ! _cb_keystone_require_quota_project; then
+      return 1
+    fi
 
     if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
       return 1
     fi
 
-    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota?providerId=$PROVIDER_ID"; then
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-프로젝트 쿼터 조회}" "${custom_curl_opts[@]}" -X GET "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota?providerId=$PROVIDER_ID"; then
       cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
@@ -203,25 +233,38 @@ create_keystone_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "projectId: $QUOTA_PROJECT_ID"
+    _cb_keystone_extract_compute_instances "$resp" q_inst
+    if [[ -z "$q_inst" || "$q_inst" == "null" ]]; then
+      cb_step_fail_validate_here "응답에 data.compute.instances 없음" \
+        "Project ID: $QUOTA_PROJECT_ID" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" \
+        "Response keys: $(_cb_keystone_quota_response_hint "$resp")"
+      return 1
+    fi
+
+    cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Project ID" "$QUOTA_PROJECT_ID" \
+      "compute.instances" "$q_inst"
     return 0
   }
 
-  # 3. INT-CON-046 — 프로젝트 쿼터 수정 (인스턴스 수 1로 제한)
+  # 3. INT-CON-046 — 프로젝트 쿼터 수정 (인스턴스 수 1로 제한·반영 확인)
   update_project_quota() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-프로젝트 쿼터 수정}"
-    local resp custom_curl_opts rc msg
+    local resp custom_curl_opts rc msg q_inst
+
+    if ! _cb_keystone_require_quota_project; then
+      return 1
+    fi
 
     if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
       return 1
     fi
 
-    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X PUT "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota" -d '{
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-프로젝트 쿼터 수정}" "${custom_curl_opts[@]}" -X PUT "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota" -d '{
       "computeQuota": {
         "cores": -1,
         "instances": 1,
@@ -254,25 +297,56 @@ create_keystone_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "instances 제한: 1"
+    _cb_keystone_extract_compute_instances "$resp" q_inst
+    if [[ -z "$q_inst" || "$q_inst" == "null" ]]; then
+      if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-} (수정 후 쿼터 조회)" "${custom_curl_opts[@]}" \
+        -X GET "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID/quota?providerId=$PROVIDER_ID"; then
+        cb_step_fail_after_safe_curl "${resp:-}"
+        return 1
+      fi
+      rc=$(safe_jq '.returnCode // empty' "$resp")
+      msg=$(safe_jq '.message // .data.message // empty' "$resp")
+      if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+        cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+        return 1
+      fi
+      _cb_keystone_extract_compute_instances "$resp" q_inst
+    fi
+    if [[ -z "$q_inst" || "$q_inst" == "null" ]]; then
+      cb_step_fail_validate_here "수정 후 data.compute.instances 확인 불가" \
+        "Project ID: $QUOTA_PROJECT_ID" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" \
+        "Response keys: $(_cb_keystone_quota_response_hint "$resp")"
+      return 1
+    fi
+    if [[ "$q_inst" != "1" ]]; then
+      cb_step_fail_validate_here "instances 쿼터가 1로 반영되지 않음" \
+        "compute.instances: $q_inst" "Expected: 1"
+      return 1
+    fi
+
+    cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "compute.instances" "$q_inst"
     return 0
   }
 
   # 4. INT-CON-046 — 쿼터 테스트 보안 그룹 생성
   create_quota_security_group() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-쿼터 테스트 보안 그룹 생성}"
     local resp custom_curl_opts rc msg sg_id
+
+    if ! _cb_keystone_require_quota_project; then
+      return 1
+    fi
 
     if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
       return 1
     fi
 
-    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X POST "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" -d '{
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-쿼터 테스트 보안 그룹 생성}" "${custom_curl_opts[@]}" -X POST "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" -d '{
       "securityGroup": {
         "name": "'"$SG_NAME"'",
         "description": "쿼터 테스트용 보안 그룹",
@@ -286,159 +360,40 @@ create_keystone_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
       return 1
     fi
 
     sg_id=$(safe_jq '.data.securityGroup.id // .securityGroup.id // .data.id // .id // empty' "$resp")
     if [[ -z "$sg_id" || "$sg_id" == "null" ]]; then
-      cb_step_fail_validate "$tc" "$title" "보안 그룹 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
+      cb_step_fail_validate_here "보안 그룹 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
       return 1
     fi
 
     export QUOTA_SG_ID="$sg_id"
     export QUOTA_SG_NAME="$SG_NAME"
     _cb_keystone_append_ids_exports QUOTA_SG_ID QUOTA_SG_NAME
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "securityGroup_id: $sg_id" "securityGroup_name: $SG_NAME"
+    cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$SG_NAME" "ID" "$sg_id"
     return 0
   }
 
   # 5. INT-CON-046 — 첫 번째 인스턴스 생성 (쿼터 내 성공)
   create_first_instance() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-첫 번째 인스턴스 생성}"
     local resp custom_curl_opts instance_id rc msg
 
-    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+    if ! _cb_keystone_require_quota_project; then
       return 1
     fi
-
-    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" -d '{
-      "server": {
-        "name": "'"$INSTANCE_NAME1"'",
-        "description": "쿼터 테스트 첫 번째 인스턴스",
-        "imageRef": "'"$IMAGE_ID"'",
-        "flavorRef": "'"$FLAVOR_ID"'",
-        "networks": [
-          {
-            "uuid": "'"$DHCP_NETWORK_ID"'"
-          }
-        ],
-        "securityGroups": [
-          {
-            "name": "'"$QUOTA_SG_NAME"'"
-          }
-        ],
-        "blockDeviceMappingV2": [
-          {
-            "volumeSize": 10,
-            "volumeType": "'"$VOLUME_TYPE_ID"'",
-            "deleteOnTermination": true,
-            "destinationType": "volume",
-            "sourceType": "image",
-            "uuid": "'"$IMAGE_ID"'",
-            "bootIndex": 0
-          }
-        ]
-      }
-    }'; then
-      cb_step_fail_after_safe_curl "${resp:-}"
-      return 1
-    fi
-
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    instance_id=$(safe_jq '.data.server.id // .server.id // .data.id // .id // empty' "$resp")
-    if [[ -z "$instance_id" || "$instance_id" == "null" ]]; then
-      cb_step_fail_validate "$tc" "$title" "인스턴스 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
-      return 1
-    fi
-
-    export QUOTA_INSTANCE1_ID="$instance_id"
-    export QUOTA_INSTANCE1_NAME="$INSTANCE_NAME1"
-    _cb_keystone_append_ids_exports QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "server_id: $instance_id" "server_name: $INSTANCE_NAME1"
-    return 0
-  }
-
-  # 6. INT-CON-046 — 두 번째 인스턴스 생성 (쿼터 초과로 실패 예상)
-  create_second_instance() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-두 번째 인스턴스 생성}"
-    local resp custom_curl_opts instance_id rc
 
     if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
       return 1
     fi
 
-    resp=$(safe_curl "$title" "${custom_curl_opts[@]}" -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" -d '{
-      "server": {
-        "name": "'"$INSTANCE_NAME2"'",
-        "description": "쿼터 테스트 두 번째 인스턴스 (실패 예상)",
-        "imageRef": "'"$IMAGE_ID"'",
-        "flavorRef": "'"$FLAVOR_ID"'",
-        "networks": [
-          {
-            "uuid": "'"$DHCP_NETWORK_ID"'"
-          }
-        ],
-        "securityGroups": [
-          {
-            "name": "'"$QUOTA_SG_NAME"'"
-          }
-        ],
-        "blockDeviceMappingV2": [
-          {
-            "volumeSize": 10,
-            "volumeType": "'"$VOLUME_TYPE_ID"'",
-            "deleteOnTermination": true,
-            "destinationType": "volume",
-            "sourceType": "image",
-            "uuid": "'"$IMAGE_ID"'",
-            "bootIndex": 0
-          }
-        ]
-      }
-    }')
-
-    local curl_exit_second=$?
-    cb_step_sync_safe_curl_http
-
-    if [[ $curl_exit_second -ne 0 ]]; then
-      cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "쿼터로 생성 거절됨 (예상)"
-      return 0
-    fi
-
-    instance_id=$(safe_jq '.data.server.id // .server.id // .data.id // .id // empty' "$resp")
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    if [[ -n "$instance_id" && "$instance_id" != "null" ]]; then
-      export QUOTA_INSTANCE2_ID="$instance_id"
-      export QUOTA_INSTANCE2_NAME="$INSTANCE_NAME2"
-      _cb_keystone_append_ids_exports QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
-      cb_step_fail_validate "$tc" "$title" "쿼터 미적용 의심: 두 번째 인스턴스가 생성됨" "instance_id: $instance_id" "returnCode: ${rc:-?}"
-      return 1
-    fi
-
-    cb_step_pass "$tc" "$title" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "쿼터로 생성 거절됨 (예상)"
-    return 0
-  }
-
-  # 7. INT-CON-046 — 인스턴스 목록·쿼터 적용 확인
-  check_instances() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-인스턴스 목록·쿼터 적용 확인}"
-    local resp custom_curl_opts instance_count rc msg
-
-    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
-      return 1
-    fi
-
-    if ! cb_step_safe_curl_into resp "$title" "${custom_curl_opts[@]}" -X GET "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-첫 번째 인스턴스 생성}" "${custom_curl_opts[@]}" \
+      -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" \
+      -d "$(_cb_keystone_server_post_json "$INSTANCE_NAME1" "쿼터 테스트 첫 번째 인스턴스")"; then
       cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
@@ -450,40 +405,80 @@ create_keystone_resources() {
       return 1
     fi
 
-    instance_count=$(safe_jq 'if (.data | type) == "array" then (.data | length) elif (.servers | type) == "array" then (.servers | length) else 0 end' "$resp")
-
-    echo "요청 결과"
-    printf '   %-20s : %s\n' "returnCode" "${rc:-—}"
-    printf '   %-20s : %s\n' "projectId" "$QUOTA_PROJECT_ID"
-    printf '   %-20s : %s\n' "instance_count" "$instance_count"
-    if [[ ${instance_count:-0} -gt 0 ]]; then
-      echo "$resp" | $JQ_CMD -r '(if (.data | type) == "array" then .data elif (.servers | type) == "array" then .servers else [] end)[]? | "   \(.name // "(이름 없음)") / \(.id) / \(.status // "unknown")"' 2>/dev/null || true
+    instance_id=$(safe_jq '.data.server.id // .server.id // .data.id // .id // empty' "$resp")
+    if [[ -z "$instance_id" || "$instance_id" == "null" ]]; then
+      cb_step_fail_validate_here "인스턴스 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
+      return 1
     fi
 
-    if [[ ${instance_count:-0} -eq 1 ]]; then
-      cb_step_pass_here "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "인스턴스 수 1건 — 쿼터 적용 확인"
-      return 0
-    fi
-    cb_step_fail_validate_here "인스턴스 수 기대(1)와 불일치" "instance_count: ${instance_count:-?}"
-    return 1
+    export QUOTA_INSTANCE1_ID="$instance_id"
+    export QUOTA_INSTANCE1_NAME="$INSTANCE_NAME1"
+    _cb_keystone_append_ids_exports QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME
+    cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$INSTANCE_NAME1" "ID" "$instance_id"
+    return 0
   }
 
-  echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Keystone 쿼터 테스트 실행 — cb_create_keystone.sh"
+  # 6. INT-CON-046 — 두 번째 인스턴스 생성 (쿼터 초과로 실패 예상)
+  create_second_instance() {
+    local resp custom_curl_opts instance_id rc curl_exit_second
+
+    if ! _cb_keystone_require_quota_project; then
+      return 1
+    fi
+
+    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+      return 1
+    fi
+
+    resp=$(safe_curl "${CB_TRY_STEP_TITLE:-두 번째 인스턴스 생성}" "${custom_curl_opts[@]}" \
+      -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" \
+      -d "$(_cb_keystone_server_post_json "$INSTANCE_NAME2" "쿼터 테스트 두 번째 인스턴스 (실패 예상)")")
+
+    curl_exit_second=$?
+    cb_step_sync_safe_curl_http
+
+    if [[ $curl_exit_second -ne 0 ]]; then
+      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "Result" "쿼터로 생성 거절됨 (예상)"
+      return 0
+    fi
+
+    instance_id=$(safe_jq '.data.server.id // .server.id // .data.id // .id // empty' "$resp")
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    if [[ -n "$instance_id" && "$instance_id" != "null" ]]; then
+      export QUOTA_INSTANCE2_ID="$instance_id"
+      export QUOTA_INSTANCE2_NAME="$INSTANCE_NAME2"
+      _cb_keystone_append_ids_exports QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
+      cb_step_fail_validate_here "쿼터 미적용 의심: 두 번째 인스턴스가 생성됨" \
+        "ID: $instance_id" "returnCode: ${rc:-?}"
+      return 1
+    fi
+
+    cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Result" "쿼터로 생성 거절됨 (예상)"
+    return 0
+  }
+
+  # INT-CON-046 — try_step 실행 (순서·의존성 고정)
+  echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Keystone 쿼터 테스트 실행 중 — cb_create_keystone.sh"
   ui_divider thick
   echo ""
 
-  # 단계별 수동 확인: 아래 try_step 을 하나만 켜고 실행하세요. (나머지는 주석 유지)
   try_step "INT-CON-046" "프로젝트 생성" create_project
-  # try_step "INT-CON-046" "프로젝트 쿼터 조회" get_project_quota
-  # try_step "INT-CON-046" "프로젝트 쿼터 수정 (인스턴스 수: 1로 제한)" update_project_quota
-  # try_step "INT-CON-046" "쿼터 테스트 보안 그룹 생성" create_quota_security_group
-  # try_step "INT-CON-046" "첫 번째 인스턴스 생성" create_first_instance
-  # try_step "INT-CON-046" "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
-  # try_step "INT-CON-046" "인스턴스 목록·쿼터 적용 확인" check_instances
+  try_step "INT-CON-046" "프로젝트 쿼터 조회" get_project_quota
+  try_step "INT-CON-046" "프로젝트 쿼터 수정 (인스턴스 수: 1로 제한)" update_project_quota
+  try_step "INT-CON-046" "쿼터 테스트 보안 그룹 생성" create_quota_security_group
+  try_step "INT-CON-046" "첫 번째 인스턴스 생성" create_first_instance
+  try_step "INT-CON-046" "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" \
+    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   exec 1>&3 3>&-
+  # 배치 중간 단계가 아니면 메뉴 복귀 전 Enter 대기
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     read -rp "계속하려면 Enter를 누르세요 > " _
   fi
