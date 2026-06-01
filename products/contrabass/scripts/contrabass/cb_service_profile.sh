@@ -13,6 +13,41 @@ _cb_service_profile_path() {
   printf '%s' "${CB_ROOT}/config/cb_service_profile.env"
 }
 
+# template 경로
+_cb_service_profile_template_path() {
+  printf '%s' "${CB_ROOT}/config/cb_service_profile.env.template"
+}
+
+# 없으면 template 복사, 없으면 전체 OFF로 폴백 생성
+_cb_service_profile_ensure_file() {
+  local f="$(_cb_service_profile_path)"
+  [[ -f "$f" ]] && return 0
+  local tpl k
+  tpl="$(_cb_service_profile_template_path)"
+  mkdir -p "$(dirname "$f")"
+  if [[ -f "$tpl" ]]; then
+    cp "$tpl" "$f"
+    echo "✅ cb_service_profile.env가 template을 기반으로 생성되었습니다."
+    echo "   $f"
+  else
+    echo "⚠️ cb_service_profile.env.template 없음 — 전체 서비스 OFF로 생성합니다." >&2
+    echo "   $tpl" >&2
+    for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
+      _cb_prof_on["$k"]=0
+    done
+    _cb_profile_save "$f"
+    echo "✅ cb_service_profile.env가 생성되었습니다. (template 없음, 전체 서비스 OFF)"
+    echo "   $f"
+  fi
+  sleep 5
+}
+
+# ensure 후 파일에서 CB_ENABLED_SERVICES 로드
+cb_service_profile_load() {
+  _cb_service_profile_ensure_file
+  _cb_profile_load_state "$(_cb_service_profile_path)"
+}
+
 # 메인 화면 SERVICES 줄에 쓸 활성 서비스 라벨 문자열
 _cb_profile_format_enabled_for_menu() {
   local _s="${CB_ENABLED_SERVICES:-}"
@@ -35,7 +70,7 @@ _cb_profile_format_enabled_for_menu() {
   printf '%s' "${_joined%"$_sep"}"
 }
 
-# 파일이 없으면 전부 ON으로 두고, 있으면 로드해 _cb_prof_on 채움
+# 파일이 없으면 전부 OFF, 있으면 로드해 _cb_prof_on 채움
 _cb_profile_load_state() {
   local f="$1"
   local _s k
@@ -43,10 +78,7 @@ _cb_profile_load_state() {
     _cb_prof_on["$k"]=0
   done
   if [[ ! -f "$f" ]]; then
-    for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
-      _cb_prof_on["$k"]=1
-    done
-    CB_ENABLED_SERVICES="$(_cb_profile_enabled_to_string)"
+    CB_ENABLED_SERVICES=""
     export CB_ENABLED_SERVICES
     return 0
   fi
@@ -77,7 +109,7 @@ _cb_profile_save() {
   line="$(_cb_profile_enabled_to_string)"
   mkdir -p "$(dirname "$f")"
   {
-    echo "# 공백 구분·순서=배치 순서 (cb_main [4] 또는 직접 편집)"
+    echo "# 공백 구분·순서=배치 순서 (cb_main [4] 또는 직접 편집; template 참고)"
     echo ""
     echo "export CB_ENABLED_SERVICES=\"$line\""
   } > "$f"
@@ -110,6 +142,7 @@ cb_service_profile_menu() {
   : "${GREEN:=}" "${LIGHT_GRAY:=}" "${BOLD:=}"
   local profile_file
   profile_file="$(_cb_service_profile_path)"
+  _cb_service_profile_ensure_file
   _cb_profile_load_state "$profile_file"
 
   local choice

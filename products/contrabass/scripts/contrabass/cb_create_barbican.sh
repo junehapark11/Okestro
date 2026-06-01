@@ -21,7 +21,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 
 create_barbican_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -33,8 +33,7 @@ create_barbican_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -519,12 +518,7 @@ create_barbican_resources() {
   # 결과 요약
   # ============================================================================
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요... " _
-  fi
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   if [[ $fail -eq 0 ]]; then
     return 0

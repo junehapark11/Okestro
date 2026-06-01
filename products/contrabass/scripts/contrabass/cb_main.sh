@@ -151,16 +151,9 @@ contrabass_main() {
     source "$TOKEN_ENV_FILE"
   fi
 
-  local _CB_PROFILE_ENV="${CB_ROOT}/config/cb_service_profile.env"
-  if [[ -f "$_CB_PROFILE_ENV" ]]; then
-    # shellcheck source=/dev/null
-    source "$_CB_PROFILE_ENV"
-    echo "✅ cb_service_profile.env 로드 완료"
-  else
-    export CB_ENABLED_SERVICES="${CB_ENABLED_SERVICES:-nova cinder keystone swift octavia barbican}"
-  fi
-
   source "$SCRIPT_DIR/cb_service_profile.sh"
+  cb_service_profile_load
+  echo "✅ cb_service_profile.env 로드 완료"
   source "$SCRIPT_DIR/cb_create_menu.sh"
   # 사전조건: 메뉴는 cb_create_preconditions.sh 만 로드 (cb_create_preconditions-edit.sh 미사용)
   source "$SCRIPT_DIR/cb_create_preconditions.sh"
@@ -223,7 +216,7 @@ contrabass_main() {
 
     local choice=""
     while true; do
-      read -rp "Select > " choice
+      cb_step_read_prompt "Select > " choice
       choice="${choice//[[:space:]]/}"
       echo ""
       case "$choice" in

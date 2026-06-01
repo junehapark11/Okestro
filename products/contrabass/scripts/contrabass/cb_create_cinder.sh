@@ -16,7 +16,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
 # 폴링 간격·시도 횟수 (env 로 덮어쓰기 가능; 0 이하는 기본값)
@@ -182,8 +182,7 @@ create_cinder_resources() {
   cb_step_log_init "$LOG_FILE"
 
   # stdout 을 로그에 tee (fd 3 = 화면용 원본 stdout)
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -194,7 +193,10 @@ create_cinder_resources() {
   cb_resolve_volume_type_from_precondition
 
   cb_step_require_env_vars "Cinder 사전조건" \
-    FLAVOR_ID DHCP_NETWORK_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || return 1
+    FLAVOR_ID DHCP_NETWORK_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || {
+    cb_step_log_restore_stdout
+    return 1
+  }
 
   TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"
@@ -986,12 +988,5 @@ create_cinder_resources() {
   try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
   try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  # tee 종료 후 대화형 메뉴 복귀용 stdout 복구
-  exec 1>&3 3>&-
-  # 배치 중간 단계가 아니면 메뉴 복귀 전 Enter 대기
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 }

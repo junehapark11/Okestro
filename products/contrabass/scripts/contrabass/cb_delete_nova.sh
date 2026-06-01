@@ -15,7 +15,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
@@ -506,8 +506,7 @@ delete_nova_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  exec 3>&1 4>&2
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -517,7 +516,7 @@ delete_nova_resources() {
 
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_NOVA" "ids.contrabass.env 파일이 존재하지 않습니다."
-    exec 1>&3 2>&4 3>&- 4>&-
+    cb_step_log_restore_stdout
     return 1
   fi
 
@@ -554,14 +553,7 @@ delete_nova_resources() {
     cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Nova 리소스 (단계 성공 시 기록)"
   fi
 
-  exec 1>&3 2>&4 3>&- 4>&-
-
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-  echo ""
-
-  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   if [[ $fail -eq 0 ]]; then
     return 0

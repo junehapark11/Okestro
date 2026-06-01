@@ -160,7 +160,7 @@ contrabass_delete_resources_menu() {
 
     local delete_choice=""
     while true; do
-      read -rp "Select > " delete_choice
+      cb_step_read_prompt "Select > " delete_choice
       delete_choice="${delete_choice//[[:space:]]/}"
       echo ""
       case "$delete_choice" in

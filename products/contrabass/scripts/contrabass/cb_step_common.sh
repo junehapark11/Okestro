@@ -1,56 +1,123 @@
 #!/bin/bash
-# cb_step_* 공통: 접두사·로그 헤더·종료 요약(cb_step_emit_summary).
-# ids.contrabass.env: cb_ids_remove_last_exports_for_vars, cb_ids_cleanup_empty_section_headers.
-# 생성·삭제 시나리오 모두 동일 요약 블록(📊 CONTRABASS 자동화 테스트 결과) 사용 가능.
-# 선행 cb_common.sh, lib/ui.sh(ui_divider·색상).
+# cb_step_common.sh — 생성·삭제 시나리오 공통 (로그 tee·요약·ids). 선행: cb_common.sh, lib/ui.sh
 
-# CB_RES_PREFIX(기본 bqa-); cb_res_name 은 접두사+인자
+# 자동화 리소스 이름 접두사 반환 (기본 CB_RES_PREFIX 또는 bqa-)
 cb_res_prefix() {
   printf '%s' "${CB_RES_PREFIX:-bqa-}"
 }
 
+# 접두사를 붙인 리소스 이름 반환
 cb_res_name() {
   printf '%s%s' "$(cb_res_prefix)" "$1"
 }
 
-# $1 로그 경로 — 최초만 [INIT], 매번 [RUN]·구분선 append
+# 로그 파일에 [INIT]/[RUN] 헤더와 구분선 기록
 cb_step_log_init() {
-  local log_file="$1"
-  local _log_ts
+  local log_file="$1" _log_ts
   _log_ts=$(date '+%Y-%m-%d %H:%M:%S')
-  if [[ ! -f "$log_file" ]]; then
+  if [[ -f "$log_file" ]]; then
+    echo "" >> "$log_file"
+  else
     echo "[INIT] Log file created ($_log_ts)" >> "$log_file"
     echo "" >> "$log_file"
-    echo "[RUN ] Test started ($_log_ts)" >> "$log_file"
-    ui_divider thin >> "$log_file"
-  else
-    echo "" >> "$log_file"
-    echo "[RUN ] Test started ($_log_ts)" >> "$log_file"
-    ui_divider thin >> "$log_file"
   fi
+  echo "[RUN ] Test started ($_log_ts)" >> "$log_file"
+  ui_divider thin >> "$log_file"
 }
 
-cb_step_log_redirect_tee() {
+# tee 리다이렉트 활성 여부
+CB_STEP_LOG_TEE_ACTIVE=
+
+# stdout을 로그·터미널에 tee ($2=stderr 이면 stderr도 로그에 tee, 아니면 stderr는 터미널만)
+cb_step_log_open() {
   local log_file="${1:?log file}"
-  if command -v perl >/dev/null 2>&1; then
-    exec > >(tee >(perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' >>"$log_file")) 2>&1
+  local _tee_stderr="${2:-}"
+
+  [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
+
+  exec 3>&1
+  exec 4>&2
+
+  exec 1> >(tee -a "$log_file" >&3)
+  if [[ "$_tee_stderr" == "stderr" ]]; then
+    exec 2> >(tee -a "$log_file" >&4)
   else
-    exec > >(tee >(LC_ALL=C sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' >>"$log_file")) 2>&1
+    exec 2>&4
+  fi
+  CB_STEP_LOG_TEE_ACTIVE=1
+  trap 'cb_step_log_restore_stdout' INT TERM
+}
+
+# stdout·stderr를 fd 3·4(원래 터미널)로 복원
+cb_step_log_restore_stdout() {
+  trap - INT TERM 2>/dev/null || true
+  [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" != "1" ]] && return 0
+
+  exec 1>&3 3>&-
+  exec 2>&4 4>&-
+  CB_STEP_LOG_TEE_ACTIVE=0
+}
+
+# 테스트 중 쌓인 터미널·stdin 입력 줄 제거 (메뉴 read 가 빈 Select 로 연속 실행되는 것 방지)
+_cb_step_tty_drain_pending() {
+  local _line
+  if [[ -r /dev/tty ]]; then
+    while IFS= read -r -t 0.001 _line </dev/tty 2>/dev/null; do :; done
+  fi
+  while IFS= read -r -t 0.001 _line 2>/dev/null; do :; done
+}
+
+# 터미널에서 프롬프트 출력 후 한 줄 입력 ($2=변수명, 기본 REPLY)
+cb_step_read_prompt() {
+  local prompt="$1" var="${2:-REPLY}"
+  if [[ -r /dev/tty ]]; then
+    printf '%s' "$prompt" >/dev/tty
+    IFS= read -r "$var" </dev/tty
+  else
+    read -rp "$prompt" "$var"
   fi
 }
 
-cb_step_emit_summary_tee_log() {
-  local log_file="${1:?log file}"
-  shift
-  if command -v perl >/dev/null 2>&1; then
-    cb_step_emit_summary "$@" | tee >(perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' >>"$log_file")
+# 시나리오 종료 후 Enter 대기 (배치 중간은 생략, CB_BATCH_FINAL_STEP=1 만 대기)
+_cb_step_pause_for_menu() {
+  local prompt="${1:-Press Enter to continue... }"
+  [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" || "${CB_BATCH_DELETE_RESOURCES:-}" == "1" ]]; then
+    [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]] || return 0
+  fi
+  if [[ -r /dev/tty ]]; then
+    _cb_step_tty_drain_pending
+    printf '\n%s' "$prompt" >/dev/tty
+    IFS= read -r _ </dev/tty
+    _cb_step_tty_drain_pending
   else
-    cb_step_emit_summary "$@" | tee >(LC_ALL=C sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' >>"$log_file")
+    echo ""
+    read -rp "$prompt" _
   fi
 }
 
-# $1~3 시작시각·표시용시각·시나리오제목, $4~6 total/success/fail,
-# 선택 $7 skip(숫자), 이후 실패 스텝 문자열
+# env 오류 등 조기 종료 시 메뉴 복귀용 Enter (tee 활성이면 먼저 복구)
+cb_step_read_enter_to_continue() {
+  _cb_step_pause_for_menu "${1:-Press Enter to continue... }"
+}
+
+# 시나리오 마지막: 요약 출력 → tee 복구 → Enter
+cb_step_log_finish_with_summary() {
+  cb_step_emit_summary "$@"
+  cb_step_log_restore_stdout
+  _cb_step_pause_for_menu
+}
+
+# 결과 요약용 thick 구분선 (ui_divider 없으면 ASCII 대체)
+_cb_step_divider_thick() {
+  if declare -F ui_divider >/dev/null 2>&1; then
+    ui_divider thick
+  else
+    printf '%*s\n' 70 '' | tr ' ' '━'
+  fi
+}
+
+# try_step 집계 결과 블록 ($1~6: 시작시각·표시시각·제목·total·pass·fail, $7 skip, 이후 실패 step명)
 cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"
   local total="$4" success="$5" fail="$6"
@@ -76,17 +143,9 @@ cb_step_emit_summary() {
     [[ ${#_lab} -gt _kw ]] && _kw=${#_lab}
   done
 
-  if declare -F ui_divider >/dev/null 2>&1; then
-    ui_divider thick
-  else
-    printf '%*s\n' 70 '' | tr ' ' '━'
-  fi
+  _cb_step_divider_thick
   echo "📊 CONTRABASS 자동화 테스트 결과"
-  if declare -F ui_divider >/dev/null 2>&1; then
-    ui_divider thick
-  else
-    printf '%*s\n' 70 '' | tr ' ' '━'
-  fi
+  _cb_step_divider_thick
   echo ""
   echo "📋 테스트 정보"
   : "${BLUE:=}" "${NC:=}"
@@ -107,23 +166,22 @@ cb_step_emit_summary() {
   echo ""
 }
 
-# ids.contrabass.env — 지정 변수마다 파일에서 *마지막* export 한 줄만 제거 후 unset. $1=파일 $2~=변수명…
-_cb_ids_tac_file() {
-  if command -v tac >/dev/null 2>&1; then
-    tac "$1"
-  else
-    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}' "$1"
-  fi
-}
-
-_cb_ids_tac_stdin() {
-  if command -v tac >/dev/null 2>&1; then
+# 파일·stdin 줄 역순 출력 (tac 없으면 awk)
+_cb_ids_tac() {
+  if [[ $# -gt 0 ]]; then
+    if command -v tac >/dev/null 2>&1; then
+      tac "$1"
+    else
+      awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}' "$1"
+    fi
+  elif command -v tac >/dev/null 2>&1; then
     tac
   else
     awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}'
   fi
 }
 
+# ids 파일에서 지정 변수별 마지막 export 한 줄 제거 후 셸 변수 unset
 cb_ids_remove_last_exports_for_vars() {
   local ids_file="${1:-}"
   shift
@@ -132,7 +190,7 @@ cb_ids_remove_last_exports_for_vars() {
   local _tmp
   local -a _vnames=("$@")
   _tmp="$(mktemp "${ids_file}.cb_ids_rmlast.XXXXXX" 2>/dev/null)" || _tmp="${ids_file}.cb_ids_rmlast.$$"
-  _cb_ids_tac_file "$ids_file" | awk -v vargs="$*" '
+  _cb_ids_tac "$ids_file" | awk -v vargs="$*" '
     BEGIN {
       n = split(vargs, va, /[[:space:]]+/)
       for (i = 1; i <= n; i++) {
@@ -153,15 +211,14 @@ cb_ids_remove_last_exports_for_vars() {
       }
       if (!matched) print
     }
-  ' | _cb_ids_tac_stdin > "$_tmp"
+  ' | _cb_ids_tac > "$_tmp"
   mv -f "$_tmp" "$ids_file"
   for _v in "${_vnames[@]}"; do
     unset -v "$_v" 2>/dev/null || true
   done
 }
 
-# ids.contrabass.env — 섹션에 export 가 없으면 # ------ / # 제목(마커 포함) / 앞 빈 줄 제거.
-# $1=파일  $2=제목 줄에 포함될 문자열 (예: "Nova 리소스 (단계 성공 시 기록)")
+# ids에서 export 없는 섹션의 구분선·제목·앞 빈 줄 제거 ($2: 섹션 marker 문자열)
 cb_ids_cleanup_empty_section_headers() {
   local f="${1:-}" marker="${2:-}"
   [[ -n "$f" && -f "$f" && -n "$marker" ]] || return 0
@@ -203,9 +260,8 @@ cb_ids_cleanup_empty_section_headers() {
   mv -f "$_tmp" "$f"
 }
 
-# CUSTOMER_* 미설정 시 QA(사전조건) 볼륨 타입으로 API용 VOLUME_TYPE_* 를 채움
+# CUSTOMER 볼륨 타입 없으면 QA·사전조건 값으로 VOLUME_TYPE_* export
 cb_resolve_volume_type_from_precondition() {
-  # 구 env.sh (VOLUME_TYPE_*) / 구 ids (PRECONDITION_VOLUME_TYPE_*) 호환
   if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
     if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then
       export CUSTOMER_VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
@@ -236,5 +292,4 @@ cb_resolve_volume_type_from_precondition() {
       export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
     fi
   fi
-  return 0
 }

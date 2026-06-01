@@ -16,7 +16,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
 create_keystone_resources() {
@@ -30,8 +30,7 @@ create_keystone_resources() {
   cb_step_log_init "$LOG_FILE"
 
   # stdout → 로그 tee, fd 3 은 종료 시 요약 출력용
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -47,9 +46,7 @@ create_keystone_resources() {
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "-" "$CB_CREATE_TITLE_KEYSTONE" "ids 파일이 없습니다." \
       "File" "$(basename "$IDS_FILE")" "Hint" "사전조건을 먼저 실행하세요."
-    if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-      read -rp "계속하려면 Enter를 누르세요 > " _
-    fi
+    cb_step_read_enter_to_continue
     return 1
   fi
   # shellcheck source=/dev/null
@@ -63,7 +60,10 @@ create_keystone_resources() {
   SG_NAME="${prefix}sg-quota-$TS"
 
   cb_step_require_env_vars "Keystone 쿼터 테스트" \
-    FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || return 1
+    FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || {
+    cb_step_read_enter_to_continue
+    return 1
+  }
 
   local _cb_keystone_ids_header_done=0
   # 단계 성공 시 ids.contrabass.env 에 export append (%q)
@@ -474,12 +474,6 @@ create_keystone_resources() {
   try_step "INT-CON-046" "첫 번째 인스턴스 생성" create_first_instance
   try_step "INT-CON-046" "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" \
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  exec 1>&3 3>&-
-  # 배치 중간 단계가 아니면 메뉴 복귀 전 Enter 대기
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
 }

@@ -16,7 +16,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
 # 인스턴스 status (cb_step_report 공통 fetch 위임; RESIZE 등 다중 상태 폴링용)
@@ -36,8 +36,7 @@ create_nova_resources() {
   cb_step_log_init "$LOG_FILE"
 
   # fd 3: 원래 stdout 보관 — 마지막에 요약만 터미널로 복구
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -66,7 +65,10 @@ create_nova_resources() {
 
   cb_step_require_env_vars "Nova 사전조건" \
     FLAVOR_ID DHCP_NETWORK_ID STATIC_NETWORK_ID SG_ID SG_NAME VOLUME_TYPE_ID \
-    PORT_ID MIG_FLAVOR_ID ADDITIONAL_PORT_ID NONSTOP_FLAVOR_ID || return 1
+    PORT_ID MIG_FLAVOR_ID ADDITIONAL_PORT_ID NONSTOP_FLAVOR_ID || {
+    cb_step_log_restore_stdout
+    return 1
+  }
 
   local _cb_nova_ids_header_done=0
   # $*: 변수명 — 값이 비어 있으면 export 생략(실패 스텝 미반영)
@@ -1470,12 +1472,7 @@ create_nova_resources() {
   try_step "INT-CON-029" "인스턴스 제어 (Soft/Hard/Shutdown)" test_instance_control
   try_step "INT-CON-018" "백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  exec 1>&3 3>&-
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 }
 
 # --- INT-CON-029 인스턴스 제어 (Soft/Hard/Shutdown) ---

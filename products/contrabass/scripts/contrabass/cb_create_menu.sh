@@ -72,7 +72,7 @@ create_resources_batch() {
     echo ""
     echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([4] 서비스 구성)"
     if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
-      read -rp "Enter로 계속… " _
+      cb_step_read_enter_to_continue
     fi
     unset CB_BATCH_CREATE_RESOURCES
     return 0
@@ -140,7 +140,7 @@ create_resources() {
     echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
     echo ""
 
-    read -rp "Select > " resource_choice
+    cb_step_read_prompt "Select > " resource_choice
     echo ""
 
     case "$resource_choice" in

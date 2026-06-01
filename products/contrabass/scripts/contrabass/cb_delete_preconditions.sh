@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 CB_DELETE_TITLE_PRECONDITIONS="사전조건 리소스 삭제"
 
-# cb_common·ui·cb_create_common·cb_step_report 로드
+# cb_common·ui·cb_step_common·cb_step_report 로드
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
@@ -16,7 +16,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
@@ -393,8 +393,7 @@ delete_preconditions_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  exec 3>&1 4>&2
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -404,7 +403,7 @@ delete_preconditions_resources() {
 
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-057" "사전조건 리소스 삭제" "ids.contrabass.env 파일이 존재하지 않습니다."
-    exec 1>&3 2>&4 3>&- 4>&-
+    cb_step_log_restore_stdout
     return 1
   fi
 
@@ -435,20 +434,13 @@ delete_preconditions_resources() {
   try_step "INT-CON-057" "STATIC Network 삭제" del_static_network
   try_step "INT-CON-057" "Security Group 삭제" del_security_group
 
-  exec 1>&3 2>&4 3>&- 4>&-
-
   if [[ $fail -eq 0 ]]; then
     # 성공 시에만 CUSTOMER 볼륨 타입 export 제거·빈 사전조건 블록 헤더 정리
     cb_ids_remove_last_exports_for_vars "$IDS_FILE" CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
     cb_ids_cleanup_empty_section_headers "$IDS_FILE" "사전조건 리소스 (단계 성공 시 기록)"
   fi
 
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  # 비배치 또는 배치 마지막 단계만 Enter(로그 확인·메뉴 clear 전 대기).
-  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
   if [[ $fail -eq 0 ]]; then
     return 0

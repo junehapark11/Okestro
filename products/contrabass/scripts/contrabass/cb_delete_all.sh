@@ -11,7 +11,7 @@ if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 
 delete_all_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -33,12 +33,12 @@ delete_all_resources() {
   echo "" >> "$LOG_FILE"
 
   # delete_all_resources 함수의 출력을 로그 파일과 화면에 동시 출력
-  exec 3>&1  # 원래 stdout을 fd 3에 백업
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   # 필수 파일 존재 확인
   if [[ ! -f "$IDS_FILE" ]]; then
     echo "❌ ids.env 파일이 존재하지 않습니다."
+    cb_step_log_restore_stdout
     return 1
   fi
 
@@ -303,8 +303,7 @@ delete_all_resources() {
   fi
   echo "======================================================================"
 
-  # 원래 stdout으로 복원
-  exec 1>&3 3>&-
+  cb_step_log_restore_stdout
 }
 
 # 메인 실행부 추가 (주석 처리 - cb_main.sh에서 호출)

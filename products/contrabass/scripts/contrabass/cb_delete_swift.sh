@@ -1,107 +1,261 @@
 #!/bin/bash
-# Contrabass Swift 리소스 삭제 스크립트
-# Swift 백업/복원/인스턴스 리소스 삭제
+# Contrabass Swift 리소스 삭제 — ids.contrabass.env · try_step · _cb_delete_batch_delete
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
 
 CB_DELETE_TITLE_SWIFT="Swift 리소스 삭제"
 
-# 현재 스크립트 기준 경로 설정
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# 공통 함수 로드 (중복 로드 방지)
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   source "$SCRIPT_DIR/cb_common.sh"
 fi
-# shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_create_common.sh"
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
+source "$SCRIPT_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
-# Swift 리소스 삭제 함수
+# 삭제 PASS 블록 Name·ID 출력 (CB_DELETE_RESOURCE_LINE_FN용)
+_cb_swift_deleted_resource_line() {
+  local _v1="${2:-}" _v2="${3:-}"
+  local _l1="${4:-Name}"
+  local _l2="${5:-ID}"
+  if [[ -n "$_v1" && "$_v1" != "null" ]]; then
+    cb_delete_result_pair "$_l1" "$_v1"
+  fi
+  if [[ -n "$_v2" && "$_v2" != "null" && "$_v2" != "${_v1:-}" ]]; then
+    cb_delete_result_pair "$_l2" "$_v2"
+  fi
+}
+
+# ids Swift 섹션 주석 블록의 최신 기록 시각 출력
+_cb_swift_delete_print_block_timestamps() {
+  local f="${IDS_FILE:-}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "🎯 삭제 대상(Swift 블록): 없음"
+    echo ""
+    return 0
+  fi
+  local _out
+  _out=$(awk '
+    /^#/ && index($0, "Swift 리소스 (단계 성공 시 기록)") > 0 {
+      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
+        last_ts = substr($0, RSTART, RLENGTH)
+    }
+    END {
+      if (length(last_ts) > 0) print last_ts
+    }
+  ' "$f")
+  if [[ -n "$_out" ]]; then
+    echo "🎯 삭제 대상(Swift 블록)"
+    echo "$_out" | sed 's/^/   /'
+  else
+    echo "🎯 삭제 대상(Swift 블록): 없음"
+  fi
+  echo ""
+}
+
+# compute 서버 배치 DELETE · 성공 시 ids 정리 · 10초 대기
+_cb_swift_del_compute_server() {
+  local id="$1" name="${2:-}" skip_var="$3"
+  shift 3
+  local -a id_vars=("$@")
+
+  if [[ -z "$id" || "$id" == "null" ]]; then
+    cb_step_skip_missing_id_here "$skip_var"
+    return 0
+  fi
+
+  local url="$DOMAIN/compute/servers"
+  local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$id" "Name" "ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    if ((${#id_vars[@]} > 0)); then
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+    fi
+    echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
+    sleep 10
+    echo " (10초 대기 완료)"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 볼륨 배치 DELETE (선행 안정화 대기 optional)
+_cb_swift_del_volume_batch() {
+  local vid="$1" name="${2:-}" skip_var="$3" pre_wait="${4:-0}"
+  shift 4
+  local -a id_vars=("$@")
+
+  if [[ -z "$vid" || "$vid" == "null" ]]; then
+    cb_step_skip_missing_id_here "$skip_var"
+    return 0
+  fi
+
+  if [[ "$pre_wait" =~ ^[0-9]+$ && "$pre_wait" -gt 0 ]]; then
+    cb_step_countdown_sleep_seconds "$pre_wait" "인스턴스 삭제 후 안정화 대기"
+  fi
+
+  local url="$DOMAIN/block-storage/volumes"
+  local data="{\"volumeIds\":[\"$vid\"]}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    if ((${#id_vars[@]} > 0)); then
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+    fi
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 백업·스케줄 배치 DELETE (선행 안정화 대기 optional)
+_cb_swift_del_backup_batch() {
+  local url="$1" data="$2" name="${3:-}" bid="${4:-}" skip_var="$5" pre_wait="${6:-0}"
+  shift 6
+  local -a id_vars=("$@")
+
+  if [[ -z "$bid" || "$bid" == "null" ]]; then
+    cb_step_skip_missing_id_here "$skip_var"
+    return 0
+  fi
+
+  if [[ "$pre_wait" =~ ^[0-9]+$ && "$pre_wait" -gt 0 ]]; then
+    cb_step_countdown_sleep_seconds "$pre_wait" "리소스 삭제 후 안정화 대기"
+  fi
+
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$bid" "Name" "ID"; }
+  if _cb_delete_batch_delete "$url" "$data"; then
+    if ((${#id_vars[@]} > 0)); then
+      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+    fi
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
+}
+
+# 01. INT-CON-057 — 볼륨 백업 스케줄 삭제
+delete_swift_backup_schedule() {
+  _cb_swift_del_backup_batch \
+    "$DOMAIN/block-storage/volumes/backups-schedule" \
+    "{\"scheduleIds\":[\"${SWIFT_BACKUP_SCHEDULE_ID:-}\"]}" \
+    "${SWIFT_BACKUP_SCHEDULE_NAME:-}" "${SWIFT_BACKUP_SCHEDULE_ID:-}" \
+    "SWIFT_BACKUP_SCHEDULE_ID" 0 \
+    SWIFT_BACKUP_SCHEDULE_ID SWIFT_BACKUP_SCHEDULE_NAME
+}
+
+# 02. INT-CON-057 — 복원된 인스턴스 삭제
+delete_swift_restored_instance() {
+  _cb_swift_del_compute_server \
+    "${SWIFT_RESTORED_INSTANCE_ID:-}" "${SWIFT_RESTORED_INSTANCE_NAME:-}" \
+    "SWIFT_RESTORED_INSTANCE_ID" \
+    SWIFT_RESTORED_INSTANCE_ID SWIFT_RESTORED_INSTANCE_NAME
+}
+
+# 03. INT-CON-057 — Swift 원본 인스턴스 삭제
+delete_swift_instance() {
+  _cb_swift_del_compute_server \
+    "${SWIFT_INSTANCE_ID:-}" "${SWIFT_INSTANCE_NAME:-}" \
+    "SWIFT_INSTANCE_ID" \
+    SWIFT_INSTANCE_ID SWIFT_INSTANCE_NAME SWIFT_VOLUME_ID
+}
+
+# 04. INT-CON-057 — 복원된 볼륨 삭제
+delete_swift_restored_volume() {
+  _cb_swift_del_volume_batch \
+    "${SWIFT_RESTORED_VOLUME_ID:-}" "${SWIFT_RESTORED_VOLUME_NAME:-}" \
+    "SWIFT_RESTORED_VOLUME_ID" 5 \
+    SWIFT_RESTORED_VOLUME_ID SWIFT_RESTORED_VOLUME_NAME
+}
+
+# 05. INT-CON-057 — 볼륨 백업 삭제 (수동 백업)
+delete_swift_manual_backup() {
+  _cb_swift_del_backup_batch \
+    "$DOMAIN/block-storage/volumes/backups" \
+    "{\"backupIds\":[\"${SWIFT_BACKUP_ID:-}\"]}" \
+    "${SWIFT_BACKUP_NAME:-}" "${SWIFT_BACKUP_ID:-}" \
+    "SWIFT_BACKUP_ID" 10 \
+    SWIFT_BACKUP_ID SWIFT_BACKUP_NAME
+}
+
+# Swift 삭제 시나리오: try_step · tee 로그 · ids 정리
 delete_swift_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local TIMESTAMP
+  TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_swift_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
+  cb_step_log_init "$LOG_FILE"
 
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "========================== New Log Created [$(date '+%y%m%d_%H%M')] ===========================" >> "$LOG_FILE"
-  else
-    echo "" >> "$LOG_FILE"
-    echo "----------------------------- New Test Run [$(date '+%y%m%d_%H%M')] ---------------------------" >> "$LOG_FILE"
-  fi
-
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  # ids.env 파일은 이미 cb_main.sh에서 로드됨
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
 
-  echo "🗑️ Swift 리소스 삭제 시작"
+  if [[ ! -f "$IDS_FILE" ]]; then
+    cb_step_fail_reason "-" "$CB_DELETE_TITLE_SWIFT" "ids.contrabass.env 파일이 존재하지 않습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Swift 생성을 먼저 실행하세요."
+    cb_step_read_enter_to_continue
+    return 1
+  fi
+
+  # shellcheck source=/dev/null
+  source "$IDS_FILE"
+
+  # ids 동일 키 중복 시 마지막 export만 env 반영
+  local _qk _l
+  for _qk in SWIFT_BACKUP_SCHEDULE_ID SWIFT_BACKUP_SCHEDULE_NAME \
+    SWIFT_RESTORED_INSTANCE_ID SWIFT_RESTORED_INSTANCE_NAME \
+    SWIFT_INSTANCE_ID SWIFT_INSTANCE_NAME SWIFT_VOLUME_ID \
+    SWIFT_RESTORED_VOLUME_ID SWIFT_RESTORED_VOLUME_NAME \
+    SWIFT_BACKUP_ID SWIFT_BACKUP_NAME; do
+    _l=$(grep "^export ${_qk}=" "$IDS_FILE" 2>/dev/null | tail -1) || continue
+    [[ -z "$_l" ]] && continue
+    eval "${_l#export }"
+  done
+
+  echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Swift 리소스 삭제 실행 중 — cb_delete_swift.sh"
+  ui_divider thick
   echo ""
+  _cb_swift_delete_print_block_timestamps
 
-  # [1] 볼륨 백업 스케줄 삭제
-  if [[ -n "$SWIFT_BACKUP_SCHEDULE_ID" ]]; then
-    cb_delete_invoke_step_batch "볼륨 백업 스케줄 삭제" \
-      "$DOMAIN/block-storage/volumes/backups-schedule" \
-      "{\"scheduleIds\":[\"$SWIFT_BACKUP_SCHEDULE_ID\"]}"
-  else
-    cb_delete_skip_missing_id "-" "볼륨 백업 스케줄 삭제" "SWIFT_BACKUP_SCHEDULE_ID"
+  # INT-CON-057 — try_step 실행 (순서·의존성 고정)
+  try_step "INT-CON-057" "볼륨 백업 스케줄 삭제" delete_swift_backup_schedule
+  try_step "INT-CON-057" "복원된 인스턴스 삭제" delete_swift_restored_instance
+  try_step "INT-CON-057" "Swift 원본 인스턴스 삭제" delete_swift_instance
+  try_step "INT-CON-057" "복원된 볼륨 삭제" delete_swift_restored_volume
+  try_step "INT-CON-057" "볼륨 백업 삭제 (수동 백업)" delete_swift_manual_backup
+
+  if (( fail == 0 )); then
+    # 전체 성공 시 빈 Swift ids 섹션 헤더 제거
+    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Swift 리소스 (단계 성공 시 기록)"
   fi
 
-  # [2] 복원된 인스턴스 삭제
-  if [[ -n "$SWIFT_RESTORED_INSTANCE_ID" ]]; then
-    cb_delete_invoke_step_batch "복원된 인스턴스 삭제" \
-      "$DOMAIN/compute/servers" \
-      "{\"serverIds\":[\"$SWIFT_RESTORED_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  else
-    cb_delete_skip_missing_id "-" "복원된 인스턴스 삭제" "SWIFT_RESTORED_INSTANCE_ID"
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_SWIFT" \
+    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
+
+  if (( fail > 0 )); then
+    return 1
   fi
-
-  # [3] Swift 원본 인스턴스 삭제
-  if [[ -n "$SWIFT_INSTANCE_ID" ]]; then
-    cb_delete_invoke_step_batch "Swift 원본 인스턴스 삭제" \
-      "$DOMAIN/compute/servers" \
-      "{\"serverIds\":[\"$SWIFT_INSTANCE_ID\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
-  else
-    cb_delete_skip_missing_id "-" "Swift 원본 인스턴스 삭제" "SWIFT_INSTANCE_ID"
-  fi
-
-  # [4] 복원된 볼륨 삭제
-  if [[ -n "$SWIFT_RESTORED_VOLUME_ID" ]]; then
-    echo "⏳ 인스턴스 삭제 후 안정화 대기 중..."; sleep 5; echo " (5초 대기 완료)"
-    cb_delete_invoke_step_batch "복원된 볼륨 삭제" \
-      "$DOMAIN/block-storage/volumes" \
-      "{\"volumeIds\":[\"$SWIFT_RESTORED_VOLUME_ID\"]}"
-  else
-    cb_delete_skip_missing_id "-" "복원된 볼륨 삭제" "SWIFT_RESTORED_VOLUME_ID"
-  fi
-
-  # [5] 볼륨 백업 삭제 (수동 백업) - 마지막으로 이동
-  if [[ -n "$SWIFT_BACKUP_ID" ]]; then
-    echo "⏳ 모든 리소스 삭제 후 안정화 대기 중..."; sleep 10; echo " (10초 대기 완료)"
-    cb_delete_invoke_step_batch "볼륨 백업 삭제 (수동 백업)" \
-      "$DOMAIN/block-storage/volumes/backups" \
-      "{\"backupIds\":[\"$SWIFT_BACKUP_ID\"]}"
-  else
-    cb_delete_skip_missing_id "-" "볼륨 백업 삭제 (수동 백업)" "SWIFT_BACKUP_ID"
-  fi
-
-  exec 1>&3 3>&-
-
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_SWIFT" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-  echo ""
-
-  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
-
-  if [[ $fail -eq 0 ]]; then
-    return 0
-  fi
-  return 1
+  return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  delete_swift_resources "$@"
+fi

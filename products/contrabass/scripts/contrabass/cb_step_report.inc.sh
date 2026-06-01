@@ -1,5 +1,5 @@
 # Contrabass 단계 리포트 공통 — PASS/FAIL/SKIP, curl·폴링, 삭제 배치(DELETE/PUT).
-# 선행: cb_create_common.sh(safe_jq), lib/http.sh(safe_curl), cb_try_step.inc.sh(try_step).
+# 선행: cb_step_common.sh(safe_jq), lib/http.sh(safe_curl), cb_try_step.inc.sh(try_step).
 
 # stderr KV 블록(CB_STEP_ERROR_*) 출력 후 ❌ FAIL 한 줄 (resp=$(…) 실패에도 표시).
 _cb_step_emit_error_pairs_then_fail() {
@@ -747,38 +747,16 @@ cb_step_poll_server_until_status() {
   return 1
 }
 
-# 고정 sleep + 폴링 형식 경과 줄 ($1=총초 $2=라벨; CB_STEP_COUNTDOWN_INTERVAL).
+# 고정 sleep 대기 ($1=총초 $2=라벨) — 상태 폴링 없음, 경과·상태 줄 출력하지 않음
 cb_step_countdown_sleep_seconds() {
   local total="${1:-0}"
   local label="${2:-대기}"
-  local interval elapsed=0 chunk
 
   [[ "$total" -le 0 ]] && return 0
-  echo "⏳ ${label} (최대 ${total}초)"
-
-  if [[ -n "${CB_STEP_COUNTDOWN_INTERVAL:-}" && "${CB_STEP_COUNTDOWN_INTERVAL}" =~ ^[0-9]+$ ]]; then
-    interval="${CB_STEP_COUNTDOWN_INTERVAL}"
-  elif (( total <= 60 )); then
-    interval=10
-  elif (( total <= 180 )); then
-    interval=15
-  else
-    interval=30
-  fi
-
-  if (( total <= interval )); then
-    sleep "$total"
-    cb_step_emit_poll_wait_line 0 "—" "$total"
-    return 0
-  fi
-
-  while (( elapsed < total )); do
-    chunk=$interval
-    (( total - elapsed < chunk )) && chunk=$((total - elapsed))
-    sleep "$chunk"
-    elapsed=$((elapsed + chunk))
-    cb_step_emit_poll_wait_line "$((total - elapsed))" "—" "$elapsed"
-  done
+  echo -n "⏳ ${label} 중..."
+  sleep "$total"
+  echo " (${total}초 대기 완료)"
+  echo ""
 }
 
 # try_step의 CB_TRY_STEP_TC_ID·TITLE로 PASS.
@@ -889,7 +867,7 @@ cb_step_require_env_vars() {
     "→ 사전조건 단계를 먼저 완료하세요."
 
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
+    cb_step_read_enter_to_continue
   fi
 
   return 1

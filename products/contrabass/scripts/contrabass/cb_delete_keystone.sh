@@ -16,7 +16,7 @@ else
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_create_common.sh"
+source "$SCRIPT_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 # shellcheck source=/dev/null
@@ -59,9 +59,7 @@ delete_keystone_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  # stdout → 로그 tee, fd 3 은 종료 시 요약 출력용
-  exec 3>&1
-  cb_step_log_redirect_tee "$LOG_FILE"
+  cb_step_log_open "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -72,10 +70,7 @@ delete_keystone_resources() {
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" "ids.contrabass.env 파일이 존재하지 않습니다." \
       "$(basename "$IDS_FILE")"
-    exec 1>&3 3>&-
-    if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-      read -rp "계속하려면 Enter를 누르세요 > " _
-    fi
+    cb_step_read_enter_to_continue
     return 1
   fi
 
@@ -281,26 +276,18 @@ delete_keystone_resources() {
 
   # VM 배치 삭제 후 비동기 반영 대기 — _cb_delete_batch_delete 내부 1회만 (기본 3초 아님)
   export CB_DELETE_ASYNC_WAIT_SEC=15
-  try_step "INT-CON-046" "쿼터 테스트 인스턴스 삭제" delete_quota_instances
+  try_step "INT-CON-057" "쿼터 테스트 인스턴스 삭제" delete_quota_instances
   unset CB_DELETE_ASYNC_WAIT_SEC
-  try_step "INT-CON-046" "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
-  try_step "INT-CON-046" "인스턴스 삭제 확인" verify_quota_instances_gone
-  try_step "INT-CON-046" "쿼터 테스트용 프로젝트 삭제" delete_quota_project
+  try_step "INT-CON-057" "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
+  try_step "INT-CON-057" "인스턴스 삭제 확인" verify_quota_instances_gone
+  try_step "INT-CON-057" "쿼터 테스트용 프로젝트 삭제" delete_quota_project
 
   if ((fail == 0)); then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" \
-      QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME \
-      QUOTA_SG_ID QUOTA_SG_NAME QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
     cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)"
   fi
 
-  exec 1>&3 3>&-
-  cb_step_emit_summary_tee_log "$LOG_FILE" "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" \
+  cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-
-  if [[ "${CB_BATCH_DELETE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
-    read -rp "계속하려면 Enter를 누르세요 > " _
-  fi
 
   if ((fail > 0)); then
     return 1
