@@ -17,6 +17,7 @@ else
 fi
 
 CURRENT_LOG_FILE=""
+LOGGER_RECENT_LOG_LIST_MAX=15
 
 # ui.sh가 없으면 로드
 _logger_ensure_ui() {
@@ -105,15 +106,28 @@ _logger_print_header_product_default() {
     fi
 }
 
+# 로그 화면 상단 고정 영역(배너·제품·환경)
+_logger_paint_log_screen_header() {
+    local context_label="${1:-로그 확인}"
+    _logger_ensure_ui
+    _logger_print_header_product_default
+    echo -e "📍 제품: $(_logger_target_product_label) | ${context_label}"
+    _logger_print_env_snapshot_if_any
+}
+
+# 화면 clear 후 고정 헤더만 다시 그림(특정 로그 조회 등 하위 화면용)
+_logger_begin_log_subscreen() {
+    local context_label="${1:-특정 로그 파일 조회}"
+    clear
+    _logger_paint_log_screen_header "$context_label"
+}
+
 # 로그 메인 화면(배너·환경·목록)
 _logger_paint_log_main_screen() {
     local create_dir="$1"
     local delete_dir="$2"
     local show_choice="${3:-}"
-    _logger_ensure_ui
-    _logger_print_header_product_default
-    echo -e "📍 제품: $(_logger_target_product_label) | 로그 확인"
-    _logger_print_env_snapshot_if_any
+    _logger_paint_log_screen_header "로그 확인"
     _print_log_menu_body "$create_dir" "$delete_dir" "$show_choice"
 }
 
@@ -314,67 +328,141 @@ _logger_rel_logs_display_path() {
     fi
 }
 
-# 생성·삭제 각 최대 5개 번호 선택(LOGGER_LOG_PICK_PATHS 설정)
-_logger_paint_log_file_pick_screen() {
+# dir 내 *.log 전체를 파일 수정 시각 내림차순(최신 먼저)으로 경로 출력 (GNU find -printf)
+_logger_all_log_files_sorted() {
+    local dir="$1"
+    [[ -d "$dir" ]] || return 0
+    find "$dir" -maxdepth 1 -name '*.log' -type f -printf '%T@\t%p\n' 2>/dev/null \
+        | LC_ALL=C sort -t $'\t' -k1,1rn \
+        | cut -f2-
+}
+
+# dir 내 *.log 를 최신순으로 최대 max개만 출력
+_logger_recent_log_files() {
+    local dir="$1"
+    local max="${2:-${LOGGER_RECENT_LOG_LIST_MAX}}"
+    _logger_all_log_files_sorted "$dir" | head -n "$max"
+}
+
+# dir 내 *.log 개수
+_logger_count_log_files() {
+    local dir="$1"
+    [[ -d "$dir" ]] || { echo 0; return 0; }
+    find "$dir" -maxdepth 1 -name '*.log' -type f 2>/dev/null | wc -l | tr -d '[:space:]'
+}
+
+# 특정 로그 조회: 생성/삭제 종류 선택 화면
+_logger_paint_log_kind_select_screen() {
     local create_dir="$1" delete_dir="$2"
-    local -a ca da
-    ca=()
-    da=()
-    [[ -d "$create_dir" ]] && mapfile -t ca < <(find "$create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
-    [[ -d "$delete_dir" ]] && mapfile -t da < <(find "$delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
-    LOGGER_LOG_PICK_PATHS=("${ca[@]}" "${da[@]}")
-    local _pick_max_num=${#LOGGER_LOG_PICK_PATHS[@]}
-    local _idxw=${#_pick_max_num}
-    ((_idxw < 1)) && _idxw=1
-    local idx=1
-    local logf log_name log_size log_date
+    local create_n delete_n
+    create_n=$(_logger_count_log_files "$create_dir")
+    delete_n=$(_logger_count_log_files "$delete_dir")
 
     ui_divider thin
-    echo "📄 로그 파일을 선택해 주세요."
+    echo "📄 조회할 로그 종류를 선택해 주세요."
     ui_divider thin
     echo ""
-
-    if [[ ${#ca[@]} -gt 0 ]]; then
-        echo "📦 생성 로그 (최대 5개, 최신순)"
-        echo ""
-        for logf in "${ca[@]}"; do
-            log_name=$(basename "$logf")
-            log_size=$(du -h "$logf" 2>/dev/null | cut -f1)
-            log_date=$(stat -c %y "$logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
-            echo -e " ${CYAN}[$(printf "%${_idxw}d" "$idx")]${NC} $log_name ($log_size, $log_date)"
-            ((idx++)) || true
-        done
-        echo ""
-    fi
-
-    if [[ ${#da[@]} -gt 0 ]]; then
-        echo "🗑️ 삭제 로그 (최대 5개, 최신순)"
-        echo ""
-        for logf in "${da[@]}"; do
-            log_name=$(basename "$logf")
-            log_size=$(du -h "$logf" 2>/dev/null | cut -f1)
-            log_date=$(stat -c %y "$logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
-            echo -e " ${CYAN}[$(printf "%${_idxw}d" "$idx")]${NC} $log_name ($log_size, $log_date)"
-            ((idx++)) || true
-        done
-        echo ""
-    fi
-
-    if [[ ${#LOGGER_LOG_PICK_PATHS[@]} -eq 0 ]]; then
-        echo -e "${YELLOW}⚠️ 확인할 로그 파일이 없습니다.${NC}"
-        echo ""
-    fi
-
+    echo -e " ${CYAN}[1]${NC} 생성 로그 (${create_n}개)"
+    echo -e " ${CYAN}[2]${NC} 삭제 로그 (${delete_n}개)"
+    echo ""
+    echo -e " ${CYAN}[0]${NC} 취소"
+    echo ""
     ui_divider thin
     echo "ℹ️ 로그 위치"
     echo "  • 생성 로그 : $(_logger_rel_logs_display_path "$create_dir")"
     echo "  • 삭제 로그 : $(_logger_rel_logs_display_path "$delete_dir")"
     ui_divider thin
     echo ""
+    echo "조회할 종류를 선택하세요. (1~2, 0 = 취소)"
+    echo ""
+}
+
+# 선택한 종류 로그를 페이지별로 표시(LOGGER_LOG_PICK_PATHS=현재 페이지, LOGGER_LOG_PICK_ALL_PATHS=전체)
+# kind: create | delete, page: 0-based
+_logger_paint_log_file_pick_screen() {
+    local log_dir="$1"
+    local kind="$2"
+    local page="${3:-0}"
+
+    if [[ -z "${LOGGER_LOG_PICK_ALL_PATHS+x}" ]]; then
+        LOGGER_LOG_PICK_ALL_PATHS=()
+        [[ -d "$log_dir" ]] && mapfile -t LOGGER_LOG_PICK_ALL_PATHS < <(_logger_all_log_files_sorted "$log_dir")
+    fi
+
+    local total=${#LOGGER_LOG_PICK_ALL_PATHS[@]}
+    local page_size=$LOGGER_RECENT_LOG_LIST_MAX
+    local total_pages=1
+    if (( total > 0 )); then
+        total_pages=$(( (total + page_size - 1) / page_size ))
+    fi
+    if (( page >= total_pages )); then
+        page=$((total_pages - 1))
+    fi
+    if (( page < 0 )); then
+        page=0
+    fi
+    LOGGER_LOG_PICK_PAGE=$page
+
+    local start=$(( page * page_size ))
+    LOGGER_LOG_PICK_PATHS=()
+    if (( total > 0 && start < total )); then
+        LOGGER_LOG_PICK_PATHS=("${LOGGER_LOG_PICK_ALL_PATHS[@]:start:page_size}")
+    fi
+
+    local _pick_max_num=${#LOGGER_LOG_PICK_PATHS[@]}
+    local _idxw=${#_pick_max_num}
+    ((_idxw < 1)) && _idxw=1
+    local idx=1
+    local logf log_name log_size log_date
+    local kind_label section_title
+    local range_label="${total}개"
+    if (( total > 0 )); then
+        local range_end=$(( start + ${#LOGGER_LOG_PICK_PATHS[@]} ))
+        range_label="${total}개 중 $((start + 1))~${range_end}번째"
+    fi
+    if [[ "$kind" == "create" ]]; then
+        kind_label="생성"
+        section_title="📦 생성 로그 (${range_label}, 최신순) — $((page + 1))/${total_pages} 페이지"
+    else
+        kind_label="삭제"
+        section_title="🗑️ 삭제 로그 (${range_label}, 최신순) — $((page + 1))/${total_pages} 페이지"
+    fi
+
+    ui_divider thin
+    echo "📄 ${kind_label} 로그 파일을 선택해 주세요."
+    ui_divider thin
+    echo ""
+    echo "$section_title"
+    echo ""
+
+    if [[ ${#LOGGER_LOG_PICK_PATHS[@]} -gt 0 ]]; then
+        for logf in "${LOGGER_LOG_PICK_PATHS[@]}"; do
+            log_name=$(basename "$logf")
+            log_size=$(du -h "$logf" 2>/dev/null | cut -f1)
+            log_date=$(stat -c %y "$logf" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1)
+            echo -e " ${CYAN}[$(printf "%${_idxw}d" "$idx")]${NC} $log_name ($log_size, $log_date)"
+            ((idx++)) || true
+        done
+        echo ""
+    else
+        echo -e "${YELLOW}⚠️ 확인할 ${kind_label} 로그 파일이 없습니다.${NC}"
+        echo ""
+    fi
+
+    ui_divider thin
+    echo "ℹ️ 로그 위치"
+    echo "  • ${kind_label} 로그 : $(_logger_rel_logs_display_path "$log_dir")"
+    ui_divider thin
+    echo ""
     local _pick_max=${#LOGGER_LOG_PICK_PATHS[@]}
     echo "확인할 로그 번호를 입력하세요."
     if [[ "$_pick_max" -gt 0 ]]; then
-        echo "(예: 1~${_pick_max}, 0 = 취소)"
+        local nav_hint="1~${_pick_max}"
+        if (( total_pages > 1 )); then
+            (( page > 0 )) && nav_hint="${nav_hint}, p=이전 페이지"
+            (( page < total_pages - 1 )) && nav_hint="${nav_hint}, n=다음 페이지"
+        fi
+        echo "(${nav_hint}, 0 = 취소)"
     else
         echo "(0 = 취소)"
     fi
@@ -391,9 +479,9 @@ _print_log_menu_body() {
     echo "☰ 로그 목록"
     ui_divider thin
     if [[ -d "$create_dir" ]]; then
-        echo -e "${BLUE}📦 생성 로그 (최대 5개, 최신순)${NC}"
+        echo -e "${BLUE}📦 생성 로그 (최대 ${LOGGER_RECENT_LOG_LIST_MAX}개, 최신순)${NC}"
         local create_logs
-        create_logs=$(find "$create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
+        create_logs=$(_logger_recent_log_files "$create_dir")
         if [[ -n "$create_logs" ]]; then
             echo "$create_logs" | while read -r log_file; do
                 local log_name=$(basename "$log_file")
@@ -407,9 +495,9 @@ _print_log_menu_body() {
         echo ""
     fi
     if [[ -d "$delete_dir" ]]; then
-        echo -e "${BLUE}📦 삭제 로그 (최대 5개, 최신순)${NC}"
+        echo -e "${BLUE}📦 삭제 로그 (최대 ${LOGGER_RECENT_LOG_LIST_MAX}개, 최신순)${NC}"
         local delete_logs
-        delete_logs=$(find "$delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -5)
+        delete_logs=$(_logger_recent_log_files "$delete_dir")
         if [[ -n "$delete_logs" ]]; then
             echo "$delete_logs" | while read -r log_file; do
                 local log_name=$(basename "$log_file")
@@ -629,7 +717,7 @@ show_logs() {
                 ;;
             1)
                 local latest_create_log
-                latest_create_log=$(find "$resolved_create_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
+                latest_create_log=$(_logger_recent_log_files "$resolved_create_dir" 1)
                 if [[ -n "$latest_create_log" ]]; then
                     _logger_view_log_fullscreen "$latest_create_log" "📄 최신 생성 로그: $(basename "$latest_create_log")"
                 else
@@ -640,7 +728,7 @@ show_logs() {
                 ;;
             2)
                 local latest_delete_log
-                latest_delete_log=$(find "$resolved_delete_dir" -name "*.log" -type f 2>/dev/null | sort -r | head -1)
+                latest_delete_log=$(_logger_recent_log_files "$resolved_delete_dir" 1)
                 if [[ -n "$latest_delete_log" ]]; then
                     _logger_view_log_fullscreen "$latest_delete_log" "📄 최신 삭제 로그: $(basename "$latest_delete_log")"
                 else
@@ -651,38 +739,134 @@ show_logs() {
                 ;;
             3)
                 _logger_ensure_ui
-                _logger_paint_log_file_pick_screen "$resolved_create_dir" "$resolved_delete_dir"
-                local pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
-                while true; do
-                    read -rp "Select > " log_number
-                    log_number="${log_number//[[:space:]]/}"
-                    echo ""
-                    if [[ "$log_number" == "0" ]]; then
-                        unset LOGGER_LOG_PICK_PATHS
-                        break
-                    fi
-                    if [[ ${pick_total:-0} -eq 0 ]]; then
-                        echo -e "${YELLOW}⚠️ 확인할 로그 파일이 없습니다. (0 = 취소)${NC}"
+                local pick_dir="" pick_kind="" pick_total log_number selected_log
+                local kind_choice_done=false
+                while [[ "$kind_choice_done" != "true" ]]; do
+                    _logger_begin_log_subscreen
+                    _logger_paint_log_kind_select_screen "$resolved_create_dir" "$resolved_delete_dir"
+                    while true; do
+                        read -rp "Select > " kind_choice
+                        kind_choice="${kind_choice//[[:space:]]/}"
+                        echo ""
+                        case "$kind_choice" in
+                            0)
+                                pick_dir=""
+                                kind_choice_done=true
+                                break
+                                ;;
+                            1)
+                                pick_dir="$resolved_create_dir"
+                                pick_kind="create"
+                                break
+                                ;;
+                            2)
+                                pick_dir="$resolved_delete_dir"
+                                pick_kind="delete"
+                                break
+                                ;;
+                            "")
+                                ;;
+                            *)
+                                echo -e "${YELLOW}⚠️ 1~2 또는 0을 입력해 주세요.${NC}"
+                                sleep 1
+                                break
+                                ;;
+                        esac
+                    done
+                    [[ -z "$pick_dir" ]] && continue
+
+                    if [[ $(_logger_count_log_files "$pick_dir") -eq 0 ]]; then
+                        if [[ "$pick_kind" == "create" ]]; then
+                            echo -e "${YELLOW}⚠️ 생성 로그가 없습니다.${NC}"
+                        else
+                            echo -e "${YELLOW}⚠️ 삭제 로그가 없습니다.${NC}"
+                        fi
+                        echo ""
                         sleep 1
-                        _logger_redraw_menu_prompt_after_invalid
                         continue
                     fi
-                    if [[ -z "$log_number" || ! "$log_number" =~ ^[0-9]+$ ]] || (( log_number < 1 || log_number > pick_total )); then
-                        echo -e "${YELLOW}⚠️ 1~${pick_total} 또는 0을 입력해 주세요.${NC}"
+
+                    unset LOGGER_LOG_PICK_ALL_PATHS LOGGER_LOG_PICK_PAGE
+                    _logger_begin_log_subscreen
+                    _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" 0
+                    pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                    local file_pick_done=false
+                    local total_pick_pages=1
+                    if (( ${#LOGGER_LOG_PICK_ALL_PATHS[@]} > 0 )); then
+                        total_pick_pages=$(( (${#LOGGER_LOG_PICK_ALL_PATHS[@]} + LOGGER_RECENT_LOG_LIST_MAX - 1) / LOGGER_RECENT_LOG_LIST_MAX ))
+                    fi
+                    while [[ "$file_pick_done" != "true" ]]; do
+                        read -rp "Select > " log_number
+                        log_number="${log_number//[[:space:]]/}"
+                        echo ""
+                        if [[ "$log_number" == "0" ]]; then
+                            unset LOGGER_LOG_PICK_PATHS LOGGER_LOG_PICK_ALL_PATHS LOGGER_LOG_PICK_PAGE
+                            kind_choice_done=true
+                            file_pick_done=true
+                            break
+                        fi
+                        if [[ "$log_number" == "n" || "$log_number" == "N" ]]; then
+                            if (( LOGGER_LOG_PICK_PAGE < total_pick_pages - 1 )); then
+                                _logger_begin_log_subscreen
+                                _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" $((LOGGER_LOG_PICK_PAGE + 1))
+                                pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            else
+                                echo -e "${YELLOW}⚠️ 마지막 페이지입니다.${NC}"
+                                sleep 1
+                                _logger_begin_log_subscreen
+                                _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" "$LOGGER_LOG_PICK_PAGE"
+                                pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            fi
+                            continue
+                        fi
+                        if [[ "$log_number" == "p" || "$log_number" == "P" ]]; then
+                            if (( LOGGER_LOG_PICK_PAGE > 0 )); then
+                                _logger_begin_log_subscreen
+                                _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" $((LOGGER_LOG_PICK_PAGE - 1))
+                                pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            else
+                                echo -e "${YELLOW}⚠️ 첫 페이지입니다.${NC}"
+                                sleep 1
+                                _logger_begin_log_subscreen
+                                _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" "$LOGGER_LOG_PICK_PAGE"
+                                pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            fi
+                            continue
+                        fi
+                        if [[ ${pick_total:-0} -eq 0 ]]; then
+                            echo -e "${YELLOW}⚠️ 확인할 로그 파일이 없습니다. (0 = 취소)${NC}"
+                            sleep 1
+                            _logger_begin_log_subscreen
+                            _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" "$LOGGER_LOG_PICK_PAGE"
+                            pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            continue
+                        fi
+                        if [[ -z "$log_number" || ! "$log_number" =~ ^[0-9]+$ ]] || (( log_number < 1 || log_number > pick_total )); then
+                            local pick_hint="1~${pick_total} 또는 0"
+                            if (( total_pick_pages > 1 )); then
+                                pick_hint="${pick_hint}, n/p"
+                            fi
+                            echo -e "${YELLOW}⚠️ ${pick_hint}을(를) 입력해 주세요.${NC}"
+                            sleep 1
+                            _logger_begin_log_subscreen
+                            _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" "$LOGGER_LOG_PICK_PAGE"
+                            pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                            continue
+                        fi
+                        selected_log="${LOGGER_LOG_PICK_PATHS[$((log_number - 1))]}"
+                        if [[ -n "$selected_log" && -f "$selected_log" ]]; then
+                            _logger_view_log_fullscreen "$selected_log" "📄 선택된 로그: $(basename "$selected_log")"
+                            unset LOGGER_LOG_PICK_PATHS LOGGER_LOG_PICK_ALL_PATHS LOGGER_LOG_PICK_PAGE
+                            kind_choice_done=true
+                            file_pick_done=true
+                            break
+                        fi
+                        echo -e "${YELLOW}⚠️ 해당 번호의 로그 파일을 찾을 수 없습니다.${NC}"
                         sleep 1
-                        _logger_redraw_menu_prompt_after_invalid
-                        continue
-                    fi
-                    local selected_log="${LOGGER_LOG_PICK_PATHS[$((log_number - 1))]}"
-                    if [[ -n "$selected_log" && -f "$selected_log" ]]; then
-                        _logger_view_log_fullscreen "$selected_log" "📄 선택된 로그: $(basename "$selected_log")"
-                        unset LOGGER_LOG_PICK_PATHS
-                        break
-                    fi
-                    echo -e "${YELLOW}⚠️ 해당 번호의 로그 파일을 찾을 수 없습니다.${NC}"
-                    sleep 1
-                    _logger_redraw_menu_prompt_after_invalid
-                    continue
+                        _logger_begin_log_subscreen
+                        _logger_paint_log_file_pick_screen "$pick_dir" "$pick_kind" "$LOGGER_LOG_PICK_PAGE"
+                        pick_total=${#LOGGER_LOG_PICK_PATHS[@]}
+                    done
                 done
                 ;;
             0)
