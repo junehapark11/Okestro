@@ -12,6 +12,9 @@ lib/README.md
 products/*/config/env.sh
 env.sh
 
+# Contrabass 서비스 구성 (메뉴 [4] 저장·로컬 테스트마다 변경)
+products/contrabass/config/cb_service_profile.env
+
 # 각 제품 ids 파일 (생성/삭제 시 생성됨)
 products/*/config/ids/
 config/ids/
