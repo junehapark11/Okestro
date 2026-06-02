@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass Octavia 리소스 삭제 (VM 1→2→3 → 임계치 LB → 분산 LB, ids·try_step·배치 DELETE)
+# Contrabass Octavia 리소스 삭제 (LB ACTIVE 확인 → VM 1→2→3 → 임계치 LB → 분산 LB)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
@@ -20,6 +20,135 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
+
+# GET loadbalancer 응답에서 provisioning/operating status 추출
+_cb_octavia_parse_lb_status() {
+  local resp="${1:-}" st rc msg
+  [[ -n "$resp" ]] || return 0
+  st=$(safe_jq '.data.loadbalancer.provisioningStatus // .data.loadbalancer.provisioning_status // .data.loadbalancer.status // .data.loadbalancer.operatingStatus // .data.loadbalancer.operating_status // .data.provisioningStatus // .data.status // .loadbalancer.provisioning_status // .loadbalancer.status // empty' "$resp")
+  [[ -n "$st" && "$st" != "null" ]] && {
+    printf '%s' "$st"
+    return 0
+  }
+  rc=$(safe_jq '.returnCode // empty' "$resp")
+  msg=$(safe_jq '.message // .returnMessage // .data.message // empty' "$resp")
+  [[ "$msg" == "null" ]] && msg=""
+  if [[ -n "$rc" && "$rc" != "null" ]] && declare -f cb_step_rc_ok >/dev/null 2>&1 && ! cb_step_rc_ok "$rc"; then
+    if [[ -n "$msg" ]]; then
+      printf 'RC:%s %s' "$rc" "$msg"
+    else
+      printf 'RC:%s' "$rc"
+    fi
+  fi
+}
+
+# GET /load-balancer/loadbalancers/{id} — 폴링용 status 1회 (단계 FAIL 없음)
+_cb_octavia_fetch_lb_status() {
+  local lb_id="$1" resp="" st=""
+
+  [[ -z "$lb_id" || "$lb_id" == "null" ]] && return 0
+  _cb_step_poll_maybe_sync_curl_auth 0 || true
+  export CB_STEP_SERVER_POLL_QUIET=1
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
+  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+  st=$(_cb_octavia_parse_lb_status "$resp")
+  if _cb_step_poll_status_needs_auth_retry "$st"; then
+    if _cb_step_poll_maybe_sync_curl_auth 1; then
+      resp=""
+      cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+        -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
+      st=$(_cb_octavia_parse_lb_status "$resp")
+    fi
+  fi
+  printf '%s' "$st"
+}
+
+# 삭제 가능한 LB 상태(ACTIVE·ONLINE) 여부
+_cb_octavia_lb_status_is_ready() {
+  local st
+  st=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
+  [[ "$st" == "active" || "$st" == "online" ]] && return 0
+  return 1
+}
+
+# 단일 LB status 1회 조회 (출력 없음)
+_cb_octavia_query_lb_status() {
+  local lb_id="$1"
+  [[ -z "$lb_id" || "$lb_id" == "null" ]] && return 0
+  _cb_octavia_fetch_lb_status "$lb_id"
+}
+
+# LB ACTIVE 미충족 시 삭제 중단 안내 (preflight에서 조회·출력한 상태 목록 참조)
+_cb_octavia_abort_delete_lb_not_active() {
+  echo ""
+  ui_divider double --color red
+  echo "⛔ Octavia 삭제를 중단합니다."
+  ui_divider double --color red
+  echo ""
+  echo "   원인: 삭제 대상 로드밸런서 중 ACTIVE 상태가 아닌 항목이 있음"
+  echo "   조치: 삭제 대상 로드밸런서가 모두 ACTIVE 상태가 된 후 재실행주세요"
+  echo ""
+  return 1
+}
+
+# 삭제 전 LB ACTIVE 확인 — 전건 조회·표시 후, 1건이라도 미충족 시 1
+_cb_octavia_preflight_load_balancers_for_delete() {
+  local -a _lb_ids=() _lb_names=() _lb_labels=()
+  local -a _lb_status=()
+  local _n=0 i st _fail=0 _mark
+
+  if [[ -n "${LOAD_BALANCER_ID:-}" && "$LOAD_BALANCER_ID" != "null" ]]; then
+    _lb_ids+=("$LOAD_BALANCER_ID")
+    _lb_names+=("${LB_NAME:-?}")
+    _lb_labels+=("분산처리 LB")
+    ((_n++)) || true
+  fi
+  if [[ -n "${THRESHOLD_LOAD_BALANCER_ID:-}" && "$THRESHOLD_LOAD_BALANCER_ID" != "null" ]]; then
+    _lb_ids+=("$THRESHOLD_LOAD_BALANCER_ID")
+    _lb_names+=("${LB_NAME2:-?}")
+    _lb_labels+=("임계치 LB")
+    ((_n++)) || true
+  fi
+
+  if ((_n == 0)); then
+    echo "ℹ️  확인할 로드밸런서 ID 없음 — LB 삭제 단계는 SKIP될 수 있습니다."
+    echo ""
+    return 0
+  fi
+
+  echo "🔍 삭제 전 로드밸런서 ACTIVE 확인 (${_n}건)"
+  echo ""
+
+  for ((i = 0; i < _n; i++)); do
+    st=$(_cb_octavia_query_lb_status "${_lb_ids[i]}")
+    _lb_status+=("${st:-?}")
+    if ! _cb_octavia_lb_status_is_ready "$st"; then
+      _fail=1
+    fi
+  done
+
+  for ((i = 0; i < _n; i++)); do
+    if _cb_octavia_lb_status_is_ready "${_lb_status[i]}"; then
+      _mark="✓"
+    else
+      _mark="✗"
+    fi
+    printf '   [%d/%d] %s (%s) %s\n' "$((i + 1))" "$_n" "${_lb_labels[i]}" "${_lb_names[i]}" "$_mark"
+    printf '           ID: %s\n' "${_lb_ids[i]}"
+    printf '           Status: %s\n' "${_lb_status[i]}"
+  done
+  echo ""
+
+  if ((_fail)); then
+    _cb_octavia_abort_delete_lb_not_active
+    return 1
+  fi
+
+  echo "✅ 삭제 대상 로드밸런서 ACTIVE 확인 완료 — 삭제 시나리오를 시작합니다."
+  echo ""
+  return 0
+}
 
 # CB_DELETE_RESOURCE_LINE_FN 콜백 — 삭제 PASS 블록에 Name·ID KV 추가
 _cb_octavia_deleted_resource_line() {
@@ -155,9 +284,6 @@ delete_octavia_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
-
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "-" "$CB_DELETE_TITLE_OCTAVIA" "ids.contrabass.env 파일이 존재하지 않습니다." \
       "File" "$(basename "$IDS_FILE")" "Hint" "Octavia 생성을 먼저 실행하세요."
@@ -184,7 +310,16 @@ delete_octavia_resources() {
   echo ""
   _cb_octavia_delete_print_block_timestamps
 
-  # INT-CON-057 — 백엔드 VM 선삭제 후 LB 삭제 (순서 고정)
+  if ! _cb_octavia_preflight_load_balancers_for_delete; then
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_OCTAVIA" \
+      0 0 1 0 "로드밸런서 ACTIVE 미충족 — 삭제 시나리오 미실행"
+    return 1
+  fi
+
+  # shellcheck source=/dev/null
+  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+
+  # INT-CON-057 — VM 선삭제 후 LB 삭제 (순서 고정; preflight 통과 후에만 실행)
   try_step "INT-CON-057" "Octavia 인스턴스 1 삭제 (LB 백엔드 1)" delete_octavia_instance1
   try_step "INT-CON-057" "Octavia 인스턴스 2 삭제 (LB 백엔드 2)" delete_octavia_instance2
   try_step "INT-CON-057" "Octavia 인스턴스 3 삭제 (임계치/스케일용)" delete_octavia_instance3
