@@ -1,7 +1,7 @@
 #!/bin/bash
-# Contrabass — 사전조건 생성(create_preconditions) try_step 과 report/tc_report.sh 연동
+# Contrabass — 생성(create) try_step 과 report/tc_report.sh 연동 (삭제 스크립트는 리포트 미생성)
 # 비활성: TC_REPORT_DISABLE=1
-# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv 또는 CB_TC_REGISTRY_TSV
+# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv 또는 CB_TC_REGISTRY_TSV
 
 [[ "${CB_TC_REPORT_HOOKS_LOADED:-}" == "true" ]] && return 0
 CB_TC_REPORT_HOOKS_LOADED=true
@@ -71,6 +71,9 @@ cb_try_step_tc_report_hook() {
   local note="${4:-}"
   local res="FAIL"
   [[ "$st" == "0" ]] && res="PASS"
+  if [[ "$res" == "FAIL" && -n "$note" && ${#note} -gt 500 ]]; then
+    note="${note:0:497}..."
+  fi
 
   cb_tc_lookup_step "$tc_id" "$step_title" || return 0
 

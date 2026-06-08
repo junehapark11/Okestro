@@ -27,6 +27,26 @@ cb_step_log_init() {
 
 # tee 리다이렉트 활성 여부
 CB_STEP_LOG_TEE_ACTIVE=
+CB_STEP_LOG_FILE=
+
+# 로그 파일에서 ANSI 이스케이프·캐리지리턴 제거 (lib/logger.sh end_logging 과 동일)
+_cb_step_log_strip_ansi() {
+  local log_file="${1:-}"
+  [[ -n "$log_file" && -f "$log_file" ]] || return 0
+  local temp_file
+  temp_file=$(mktemp)
+  LC_ALL=C sed -E \
+    -e 's/\x1b\[[0-9;]*m//g' \
+    -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
+    -e 's/\x1b\][^\a]*(\a|\x1b\\)//g' \
+    -e 's/\r//g' \
+    "$log_file" > "$temp_file" 2>/dev/null
+  if [[ -s "$temp_file" ]]; then
+    mv "$temp_file" "$log_file"
+  else
+    rm -f "$temp_file"
+  fi
+}
 
 # stdout을 로그·터미널에 tee ($2=stderr 이면 stderr도 로그에 tee, 아니면 stderr는 터미널만)
 cb_step_log_open() {
@@ -35,6 +55,7 @@ cb_step_log_open() {
 
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
 
+  CB_STEP_LOG_FILE="$log_file"
   exec 3>&1
   exec 4>&2
 
@@ -48,14 +69,20 @@ cb_step_log_open() {
   trap 'cb_step_log_restore_stdout' INT TERM
 }
 
-# stdout·stderr를 fd 3·4(원래 터미널)로 복원
+# stdout·stderr를 fd 3·4(원래 터미널)로 복원 후 로그에서 ANSI 제거
 cb_step_log_restore_stdout() {
   trap - INT TERM 2>/dev/null || true
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" != "1" ]] && return 0
 
+  local log_file="${CB_STEP_LOG_FILE:-}"
   exec 1>&3 3>&-
   exec 2>&4 4>&-
   CB_STEP_LOG_TEE_ACTIVE=0
+
+  if [[ -n "$log_file" ]]; then
+    sleep 0.1
+    _cb_step_log_strip_ansi "$log_file"
+  fi
 }
 
 # 테스트 중 쌓인 터미널·stdin 입력 줄 제거 (메뉴 read 가 빈 Select 로 연속 실행되는 것 방지)

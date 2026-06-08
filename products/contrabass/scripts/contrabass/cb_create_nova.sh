@@ -19,6 +19,10 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 인스턴스 status (cb_step_report 공통 fetch 위임; RESIZE 등 다중 상태 폴링용)
 _nova_get_instance_status() {
   _cb_step_fetch_server_status "$1"
@@ -35,13 +39,16 @@ create_nova_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  # fd 3: 원래 stdout 보관 — 마지막에 요약만 터미널로 복구
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin nova
+  fi
 
   TS=$(date +%y%m%d%H%M) # 리소스 이름·jq 접두에 공통 타임스탬프
   prefix="$(cb_res_prefix)"
@@ -1471,6 +1478,10 @@ create_nova_resources() {
   try_step "INT-CON-027" "배치 그룹 anti-affinity 검증" create_instance_in_batch_group
   try_step "INT-CON-029" "인스턴스 제어 (Soft/Hard/Shutdown)" test_instance_control
   try_step "INT-CON-018" "백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 }

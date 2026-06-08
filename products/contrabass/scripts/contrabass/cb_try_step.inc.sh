@@ -70,6 +70,8 @@ try_step() {
   ui_divider thin
   ((total++))
 
+  unset CB_STEP_LAST_FAIL_NOTE 2>/dev/null || true
+
   _cb_try_step_source_report_once
 
   # CB_CREATE_VERBOSE_TOKEN=true 권장. 구형: PRECONDITIONS_VERBOSE_TOKEN
@@ -84,7 +86,7 @@ try_step() {
       cb_step_fail_reason "$tc_id" "$step_title" "토큰 확인 실패" \
         "cb_token_refresh.sh ensure_valid_token 실패 (로그 참조)"
     else
-      echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
+      echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc_id" "$step_title")"
       echo "   원인: 토큰 확인 실패"
       echo ""
     fi
@@ -111,7 +113,7 @@ try_step() {
         cb_step_fail_reason "$tc_id" "$step_title" "토큰 발급 실패" \
           "cb_token_refresh.sh issue 실패 (로그 참조)"
       else
-        echo "❌ FAIL | $_cb_try_step_lbl | $step_title"
+        echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc_id" "$step_title")"
         echo "   원인: 토큰 발급 실패"
         echo ""
       fi
@@ -150,7 +152,12 @@ try_step() {
       failed_steps+=("[$tc_id] $step_title")
     fi
   fi
-  _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" "$_cb_try_step_st"
+  local _tc_report_note=""
+  if [[ "$_cb_try_step_st" -ne 0 ]]; then
+    _tc_report_note="${CB_STEP_LAST_FAIL_NOTE:-}"
+    [[ -z "$_tc_report_note" ]] && _tc_report_note="단계 실패 (상세 없음)"
+  fi
+  _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" "$_cb_try_step_st" "$_tc_report_note"
 
   echo ""
 }

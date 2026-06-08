@@ -1,20 +1,59 @@
 # Contrabass 단계 리포트 공통 — PASS/FAIL/SKIP, curl·폴링, 삭제 배치(DELETE/PUT).
 # 선행: cb_step_common.sh(safe_jq), lib/http.sh(safe_curl), cb_try_step.inc.sh(try_step).
 
+# tc_id·title → "tc | automation_id | title" (레지스트리 조회 불가 시 automation_id=-)
+_cb_step_status_line_suffix() {
+  local tc="$1" title="$2"
+  local at="-"
+  if declare -F cb_tc_lookup_step >/dev/null 2>&1 && cb_tc_lookup_step "$tc" "$title" 2>/dev/null; then
+    [[ -n "${CB_TC_LOOKUP_AT:-}" ]] && at="$CB_TC_LOOKUP_AT"
+  fi
+  printf '%s | %s | %s' "$tc" "$at" "$title"
+}
+
+# 오류 KV → TC 리포트 note 한 줄 (tc_report_append_raw · CSV Note 컬럼용).
+_cb_step_format_fail_note_from_pairs() {
+  local note="" k v val
+  while (($# >= 2)); do
+    k="$1"
+    val="$2"
+    shift 2
+    [[ -z "$val" || "$val" == "null" ]] && continue
+    v="${val//$'\n'/ }"
+    v="${v//$'\r'/ }"
+    v="${v//$'\t'/ }"
+    if ((${#v} > 200)); then
+      v="${v:0:197}..."
+    fi
+    if [[ -n "$note" ]]; then
+      note+=" | "
+    fi
+    note+="${k}: ${v}"
+  done
+  if ((${#note} > 500)); then
+    note="${note:0:497}..."
+  fi
+  printf '%s' "$note"
+}
+
 # stderr KV 블록(CB_STEP_ERROR_*) 출력 후 ❌ FAIL 한 줄 (resp=$(…) 실패에도 표시).
 _cb_step_emit_error_pairs_then_fail() {
   local tc="$1" title="$2"
   shift 2
+  local -a _fail_pairs=("$@")
   local _hdr="${CB_STEP_ERROR_BLOCK_TITLE:-📄 오류 정보}"
   local -i _w="${CB_STEP_ERROR_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
+  export CB_STEP_LAST_FAIL_NOTE="$(_cb_step_format_fail_note_from_pairs "${_fail_pairs[@]}")"
   echo "" >&2
   echo "$_hdr" >&2
-  while (($# >= 2)); do
-    printf '   %-*s : %s\n' "$_w" "$1" "$2" >&2
-    shift 2
+  local k v
+  for ((i = 0; i < ${#_fail_pairs[@]}; i += 2)); do
+    k="${_fail_pairs[i]}"
+    v="${_fail_pairs[i + 1]}"
+    printf '   %-*s : %s\n' "$_w" "$k" "$v" >&2
   done
   echo "" >&2
-  echo "❌ FAIL | $tc | $title" >&2
+  echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc" "$title")" >&2
 }
 
 # HTTP 상태 코드 → Cause 한글 (비2xx·연결 실패).
@@ -301,7 +340,7 @@ cb_step_pass() {
     echo ""
   fi
 
-  echo "✅ PASS | $tc | $title"
+  echo "✅ PASS | $(_cb_step_status_line_suffix "$tc" "$title")"
 
   local line
   for line in "$@"; do
@@ -326,7 +365,7 @@ cb_step_skip() {
     shift 2
   done
   echo ""
-  echo "⚠️ SKIP | $tc | $title"
+  echo "⚠️ SKIP | $(_cb_step_status_line_suffix "$tc" "$title")"
 }
 
 # stdout KV 블록 출력 후 PASS (생성/삭제/확인 공통 내부).
