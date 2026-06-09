@@ -177,7 +177,7 @@ _ui_sub_header_for_product() {
     CEPH|"CEPH (SDS+)"|CEPH_SDS)
       echo "CEPH (SDS+) API Test" ;;
     VIOLA) echo "VIOLA API Test" ;;
-    PRODUCT_MENU) echo "Select Solution" ;;
+    PRODUCT_MENU) echo "Run Test Suite" ;;
     *) echo "" ;;
   esac
 }

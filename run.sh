@@ -87,7 +87,7 @@ trap '[[ "${RUN_CLEANUP_DONE:-false}" != "true" ]] && cleanup_on_exit' EXIT
 while true; do
   clear
   UI_TARGET_PRODUCT="PRODUCT_MENU" print_header
-  echo "📍 솔루션을 선택하세요"
+  echo "📍 메인 메뉴 ｜ 솔루션을 선택하세요"
   echo ""
   echo -e "  ${CYAN}[1]${NC} CONTRABASS"
   echo -e "  ${CYAN}[2]${NC} VIOLA"
