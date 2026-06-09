@@ -46,7 +46,7 @@ NR == 1 { next }
         tc_any_fail[tc_id] = 1
         if (note != "") {
             if (tc_fail_notes[tc_id] != "")
-                tc_fail_notes[tc_id] = tc_fail_notes[tc_id] "; " note
+                tc_fail_notes[tc_id] = tc_fail_notes[tc_id] "\n" note
             else
                 tc_fail_notes[tc_id] = note
         }
@@ -55,7 +55,7 @@ NR == 1 { next }
             tc_fail_name[tc_id] = tc_name
         if (automation_id != "") {
             if (tc_fail_ats[tc_id] != "")
-                tc_fail_ats[tc_id] = tc_fail_ats[tc_id] "; " automation_id
+                tc_fail_ats[tc_id] = tc_fail_ats[tc_id] "\n" automation_id
             else
                 tc_fail_ats[tc_id] = automation_id
         }

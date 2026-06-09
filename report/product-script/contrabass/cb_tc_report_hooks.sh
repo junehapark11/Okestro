@@ -1,7 +1,7 @@
 #!/bin/bash
 # Contrabass — try_step (create) 과 report/tc_report.sh 연동 (삭제 스크립트는 리포트 미생성)
 # 비활성: TC_REPORT_DISABLE=1
-# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv · cinder*.tsv · keystone*.tsv · swift*.tsv 또는 CB_TC_REGISTRY_TSV
+# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv · cinder*.tsv · keystone*.tsv · swift*.tsv · octavia*.tsv 또는 CB_TC_REGISTRY_TSV
 
 [[ "${CB_TC_REPORT_HOOKS_LOADED:-}" == "true" ]] && return 0
 CB_TC_REPORT_HOOKS_LOADED=true

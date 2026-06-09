@@ -20,6 +20,10 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 폴링 간격·시도 횟수 (환경변수로 덮어쓰기 가능; 0 이하는 기본값)
 _octavia_poll_positive_int() {
   local val="${1:-}" default="${2:-1}"
@@ -40,12 +44,16 @@ create_octavia_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin octavia
+  fi
 
   TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"
@@ -67,6 +75,9 @@ create_octavia_resources() {
   # 사전조건·OpenStack env 검증
   cb_step_require_env_vars "Octavia 사전조건" \
     FLAVOR_ID DHCP_NETWORK_ID DHCP_SUBNET_ID SG_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || {
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_log_restore_stdout
     return 1
   }
@@ -542,6 +553,10 @@ create_octavia_resources() {
   try_step "INT-CON-035" "인스턴스 IP 주소 조회" get_octavia_instance_ips
   try_step "INT-CON-035" "로드밸런서 생성 (분산처리 LB)" create_load_balancer
   try_step "INT-CON-036" "임계치용 로드밸런서 생성 (LB 2)" create_threshold_load_balancer
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   # tee 복구·요약·Enter 대기
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_OCTAVIA" \
