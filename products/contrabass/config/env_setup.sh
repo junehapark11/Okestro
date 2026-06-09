@@ -494,8 +494,8 @@ select_contrabass_auth_mode_menu() {
     print_header
     echo "📍 제품: CONTRABASS ｜ 인증 방식 선택"
     echo ""
-    echo -e "  ${CYAN}[1]${NC} Cookie 인증 (CMP)"
-    echo -e "  ${CYAN}[2]${NC} Token 인증 (Bootfactory)"
+    echo -e "  ${CYAN}[1]${NC} Cookie 기반 인증 (CMP)"
+    echo -e "  ${CYAN}[2]${NC} Bearer Token 인증 (Bootfactory)"
     echo ""
     echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
     echo ""

@@ -203,12 +203,12 @@ select_environment() {
         if declare -f print_header &>/dev/null 2>&1; then
             print_header
         fi
-        echo "📍 제품: VIOLA ｜ 인증 환경 선택"
+        echo "📍 제품: VIOLA ｜ 인증 방식 선택"
         echo ""
-        echo -e " ${CYAN}[1]${NC} Auth ${CYAN}(Cookie Token)${NC}          - CMP version"
-        echo -e " ${CYAN}[2]${NC} Bearer ${CYAN}(Authorization Header)${NC} - Bootfactory version"
+        echo -e "  ${CYAN}[1]${NC} Cookie 기반 인증 (CMP)"
+        echo -e "  ${CYAN}[2]${NC} Bearer Token 인증 (Bootfactory)"
         echo ""
-        echo -e " ${CYAN}[0]${NC} 🔙 제품 선택으로 돌아가기"
+        echo -e "  ${CYAN}[0]${NC} 🔙 제품 선택으로 돌아가기"
         echo ""
         read -rp "Select> " env_choice
         env_choice="${env_choice//[[:space:]]/}"
