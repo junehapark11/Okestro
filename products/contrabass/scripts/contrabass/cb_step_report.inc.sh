@@ -144,6 +144,102 @@ _cb_step_batch_message() {
   printf '%s' "$_m"
 }
 
+# 삭제 응답이 «대상 없음»(404·COMMON_NOT_FOUND 등)이면 0.
+_cb_step_response_is_resource_not_found() {
+  local http="${1:-}" resp="${2:-}"
+  local code biz_status data_msg ret_msg combined
+
+  if [[ "$http" == "404" ]]; then
+    return 0
+  fi
+
+  [[ -n "$resp" ]] || return 1
+
+  code=$(safe_jq '.returnCode // .status // empty' "$resp")
+  biz_status=$(safe_jq '.data.status // empty' "$resp")
+  data_msg=$(safe_jq '.data.message // empty' "$resp")
+  ret_msg=$(safe_jq '.returnMessage // empty' "$resp")
+  [[ "$code" == "null" ]] && code=""
+  [[ "$biz_status" == "null" ]] && biz_status=""
+  [[ "$data_msg" == "null" ]] && data_msg=""
+  [[ "$ret_msg" == "null" ]] && ret_msg=""
+
+  if [[ "$code" == "404" || "$biz_status" == "404" ]]; then
+    return 0
+  fi
+  if [[ "$data_msg" == "COMMON_NOT_FOUND" ]]; then
+    return 0
+  fi
+
+  combined="${ret_msg}$(_cb_step_batch_message "$resp")"
+  if [[ "${combined,,}" == *"could not be found"* || "${combined,,}" == *"does not exist"* || "${combined,,}" == *"not found"* ]]; then
+    return 0
+  fi
+
+  return 1
+}
+
+# not-found Note용 — «id : Type id …» 등 플랫폼 메시지 중복 식별자 정리.
+_cb_step_simplify_not_found_note() {
+  local msg="${1:-}"
+  local prefix rest
+
+  msg=$(printf '%s' "$msg" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  [[ -z "$msg" ]] && return 0
+
+  # 배치 errorMessageList: «실패 ID : 상세» — 상세에 동일 ID·이름이 있으면 상세만 사용.
+  if [[ "$msg" =~ ^([^:]+)[[:space:]]*:[[:space:]]*(.+)$ ]]; then
+    prefix="${BASH_REMATCH[1]}"
+    prefix="${prefix#"${prefix%%[![:space:]]*}"}"
+    prefix="${prefix%"${prefix##*[![:space:]]}"}"
+    rest="${BASH_REMATCH[2]}"
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    if [[ -n "$prefix" && "$rest" == *"$prefix"* ]]; then
+      msg="$rest"
+    fi
+  fi
+
+  # «Type UUID …»·«Keypair name not found» — 유형만 남기고 식별자 제거.
+  msg=$(printf '%s' "$msg" | sed -E \
+    -e 's/(Group type|Volume type|Security group|Group|Flavor|Port|Subnet|Network|Router) [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\1/g' \
+    -e 's/Keypair[[:space:]]+[^[:space:]]+[[:space:]]+not[[:space:]]+found/Keypair not found/g' \
+    -e 's/[[:space:]]+/ /g' -e 's/[[:space:]]+\././g')
+
+  printf '%s' "$msg"
+}
+
+# 삭제 단계: 대상 없음이면 SKIP 출력 후 0 (ids 정리 등 호출부 후속 처리용).
+_cb_delete_skip_if_resource_not_found() {
+  local http="${1:-}" resp="${2:-}"
+  local _msg="" _i=0
+  local -a _skip_args=()
+
+  if ! _cb_step_response_is_resource_not_found "$http" "$resp"; then
+    return 1
+  fi
+
+  _CB_DELETE_RESULT_PAIRS=()
+  if [[ "$(type -t CB_DELETE_RESOURCE_LINE_FN 2>/dev/null)" == function ]]; then
+    CB_DELETE_RESOURCE_LINE_FN
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  fi
+  while (( _i < ${#_CB_DELETE_RESULT_PAIRS[@]} )); do
+    _skip_args+=("${_CB_DELETE_RESULT_PAIRS[_i]}" "${_CB_DELETE_RESULT_PAIRS[_i + 1]}")
+    ((_i += 2))
+  done
+
+  _msg=$(_cb_step_batch_message "$resp")
+  [[ -z "$_msg" ]] && _msg=$(safe_jq '.returnMessage // empty' "$resp")
+  [[ "$_msg" == "null" ]] && _msg=""
+  _msg=$(_cb_step_simplify_not_found_note "$_msg")
+
+  _skip_args+=("Cause" "대상 리소스 없음 (이미 삭제됨)" "Action" "삭제 생략")
+  [[ -n "$_msg" ]] && _skip_args+=("Note" "$_msg")
+
+  cb_step_skip_here "${_skip_args[@]}"
+  return 0
+}
+
 # stderr에 JSON 응답을 이미 덤프했는지 (FAIL의 response 중복 방지).
 _cb_step_http_json_stderr_dumped() {
   [[ "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" == "1" ]]
@@ -815,6 +911,16 @@ cb_step_skip_missing_id_here() {
   cb_step_skip_here "Cause" "${_var} 없음" "Action" "$_action" "Note" "$_note"
 }
 
+# API 응답 «대상 없음» SKIP ($1=플랫폼 메시지 일부, 선택).
+cb_step_skip_resource_not_found_here() {
+  local _detail="${1:-}"
+  if [[ -n "$_detail" ]]; then
+    cb_step_skip_here "Cause" "대상 리소스 없음 (이미 삭제됨)" "Action" "삭제 생략" "Note" "$_detail"
+  else
+    cb_step_skip_here "Cause" "대상 리소스 없음 (이미 삭제됨)" "Action" "삭제 생략"
+  fi
+}
+
 # legacy delete: total/skip 증가 후 SKIP (호출 스크립트에 total·skip 변수 필요).
 cb_delete_skip_missing_id() {
   local tc="${1:--}" title="$2" var="$3" action="${4:-삭제 생략}"
@@ -878,6 +984,10 @@ cb_step_safe_curl_into() {
 
   if [[ "$http_code" =~ ^[0-9]{3}$ ]] && ((http_code >= 200 && http_code < 300)); then
     return 0
+  fi
+  if [[ "${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}" == "1" ]] && \
+     _cb_step_response_is_resource_not_found "$http_code" "$http_body"; then
+    return 1
   fi
   _cb_step_http_stderr_dump_failure "$desc" "$http_code" "$http_body" "$curl_stderr"
   return 1
@@ -954,20 +1064,36 @@ _cb_delete_batch_delete() {
   fi
 
   local resp http code succ failc
+  local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
+  export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
 
   if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${curl_opts[@]}" -X DELETE "$url" -d "$data"; then
+    if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
+      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      return 0
+    fi
     _cb_step_http_curl_non2xx_fail "${SAFE_CURL_HTTP_CODE:-?}" "$resp"
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     return 1
   fi
 
   http="${SAFE_CURL_HTTP_CODE:-?}"
 
   if [[ "$http" == "204" && -z "$resp" ]]; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: 204"
     return 0
   fi
 
+  if _cb_step_response_is_resource_not_found "$http" "$resp"; then
+    if _cb_delete_skip_if_resource_not_found "$http" "$resp"; then
+      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      return 0
+    fi
+  fi
+
   if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     return 1
   fi
 
@@ -976,21 +1102,25 @@ _cb_delete_batch_delete() {
   failc=$(safe_jq '.data.failedCount // -1' "$resp")
 
   if (( succ >= 1 && failc == 0 )); then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: ${code:-200}"
     return 0
   fi
   if [[ "$succ" -eq -1 && "$failc" -eq -1 ]] && cb_step_rc_ok "$code"; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: $code"
     return 0
   fi
   if (( succ == 0 && failc == 0 )); then
     cb_step_fail_reason_here "삭제 대상이 없거나 삭제 결과가 없습니다." \
       "HTTP: $http" "returnCode: ${code:-?}" "successCount: $succ" "failedCount: $failc"
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     return 1
   fi
 
   cb_step_fail_reason_here "응답에서 삭제 결과를 판별할 수 없습니다 (실제 삭제 여부 확인 필요)." \
     "HTTP: $http" "returnCode: ${code:-?}" "successCount: $succ" "failedCount: $failc"
+  [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
   return 1
 }
 
@@ -1002,25 +1132,42 @@ _cb_delete_put_ok() {
 
   local -a extra_pass=("$@")
   local resp http rc msg
+  local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
+  export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
 
   if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X PUT "$url" -d "$data"; then
+    if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
+      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      return 0
+    fi
     _cb_step_http_curl_non2xx_fail "${SAFE_CURL_HTTP_CODE:-?}" "$resp"
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     return 1
   fi
 
   http="${SAFE_CURL_HTTP_CODE:-?}"
 
   if [[ "$http" == "204" && -z "$resp" ]]; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: 204" "${extra_pass[@]}"
     return 0
   fi
 
+  if _cb_step_response_is_resource_not_found "$http" "$resp"; then
+    if _cb_delete_skip_if_resource_not_found "$http" "$resp"; then
+      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      return 0
+    fi
+  fi
+
   if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     return 1
   fi
 
   rc=$(safe_jq '.returnCode // .status // empty' "$resp")
   if cb_step_rc_ok "$rc"; then
+    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: ${rc:-200}" "${extra_pass[@]}"
     return 0
   fi
@@ -1028,6 +1175,7 @@ _cb_delete_put_ok() {
   msg=$(_cb_step_batch_message "$resp")
   [[ -z "$msg" ]] && msg="—"
   cb_step_fail_return_code_here "$http" "${rc:-?}" "$msg"
+  [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
   return 1
 }
 
