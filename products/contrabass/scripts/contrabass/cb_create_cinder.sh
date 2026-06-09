@@ -19,6 +19,10 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 폴링 간격·시도 횟수 (env 로 덮어쓰기 가능; 0 이하는 기본값)
 _cinder_poll_positive_int() {
   local val="${1:-}" default="${2:-1}"
@@ -181,19 +185,25 @@ create_cinder_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  # stdout 을 로그에 tee (fd 3 = 화면용 원본 stdout)
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin cinder
+  fi
 
   # 사전조건 ids·필수 OpenStack env
   cb_resolve_volume_type_from_precondition
 
   cb_step_require_env_vars "Cinder 사전조건" \
     FLAVOR_ID DHCP_NETWORK_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || {
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_log_restore_stdout
     return 1
   }
@@ -987,6 +997,10 @@ create_cinder_resources() {
   try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
   try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
   try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 }

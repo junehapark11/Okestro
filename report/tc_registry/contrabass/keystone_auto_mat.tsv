@@ -1,0 +1,7 @@
+automation_id	tc_id	tc_name
+AT-CON-KEY-001	INT-CON-046	프로젝트 생성 (POST)
+AT-CON-KEY-002	INT-CON-046	프로젝트 쿼터 조회 (GET)
+AT-CON-KEY-003	INT-CON-046	프로젝트 쿼터 수정 (인스턴스 수: 1로 제한) (PUT)
+AT-CON-KEY-004	INT-CON-046	쿼터 테스트 보안 그룹 생성 (POST)
+AT-CON-KEY-005	INT-CON-046	첫 번째 인스턴스 생성 (POST)
+AT-CON-KEY-006	INT-CON-046	두 번째 인스턴스 생성 (쿼터 초과 예상) (POST)
