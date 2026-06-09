@@ -1,0 +1,6 @@
+automation_id	tc_id	tc_name
+AT-CON-SWIFT-011	INT-CON-057	볼륨 백업 스케줄 삭제 (DELETE)
+AT-CON-SWIFT-012	INT-CON-057	복원된 인스턴스 삭제 (DELETE)
+AT-CON-SWIFT-013	INT-CON-057	Swift 원본 인스턴스 삭제 (DELETE)
+AT-CON-SWIFT-014	INT-CON-057	복원된 볼륨 삭제 (DELETE)
+AT-CON-SWIFT-015	INT-CON-057	볼륨 백업 삭제 (수동 백업) (DELETE)

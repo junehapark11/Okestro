@@ -19,6 +19,10 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 create_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -29,13 +33,16 @@ create_keystone_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  # stdout → 로그 tee, fd 3 은 종료 시 요약 출력용
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin keystone
+  fi
 
   TS=$(date +%y%m%d%H%M%S)
   prefix="$(cb_res_prefix)"
@@ -46,6 +53,9 @@ create_keystone_resources() {
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "-" "$CB_CREATE_TITLE_KEYSTONE" "ids 파일이 없습니다." \
       "File" "$(basename "$IDS_FILE")" "Hint" "사전조건을 먼저 실행하세요."
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_read_enter_to_continue
     return 1
   fi
@@ -61,6 +71,9 @@ create_keystone_resources() {
 
   cb_step_require_env_vars "Keystone 쿼터 테스트" \
     FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || {
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_read_enter_to_continue
     return 1
   }
@@ -473,6 +486,10 @@ create_keystone_resources() {
   try_step "INT-CON-046" "쿼터 테스트 보안 그룹 생성" create_quota_security_group
   try_step "INT-CON-046" "첫 번째 인스턴스 생성" create_first_instance
   try_step "INT-CON-046" "두 번째 인스턴스 생성 (쿼터 초과 예상)" create_second_instance
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_KEYSTONE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

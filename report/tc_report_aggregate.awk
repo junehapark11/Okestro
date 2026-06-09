@@ -44,8 +44,12 @@ NR == 1 { next }
 
     if (result == "FAIL") {
         tc_any_fail[tc_id] = 1
-        if (!(tc_id in tc_first_fail_note) || tc_first_fail_note[tc_id] == "")
-            tc_first_fail_note[tc_id] = note
+        if (note != "") {
+            if (tc_fail_notes[tc_id] != "")
+                tc_fail_notes[tc_id] = tc_fail_notes[tc_id] "; " note
+            else
+                tc_fail_notes[tc_id] = note
+        }
         # final: 실패한 스텝의 tc_name 사용 (접미사는 final_tc_name_strip_suffix 에서 제거)
         if (!(tc_id in tc_fail_name) || tc_fail_name[tc_id] == "")
             tc_fail_name[tc_id] = tc_name
@@ -117,7 +121,7 @@ END {
             atcol = tc_fail_ats[tid]
             if (atcol == "")
                 atcol = "(automation_id 미상)"
-            nnote = tc_first_fail_note[tid]
+            nnote = tc_fail_notes[tid]
         } else {
             res = "PASS"
             atcol = ""

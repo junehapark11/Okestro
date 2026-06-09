@@ -19,6 +19,10 @@ fi
 source "$SCRIPT_DIR/cb_step_common.sh"
 source "$SCRIPT_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 양의 정수면 그대로, 아니면 기본값 반환
 _swift_poll_positive_int() {
   local val="${1:-}" default="${2:-1}"
@@ -66,12 +70,16 @@ create_swift_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
   source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin swift
+  fi
 
   TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"
@@ -84,6 +92,9 @@ create_swift_resources() {
   # 사전조건 env 검증
   cb_step_require_env_vars "Swift 사전조건" \
     FLAVOR_ID DHCP_NETWORK_ID SG_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || {
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_log_restore_stdout
     return 1
   }
@@ -549,6 +560,10 @@ create_swift_resources() {
   try_step "INT-CON-043" "복원된 볼륨 AVAILABLE 대기" wait_restored_volume_available
   try_step "INT-CON-043" "복원된 볼륨으로 인스턴스 생성" create_instance_from_restored_volume
   try_step "INT-CON-043" "복원된 인스턴스 ACTIVE 대기" wait_restored_instance_active
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_SWIFT" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
