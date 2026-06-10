@@ -83,9 +83,9 @@ _cb_barbican_query_lb_status() {
 # LB ACTIVE 미충족 시 삭제 중단 안내
 _cb_barbican_abort_delete_lb_not_active() {
   echo ""
-  ui_divider double --color red
-  echo "⛔ Barbican 삭제를 중단합니다."
-  ui_divider double --color red
+  ui_divider double
+  echo -e "${RED}⛔ Barbican 삭제를 중단합니다.${NC}"
+  ui_divider double
   echo ""
   echo "   원인: 삭제 대상 로드밸런서 중 ACTIVE 상태가 아닌 항목이 있음"
   echo "   조치: 삭제 대상 로드밸런서가 모두 ACTIVE 상태가 된 후 재실행주세요"
@@ -184,7 +184,7 @@ _cb_barbican_del_batch() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_barbican_deleted_resource_line "" "$name" "$rid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_BARBICAN}" "${id_vars[@]}"
     fi
     if [[ "$instance_wait" == 1 ]]; then
       echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
@@ -260,18 +260,12 @@ delete_barbican_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
-
-  # ids 동일 키 중복 시 마지막 export만 env 반영
-  local _qk _l
-  for _qk in BARBICAN_INSTANCE1_ID BARBICAN_INSTANCE1_NAME BARBICAN_INSTANCE2_ID BARBICAN_INSTANCE2_NAME \
-    BARBICAN_LOAD_BALANCER_ID BARBICAN_LB_NAME \
-    BARBICAN_SECRET_ID BARBICAN_SECRET_NAME; do
-    _l=$(grep "^export ${_qk}=" "$IDS_FILE" 2>/dev/null | tail -1) || continue
-    [[ -z "$_l" ]] && continue
-    eval "${_l#export }"
-  done
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_BARBICAN}"; then
+    cb_step_fail_reason "-" "$CB_DELETE_TITLE_BARBICAN" "ids에 Barbican 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Barbican 생성을 먼저 실행하세요."
+    cb_step_read_enter_to_continue
+    return 1
+  fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Barbican 리소스 삭제 실행 중 — cb_delete_barbican.sh"
   ui_divider thick
@@ -293,9 +287,7 @@ delete_barbican_resources() {
   try_step "INT-CON-057" "SSL 로드밸런서 삭제" delete_barbican_load_balancer
   try_step "INT-CON-057" "SSL 인증서 Secret 삭제" delete_barbican_secret
 
-  if (( fail == 0 )); then
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Barbican 리소스 (단계 성공 시 기록)"
-  fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_BARBICAN}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_BARBICAN" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

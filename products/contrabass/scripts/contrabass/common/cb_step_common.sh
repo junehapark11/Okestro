@@ -1,17 +1,12 @@
 #!/bin/bash
-# cb_step_common.sh — 생성·삭제 시나리오 공통 (로그 tee·요약·ids). 선행: cb_common.sh, lib/ui.sh
+# 생성·삭제 시나리오 공통 (로그 tee·요약·ids). 선행: cb_common.sh, lib/ui.sh
 
-# 자동화 리소스 이름 접두사 반환 (기본 CB_RES_PREFIX 또는 bqa-)
+# 리소스 이름 접두사 (CB_RES_PREFIX 또는 bqa-)
 cb_res_prefix() {
   printf '%s' "${CB_RES_PREFIX:-bqa-}"
 }
 
-# 접두사를 붙인 리소스 이름 반환
-cb_res_name() {
-  printf '%s%s' "$(cb_res_prefix)" "$1"
-}
-
-# 로그 파일에 [INIT]/[RUN] 헤더와 구분선 기록
+# 로그 파일 [INIT]/[RUN] 헤더 기록
 cb_step_log_init() {
   local log_file="$1" _log_ts
   _log_ts=$(date '+%Y-%m-%d %H:%M:%S')
@@ -25,11 +20,11 @@ cb_step_log_init() {
   ui_divider thin >> "$log_file"
 }
 
-# tee 리다이렉트 활성 여부
+# tee 로그 fd·활성 플래그
 CB_STEP_LOG_TEE_ACTIVE=
 CB_STEP_LOG_FILE=
 
-# 로그 파일에서 ANSI 이스케이프·캐리지리턴 제거 (lib/logger.sh end_logging 과 동일)
+# 로그 파일 ANSI·CR 제거
 _cb_step_log_strip_ansi() {
   local log_file="${1:-}"
   [[ -n "$log_file" && -f "$log_file" ]] || return 0
@@ -48,7 +43,7 @@ _cb_step_log_strip_ansi() {
   fi
 }
 
-# stdout을 로그·터미널에 tee ($2=stderr 이면 stderr도 로그에 tee, 아니면 stderr는 터미널만)
+# stdout/stderr tee 시작 ($2=stderr 이면 stderr도 로그)
 cb_step_log_open() {
   local log_file="${1:?log file}"
   local _tee_stderr="${2:-}"
@@ -69,7 +64,7 @@ cb_step_log_open() {
   trap 'cb_step_log_restore_stdout' INT TERM
 }
 
-# stdout·stderr를 fd 3·4(원래 터미널)로 복원 후 로그에서 ANSI 제거
+# tee 종료·stdout/stderr 복원
 cb_step_log_restore_stdout() {
   trap - INT TERM 2>/dev/null || true
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" != "1" ]] && return 0
@@ -85,7 +80,7 @@ cb_step_log_restore_stdout() {
   fi
 }
 
-# 테스트 중 쌓인 터미널·stdin 입력 줄 제거 (메뉴 read 가 빈 Select 로 연속 실행되는 것 방지)
+# stdin/tty 잔여 입력 비우기
 _cb_step_tty_drain_pending() {
   local _line
   if [[ -r /dev/tty ]]; then
@@ -94,7 +89,7 @@ _cb_step_tty_drain_pending() {
   while IFS= read -r -t 0.001 _line 2>/dev/null; do :; done
 }
 
-# 터미널에서 프롬프트 출력 후 한 줄 입력 ($2=변수명, 기본 REPLY)
+# 터미널 프롬프트 한 줄 입력
 cb_step_read_prompt() {
   local prompt="$1" var="${2:-REPLY}"
   if [[ -r /dev/tty ]]; then
@@ -105,7 +100,7 @@ cb_step_read_prompt() {
   fi
 }
 
-# 시나리오 종료 후 Enter 대기 (배치 중간은 생략, CB_BATCH_FINAL_STEP=1 만 대기)
+# Enter 대기 (배치 중간 단계는 생략)
 _cb_step_pause_for_menu() {
   local prompt="${1:-Press Enter to continue... }"
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
@@ -123,19 +118,19 @@ _cb_step_pause_for_menu() {
   fi
 }
 
-# env 오류 등 조기 종료 시 메뉴 복귀용 Enter (tee 활성이면 먼저 복구)
+# 조기 종료 후 Enter 대기
 cb_step_read_enter_to_continue() {
   _cb_step_pause_for_menu "${1:-Press Enter to continue... }"
 }
 
-# 시나리오 마지막: 요약 출력 → tee 복구 → Enter
+# 요약 출력·tee 복구·Enter
 cb_step_log_finish_with_summary() {
   cb_step_emit_summary "$@"
   cb_step_log_restore_stdout
   _cb_step_pause_for_menu
 }
 
-# 결과 요약용 thick 구분선 (ui_divider 없으면 ASCII 대체)
+# thick 구분선
 _cb_step_divider_thick() {
   if declare -F ui_divider >/dev/null 2>&1; then
     ui_divider thick
@@ -144,7 +139,7 @@ _cb_step_divider_thick() {
   fi
 }
 
-# try_step 집계 결과 블록 ($1~6: 시작시각·표시시각·제목·total·pass·fail, $7 skip, 이후 실패 step명)
+# try_step 집계 결과 요약
 cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"
   local total="$4" success="$5" fail="$6"
@@ -193,104 +188,179 @@ cb_step_emit_summary() {
   echo ""
 }
 
-# 파일·stdin 줄 역순 출력 (tac 없으면 awk)
-_cb_ids_tac() {
-  if [[ $# -gt 0 ]]; then
-    if command -v tac >/dev/null 2>&1; then
-      tac "$1"
-    else
-      awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}' "$1"
-    fi
-  elif command -v tac >/dev/null 2>&1; then
-    tac
-  else
-    awk '{a[NR]=$0} END{for(i=NR;i>=1;i--) print a[i]}'
-  fi
-}
+# ids.contrabass.env 섹션 헤더 marker
+CB_IDS_SECTION_MARKER_PRECONDITIONS='사전조건 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_NOVA='Nova 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_CINDER='Cinder 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_KEYSTONE='Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_SWIFT='Swift 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_OCTAVIA='Octavia 리소스 (단계 성공 시 기록)'
+CB_IDS_SECTION_MARKER_BARBICAN='Barbican 리소스 (단계 성공 시 기록)'
 
-# ids 파일에서 지정 변수별 마지막 export 한 줄 제거 후 셸 변수 unset
-cb_ids_remove_last_exports_for_vars() {
-  local ids_file="${1:-}"
-  shift
-  [[ -n "$ids_file" && -f "$ids_file" ]] || return 0
-  [[ $# -gt 0 ]] || return 0
-  local _tmp
-  local -a _vnames=("$@")
-  _tmp="$(mktemp "${ids_file}.cb_ids_rmlast.XXXXXX" 2>/dev/null)" || _tmp="${ids_file}.cb_ids_rmlast.$$"
-  _cb_ids_tac "$ids_file" | awk -v vargs="$*" '
-    BEGIN {
-      n = split(vargs, va, /[[:space:]]+/)
-      for (i = 1; i <= n; i++) {
-        if (length(va[i]) > 0) need[va[i]] = 1
-      }
-    }
-    {
-      matched = 0
-      for (i = 1; i <= n; i++) {
-        v = va[i]
-        if (length(v) < 1) continue
-        if (need[v] != 1) continue
-        if (index($0, "export " v "=") == 1) {
-          need[v] = 0
-          matched = 1
-          break
-        }
-      }
-      if (!matched) print
-    }
-  ' | _cb_ids_tac > "$_tmp"
-  mv -f "$_tmp" "$ids_file"
-  for _v in "${_vnames[@]}"; do
-    unset -v "$_v" 2>/dev/null || true
-  done
-}
-
-# ids에서 export 없는 섹션의 구분선·제목·앞 빈 줄 제거 ($2: 섹션 marker 문자열)
-cb_ids_cleanup_empty_section_headers() {
-  local f="${1:-}" marker="${2:-}"
-  [[ -n "$f" && -f "$f" && -n "$marker" ]] || return 0
-  local _tmp
-  _tmp="$(mktemp "${f}.cb_ids_hdr.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_ids_hdr.$$"
-  awk -v marker="$marker" '
+# 최신 ids 섹션 awk (action: extract|rewrite|cleanup_if_empty)
+_cb_ids_section_awk() {
+  local f="${1:?ids file}" marker="${2:?section marker}" action="${3:?action}"
+  shift 3
+  awk -v marker="$marker" -v action="$action" -v vargs="$*" '
     function is_sep(l) { return (l ~ /^#[[:space:]]+-{20,}[[:space:]]*$/) }
     function is_title(l) { return (index(l, "#") == 1 && index(l, marker) > 0) }
-    { buf[++n] = $0 }
-    END {
-      if (n < 1) exit 0
-      for (i = 1; i <= n; i++) del[i] = 0
-      for (t = 1; t <= n; t++) {
-        if (!is_title(buf[t]) || t < 2 || !is_sep(buf[t - 1])) continue
-        nextsep = 0
-        for (j = t + 1; j <= n; j++) {
-          if (is_sep(buf[j])) { nextsep = j; break }
-        }
-        end = (nextsep > 0 ? nextsep - 1 : n)
-        has = 0
-        for (j = t + 1; j <= end; j++) {
-          if (index(buf[j], "export ") == 1) { has = 1; break }
-        }
-        if (has) continue
-        del[t] = 1
-        del[t - 1] = 1
-        if (t >= 3 && buf[t - 2] == "") del[t - 2] = 1
-      }
-      outc = 0
-      for (i = 1; i <= n; i++) if (!del[i]) out[++outc] = buf[i]
+    function trim_print_out(out, outc,   a, b, i) {
       a = 1
       while (a <= outc && out[a] == "") a++
       b = outc
       while (b >= a && out[b] == "") b--
-      if (a > b) exit 0
+      if (a > b) return
       for (i = a; i <= b; i++) print out[i]
     }
-  ' "$f" > "$_tmp"
+    BEGIN {
+      if (action == "rewrite") {
+        nv = split(vargs, va, /[[:space:]]+/)
+        for (i = 1; i <= nv; i++) {
+          if (length(va[i]) > 0) drop[va[i]] = 1
+        }
+      }
+    }
+    { buf[++n] = $0 }
+    END {
+      if (n < 1) {
+        if (action == "extract") exit 1
+        exit 0
+      }
+      last_start = 0
+      for (i = 1; i <= n; i++) {
+        if (is_title(buf[i]) && i >= 2 && is_sep(buf[i - 1]))
+          last_start = i
+      }
+      last_end = n
+      if (last_start >= 1) {
+        for (j = last_start + 1; j <= n; j++) {
+          if (is_sep(buf[j])) {
+            last_end = j - 1
+            break
+          }
+        }
+      }
+      if (action == "extract") {
+        if (last_start < 1) exit 1
+        found = 0
+        for (j = last_start + 1; j <= last_end; j++) {
+          if (buf[j] ~ /^export[[:space:]]+/) {
+            print buf[j]
+            found = 1
+          }
+        }
+        if (found) exit 0
+        exit 1
+      }
+      if (action == "rewrite") {
+        if (last_start < 1) {
+          for (i = 1; i <= n; i++) print buf[i]
+          exit 0
+        }
+        for (i = 1; i <= n; i++) {
+          if (i > last_start && i <= last_end) {
+            line = buf[i]
+            if (line ~ /^export[[:space:]]+/) {
+              skip = 0
+              for (v in drop) {
+                if (index(line, "export " v "=") == 1) {
+                  skip = 1
+                  break
+                }
+              }
+              if (skip) continue
+            }
+          }
+          print buf[i]
+        }
+        exit 0
+      }
+      if (action == "cleanup_if_empty") {
+        if (last_start < 1) {
+          for (i = 1; i <= n; i++) print buf[i]
+          exit 0
+        }
+        has = 0
+        for (j = last_start + 1; j <= last_end; j++) {
+          if (buf[j] ~ /^export[[:space:]]+/) {
+            has = 1
+            break
+          }
+        }
+        for (i = 1; i <= n; i++) del[i] = 0
+        if (!has) {
+          del[last_start] = 1
+          del[last_start - 1] = 1
+          if (last_start >= 3 && buf[last_start - 2] == "") del[last_start - 2] = 1
+          for (j = last_start + 1; j <= last_end; j++) del[j] = 1
+        }
+        outc = 0
+        for (i = 1; i <= n; i++) if (!del[i]) out[++outc] = buf[i]
+        trim_print_out(out, outc)
+        exit 0
+      }
+      exit 1
+    }
+  ' "$f"
+}
+
+# ids 임시 파일 반영 후 변수 unset
+_cb_ids_apply_tmp_and_unset() {
+  local ids_file="$1" _tmp="$2"
+  shift 2
+  mv -f "$_tmp" "$ids_file"
+  local _v
+  for _v in "$@"; do
+    unset -v "$_v" 2>/dev/null || true
+  done
+}
+
+# 최신 섹션 export를 셸에 eval ($1=파일 $2=marker)
+cb_ids_source_latest_section() {
+  local f="${1:?ids file}" marker="${2:?section marker}"
+  [[ -f "$f" ]] || return 1
+  local _lines _line _n=0
+  _lines="$(_cb_ids_section_awk "$f" "$marker" extract)" || return 1
+  while IFS= read -r _line || [[ -n "$_line" ]]; do
+    [[ "$_line" =~ ^export[[:space:]]+ ]] || continue
+    # shellcheck source=/dev/null
+    eval "$_line"
+    _n=$((_n + 1))
+  done <<< "$_lines"
+  [[ $_n -gt 0 ]]
+}
+
+# 최신 섹션에서 지정 export 제거
+cb_ids_remove_from_latest_section() {
+  local ids_file="${1:-}" marker="${2:-}"
+  shift 2
+  [[ -n "$ids_file" && -f "$ids_file" && -n "$marker" ]] || return 0
+  [[ $# -gt 0 ]] || return 0
+  local _tmp
+  local -a _vnames=("$@")
+  _tmp="$(mktemp "${ids_file}.cb_ids_rmsec.XXXXXX" 2>/dev/null)" || _tmp="${ids_file}.cb_ids_rmsec.$$"
+  _cb_ids_section_awk "$ids_file" "$marker" rewrite "${_vnames[@]}" > "$_tmp"
+  _cb_ids_apply_tmp_and_unset "$ids_file" "$_tmp" "${_vnames[@]}"
+}
+
+# 최신 섹션 export 없으면 헤더·구분선 제거
+cb_ids_cleanup_latest_section_if_empty() {
+  local f="${1:-}" marker="${2:-}"
+  [[ -n "$f" && -f "$f" && -n "$marker" ]] || return 0
+  local _tmp
+  _tmp="$(mktemp "${f}.cb_ids_latest_empty.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_ids_latest_empty.$$"
+  _cb_ids_section_awk "$f" "$marker" cleanup_if_empty > "$_tmp"
   mv -f "$_tmp" "$f"
 }
 
-# ids.contrabass.env 에 기록된 사전조건 공유 변수를 셸에 재적용 (Keystone 등이 SG_NAME 등을 덮어쓴 뒤 복구)
+# 최신 사전조건 블록 셸 재적용 (다른 스크립트가 덮어쓴 변수 복구)
 cb_reload_precondition_shared_ids() {
   local f="${IDS_FILE:-}"
   [[ -f "$f" ]] || return 0
+  if cb_ids_source_latest_section "$f" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"; then
+    return 0
+  fi
+  # 섹션 헤더 없는 ids: 변수별 마지막 export
   local -a _keys=(
     SG_ID SG_NAME FLAVOR_ID FLAVOR_NAME KEYPAIR_NAME
     DHCP_NETWORK_ID DHCP_NETWORK_NAME STATIC_NETWORK_ID STATIC_NETWORK_NAME
@@ -298,27 +368,24 @@ cb_reload_precondition_shared_ids() {
     MIG_FLAVOR_ID MIG_FLAVOR_NAME NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
     ROUTER_ID ROUTER_NAME PORT_ID PORT_NAME STATIC_PORT_IP ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
     QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
+    VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME VOLUME_GROUP_ID VOLUME_GROUP_NAME
+    CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
   )
   local k line
   for k in "${_keys[@]}"; do
-    line=$(grep -m1 -E "^export[[:space:]]+${k}=" "$f" 2>/dev/null) || continue
+    line=$(grep "^export ${k}=" "$f" 2>/dev/null | tail -1) || continue
+    [[ -z "$line" ]] && continue
     # shellcheck source=/dev/null
     eval "$line"
   done
 }
 
-# CUSTOMER 볼륨 타입 없으면 QA·사전조건 값으로 VOLUME_TYPE_* export
+# CUSTOMER 없으면 QA 사전조건으로 VOLUME_TYPE_* 설정
 cb_resolve_volume_type_from_precondition() {
   if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
     if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then
       export CUSTOMER_VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
       export CUSTOMER_VOLUME_TYPE_NAME="${VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
-    fi
-  fi
-  if [[ -z "${QA_VOLUME_TYPE_ID:-}" || "$QA_VOLUME_TYPE_ID" == "null" ]]; then
-    if [[ -n "${PRECONDITION_VOLUME_TYPE_ID:-}" && "$PRECONDITION_VOLUME_TYPE_ID" != "null" ]]; then
-      export QA_VOLUME_TYPE_ID="$PRECONDITION_VOLUME_TYPE_ID"
-      export QA_VOLUME_TYPE_NAME="${PRECONDITION_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID}"
     fi
   fi
 
@@ -327,8 +394,8 @@ cb_resolve_volume_type_from_precondition() {
       export VOLUME_TYPE_ID="$QA_VOLUME_TYPE_ID"
       export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
       if [[ "${CB_RESOLVE_VOLUME_TYPE_QUIET:-}" != "1" ]]; then
-        echo "ℹ️  CUSTOMER 볼륨 타입 미지정"
-        echo "   → QA 사전조건 볼륨 타입 사용: ${VOLUME_TYPE_NAME} (${VOLUME_TYPE_ID})"
+        echo "ℹ️ CUSTOMER 볼륨 타입 미지정"
+        echo "✅ QA 사전조건 볼륨 타입 사용: ${VOLUME_TYPE_NAME} (${VOLUME_TYPE_ID})"
         echo ""
       fi
     fi

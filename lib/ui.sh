@@ -1,12 +1,14 @@
 #!/bin/bash
 # 공통 UI: 색상, 구분선, preview_secret, print_header, ui_auth_context_label
 
+# 중복 source 방지
 if [[ "${LIB_UI_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export LIB_UI_LOADED="true"
 export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
 
+# lib/VERSION 첫 줄 → SCRIPT_VERSION
 _ui_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "$_ui_dir/VERSION" ]]; then
   _v=$(sed -n '/^[0-9]/p' "$_ui_dir/VERSION" | head -1 | sed 's/[[:space:]#].*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -14,6 +16,7 @@ if [[ -f "$_ui_dir/VERSION" ]]; then
 fi
 unset -v _ui_dir _v
 
+# TTY·8색 이상일 때만 ENABLE_COLORS=true (미설정 시)
 if [[ -z "${ENABLE_COLORS:-}" ]]; then
   ENABLE_COLORS="false"
   if [[ -t 1 ]] && command -v tput >/dev/null 2>&1; then
@@ -24,8 +27,8 @@ if [[ -z "${ENABLE_COLORS:-}" ]]; then
   fi
 fi
 
+# ANSI 색상 export ($'…' 로 ESC; 비활성 시 빈 문자열)
 if [[ "$ENABLE_COLORS" == "true" ]]; then
-  # ANSI: $'…' 로 ESC 시퀀스로 저장 (일반 '…' 는 문자 그대로)
   export RED=$'\033[0;31m'
   export GREEN=$'\033[0;32m'
   export YELLOW=$'\033[1;33m'
@@ -36,18 +39,16 @@ if [[ "$ENABLE_COLORS" == "true" ]]; then
   export NC=$'\033[0m'
   export WHITE=$'\033[0;97m'
   export LIGHT_GRAY=$'\033[0;37m'
-  export LIGHT_RED=$'\033[1;91m'
-  export LIGHT_GREEN=$'\033[1;92m'
-  export LIGHT_YELLOW=$'\033[1;93m'
   export LIGHT_BLUE=$'\033[1;94m'
   export LIGHT_MAGENTA=$'\033[1;95m'
   export LIGHT_CYAN=$'\033[1;96m'
 else
   export RED='' GREEN='' YELLOW='' BLUE='' PURPLE='' CYAN='' BOLD='' NC=''
-  export WHITE='' LIGHT_GRAY='' LIGHT_RED='' LIGHT_GREEN='' LIGHT_YELLOW=''
+  export WHITE='' LIGHT_GRAY=''
   export LIGHT_BLUE='' LIGHT_MAGENTA='' LIGHT_CYAN=''
 fi
 
+# ui_divider 기본 스타일·너비·색
 export UI_DIVIDER_STYLE="${UI_DIVIDER_STYLE:-thick}"
 export UI_DIVIDER_CHAR="${UI_DIVIDER_CHAR:-}"
 export UI_DIVIDER_WIDTH="${UI_DIVIDER_WIDTH:-120}"
@@ -55,6 +56,7 @@ export UI_DIVIDER_WIDTH_MENU="${UI_DIVIDER_WIDTH_MENU:-52}"
 export UI_DIVIDER_WIDTH_SECTION="${UI_DIVIDER_WIDTH_SECTION:-76}"
 export UI_DIVIDER_COLOR="${UI_DIVIDER_COLOR:-blue}"
 
+# 색상 토큰(예: blue) → export 변수명(예: BLUE)
 _ui_color_var_from_token() {
   (
     shopt -s nocasematch 2>/dev/null || true
@@ -67,9 +69,6 @@ _ui_color_var_from_token() {
       cyan) echo CYAN ;;
       white) echo WHITE ;;
       gray|light_gray|light-gray) echo LIGHT_GRAY ;;
-      light_red) echo LIGHT_RED ;;
-      light_green) echo LIGHT_GREEN ;;
-      light_yellow) echo LIGHT_YELLOW ;;
       light_blue) echo LIGHT_BLUE ;;
       light_magenta) echo LIGHT_MAGENTA ;;
       light_cyan) echo LIGHT_CYAN ;;
@@ -78,6 +77,7 @@ _ui_color_var_from_token() {
   )
 }
 
+# 구분선 스타일 → 출력 문자
 _ui_divider_char_for_style() {
   case "${1:-thick}" in
     thin|ascii) printf '%s' '-' ;;
@@ -89,7 +89,7 @@ _ui_divider_char_for_style() {
   esac
 }
 
-# 가로 구분선. 인자: thin|dotted|light|thick|double, menu|section|숫자너비, --color [이름]. UI_DIVIDER_* 기본값.
+# 가로 구분선 (스타일·너비·--color)
 ui_divider() {
   local use_color=false
   local w=""
@@ -124,7 +124,7 @@ ui_divider() {
         ;;
     esac
   done
-  [[ -z "$w" ]] && w="${UI_DIVIDER_WIDTH:-100}"
+  [[ -z "$w" ]] && w="${UI_DIVIDER_WIDTH:-120}"
   local c=""
   if [[ -n "${UI_DIVIDER_CHAR:-}" ]]; then
     c="$UI_DIVIDER_CHAR"
@@ -140,17 +140,17 @@ ui_divider() {
   fi
 }
 
-# 비밀값 앞·뒤만 표시 (SECRET_PREVIEW_HEAD_LEN / SECRET_PREVIEW_TAIL_LEN).
+# 토큰·비밀값 앞뒤만 표시 (SECRET_PREVIEW_HEAD_LEN / TAIL_LEN)
 preview_secret() {
   local s="$1"
   if [[ -z "$s" ]]; then
     echo "(empty)"
     return
   fi
-  local h="${SECRET_PREVIEW_HEAD_LEN:-25}"
-  local t="${SECRET_PREVIEW_TAIL_LEN:-25}"
-  [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=25
-  [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=25
+  local h="${SECRET_PREVIEW_HEAD_LEN:-35}"
+  local t="${SECRET_PREVIEW_TAIL_LEN:-35}"
+  [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=35
+  [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=35
   local len=${#s}
   local max=$(( h + 3 + t ))
   if (( len <= max )); then
@@ -160,7 +160,7 @@ preview_secret() {
   fi
 }
 
-# 메뉴용: Token | Cookie | ? (ACCESS_TOKEN 우선, 없으면 AUTH_COOKIE)
+# 메뉴 인증 라벨 (ACCESS_TOKEN → Token, AUTH_COOKIE → Cookie)
 ui_auth_context_label() {
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then
     printf '%s' "Token"
@@ -171,6 +171,7 @@ ui_auth_context_label() {
   fi
 }
 
+# UI_TARGET_PRODUCT별 print_header 서브 타이틀
 _ui_sub_header_for_product() {
   case "${UI_TARGET_PRODUCT:-}" in
     CONTRABASS) echo "CONTRABASS API Test" ;;
@@ -182,6 +183,7 @@ _ui_sub_header_for_product() {
   esac
 }
 
+# 진입 배너 (제품·버전·서브 타이틀)
 print_header() {
   local suite="${UI_SUITE_TITLE:-API Automation Test Suite}"
   local supported="${UI_SUPPORTED_PRODUCTS:-CONTRABASS · VIOLA}"

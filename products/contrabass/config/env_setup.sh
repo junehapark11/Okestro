@@ -587,9 +587,9 @@ show_current_env() {
       local val="${!var}"
       
       if [[ -n "$val" ]]; then
-        if [[ ("$var" == "AUTH_COOKIE" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN") && ${#val} -gt 120 ]]; then
+        if [[ "$var" == "AUTH_COOKIE" || "$var" == "ACCESS_TOKEN" || "$var" == "REFRESH_TOKEN" ]]; then
           printf '  • %-*s : ' "$max_var_len" "$var"
-          echo -e "${PURPLE}${val:0:30}.......${val: -30}${NC}"
+          echo -e "${PURPLE}$(preview_secret "$val")${NC}"
         else
           printf '  • %-*s : ' "$max_var_len" "$var"
           echo -e "${PURPLE}${val}${NC}"
@@ -609,7 +609,7 @@ show_current_env() {
     done
     if [[ "$has_cookie_or_token" == true ]]; then
       echo ""
-      echo "ℹ️  참고: AUTH_COOKIE/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 30자, 뒤 30자로 일부 표시됩니다."
+      echo "ℹ️  참고: AUTH_COOKIE/ACCESS_TOKEN/REFRESH_TOKEN 값은 앞 ${SECRET_PREVIEW_HEAD_LEN}자, 뒤 ${SECRET_PREVIEW_TAIL_LEN}자로 일부 표시됩니다."
     fi
   )
 }
@@ -844,7 +844,9 @@ input_env_values() {
       for ((j=0; j<i; j++)); do
         local completed_var="${vars[$j]}"
         local completed_val=$(get_env_var "$completed_var")
-        if [[ ${#completed_val} -gt 160 ]]; then
+        if [[ "$completed_var" == "AUTH_COOKIE" || "$completed_var" == "ACCESS_TOKEN" || "$completed_var" == "REFRESH_TOKEN" ]]; then
+          completed_val="$(preview_secret "$completed_val")"
+        elif [[ ${#completed_val} -gt 160 ]]; then
           completed_val="${completed_val:0:157}..."
         fi
         printf "   ✓ %-18s: " "$completed_var"

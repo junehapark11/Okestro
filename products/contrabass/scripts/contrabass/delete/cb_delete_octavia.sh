@@ -84,9 +84,9 @@ _cb_octavia_query_lb_status() {
 # LB ACTIVE 미충족 시 삭제 중단 안내 (preflight에서 조회·출력한 상태 목록 참조)
 _cb_octavia_abort_delete_lb_not_active() {
   echo ""
-  ui_divider double --color red
-  echo "⛔ Octavia 삭제를 중단합니다."
-  ui_divider double --color red
+  ui_divider double
+  echo -e "${RED}⛔ Octavia 삭제를 중단합니다.${NC}"
+  ui_divider double
   echo ""
   echo "   원인: 삭제 대상 로드밸런서 중 ACTIVE 상태가 아닌 항목이 있음"
   echo "   조치: 삭제 대상 로드밸런서가 모두 ACTIVE 상태가 된 후 재실행주세요"
@@ -207,7 +207,7 @@ _cb_octavia_del_batch() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_octavia_deleted_resource_line "" "$name" "$rid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}" "${id_vars[@]}"
     fi
     if [[ "$instance_wait" == 1 ]]; then
       echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
@@ -293,19 +293,12 @@ delete_octavia_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
-
-  # 동일 export 키가 여러 번 있으면 파일에서 마지막 값만 사용
-  local _qk _l
-  for _qk in OCTAVIA_INSTANCE1_ID OCTAVIA_INSTANCE1_NAME OCTAVIA_INSTANCE2_ID OCTAVIA_INSTANCE2_NAME \
-    OCTAVIA_INSTANCE3_ID OCTAVIA_INSTANCE3_NAME \
-    LOAD_BALANCER_ID LB_NAME THRESHOLD_LOAD_BALANCER_ID LB_NAME2 \
-    OCTAVIA_INSTANCE1_IP OCTAVIA_INSTANCE2_IP OCTAVIA_INSTANCE3_IP; do
-    _l=$(grep "^export ${_qk}=" "$IDS_FILE" 2>/dev/null | tail -1) || continue
-    [[ -z "$_l" ]] && continue
-    eval "${_l#export }"
-  done
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}"; then
+    cb_step_fail_reason "-" "$CB_DELETE_TITLE_OCTAVIA" "ids에 Octavia 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Octavia 생성을 먼저 실행하세요."
+    cb_step_read_enter_to_continue
+    return 1
+  fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Octavia 리소스 삭제 실행 중 — cb_delete_octavia.sh"
   ui_divider thick
@@ -328,10 +321,7 @@ delete_octavia_resources() {
   try_step "INT-CON-057" "임계치용 로드밸런서 삭제 (LB 2)" delete_octavia_threshold_load_balancer
   try_step "INT-CON-057" "로드밸런서 삭제 (분산처리 LB)" delete_octavia_dist_load_balancer
 
-  # 실패 0건일 때만 빈 Octavia ids 섹션 헤더 제거
-  if (( fail == 0 )); then
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Octavia 리소스 (단계 성공 시 기록)"
-  fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_OCTAVIA" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

@@ -77,17 +77,12 @@ delete_keystone_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
-
-  # QUOTA_PROJECT_* — ids 에 동일 키가 여러 줄이면 마지막 export 만 env 에 반영
-  local _qk _l
-  for _qk in QUOTA_PROJECT_ID QUOTA_PROJECT_NAME QUOTA_SG_ID QUOTA_SG_NAME \
-    QUOTA_INSTANCE1_ID QUOTA_INSTANCE2_ID; do
-    _l=$(grep "^export ${_qk}=" "$IDS_FILE" 2>/dev/null | tail -1) || continue
-    [[ -z "$_l" ]] && continue
-    eval "${_l#export }"
-  done
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"; then
+    cb_step_fail_reason "-" "$CB_DELETE_TITLE_KEYSTONE" "ids에 Keystone 쿼터 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Keystone 생성을 먼저 실행하세요."
+    cb_step_read_enter_to_continue
+    return 1
+  fi
 
   # X-Project-Id 를 쿼터 테스트 프로젝트 ID 로 치환한 CURL_OPTS 복사본
   _cb_keystone_curl_opts_quota_project() {
@@ -135,7 +130,7 @@ delete_keystone_resources() {
       _cb_prec_deleted_resource_line "쿼터 테스트 인스턴스(배치)" "$_idlist" "$QUOTA_PROJECT_ID" "serverIds" "projectId"
     }
     if _cb_delete_batch_delete "$DOMAIN/compute/servers" "$instance_data" "${custom_curl_opts[@]}"; then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" \
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}" \
         QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
       return 0
     fi
@@ -166,7 +161,7 @@ delete_keystone_resources() {
       _cb_prec_deleted_resource_line "쿼터 테스트 보안 그룹" "$_gn" "$_gi" "Name" "ID"
     }
     if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" "$sg_data" "${custom_curl_opts[@]}"; then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_SG_ID QUOTA_SG_NAME
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}" QUOTA_SG_ID QUOTA_SG_NAME
       return 0
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -252,18 +247,18 @@ delete_keystone_resources() {
     fi
     if ((succ >= 1 && failc == 0)); then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${code:-200}"
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     if cb_step_rc_ok "$code"; then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: $code"
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     if [[ -z "$code" && "$succ" -eq -1 && "$failc" -eq -1 ]]; then
       _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: —" \
         "비고: 배치 카운트 없음 — HTTP 성공으로 간주"
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}" QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
       return 0
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -285,9 +280,7 @@ delete_keystone_resources() {
   try_step "INT-CON-057" "인스턴스 삭제 확인" verify_quota_instances_gone
   try_step "INT-CON-057" "쿼터 테스트용 프로젝트 삭제" delete_quota_project
 
-  if ((fail == 0)); then
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)"
-  fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

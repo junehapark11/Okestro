@@ -104,7 +104,7 @@ del_volume_group() {
   local _vn="${VOLUME_GROUP_NAME:-}" _vi="${VOLUME_GROUP_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group" "$_vn" "$_vi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-groups" "{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_ID VOLUME_GROUP_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" VOLUME_GROUP_ID VOLUME_GROUP_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -120,7 +120,7 @@ del_volume_group_type() {
   local _vn="${VOLUME_GROUP_TYPE_NAME:-}" _vi="${VOLUME_GROUP_TYPE_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group Type" "$_vn" "$_vi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-group-types" "{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -138,7 +138,7 @@ del_qa_volume_type_or_skip() {
     _cb_prec_deleted_resource_line "QA Volume Type" "${QA_VOLUME_TYPE_NAME:-}" "$_id" "Name" "ID"
   }
   if _cb_delete_batch_delete "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$_id\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -155,7 +155,7 @@ del_keypair() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "" "$_kn" "" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/keypairs" "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"; then
     rm -f "./${KEYPAIR_NAME}.pem"
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" KEYPAIR_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" KEYPAIR_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -171,7 +171,7 @@ del_flavor() {
   local _fn="${FLAVOR_NAME:-}" _fi="${FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" FLAVOR_ID FLAVOR_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" FLAVOR_ID FLAVOR_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -187,7 +187,7 @@ del_mig_flavor() {
   local _fn="${MIG_FLAVOR_NAME:-}" _fi="${MIG_FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Migration Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" MIG_FLAVOR_ID MIG_FLAVOR_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" MIG_FLAVOR_ID MIG_FLAVOR_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -203,7 +203,7 @@ del_nonstop_flavor() {
   local _fn="${NONSTOP_FLAVOR_NAME:-}" _fi="${NONSTOP_FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Non-Stop Flavor" "$_fn" "$_fi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -222,7 +222,7 @@ del_static_port() {
     [[ -n "${_px:-}" && "${_px}" != "null" ]] && cb_delete_result_pair "IP" "$_px"
   }
   if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$PORT_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" PORT_ID PORT_NAME STATIC_PORT_IP
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" PORT_ID PORT_NAME STATIC_PORT_IP
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -238,7 +238,7 @@ del_additional_static_port() {
   local _pn="${ADDITIONAL_PORT_NAME:-}" _pi="${ADDITIONAL_PORT_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "추가 STATIC Port" "$_pn" "$_pi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -296,7 +296,7 @@ del_router() {
   local _rn="${ROUTER_NAME:-}" _ri="${ROUTER_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Router" "$_rn" "$_ri" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" ROUTER_ID ROUTER_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" ROUTER_ID ROUTER_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -312,7 +312,7 @@ del_dhcp_subnet() {
   local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Subnet" "$_sn" "$_si" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" DHCP_SUBNET_ID DHCP_SUBNET_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" DHCP_SUBNET_ID DHCP_SUBNET_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -328,7 +328,7 @@ del_static_subnet() {
   local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Subnet" "$_sn" "$_si" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" STATIC_SUBNET_ID STATIC_SUBNET_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" STATIC_SUBNET_ID STATIC_SUBNET_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -344,7 +344,7 @@ del_dhcp_network() {
   local _nn="${DHCP_NETWORK_NAME:-}" _ni="${DHCP_NETWORK_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" DHCP_NETWORK_ID DHCP_NETWORK_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" DHCP_NETWORK_ID DHCP_NETWORK_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -360,7 +360,7 @@ del_static_network() {
   local _nn="${STATIC_NETWORK_NAME:-}" _ni="${STATIC_NETWORK_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" STATIC_NETWORK_ID STATIC_NETWORK_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" STATIC_NETWORK_ID STATIC_NETWORK_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -376,7 +376,7 @@ del_security_group() {
   local _gn="${SG_NAME:-}" _gi="${SG_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Security Group" "$_gn" "$_gi" "Name" "ID"; }
   if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" SG_ID SG_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" SG_ID SG_NAME
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -409,8 +409,13 @@ delete_preconditions_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"; then
+    cb_step_fail_reason "INT-CON-057" "사전조건 리소스 삭제" \
+      "ids에 사전조건 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "사전조건 생성을 먼저 실행하세요."
+    cb_step_log_restore_stdout
+    return 1
+  fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }사전조건 리소스 삭제 실행 중 — cb_delete_preconditions.sh"
   ui_divider thick
@@ -437,10 +442,10 @@ delete_preconditions_resources() {
   try_step "INT-CON-057" "Security Group 삭제" del_security_group
 
   if [[ $fail -eq 0 ]]; then
-    # 성공 시에만 CUSTOMER 볼륨 타입 export 제거·빈 사전조건 블록 헤더 정리
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "사전조건 리소스 (단계 성공 시 기록)"
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" \
+      CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
   fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 

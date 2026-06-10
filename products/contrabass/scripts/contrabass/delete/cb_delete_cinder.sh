@@ -196,7 +196,7 @@ _cinder_del_compute_server() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_cinder_deleted_resource_line "" "$name" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" "${id_vars[@]}"
     fi
     echo -n "⏳ 인스턴스 삭제 대기 중..."
     sleep 10
@@ -233,7 +233,7 @@ _cinder_del_volume_after_available() {
       return 1
     fi
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" "${id_vars[@]}"
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
@@ -268,7 +268,7 @@ del_cinder_volume_snapshot() {
       unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
       return 1
     fi
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" CINDER_VOLUME_SNAPSHOT_ID CINDER_VOLUME_SNAPSHOT_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" CINDER_VOLUME_SNAPSHOT_ID CINDER_VOLUME_SNAPSHOT_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -353,7 +353,7 @@ del_cinder_qos_volume_type() {
     _cb_cinder_deleted_resource_line "" "${CINDER_QOS_VOLUME_TYPE_NAME:-}" "$tid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" CINDER_QOS_VOLUME_TYPE_ID CINDER_QOS_VOLUME_TYPE_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" CINDER_QOS_VOLUME_TYPE_ID CINDER_QOS_VOLUME_TYPE_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -374,7 +374,7 @@ del_cinder_shared_volume_type() {
     _cb_cinder_deleted_resource_line "" "${CINDER_VOLUME_TYPE_NAME:-}" "$tid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" CINDER_VOLUME_TYPE_ID CINDER_VOLUME_TYPE_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" CINDER_VOLUME_TYPE_ID CINDER_VOLUME_TYPE_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -395,7 +395,7 @@ del_cinder_volume_qos() {
     _cb_cinder_deleted_resource_line "" "${CINDER_QOS_NAME:-}" "$qid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_last_exports_for_vars "$IDS_FILE" CINDER_QOS_ID CINDER_QOS_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" CINDER_QOS_ID CINDER_QOS_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -428,8 +428,13 @@ delete_cinder_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}"; then
+    cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_CINDER" \
+      "ids에 Cinder 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Cinder 생성을 먼저 실행하세요."
+    cb_step_log_restore_stdout
+    return 1
+  fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Cinder 리소스 삭제 실행 중 — cb_delete_cinder.sh"
   ui_divider thick
@@ -438,21 +443,19 @@ delete_cinder_resources() {
 
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 인스턴스 삭제" del_cinder_vol_snap_instance
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 삭제" del_cinder_volume_snapshot
-  # try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
-  # try_step "INT-CON-057" "Cinder 인스턴스 2 삭제" del_cinder_instance2
-  # try_step "INT-CON-057" "Cinder 인스턴스 1 삭제" del_cinder_instance1
+  try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
+  try_step "INT-CON-057" "Cinder 인스턴스 2 삭제" del_cinder_instance2
+  try_step "INT-CON-057" "Cinder 인스턴스 1 삭제" del_cinder_instance1
   try_step "INT-CON-057" "Cinder 인스턴스 (기존) 삭제" del_cinder_snap_dhcp_instance
   try_step "INT-CON-057" "Cinder 인스턴스용 볼륨 1 삭제" del_cinder_volume1
   try_step "INT-CON-057" "Cinder 인스턴스용 볼륨 2 삭제" del_cinder_volume2
-  # try_step "INT-CON-057" "QoS 볼륨 삭제" del_cinder_qos_volume
-  # try_step "INT-CON-057" "공유 가능 볼륨 (인스턴스 연결용) 삭제" del_cinder_shared_volume
-  # try_step "INT-CON-057" "Cinder QoS 볼륨 타입 삭제" del_cinder_qos_volume_type
-  # try_step "INT-CON-057" "Cinder 공유 가능 볼륨 타입 삭제" del_cinder_shared_volume_type
-  # try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos
+  try_step "INT-CON-057" "QoS 볼륨 삭제" del_cinder_qos_volume
+  try_step "INT-CON-057" "공유 가능 볼륨 (인스턴스 연결용) 삭제" del_cinder_shared_volume
+  try_step "INT-CON-057" "Cinder QoS 볼륨 타입 삭제" del_cinder_qos_volume_type
+  try_step "INT-CON-057" "Cinder 공유 가능 볼륨 타입 삭제" del_cinder_shared_volume_type
+  try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos
 
-  if [[ $fail -eq 0 ]]; then
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Cinder 리소스 (단계 성공 시 기록)"
-  fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 

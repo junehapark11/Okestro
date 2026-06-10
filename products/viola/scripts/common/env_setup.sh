@@ -49,10 +49,10 @@ _secret_preview_trunc() {
         echo "(empty)"
         return
     fi
-    local h="${SECRET_PREVIEW_HEAD_LEN:-25}"
-    local t="${SECRET_PREVIEW_TAIL_LEN:-25}"
-    [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=25
-    [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=25
+    local h="${SECRET_PREVIEW_HEAD_LEN:-35}"
+    local t="${SECRET_PREVIEW_TAIL_LEN:-35}"
+    [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=35
+    [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=35
     local len=${#s}
     local max=$(( h + 3 + t ))
     if (( len <= max )); then

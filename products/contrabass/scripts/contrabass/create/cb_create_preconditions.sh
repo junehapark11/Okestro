@@ -81,7 +81,7 @@ create_preconditions() {
     if [[ "${_cb_prec_ids_header_done:-0}" -eq 0 ]]; then
       echo "" >> "$IDS_FILE"
       echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# 사전조건 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
+      echo "# ${CB_IDS_SECTION_MARKER_PRECONDITIONS:-사전조건 리소스 (단계 성공 시 기록)} $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
       _cb_prec_ids_header_done=1
     fi
     for var in "$@"; do

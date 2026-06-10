@@ -975,15 +975,15 @@ create_cinder_resources() {
 
   # 실제 실행 순서는 아래 try_step 목록 기준 (039·040 단계 교차)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Cinder 리소스 생성 실행 중 — cb_create_cinder.sh"
-  # try_step "INT-CON-038" "공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
-  # try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
-  # try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 대기" wait_cinder_instance1_active
-  # try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2
-  # try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 대기" wait_cinder_instance2_active
-  # try_step "INT-CON-038" "공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances
-  # try_step "INT-CON-038" "공유 가능 볼륨 AVAILABLE 대기" wait_shared_volume_available
-  # try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
-  # try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
+  try_step "INT-CON-038" "공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
+  try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
+  try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 대기" wait_cinder_instance1_active
+  try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2
+  try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 대기" wait_cinder_instance2_active
+  try_step "INT-CON-038" "공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances
+  try_step "INT-CON-038" "공유 가능 볼륨 AVAILABLE 대기" wait_shared_volume_available
+  try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
+  try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_instance_active
   try_step "INT-CON-039" "Cinder 인스턴스용 볼륨 1 생성" create_volume1_for_cinder_instance
@@ -997,15 +997,15 @@ create_cinder_resources() {
   try_step "INT-CON-040" "볼륨 스냅샷 AVAILABLE 대기" wait_cinder_volume_snapshot_available
   try_step "INT-CON-040" "볼륨 스냅샷 기반 인스턴스 생성" create_instance_from_cinder_volume_snapshot
   try_step "INT-CON-040" "볼륨 스냅샷 기반 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
-  # try_step "INT-CON-041" "볼륨 QoS 생성" create_cinder_volume_qos
-  # try_step "INT-CON-041" "볼륨 QoS 메타데이터 추가" add_cinder_volume_qos_metadata
-  # try_step "INT-CON-041" "QoS 볼륨 타입 생성" create_cinder_qos_volume_type
-  # try_step "INT-CON-041" "볼륨 타입–QoS 연결" associate_cinder_volume_type_with_qos
-  # try_step "INT-CON-041" "QoS Specs 연동 볼륨 타입을 사용한 볼륨 생성" create_qos_volume
-  # try_step "INT-CON-041" "QoS 볼륨 AVAILABLE 대기" wait_qos_volume_available
-  # try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
-  # try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
-  # try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
+  try_step "INT-CON-041" "볼륨 QoS 생성" create_cinder_volume_qos
+  try_step "INT-CON-041" "볼륨 QoS 메타데이터 추가" add_cinder_volume_qos_metadata
+  try_step "INT-CON-041" "QoS 볼륨 타입 생성" create_cinder_qos_volume_type
+  try_step "INT-CON-041" "볼륨 타입–QoS 연결" associate_cinder_volume_type_with_qos
+  try_step "INT-CON-041" "QoS Specs 연동 볼륨 타입을 사용한 볼륨 생성" create_qos_volume
+  try_step "INT-CON-041" "QoS 볼륨 AVAILABLE 대기" wait_qos_volume_available
+  try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
+  try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
+  try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish

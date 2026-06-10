@@ -78,7 +78,7 @@ _cb_swift_del_compute_server() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
     echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
     sleep 10
@@ -110,7 +110,7 @@ _cb_swift_del_volume_batch() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
@@ -137,7 +137,7 @@ _cb_swift_del_backup_batch() {
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$bid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
+      cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
@@ -217,20 +217,12 @@ delete_swift_resources() {
     return 1
   fi
 
-  # shellcheck source=/dev/null
-  source "$IDS_FILE"
-
-  # ids 동일 키 중복 시 마지막 export만 env 반영
-  local _qk _l
-  for _qk in SWIFT_BACKUP_SCHEDULE_ID SWIFT_BACKUP_SCHEDULE_NAME \
-    SWIFT_RESTORED_INSTANCE_ID SWIFT_RESTORED_INSTANCE_NAME \
-    SWIFT_INSTANCE_ID SWIFT_INSTANCE_NAME SWIFT_VOLUME_ID \
-    SWIFT_RESTORED_VOLUME_ID SWIFT_RESTORED_VOLUME_NAME \
-    SWIFT_BACKUP_ID SWIFT_BACKUP_NAME; do
-    _l=$(grep "^export ${_qk}=" "$IDS_FILE" 2>/dev/null | tail -1) || continue
-    [[ -z "$_l" ]] && continue
-    eval "${_l#export }"
-  done
+  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}"; then
+    cb_step_fail_reason "-" "$CB_DELETE_TITLE_SWIFT" "ids에 Swift 블록이 없습니다." \
+      "File" "$(basename "$IDS_FILE")" "Hint" "Swift 생성을 먼저 실행하세요."
+    cb_step_read_enter_to_continue
+    return 1
+  fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Swift 리소스 삭제 실행 중 — cb_delete_swift.sh"
   ui_divider thick
@@ -244,10 +236,7 @@ delete_swift_resources() {
   try_step "INT-CON-057" "복원된 볼륨 삭제" delete_swift_restored_volume
   try_step "INT-CON-057" "볼륨 백업 삭제 (수동 백업)" delete_swift_manual_backup
 
-  if (( fail == 0 )); then
-    # 전체 성공 시 빈 Swift ids 섹션 헤더 제거
-    cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Swift 리소스 (단계 성공 시 기록)"
-  fi
+  cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}"
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_SWIFT" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
