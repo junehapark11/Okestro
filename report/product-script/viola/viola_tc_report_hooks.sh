@@ -15,7 +15,13 @@ viola_tc_record_step_result_tc_report() {
     [[ "$success_flag" != "true" ]] && res="FAIL"
     local note=""
     if [[ "$res" == "FAIL" ]]; then
-        note="HTTP ${http_code:-} ${response_body:-}"
+        if [[ -n "${http_code//[[:space:]]/}" ]]; then
+            note="HTTP ${http_code} ${response_body:-}"
+        else
+            note="${response_body:-}"
+        fi
+        note="${note#"${note%%[![:space:]]*}"}"
+        note="${note%"${note##*[![:space:]]}"}"
         note="${note:0:500}"
     fi
 

@@ -169,11 +169,24 @@ init_logging() {
 
     CURRENT_LOG_FILE="$target_log_file"
 
+    _logger_ensure_ui
     if [[ ! -s "$target_log_file" ]]; then
-        echo "============= New Log Created ====================" >> "$target_log_file"
+        if declare -f ui_divider >/dev/null 2>&1; then
+            ui_divider double >> "$target_log_file"
+            echo "New Log Created" >> "$target_log_file"
+            ui_divider double >> "$target_log_file"
+        else
+            echo "============= New Log Created ====================" >> "$target_log_file"
+        fi
     else
         echo "" >> "$target_log_file"
-        echo "-------------------- New Test Run --------------------" >> "$target_log_file"
+        if declare -f ui_divider >/dev/null 2>&1; then
+            ui_divider light >> "$target_log_file"
+            echo "New Test Run" >> "$target_log_file"
+            ui_divider light >> "$target_log_file"
+        else
+            echo "-------------------- New Test Run --------------------" >> "$target_log_file"
+        fi
     fi
 
     echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$target_log_file"

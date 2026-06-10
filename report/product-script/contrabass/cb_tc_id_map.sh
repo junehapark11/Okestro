@@ -69,7 +69,7 @@ cb_tc_lookup_step() {
   else
     local regdir
     regdir="$(_cb_tc_registry_dir)" || return 1
-    maps=("$regdir/precon_auto_mat.tsv" "$regdir/nova_auto_mat.tsv" "$regdir/cinder_auto_mat.tsv" "$regdir/keystone_auto_mat.tsv" "$regdir/swift_auto_mat.tsv" "$regdir/octavia_auto_mat.tsv" "$regdir/barbican_auto_mat.tsv" "$regdir/nova_delete_auto_mat.tsv" "$regdir/cinder_delete_auto_mat.tsv" "$regdir/keystone_delete_auto_mat.tsv" "$regdir/swift_delete_auto_mat.tsv" "$regdir/octavia_delete_auto_mat.tsv" "$regdir/precon_delete_auto_mat.tsv")
+    maps=("$regdir/precon_auto_mat.tsv" "$regdir/nova_auto_mat.tsv" "$regdir/cinder_auto_mat.tsv" "$regdir/keystone_auto_mat.tsv" "$regdir/swift_auto_mat.tsv" "$regdir/octavia_auto_mat.tsv" "$regdir/barbican_auto_mat.tsv" "$regdir/nova_delete_auto_mat.tsv" "$regdir/cinder_delete_auto_mat.tsv" "$regdir/keystone_delete_auto_mat.tsv" "$regdir/swift_delete_auto_mat.tsv" "$regdir/octavia_delete_auto_mat.tsv" "$regdir/barbican_delete_auto_mat.tsv" "$regdir/precon_delete_auto_mat.tsv")
   fi
 
   local map

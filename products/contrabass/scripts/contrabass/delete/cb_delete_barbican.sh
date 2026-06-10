@@ -197,7 +197,7 @@ _cb_barbican_del_batch() {
   return "$_rc"
 }
 
-# 1. INT-CON-057 — Barbican 인스턴스 1 삭제
+# 1. INT-CON-057 — Barbican 인스턴스 1 삭제 (AT-CON-BARB-008)
 delete_barbican_instance1() {
   _cb_barbican_del_batch \
     "$DOMAIN/compute/servers" \
@@ -207,7 +207,7 @@ delete_barbican_instance1() {
     BARBICAN_INSTANCE1_ID BARBICAN_INSTANCE1_NAME
 }
 
-# 2. INT-CON-057 — Barbican 인스턴스 2 삭제
+# 2. INT-CON-058 — Barbican 인스턴스 2 삭제 (AT-CON-BARB-009)
 delete_barbican_instance2() {
   _cb_barbican_del_batch \
     "$DOMAIN/compute/servers" \
@@ -217,7 +217,7 @@ delete_barbican_instance2() {
     BARBICAN_INSTANCE2_ID BARBICAN_INSTANCE2_NAME
 }
 
-# 3. INT-CON-057 — SSL 로드밸런서 삭제
+# 3. INT-CON-059 — SSL 로드밸런서 삭제 (AT-CON-BARB-010)
 delete_barbican_load_balancer() {
   _cb_barbican_del_batch \
     "$DOMAIN/load-balancer/loadbalancers" \
@@ -227,7 +227,7 @@ delete_barbican_load_balancer() {
     BARBICAN_LOAD_BALANCER_ID BARBICAN_LB_NAME
 }
 
-# 4. INT-CON-057 — SSL 인증서 Secret 삭제
+# 4. INT-CON-060 — SSL 인증서 Secret 삭제 (AT-CON-BARB-011)
 delete_barbican_secret() {
   _cb_barbican_del_batch \
     "$DOMAIN/key-manager/secret" \
@@ -281,11 +281,11 @@ delete_barbican_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  # INT-CON-057 — try_step 실행 (순서·의존성 고정: VM → LB → Secret; preflight 통과 후에만 실행)
+  # INT-CON-057~060 — try_step 실행 (순서·의존성 고정: VM → LB → Secret; preflight 통과 후에만 실행)
   try_step "INT-CON-057" "Barbican 인스턴스 1 삭제" delete_barbican_instance1
-  try_step "INT-CON-057" "Barbican 인스턴스 2 삭제" delete_barbican_instance2
-  try_step "INT-CON-057" "SSL 로드밸런서 삭제" delete_barbican_load_balancer
-  try_step "INT-CON-057" "SSL 인증서 Secret 삭제" delete_barbican_secret
+  try_step "INT-CON-058" "Barbican 인스턴스 2 삭제" delete_barbican_instance2
+  try_step "INT-CON-059" "SSL 로드밸런서 삭제" delete_barbican_load_balancer
+  try_step "INT-CON-060" "SSL 인증서 Secret 삭제" delete_barbican_secret
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_BARBICAN}"
 
