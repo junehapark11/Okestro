@@ -2,25 +2,28 @@
 # Contrabass Keystone — 쿼터 테스트용 리소스 삭제 (INT-CON-046)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+CB_DELETE_DIR="${CB_DELETE_DIR:-$SCRIPT_DIR}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 CB_DELETE_TITLE_KEYSTONE="Keystone 테스트 리소스 삭제"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_delete_preconditions.sh"
+source "$CB_DELETE_DIR/cb_delete_preconditions.sh"
 
 # ids「Keystone 쿼터 …」주석 블록의 최신 기록 시각
 _cb_key_delete_print_quota_block_ts() {
@@ -65,7 +68,7 @@ delete_keystone_resources() {
   local -a failed_steps=()
 
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" "ids.contrabass.env 파일이 존재하지 않습니다." \

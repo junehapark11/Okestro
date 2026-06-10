@@ -2,22 +2,24 @@
 # Contrabass Keystone — 프로젝트 쿼터 제한 생성·검증 (INT-CON-046)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 CB_CREATE_TITLE_KEYSTONE="Keystone 프로젝트 쿼터 제한 테스트"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -39,7 +41,7 @@ create_keystone_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin keystone
   fi
@@ -63,11 +65,11 @@ create_keystone_resources() {
   source "$IDS_FILE"
   unset QUOTA_PROJECT_ID QUOTA_PROJECT_NAME
 
-  # 이번 실행 리소스 이름 (env.sh PROJECT_NAME 과 별도)
+  # 쿼터 전용 리소스 이름 (사전조건 SG_NAME·INSTANCE_NAME* 와 분리)
   QUOTA_PROJECT_NAME="${prefix}proj-quota-$TS"
-  INSTANCE_NAME1="${prefix}vm-quota-1-$TS"
-  INSTANCE_NAME2="${prefix}vm-quota-2-$TS"
-  SG_NAME="${prefix}sg-quota-$TS"
+  QUOTA_INSTANCE1_NAME="${prefix}vm-quota-1-$TS"
+  QUOTA_INSTANCE2_NAME="${prefix}vm-quota-2-$TS"
+  QUOTA_SG_NAME="${prefix}sg-quota-$TS"
 
   cb_step_require_env_vars "Keystone 쿼터 테스트" \
     FLAVOR_ID DHCP_NETWORK_ID SG_ID VOLUME_TYPE_ID IMAGE_ID || {
@@ -361,7 +363,7 @@ create_keystone_resources() {
 
     if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-쿼터 테스트 보안 그룹 생성}" "${custom_curl_opts[@]}" -X POST "$DOMAIN/network/security-groups?ownerProjectId=$QUOTA_PROJECT_ID" -d '{
       "securityGroup": {
-        "name": "'"$SG_NAME"'",
+        "name": "'"$QUOTA_SG_NAME"'",
         "description": "쿼터 테스트용 보안 그룹",
         "projectId": "'"$QUOTA_PROJECT_ID"'"
       }
@@ -384,11 +386,10 @@ create_keystone_resources() {
     fi
 
     export QUOTA_SG_ID="$sg_id"
-    export QUOTA_SG_NAME="$SG_NAME"
     _cb_keystone_append_ids_exports QUOTA_SG_ID QUOTA_SG_NAME
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$SG_NAME" "ID" "$sg_id"
+      "Name" "$QUOTA_SG_NAME" "ID" "$sg_id"
     return 0
   }
 
@@ -406,7 +407,7 @@ create_keystone_resources() {
 
     if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-첫 번째 인스턴스 생성}" "${custom_curl_opts[@]}" \
       -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" \
-      -d "$(_cb_keystone_server_post_json "$INSTANCE_NAME1" "쿼터 테스트 첫 번째 인스턴스")"; then
+      -d "$(_cb_keystone_server_post_json "$QUOTA_INSTANCE1_NAME" "쿼터 테스트 첫 번째 인스턴스")"; then
       cb_step_fail_after_safe_curl "${resp:-}"
       return 1
     fi
@@ -425,11 +426,10 @@ create_keystone_resources() {
     fi
 
     export QUOTA_INSTANCE1_ID="$instance_id"
-    export QUOTA_INSTANCE1_NAME="$INSTANCE_NAME1"
     _cb_keystone_append_ids_exports QUOTA_INSTANCE1_ID QUOTA_INSTANCE1_NAME
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$INSTANCE_NAME1" "ID" "$instance_id"
+      "Name" "$QUOTA_INSTANCE1_NAME" "ID" "$instance_id"
     return 0
   }
 
@@ -447,7 +447,7 @@ create_keystone_resources() {
 
     resp=$(safe_curl "${CB_TRY_STEP_TITLE:-두 번째 인스턴스 생성}" "${custom_curl_opts[@]}" \
       -X POST "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID" \
-      -d "$(_cb_keystone_server_post_json "$INSTANCE_NAME2" "쿼터 테스트 두 번째 인스턴스 (실패 예상)")")
+      -d "$(_cb_keystone_server_post_json "$QUOTA_INSTANCE2_NAME" "쿼터 테스트 두 번째 인스턴스 (실패 예상)")")
 
     curl_exit_second=$?
     cb_step_sync_safe_curl_http
@@ -462,7 +462,6 @@ create_keystone_resources() {
     rc=$(safe_jq '.returnCode // empty' "$resp")
     if [[ -n "$instance_id" && "$instance_id" != "null" ]]; then
       export QUOTA_INSTANCE2_ID="$instance_id"
-      export QUOTA_INSTANCE2_NAME="$INSTANCE_NAME2"
       _cb_keystone_append_ids_exports QUOTA_INSTANCE2_ID QUOTA_INSTANCE2_NAME
       cb_step_fail_validate_here "쿼터 미적용 의심: 두 번째 인스턴스가 생성됨" \
         "ID: $instance_id" "returnCode: ${rc:-?}"

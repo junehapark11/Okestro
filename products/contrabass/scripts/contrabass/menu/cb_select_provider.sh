@@ -2,7 +2,7 @@
 # GET …/infra/provider 로 공급자 목록 조회 후 선택 → PROVIDER_ID (source 후 select_contrabass_provider)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
 ENV_FILE="$_ROOT/config/env.sh"
 
 # jq 실행 파일 경로를 stdout에 출력

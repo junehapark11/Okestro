@@ -1,6 +1,6 @@
 #!/bin/bash
-# Contrabass — try_step (tc_id + step_title) → automation_id(AT-CON-PRE-xxx | AT-CON-NOVA-xxx | AT-CON-CIN-xxx | AT-CON-KEY-xxx | AT-CON-SWIFT-xxx | AT-CON-OCT-xxx)
-# 기본: precon → nova → cinder → keystone → swift → octavia → *_delete → precon_delete (delete 레지스트리는 lookup·헤더용, delete 스크립트는 리포트 미생성)
+# Contrabass — try_step (tc_id + step_title) → automation_id(AT-CON-PRE-xxx | AT-CON-NOVA-xxx | AT-CON-CIN-xxx | AT-CON-KEY-xxx | AT-CON-SWIFT-xxx | AT-CON-OCT-xxx | AT-CON-BARB-xxx)
+# 기본: precon → nova → cinder → keystone → swift → octavia → barbican → *_delete → precon_delete (delete 레지스트리는 lookup·헤더용, delete 스크립트는 리포트 미생성)
 # 덮어쓰기: export CB_TC_REGISTRY_TSV=/path/to/one.tsv (단일 파일만 사용)
 # 성공 시: CB_TC_LOOKUP_AT, CB_TC_LOOKUP_TC_ID, CB_TC_LOOKUP_TC_NAME
 
@@ -69,7 +69,7 @@ cb_tc_lookup_step() {
   else
     local regdir
     regdir="$(_cb_tc_registry_dir)" || return 1
-    maps=("$regdir/precon_auto_mat.tsv" "$regdir/nova_auto_mat.tsv" "$regdir/cinder_auto_mat.tsv" "$regdir/keystone_auto_mat.tsv" "$regdir/swift_auto_mat.tsv" "$regdir/octavia_auto_mat.tsv" "$regdir/nova_delete_auto_mat.tsv" "$regdir/cinder_delete_auto_mat.tsv" "$regdir/keystone_delete_auto_mat.tsv" "$regdir/swift_delete_auto_mat.tsv" "$regdir/octavia_delete_auto_mat.tsv" "$regdir/precon_delete_auto_mat.tsv")
+    maps=("$regdir/precon_auto_mat.tsv" "$regdir/nova_auto_mat.tsv" "$regdir/cinder_auto_mat.tsv" "$regdir/keystone_auto_mat.tsv" "$regdir/swift_auto_mat.tsv" "$regdir/octavia_auto_mat.tsv" "$regdir/barbican_auto_mat.tsv" "$regdir/nova_delete_auto_mat.tsv" "$regdir/cinder_delete_auto_mat.tsv" "$regdir/keystone_delete_auto_mat.tsv" "$regdir/swift_delete_auto_mat.tsv" "$regdir/octavia_delete_auto_mat.tsv" "$regdir/precon_delete_auto_mat.tsv")
   fi
 
   local map

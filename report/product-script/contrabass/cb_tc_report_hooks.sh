@@ -1,7 +1,7 @@
 #!/bin/bash
 # Contrabass — try_step (create) 과 report/tc_report.sh 연동 (삭제 스크립트는 리포트 미생성)
 # 비활성: TC_REPORT_DISABLE=1
-# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv · cinder*.tsv · keystone*.tsv · swift*.tsv · octavia*.tsv 또는 CB_TC_REGISTRY_TSV
+# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv · cinder*.tsv · keystone*.tsv · swift*.tsv · octavia*.tsv · barbican*.tsv 또는 CB_TC_REGISTRY_TSV
 
 [[ "${CB_TC_REPORT_HOOKS_LOADED:-}" == "true" ]] && return 0
 CB_TC_REPORT_HOOKS_LOADED=true
@@ -37,10 +37,18 @@ cb_tc_report_begin() {
   }
   export TC_REPORT_REPO_ROOT="${TC_REPORT_REPO_ROOT:-$(cb_tc_report_repo_root)}"
   export TC_REPORT_PRODUCT=contrabass
+  # 배치 생성: 첫 시나리오에서만 망 입력 (tc_report.sh 는 TTY에서 TC_REPORT_ENVIRONMENT 를 매번 unset)
+  local _saved_skip="${TC_REPORT_SKIP_ENV_PROMPT:-0}"
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" && "${CB_TC_REPORT_BATCH_ENV_DONE:-}" == "1" ]]; then
+    export TC_REPORT_SKIP_ENV_PROMPT=1
+  fi
   if ! tc_report_init "$scenario_key"; then
+    export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
     echo "⚠️  TC 리포트: tc_report_init 실패 — raw TSV 없이 계속합니다." >&2
     return 0
   fi
+  export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
+  [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]] && export CB_TC_REPORT_BATCH_ENV_DONE=1
   export CB_TC_REPORT_ACTIVE=1
   return 0
 }

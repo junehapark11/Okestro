@@ -2,7 +2,7 @@
 # GET …/provider/projects/role 로 트리 조회 후 선택 공급자의 children 에서 PROJECT_ID 선택 (PROVIDER_ID 선행, source 후 select_contrabass_project)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
 ENV_FILE="$_ROOT/config/env.sh"
 
 # jq 실행 파일 경로를 stdout에 출력

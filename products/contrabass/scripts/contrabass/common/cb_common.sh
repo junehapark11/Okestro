@@ -6,8 +6,11 @@
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
 
 # 스크립트/프로젝트/로그 경로
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
+CB_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$CB_COMMON_DIR"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$CB_COMMON_DIR")")")}}"
+CB_ROOT="$_ROOT"
+export CB_COMMON_DIR CB_ROOT
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
 ENV_FILE="$_ROOT/config/env.sh"
 
@@ -92,16 +95,16 @@ cb_ensure_token_and_curl_opts() {
   fi
 
   if [[ "$mode" == "refresh_or_issue" ]]; then
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" refresh 2>/dev/null; then
+    if bash "$CB_COMMON_DIR/cb_token_refresh.sh" refresh 2>/dev/null; then
       [[ "$_quiet" -eq 0 ]] && echo "✅ 토큰 갱신 성공"
-    elif bash "$SCRIPT_DIR/cb_token_refresh.sh" issue 2>/dev/null; then
+    elif bash "$CB_COMMON_DIR/cb_token_refresh.sh" issue 2>/dev/null; then
       [[ "$_quiet" -eq 0 ]] && echo "✅ 새로운 토큰 발급 성공"
     else
       [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 갱신/발급 실패" >&2
       return 1
     fi
   else
-    if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token 2>/dev/null; then
+    if ! bash "$CB_COMMON_DIR/cb_token_refresh.sh" ensure_valid_token 2>/dev/null; then
       [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 확인 실패" >&2
       return 1
     fi

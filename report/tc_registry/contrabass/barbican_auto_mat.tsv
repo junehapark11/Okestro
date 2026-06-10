@@ -1,0 +1,9 @@
+automation_id	tc_id	tc_name
+AT-CON-BARB-001	INT-CON-051	로컬 인증서 파일 확인
+AT-CON-BARB-002	INT-CON-051	SSL 인증서 업로드 (Barbican) (POST)
+AT-CON-BARB-003	INT-CON-051	Barbican 인스턴스 1 생성 (DHCP) (POST)
+AT-CON-BARB-004	INT-CON-051	Barbican 인스턴스 1 ACTIVE 대기 (GET)
+AT-CON-BARB-005	INT-CON-051	Barbican 인스턴스 2 생성 (DHCP) (POST)
+AT-CON-BARB-006	INT-CON-051	Barbican 인스턴스 2 ACTIVE 대기 (GET)
+AT-CON-BARB-007	INT-CON-051	인스턴스 IP 주소 조회 (GET)
+AT-CON-BARB-008	INT-CON-051	SSL 로드밸런서 생성 (TERMINATED_HTTPS) (POST)

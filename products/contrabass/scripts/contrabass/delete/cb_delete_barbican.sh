@@ -2,23 +2,25 @@
 # Contrabass Barbican 리소스 삭제 (인스턴스 → LB → SSL Secret)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 CB_DELETE_TITLE_BARBICAN="Barbican SSL 인증서 리소스 삭제"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 # GET loadbalancer 응답에서 provisioning/operating status 추출
 _cb_barbican_parse_lb_status() {
@@ -283,7 +285,7 @@ delete_barbican_resources() {
   fi
 
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   # INT-CON-057 — try_step 실행 (순서·의존성 고정: VM → LB → Secret; preflight 통과 후에만 실행)
   try_step "INT-CON-057" "Barbican 인스턴스 1 삭제" delete_barbican_instance1

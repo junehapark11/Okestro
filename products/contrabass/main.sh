@@ -134,14 +134,18 @@ _run_contrabass_select_wizard() {
   [[ "$env_setup_choice" == "1" && "${input_result:-}" -eq 0 ]] || return 0
 
   # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
+  CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
+  CB_COMMON_DIR="$CB_SCRIPT_ROOT/common"
+  CB_MENU_DIR="$CB_SCRIPT_ROOT/menu"
+  export CB_SCRIPT_ROOT CB_COMMON_DIR CB_MENU_DIR CB_ROOT="$PROJECT_ROOT"
   # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/scripts/contrabass/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 
-  source "$PROJECT_ROOT/scripts/contrabass/cb_select_provider.sh"
-  source "$PROJECT_ROOT/scripts/contrabass/cb_select_project.sh"
-  source "$PROJECT_ROOT/scripts/contrabass/cb_select_image.sh"
+  source "$CB_MENU_DIR/cb_select_provider.sh"
+  source "$CB_MENU_DIR/cb_select_project.sh"
+  source "$CB_MENU_DIR/cb_select_image.sh"
   # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/scripts/contrabass/cb_select_vol_type.inc.sh"
+  source "$CB_MENU_DIR/cb_select_vol_type.inc.sh"
 
   local pvr=0 prc=0 img_rc=0 vt_rc=0
   while true; do

@@ -1,15 +1,17 @@
 # try_step: API 단계 실행(생성·삭제 등 공통). *resources() 내부에서만 source —
 # local total/success/fail/skip/failed_steps 와 같은 스코프 필요.
 # 인자: (tc_id step_title cmd…) 또는 (step_title cmd…) — 후자는 tc_id 가 "-" 로 처리
-# 선행: SCRIPT_DIR, _ROOT, ui_divider, cb_token_refresh.sh
+# 선행: CB_COMMON_DIR, _ROOT, ui_divider, cb_token_refresh.sh
 # 토큰 실패 시 cb_step_fail_reason 사용(선택): cb_step_report.inc.sh 한 번 source
+
+_CB_TRY_COMMON_DIR="${CB_COMMON_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
 _cb_try_step_source_report_once() {
   [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]] && return 0
   [[ "${_CB_TRY_STEP_REPORT_LOADED:-}" == "1" ]] && return 0
-  [[ -n "${SCRIPT_DIR:-}" && -f "$SCRIPT_DIR/cb_step_report.inc.sh" ]] || return 0
+  [[ -n "${_CB_TRY_COMMON_DIR:-}" && -f "$_CB_TRY_COMMON_DIR/cb_step_report.inc.sh" ]] || return 0
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_step_report.inc.sh" || return 0
+  source "$_CB_TRY_COMMON_DIR/cb_step_report.inc.sh" || return 0
   _CB_TRY_STEP_REPORT_LOADED=1
 }
 
@@ -81,7 +83,7 @@ try_step() {
   else
     export TOKEN_QUIET=1
   fi
-  if ! bash "$SCRIPT_DIR/cb_token_refresh.sh" ensure_valid_token; then
+  if ! bash "$_CB_TRY_COMMON_DIR/cb_token_refresh.sh" ensure_valid_token; then
     if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then
       cb_step_fail_reason "$tc_id" "$step_title" "토큰 확인 실패" \
         "cb_token_refresh.sh ensure_valid_token 실패 (로그 참조)"
@@ -106,7 +108,7 @@ try_step() {
 
   if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "" ]] && [[ -z "$AUTH_COOKIE" ]]; then
     echo "❌ 토큰이 비어있음, 새로운 토큰 발급 시도..."
-    if bash "$SCRIPT_DIR/cb_token_refresh.sh" issue; then
+    if bash "$_CB_TRY_COMMON_DIR/cb_token_refresh.sh" issue; then
       _cb_try_step_reload_curl_opts
     else
       if [[ "$(type -t cb_step_fail_reason 2>/dev/null)" == function ]]; then

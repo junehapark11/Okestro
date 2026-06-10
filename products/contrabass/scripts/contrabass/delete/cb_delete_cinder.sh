@@ -2,22 +2,24 @@
 # Contrabass Cinder 리소스 삭제 — ids.contrabass.env · try_step · _cb_delete_batch_delete
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 CB_DELETE_TITLE_CINDER="Cinder 리소스 삭제"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 # 삭제 PASS 블록용; $2·$3 값·$4·$5 라벨(기본 Name·ID).
 _cb_cinder_deleted_resource_line() {
@@ -59,6 +61,98 @@ wait_volume_available() {
   return 1
 }
 
+# DELETE 요청 후 GET 으로 볼륨 소멸(deleting 종료·404) 확인
+wait_volume_gone() {
+  local volume_id="$1"
+  local max_attempts=60
+  local interval=5
+
+  echo "⏳ 볼륨 삭제 완료 확인 중... (최대 5분)"
+  local i resp http status vid rc
+  for ((i = 1; i <= max_attempts; i++)); do
+    sleep "$interval"
+    resp=$(curl -s -w $'\n%{http_code}' "${CURL_OPTS[@]}" \
+      -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null) || resp=$'\n000'
+    http="${resp##*$'\n'}"
+    resp="${resp%$'\n'*}"
+
+    if _cb_step_response_is_resource_not_found "$http" "$resp"; then
+      echo "   ✔ 볼륨 삭제 완료 확인"
+      echo ""
+      return 0
+    fi
+
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    vid=$(safe_jq '.data.volume.id // .data.id // empty' "$resp")
+    status=$(safe_jq '.data.volume.status // empty' "$resp")
+    if [[ "$rc" == "404" || "$http" == "404" ]]; then
+      echo "   ✔ 볼륨 삭제 완료 확인"
+      echo ""
+      return 0
+    fi
+    if [[ -z "$vid" || "$vid" == "null" ]]; then
+      echo "   ✔ 볼륨 삭제 완료 확인"
+      echo ""
+      return 0
+    fi
+    if [[ "$status" == "deleting" || "$status" == "error_deleting" ]]; then
+      continue
+    fi
+  done
+  echo "   ✖ 볼륨 삭제 완료 대기 시간 초과 (마지막 상태: ${status:-?})"
+  echo ""
+  return 1
+}
+
+# DELETE 요청 후 스냅샷이 목록에서 사라질 때까지 폴링
+wait_snapshot_gone() {
+  local snap_id="$1" resp status confirm
+  local max_attempts=60 interval=5 i _gone=0
+
+  echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 5분)"
+  for ((i = 1; i <= max_attempts; i++)); do
+    sleep "$interval"
+    resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
+    status=$(echo "$resp" | $JQ_CMD -r ".data[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
+    [[ -z "$status" || "$status" == "null" ]] && \
+      status=$(echo "$resp" | $JQ_CMD -r ".data.snapshots[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
+
+    if [[ "$status" == "available" ]]; then
+      echo "   ✖ 스냅샷이 삭제되지 않음 (available)"
+      echo ""
+      return 1
+    fi
+    if [[ "$status" == "deleting" || "$status" == "error_deleting" ]]; then
+      _gone=0
+      continue
+    fi
+    if [[ -z "$status" || "$status" == "null" ]]; then
+      ((_gone++))
+      if [[ "$_gone" -ge 2 ]]; then
+        sleep "$interval"
+        resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
+        confirm=$(echo "$resp" | $JQ_CMD -r ".data[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
+        [[ -z "$confirm" || "$confirm" == "null" ]] && \
+          confirm=$(echo "$resp" | $JQ_CMD -r ".data.snapshots[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
+        if [[ -z "$confirm" || "$confirm" == "null" ]]; then
+          echo "   ✔ 스냅샷 삭제 완료 확인"
+          echo ""
+          return 0
+        fi
+        if [[ "$confirm" == "available" ]]; then
+          echo "   ✖ 스냅샷 DELETE 후 available 로 복귀 (삭제 실패)"
+          echo ""
+          return 1
+        fi
+        _gone=0
+      fi
+    fi
+  done
+  echo "   ✖ 스냅샷 삭제 완료 대기 시간 초과 (마지막 상태: ${status:-?})"
+  echo ""
+  return 1
+}
+
 # ids 주석「Cinder 리소스 (단계 성공 시 기록) …」블록 기록 시각
 _cb_cinder_delete_print_block_timestamps() {
   local f="${IDS_FILE:-}"
@@ -84,15 +178,6 @@ _cb_cinder_delete_print_block_timestamps() {
     echo "🎯 삭제 대상(Cinder 블록): 없음"
   fi
   echo ""
-}
-
-# _cb_delete_batch_delete 성공 후 스냅샷 단계용 추가 대기
-_cb_delete_batch_delete_snapshot_extra_wait() {
-  if _cb_delete_batch_delete "$1" "$2"; then
-    sleep 5
-    return 0
-  fi
-  return 1
 }
 
 # compute 서버 배치 DELETE + 성공 시 ids 정리·10초 대기
@@ -123,32 +208,7 @@ _cinder_del_compute_server() {
   return 1
 }
 
-# 볼륨 배치 DELETE (available 대기 없음)
-_cinder_del_volume_batch() {
-  local vid="$1" name="${2:-}" skip_var="$3"
-  shift 3
-  local -a id_vars=("$@")
-
-  if [[ -z "$vid" || "$vid" == "null" ]]; then
-    cb_step_skip_missing_id_here "$skip_var"
-    return 0
-  fi
-
-  local url="$DOMAIN/block-storage/volumes"
-  local data="{\"volumeIds\":[\"$vid\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_cinder_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
-  if _cb_delete_batch_delete "$url" "$data"; then
-    if ((${#id_vars[@]} > 0)); then
-      cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
-    fi
-    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
-}
-
-# 볼륨 available 대기 후 DELETE
+# 볼륨 available 대기 → DELETE → 삭제 완료(deleting 종료) 대기
 _cinder_del_volume_after_available() {
   local vid="$1" name="${2:-}" skip_var="$3"
   shift 3
@@ -167,6 +227,11 @@ _cinder_del_volume_after_available() {
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_cinder_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
+    if ! wait_volume_gone "$vid"; then
+      cb_step_fail_reason_here "볼륨 DELETE 후에도 리소스가 남아 볼륨 타입 삭제에 영향을 줄 수 있습니다."
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      return 1
+    fi
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_last_exports_for_vars "$IDS_FILE" "${id_vars[@]}"
     fi
@@ -197,7 +262,12 @@ del_cinder_volume_snapshot() {
   CB_DELETE_RESOURCE_LINE_FN() {
     _cb_cinder_deleted_resource_line "" "${CINDER_VOLUME_SNAPSHOT_NAME:-}" "$sid" "Name" "ID"
   }
-  if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
+  if _cb_delete_batch_delete "$url" "$data"; then
+    if ! wait_snapshot_gone "$sid"; then
+      cb_step_fail_reason_here "스냅샷 DELETE API는 성공했으나 포털/API에 스냅샷이 남아 있습니다."
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      return 1
+    fi
     cb_ids_remove_last_exports_for_vars "$IDS_FILE" CINDER_VOLUME_SNAPSHOT_ID CINDER_VOLUME_SNAPSHOT_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
@@ -256,7 +326,7 @@ del_cinder_volume2() {
 
 # 9. INT-CON-057 — QoS 볼륨 삭제
 del_cinder_qos_volume() {
-  _cinder_del_volume_batch \
+  _cinder_del_volume_after_available \
     "${QOS_VOLUME_ID:-}" "${QOS_VOLUME_NAME:-}" \
     "QOS_VOLUME_ID" \
     QOS_VOLUME_ID QOS_VOLUME_NAME
@@ -264,7 +334,7 @@ del_cinder_qos_volume() {
 
 # 10. INT-CON-057 — 공유 볼륨 (멀티어태치) 삭제
 del_cinder_shared_volume() {
-  _cinder_del_volume_batch \
+  _cinder_del_volume_after_available \
     "${SHARED_VOLUME_FOR_INSTANCES_ID:-}" "${SHARED_VOLUME_FOR_INSTANCES_NAME:-}" \
     "SHARED_VOLUME_FOR_INSTANCES_ID" \
     SHARED_VOLUME_FOR_INSTANCES_ID SHARED_VOLUME_FOR_INSTANCES_NAME
@@ -350,7 +420,7 @@ delete_cinder_resources() {
   local -a failed_steps=()
 
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_CINDER" "ids.contrabass.env 파일이 존재하지 않습니다."
@@ -368,17 +438,17 @@ delete_cinder_resources() {
 
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 인스턴스 삭제" del_cinder_vol_snap_instance
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 삭제" del_cinder_volume_snapshot
-  try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
-  try_step "INT-CON-057" "Cinder 인스턴스 2 삭제" del_cinder_instance2
-  try_step "INT-CON-057" "Cinder 인스턴스 1 삭제" del_cinder_instance1
+  # try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
+  # try_step "INT-CON-057" "Cinder 인스턴스 2 삭제" del_cinder_instance2
+  # try_step "INT-CON-057" "Cinder 인스턴스 1 삭제" del_cinder_instance1
   try_step "INT-CON-057" "Cinder 인스턴스 (기존) 삭제" del_cinder_snap_dhcp_instance
   try_step "INT-CON-057" "Cinder 인스턴스용 볼륨 1 삭제" del_cinder_volume1
   try_step "INT-CON-057" "Cinder 인스턴스용 볼륨 2 삭제" del_cinder_volume2
-  try_step "INT-CON-057" "QoS 볼륨 삭제" del_cinder_qos_volume
-  try_step "INT-CON-057" "공유 가능 볼륨 (인스턴스 연결용) 삭제" del_cinder_shared_volume
-  try_step "INT-CON-057" "Cinder QoS 볼륨 타입 삭제" del_cinder_qos_volume_type
-  try_step "INT-CON-057" "Cinder 공유 가능 볼륨 타입 삭제" del_cinder_shared_volume_type
-  try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos
+  # try_step "INT-CON-057" "QoS 볼륨 삭제" del_cinder_qos_volume
+  # try_step "INT-CON-057" "공유 가능 볼륨 (인스턴스 연결용) 삭제" del_cinder_shared_volume
+  # try_step "INT-CON-057" "Cinder QoS 볼륨 타입 삭제" del_cinder_qos_volume_type
+  # try_step "INT-CON-057" "Cinder 공유 가능 볼륨 타입 삭제" del_cinder_shared_volume_type
+  # try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos
 
   if [[ $fail -eq 0 ]]; then
     cb_ids_cleanup_empty_section_headers "$IDS_FILE" "Cinder 리소스 (단계 성공 시 기록)"

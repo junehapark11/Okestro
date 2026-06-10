@@ -2,23 +2,25 @@
 # Contrabass Octavia 리소스 생성 (LB 백엔드 인스턴스·분산처리 LB·임계치/스케일 LB)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
 # 단계 성공 시 ID·이름 기록 파일
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 CB_CREATE_TITLE_OCTAVIA="Octavia (로드밸런서) 리소스 생성"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -50,7 +52,7 @@ create_octavia_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin octavia
   fi
@@ -70,6 +72,7 @@ create_octavia_resources() {
   OCTAVIA_POOL2_NAME="${prefix}lb-pool-threshold-$TS"
   OCTAVIA_HEALTH_MONITOR2_NAME="${prefix}lb-health-threshold-$TS"
 
+  cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
 
   # 사전조건·OpenStack env 검증

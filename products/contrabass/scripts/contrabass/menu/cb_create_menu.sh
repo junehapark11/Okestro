@@ -2,13 +2,14 @@
 # Contrabass 리소스 생성 서브메뉴 (cb_main이 source 후 create_resources 호출)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_CREATE_DIR="${CB_CREATE_DIR:-$(dirname "$SCRIPT_DIR")}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}/config/ids/ids.contrabass.env"
 
 # cb_main이 cb_create_preconditions.sh 를 먼저 source 하지 않은 경우(단독 로드·순서 이슈) 대비
 _cb_ensure_create_preconditions_loaded() {
   declare -f create_preconditions &>/dev/null && return 0
   # shellcheck source=/dev/null
-  [[ -f "$SCRIPT_DIR/cb_create_preconditions.sh" ]] && source "$SCRIPT_DIR/cb_create_preconditions.sh"
+  [[ -f "$CB_CREATE_DIR/cb_create_preconditions.sh" ]] && source "$CB_CREATE_DIR/cb_create_preconditions.sh"
 }
 
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
@@ -61,6 +62,7 @@ create_resources_batch() {
   done
 
   export CB_BATCH_CREATE_RESOURCES=1
+  unset CB_TC_REPORT_BATCH_ENV_DONE
   if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
     export CB_BATCH_FINAL_STEP=1
   fi
@@ -75,6 +77,7 @@ create_resources_batch() {
       cb_step_read_enter_to_continue
     fi
     unset CB_BATCH_CREATE_RESOURCES
+    unset CB_TC_REPORT_BATCH_ENV_DONE
     return 0
   fi
 
@@ -92,7 +95,7 @@ create_resources_batch() {
       octavia) create_octavia_resources "$script_start_time" ;;
       barbican)
         if ! declare -f create_barbican_resources &>/dev/null; then
-          [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]] && source "$SCRIPT_DIR/cb_create_barbican.sh"
+          [[ -f "$CB_CREATE_DIR/cb_create_barbican.sh" ]] && source "$CB_CREATE_DIR/cb_create_barbican.sh"
         fi
         if declare -f create_barbican_resources &>/dev/null; then
           create_barbican_resources "$script_start_time"
@@ -105,6 +108,7 @@ create_resources_batch() {
   done
   unset CB_BATCH_CREATE_RESOURCES
   unset CB_BATCH_FINAL_STEP
+  unset CB_TC_REPORT_BATCH_ENV_DONE
 }
 
 create_resources() {
@@ -147,7 +151,7 @@ create_resources() {
       1)
         _cb_ensure_create_preconditions_loaded
         if ! declare -f create_preconditions &>/dev/null; then
-          echo "❌ create_preconditions 를 불러올 수 없습니다. cb_create_preconditions.sh 경로를 확인하세요: $SCRIPT_DIR/cb_create_preconditions.sh"
+          echo "❌ create_preconditions 를 불러올 수 없습니다. cb_create_preconditions.sh 경로를 확인하세요: $CB_CREATE_DIR/cb_create_preconditions.sh"
           sleep 2
           continue
         fi
@@ -160,8 +164,8 @@ create_resources() {
       6) create_octavia_resources "$script_start_time" ;;
       7)
         if ! declare -f create_barbican_resources &>/dev/null; then
-          if [[ -f "$SCRIPT_DIR/cb_create_barbican.sh" ]]; then
-            source "$SCRIPT_DIR/cb_create_barbican.sh"
+          if [[ -f "$CB_CREATE_DIR/cb_create_barbican.sh" ]]; then
+            source "$CB_CREATE_DIR/cb_create_barbican.sh"
           else
             echo "❌ cb_create_barbican.sh 파일을 찾을 수 없습니다."
             sleep 2

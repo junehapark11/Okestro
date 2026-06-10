@@ -2,7 +2,13 @@
 # cb_main.sh - Contrabass 메인 흐름 (모듈 로딩, 자원 생성/삭제 메뉴)
 
 CB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CB_SCRIPT_ROOT="$CB_SCRIPT_DIR"
+CB_COMMON_DIR="$CB_SCRIPT_ROOT/common"
+CB_MENU_DIR="${CB_MENU_DIR:-$CB_SCRIPT_ROOT/menu}"
+CB_CREATE_DIR="${CB_CREATE_DIR:-$CB_SCRIPT_ROOT/create}"
+CB_DELETE_DIR="${CB_DELETE_DIR:-$CB_SCRIPT_ROOT/delete}"
 CB_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_DIR")")}"
+export CB_SCRIPT_ROOT CB_COMMON_DIR CB_MENU_DIR CB_CREATE_DIR CB_DELETE_DIR CB_ROOT
 LOG_ROOT="${LOG_ROOT:-$(cd "$CB_ROOT/../.." 2>/dev/null && pwd)/logs}"
 
 export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}"
@@ -121,8 +127,8 @@ _cb_exit_test() {
 }
 
 contrabass_main() {
+  source "$CB_COMMON_DIR/cb_common.sh"
   SCRIPT_DIR="$CB_SCRIPT_DIR"
-  source "$SCRIPT_DIR/cb_common.sh"
 
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
     _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
@@ -151,30 +157,30 @@ contrabass_main() {
     source "$TOKEN_ENV_FILE"
   fi
 
-  source "$SCRIPT_DIR/cb_service_profile.sh"
+  source "$CB_COMMON_DIR/cb_service_profile.sh"
   cb_service_profile_load
   echo "✅ cb_service_profile.env 로드 완료"
-  source "$SCRIPT_DIR/cb_create_menu.sh"
+  source "$CB_MENU_DIR/cb_create_menu.sh"
   # 사전조건: 메뉴는 cb_create_preconditions.sh 만 로드 (cb_create_preconditions-edit.sh 미사용)
-  source "$SCRIPT_DIR/cb_create_preconditions.sh"
-  source "$SCRIPT_DIR/cb_create_nova.sh"
-  source "$SCRIPT_DIR/cb_create_cinder.sh"
-  source "$SCRIPT_DIR/cb_create_keystone.sh"
-  source "$SCRIPT_DIR/cb_create_swift.sh"
-  source "$SCRIPT_DIR/cb_create_octavia.sh"
-  source "$SCRIPT_DIR/cb_create_barbican.sh"
-  source "$SCRIPT_DIR/cb_delete_all.sh"
-  source "$SCRIPT_DIR/cb_delete_preconditions.sh"
-  source "$SCRIPT_DIR/cb_delete_nova.sh"
-  source "$SCRIPT_DIR/cb_delete_cinder.sh"
-  source "$SCRIPT_DIR/cb_delete_octavia.sh"
-  source "$SCRIPT_DIR/cb_delete_barbican.sh"
-  source "$SCRIPT_DIR/cb_delete_keystone.sh"
-  source "$SCRIPT_DIR/cb_delete_swift.sh"
-  source "$SCRIPT_DIR/cb_delete_menu.sh"
-  source "$SCRIPT_DIR/cb_select_provider.sh"
-  source "$SCRIPT_DIR/cb_select_project.sh"
-  source "$SCRIPT_DIR/cb_select_image.sh"
+  source "$CB_CREATE_DIR/cb_create_preconditions.sh"
+  source "$CB_CREATE_DIR/cb_create_nova.sh"
+  source "$CB_CREATE_DIR/cb_create_cinder.sh"
+  source "$CB_CREATE_DIR/cb_create_keystone.sh"
+  source "$CB_CREATE_DIR/cb_create_swift.sh"
+  source "$CB_CREATE_DIR/cb_create_octavia.sh"
+  source "$CB_CREATE_DIR/cb_create_barbican.sh"
+  source "$CB_DELETE_DIR/cb_delete_all.sh"
+  source "$CB_DELETE_DIR/cb_delete_preconditions.sh"
+  source "$CB_DELETE_DIR/cb_delete_nova.sh"
+  source "$CB_DELETE_DIR/cb_delete_cinder.sh"
+  source "$CB_DELETE_DIR/cb_delete_octavia.sh"
+  source "$CB_DELETE_DIR/cb_delete_barbican.sh"
+  source "$CB_DELETE_DIR/cb_delete_keystone.sh"
+  source "$CB_DELETE_DIR/cb_delete_swift.sh"
+  source "$CB_MENU_DIR/cb_delete_menu.sh"
+  source "$CB_MENU_DIR/cb_select_provider.sh"
+  source "$CB_MENU_DIR/cb_select_project.sh"
+  source "$CB_MENU_DIR/cb_select_image.sh"
 
   while true; do
     if [[ "${_CB_FIRST_MENU:-true}" == "true" ]]; then

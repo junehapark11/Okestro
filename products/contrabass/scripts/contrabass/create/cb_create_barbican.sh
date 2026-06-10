@@ -2,22 +2,28 @@
 # Contrabass Barbican — SSL 인증서 업로드 및 TERMINATED_HTTPS 로드밸런서 생성
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 CB_CREATE_TITLE_BARBICAN="Barbican SSL 인증서 업로드"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
 _barbican_poll_positive_int() {
   local val="${1:-}" default="${2:-1}"
@@ -38,14 +44,18 @@ create_barbican_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  local CERT_FILE="$_ROOT/config/certs/server.pfx"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin barbican
+  fi
 
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  local CERT_FILE="$_ROOT/config/certs/server.pfx"
 
   TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"
@@ -59,10 +69,14 @@ create_barbican_resources() {
   BARBICAN_POOL_MEMBER1_NAME="${prefix}barbican-m1-$TS"
   BARBICAN_POOL_MEMBER2_NAME="${prefix}barbican-m2-$TS"
 
+  cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
 
   cb_step_require_env_vars "Barbican 사전조건" \
     FLAVOR_ID DHCP_NETWORK_ID DHCP_SUBNET_ID SG_ID SG_NAME VOLUME_TYPE_ID IMAGE_ID || {
+    if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+      cb_tc_report_finish
+    fi
     cb_step_log_restore_stdout
     return 1
   }
@@ -469,6 +483,10 @@ create_barbican_resources() {
   try_step "INT-CON-051" "Barbican 인스턴스 2 ACTIVE 대기" wait_barbican_instance2_active
   try_step "INT-CON-051" "인스턴스 IP 주소 조회" get_barbican_instance_ips
   try_step "INT-CON-051" "SSL 로드밸런서 생성 (TERMINATED_HTTPS)" create_barbican_load_balancer
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

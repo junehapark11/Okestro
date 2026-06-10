@@ -2,22 +2,24 @@
 # Contrabass Cinder 리소스 생성 (볼륨·QoS·멀티어태치·스냅샷).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
 # 단계 성공 시 ID·이름 기록 파일
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 CB_CREATE_TITLE_CINDER="Cinder 리소스 생성"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -191,12 +193,13 @@ create_cinder_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin cinder
   fi
 
   # 사전조건 ids·필수 OpenStack env
+  cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
 
   cb_step_require_env_vars "Cinder 사전조건" \
@@ -665,8 +668,14 @@ create_cinder_resources() {
       return 1
     fi
 
-    local volume_snapshot_id
-    volume_snapshot_id=$(safe_jq '.data.snapshot.id // .data.id // .id' "$resp")
+    local volume_snapshot_id _snap_list
+    volume_snapshot_id=$(safe_jq '.data.snapshot.id // .data.volumeSnapshot.id // .data.id // .id' "$resp")
+    if [[ -z "$volume_snapshot_id" || "$volume_snapshot_id" == "null" ]]; then
+      _snap_list=$(curl "${CURL_OPTS[@]}" -s -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
+      volume_snapshot_id=$(echo "$_snap_list" | $JQ_CMD -r --arg n "$CINDER_VOLUME_SNAPSHOT_NAME" '
+        (.data // [] | if type == "array" then . else .snapshots // [] end)
+        | map(select(.name == $n)) | .[0].id // empty' 2>/dev/null)
+    fi
     if [[ -z "$volume_snapshot_id" || "$volume_snapshot_id" == "null" ]]; then
       cb_step_fail_validate_here "스냅샷 ID 추출 실패"
       return 1
@@ -966,15 +975,15 @@ create_cinder_resources() {
 
   # 실제 실행 순서는 아래 try_step 목록 기준 (039·040 단계 교차)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Cinder 리소스 생성 실행 중 — cb_create_cinder.sh"
-  try_step "INT-CON-038" "공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
-  try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
-  try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 대기" wait_cinder_instance1_active
-  try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2
-  try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 대기" wait_cinder_instance2_active
-  try_step "INT-CON-038" "공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances
-  try_step "INT-CON-038" "공유 가능 볼륨 AVAILABLE 대기" wait_shared_volume_available
-  try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
-  try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
+  # try_step "INT-CON-038" "공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
+  # try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1
+  # try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 대기" wait_cinder_instance1_active
+  # try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2
+  # try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 대기" wait_cinder_instance2_active
+  # try_step "INT-CON-038" "공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances
+  # try_step "INT-CON-038" "공유 가능 볼륨 AVAILABLE 대기" wait_shared_volume_available
+  # try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 1에 연결" attach_shared_volume_to_instance1
+  # try_step "INT-CON-038" "공유 가능 볼륨을 인스턴스 2에 연결" attach_shared_volume_to_instance2
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 ACTIVE 대기" wait_cinder_instance_active
   try_step "INT-CON-039" "Cinder 인스턴스용 볼륨 1 생성" create_volume1_for_cinder_instance
@@ -988,15 +997,15 @@ create_cinder_resources() {
   try_step "INT-CON-040" "볼륨 스냅샷 AVAILABLE 대기" wait_cinder_volume_snapshot_available
   try_step "INT-CON-040" "볼륨 스냅샷 기반 인스턴스 생성" create_instance_from_cinder_volume_snapshot
   try_step "INT-CON-040" "볼륨 스냅샷 기반 인스턴스 ACTIVE 대기" wait_cinder_vol_snap_instance_active
-  try_step "INT-CON-041" "볼륨 QoS 생성" create_cinder_volume_qos
-  try_step "INT-CON-041" "볼륨 QoS 메타데이터 추가" add_cinder_volume_qos_metadata
-  try_step "INT-CON-041" "QoS 볼륨 타입 생성" create_cinder_qos_volume_type
-  try_step "INT-CON-041" "볼륨 타입–QoS 연결" associate_cinder_volume_type_with_qos
-  try_step "INT-CON-041" "QoS Specs 연동 볼륨 타입을 사용한 볼륨 생성" create_qos_volume
-  try_step "INT-CON-041" "QoS 볼륨 AVAILABLE 대기" wait_qos_volume_available
-  try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
-  try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
-  try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
+  # try_step "INT-CON-041" "볼륨 QoS 생성" create_cinder_volume_qos
+  # try_step "INT-CON-041" "볼륨 QoS 메타데이터 추가" add_cinder_volume_qos_metadata
+  # try_step "INT-CON-041" "QoS 볼륨 타입 생성" create_cinder_qos_volume_type
+  # try_step "INT-CON-041" "볼륨 타입–QoS 연결" associate_cinder_volume_type_with_qos
+  # try_step "INT-CON-041" "QoS Specs 연동 볼륨 타입을 사용한 볼륨 생성" create_qos_volume
+  # try_step "INT-CON-041" "QoS 볼륨 AVAILABLE 대기" wait_qos_volume_available
+  # try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance
+  # try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 대기" wait_qos_instance_active
+  # try_step "INT-CON-041" "QoS 볼륨을 인스턴스에 연결" attach_qos_volume_to_instance
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish

@@ -6,12 +6,12 @@
 set +e
 set -u
 
-_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# products/contrabass/scripts/contrabass → ../../../../lib (repo root lib)
-_LIB="$(cd "$_SCRIPT_DIR/../../../../lib" 2>/dev/null && pwd)"
+_CB_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$_CB_COMMON_DIR")")")}}"
+_LIB="${LIB_ROOT:-}"
+[[ -z "$_LIB" || ! -f "$_LIB/token_cli.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 
 if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
-  _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$_SCRIPT_DIR")")}"
   _WS_LOGS="${LOG_ROOT:-$(cd "$(dirname "$(dirname "$_ROOT")")" 2>/dev/null && pwd)/logs}"
   export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$_ROOT/config/env.sh}"
   export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_WS_LOGS/token.log}"

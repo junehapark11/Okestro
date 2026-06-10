@@ -2,22 +2,24 @@
 # Contrabass Nova 리소스 삭제 — ids.contrabass.env · try_step · _cb_delete_batch_delete
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 CB_DELETE_TITLE_NOVA="Nova 리소스 삭제"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
 # 삭제 API 성공 시 PASS 직전에 출력. $4·$5 = 첫·둘째 필드 라벨(생략 시 Name / ID).
 _cb_nova_deleted_resource_line() {
@@ -512,7 +514,7 @@ delete_nova_resources() {
   local -a failed_steps=()
 
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if [[ ! -f "$IDS_FILE" ]]; then
     cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_NOVA" "ids.contrabass.env 파일이 존재하지 않습니다."

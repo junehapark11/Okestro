@@ -2,22 +2,24 @@
 # Contrabass 사전조건 리소스 생성(네트워크·컴퓨트·스토리지 공통 기반).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 # cb_step_emit_summary 시나리오 제목
 CB_CREATE_TITLE_PRECONDITIONS="사전조건 리소스 생성 및 설정"
 
-source "$SCRIPT_DIR/cb_common.sh"
+source "$CB_COMMON_DIR/cb_common.sh"
 if [[ -f "${_LIB:-}/ui.sh" ]]; then
   source "${_LIB}/ui.sh"
 else
-  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/lib"
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
   [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
   unset -v _CB_LIB_UI
 fi
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_select_vol_type.inc.sh"
+source "${CB_MENU_DIR:-$(dirname "$CB_COMMON_DIR")/menu}/cb_select_vol_type.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -41,9 +43,9 @@ create_preconditions() {
   local -a failed_steps=()
 
   # PASS/FAIL·returnCode 판별: cb_step_report.inc.sh — CB_CREATE_VERBOSE_TOKEN=true → 토큰 상세(try_step)
-  source "$SCRIPT_DIR/cb_step_report.inc.sh"
+  source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
-  source "$SCRIPT_DIR/cb_try_step.inc.sh"
+  source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin

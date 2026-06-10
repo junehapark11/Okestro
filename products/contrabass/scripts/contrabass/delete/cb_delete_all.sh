@@ -5,18 +5,20 @@
 
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null
-  source "$SCRIPT_DIR/cb_common.sh"
+  source "$CB_COMMON_DIR/cb_common.sh"
 fi
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/cb_step_common.sh"
+source "$CB_COMMON_DIR/cb_step_common.sh"
 
 delete_all_resources() {
   local script_start_time="${1:-$(date +%s)}"
   # 파일명 및 로그 설정
-  IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.contrabass.env"
+  IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
   LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_all.log"
 
   # logs 디렉토리가 없으면 생성
@@ -140,7 +142,7 @@ delete_all_resources() {
         deletion_success=true
         echo "→ 삭제 성공: successCount=$succ"
         # Keypair 삭제 성공 시 PEM 파일도 삭제
-        [[ "$name" == "Keypair" ]] && rm -f "$SCRIPT_DIR/${id}.pem"
+        [[ "$name" == "Keypair" ]] && rm -f "$CB_SCRIPT_ROOT/${id}.pem"
       elif [[ "$rc" == "200" || "$rc" == "COMMON_OK" ]]; then
         ((success++))
         deletion_success=true

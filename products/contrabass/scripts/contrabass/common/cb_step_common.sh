@@ -287,6 +287,26 @@ cb_ids_cleanup_empty_section_headers() {
   mv -f "$_tmp" "$f"
 }
 
+# ids.contrabass.env 에 기록된 사전조건 공유 변수를 셸에 재적용 (Keystone 등이 SG_NAME 등을 덮어쓴 뒤 복구)
+cb_reload_precondition_shared_ids() {
+  local f="${IDS_FILE:-}"
+  [[ -f "$f" ]] || return 0
+  local -a _keys=(
+    SG_ID SG_NAME FLAVOR_ID FLAVOR_NAME KEYPAIR_NAME
+    DHCP_NETWORK_ID DHCP_NETWORK_NAME STATIC_NETWORK_ID STATIC_NETWORK_NAME
+    DHCP_SUBNET_ID DHCP_SUBNET_NAME STATIC_SUBNET_ID STATIC_SUBNET_NAME
+    MIG_FLAVOR_ID MIG_FLAVOR_NAME NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
+    ROUTER_ID ROUTER_NAME PORT_ID PORT_NAME STATIC_PORT_IP ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
+    QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
+  )
+  local k line
+  for k in "${_keys[@]}"; do
+    line=$(grep -m1 -E "^export[[:space:]]+${k}=" "$f" 2>/dev/null) || continue
+    # shellcheck source=/dev/null
+    eval "$line"
+  done
+}
+
 # CUSTOMER 볼륨 타입 없으면 QA·사전조건 값으로 VOLUME_TYPE_* export
 cb_resolve_volume_type_from_precondition() {
   if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
