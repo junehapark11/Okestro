@@ -102,7 +102,7 @@ echo ""
 # 2) 컴포넌트 생성 확인
 echo -e "\n-2) service-mesh component 생성확인"
 echo ">> deploy, service configmap, service-mesh(virtual service, gateway, destinationRule)"
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
  kubectl get configmap,deploy,svc -n "$NAMESPACE" || true
 echo -e "\n"
  kubectl get virtualservice,gateway,destinationrule -n "$NAMESPACE" || true
@@ -110,8 +110,10 @@ echo ""
 
 # 3) INT-VLA-089: istio-gateway SVC IP 확인 후 curl 로 서비스 메시 연결 검증
 echo "📋 2. (INT-VLA-089) Service mesh 확인"
+kubectl rollout restart -n istio-system deployment istiod  #istiod 재시작
+
 echo ">> kubectl get svc -n istio-system istio-gateway"
-echo "+++++++++++++++++++++++++++++++++++++"
+ui_divider light
 if ! kubectl get svc istio-gateway -n istio-system &>/dev/null; then
   echo "❌ istio-system 네임스페이스에 istio-gateway 서비스를 찾을 수 없습니다."
   echo "❌(INT-VLA-089) Service mesh 확인 Fail"

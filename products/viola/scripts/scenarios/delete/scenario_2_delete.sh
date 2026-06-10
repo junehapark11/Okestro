@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # =============================================================================
 # 배치 잡 및 스케줄 자동화 삭제 시나리오
@@ -32,12 +34,7 @@ scenario_2_batch_jobs_delete() {
         return 1
     fi
 
-    # 시나리오 정보 표시
-    echo -e "${CYAN}📋 삭제할 시나리오: $SCENARIO_NAME${NC}"
-    echo -e "${CYAN}📋 리소스 접두사: $RESOURCE_PREFIX_NAME${NC}"
-    echo ""
-    echo "=================================================="
-    echo ""
+    vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
     
     # PVC 이름들을 ids.env에서 로드
     local pvc_names=""
@@ -123,13 +120,11 @@ scenario_2_batch_jobs_delete() {
             ((failure_count++))
             record_failure "$resource_type 삭제" "422" "리소스 이름이 정의되지 않음: $resource_type"
             echo -e "${RED}❌ $step_number단계 $resource_type: 이름이 정의되지 않음${NC}"
-            echo ""
-            echo "--------------------------------------------------"
-            echo ""
+    vl_log_phase_sep
             continue
         fi
 
-        echo -e "${CYAN}📋 $step_number단계: ${res_label} 삭제${NC}"
+        vl_log_delete_phase_header "$step_number" "$res_label"
 
         ((step_count++))
 
@@ -139,9 +134,7 @@ scenario_2_batch_jobs_delete() {
             ((failure_count++))
             record_failure "$resource_type 삭제" "" "지원하지 않는 리소스 타입: $resource_type"
             echo -e "${RED}❌ $step_number단계 지원하지 않는 리소스 타입: $resource_type${NC}"
-            echo ""
-            echo "--------------------------------------------------"
-            echo ""
+    vl_log_phase_sep
             continue
         fi
 
@@ -157,20 +150,18 @@ scenario_2_batch_jobs_delete() {
         check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
 
         if [[ "$check_success_field" == "true" ]]; then
-            vl_http_echo_step_line "$step_get"
-            echo -e "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료 \n  "
+            vl_log_delete_get_ok "$step_get" "$res_label"
             record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
-            echo ""
+            vl_log_delete_delete_begin "$step_delete"
             if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
                 ((success_count++))
-                echo -e "\n ${GREEN}✅ ${res_label} 삭제 완료: $resource_name${NC}\n "
+                vl_log_delete_delete_ok "$step_delete" "$res_label" "$resource_name"
             else
                 ((failure_count++))
-                echo -e "\n ${RED}❌ ${res_label} 삭제 실패: $resource_name${NC}\n "
+                vl_log_delete_delete_fail "$step_delete" "$res_label" "$resource_name"
             fi
         else
             ((failure_count++))
-            vl_http_echo_step_line "$step_get"
             record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$check_http_code" "$check_response_body" "$timestamp_get"
             local error_message
             error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
@@ -178,12 +169,10 @@ scenario_2_batch_jobs_delete() {
                 error_message="$resource_type가 존재하지 않음"
             fi
             record_failure "$step_get" "$check_http_code" "$error_message"
-            echo -e "${RED}❌ $resource_type가 존재하지 않음: $resource_name${NC}\n "
+            vl_log_delete_get_fail "$step_get" "$check_http_code" "$check_response_body" "$resource_type" "$resource_name"
         fi
 
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+    vl_log_phase_sep
     done
     
     # =============================================================================

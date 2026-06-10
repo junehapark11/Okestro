@@ -186,13 +186,13 @@ if [[ -z "$HPA_NAME_ARG" ]]; then
 fi
 echo "- 대상 HPA: $HPA_NAME_ARG"
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 1. HPA 상태 확인"
 HPA_JSON=$( kubectl get hpa -n "$NAMESPACE" "$HPA_NAME_ARG" -o json)
 check_hpa_conditions "$HPA_JSON" || true
 echo ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo "2. [Warning] Test 수행 전, cmp configuration에서 알림설정을 완료했는지 확인해주세요"
 echo "- 임계치에 다달았을때 발생할 알림 설정"
 echo "  (1) 알림을 받을 사용자 그룹 설정"
@@ -201,7 +201,7 @@ echo "  (2) 알림 내용 설정"
 echo "   - GNB > Configuratuin > 이벤트 관리 > 이벤트 정책 설정 > admin > 이벤트 선택 > viola 관련 이벤트 선택 > 발송채널설정 ) email, portal"
 echo ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo "3. 알림, 매트릭 모니터링 확인"
 echo " - 트래픽 과부하 과정이 진행되는 동안 다음의 TC를 VIOLA UI상에서 알림과 매트릭 모니터링을 확인해주세요"
 echo "  - 1. (INT-VLA-049) 설정한 임계치 도달 시, 알림 동작 확인"
@@ -211,7 +211,7 @@ echo "  - 4. (INT-VLA-052) namespace의 대시보드에서 매트릭 모니터�
 echo "  - 5. (INT-VLA-053) 이벤트 모니터링 확인"
 echo ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n📋  4. (INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트"
 echo "  -> (1) stress tools을 활용한 memory 트래픽 과부하 (duration=${DURATION}s)"
@@ -226,7 +226,7 @@ echo "✅ (INT-VLA-048)검증용 트래픽 과부화 파드 생성 및 테스트
 viola_tc_report_append_post "AT-VLA-S04-008" "PASS" ""
 echo ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 5. 스케일 인 관찰 (8분 대기)"
 echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 "
 echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 "

@@ -9,6 +9,25 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
+
+# TC 리포트 + 서브단계 ✅/❌ (메뉴 source 시 delete 등에서 VL_LOG_AUTO_STEP_PASS=0 이 남는 경우 대비)
+s1_record_step_result() {
+    if declare -f _vl_log_orig_record_step_result >/dev/null 2>&1; then
+        _vl_log_orig_record_step_result "$@"
+    else
+        record_step_result "$@"
+    fi
+    local step_name="$1"
+    local success="$2"
+    if [[ "$success" == "true" ]]; then
+        vl_log_step_pass "$step_name"
+    elif [[ "$success" == "false" ]]; then
+        vl_log_step_fail "$step_name" "${4:-}" "${5:-}"
+    fi
+}
+
 # shellcheck disable=SC1091
 source "$PROJECT_ROOT/scripts/scenarios/create/scenario_1_create_sub.sh"
 
@@ -72,12 +91,12 @@ scenario_1_basic_resources_create() {
     # =============================================================================
     # 1. ConfigMap 생성 및 환경변수 값 적용
     # =============================================================================
-    echo -e "${CYAN}📋 1.(INT-VLA-001) Configmap 생성 및 환경변수 값 적용${NC}"
+    vl_log_phase_header "1.(INT-VLA-001) Configmap 생성 및 환경변수 값 적용"
     
     # Step 1: ConfigMap 생성 및 확인
     ((step_count++))
     local step_post="1-1. [AT-VLA-S01-001] ConfigMap 생성 (POST)"
-    start_step_timer "$step_post"
+    vl_log_step_begin "$step_post"
 
     
     # envsubst를 사용하여 템플릿에서 ConfigMap 데이터 로드
@@ -106,19 +125,15 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_post" "true" "$(end_step_timer "$step_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_post" "true" "$(end_step_timer "$step_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_post" "false" "$(end_step_timer "$step_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_post" "false" "$(end_step_timer "$step_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # GET: ConfigMap 확인 (대기 후)
     echo ""
-    echo -e "  ⏳ ConfigMap 확인 대기 중...\n"
-    sleep 2
-    
-    # api_get_with_status 함수 활용
     local step_get="1-2. [AT-VLA-S01-002] ConfigMap 확인 (GET)"
-    start_step_timer "$step_get"
+    vl_log_step_open_wait "$step_get" "ConfigMap 확인 대기 중..." 2
 
     local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$resource_prefix-configmap" "$step_get")
     parse_api_response "$get_response"
@@ -127,7 +142,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_get"
         echo "  📥 GET 성공 -> ConfigMap 확인 완료 "
         
         # ConfigMap data 파싱
@@ -152,16 +166,15 @@ scenario_1_basic_resources_create() {
         get_success=true
     else
         # GET 실패 정보 수집
-        vl_http_echo_step_line "$step_get"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_get (GET)" "$http_code" "$error_message"
         ((failure_count++))
     fi
 
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -172,23 +185,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 1단계 완료: ConfigMap 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "1" "ConfigMap 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 1단계 실패: ConfigMap 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "1" "ConfigMap 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 2. Secret 생성 및 환경변수 값 적용
     # =============================================================================
-    echo -e "${CYAN}📋 2.(INT-VLA-002) secret 생성 및 환경변수 값 적용${NC}"
+    vl_log_phase_header "2.(INT-VLA-002) secret 생성 및 환경변수 값 적용"
     
     # Step 2: Secret 생성 및 확인
     ((step_count++))
     local step_post="2-1. [AT-VLA-S01-003] Secret 생성 (POST)"
-    start_step_timer "$step_post"
+    vl_log_step_begin "$step_post"
     
     # envsubst를 사용하여 템플릿에서 Secret 데이터 로드
     local secret_data=$(envsubst < "$TEMPLATE_DIR/k8s_secret.json")
@@ -216,19 +226,15 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_post" "true" "$(end_step_timer "$step_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_post" "true" "$(end_step_timer "$step_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_post" "false" "$(end_step_timer "$step_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_post" "false" "$(end_step_timer "$step_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # GET: Secret 확인 (대기 후)
     echo ""
-    echo -e "  ⏳ Secret 확인 대기 중...\n"
-    sleep 2
-    
-    # api_get_with_status 함수 활용
     local step_get="2-2. [AT-VLA-S01-004] Secret 확인 (GET)"
-    start_step_timer "$step_get"
+    vl_log_step_open_wait "$step_get" "Secret 확인 대기 중..." 2
     local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/secrets/$resource_prefix-secret" "$step_get")
     parse_api_response "$get_response"
     local http_code="$API_PARSE_HTTP_CODE"
@@ -236,7 +242,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_get"
         echo "  📥 GET 성공 -> Secret 확인 완료 "
         
         # Secret data 파싱
@@ -263,16 +268,15 @@ scenario_1_basic_resources_create() {
         get_success=true
     else
         # GET 실패 정보 수집
-        vl_http_echo_step_line "$step_get"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_get (GET)" "$http_code" "$error_message"
         ((failure_count++))
     fi
 
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -283,23 +287,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 2단계 완료: Secret 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "2" "Secret 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 2단계 실패: Secret 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "2" "Secret 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 3. PVC Create
     # =============================================================================
-    echo -e "${CYAN}📋 3.(INT-VLA-003) pvc 생성${NC}"
+    vl_log_phase_header "3.(INT-VLA-003) pvc 생성"
     
     # Step 3-1: PVC 생성 (POST)
     ((step_count++))
     local step_name="3-1. [AT-VLA-S01-005] PVC 생성 (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
 
     # envsubst를 사용하여 템플릿에서 PVC 데이터 로드
     local pvc_data=$(envsubst < "$TEMPLATE_DIR/pvc.json")
@@ -311,7 +312,7 @@ scenario_1_basic_resources_create() {
         step3_ok=true
         ((success_count++))
         post_http_code="$LAST_HTTP_CODE"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
     else
         ((failure_count++))
         post_http_code="$LAST_FAILURE_HTTP_CODE"
@@ -321,29 +322,26 @@ scenario_1_basic_resources_create() {
             error_message="PVC 생성 실패"
         fi
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$error_message"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
     fi
     
     echo ""
     if [[ "$step3_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 3단계 완료: PVC 생성 성공!${NC}"
+        vl_log_phase_pass "3" "PVC 생성 성공!"
     else
-        echo -e "  ${RED}❌ 3단계 실패: PVC 생성 실패${NC}"
+        vl_log_phase_fail "3" "PVC 생성 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 4. PV Create
     # =============================================================================
-    echo -e "${CYAN}📋 4.(INT-VLA-004) pv 생성${NC}"
+    vl_log_phase_header "4.(INT-VLA-004) pv 생성"
     
     # Step 4-1: PV 생성 (POST)
     ((step_count++))
     local step_name="4-1. [AT-VLA-S01-006] PV 생성 (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     # envsubst를 사용하여 템플릿에서 PV 데이터 로드
     local pv_data=$(envsubst < "$TEMPLATE_DIR/pv.json")
@@ -355,7 +353,7 @@ scenario_1_basic_resources_create() {
         step4_ok=true
         ((success_count++))
         post_http_code="$LAST_HTTP_CODE"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
     else
         ((failure_count++))
         post_http_code="$LAST_FAILURE_HTTP_CODE"
@@ -365,39 +363,35 @@ scenario_1_basic_resources_create() {
             error_message="PV 생성 실패"
         fi
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$error_message"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
     fi
     
     echo ""
     if [[ "$step4_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 4단계 완료: PV 생성 성공!${NC}"
+        vl_log_phase_pass "4" "PV 생성 성공!"
     else
-        echo -e "  ${RED}❌ 4단계 실패: PV 생성 실패${NC}"
+        vl_log_phase_fail "4" "PV 생성 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 5. PV/PVC Bounding Check
     # =============================================================================
-    echo -e "${CYAN}📋 5.(INT-VLA-005) pv/pvc 바운딩 확인${NC}"
-    
-    # PV/PVC Bound 상태 확인을 위한 대기
-    echo "  ⏳ PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
-    echo "    -> PV와 PVC가 서로 연결되는데 시간이 필요합니다."
-    sleep 20
-    echo ""
+    vl_log_phase_header "5.(INT-VLA-005) pv/pvc 바운딩 확인"
     
     # Step 5: PV/PVC Bound 상태 확인
     ((step_count++))
     local step_name="5-1. [AT-VLA-S01-007] PV/PVC 바인딩 확인 (GET)"
+    vl_log_step_open "$step_name"
+    vl_log_wait "PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
+    echo "    -> PV와 PVC가 서로 연결되는데 시간이 필요합니다."
+    sleep 20
     start_step_timer "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local pv_success=false
     local pvc_success=false
+    export VL_LOG_AUTO_STEP_PASS=0
     
     # PV GET 요청
     local pv_response=$(api_get_with_status "/persistentvolumes/$resource_prefix-pv" "$step_name")
@@ -407,7 +401,6 @@ scenario_1_basic_resources_create() {
     local pv_success_field=$(echo "$pv_response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$pv_success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 PV GET 성공 -> PV 확인 완료 "
         
         # PV 상태 파싱
@@ -432,7 +425,6 @@ scenario_1_basic_resources_create() {
             echo "      ⚠️  PV 상태 정보를 찾을 수 없습니다."
         fi
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ PV GET 실패: HTTP $pv_http_code"
         local error_message=$(echo "$pv_response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$pv_http_code" "$error_message"
@@ -448,7 +440,6 @@ scenario_1_basic_resources_create() {
     local pvc_success_field=$(echo "$pvc_response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$pvc_success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 PVC GET 성공 -> PVC 확인 완료 "
         
         # PVC 상태 파싱
@@ -473,7 +464,6 @@ scenario_1_basic_resources_create() {
             echo "      ⚠️  PVC 상태 정보를 찾을 수 없습니다."
         fi
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ PVC GET 실패: HTTP $pvc_http_code"
         local error_message=$(echo "$pvc_response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$pvc_http_code" "$error_message"
@@ -486,10 +476,9 @@ scenario_1_basic_resources_create() {
         step5_ok=true
         ((success_count++))
         # 성공 시 PV 또는 PVC의 HTTP 코드 사용 (둘 다 성공했으므로 PV HTTP 코드 사용)
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pv_http_code" "" "$timestamp_step"
-        echo "  🎉 PV/PVC Bound 상태 확인 완료!"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pv_http_code" "" "$timestamp_step"
     else
-        echo "  ⏳ PV/PVC가 아직 Bound되지 않았습니다. 10초 더 대기 중..."
+        vl_log_wait "PV/PVC가 아직 Bound되지 않아 10초 더 대기"
         sleep 10
         
         # 10초 후 다시 한 번 확인
@@ -533,8 +522,7 @@ scenario_1_basic_resources_create() {
         if [[ "$pv_retry_success" == "true" && "$pvc_retry_success" == "true" ]]; then
             step5_ok=true
             ((success_count++))
-            record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pv_retry_http_code" "" "$timestamp_step"
-            echo "  🎉 PV/PVC Bound 상태 확인 완료! (재확인 성공)"
+            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pv_retry_http_code" "" "$timestamp_step"
         else
             ((failure_count++))
             local error_message="PV/PVC가 아직 Bound되지 않음 (재확인 실패)"
@@ -546,31 +534,29 @@ scenario_1_basic_resources_create() {
                 failure_http_code="$pvc_retry_http_code"
             fi
             record_failure "$step_name" "$failure_http_code" "$error_message"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$failure_http_code" "$error_message" "$timestamp_step"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$failure_http_code" "$error_message" "$timestamp_step"
             echo "  ⚠️  PV/PVC가 아직 Bound되지 않았습니다. (재확인 실패)"
         fi
     fi
     
+    unset VL_LOG_AUTO_STEP_PASS
     echo ""
     if [[ "$step5_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 5단계 완료: PV/PVC 바운딩 확인 성공!${NC}"
+        vl_log_phase_pass "5" "PV/PVC 바운딩 확인 성공!"
     else
-        echo -e "  ${RED}❌ 5단계 실패: PV/PVC 바운딩 확인 실패${NC}"
+        vl_log_phase_fail "5" "PV/PVC 바운딩 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 6. Service Account Create
     # =============================================================================
-    echo -e "${CYAN}📋 6.(INT-VLA-006) service account 생성${NC}"
+    vl_log_phase_header "6.(INT-VLA-006) service account 생성"
     
     # Step 6-1: Service Account 생성 (POST)
     ((step_count++))
     local step_sa_post="6-1. [AT-VLA-S01-008] Service Account 생성 (POST)"
-    start_step_timer "$step_sa_post"
+    vl_log_step_begin "$step_sa_post"
     
     # envsubst를 사용하여 템플릿에서 ServiceAccount 데이터 로드
     local sa_data=$(envsubst < "$TEMPLATE_DIR/serviceaccount.json")
@@ -593,14 +579,14 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_sa_post" "true" "$(end_step_timer "$step_sa_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_sa_post" "true" "$(end_step_timer "$step_sa_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_sa_post" "false" "$(end_step_timer "$step_sa_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_sa_post" "false" "$(end_step_timer "$step_sa_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # Step 6-2: Service Account 확인 (GET)
     local step_name="6-2. [AT-VLA-S01-009] Service Account 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -614,7 +600,6 @@ scenario_1_basic_resources_create() {
     
     echo ""
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 Service Account GET 성공 -> Service Account 확인 완료 "
         
         # Service Account 정보 파싱
@@ -641,16 +626,15 @@ scenario_1_basic_resources_create() {
         
         get_success=true
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ GET 실패: HTTP $http_code"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$http_code" "$error_message"
     fi
     
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -661,23 +645,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 6단계 완료: Service Account 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "6" "Service Account 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 6단계 실패: Service Account 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "6" "Service Account 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 7. Role Create
     # =============================================================================
-    echo -e "${CYAN}📋 7.(INT-VLA-007) role 생성${NC}"
+    vl_log_phase_header "7.(INT-VLA-007) role 생성"
     
     # Step 7-1: Role 생성 (POST)
     ((step_count++))
     local step_role_post="7-1. [AT-VLA-S01-010] Role 생성 (POST)"
-    start_step_timer "$step_role_post"
+    vl_log_step_begin "$step_role_post"
     
     # envsubst를 사용하여 템플릿에서 Role 데이터 로드
     local role_data=$(envsubst < "$TEMPLATE_DIR/role.json")
@@ -700,15 +681,15 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_role_post" "true" "$(end_step_timer "$step_role_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_role_post" "true" "$(end_step_timer "$step_role_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_role_post" "false" "$(end_step_timer "$step_role_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_role_post" "false" "$(end_step_timer "$step_role_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # Step 7-2: Role 확인 (GET)
     echo ""
     local step_name="7-2. [AT-VLA-S01-011] Role 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -721,7 +702,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 GET 성공 -> Role 확인 완료 "
         
         # Role 정보 파싱
@@ -792,16 +772,15 @@ scenario_1_basic_resources_create() {
         
         get_success=true
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ GET 실패: HTTP $http_code"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$http_code" "$error_message"
     fi
     
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -812,23 +791,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 7단계 완료: Role 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "7" "Role 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 7단계 실패: Role 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "7" "Role 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 8. Role Binding Create
     # =============================================================================
-    echo -e "${CYAN}📋 8.(INT-VLA-008) role binding 생성${NC}"
+    vl_log_phase_header "8.(INT-VLA-008) role binding 생성"
     
     # Step 8-1: Role Binding 생성 (POST)
     ((step_count++))
     local step_rb_post="8-1. [AT-VLA-S01-012] Role Binding 생성 (POST)"
-    start_step_timer "$step_rb_post"
+    vl_log_step_begin "$step_rb_post"
     
     # envsubst를 사용하여 템플릿에서 RoleBinding 데이터 로드
     local rolebinding_data=$(envsubst < "$TEMPLATE_DIR/rolebinding.json")
@@ -851,15 +827,15 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_rb_post" "true" "$(end_step_timer "$step_rb_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_rb_post" "true" "$(end_step_timer "$step_rb_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_rb_post" "false" "$(end_step_timer "$step_rb_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_rb_post" "false" "$(end_step_timer "$step_rb_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # Step 8-2: Role Binding 확인 (GET)
     echo ""
     local step_name="8-2. [AT-VLA-S01-013] Role Binding 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -872,7 +848,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 GET 성공 -> Role Binding 확인 완료 "
         
         # Role Binding 정보 파싱
@@ -901,16 +876,15 @@ scenario_1_basic_resources_create() {
         
         get_success=true
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ GET 실패: HTTP $http_code"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$http_code" "$error_message"
     fi
     
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -921,23 +895,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 8단계 완료: Role Binding 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "8" "Role Binding 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 8단계 실패: Role Binding 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "8" "Role Binding 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 9. 리소스쿼터 설정 생성
     # =============================================================================
-    echo -e "${CYAN}📋 9.(INT-VLA-009) 리소스 쿼터 설정${NC}"
+    vl_log_phase_header "9.(INT-VLA-009) 리소스 쿼터 설정"
     
     # Step 9-1: Resource Quota 생성 (POST)
     ((step_count++))
     local step_name="9-1. [AT-VLA-S01-014] Resource Quota 생성 (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     # envsubst를 사용하여 템플릿에서 ResourceQuota 데이터 로드
     local quota_data=$(envsubst < "$TEMPLATE_DIR/resourcequota.json")
@@ -950,7 +921,7 @@ scenario_1_basic_resources_create() {
         step9_1_ok=true
         ((success_count++))
         post_http_code="$LAST_HTTP_CODE"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
     else
         ((failure_count++))
         post_http_code="$LAST_FAILURE_HTTP_CODE"
@@ -960,18 +931,14 @@ scenario_1_basic_resources_create() {
             error_message="ResourceQuota 생성 실패"
         fi
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$error_message"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
     fi
     
     # Step 9-2: Resource Quota 확인 (GET) — 9-1 성공 시에만 실행
     if [[ "$step9_1_ok" == true ]]; then
         ((step_count++))
         local step_name="9-2. [AT-VLA-S01-014] Resource Quota 확인 (GET)"
-        start_step_timer "$step_name"
-        echo ""
-        echo "  ⏳ Resource Quota 확인 대기 중..."
-        sleep 2
-        echo ""
+        vl_log_step_open_wait "$step_name" "Resource Quota 확인 대기 중..." 2
         
         local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/resourcequotas/$resource_prefix-quota" "$step_name")
         parse_api_response "$get_response"
@@ -981,7 +948,6 @@ scenario_1_basic_resources_create() {
         
         if [[ "$rq_success_field" == "true" ]]; then
             step9_2_ok=true
-            vl_http_echo_step_line "$step_name"
             echo "  📥 GET 성공 -> Resource Quota 확인 완료 "
             # 응답 구조: .data.data { metadata, spec: { hard }, status: { hard, used } }
             local rq_name=$(echo "$rq_response_body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
@@ -997,13 +963,12 @@ scenario_1_basic_resources_create() {
             echo "    status:"
             echo "$rq_response_body" | jq -r '.data.data.status | to_entries[] | "      \(.key):", (.value | to_entries[] | "        \(.key): \(.value)")' 2>/dev/null
             ((success_count++))
-            record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$rq_http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$rq_http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         else
-            vl_http_echo_step_line "$step_name"
             echo "  ❌ GET 실패: HTTP $rq_http_code"
             local rq_error_message=$(echo "$rq_response_body" | jq -r '.message // empty' 2>/dev/null)
             record_failure "$step_name" "$rq_http_code" "$rq_error_message"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$rq_http_code" "$rq_response_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$rq_http_code" "$rq_response_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             ((failure_count++))
         fi
     fi
@@ -1011,23 +976,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$step9_1_ok" == true && "$step9_2_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 9단계 완료: Resource Quota 설정 성공!${NC}"
+        vl_log_phase_pass "9" "Resource Quota 설정 성공!"
     else
-        echo -e "  ${RED}❌ 9단계 실패: Resource Quota 설정 또는 확인 실패${NC}"
+        vl_log_phase_fail "9" "Resource Quota 설정 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 10. nginx deployment에 pv, pvc & configmap, secret & serviceaccount 적용 및 배포
     # =============================================================================
-    echo -e "${CYAN}📋 10.(INT-VLA-010) nginx deployment 에 pv, pvc & configmap, secret &serviceaccount 적용 및 배포${NC}"
+    vl_log_phase_header "10.(INT-VLA-010) nginx deployment 에 pv, pvc & configmap, secret &serviceaccount 적용 및 배포"
     
     # Step 10-1: nginx deployment 생성 (POST)
     ((step_count++))
     local step_name="10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     # envsubst를 사용하여 템플릿에서 Deployment 데이터 로드
     local deployment_data=$(envsubst < "$TEMPLATE_DIR/deployment.json")
@@ -1042,7 +1004,7 @@ scenario_1_basic_resources_create() {
         step10_1_ok=true
         ((success_count++))
         post_http_code="$LAST_HTTP_CODE"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
     else
         ((failure_count++))
         post_http_code="$LAST_FAILURE_HTTP_CODE"
@@ -1052,7 +1014,7 @@ scenario_1_basic_resources_create() {
             error_message="Deployment 생성 실패"
         fi
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$error_message"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$post_http_code" "$response_body" "$timestamp_step"
     fi
     
     # Step 10-2: 배포된 Deployment 확인 (GET) — 10-1 성공 시에만 실행
@@ -1060,11 +1022,7 @@ scenario_1_basic_resources_create() {
     if [[ "$step10_1_ok" == true ]]; then
         ((step_count++))
         local step_name="10-2. [AT-VLA-S01-016] 배포된 Deployment 확인 (GET)"
-        start_step_timer "$step_name"
-        echo ""
-        echo "  ⏳ Deployment 확인 대기 중..."
-        sleep 2
-        echo ""
+        vl_log_step_open_wait "$step_name" "Deployment 확인 대기 중..." 2
         
         local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
         local get_success=false
@@ -1076,7 +1034,6 @@ scenario_1_basic_resources_create() {
         local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
         
         if [[ "$success_field" == "true" ]]; then
-            vl_http_echo_step_line "$step_name"
             echo "  📥 Deployment GET 성공 -> Deployment 확인 완료 "
             
             local deployment_name=$(echo "$response_body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
@@ -1142,7 +1099,6 @@ scenario_1_basic_resources_create() {
             
             get_success=true
         else
-            vl_http_echo_step_line "$step_name"
             echo "  ❌ GET 실패: HTTP $http_code"
             local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
             record_failure "$step_name" "$http_code" "$error_message"
@@ -1152,35 +1108,29 @@ scenario_1_basic_resources_create() {
         if [[ "$get_success" == "true" ]]; then
             step10_2_ok=true
             ((success_count++))
-            record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$timestamp_step"
+            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$timestamp_step"
         else
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
         fi
     fi
     
     echo ""
     if [[ "$step10_1_ok" == true && "$step10_2_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 10단계 완료: Deployment 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "10" "Deployment 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 10단계 실패: Deployment 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "10" "Deployment 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 11. 배포된 Deployment 확인 (리소스 쿼터 확인)
     # =============================================================================
-    echo -e "${CYAN}📋 11.(INT-VLA-011) nginx deployment 에 리소스 쿼터 확인${NC}"
+    vl_log_phase_header "11.(INT-VLA-011) nginx deployment 에 리소스 쿼터 확인"
     
     # Step 11. Deployment 파드 확인 (get) — 이미지와 동일한 출력 형식
     ((step_count++))
     local step_name="11-1. [AT-VLA-S01-017][AT-VLA-S01-018] Deployment 파드 및 리소스쿼터 확인 (GET)"
-    echo "📋 $step_name"
-    echo "   🔄 pod running을 위해 10초 대기합니다.."
-    sleep 10
-    start_step_timer "$step_name"
+    vl_log_step_open_wait "$step_name" "pod running을 위해 10초 대기합니다.." 10
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -1228,7 +1178,6 @@ scenario_1_basic_resources_create() {
                     done <<< "$deployment_pods"
                     if [[ "$all_running" == true ]]; then
                         get_success=true
-                        echo "  🎉 $step_name 완료"
                     else
                         get_success=false
                         local non_running_count=$(echo "$non_running_list" | grep -c . 2>/dev/null || echo 0)
@@ -1272,9 +1221,9 @@ scenario_1_basic_resources_create() {
     local step11_1_success=false
     if [[ "$get_success" == "true" ]]; then
         step11_1_success=true
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     if [[ "$step11_1_success" == "true" ]]; then
@@ -1285,23 +1234,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$step11_1_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 11단계 완료: 리소스 쿼터 및 파드 확인 성공!${NC}"
+        vl_log_phase_pass "11" "리소스 쿼터 및 파드 확인 성공!"
     else
-        echo -e "  ${RED}❌ 11단계 실패: 리소스 쿼터 또는 파드 확인 실패${NC}"
+        vl_log_phase_fail "11" "리소스 쿼터 또는 파드 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 12. Cluster Role Create
     # =============================================================================
-    echo -e "${CYAN}📋 12.(INT-VLA-019) cluster role 생성${NC}"
+    vl_log_phase_header "12.(INT-VLA-019) cluster role 생성"
     
     # Step 12-1: Cluster Role 생성 (POST)
     ((step_count++))
     local step_cr_post="12-1. [AT-VLA-S01-025] Cluster Role 생성 (POST)"
-    start_step_timer "$step_cr_post"
+    vl_log_step_begin "$step_cr_post"
     
     # envsubst를 사용하여 템플릿에서 ClusterRole 데이터 로드
     local clusterrole_data=$(envsubst < "$TEMPLATE_DIR/clusterrole.json")
@@ -1324,15 +1270,15 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_cr_post" "true" "$(end_step_timer "$step_cr_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_cr_post" "true" "$(end_step_timer "$step_cr_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_cr_post" "false" "$(end_step_timer "$step_cr_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_cr_post" "false" "$(end_step_timer "$step_cr_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # Step 12-2: Cluster Role 확인 (GET)
     echo ""
     local step_name="12-2. [AT-VLA-S01-026] Cluster Role 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -1345,7 +1291,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 GET 성공 -> Cluster Role 확인 완료 "
         
         # Cluster Role 정보 파싱
@@ -1427,16 +1372,15 @@ scenario_1_basic_resources_create() {
         
         get_success=true
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ GET 실패: HTTP $http_code"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$http_code" "$error_message"
     fi
     
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -1447,23 +1391,20 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 12단계 완료: Cluster Role 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "12" "Cluster Role 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 12단계 실패: Cluster Role 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "12" "Cluster Role 생성 또는 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 13. Cluster Role Binding Create
     # =============================================================================
-    echo -e "${CYAN}📋 13.(INT-VLA-020) cluster role binding 생성${NC}"
+    vl_log_phase_header "13.(INT-VLA-020) cluster role binding 생성"
     
     # Step 13-1: Cluster Role Binding 생성 (POST)
     ((step_count++))
     local step_crb_post="13-1. [AT-VLA-S01-027] Cluster Role Binding 생성 (POST)"
-    start_step_timer "$step_crb_post"
+    vl_log_step_begin "$step_crb_post"
     
     # envsubst를 사용하여 템플릿에서 ClusterRoleBinding 데이터 로드
     local clusterrolebinding_data=$(envsubst < "$TEMPLATE_DIR/clusterrolebinding.json")
@@ -1486,16 +1427,16 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$post_success" == "true" ]]; then
-        record_step_result "$step_crb_post" "true" "$(end_step_timer "$step_crb_post")" "$post_http_code" "" "$timestamp_step"
+        s1_record_step_result "$step_crb_post" "true" "$(end_step_timer "$step_crb_post")" "$post_http_code" "" "$timestamp_step"
     else
-        record_step_result "$step_crb_post" "false" "$(end_step_timer "$step_crb_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
+        s1_record_step_result "$step_crb_post" "false" "$(end_step_timer "$step_crb_post")" "$post_http_code" "${error_message:-}" "$timestamp_step"
     fi
     
     # Step 13-2: Cluster Role Binding 확인 (GET)
     echo ""
     ((step_count++))
     local step_name="13-2. [AT-VLA-S01-028] Cluster Role Binding 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local get_success=false
@@ -1508,7 +1449,6 @@ scenario_1_basic_resources_create() {
     local success_field=$(echo "$response_body" | jq -r '.success // empty' 2>/dev/null)
     
     if [[ "$success_field" == "true" ]]; then
-        vl_http_echo_step_line "$step_name"
         echo "  📥 GET 성공 -> Cluster Role Binding 확인 완료 "
         
         # Cluster Role Binding 정보 파싱
@@ -1535,16 +1475,15 @@ scenario_1_basic_resources_create() {
         
         get_success=true
     else
-        vl_http_echo_step_line "$step_name"
         echo "  ❌ GET 실패: HTTP $http_code"
         local error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name" "$http_code" "$error_message"
     fi
     
     if [[ "$get_success" == "true" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$timestamp_step"
     else
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$response_body" "$timestamp_step"
     fi
     
     # POST와 GET 모두 성공해야 전체 성공
@@ -1555,18 +1494,15 @@ scenario_1_basic_resources_create() {
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 13단계 완료: Cluster Role Binding 생성 및 확인 성공!${NC}"
+        vl_log_phase_pass "13" "Cluster Role Binding 생성 및 확인 성공!"
     else
-        echo -e "  ${RED}❌ 13단계 실패: Cluster Role Binding 생성 또는 확인 실패${NC}"
+        vl_log_phase_fail "13" "Cluster Role Binding 생성 또는 확인 실패"
     fi
-    echo "" 
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 14. 스케줄 백업 생성 및 백업 파일 확인
     # =============================================================================
-    echo -e "${CYAN}📋 14.(INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인${NC}"
+    vl_log_phase_header "14.(INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인"
     echo ""
 
     export S1_SCHEDULE_BACKUP_NAME="${resource_prefix}-schedule"
@@ -1577,19 +1513,16 @@ scenario_1_basic_resources_create() {
     if s1_run_schedule_backup_flow "$S1_SCHEDULE_BACKUP_NAME" "$S1_SCHEDULE_WAIT_SECS"; then
         stage14_ok=true
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 14단계 완료: 스케줄 백업 생성 및 파일 확인 성공!${NC}"
+        vl_log_phase_pass "14" "스케줄 백업 생성 및 파일 확인 성공!"
     else
         ((failure_count++))
-        echo -e "  ${RED}❌ 14단계 실패: 스케줄 백업 생성 또는 파일 확인 실패${NC}"
+        vl_log_phase_fail "14" "스케줄 백업 생성 또는 파일 확인 실패"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 15. 백업 확인 후 1~13단계 리소스 삭제
     # =============================================================================
-    echo -e "${CYAN}📋 15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)${NC}"
+    vl_log_phase_header "15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)"
     echo ""
 
     local stage15_ok=false
@@ -1597,27 +1530,24 @@ scenario_1_basic_resources_create() {
         if s1_run_delete_k8s_after_backup_stage; then
             stage15_ok=true
             ((stage_success_count++))
-            echo -e "  ${GREEN}✅ 15단계 완료: 기존 K8s 리소스 삭제 성공!${NC}"
+            vl_log_phase_pass "15" "기존 K8s 리소스 삭제 성공!"
         else
             ((failure_count++))
-            echo -e "  ${RED}❌ 15단계 실패: 기존 K8s 리소스 삭제 실패${NC}"
+            vl_log_phase_fail "15" "기존 K8s 리소스 삭제 실패"
         fi
     else
         ((failure_count++))
         local step15_skip_name="15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)"
         local step15_skip_msg="14단계 실패로 건너뜀"
         record_failure "$step15_skip_name" "SKIP" "$step15_skip_msg"
-        record_step_result "$step15_skip_name" "false" "0" "SKIP" "$step15_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "  ${RED}❌ 15단계 건너뜀: 14단계 실패${NC}"
+        s1_record_step_result "$step15_skip_name" "false" "0" "SKIP" "$step15_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        vl_log_phase_fail "15" "14단계 실패로 건너뜀"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 16. 스케줄 백업 복원 및 리소스 확인 (PV/PVC 데이터는 post-script에서 검증)
     # =============================================================================
-    echo -e "${CYAN}📋 16.(INT-VLA-081) 백업파일 확인 및 복원 확인${NC}"
+    vl_log_phase_header "16.(INT-VLA-081) 백업파일 확인 및 복원 확인"
     echo ""
 
     local stage16_ok=false
@@ -1625,10 +1555,10 @@ scenario_1_basic_resources_create() {
         if s1_run_schedule_restore_flow "$S1_SCHEDULE_BACKUP_FILE_NAME"; then
             stage16_ok=true
             ((stage_success_count++))
-            echo -e "  ${GREEN}✅ 16단계 완료: 백업파일 확인 및 복원 확인 성공!${NC}"
+            vl_log_phase_pass "16" "백업파일 확인 및 복원 확인 성공!"
         else
             ((failure_count++))
-            echo -e "  ${RED}❌ 16단계 실패: 백업파일 확인 및 복원 확인 실패${NC}"
+            vl_log_phase_fail "16" "백업파일 확인 및 복원 확인 실패"
         fi
     else
         ((failure_count++))
@@ -1642,13 +1572,10 @@ scenario_1_basic_resources_create() {
             step16_skip_msg="백업 파일 미확인"
         fi
         record_failure "$step16_skip_name" "SKIP" "$step16_skip_msg"
-        record_step_result "$step16_skip_name" "false" "0" "SKIP" "$step16_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "  ${RED}❌ 16단계 건너뜀: ${step16_skip_msg}${NC}"
+        s1_record_step_result "$step16_skip_name" "false" "0" "SKIP" "$step16_skip_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        vl_log_phase_fail "16" "$step16_skip_msg"
     fi
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-
+    vl_log_phase_sep
     # =============================================================================
     # 시나리오 완료
     # =============================================================================
@@ -1657,7 +1584,7 @@ scenario_1_basic_resources_create() {
     local stage_failure_count=$((stage_count - stage_success_count))
 
     echo ""
-    echo "=================================================="
+    ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
     echo "✅생성된 리소스들:"
     echo "     * ConfigMap: $resource_prefix-configmap"
     echo "     * Secret: $resource_prefix-secret"

@@ -76,7 +76,8 @@ show_menu() {
     echo "        3) Deploy 서버 : 시나리오 선택 후 API 실행"
     echo -e "        4) Biz-cluster 서버: 3번 수행 성공 후, 해당 시나리오 post 검증 스크립트\n"
     echo -e "     ℹ️ ${LIGHT_BLUE}(92)${NC} 통합 파이프라인을 통해 BIZ-cluster에서 수행이 필요한 1,2,4번 작업을 수행하실 수 있습니다.\n"
-	echo -e "---------------------------------------------------------------------------------------------------\n"
+	ui_divider thin
+	echo ""
 	echo ""
 	show_admin_tools
 	show_test_scenarios
@@ -140,9 +141,9 @@ select_scenario_action() {
 	local action_choice
 
 	while true; do
-		echo "----------------------------------------------------------------------------------------------------"
+		ui_divider thin
 		echo "👉 실행할 작업을 선택해주세요."
-		echo "----------------------------------------------------------------------------------------------------"
+		ui_divider thin
 		echo -e " ${CYAN}[1]${NC} 리소스 생성 (Create)"
 		echo -e " ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
 		echo ""

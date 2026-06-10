@@ -237,15 +237,14 @@ echo ""
 echo "📋 1. (INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
 echo "1-1. Repo Image 확인"
 nerdctl images | grep -Ei "library|chart" 
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo "1-2. HelmRelease CRD 확인"
 kubectl get crd helmreleases.helm.toolkit.fluxcd.io
 echo ""
 kubectl api-resources -o wide | grep -i helmrelease
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-
+ui_divider light
 echo ""
 
 #2. BQA-T1508 MariaDB 스토리지 준비 — AT-VLA-S09-004 (SCRIPT)
@@ -254,13 +253,13 @@ echo ""
 echo " 2-1. csidrivers 확인"
 kubectl get csidrivers
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 2-2. storageclass 확인"
 kubectl get storageclass
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 viola_tc_report_append_post "AT-VLA-S09-004" "PASS" "" "SCRIPT"
 
@@ -273,43 +272,43 @@ echo ""
 echo " 3-1. statefulset, pod 확인"
 kubectl get sts,po -n $NAMESPACE -l app.kubernetes.io/name=mariadb -o wide
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-2. service 확인"
 kubectl get service -n $NAMESPACE -l app.kubernetes.io/name=mariadb -o wide
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-3. storageclass 확인"
 kubectl get storageclass -n $NAMESPACE -o wide
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-4. secret 확인"
 kubectl get secret -n $NAMESPACE 
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-5. helmrelease 확인"
 kubectl get helmrelease -A | grep $NAMESPACE
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-6. persistentvolumeclaim 확인"
 kubectl get pvc -n $NAMESPACE 
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-7. persistentvolume 확인"
 kubectl get pv -n $NAMESPACE
 echo ""
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 3-8. job 확인"
@@ -328,7 +327,7 @@ if [[ -n "$JOB_NAME" ]]; then
 else
   echo "  ⚠️ hl-namespace에 bqa-s9 mariadb-insert Job을 찾지 못했습니다."
 fi
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 viola_tc_report_append_post "AT-VLA-S09-011" "PASS" "" "SCRIPT"
 
@@ -393,7 +392,7 @@ else
   viola_tc_report_append_post "AT-VLA-S09-019" "FAIL" "Pod/Service/Secret 미존재" "SCRIPT"
 fi
 
-echo "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then

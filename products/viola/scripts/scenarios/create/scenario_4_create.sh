@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리 설정
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s4"
@@ -56,26 +58,23 @@ scenario_4_autoscaling_create() {
 	local cp_post_success=false
 	local cp_get_success=false
 
-    local step_name="1.(INT-VLA-045) 임계치 설정"
-    echo "📋 $step_name"
-	echo ""
+	vl_log_phase_header "1.(INT-VLA-045) 임계치 설정"
 
 	# 1-1. CriticalPoint 생성 (post)
 	((step_count++))
 	local step_name="1-1. [AT-VLA-S04-001] CriticalPoint 생성 (post)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_cp=$(envsubst < "$TEMPLATE_DIR/criticalpoints.json")
 	local post_cp_endpoint="/namespaces/$NAMESPACE/criticalpoints"
 	if call_api_post_with_parsing "$post_cp_endpoint" "$body_cp" "$step_name" "CRITICAL_POINT" "$CRITICAL_POINT_NAME"; then
 		cp_post_success=true
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_step_pass "$step_name"
 	else
 		((failure_count++))
 		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name"
 	fi
 
 	echo ""
@@ -83,8 +82,7 @@ scenario_4_autoscaling_create() {
 	# 1-2. CriticalPoint 확인 (get)
 	((step_count++))
 	step_name="1-2. [AT-VLA-S04-002] CriticalPoint 확인 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local cp_resp=$(api_get_with_status "/namespaces/$NAMESPACE/criticalpoints/$CRITICAL_POINT_NAME" "$step_name")
 	parse_api_response "$cp_resp"
 	local cp_code="$API_PARSE_HTTP_CODE"
@@ -109,26 +107,23 @@ scenario_4_autoscaling_create() {
 		[[ -n "$threshold" && "$threshold" != "null" ]] && echo "    >> 임계치 : ${threshold}"
 
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$cp_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_step_pass "$step_name"
 	else
 		((failure_count++))
 		record_failure "$step_name" "$cp_code" "$cp_body"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$cp_code" "$cp_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name" "$cp_code" "$cp_body"
 	fi
 
 	# 1단계 그룹 최종 판정 및 요약 출력
 	echo ""
 	if [[ "$cp_post_success" == true && "$cp_get_success" == true ]]; then
-		echo " 🎉 1단계 완료: CriticalPoint 생성 성공!"
+		vl_log_phase_pass "1"
 	else
-		echo " ❌ 1단계 실패: CriticalPoint 생성 중 하나 이상 실패"
+		vl_log_phase_fail "1"
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 2. Deployment 생성 및 확인
 	# =============================================================================
@@ -136,26 +131,23 @@ scenario_4_autoscaling_create() {
 	local dep_get_success=false
 	local pods_ok=false
 
-    local step_name="2.(INT-VLA-047) Deployment 대상 생성"
-    echo "📋 $step_name"
-	echo ""
+	vl_log_phase_header "2.(INT-VLA-047) Deployment 대상 생성"
 
 	# 2-1. Deployment 생성 (post)
 	((step_count++))
 	step_name="2-1. [AT-VLA-S04-005] Deployment 생성 (post)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_deploy=$(envsubst < "$TEMPLATE_DIR/deployment1.json")
 	local post_dep_endpoint="/namespaces/$NAMESPACE/deployments"
 	if call_api_post_with_parsing "$post_dep_endpoint" "$body_deploy" "$step_name" "DEPLOYMENT" "$DEPLOYMENT_NAME"; then
 		dep_post_success=true
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_step_pass "$step_name"
 	else
 		((failure_count++))
 		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name"
 	fi
 
 	echo ""
@@ -163,8 +155,7 @@ scenario_4_autoscaling_create() {
 	# 2-2. Deployment 확인 (get)
 	((step_count++))
 	step_name="2-2. [AT-VLA-S04-006] Deployment 확인 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local dep_resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_NAME" "$step_name")
 	parse_api_response "$dep_resp"
 	local dep_code="$API_PARSE_HTTP_CODE"
@@ -172,20 +163,14 @@ scenario_4_autoscaling_create() {
 	local dep_success=$(echo "$dep_body" | jq -r '.success // empty' 2>/dev/null)
 	if [[ "$dep_success" == "true" ]]; then
 		dep_get_success=true
-		# 이미지와 유사한 포맷으로 상세 출력
-		local dep_name=$(echo "$dep_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .result.data.metadata.name // empty' 2>/dev/null)
-		local dep_selector=$(echo "$dep_body" | jq -c '.data.data.spec.selector // .data.spec.selector // .result.data.spec.selector // empty' 2>/dev/null)
-		echo "  * Deployment #1"
-		echo "    🧩 Name        : ${dep_name:-$DEPLOYMENT_NAME}"
-		echo "    🔎 Selector    : ${dep_selector:-{}}"
-		echo "    ++++++++++++++++++++++++++++++++++"
+		print_deployment_details_from_body "$dep_body" "1"
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$dep_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_step_pass "$step_name"
 	else
 		((failure_count++))
 		record_failure "$step_name" "$dep_code" "$dep_body"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$dep_code" "$dep_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name" "$dep_code" "$dep_body"
 	fi
 
 	echo ""
@@ -193,10 +178,7 @@ scenario_4_autoscaling_create() {
 	# 2-3. Deployment 파드 확인 (get)
 	((step_count++))
 	step_name="2-3. [AT-VLA-S04-007] Deployment 파드 확인 (get)"
-	echo "📋 $step_name"
-	echo "  🔄 pod running을 위해 10초 대기합니다.."
-	sleep 10
-	start_step_timer "$step_name"
+	vl_log_step_open_wait "$step_name" "pod running을 위해 10초 대기합니다.." 10
 
 	local pods_list=$(api_get_with_status "/multi-cluster/pods" "$step_name")
 	parse_api_response "$pods_list"
@@ -208,99 +190,63 @@ scenario_4_autoscaling_create() {
 		local pods_json=$(echo "$pods_body" | jq -r '.data // empty' 2>/dev/null)
 		local pod_json=$(echo "$pods_json" | jq -c --arg n "$DEPLOYMENT_NAME" '.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n or .labels.app? == "autoscale"))' 2>/dev/null | head -1)
 		if [[ -n "$pod_json" ]]; then
-			# 인라인 Pod 출력 (공통 함수 없이)
-			local p_name=$(echo "$pod_json" | jq -r '.name // .metadata.name // empty' 2>/dev/null)
-			local p_ip=$(echo "$pod_json" | jq -r '.status.podIP // .podIP // .ip // "N/A"' 2>/dev/null)
-			local p_node=$(echo "$pod_json" | jq -r '.nodeName // .spec.nodeName // .node // "N/A"' 2>/dev/null)
-			local p_status=$(echo "$pod_json" | jq -r '.phase // .status // "Unknown"' 2>/dev/null)
-			local p_app=$(echo "$pod_json" | jq -r '.labels.app // .metadata.labels.app // (try (.labels[]? | select(test("^app=.*")) | split("=")[1]) catch "") // "-"' 2>/dev/null | head -1)
-
-			# 세부 정보 보강 필요 시 단건 GET
-			if [[ "$p_ip" == "N/A" || -z "$p_ip" || "$p_ip" == "null" || "$p_app" == "-" || -z "$p_app" || "$p_app" == "null" ]]; then
-				local pod_detail=$(api_get_with_status "/namespaces/$NAMESPACE/pods/$p_name" "Pod 상세 조회")
-				parse_api_response "$pod_detail"
-				local pod_detail_body="$API_PARSE_RESPONSE_BODY"
-				local ip_d=$(echo "$pod_detail_body" | jq -r '.data.data.status.podIP // .data.status.podIP // .value.status.podIP // empty' 2>/dev/null)
-				local app_d=$(echo "$pod_detail_body" | jq -r '.data.data.metadata.labels.app // .data.metadata.labels.app // .value.metadata.labels.app // empty' 2>/dev/null)
-				[[ -n "$ip_d" && "$ip_d" != "null" ]] && p_ip="$ip_d"
-				[[ -n "$app_d" && "$app_d" != "null" ]] && p_app="$app_d"
-			fi
-
-			# 상태 판정 (대소문자 무시)
-			local p_status_l=$(echo "$p_status" | tr '[:upper:]' '[:lower:]')
-			local ready_disp="❌ NotReady"; [[ "$p_status_l" == "running" ]] && ready_disp="✅ Ready"
-			echo "  * Pod"
-			echo "    🧩 Name        : ${p_name:-N/A}"
-			echo "    🌐 Pod IP      : ${p_ip:-N/A}"
-			echo "    🔖 Label(app)  : ${p_app:--}"
-			echo "    🖥️ Node        : ${p_node:-N/A}"
-			echo "    🧭 상태        : ${p_status:-Unknown}"
-			echo "    💡 준비 여부   : ${ready_disp}"
-			echo "    ++++++++++++++++++++++++++++++++++"
-			export LAST_POD_STATUS="$p_status"
-
-			if [[ "$p_status_l" == "running" ]]; then
+			print_pod_details_with_enrichment "$pod_json"
+			if [[ "$LAST_POD_STATUS" == "Running" ]]; then
 				pods_ok=true
 				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  🎉 $step_name 완료"
+				vl_log_step_pass "$step_name"
 			else
 				((failure_count++))
-				record_failure "$step_name" "$pods_code" "Deployment 파드가 Running 아님 (status=$p_status)"
-				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_code" "Deployment 파드가 Running 아님 (status=$p_status)" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				echo "  ❌ $step_name 실패"
+				record_failure "$step_name" "$pods_code" "Deployment 파드가 Running 아님 (status=$LAST_POD_STATUS)"
+				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_code" "Deployment 파드가 Running 아님 (status=$LAST_POD_STATUS)" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+				vl_log_step_fail "$step_name" "$pods_code" "Deployment 파드가 Running 아님 (status=$LAST_POD_STATUS)"
 			fi
 		else
 			((failure_count++))
 			record_failure "$step_name" "$pods_code" "Deployment 파드 미발견"
 			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_code" "Deployment 파드 미발견" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
+			vl_log_step_fail "$step_name" "$pods_code" "Deployment 파드 미발견"
 		fi
 	else
 		((failure_count++))
 		local pods_head=$(echo "$pods_body" | head -c 300)
 		record_failure "$step_name" "$pods_code" "$pods_head"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_code" "$pods_head" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name" "$pods_code" "$pods_head"
 	fi
 
 	# 2단계 그룹 최종 판정 및 요약 출력
 	echo ""
 	if [[ "$dep_post_success" == true && "$dep_get_success" == true && "$pods_ok" == true ]]; then
-		echo " 🎉 2단계 완료: Deployment 생성 성공!"
+		vl_log_phase_pass "2"
 	else
-		echo " ❌ 2단계 실패: Deployment 생성 또는 확인 실패"
+		vl_log_phase_fail "2"
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 3. HPA 생성 및 확인
 	# =============================================================================
 	local hpa_post_success=false
 	local hpa_get_success=false
 
-    local step_name="3.(INT-VLA-046) AutoScaling HPA 리소스 생성"
-    echo "📋 $step_name"
-	echo ""
+	vl_log_phase_header "3.(INT-VLA-046) AutoScaling HPA 리소스 생성"
 
 	# 3-1. HPA 생성 (post)
 	((step_count++))
 	step_name="3-1. [AT-VLA-S04-003] HPA 생성 (post)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_hpa=$(envsubst < "$TEMPLATE_DIR/hpa.json")
 	local post_hpa_endpoint="/namespaces/$NAMESPACE/horizontalpodautoscalers"
 	if call_api_post_with_parsing "$post_hpa_endpoint" "$body_hpa" "$step_name" "HPA" "$HPA_NAME"; then
 		hpa_post_success=true
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_step_pass "$step_name"
 	else
 		((failure_count++))
 		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name"
 	fi
 
 	echo ""
@@ -308,10 +254,7 @@ scenario_4_autoscaling_create() {
 	# 3-2. HPA 확인 (get)
 	((step_count++))
 	step_name="3-2. [AT-VLA-S04-004] HPA 확인 (get)"
-	echo "📋 $step_name"
-	echo "  🔄 HPA 생성 후 HPA 활성화를 위해 2분 대기합니다.."
-	sleep 120
-	start_step_timer "$step_name"
+	vl_log_step_open_wait "$step_name" "HPA 생성 후 HPA 활성화를 위해 2분 대기합니다.." 120
 	local hpa_resp=$(api_get_with_status "/namespaces/$NAMESPACE/horizontalpodautoscalers/$HPA_NAME" "$step_name")
 	parse_api_response "$hpa_resp"
 	local hpa_code="$API_PARSE_HTTP_CODE"
@@ -329,7 +272,7 @@ scenario_4_autoscaling_create() {
 
         echo "" 
 		echo "  🔎 HPA 상세 정보"
-		echo "  ++++++++++++++++++++++++++++++++++++++++"
+		vl_get_resource_detail_sep
 		[[ -n "$hpa_name" ]] && echo "  ✨ 이름         : $hpa_name"
 		[[ -n "$hpa_ns" ]] && echo "  🗂 네임스페이스 : $hpa_ns"
 		[[ -n "$targetName" ]] && echo "  🎯 타겟 리소스 : $targetName"
@@ -356,7 +299,7 @@ scenario_4_autoscaling_create() {
 
 		# HPA 상태 조건
 		echo "  [HPA 상태 조건]"
-		echo "  ++++++++++++++++++++++++++++++++++++++++"
+		vl_get_resource_detail_sep
 		local conditions=$(echo "$hpa_body" | jq -c '.data.data.status.conditions // .data.status.conditions // []' 2>/dev/null)
 		if [[ -n "$conditions" && "$conditions" != "null" ]]; then
 			echo "$conditions" | jq -c '.[]' | while read -r c; do
@@ -370,7 +313,7 @@ scenario_4_autoscaling_create() {
 				echo "  ⏱ 업데이트 일시 : $c_time"
 				echo "  💡 이유   : $c_reason"
 				echo "  📝 메시지 : $c_msg"
-				echo "  ++++++++++++++++++++++++++++++++++++++++"
+				vl_get_resource_detail_sep
 			done
 		fi
 
@@ -380,33 +323,30 @@ scenario_4_autoscaling_create() {
 		if [[ "$able_status" == "True" && "$active_status" == "True" ]]; then
 			hpa_get_success=true
 			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$hpa_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  🎉 $step_name 완료"
+			vl_log_step_pass "$step_name"
 		else
 			((failure_count++))
 			local cond_msg="AbleToScale=${able_status:-undefined}, ScalingActive=${active_status:-undefined}"
 			record_failure "$step_name" "$hpa_code" "$cond_msg"
 			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$hpa_code" "$cond_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo "  ❌ $step_name 실패"
+			vl_log_step_fail "$step_name" "$hpa_code" "$cond_msg"
 		fi
 	else
 		((failure_count++))
 		record_failure "$step_name" "$hpa_code" "$hpa_body"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$hpa_code" "$hpa_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_step_fail "$step_name" "$hpa_code" "$hpa_body"
 	fi
 
 	# 3단계 그룹 최종 판정 및 요약 출력
 	echo ""
 	if [[ "$hpa_post_success" == true && "$hpa_get_success" == true ]]; then
-		echo " 🎉 3단계 완료: HPA 생성 성공!"
+		vl_log_phase_pass "3"
 	else
-		echo " ❌ 3단계 실패: HPA 생성 중 하나 이상 실패"
+		vl_log_phase_fail "3"
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 시나리오 종료 및 요약
 	# =============================================================================
@@ -420,7 +360,7 @@ scenario_4_autoscaling_create() {
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	echo "=================================================="
+	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo "✅ 생성된 리소스들:"
 	echo " * Deployment: $DEPLOYMENT_NAME"
 	echo " * HPA: $HPA_NAME"

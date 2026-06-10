@@ -216,7 +216,7 @@ test_txt1=$( kubectl exec -n "$NAMESPACE" "$POD1" -- sh -c "cat $SHARED_PATH")
 echo "     - $test_txt1"
 
 echo "" 
-echo "++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " >> POD2: $POD2 파일 읽기"
@@ -236,7 +236,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인 — AT-VLA-S01-020
@@ -267,7 +267,7 @@ ACT_USERNAME=$(get_pod_env "$POD_NAME" username)
 ACT_PASSWORD=$(get_pod_env "$POD_NAME" password)
 
 echo ""
-echo "++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo ">> Secret username: $USERNAME_EXPECTED"
@@ -293,7 +293,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 3. (BQA-T160) service  account 접근확인
@@ -329,7 +329,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인 — AT-VLA-S01-022
@@ -354,7 +354,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 6. (BQA-T163) auto healing 확인 — AT-VLA-S01-024
@@ -490,7 +490,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인 — AT-VLA-S01-029
@@ -526,7 +526,7 @@ echo "7.3 임시 네임스페이스 삭제: $NAMESPACE2"
  kubectl delete ns "$NAMESPACE2" 2>/dev/null || true
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 # 8. 백업파일 확인 및 복원 후 PV(PVC) 데이터 및 env 확인 (create 16단계 이후 post 검증) — AT-VLA-S01-037
@@ -597,7 +597,7 @@ else
 fi
 
 echo ""
-echo "++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo ""
 
 echo " 8.2 env (ConfigMap / Secret) 확인"
@@ -646,7 +646,7 @@ else
 fi
 
 echo ""
-echo "---------------------------------------"
+ui_divider light
 echo ""
 
 echo "✅ scen1. 기본 리소스 생성 및 배포 자동화 완료 (모든 검증 PASS)"

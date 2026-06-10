@@ -9,6 +9,7 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 
 # 템플릿 디렉토리 설정
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s9"
@@ -119,10 +120,10 @@ print_catalog_histories_summary() {
 # =============================================================================
 scenario_9_confirm_helm_prereq() {
   echo ""
-  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────${NC}"
+  ui_divider thin --color yellow
   echo -e "${YELLOW}[사전 확인] 시나리오 9 — Helm · Harbor${NC}"
   echo -e "${YELLOW} 본 시나리오는 Helm 차트를 Harbor에서 사용할 수 있어야 진행할 수 있습니다.${NC}"
-  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────${NC}"
+  ui_divider thin --color yellow
   echo ""
   echo "  Helm 차트(mariadb)가 Harbor에 등록되어 있고, 배포에 사용할 수 있나요?"
   read -r -p "      → y/n: " _helm_q
@@ -142,15 +143,6 @@ scenario_9_confirm_helm_prereq() {
   return 1
 }
 
-
-scen9_print_storageclass_get_body() {
-  local _b="${1:-}"
-  [[ -z "$_b" ]] && return 1
-  echo "    - name              : $(echo "$_b" | jq -r '.data.data.metadata.name // "-"')"
-  echo "    - provisioner       : $(echo "$_b" | jq -r '.data.data.provisioner // "-"')"
-  echo "    - reclaimPolicy     : $(echo "$_b" | jq -r '.data.data.reclaimPolicy // "-"')"
-  echo "    - volumeBindingMode : $(echo "$_b" | jq -r '.data.data.volumeBindingMode // "-"')"
-}
 
 scen9_apply_catalog_persistence_env() {
   if [[ -n "${S9_USE_STATIC_PVC:-}" ]]; then
@@ -173,14 +165,12 @@ scen9_create_pv_pvc() {
 
   ((step_count++))
   local step_name="2-1. [AT-VLA-S09-002] MariaDB용 PV 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local body_pv
   body_pv=$(envsubst < "$TEMPLATE_DIR/pv_mariadb.json")
   if call_api_post_with_parsing "/persistentvolumes" "$body_pv" "$step_name" "PV" "$PV_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
     save_resource_id "PV" "$PV_NAME"
   else
     ((failure_count++))
@@ -196,14 +186,12 @@ scen9_create_pv_pvc() {
 
   ((step_count++))
   step_name="2-2. [AT-VLA-S09-002] MariaDB용 PVC 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local body_pvc
   body_pvc=$(envsubst < "$TEMPLATE_DIR/pvc_mariadb.json")
   if call_api_post_with_parsing "/namespaces/$NAMESPACE/persistentvolumeclaims" "$body_pvc" "$step_name" "PVC" "$PVC_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
     save_resource_id "PVC" "$PVC_NAME"
     save_resource_id "S9_USE_STATIC_PVC" "1"
     rewrite_resource_id "STORAGE_CLASS" ""
@@ -219,7 +207,7 @@ scen9_create_pv_pvc() {
     return 1
   fi
 
-  echo "  ⏳ PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
+  vl_log_wait "PV/PVC Bound 상태 확인을 위해 20초 대기"
   sleep 20
   return 0
 }
@@ -308,7 +296,7 @@ scen9_select_storageclass() {
   dcode="$API_PARSE_HTTP_CODE"
   dok=$(echo "$dbody" | jq -r '.success // empty' 2>/dev/null)
   if [[ "$dcode" =~ ^(200|201|202)$ && "$dok" == "true" ]]; then
-    scen9_print_storageclass_get_body "$dbody"
+    print_storageclass_details_from_body "$dbody"
   else
     echo "    ⚠️  StorageClass 상세 GET 실패 (HTTP $dcode)"
   fi
@@ -376,25 +364,25 @@ scenario_9_mariadb_helm_create() {
   if scen9_1; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_2; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_3; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_4; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_5; then
@@ -407,25 +395,25 @@ scenario_9_mariadb_helm_create() {
   if [[ ${PIPESTATUS[0]} -eq 0 ]]; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_7; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_8; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   major_total_stages=$((major_total_stages+1))
   if scen9_9; then
     major_success_stages=$((major_success_stages+1))
   fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
 	# =============================================================================
 	# 시나리오 종료 및 요약
@@ -435,7 +423,7 @@ scenario_9_mariadb_helm_create() {
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	echo "=================================================="
+	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo "✅ 생성된 리소스들:"
 	echo "  - STORAGE_CLASS_NAME: ${STORAGE_CLASS_NAME:-(없음/static PVC)}"
 	echo "  - PVC_NAME: ${PVC_NAME:-}"
@@ -489,17 +477,17 @@ scen9_harbor_fetch_artifacts() {
 
 scen9_1(){
     # Step 1: mariabd helm chart 이미지 추가 및 확인
-    echo "📋 1. (INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
+    vl_log_phase_header "1.(INT-VLA-095) mariadb helm chart 이미지 추가 및 확인"
     local stage1_ok=true
-    local stage1_fail_note="" stage1_fail_http=""
-    # TC 리포트: 1-1·1-2 합산 1건 (둘 다 성공일 때만 PASS)
+    local stage1_fail_note="" stage1_fail_http="" _step_dur
+    # TC 리포트: 1-1·1-2 합산 1건 (둘 다 성공일 때만 PASS) — 화면 구분선 없이 타이머만
     local tc_step_name="1. [AT-VLA-S09-001] mariadb helm chart 이미지 추가 및 확인 (POST)"
+    VL_LOG_STEP_OPEN_DONE=1
     start_step_timer "$tc_step_name"
     # Step 1-1: mariadb helm chart 이미지 추가 및 확인
     ((step_count++))
-    local step_name="1-1. [AT-VLA-S09-001] mariadb helm chart 이미지 추가 및 확인 (Biz 확인)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    local step_name="1-1. [AT-VLA-S09-001] mariadb helm chart 이미지 추가 및 확인 (POST)"
+    vl_log_step_begin "$step_name"
     read -r -p "  >> Biz-Cluster에서 mariadb docker, helm chart 이미지를 Harbor에 Push 수행을 진행하셨습니까? (y/n): " push_done
 	  # 입력 정규화 후 Y/YES만 계속 진행, 나머지는 이전 화면으로 복귀
     local push_done_norm
@@ -511,24 +499,23 @@ scen9_1(){
 		echo "  →  scripts/biz-cluster-script/harbor-image-push 내의 docker-image-push.sh, helm-push.sh"
         local err_msg="❌ docker, helm chart 사전 이미지 Push 미수행"
         record_failure "$step_name" "" "$err_msg"
-        end_step_timer "$step_name"
+        _step_dur="$(end_step_timer "$step_name")"
         stage1_fail_note="$err_msg"
         ((failure_count++))
         stage1_ok=false
     else
         # 1-1 성공 처리
-        end_step_timer "$step_name"
+        _step_dur="$(end_step_timer "$step_name")"
         ((success_count++))
     fi
 
     echo ""
 
-    # Step 1-2: Harbor에 mariadb 차트(21.0.6, 21.0.7) 존재 확인 (GET: image-registry)
+    # Step 1-2: Harbor에 mariadb 차트(21.0.6) 존재 확인
     if [[ "$stage1_ok" == true ]]; then
         ((step_count++))
-        local step_name="1-2. [AT-VLA-S09-001] Harbor mariadb 아티팩트 확인 (GET)"
-        echo "📋 $step_name"
-        start_step_timer "$step_name"
+        local step_name="1-2. [AT-VLA-S09-001] mariabd helm chart 이미지 추가 및 확인 (POST)"
+        vl_log_step_begin "$step_name"
 
         # DOMAIN(.../v1/k8s)은 그대로 두고, endpoint에 image-registry 경로만 붙임
         local harbor_prefix="/image-registry/0/project"
@@ -652,12 +639,12 @@ scen9_1(){
             fi
         fi
         if [[ "$check_success" == "true" ]]; then
-            end_step_timer "$step_name"
+            _step_dur="$(end_step_timer "$step_name")"
             ((success_count++))
         else
             local err_msg="1-2. Harbor mariadb 아티팩트 확인 실패"
             record_failure "$step_name" "$http_code" "$err_msg"
-            end_step_timer "$step_name"
+            _step_dur="$(end_step_timer "$step_name")"
             stage1_fail_note="$err_msg"
             stage1_fail_http="$http_code"
             ((failure_count++))
@@ -678,16 +665,16 @@ scen9_1(){
     # Stage 1 결과 요약 및 반환
 	echo ""
     if [[ "$stage1_ok" == true ]]; then
-        echo " 🎉 1단계 완료: mariadb helm chart 이미지 추가 및 확인"
+        vl_log_phase_pass "1" "mariadb helm chart 이미지 추가 및 확인"
         return 0
     else
-        echo " ❌ 1단계 실패: mariadb helm chart 이미지 추가 및 확인"
+        vl_log_phase_fail "1" "mariadb helm chart 이미지 추가 및 확인 실패"
         return 1
     fi
 }
 
 scen9_2(){
-  echo "📋 2. (INT-VLA-096) MariaDB 스토리지 준비 (StorageClass 선택 또는 PV/PVC)"
+  vl_log_phase_header "2.(INT-VLA-096) MariaDB 스토리지 준비 (StorageClass 선택 또는 PV/PVC)"
   local stage2_ok=true
   echo ""
 
@@ -696,20 +683,16 @@ scen9_2(){
     if [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
       ((step_count++))
       local step_name="2-1. [AT-VLA-S09-003] StorageClass 확인 (GET): $STORAGE_CLASS_NAME"
-      echo "📋 $step_name"
-      start_step_timer "$step_name"
-      local gresp
-      gresp=$(api_get_with_status "/storage-class/$STORAGE_CLASS_NAME" "$step_name")
-      parse_api_response "$gresp"
+      vl_log_step_begin "$step_name"
+      call_api_get_with_parsing "/storage-class/$STORAGE_CLASS_NAME" "$step_name" || true
       local gcode="$API_PARSE_HTTP_CODE"
       local gbody="$API_PARSE_RESPONSE_BODY"
       local gok
       gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
       if [[ "$gcode" =~ ^(200|201|202)$ && "$gok" == "true" ]]; then
-        scen9_print_storageclass_get_body "$gbody"
+        print_storageclass_details_from_body "$gbody"
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료"
         save_resource_id "STORAGE_CLASS" "$STORAGE_CLASS_NAME"
         rewrite_resource_id "S9_USE_STATIC_PVC" ""
       else
@@ -736,32 +719,30 @@ scen9_2(){
   if [[ "$stage2_ok" == true ]]; then
     scen9_apply_catalog_persistence_env
     if [[ -n "${S9_USE_STATIC_PVC:-}" ]]; then
-      echo " 🎉 2단계 완료: PV/PVC(static) 스토리지 준비 ($PVC_NAME)"
+      vl_log_phase_pass "2" "PV/PVC(static) 스토리지 준비 ($PVC_NAME)"
     else
-      echo " 🎉 2단계 완료: StorageClass 사용 ($STORAGE_CLASS_NAME)"
+      vl_log_phase_pass "2" "StorageClass 사용 ($STORAGE_CLASS_NAME)"
     fi
     return 0
   fi
-  echo " ❌ 2단계 실패: MariaDB 스토리지 준비"
+  vl_log_phase_fail "2" "MariaDB 스토리지 준비 실패"
   return 1
 }
 
 scen9_3(){
  # Step 3: mariadb를 위한 secret 생성
- echo "📋 3. (INT-VLA-097) mariadb를 위한 secret 생성"
+ vl_log_phase_header "3.(INT-VLA-097) mariadb를 위한 secret 생성"
  local stage3_ok=true
  echo ""
 
   # Step 3-1: mariadb를 위한 secret 생성
   ((step_count++))
   local step_name="3-1. [AT-VLA-S09-005] mariadb를 위한 secret 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local body_secret=$(envsubst < "$TEMPLATE_DIR/secret_mariadb.json")
   if call_api_post_with_parsing "/namespaces/$NAMESPACE/secrets" "$body_secret" "$step_name" "SECRET" "$SECRET_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
   else
     ((failure_count++))
     stage3_ok=false
@@ -775,10 +756,8 @@ scen9_3(){
     # Step 3-2: mariadb를 위한 secret 확인
     ((step_count++))
     local step_name="3-2. [AT-VLA-S09-006] mariadb를 위한 secret 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
-    local gresp=$(api_get_with_status "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" "$step_name")
-    parse_api_response "$gresp"
+    vl_log_step_begin "$step_name"
+    call_api_get_with_parsing "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" "$step_name" || true
     local gcode="$API_PARSE_HTTP_CODE"
     local gbody="$API_PARSE_RESPONSE_BODY"
     local gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
@@ -801,7 +780,6 @@ scen9_3(){
       [[ -n "$d_root_pw" ]] && echo "      -- mariadb-root-password: $d_root_pw"
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
     else
       ((failure_count++))
       stage3_ok=false
@@ -813,25 +791,24 @@ scen9_3(){
   # 3단계 결과 반환
   echo ""
   if [[ "$stage3_ok" == true ]]; then
-    echo " 🎉 3단계 완료: mariadb를 위한 secret 생성"
+    vl_log_phase_pass "3" "mariadb를 위한 secret 생성"
     return 0
   else
-    echo " ❌ 3단계 실패: mariadb를 위한 secret 생성"
+    vl_log_phase_fail "3" "mariadb를 위한 secret 생성 실패"
     return 1
   fi
 }
 
 scen9_4(){
  # Step 4: 카탈로그 생성
- echo "📋 4. (INT-VLA-098) 카탈로그 생성"
+ vl_log_phase_header "4.(INT-VLA-098) 카탈로그 생성"
  local stage4_ok=true
  echo ""
  
   # Step 4-1: 카탈로그 생성(POST)
   ((step_count++))
   local step_name="4-1. [AT-VLA-S09-007] 카탈로그 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   # 시나리오 10 전용: 이전 id 값 잔존 방지
   unset LAST_RESPONSE_ID
@@ -843,7 +820,6 @@ scen9_4(){
   if call_api_post_multipart_with_parsing "/service-catalogs/catalogs" "$body_catalog" "$step_name" "CATALOG" "$CATALOG_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
     # POST 성공 시 응답 본문에서 .data.id 추출해 CATALOG_ID 저장 (시나리오 10 한정)
     if command -v jq >/dev/null 2>&1 && [[ -n "$LAST_RESPONSE_BODY" ]]; then
       local cid
@@ -867,10 +843,8 @@ scen9_4(){
     # Step 4-2: 카탈로그 확인(GET)
     ((step_count++))
     local step_name="4-2. [AT-VLA-S09-008] 카탈로그 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
-    local gresp=$(api_get_with_status "/service-catalogs/catalogs/$CATALOG_ID" "$step_name")
-    parse_api_response "$gresp"
+    vl_log_step_begin "$step_name"
+    call_api_get_with_parsing "/service-catalogs/catalogs/$CATALOG_ID" "$step_name" || true
     local gcode="$API_PARSE_HTTP_CODE"
     local gbody="$API_PARSE_RESPONSE_BODY"
     local gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
@@ -898,7 +872,6 @@ scen9_4(){
 
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
     else
       ((failure_count++))
       stage4_ok=false
@@ -910,38 +883,34 @@ scen9_4(){
   # 4단계 결과 반환
   echo ""
   if [[ "$stage4_ok" == true ]]; then
-    echo " 🎉 4단계 완료: 카탈로그 생성"
+    vl_log_phase_pass "4" "카탈로그 생성"
     return 0
   else
-    echo " ❌ 4단계 실패: 카탈로그 생성"
+    vl_log_phase_fail "4" "카탈로그 생성 실패"
     return 1
   fi
 }
 
 scen9_5(){
  # Step 5: 카탈로그 설치 >> mariadb 11.8.2-debian-12-r5 version
- echo "📋 5. (INT-VLA-099) 카탈로그 설치"
- echo "📋 6. (INT-VLA-101) db 생성"
+ vl_log_phase_header "5.(INT-VLA-099) 카탈로그 설치" no_divider
+ vl_log_phase_header "6.(INT-VLA-101) db 생성"
  local stage5_ok=true
  echo ""
  
   # Step 5-1: 카탈로그 설치(POST)
   ((step_count++))
   local step_name="5-1. [AT-VLA-S09-009] 카탈로그 설치 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   scen9_apply_catalog_persistence_env
   local body_deploy=$(envsubst < "$TEMPLATE_DIR/catalog_deploy.json")
   if call_api_post_with_parsing "/service-catalogs/catalogs/$CATALOG_ID/deploy" "$body_deploy" "$step_name" "CATALOG_DEPLOYMENT" "$CATALOG_DEPLOYMENT_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
     ((step_count++))
     local step_db_trace="5-1b. [AT-VLA-S09-012] db 생성 (POST) "
-    echo "📋 $step_db_trace"
-    start_step_timer "$step_db_trace"
+    vl_log_step_begin "$step_db_trace"
     record_step_result "$step_db_trace" "true" "$(end_step_timer "$step_db_trace")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_db_trace 완료"
   else
     ((failure_count++))
     stage5_ok=false
@@ -955,24 +924,22 @@ scen9_5(){
     # Step 5-2: 카탈로그 설치  확인(GET)
     ((step_count++))
     local step_name="5-2. [AT-VLA-S09-010] 카탈로그 설치 - mariadb helm deploy 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
 
     local endpoint_deploy="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$CATALOG_STATEFULSET_NAME?deployType=helm"
     local max_retry=3
     local interval_sec=30
     local attempt=1
     local deployed=false
-    local gresp="" gcode="" gbody="" gok=""
+    local gcode="" gbody="" gok=""
     local d_type="" d_name="" d_ns="" d_status="" d_chart_name="" d_chart_ver=""
 
     echo ""
-	  echo -e "  ⏰배포를 위해 30초간 대기중...\n"
+	  vl_log_wait "배포를 위해 30초 대기"
 	  sleep 30  
 
     while (( attempt <= max_retry )); do
-      gresp=$(api_get_with_status "${endpoint_deploy}" "$step_name - 시도 ${attempt}/${max_retry}")
-      parse_api_response "$gresp"
+      call_api_get_with_parsing "${endpoint_deploy}" "$step_name - 시도 ${attempt}/${max_retry}" || true
       gcode="$API_PARSE_HTTP_CODE"
       gbody="$API_PARSE_RESPONSE_BODY"
       gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
@@ -997,7 +964,7 @@ scen9_5(){
       fi
 
       if (( attempt < max_retry )); then
-        echo -e "\n  ⏰ 배포 상태 대기: ${interval_sec}초 후 재확인"
+        vl_log_wait "배포 상태 대기: ${interval_sec}초 후 재확인"
         sleep "$interval_sec"
       fi
       ((attempt++))
@@ -1006,7 +973,6 @@ scen9_5(){
     if [[ "$deployed" == true ]]; then
       (( success_count++)) 
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
     else
       ((failure_count++))
       stage5_ok=false
@@ -1018,13 +984,17 @@ scen9_5(){
   echo ""
 
   if [[ "$stage5_ok" == true ]]; then
-    echo " 🎉 5단계 완료: 카탈로그 설치"
-	  echo " 🎉 6단계 완료: db 생성"
-	  echo "   >> 6단계의 경우, 카탈로그 생성/설치 시 init script로 실행됩니다. Biz Cluster에서 post script를 통해 DB를 확인해주세요."	
+    export VL_LOG_CURRENT_PHASE_TITLE="5.(INT-VLA-099) 카탈로그 설치"
+    vl_log_phase_pass
+    export VL_LOG_CURRENT_PHASE_TITLE="6.(INT-VLA-101) db 생성"
+    vl_log_phase_pass
+	  echo "   >> INT-VLA-101의 경우, 카탈로그 생성/설치 시 init script로 실행됩니다. Biz Cluster에서 post script를 통해 DB를 확인해주세요."
     return 0
   else
-    echo " ❌ 5단계 실패: 카탈로그 설치"
-	  echo " ❌ 6단계 실패: db 생성"
+    export VL_LOG_CURRENT_PHASE_TITLE="5.(INT-VLA-099) 카탈로그 설치"
+    vl_log_phase_fail
+    export VL_LOG_CURRENT_PHASE_TITLE="6.(INT-VLA-101) db 생성"
+    vl_log_phase_fail
     return 1
   fi
 }
@@ -1032,15 +1002,14 @@ scen9_5(){
 scen9_7(){
 
  # Step 7: 배포 수정 - 이미지 버전 업데이트  >> mariadb 11.8.3-debian-12-r0
- echo "📋 7. (INT-VLA-102) 배포 수정 - 이미지 버전 업데이트"
+ vl_log_phase_header "7.(INT-VLA-102) 배포 수정 - 이미지 버전 업데이트"
  local stage7_ok=true
  echo ""
 
  # Step 7-1: Catalog Deploy 업그레이드 (put)
  ((step_count++))
  local step_name="7-1. [AT-VLA-S09-013] Catalog Deploy 업그레이드 (PUT)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   # 요청 본문: templates/s9/catalog_update.json
   scen9_apply_catalog_persistence_env
@@ -1050,7 +1019,6 @@ scen9_7(){
   if call_api_put_with_parsing "$endpoint_update" "$body_update" "$step_name" "CATALOG_DEPLOYMENT" "$CATALOG_STATEFULSET_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
   else
     ((failure_count++))
     stage7_ok=false
@@ -1062,18 +1030,16 @@ scen9_7(){
   if [[ "$stage7_ok" == true ]]; then
 
   echo ""
-  echo -e "⏰ catalog deploy 업그레이드 및 배포를 위해 2분간 대기중...\n"
+  vl_log_wait "catalog deploy 업그레이드 배포를 위해 2분 대기"
   sleep 120
   echo ""
 
   # Step 7-2: Catalog Deploy 업그레이드 histroy (get)
   ((step_count++))
   local step_name="7-2. [AT-VLA-S09-014] Catalog Deploy 업그레이드 history (GET)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local endpoint_history="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$CATALOG_STATEFULSET_NAME/histories?deployType=helm"
-  local gresp=$(api_get_with_status "${endpoint_history}" "$step_name")
-  parse_api_response "$gresp"
+  call_api_get_with_parsing "${endpoint_history}" "$step_name" || true
   local gcode="$API_PARSE_HTTP_CODE"
   local gbody="$API_PARSE_RESPONSE_BODY"
   local gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
@@ -1109,10 +1075,10 @@ scen9_7(){
   echo ""
 
   if [[ "$stage7_ok" == true ]]; then
-    echo " 🎉 7단계 완료: 배포 수정 - 이미지 버전 업데이트"
+    vl_log_phase_pass "7" "배포 수정 - 이미지 버전 업데이트"
     return 0
   else
-    echo " ❌ 7단계 실패: 배포 수정 - 이미지 버전 업데이트"
+    vl_log_phase_fail "7" "배포 수정 - 이미지 버전 업데이트 실패"
     return 1
   fi
 }
@@ -1120,15 +1086,14 @@ scen9_7(){
 scen9_8(){
 
   # Step 8: db 추가 
-  echo "📋 8. (INT-VLA-103) db 추가"
+  vl_log_phase_header "8.(INT-VLA-103) db 추가"
   local stage8_ok=true
   echo ""
 
   # Step 8-1: db 추가(POST)
   ((step_count++))
   local step_name="8-1. [AT-VLA-S09-015] db 추가 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   local body_db_job=$(  envsubst '$JOB_NAME $NAMESPACE $IMAGE_REPO $SECRET_NAME $CATALOG_STATEFULSET_NAME' < "$TEMPLATE_DIR/db_job.json")
 
@@ -1136,7 +1101,6 @@ scen9_8(){
   if call_api_post_with_parsing "$endpoint_db_job" "$body_db_job" "$step_name" "JOB" "$JOB_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
   else
     ((failure_count++))
     stage8_ok=false
@@ -1145,7 +1109,7 @@ scen9_8(){
   fi
 
   echo ""
-  echo -e "⏰ job 동작을 위해 1분간 대기중...\n"
+  vl_log_wait "job 동작을 위해 1분 대기"
   sleep 60
   echo ""
 
@@ -1155,12 +1119,10 @@ scen9_8(){
   # Step 8-2: job 확인(GET)
   ((step_count++))
   local step_name="8-2. [AT-VLA-S09-016] db 추가 (GET)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   local endpoint_db_job_get="/namespaces/$NAMESPACE/jobs/$JOB_NAME"
-  local gresp=$(api_get_with_status "${endpoint_db_job_get}" "$step_name")
-  parse_api_response "$gresp"
+  call_api_get_with_parsing "${endpoint_db_job_get}" "$step_name" || true
   local gcode="$API_PARSE_HTTP_CODE"
   local gbody="$API_PARSE_RESPONSE_BODY"
   local gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
@@ -1198,7 +1160,6 @@ scen9_8(){
     if [[ "$status_parsed" == "succeeded" || "$status_parsed" == "completed" ]]; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
     else
       ((failure_count++))
       stage8_ok=false
@@ -1215,10 +1176,10 @@ scen9_8(){
   fi
 
   if [[ "$stage8_ok" == true ]]; then
-    echo " 🎉 8단계 완료: db 추가"
+    vl_log_phase_pass "8" "db 추가"
     return 0
   else
-    echo " ❌ 8단계 실패: db 추가"
+    vl_log_phase_fail "8" "db 추가 실패"
     return 1
   fi
 }
@@ -1226,31 +1187,18 @@ scen9_8(){
 scen9_9(){
 
   # Step 9: db 추가
-  echo "📋 9. (INT-VLA-104) 배포 수정 - 이전버전으로 이미지 버전 롤백"
+  vl_log_phase_header "9.(INT-VLA-104) 배포 수정 - 이전버전으로 이미지 버전 롤백"
   local stage9_ok=true
   echo ""
 
   # Step 9-1: 최신 배포 수정 revision 확인
   ((step_count++))
   local step_name="9-1. [AT-VLA-S09-018] 배포 이력에서 롤백 대상 revision 확인 (GET)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local endpoint_deploy_revision="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$CATALOG_STATEFULSET_NAME/histories?deployType=helm"
-  local gresp=$(api_get_with_status "${endpoint_deploy_revision}" "$step_name")
-  parse_api_response "$gresp"
+  call_api_get_with_parsing "${endpoint_deploy_revision}" "$step_name" || true
   local gcode="$API_PARSE_HTTP_CODE"
   local gbody="$API_PARSE_RESPONSE_BODY"
-
-  # 9-1 응답 요약 출력 (HTTP / success / resultCode / message)
-  if command -v jq >/dev/null 2>&1 && echo "$gbody" | jq -e . >/dev/null 2>&1; then
-    local _succ _rcode _msg
-    _succ=$(echo "$gbody" | jq -r '.success // "unknown"' 2>/dev/null)
-    _rcode=$(echo "$gbody" | jq -r '.resultCode // "unknown"' 2>/dev/null)
-    _msg=$(echo "$gbody" | jq -r '.message // empty' 2>/dev/null)
-    echo "  📥 GET 결과:"
-    echo "    -> HTTP $gcode, success=${_succ}, resultCode=${_rcode}"
-    [[ -n "$_msg" ]] && echo "    -> message=${_msg}"
-  fi
 
   echo ""
 
@@ -1307,7 +1255,6 @@ scen9_9(){
     if [[ "$rev_found" == true ]]; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
     else
       ((failure_count++))
       stage9_ok=false
@@ -1325,7 +1272,7 @@ scen9_9(){
   if [[ "$stage9_ok" != true ]]; then
     echo "  ⏹ 9-1 실패로 9-2/9-3 단계를 건너뜁니다."
     echo ""
-    echo " ❌ 9단계 실패: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+    vl_log_phase_fail "9" "배포 수정 - 이전버전 이미지 롤백 실패"
     return 1
   fi
 
@@ -1334,8 +1281,7 @@ scen9_9(){
   # Step 9-2: 배포 수정 - 이전버전으로 이미지 버전 롤백(put)
   ((step_count++))
   local step_name="9-2. [AT-VLA-S09-017] 배포 수정 - 이전버전으로 이미지 버전 롤백 (PUT)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   # Guard: ROLLBACK_REVISION 미존재/비숫자/<1 이면 9단계 실패
   if [[ -z "$ROLLBACK_REVISION" || ! "$ROLLBACK_REVISION" =~ ^[0-9]+$ || "$ROLLBACK_REVISION" -lt 1 ]]; then
@@ -1344,7 +1290,7 @@ scen9_9(){
     record_failure "$step_name" "" "invalid ROLLBACK_REVISION"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "invalid ROLLBACK_REVISION" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     echo ""
-    echo " ❌ 9단계 실패: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+    vl_log_phase_fail "9" "배포 수정 - 이전버전 이미지 롤백 실패"
     return 1
   fi
 
@@ -1360,35 +1306,23 @@ scen9_9(){
     record_failure "$step_name" "$gcode" "${LAST_FAILURE_MESSAGE:-${LAST_RESPONSE_BODY:-}}"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "${LAST_FAILURE_MESSAGE:-${LAST_RESPONSE_BODY:-}}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     echo ""
-    echo " ❌ 9단계 실패: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+    vl_log_phase_fail "9" "배포 수정 - 이전버전 이미지 롤백 실패"
     return 1
   fi
 
   echo ""
-  echo "⏰ Helm Rollback 동작을 위해 3분간 대기중..."
+  vl_log_wait "Helm Rollback 동작을 위해 3분 대기"
   sleep 180
 
   # Step 9-3: 롤백 history 확인
   ((step_count++))
   step_name="9-3. [AT-VLA-S09-018] Catalog Deploy 롤백 history 확인 (GET)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   local endpoint_history="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$CATALOG_STATEFULSET_NAME/histories?deployType=helm"
-  local gresp=$(api_get_with_status "${endpoint_history}" "$step_name")
-  parse_api_response "$gresp"
+  call_api_get_with_parsing "${endpoint_history}" "$step_name" || true
   local gcode="$API_PARSE_HTTP_CODE"
   local gbody="$API_PARSE_RESPONSE_BODY"
-
-  if command -v jq >/dev/null 2>&1 && echo "$gbody" | jq -e . >/dev/null 2>&1; then
-    local _succ _rcode _msg
-    _succ=$(echo "$gbody" | jq -r '.success // "unknown"' 2>/dev/null)
-    _rcode=$(echo "$gbody" | jq -r '.resultCode // "unknown"' 2>/dev/null)
-    _msg=$(echo "$gbody" | jq -r '.message // empty' 2>/dev/null)
-    echo "  📥 GET 결과:"
-    echo "    -> HTTP $gcode, success=${_succ}, resultCode=${_rcode}"
-    [[ -n "$_msg" ]] && echo "    -> message=${_msg}"
-  fi
 
   local gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
   if [[ "$gcode" =~ ^(200|201|202)$ && "$gok" == "true" ]]; then
@@ -1401,14 +1335,14 @@ scen9_9(){
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
       ((success_count++))
       echo ""
-      echo " 🎉 9단계 완료: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+      vl_log_phase_pass "9" "배포 수정 - 이전버전 이미지 롤백"
       return 0
     fi
     ((failure_count++))
     record_failure "$step_name" "$gcode" "latest.status != deployed (${latest_status:--})"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "latest.status != deployed (${latest_status:--})" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     echo ""
-    echo " ❌ 9단계 실패: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+    vl_log_phase_fail "9" "배포 수정 - 이전버전 이미지 롤백 실패"
     return 1
   fi
 
@@ -1416,6 +1350,6 @@ scen9_9(){
   record_failure "$step_name" "$gcode" "롤백 history GET 실패 또는 응답 파싱 실패"
   record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "롤백 history GET 실패 또는 응답 파싱 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
   echo ""
-  echo " ❌ 9단계 실패: 배포 수정 - 이전버전으로 이미지 버전 롤백"
+  vl_log_phase_fail "9" "배포 수정 - 이전버전 이미지 롤백 실패"
   return 1
 }

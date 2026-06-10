@@ -72,7 +72,7 @@ if [[ -z "$RELEASE_NAME" ]]; then
   RELEASE_NAME="$(kubectl get sts -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E '^bqa-s11-.*-mariadb$' | head -n 1)"
 fi
 if [[ -z "$SECRET_NAME_EFF" ]]; then
-  SECRET_NAME_EFF="$(kubectl get secret -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E '^bqa-s11  -.*-mariadb-auth$' | head -n 1)"
+  SECRET_NAME_EFF="$(kubectl get secret -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E '^bqa-s11-.*-mariadb-auth$' | head -n 1)"
 fi
 if [[ -z "$STORAGE_CLASS_EFF" ]]; then
   STORAGE_CLASS_EFF="$(kubectl get sc -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n 1)"
@@ -99,7 +99,6 @@ echo "   ▪ LABEL_SELECTOR         : $LABEL_SELECTOR"
 echo ""
 
 pass_all=true
-SEPLINE="+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 
 # --- Pod mariadb 컨테이너 exec 가능할 때까지 대기 ---
 _s11_post_wait_pod_exec_ready() {
@@ -165,13 +164,13 @@ else
   echo "  (KUBE_CONFIG 미설정 — 기본 kubeconfig로 조회)"
   kubectl get storageclass || tc_s11_001_result="FAIL"
 fi
-echo "$SEPLINE"
 echo ""
 if [[ "$tc_s11_001_result" == "PASS" ]]; then
   _s11_tc_post_append "AT-VLA-S11-001" "PASS" ""
 else
   _s11_tc_post_append "AT-VLA-S11-001" "FAIL" "CSIDriver/StorageClass 사전 환경 확인 실패"
 fi
+ui_divider light
 echo ""
 
 # 2. INT-VLA-114 Mariadb Secret 확인
@@ -198,14 +197,14 @@ else
   _s11_tc_post_append "AT-VLA-S11-005" "FAIL" "Secret GET 확인 실패 (${SECRET_NAME_EFF:-이름 없음})"
   pass_all=false
 fi
-echo "$SEPLINE"
+ui_divider light
 echo ""
 
 # 3. INT-VLA-115 NFS StorageClass 확인
 echo -e "📋 3. (INT-VLA-115) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] 고객사에서 사용하는 csi기반 storageclass 생성 \n"
 echo ""
 echo " 3-1. StorageClass 목록"
-kubectl get sc | grep -E "NAME" || true
+kubectl get sc || true
 echo ""
 if [[ -n "$STORAGE_CLASS_EFF" ]]; then
   echo " 3-2. StorageClass 상세 ($STORAGE_CLASS_EFF)"
@@ -226,7 +225,7 @@ else
   _s11_tc_post_append "AT-VLA-S11-006" "FAIL" "StorageClass GET 확인 실패 (${STORAGE_CLASS_EFF:-이름 없음})"
   pass_all=false
 fi
-echo "$SEPLINE"
+ui_divider light
 echo ""
 
 # 4. INT-VLA-116 MariaDB Services 확인 (Headless + ClusterIP)
@@ -270,7 +269,7 @@ else
   _s11_tc_post_append "AT-VLA-S11-010" "FAIL" "ClusterIP Service GET 확인 실패 (${SVC_PRIMARY_EFF:-이름 없음})"
   pass_all=false
 fi
-echo "$SEPLINE"
+ui_divider light
 echo ""
 
 # 5. INT-VLA-117 StatefulSet / Pod / PVC / PV 확인
@@ -310,7 +309,7 @@ else
   _s11_tc_post_append "AT-VLA-S11-014" "FAIL" "StatefulSet GET 확인 실패 (${RELEASE_NAME:-이름 없음})"
   pass_all=false
 fi
-echo "$SEPLINE"
+ui_divider light
 echo ""
 
 # 6. INT-VLA-118 데이터 지속성(PVC Persistency) 검증
@@ -460,7 +459,7 @@ else
     tc_s11_015_result="FAIL"
   fi
   rm -f "$S11_T1_SNAP_BEFORE" "$S11_T1_SNAP_AFTER" 2>/dev/null || true
-  echo "$SEPLINE"
+  ui_divider light
   echo ""
 fi
 if [[ "$tc_s11_015_result" == "PASS" ]]; then
@@ -521,7 +520,7 @@ if [[ "$tc_s11_023_result" == "PASS" ]]; then
 else
   _s11_tc_post_append "AT-VLA-S11-023" "FAIL" "롤백 이후 DB 데이터 확인(SCRIPT) 실패"
 fi
-echo "$SEPLINE"
+ui_divider light
 echo ""
 
 if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then

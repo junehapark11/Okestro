@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 source "$PROJECT_ROOT/scripts/scenarios/create/abn_resource_names.sh"
 
 # =============================================================================
@@ -20,11 +22,9 @@ _delete_hpa() {
     local name="$1"
     local step_name="${2:-HPA 삭제}"
 
-    echo -e "${YELLOW}🗑️ HPA 삭제: $name${NC}"
     ((step_count++))
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local ts; ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
 
     # 존재 확인
     local check; check=$(api_get_with_status "/namespaces/$NAMESPACE/horizontalpodautoscalers/$name" "$step_name")
@@ -33,6 +33,7 @@ _delete_hpa() {
     if [[ "$check_success" != "true" ]]; then
         echo -e "  ${YELLOW}⚠️  HPA '$name' 없음 (스킵)${NC}"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$ts"
+        vl_log_delete_step_pass "$step_name"
         ((success_count++))
         echo ""
         return 0
@@ -49,24 +50,17 @@ EOF
     local http_code="$API_PARSE_HTTP_CODE"
     local response_body="$API_PARSE_RESPONSE_BODY"
 
+    export LAST_HTTP_CODE="$http_code"
     if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        local success; success=$(echo "$response_body" | jq -r '.success // "true"' 2>/dev/null)
-        local result_code; result_code=$(echo "$response_body" | jq -r '.resultCode // "K0000"' 2>/dev/null)
-        local message; message=$(echo "$response_body" | jq -r '.message // "HPA deleted successfully"' 2>/dev/null)
-        echo "  🗑️ DELETE 성공:"
-        echo "    -> HTTP $http_code, success=$success, resultCode=$result_code"
-        echo "    -> message=$message"
+        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
+        vl_log_delete_step_pass "$step_name"
         ((success_count++))
     else
-        local display_msg; display_msg=$(echo "$response_body" | jq -r '.message // "Unknown error"' 2>/dev/null)
-        export LAST_FAILURE_HTTP_CODE="$http_code"
-        export LAST_FAILURE_MESSAGE="$display_msg"
-        echo "  ❌ DELETE 실패:"
-        echo "    -> HTTP $http_code, success=unknown"
-        echo "    -> message=$display_msg"
-        record_failure "$step_name" "$http_code" "$display_msg"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$display_msg" "$ts"
+        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
+        record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$ts"
+        vl_log_delete_step_fail "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
         ((failure_count++))
     fi
     echo ""
@@ -83,16 +77,21 @@ _safe_delete() {
         return 0
     fi
 
-    local api_endpoint
+    local api_endpoint ts
     api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    [[ -z "$step_name" ]] && step_name="$resource_type 삭제"
+    ((step_count++))
+    vl_log_step_begin "$step_name"
+    ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+
     if [[ -z "$api_endpoint" ]]; then
         echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
+        record_failure "$step_name" "422" "지원하지 않는 리소스 타입: $resource_type"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "지원하지 않는 리소스 타입: $resource_type" "$ts"
+        vl_log_delete_step_fail "$step_name" "422" "지원하지 않는 리소스 타입: $resource_type"
         echo ""
         return 1
     fi
-
-    ((step_count++))
-    [[ -z "$step_name" ]] && step_name="$resource_type 삭제"
 
     # 존재 확인
     local check_resp; check_resp=$(api_get_with_status "$api_endpoint" "$step_name")
@@ -101,14 +100,30 @@ _safe_delete() {
 
     if [[ "$check_success" != "true" ]]; then
         echo -e "  ${YELLOW}⚠️  $resource_type '$resource_name' 없음 (스킵)${NC}"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$ts"
+        vl_log_delete_step_pass "$step_name"
         ((success_count++))
         echo ""
         return 0
     fi
 
-    if delete_single_resource "$resource_type" "$resource_name" "$step_name"; then
+    local api_response http_code response_body
+    api_response=$(api_delete_with_status "$api_endpoint" "$step_name")
+    parse_api_response "$api_response"
+    http_code="$API_PARSE_HTTP_CODE"
+    response_body="$API_PARSE_RESPONSE_BODY"
+    export LAST_HTTP_CODE="$http_code"
+
+    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
+        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
+        vl_log_delete_step_pass "$step_name"
         ((success_count++))
     else
+        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
+        record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$ts"
+        vl_log_delete_step_fail "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
         ((failure_count++))
     fi
     echo ""
@@ -135,6 +150,8 @@ scenario_90_abnormal_dataset_delete() {
         return 1
     fi
     abn_export_resource_names "$ABN_RUN_SUFFIX"
+
+    vl_log_delete_show_target "$scenario_name" "${RESOURCE_PREFIX_NAME:-abn-$ABN_RUN_SUFFIX}"
 
     echo -e "${CYAN}🗑️ 비정상 dataset TC 리소스 삭제 시작${NC}"
     echo ""

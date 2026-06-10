@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리 (미사용, 호출 형태 유지)
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s9"
@@ -31,12 +33,7 @@ scenario_9_mariadb_helm_delete() {
     unset TC_REPORT_CONSOLE_ONLY
   fi
 
-  # 시작 정보 표시
-  echo "📋 삭제할 시나리오: $SCENARIO_NAME"
-  echo "📋 리소스 접두사: $RESOURCE_PREFIX_NAME"
-  echo ""
-  echo "=================================================="
-  echo ""
+  vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
   
   # 공통 변수
   export NAMESPACE="$NAMESPACE"
@@ -54,95 +51,38 @@ scenario_9_mariadb_helm_delete() {
   local stage_count=6
   local stage_success_count=0
 
-  delete_resource() {
-    local display="$1"; local type="$2"; local name="$3"; local endpoint="$4"; local body_optional="$5"; local list_endpoint="$6"; local skip_check="$7"; local quiet="$8"
-	((step_count++))
-	if [[ "$quiet" != "true" ]]; then echo "📋 $display"; fi
-	start_step_timer "$display"
-    local exists=false
-    if [[ "$skip_check" == "true" ]]; then
-      exists=true
-    fi
-    local last_check_code=""
-    if [[ -z "$skip_check" || "$skip_check" != "true" ]]; then
-      if [[ -n "$name" ]]; then
-		if [[ -n "$list_endpoint" ]]; then
-        local chk=$(api_get_with_status "$list_endpoint" "$type 존재 확인")
-        parse_api_response "$chk"
-        local code="$API_PARSE_HTTP_CODE"
-        last_check_code="$code"
-			local body="$API_PARSE_RESPONSE_BODY"
-			local ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-			if [[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
-				local hit=$(echo "$body" | jq -r --arg n "$name" '.data[]? | select(.metadata.name==$n or .name==$n) | "hit"' 2>/dev/null)
-				[[ "$hit" == "hit" ]] && exists=true
-			fi
-		else
-        local chk=$(api_get_with_status "$endpoint" "$type 존재 확인")
-        parse_api_response "$chk"
-        local code="$API_PARSE_HTTP_CODE"
-        last_check_code="$code"
-			local body="$API_PARSE_RESPONSE_BODY"
-			local ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-			[[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]] && exists=true
-		fi
-      fi
-    fi
-	if [[ "$exists" == true ]]; then
-		if call_api_delete_with_parsing "$endpoint" "$display" "$name" "$body_optional"; then
-			record_step_result "$display" "true" "$(end_step_timer "$display")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			if [[ "$quiet" != "true" ]]; then echo "  🎉 $display 완료"; fi
-			((success_count++))
-		else
-			record_failure "$display" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-			record_step_result "$display" "false" "$(end_step_timer "$display")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			if [[ "$quiet" != "true" ]]; then echo "  ❌ $display 실패"; fi; ((failure_count++))
-		fi
-    else
-      record_failure "$display" "$last_check_code" "$type가 존재하지 않음"
-      record_step_result "$display" "false" "$(end_step_timer "$display")" "$last_check_code" "$type가 존재하지 않음" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		if [[ "$quiet" != "true" ]]; then echo "  ❌ $display 실패 ($type 미존재)"; fi; ((failure_count++))
-	fi
-	if [[ "$quiet" != "true" ]]; then
-		echo ""
-		echo "--------------------------------------------------"
-		echo ""
-	fi
-}
-
   # 1) Secret 삭제 (DELETE with body)
   local _s_before=$success_count
-  delete_resource "1. [AT-VLA-S09-023] (INT-VLA-097) Secret 삭제 (delete)" "Secret" "$SECRET_NAME" "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" ""
+  vl_log_delete_resource_step "1. [AT-VLA-S09-023] (INT-VLA-097) Secret 삭제 (delete)" "Secret" "$SECRET_NAME" "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" ""
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 2) ServiceCatalog 삭제 (DELETE by id in path)
   _s_before=$success_count
-  delete_resource "2. [AT-VLA-S09-024] (INT-VLA-098) ServiceCatalog 삭제 (delete)" "ServiceCatalog" "$catalog_id" "/service-catalogs/catalogs/$catalog_id" "" "" "true"
+  vl_log_delete_resource_step "2. [AT-VLA-S09-024] (INT-VLA-098) ServiceCatalog 삭제 (delete)" "ServiceCatalog" "$catalog_id" "/service-catalogs/catalogs/$catalog_id" "" "" "true"
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 3) Catalog statefulset 삭제 (DELETE with body: deployType=helm)
   _s_before=$success_count
-  delete_resource "3. [AT-VLA-S09-025] (INT-VLA-099) Catalog statefulset 삭제 (delete)" "Catalogstatefulset" "$catalog_statefulset_name" "/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$catalog_statefulset_name?deployType=helm" ""
+  vl_log_delete_resource_step "3. [AT-VLA-S09-025] (INT-VLA-099) Catalog statefulset 삭제 (delete)" "Catalog statefulset" "$catalog_statefulset_name" "/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$catalog_statefulset_name?deployType=helm" "" "" "" "" "true"
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 4) scen9 전용 PVC/PV 삭제 (static PV/PVC 또는 StorageClass 경로)
-  echo "📋 4. (INT-VLA-096) [AT-VLA-S09-020]~[AT-VLA-S09-022] scen9 PVC/PV 삭제"
+  vl_log_phase_header "4단계: PVC/PV 삭제"
   local _s4_before=$success_count
 
   if [[ -n "${S9_USE_STATIC_PVC:-}" && -n "${PVC_NAME:-}" ]]; then
     echo "  ℹ️  static PV/PVC 경로: $PVC_NAME / ${PV_NAME:-}"
-    delete_resource "  4-1. [AT-VLA-S09-021] PVC 삭제 ($PVC_NAME)" "PVC" "$PVC_NAME" "/namespaces/$NAMESPACE/persistentvolumeclaims/$PVC_NAME" "" "" "true" "true"
+    vl_log_delete_resource_step "  4-1. [AT-VLA-S09-021] PVC 삭제 ($PVC_NAME)" "PVC" "$PVC_NAME" "/namespaces/$NAMESPACE/persistentvolumeclaims/$PVC_NAME" "" "" "true" "true"
     echo ""
     sleep 20
     if [[ -n "${PV_NAME:-}" ]]; then
-      delete_resource "  4-2. [AT-VLA-S09-022] PV 삭제 ($PV_NAME)" "PV" "$PV_NAME" "/persistentvolumes/$PV_NAME" "" "" "true" "true"
+      vl_log_delete_resource_step "  4-2. [AT-VLA-S09-022] PV 삭제 ($PV_NAME)" "PV" "$PV_NAME" "/persistentvolumes/$PV_NAME" "" "" "true" "true"
     fi
     (( success_count > _s4_before )) && ((stage_success_count++))
   elif [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
     ((step_count++))
     local step_name="4-1. (INT-VLA-096) StorageClass PVC 목록 조회 (GET)"
-    echo " 📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local pvc_list_resp
     pvc_list_resp=$(storageclass_fetch_pvcs "$STORAGE_CLASS_NAME" "$step_name")
     parse_api_response "$pvc_list_resp"
@@ -163,41 +103,37 @@ scenario_9_mariadb_helm_delete() {
           continue
         fi
         echo "   · pvc=$pvc_name, pv=$pv_name"
-        echo " 📋4-2. PVC 삭제 ($pvc_name)"
-        delete_resource "  4-2. [AT-VLA-S09-021] PVC 삭제 ($pvc_name)" "PVC" "$pvc_name" "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "" "" "true" "true"
+        vl_log_delete_resource_step "  4-2. [AT-VLA-S09-021] PVC 삭제 ($pvc_name)" "PVC" "$pvc_name" "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "" "" "true" "true"
         echo ""
         storage_wait_pvc_released_from_storageclass "$STORAGE_CLASS_NAME" "$pvc_name" 5 30 || true
         if storage_pvc_should_delete_bound_pv "s9" && [[ -n "$pv_name" && "$pv_name" != "null" ]]; then
-          echo " 📋4-3. PV 삭제 ($pv_name)"
-          delete_resource "  4-3. [AT-VLA-S09-022] PV 삭제 ($pv_name)" "PV" "$pv_name" "/persistentvolumes/$pv_name" "" "" "true" "true"
+          vl_log_delete_resource_step "  4-3. [AT-VLA-S09-022] PV 삭제 ($pv_name)" "PV" "$pv_name" "/persistentvolumes/$pv_name" "" "" "true" "true"
         fi
       done
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pvc_http" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  🎉 $step_name 완료"
+      vl_log_delete_step_pass "$step_name"
       ((success_count++))
       ((stage_success_count++))
     else
       record_failure "$step_name" "$pvc_http" "$pvc_body"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pvc_http" "$pvc_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo "  ❌ $step_name 실패"; ((failure_count++))
+      vl_log_delete_step_fail "$step_name" "$pvc_http" "$pvc_body"; ((failure_count++))
     fi
   else
     echo "  ⏭️  StorageClass/PVC 정보 없음 — 4단계 PVC/PV 삭제 생략"
     ((stage_success_count++))
   fi
-  echo ""
-  echo "--------------------------------------------------"
-  echo ""
-
+    vl_log_phase_sep
   # 5) StorageClass 삭제 (scen9 전용 SC만; 공유 SC·static 경로는 생략)
   _s_before=$success_count
+  vl_log_phase_header "5단계: StorageClass 삭제"
   if [[ -n "${S9_USE_STATIC_PVC:-}" ]]; then
     echo "📋 5. StorageClass 삭제 — static PV/PVC 경로이므로 생략"
     ((stage_success_count++))
   elif [[ -n "${STORAGE_CLASS_NAME:-}" ]] && storageclass_is_owned_by_resource_prefix "$STORAGE_CLASS_NAME"; then
     local body_sc_del
     body_sc_del=$(STORAGE_CLASS_NAME="$STORAGE_CLASS_NAME" X_PROVIDER_ID="$X_PROVIDER_ID" envsubst < "$PROJECT_ROOT/templates/s9/storageclass_delete.json")
-    delete_resource "5. [AT-VLA-S09-020] (INT-VLA-096) StorageClass 삭제 (delete)" "StorageClass" "$STORAGE_CLASS_NAME" "/multi-cluster/storage-class" "$body_sc_del"
+    vl_log_delete_resource_step "5. [AT-VLA-S09-020] (INT-VLA-096) StorageClass 삭제 (delete)" "StorageClass" "$STORAGE_CLASS_NAME" "/multi-cluster/storage-class" "$body_sc_del"
     (( success_count > _s_before )) && ((stage_success_count++))
   else
     echo "📋 5. StorageClass 삭제 — 공유/외부 StorageClass($STORAGE_CLASS_NAME)이므로 생략"
@@ -206,7 +142,7 @@ scenario_9_mariadb_helm_delete() {
 
   # 6) Job 삭제 (DELETE with body)
   _s_before=$success_count
-  delete_resource "6. [AT-VLA-S09-026] (INT-VLA-103) Job 삭제 (delete)" "Job" "$JOB_NAME" "/namespaces/$NAMESPACE/jobs/$JOB_NAME" ""
+  vl_log_delete_resource_step "6. [AT-VLA-S09-026] (INT-VLA-103) Job 삭제 (delete)" "Job" "$JOB_NAME" "/namespaces/$NAMESPACE/jobs/$JOB_NAME" ""
   (( success_count > _s_before )) && ((stage_success_count++))
 
   # 요약 및 종료 (메인 6단계 기준)

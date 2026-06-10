@@ -14,7 +14,42 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 source "$PROJECT_ROOT/scripts/scenarios/create/abn_resource_names.sh"
+
+# ABN 대단계 pass/fail: vl_log_format 은 INT-VLA-NNN(3자리)만 파싱 → INT-VLA-ABN-xxx 는 '-' 로 나옴
+_abn_parse_phase_summary() {
+	local title="${1:-${VL_LOG_CURRENT_PHASE_TITLE:-}}"
+	local _re_int _re_title
+	ABN_LOG_PHASE_INT=""
+	ABN_LOG_PHASE_TITLE=""
+	[[ -n "$title" ]] || return 1
+	_re_int='\(INT-VLA-ABN-[^)]+\)'
+	if [[ "$title" =~ $_re_int ]]; then
+		ABN_LOG_PHASE_INT="${BASH_REMATCH[0]#(}"
+		ABN_LOG_PHASE_INT="${ABN_LOG_PHASE_INT%)}"
+	fi
+	_re_title='^[0-9]+\.\([^)]*\)[[:space:]]*(.*)$'
+	if [[ "$title" =~ $_re_title ]]; then
+		ABN_LOG_PHASE_TITLE="${BASH_REMATCH[1]}"
+	else
+		ABN_LOG_PHASE_TITLE="$title"
+	fi
+}
+
+vl_log_phase_pass() {
+	unset -v phase_no message
+	echo ""
+	_abn_parse_phase_summary
+	printf '  ✅ pass | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
+}
+
+vl_log_phase_fail() {
+	unset -v phase_no message
+	echo ""
+	_abn_parse_phase_summary
+	printf '  ❌ fail | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
+}
 
 # 템플릿: products/viola/templates/s_abn
 # 메뉴 셸에서 다른 시나리오(예: S12)를 먼저 source 하면 TEMPLATE_DIR 가 남아 s12를 가리키는 버그 방지
@@ -98,7 +133,7 @@ _abn_sleep_countdown() {
         sleep 1
     done
     printf '\n'
-    echo "  ✅ 대기 완료 (${total}초)"
+    vl_log_wait "대기 완료 (${total}초)"
 }
 
 _abn_ts_kst_now() {
@@ -161,16 +196,16 @@ _abn_hpa_no_limit_verify() {
     local row ep mc mc_final="" pods_after pcnt
 
     echo ""
-    echo "  ┌─ CPU 부하 누적 대기 (stress-ng 실행 중 — pod: $pod_name)"
+    vl_log_wait "CPU 부하 누적 대기 (stress-ng 실행 중 — pod: $pod_name)"
 
-    echo "  │  (90초 대기 후 1차 pod metrics 조회)"
+    vl_log_wait "90초 대기 후 1차 pod metrics 조회"
     _abn_sleep_countdown 90
     row=$(_abn_pod_metrics_get_last_mcore "$pod_name")
     ep="${row%%$'\t'*}"; mc="${row#*$'\t'}"; mc="${mc//$'\r'/}"
     printf '  │  '; _abn_print_one_metric_line "$ep" "$mc"
 
     echo "  │"
-    echo "  │  (추가 60초 대기 후 2차 pod metrics 조회 — 시작 기준 150초)"
+    vl_log_wait "추가 60초 대기 후 2차 pod metrics 조회"
     _abn_sleep_countdown 60
     row=$(_abn_pod_metrics_get_last_mcore "$pod_name")
     ep="${row%%$'\t'*}"; mc="${row#*$'\t'}"; mc="${mc//$'\r'/}"
@@ -231,8 +266,7 @@ _abn_print_one_metric_line() {
 _check_deploy_stopped() {
     local name="$1" step_name="$2" wait_sec="${3:-30}" expected_pattern="${4:-}"
     # POST와 동일: vl_http print_api_success 첫 줄처럼 step_name 표시 (record_step_result용 문자열)
-    [[ -n "$step_name" ]] && echo "  $step_name"
-    echo "  ⏳ Deployment '$name' 상태 확인 (${wait_sec}초 대기)..."
+    vl_log_wait "Deployment '$name' 상태 확인 (${wait_sec}초 대기)"
     sleep "$wait_sec"
     local resp; resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$name" "deploy 상태 조회")
     parse_api_response "$resp"
@@ -287,7 +321,7 @@ _run_deploy_stopped_split_steps() {
     local step_name_deploy="$4" step_name_pod_1="$5" step_name_pod_2="${6:-}" step_name_event="$7"
     local stage_ok=true
 
-    echo "  ⏳ Deployment '$name' 상태 수집 (${wait_sec}초 대기)..."
+    vl_log_wait "Deployment '$name' 상태 수집 (${wait_sec}초 대기)"
     sleep "$wait_sec"
 
     local deploy_resp deploy_body ready selector_str pod_name
@@ -314,10 +348,9 @@ _run_deploy_stopped_split_steps() {
     echo ""
     ((step_count++))
     local step_name="$step_name_deploy"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local ts
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     if [[ -z "$ready" || "$ready" == "null" || "$ready" == "0" ]]; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
         ((success_count++))
@@ -333,9 +366,8 @@ _run_deploy_stopped_split_steps() {
     echo ""
     ((step_count++))
     step_name="$step_name_pod_1"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     if [[ -z "$pod_name" || "$pod_name" == "null" ]]; then
         record_failure "$step_name" "GET" "Deployment 파드 미조회"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "Deployment 파드 미조회" "$ts"
@@ -358,9 +390,8 @@ _run_deploy_stopped_split_steps() {
         echo ""
         ((step_count++))
         step_name="$step_name_pod_2"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         if [[ -z "$pod_name" || "$pod_name" == "null" ]]; then
             record_failure "$step_name" "GET" "Deployment 파드 미조회"
             record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "Deployment 파드 미조회" "$ts"
@@ -384,9 +415,8 @@ _run_deploy_stopped_split_steps() {
     echo ""
     ((step_count++))
     step_name="$step_name_event"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     if [[ -z "$pod_name" || "$pod_name" == "null" ]]; then
         record_failure "$step_name" "GET" "Deployment 파드 미조회"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "Deployment 파드 미조회" "$ts"
@@ -406,8 +436,7 @@ _run_deploy_stopped_split_steps() {
 # 인자: name, expected_phase, step_name, wait_sec, expected_event_pattern(optional)
 _check_pod_error_state() {
     local name="$1" expected_phase="$2" step_name="$3" wait_sec="${4:-20}" expected_pattern="${5:-}"
-    [[ -n "$step_name" ]] && echo "  $step_name"
-    echo "  ⏳ Pod '$name' 상태 확인 (${wait_sec}초 대기)..."
+    vl_log_wait "Pod '$name' 상태 확인 (${wait_sec}초 대기)"
     sleep "$wait_sec"
     # pod API 직접 호출 — phase + containerStatuses 동시 추출
     local pod_resp; pod_resp=$(api_get_with_status "/namespaces/$NAMESPACE/pods/$name" "pod 상태 조회")
@@ -456,7 +485,6 @@ _check_pod_error_state() {
 # 인자: name, step_name
 _check_service_no_pods() {
     local name="$1" step_name="$2"
-    [[ -n "$step_name" ]] && echo "  $step_name"
     local resp; resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$name" "서비스 selector 조회")
     parse_api_response "$resp"
     local svc_body="$API_PARSE_RESPONSE_BODY"
@@ -559,8 +587,7 @@ _print_pvc_events_detail() {
 # 인자: name, step_name, wait_sec, print_pvc_events(0|1, 선택 — 12~14단계에서 1)
 _check_pvc_pending() {
     local name="$1" step_name="$2" wait_sec="${3:-15}" print_pvc_events="${4:-0}"
-    [[ -n "$step_name" ]] && echo "  $step_name"
-    echo "  ⏳ PVC '$name' 상태 확인 (${wait_sec}초 대기)..."
+    vl_log_wait "PVC '$name' 상태 확인 (${wait_sec}초 대기)"
     sleep "$wait_sec"
     local phase; phase=$(_get_pvc_phase "$name")
     echo "  type       : ${phase:-알 수 없음}"
@@ -583,16 +610,15 @@ _run_pvc_pending_split_steps() {
     local pvc_name="$1" wait_sec="${2:-10}" step_phase="$3" step_event="$4"
     local stage_ok=true phase ts step_name
 
-    echo "  ⏳ PVC '$pvc_name' 상태 수집 (${wait_sec}초 대기)..."
+    vl_log_wait "PVC '$pvc_name' 상태 수집 (${wait_sec}초 대기)"
     sleep "$wait_sec"
     phase=$(_get_pvc_phase "$pvc_name")
 
     echo ""
     ((step_count++))
     step_name="$step_phase"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     echo "  type       : ${phase:-알 수 없음}"
     if [[ "$phase" == "Pending" ]]; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -608,9 +634,8 @@ _run_pvc_pending_split_steps() {
     echo ""
     ((step_count++))
     step_name="$step_event"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     echo "  type       : ${phase:-알 수 없음}"
     _print_pvc_events_detail "$pvc_name"
     if [[ "$phase" == "Pending" ]]; then
@@ -632,7 +657,7 @@ _run_pod_pending_split_steps() {
     local pod_name="$1" wait_sec="${2:-15}" expected_event_pattern="$3" step_phase="$4" step_event="$5"
     local stage_ok=true ts step_name
 
-    echo "  ⏳ Pod '$pod_name' 상태 수집 (${wait_sec}초 대기)..."
+    vl_log_wait "Pod '$pod_name' 상태 수집 (${wait_sec}초 대기)"
     sleep "$wait_sec"
 
     local pod_resp pod_body phase
@@ -644,9 +669,8 @@ _run_pod_pending_split_steps() {
     echo ""
     ((step_count++))
     step_name="$step_phase"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     echo "  type       : ${phase:-알 수 없음}"
     if [[ "$phase" == "Pending" ]]; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -662,9 +686,8 @@ _run_pod_pending_split_steps() {
     echo ""
     ((step_count++))
     step_name="$step_event"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     echo "  type       : ${phase:-알 수 없음}"
     _show_pod_warning_events "$pod_name" "$expected_event_pattern"
     if [[ "$phase" == "Pending" ]]; then
@@ -749,14 +772,14 @@ scenario_90_abnormal_dataset_create() {
     # =========================================================================
     # 1단계: readinessProbe httpGet 404 (INT-VLA-ABN-001 ~ 003)
     # =========================================================================
-    echo -e "${CYAN}📋 1.(INT-VLA-ABN-001~003) readinessProbe 실패 시 서비스 트래픽 차단 검증 (httpGet 404)${NC}"
+    vl_log_phase_header "1.(INT-VLA-ABN-001~003) readinessProbe 실패 시 서비스 트래픽 차단 검증 (httpGet 404)"
     local stage1_ok=true
 
     # Deployment (invalid httpGet path)
     echo ""
     ((step_count++))
     local step_name="[AT-VLA-ABN-001] Deployment 생성 (invalid readinessProbe httpGet) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     local data; data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_http_invalid.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_PROBE_HTTP"; then
@@ -772,7 +795,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-004] Service 생성 (bqa-probe-svc) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_PROBE"; then
@@ -788,7 +811,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-006] Pod 생성 (curl 검증용) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_probe_curl.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_PROBE"; then
@@ -813,23 +836,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage1_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 1단계 완료: readinessProbe httpGet 404 에러 상태 검증 성공${NC}"
+        vl_log_phase_pass "1" "readinessProbe httpGet 404 에러 상태 검증 성공"
     else
-        echo -e "  ${RED}❌ 1단계 실패: readinessProbe httpGet 404 에러 상태 검증 실패${NC}"
+        vl_log_phase_fail "1" "readinessProbe httpGet 404 에러 상태 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 2단계: readinessProbe tcpSocket 연결 거부 (INT-VLA-ABN-004 ~ 006)
     # =========================================================================
-    echo -e "${CYAN}📋 2.(INT-VLA-ABN-004~006) readinessProbe 실패 시 서비스 트래픽 차단 검증 (tcpSocket 연결 거부)${NC}"
+    vl_log_phase_header "2.(INT-VLA-ABN-004~006) readinessProbe 실패 시 서비스 트래픽 차단 검증 (tcpSocket 연결 거부)"
     local stage2_ok=true
 
     # Deployment (invalid TCP port)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-011] Deployment 생성 (invalid tcpSocket port 9999) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_tcp_invalid.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_PROBE_TCP"; then
@@ -845,7 +868,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-014] Service 생성 (bqa-probe-svc-tcp) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_tcp.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_PROBE_TCP"; then
@@ -870,23 +893,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage2_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 2단계 완료: readinessProbe tcpSocket 연결 거부 검증 성공${NC}"
+        vl_log_phase_pass "2" "readinessProbe tcpSocket 연결 거부 검증 성공"
     else
-        echo -e "  ${RED}❌ 2단계 실패: readinessProbe tcpSocket 연결 거부 검증 실패${NC}"
+        vl_log_phase_fail "2" "readinessProbe tcpSocket 연결 거부 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 3단계: readinessProbe exec 파일 없음 (INT-VLA-ABN-007 ~ 008)
     # =========================================================================
-    echo -e "${CYAN}📋 3.(INT-VLA-ABN-007~008) readinessProbe exec 실패 시 파드 상태 및 서비스 격리 검증${NC}"
+    vl_log_phase_header "3.(INT-VLA-ABN-007~008) readinessProbe exec 실패 시 파드 상태 및 서비스 격리 검증"
     local stage3_ok=true
 
     # Service
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-020] Service 생성 (bqa-probe-svc-exec) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_exec.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_PROBE_EXEC"; then
@@ -902,7 +925,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-022] Deployment 생성 (exec probe: 존재하지 않는 파일) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_exec_missing.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_PROBE_EXEC"; then
@@ -927,23 +950,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage3_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 3단계 완료: readinessProbe exec 파일 없음 검증 성공${NC}"
+        vl_log_phase_pass "3" "readinessProbe exec 파일 없음 검증 성공"
     else
-        echo -e "  ${RED}❌ 3단계 실패: readinessProbe exec 파일 없음 검증 실패${NC}"
+        vl_log_phase_fail "3" "readinessProbe exec 파일 없음 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 4단계: readinessProbe exec 권한 오류 (INT-VLA-ABN-009 ~ 010)
     # =========================================================================
-    echo -e "${CYAN}📋 4.(INT-VLA-ABN-009~010) readinessProbe exec 권한 오류 (probe errored 상태 검증)${NC}"
+    vl_log_phase_header "4.(INT-VLA-ABN-009~010) readinessProbe exec 권한 오류 (probe errored 상태 검증)"
     local stage4_ok=true
 
     # Service
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-028] Service 생성 (bqa-probe-svc-exec2) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_exec2.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_PROBE_EXEC2"; then
@@ -959,7 +982,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-030] Deployment 생성 (exec probe: /etc/hosts 권한 오류) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_exec_permission.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_PROBE_EXEC2"; then
@@ -984,23 +1007,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage4_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 4단계 완료: readinessProbe exec 권한 오류 검증 성공${NC}"
+        vl_log_phase_pass "4" "readinessProbe exec 권한 오류 검증 성공"
     else
-        echo -e "  ${RED}❌ 4단계 실패: readinessProbe exec 권한 오류 검증 실패${NC}"
+        vl_log_phase_fail "4" "readinessProbe exec 권한 오류 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 5단계: readinessProbe 외부 IP timeout (INT-VLA-ABN-011 ~ 012)
     # =========================================================================
-    echo -e "${CYAN}📋 5.(INT-VLA-ABN-011~012) readinessProbe 외부 IP host 참조 시 timeout 검증${NC}"
+    vl_log_phase_header "5.(INT-VLA-ABN-011~012) readinessProbe 외부 IP host 참조 시 timeout 검증"
     local stage5_ok=true
 
     # Service
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-036] Service 생성 (bqa-probe-svc-host) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_probe_host.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_PROBE_HOST"; then
@@ -1016,7 +1039,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-038] Deployment 생성 (httpGet host: 192.168.1.1 timeout) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_probe_host_timeout.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_PROBE_HOST"; then
@@ -1041,23 +1064,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage5_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 5단계 완료: readinessProbe 외부 IP timeout 검증 성공${NC}"
+        vl_log_phase_pass "5" "readinessProbe 외부 IP timeout 검증 성공"
     else
-        echo -e "  ${RED}❌ 5단계 실패: readinessProbe 외부 IP timeout 검증 실패${NC}"
+        vl_log_phase_fail "5" "readinessProbe 외부 IP timeout 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 6단계: 존재하지 않는 StorageClass 참조 (INT-VLA-ABN-013 ~ 014)
     # =========================================================================
-    echo -e "${CYAN}📋 6.(INT-VLA-ABN-013~014) 존재하지 않는 StorageClass 참조 시 PVC Pending 및 파드 스케줄링 차단 검증${NC}"
+    vl_log_phase_header "6.(INT-VLA-ABN-013~014) 존재하지 않는 StorageClass 참조 시 PVC Pending 및 파드 스케줄링 차단 검증"
     local stage6_ok=true
 
     # PVC (invalid StorageClass)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-044] PVC 생성 (storageClassName: t — 존재하지 않는 SC) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_invalid_storageclass.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/persistentvolumeclaims" "$data" "$step_name" "PVC" "$ABN_PVC_INVALID_SC"; then
@@ -1081,7 +1104,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-048] Pod 생성 (Pending PVC 마운트) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_pvc_pending_mount.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_PVC_MOUNT"; then
@@ -1104,23 +1127,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage6_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 6단계 완료: 존재하지 않는 StorageClass 참조 검증 성공${NC}"
+        vl_log_phase_pass "6" "존재하지 않는 StorageClass 참조 검증 성공"
     else
-        echo -e "  ${RED}❌ 6단계 실패: StorageClass 참조 검증 실패${NC}"
+        vl_log_phase_fail "6" "StorageClass 참조 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 7단계: 파드 label과 서비스 label mismatch (INT-VLA-ABN-015 ~ 016)
     # =========================================================================
-    echo -e "${CYAN}📋 7.(INT-VLA-ABN-015~016) 파드의 label과 서비스의 label mismatch 검증${NC}"
+    vl_log_phase_header "7.(INT-VLA-ABN-015~016) 파드 label과 서비스 label mismatch 검증"
     local stage7_ok=true
 
     # Pod (label: app=mismatch, version=v1)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-052] Pod 생성 (label: app=mismatch, version=v1) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_label_mismatch.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_MISMATCH"; then
@@ -1136,10 +1159,9 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-053] Pod RUNNING 상태 확인 (label mismatch — pod는 정상) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
-    echo "  ⏳ Pod '$ABN_POD_MISMATCH' 상태 확인 (20초 대기)..."
+    vl_log_wait "Pod '$ABN_POD_MISMATCH' 상태 확인 (20초 대기)"
     sleep 20
     local pod_phase; pod_phase=$(_get_pod_phase "$ABN_POD_MISMATCH")
     echo "  type       : ${pod_phase:-알 수 없음}"
@@ -1157,7 +1179,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-055] Service 생성 (selector: app=mismatch, version=v2 — 불일치) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_label_mismatch.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_MISMATCH"; then
@@ -1173,9 +1195,8 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-056] Service 조회 (label mismatch svc) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
     local svc_get_resp
     svc_get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$ABN_SVC_MISMATCH" "Service 조회")
     parse_api_response "$svc_get_resp"
@@ -1195,7 +1216,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-058] Service 연결 파드 없음 (selector 불일치) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_service_no_pods "$ABN_SVC_MISMATCH" "$step_name"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1208,23 +1229,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage7_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 7단계 완료: label mismatch 검증 성공${NC}"
+        vl_log_phase_pass "7" "label mismatch 검증 성공"
     else
-        echo -e "  ${RED}❌ 7단계 실패: label mismatch 검증 실패${NC}"
+        vl_log_phase_fail "7" "label mismatch 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 8단계: 사이드카 컨테이너 이미지 오류 (INT-VLA-ABN-017 ~ 018)
     # =========================================================================
-    echo -e "${CYAN}📋 8.(INT-VLA-ABN-017~018) 사이드카 컨테이너 이미지 오류 시 파드 전체 가용성 영향 검증${NC}"
+    vl_log_phase_header "8.(INT-VLA-ABN-017~018) 사이드카 컨테이너 이미지 오류 시 파드 전체 가용성 영향 검증"
     local stage8_ok=true
 
     # Service
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-059] Service 생성 (bqa-sidecar-svc) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/svc_sidecar.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/services" "$data" "$step_name" "SERVICE" "$ABN_SVC_SIDECAR"; then
@@ -1240,7 +1261,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-061] Pod 생성 (sidecar image: nginx:non-existent-9999) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_sidecar_invalid_image.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_SIDECAR"; then
@@ -1256,7 +1277,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-062] Pod IMAGEPULLBACKOFF 상태 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_SIDECAR" "Pending/Running" "$step_name" 20 "ErrImagePull"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1269,7 +1290,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-063] Pod IMAGEPULLBACKOFF 상태 재확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_SIDECAR" "Pending/Running" "$step_name" 10 "ImagePullBackOff"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1282,23 +1303,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage8_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 8단계 완료: 사이드카 이미지 오류 검증 성공${NC}"
+        vl_log_phase_pass "8" "사이드카 이미지 오류 검증 성공"
     else
-        echo -e "  ${RED}❌ 8단계 실패: 사이드카 이미지 오류 검증 실패${NC}"
+        vl_log_phase_fail "8" "사이드카 이미지 오류 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 9단계: 노드 물리 자원 초과 요청 (INT-VLA-ABN-019)
     # =========================================================================
-    echo -e "${CYAN}📋 9.(INT-VLA-ABN-019) 노드 물리 자원 초과 요청 시 스케줄링 실패 및 선점 불가 검증${NC}"
+    vl_log_phase_header "9.(INT-VLA-ABN-019) 노드 물리 자원 초과 요청 시 스케줄링 실패 및 선점 불가 검증"
     local stage9_ok=true
 
     # Pod (cpu: 100, memory: 500Gi)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-066] Pod 생성 (cpu: 100, memory: 500Gi — 노드 한계 초과) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_resource_overload.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_OVERLOAD"; then
@@ -1314,7 +1335,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-067] Pod PENDING 상태 확인 (자원 초과 — 스케줄링 불가) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_OVERLOAD" "Pending" "$step_name" 15 "Insufficient cpu"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1327,7 +1348,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-068] Pod PENDING 상태 재확인 (자원 초과 — 스케줄링 불가) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_OVERLOAD" "Pending" "$step_name" 5 "Insufficient cpu"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1340,23 +1361,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage9_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 9단계 완료: 노드 자원 초과 스케줄링 실패 검증 성공${NC}"
+        vl_log_phase_pass "9" "노드 자원 초과 스케줄링 실패 검증 성공"
     else
-        echo -e "  ${RED}❌ 9단계 실패: 노드 자원 초과 스케줄링 실패 검증 실패${NC}"
+        vl_log_phase_fail "9" "노드 자원 초과 스케줄링 실패 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 10단계: ReadOnly 볼륨에 쓰기 시도 (INT-VLA-ABN-020)
     # =========================================================================
-    echo -e "${CYAN}📋 10.(INT-VLA-ABN-020) ReadOnly 볼륨에 쓰기 시도 시 CrashLoopBackOff 동작 검증${NC}"
+    vl_log_phase_header "10.(INT-VLA-ABN-020) ReadOnly 볼륨 쓰기 시도 CrashLoopBackOff 검증"
     local stage10_ok=true
 
     # Pod (readOnly: true 볼륨에 쓰기)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-070] Pod 생성 (readOnly 볼륨에 쓰기 시도) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_readonly_write.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_READONLY"; then
@@ -1372,10 +1393,9 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-071] Pod CrashLoopBackOff 상태 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
-    echo "  ⏳ Pod '$ABN_POD_READONLY' 상태 확인 (25초 대기)..."
+    vl_log_wait "Pod '$ABN_POD_READONLY' 상태 확인 (25초 대기)"
     sleep 25
     local rphase; rphase=$(_get_pod_phase "$ABN_POD_READONLY")
     echo "  type       : ${rphase:-알 수 없음}"
@@ -1393,7 +1413,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-072] Pod CrashLoopBackOff 상태 재확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_READONLY" "Pending/Running" "$step_name" 5 "Back-off restarting"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1406,23 +1426,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage10_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 10단계 완료: ReadOnly 볼륨 쓰기 CrashLoopBackOff 검증 성공${NC}"
+        vl_log_phase_pass "10" "ReadOnly 볼륨 쓰기 CrashLoopBackOff 검증 성공"
     else
-        echo -e "  ${RED}❌ 10단계 실패: ReadOnly 볼륨 쓰기 검증 실패${NC}"
+        vl_log_phase_fail "10" "ReadOnly 볼륨 쓰기 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 11단계: 존재하지 않는 ConfigMap/Secret 참조 (INT-VLA-ABN-021 ~ 024)
     # =========================================================================
-    echo -e "${CYAN}📋 11.(INT-VLA-ABN-021~024) 존재하지 않는 ConfigMap/Secret 참조 검증${NC}"
+    vl_log_phase_header "11.(INT-VLA-ABN-021~024) 존재하지 않는 ConfigMap/Secret 참조 검증"
     local stage11_ok=true
 
     # Pod (missing configmap)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-075] Pod 생성 (존재하지 않는 ConfigMap 참조) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_missing_configmap.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_MISSING_CM"; then
@@ -1438,7 +1458,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-076] Pod CREATECONTAINERCONFIGERROR 상태 확인 (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_CM" "Pending/Running" "$step_name" 15 "non-existent-config"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1451,7 +1471,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-077] Pod CREATECONTAINERCONFIGERROR 상태 재확인 (ConfigMap 없음) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_CM" "Pending/Running" "$step_name" 5 "non-existent-config"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1465,13 +1485,13 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-079] ConfigMap 생성 (non-existent-config — 수정 검증) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/configmap_fix.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/configmaps" "$data" "$step_name" "CONFIGMAP" "$ABN_CONFIGMAP_FIX"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-201}" "" "$ts"
         ((success_count++))
-        echo -e "  ${CYAN}ℹ️  ConfigMap 생성 후 Pod가 Running으로 전환되는지 확인 (30초 대기)...${NC}"
+        vl_log_wait "ConfigMap 생성 후 Pod Running 전환 확인 (30초 대기)"
         sleep 30
         local cm_fixed_phase; cm_fixed_phase=$(_get_pod_phase "$ABN_POD_MISSING_CM")
         echo "  📋 ConfigMap 생성 후 Pod '$ABN_POD_MISSING_CM' 상태: ${cm_fixed_phase:-알 수 없음}"
@@ -1484,9 +1504,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-080] ConfigMap 적용 후 Pod 상태 확인 (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         if [[ "$cm_fixed_phase" == "Running" ]]; then
             record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
             ((success_count++))
@@ -1507,7 +1526,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-082] Pod 생성 (존재하지 않는 Secret 참조) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pod_missing_secret.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/pods" "$data" "$step_name" "POD" "$ABN_POD_MISSING_SECRET"; then
@@ -1523,7 +1542,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-083] Pod CREATECONTAINERCONFIGERROR 상태 확인 (Secret 없음) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_SECRET" "Pending/Running" "$step_name" 15 "non-existent-secret"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1536,7 +1555,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-084] Pod CREATECONTAINERCONFIGERROR 상태 재확인 (Secret 없음) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     if _check_pod_error_state "$ABN_POD_MISSING_SECRET" "Pending/Running" "$step_name" 5 "non-existent-secret"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
@@ -1550,13 +1569,13 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-086] Secret 생성 (non-existent-secret — 수정 검증) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/secret_fix.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/secrets" "$data" "$step_name" "SECRET" "$ABN_SECRET_FIX"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-201}" "" "$ts"
         ((success_count++))
-        echo -e "  ${CYAN}ℹ️  Secret 생성 후 Pod가 Running으로 전환되는지 확인 (30초 대기)...${NC}"
+        vl_log_wait "Secret 생성 후 Pod Running 전환 확인 (30초 대기)"
         sleep 30
         local sec_fixed_phase; sec_fixed_phase=$(_get_pod_phase "$ABN_POD_MISSING_SECRET")
         echo "  📋 Secret 생성 후 Pod '$ABN_POD_MISSING_SECRET' 상태: ${sec_fixed_phase:-알 수 없음}"
@@ -1569,9 +1588,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-087] Secret 적용 후 Pod 상태 확인 (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         if [[ "$sec_fixed_phase" == "Running" ]]; then
             record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "GET-OK" "" "$ts"
             ((success_count++))
@@ -1591,23 +1609,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage11_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 11단계 완료: ConfigMap/Secret 참조 오류 및 수정 검증 성공${NC}"
+        vl_log_phase_pass "11" "ConfigMap/Secret 참조 오류 및 수정 검증 성공"
     else
-        echo -e "  ${RED}❌ 11단계 실패: ConfigMap/Secret 참조 오류 검증 실패${NC}"
+        vl_log_phase_fail "11" "ConfigMap/Secret 참조 오류 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 12단계: 이미 Bound된 PV 재사용 요청 (INT-VLA-ABN-025 ~ 027)
     # =========================================================================
-    echo -e "${CYAN}📋 12.(INT-VLA-ABN-025~027) 이미 Bound된 PV 재사용 요청 검증${NC}"
+    vl_log_phase_header "12.(INT-VLA-ABN-025~027) 이미 Bound된 PV 재사용 요청 검증"
     local stage12_ok=true
 
     # PV 생성
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-089] PV 생성 (bound-test-pv) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_bound_test.json")
     if _abn_post_or_exists "/persistentvolumes" "$data" "$step_name" "PV" "$ABN_PV_BOUND"; then
@@ -1616,9 +1634,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-090] PV 상태 확인 (bound-test-pv) (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         local pv_get_resp
         pv_get_resp=$(api_get_with_status "/persistentvolumes/$ABN_PV_BOUND" "PV 조회")
         parse_api_response "$pv_get_resp"
@@ -1643,7 +1660,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-092] PVC 생성 (bqa-first-pvc — bound-test-pv에 Bind) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_first_bound.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/persistentvolumeclaims" "$data" "$step_name" "PVC" "$ABN_PVC_FIRST"; then
@@ -1652,9 +1669,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-093] 첫 번째 PVC 상태 확인 (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         local pvc1_get_resp pv_bound_resp _pvc1_http _pvbd_http
         pvc1_get_resp=$(api_get_with_status "/namespaces/$NAMESPACE/persistentvolumeclaims/$ABN_PVC_FIRST" "첫 PVC 조회")
         parse_api_response "$pvc1_get_resp"
@@ -1672,9 +1688,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-094] Bound 대상 PV 상태 확인 (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         pv_bound_resp=$(api_get_with_status "/persistentvolumes/$ABN_PV_BOUND" "PV Bound 조회")
         parse_api_response "$pv_bound_resp"
         _pvbd_http="${API_PARSE_HTTP_CODE:-}"
@@ -1688,7 +1703,7 @@ scenario_90_abnormal_dataset_create() {
             record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "${_pvbd_http:-GET-FAIL}" "${LAST_FAILURE_MESSAGE:-}" "$ts"
             ((failure_count++)); stage12_ok=false
         fi
-        echo "  ⏳ PV/PVC Bound 대기 (15초)..."
+        vl_log_wait "PV/PVC Bound 대기 (15초)"
         sleep 15
         local pv_phase; pv_phase=$(_get_pv_phase "$ABN_PV_BOUND")
         local pvc1_phase; pvc1_phase=$(_get_pvc_phase "$ABN_PVC_FIRST")
@@ -1709,7 +1724,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-096] PVC 생성 (bqa-second-pvc — 이미 Bound된 PV 재사용 시도) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_second_duplicate.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/persistentvolumeclaims" "$data" "$step_name" "PVC" "$ABN_PVC_SECOND"; then
@@ -1732,23 +1747,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage12_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 12단계 완료: 이미 Bound된 PV 재사용 검증 성공${NC}"
+        vl_log_phase_pass "12" "이미 Bound된 PV 재사용 검증 성공"
     else
-        echo -e "  ${RED}❌ 12단계 실패: Bound PV 재사용 검증 실패${NC}"
+        vl_log_phase_fail "12" "Bound PV 재사용 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 13단계: AccessMode 불일치 (INT-VLA-ABN-028 ~ 029)
     # =========================================================================
-    echo -e "${CYAN}📋 13.(INT-VLA-ABN-028~029) AccessMode 불일치 검증 (PV: RWO, PVC: RWX)${NC}"
+    vl_log_phase_header "13.(INT-VLA-ABN-028~029) AccessMode 불일치 검증 (PV: RWO, PVC: RWX)"
     local stage13_ok=true
 
     # PV (RWO)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-100] PV 생성 (rwo-pv — accessMode: ReadWriteOnce) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_rwo.json")
     if _abn_post_or_exists "/persistentvolumes" "$data" "$step_name" "PV" "$ABN_PV_RWO"; then
@@ -1757,9 +1772,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-101] PV 상태 확인 (rwo-pv) (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         local rwo_pv_resp
         rwo_pv_resp=$(api_get_with_status "/persistentvolumes/$ABN_PV_RWO" "RWO PV 조회")
         parse_api_response "$rwo_pv_resp"
@@ -1784,7 +1798,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-103] PVC 생성 (rwx-pvc — accessMode: ReadWriteMany, PV는 RWO) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_rwx_mismatch.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/persistentvolumeclaims" "$data" "$step_name" "PVC" "$ABN_PVC_RWX"; then
@@ -1807,23 +1821,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage13_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 13단계 완료: AccessMode 불일치 검증 성공${NC}"
+        vl_log_phase_pass "13" "AccessMode 불일치 검증 성공"
     else
-        echo -e "  ${RED}❌ 13단계 실패: AccessMode 불일치 검증 실패${NC}"
+        vl_log_phase_fail "13" "AccessMode 불일치 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 14단계: PV/PVC 용량 불일치 (INT-VLA-ABN-030 ~ 031)
     # =========================================================================
-    echo -e "${CYAN}📋 14.(INT-VLA-ABN-030~031) PV/PVC 용량 불일치 검증 (PV: 1Gi, PVC: 5Gi)${NC}"
+    vl_log_phase_header "14.(INT-VLA-ABN-030~031) PV/PVC 용량 불일치 검증 (PV: 1Gi, PVC: 5Gi)"
     local stage14_ok=true
 
     # PV (1Gi)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-107] PV 생성 (bqa-small-pv — 1Gi) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pv_small_capacity.json")
     if _abn_post_or_exists "/persistentvolumes" "$data" "$step_name" "PV" "$ABN_PV_SMALL"; then
@@ -1832,9 +1846,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-108] PV 상태 확인 (bqa-small-pv) (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         local small_pv_resp
         small_pv_resp=$(api_get_with_status "/persistentvolumes/$ABN_PV_SMALL" "small PV 조회")
         parse_api_response "$small_pv_resp"
@@ -1859,7 +1872,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-110] PVC 생성 (large-pvc — 5Gi 요청, PV는 1Gi) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/pvc_large_capacity.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/persistentvolumeclaims" "$data" "$step_name" "PVC" "$ABN_PVC_LARGE"; then
@@ -1882,23 +1895,23 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage14_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 14단계 완료: PV/PVC 용량 불일치 검증 성공${NC}"
+        vl_log_phase_pass "14" "PV/PVC 용량 불일치 검증 성공"
     else
-        echo -e "  ${RED}❌ 14단계 실패: PV/PVC 용량 불일치 검증 실패${NC}"
+        vl_log_phase_fail "14" "PV/PVC 용량 불일치 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 15단계: resource limit 없는 Deployment에 대한 HPA (INT-VLA-ABN-032 ~ 033)
     # =========================================================================
-    echo -e "${CYAN}📋 15.(INT-VLA-ABN-032~033 / AT-VLA-ABN-114~122) 리소스 제한이 없는 Deployment에 대한 HPA 임계치 작동 검증${NC}"
+    vl_log_phase_header "15.(INT-VLA-ABN-032~033 / AT-VLA-ABN-114~122) 리소스 제한이 없는 Deployment HPA 임계치 검증"
     local stage15_ok=true
 
     # HPA 먼저 생성 (타겟 Deployment 없어도 HPA는 생성 가능)
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-114] HPA 생성 (starving-hpa — 리소스 limit 없는 Deployment 타겟) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/hpa_no_limit_target.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/horizontalpodautoscalers" "$data" "$step_name" "HPA" "$ABN_HPA_STARVING"; then
@@ -1914,7 +1927,7 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-117] Deployment 생성 (no-limit-deploy — resources.limits/requests 없음) (POST)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
     data=$(envsubst < "$TEMPLATE_DIR/deploy_no_resource_limit.json")
     if _abn_post_or_exists "/namespaces/$NAMESPACE/deployments" "$data" "$step_name" "DEPLOYMENT" "$ABN_DEPLOY_NO_LIMIT"; then
@@ -1923,9 +1936,8 @@ scenario_90_abnormal_dataset_create() {
         echo ""
         ((step_count++))
         step_name="[AT-VLA-ABN-118] Deployment 조회 (no-limit-deploy 준비 상태) (GET)"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
         ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        echo "  $step_name"
         local dep118_resp
         dep118_resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$ABN_DEPLOY_NO_LIMIT" "Deployment 조회")
         parse_api_response "$dep118_resp"
@@ -1950,10 +1962,9 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     ((step_count++))
     step_name="[AT-VLA-ABN-115] HPA ScalingActive 비활성 확인 (resource limits 없음) (GET)"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo "  $step_name"
-    echo "  ⏳ HPA 및 Deployment 상태 확인 (20초 대기)..."
+    vl_log_wait "HPA 및 Deployment 상태 확인 (20초 대기)"
     sleep 20
     local no_limit_ready; no_limit_ready=$(_get_deploy_ready "$ABN_DEPLOY_NO_LIMIT")
     echo "  readyReplicas: ${no_limit_ready:-0}"
@@ -1977,7 +1988,7 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-120] CPU 메트릭 1차 조회 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
             record_failure "$step_name" "GET" "파드 이름 없음"
             record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "파드 이름 없음" "$ts"
@@ -1986,7 +1997,7 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-121] CPU 메트릭 2차 조회 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
             record_failure "$step_name" "GET" "파드 이름 없음"
             record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "파드 이름 없음" "$ts"
@@ -1995,7 +2006,7 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-122] 파드 수 유지 검증 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
             record_failure "$step_name" "GET" "파드 이름 없음"
             record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "GET-FAIL" "파드 이름 없음" "$ts"
@@ -2009,10 +2020,9 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-120] CPU 메트릭 1차 조회 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-            echo "  $step_name"
-            echo "  │  (90초 대기 후 1차 pod metrics 조회)"
+            vl_log_wait "90초 대기 후 1차 pod metrics 조회"
             _abn_sleep_countdown 90
             row=$(_abn_pod_metrics_get_last_mcore "$nl_pod")
             ep="${row%%$'\t'*}"; mc="${row#*$'\t'}"; mc="${mc//$'\r'/}"
@@ -2024,10 +2034,9 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-121] CPU 메트릭 2차 조회 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-            echo "  $step_name"
-            echo "  │  (추가 60초 대기 후 2차 pod metrics 조회 — 시작 기준 150초)"
+            vl_log_wait "추가 60초 대기 후 2차 pod metrics 조회"
             _abn_sleep_countdown 60
             row=$(_abn_pod_metrics_get_last_mcore "$nl_pod")
             ep="${row%%$'\t'*}"; mc="${row#*$'\t'}"; mc="${mc//$'\r'/}"
@@ -2040,9 +2049,8 @@ scenario_90_abnormal_dataset_create() {
             echo ""
             ((step_count++))
             step_name="[AT-VLA-ABN-122] HPA 미작동(파드 수 유지) 검증 (GET)"
-            start_step_timer "$step_name"
+            vl_log_step_begin "$step_name"
             ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-            echo "  $step_name"
             echo "  [HPA 미작동 검증 — Deployment '$ABN_DEPLOY_NO_LIMIT' 파드 목록]"
             pods_after=$(_abn_resource_pods_json_for_deploy "$ABN_DEPLOY_NO_LIMIT") || pods_after=""
             if echo "$pods_after" | jq -e '.data | type == "array"' >/dev/null 2>&1; then
@@ -2067,11 +2075,11 @@ scenario_90_abnormal_dataset_create() {
     echo ""
     if [[ "$stage15_ok" == true ]]; then
         ((stage_success_count++))
-        echo -e "  ${GREEN}✅ 15단계 완료: resource limit 없는 Deployment HPA 검증 성공${NC}"
+        vl_log_phase_pass "15" "resource limit 없는 Deployment HPA 검증 성공"
     else
-        echo -e "  ${RED}❌ 15단계 실패: HPA 검증 실패${NC}"
+        vl_log_phase_fail "15" "HPA 검증 실패"
     fi
-    echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
     # =========================================================================
     # 시나리오 완료

@@ -177,6 +177,68 @@ format_error_message_display() {
     echo "$text" | head -c 200
 }
 
+# JSON .message 추출 후 format_error_message_display — record_failure·vl_log 공통
+viola_normalize_failure_message() {
+    local raw="${1:-}"
+    if [[ -z "$raw" || "$raw" == "null" ]]; then
+        echo "(message 없음)"
+        return 0
+    fi
+    if command -v jq >/dev/null 2>&1 && echo "$raw" | jq -e . >/dev/null 2>&1; then
+        local json_msg
+        json_msg=$(echo "$raw" | jq -r '.message // empty' 2>/dev/null)
+        if [[ -n "$json_msg" && "$json_msg" != "null" ]]; then
+            raw="$json_msg"
+        fi
+    fi
+    format_error_message_display "$raw"
+}
+
+# http_code + 응답 본문 → VIOLA_FAIL_SUCCESS, VIOLA_FAIL_RESULT_CODE, VIOLA_FAIL_RAW_MESSAGE
+viola_parse_api_failure() {
+    local http_code="${1:-}"
+    local response_body="${2:-}"
+    VIOLA_FAIL_SUCCESS="unknown"
+    VIOLA_FAIL_RESULT_CODE="unknown"
+    VIOLA_FAIL_RAW_MESSAGE=""
+
+    if command -v jq >/dev/null 2>&1 \
+        && [[ "$http_code" != "503" && "$http_code" != "502" && "$http_code" != "504" ]] \
+        && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+        VIOLA_FAIL_SUCCESS=$(echo "$response_body" | jq -r '.success // "unknown"')
+        VIOLA_FAIL_RESULT_CODE=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
+        VIOLA_FAIL_RAW_MESSAGE=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
+    else
+        case "$http_code" in
+            503) VIOLA_FAIL_RAW_MESSAGE="Service Unavailable - 서버가 일시적으로 사용할 수 없습니다" ;;
+            502) VIOLA_FAIL_RAW_MESSAGE="Bad Gateway - 게이트웨이 오류" ;;
+            504) VIOLA_FAIL_RAW_MESSAGE="Gateway Timeout - 게이트웨이 타임아웃" ;;
+            *)   VIOLA_FAIL_RAW_MESSAGE="$response_body" ;;
+        esac
+    fi
+}
+
+# GET/수동 실패 detail(본문·문자열) → VIOLA_FAIL_* (http_code 없을 때)
+viola_parse_failure_detail() {
+    local detail="${1:-}"
+    VIOLA_FAIL_SUCCESS=""
+    VIOLA_FAIL_RESULT_CODE=""
+    VIOLA_FAIL_RAW_MESSAGE=""
+
+    [[ -z "$detail" ]] && return 0
+
+    if command -v jq >/dev/null 2>&1 && echo "$detail" | jq -e . >/dev/null 2>&1; then
+        VIOLA_FAIL_SUCCESS=$(echo "$detail" | jq -r '.success // empty' 2>/dev/null)
+        VIOLA_FAIL_RESULT_CODE=$(echo "$detail" | jq -r '.resultCode // empty' 2>/dev/null)
+        VIOLA_FAIL_RAW_MESSAGE=$(echo "$detail" | jq -r '.message // empty' 2>/dev/null)
+        if [[ -z "$VIOLA_FAIL_RAW_MESSAGE" || "$VIOLA_FAIL_RAW_MESSAGE" == "null" ]]; then
+            VIOLA_FAIL_RAW_MESSAGE="$detail"
+        fi
+    else
+        VIOLA_FAIL_RAW_MESSAGE="$detail"
+    fi
+}
+
 # =============================================================================
 # API 성공/실패 출력 공통 (call_api_*_with_parsing에서 사용)
 # =============================================================================
@@ -198,27 +260,85 @@ vl_http_echo_step_line() {
     [[ -n "$s" ]] && echo "  $s"
 }
 
-# 성공 시: (선택) step_line 한 줄 → header_label → HTTP/success/resultCode/message
-# step_line(5번째 인자): "N-M. [AT-…] …" 형식 (이미지와 동일하게 POST/GET 헤더 위에 출력)
+# API 성공 KV 한 줄 (POST/DELETE/GET 공통)
+viola_api_kv_line() {
+    local label="$1" value="$2"
+    local w="${VIOLA_API_KV_LABEL_WIDTH:-20}"
+    printf '     %-*s : %s\n' "$w" "$label" "$value"
+}
+
+# "🗑️ DELETE 성공:" → "🗑️ DELETE 결과:"
+viola_api_success_block_title() {
+    local header_label="${1:-}"
+    local title="${header_label%:}"
+    title="${title//성공/결과}"
+    printf '%s:' "$title"
+}
+
+# 성공 응답 화살표 한 줄 형식 (S02 등 레거시 화면)
+viola_print_api_success_arrow() {
+    local block_title="$1"
+    local http_code="$2"
+    local response_body="$3"
+    local fallback_line="$4"
+
+    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+        local success result_code message
+        success=$(echo "$response_body" | jq -r '.success // "unknown"')
+        result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
+        message=$(echo "$response_body" | jq -r '.message // "unknown"')
+        echo "  $block_title"
+        echo "  → HTTP $http_code, success=$success, resultCode=$result_code"
+        echo "  → message=$message"
+    else
+        echo "  $fallback_line"
+    fi
+}
+
+# 성공 응답 KV 블록 (vl_log·print_api_success 공통)
+viola_print_api_success_kv() {
+    local block_title="$1"
+    local http_code="$2"
+    local response_body="$3"
+    local fallback_line="$4"
+
+    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
+        local success result_code message
+        success=$(echo "$response_body" | jq -r '.success // "unknown"')
+        result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
+        message=$(echo "$response_body" | jq -r '.message // "unknown"')
+        echo "  $block_title"
+        viola_api_kv_line "HTTP" "$http_code"
+        viola_api_kv_line "success" "$success"
+        viola_api_kv_line "resultCode" "$result_code"
+        viola_api_kv_line "message" "$message"
+    else
+        echo "  $fallback_line"
+    fi
+}
+
+# 성공 시: (선택) step_line 한 줄 → KV 블록 (POST/DELETE/GET)
+# step_line(5번째 인자): vl_log 사용 시 vl_log_step_open 에서 출력 — 중복 생략
 print_api_success() {
     local header_label="$1"
     local http_code="$2"
     local response_body="$3"
     local fallback_line="$4"
     local step_line="${5:-}"
-    if [[ -n "$step_line" ]]; then
+    if [[ -n "$step_line" && "${VL_LOG_ENABLED:-}" != "1" ]]; then
         echo "  $step_line"
     fi
-    if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-        local success=$(echo "$response_body" | jq -r '.success // "unknown"')
-        local result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
-        local message=$(echo "$response_body" | jq -r '.message // "unknown"')
-        echo "  $header_label"
-        echo "    → HTTP $http_code, success=$success, resultCode=$result_code"
-        echo "    → message=$message"
+    local block_title
+    block_title="$(viola_api_success_block_title "$header_label")"
+    if [[ "${VIOLA_API_SUCCESS_STYLE:-kv}" == "arrow" ]]; then
+        local arrow_title="📖 POST 결과:"
+        [[ "$header_label" == *DELETE* ]] && arrow_title="📖 DELETE 결과:"
+        [[ "$header_label" == *GET* ]] && arrow_title="📖 GET 결과:"
+        viola_print_api_success_arrow "$arrow_title" "$http_code" "$response_body" "$fallback_line"
     else
-        echo "  $fallback_line"
+        viola_print_api_success_kv "$block_title" "$http_code" "$response_body" "$fallback_line"
     fi
+    echo ""
 }
 
 # 실패 시: 503/502/504 매핑, .message 추출, format_error_message_display, LAST_FAILURE_* 설정
@@ -228,33 +348,21 @@ handle_api_failure() {
     local response_body="$2"
     local method_label="$3"
     local step_name="${4:-}"
-    local error_message=""
     if [[ -n "$step_name" ]]; then
         echo "  $step_name"
     fi
-    if command -v jq >/dev/null 2>&1 && [[ "$http_code" != "503" ]] && [[ "$http_code" != "502" ]] && [[ "$http_code" != "504" ]] && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-        local success=$(echo "$response_body" | jq -r '.success // "unknown"')
-        local result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
-        error_message=$(echo "$response_body" | jq -r '.message // empty' 2>/dev/null)
-        local display_msg=$(format_error_message_display "$error_message")
+    viola_parse_api_failure "$http_code" "$response_body"
+    local display_msg
+    display_msg=$(viola_normalize_failure_message "$VIOLA_FAIL_RAW_MESSAGE")
+    if [[ "$VIOLA_FAIL_SUCCESS" != "unknown" || "$VIOLA_FAIL_RESULT_CODE" != "unknown" ]]; then
         echo "  ❌ ${method_label} 실패:"
-        echo "    → HTTP $http_code, success=$success, resultCode=$result_code"
+        echo "    → HTTP $http_code, success=$VIOLA_FAIL_SUCCESS, resultCode=$VIOLA_FAIL_RESULT_CODE"
         echo "    → message=$display_msg"
     else
-        if [[ "$http_code" == "503" ]]; then
-            error_message="Service Unavailable - 서버가 일시적으로 사용할 수 없습니다"
-        elif [[ "$http_code" == "502" ]]; then
-            error_message="Bad Gateway - 게이트웨이 오류"
-        elif [[ "$http_code" == "504" ]]; then
-            error_message="Gateway Timeout - 게이트웨이 타임아웃"
-        else
-            error_message="$response_body"
-        fi
-        local display_msg=$(format_error_message_display "$error_message")
         echo "  ❌ ${method_label} 실패: HTTP $http_code, $display_msg"
     fi
     export LAST_FAILURE_HTTP_CODE="$http_code"
-    export LAST_FAILURE_MESSAGE="$error_message"
+    export LAST_FAILURE_MESSAGE="$VIOLA_FAIL_RAW_MESSAGE"
 }
 
 # =============================================================================
@@ -599,7 +707,7 @@ call_api_delete_with_parsing() {
     export LAST_HTTP_CODE="$http_code"
     # HTTP 코드에 따라 성공/실패 판단 (200, 204만 성공 - DELETE API의 일반적인 응답)
     if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        print_api_success "🗑️ DELETE 성공:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
+        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
@@ -621,7 +729,7 @@ call_api_delete_multipart_with_parsing() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     export LAST_HTTP_CODE="$http_code"
     if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        print_api_success "🗑️ DELETE(multipart) 성공:" "$http_code" "$response_body" "🗑️ DELETE(multipart) 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
+        print_api_success "🗑️ DELETE(multipart) 결과:" "$http_code" "$response_body" "🗑️ DELETE(multipart) 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "DELETE(multipart)" "$step_name"

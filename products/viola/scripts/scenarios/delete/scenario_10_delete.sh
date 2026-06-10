@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리(필요 시 사용)
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s10"
@@ -21,11 +23,15 @@ scenario_10_gpu_pod_load_delete() {
 	local scenario_name="10. GPU 리소스 조회 - 삭제"
 	start_scenario_common "$scenario_name" "scenario_10_delete" "delete"
 
+	if load_resource_ids; then
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+	fi
+
 	echo ""
-	echo "=================================================="
+	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo "  ℹ️  시나리오 10은 조회(GET) 전용 시나리오입니다."
 	echo "  ℹ️  삭제할 리소스가 없어 삭제 기능은 구현되지 않았습니다."
-	echo "=================================================="
+	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo ""
 
 	# 요약 및 종료

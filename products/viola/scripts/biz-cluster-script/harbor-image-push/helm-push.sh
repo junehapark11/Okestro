@@ -23,6 +23,10 @@ else
   exit 1
 fi
 
+_LIB_UI="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/lib/ui.sh"
+[[ -f "$_LIB_UI" ]] && source "$_LIB_UI"
+unset _LIB_UI
+
 print_usage() {
   cat <<'EOF'
 사용 방법 (Biz 클러스터 노드, root 권한 권장)
@@ -70,13 +74,13 @@ confirm_or_edit_harbor_settings() {
     return 0
   fi
   echo ""
-  echo "$SEPARATOR"
+  ui_divider thin
   echo "Harbor 접속 정보 확인 (Helm)"
-  echo "$SEPARATOR"
+  ui_divider thin
   echo "  URL:      $HARBOR_HOST"
   echo "  사용자:   $HARBOR_USERNAME"
   echo "  비밀번호: (표시 안 함 · env 또는 기본 Cloud1234)"
-  echo "$SEPARATOR"
+  ui_divider thin
   echo " > Enter 또는 y — 그대로 진행"
   echo "   e — URL / 사용자 / 비밀번호 수정"
   echo -e "   n — 종료\n "
@@ -110,8 +114,7 @@ HARBOR_HOST="$(derive_harbor_host "${PROJECT_NAME}" "${2:-}")" || exit 1
 HARBOR_USERNAME="${HARBOR_USERNAME:-admin}"
 HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
 
-SEPARATOR="------------------------------------------------------------"
-print_section() { echo "$SEPARATOR"; echo "$1"; echo "$SEPARATOR"; }
+print_section() { ui_divider thin; echo "$1"; ui_divider thin; }
 confirm_or_edit_harbor_settings
 
 # Helm 레지스트리 로그인

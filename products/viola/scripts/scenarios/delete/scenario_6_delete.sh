@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리 (all_scenarios_delete에서 source 해도 충돌 없도록 S7_ 유지)
 S6_TEMPLATE_DIR="${S6_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s6}"
@@ -60,12 +62,7 @@ scenario_6_service_mesh_delete() {
 		return 1
 	fi
 
-	# 시작 정보 표시
-	echo "📋 삭제할 시나리오: $SCENARIO_NAME"
-	echo "📋 리소스 접두사: $RESOURCE_PREFIX_NAME"
-	echo ""
-	echo "=================================================="
-	echo ""
+	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
 	# 공통 변수
 	export NAMESPACE="$NAMESPACE"
@@ -111,12 +108,12 @@ scenario_6_service_mesh_delete() {
 			((failure_count++))
 			record_failure "$rtype 삭제" "422" "리소스 이름이 정의되지 않음: $rtype"
 			echo -e "\n ${RED}❌ ${idx}단계 $rtype: 이름이 정의되지 않음${NC}\n"
-			echo "--------------------------------------------------"
+			ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 			echo ""
 			return
 		fi
 
-		echo "📋 ${idx}단계: ${res_label} 삭제"
+		vl_log_delete_phase_header "$idx" "$res_label"
 
 		local timestamp_get
 		timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
@@ -147,37 +144,32 @@ scenario_6_service_mesh_delete() {
 		fi
 
 		if [[ "$exists" == true ]]; then
-			vl_http_echo_step_line "$step_get"
-			echo "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료"
+			vl_log_delete_get_ok "$step_get" "$res_label"
 			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$code" "" "$timestamp_get"
-			echo ""
 
-			start_step_timer "$step_delete"
+			vl_log_delete_delete_begin "$step_delete"
 			local ts_del
 			ts_del=$(date '+%Y-%m-%d %H:%M:%S.%3N')
 			if call_api_delete_with_parsing "$endpoint" "$step_delete" "$name"; then
 				record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$LAST_HTTP_CODE" "" "$ts_del"
-				echo -e "  ${GREEN}🎉 ${res_label} 삭제 완료${NC}"
 				((success_count++))
+				vl_log_delete_delete_ok "$step_delete" "$res_label" "$name"
 			else
 				record_failure "$step_delete" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
 				record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts_del"
-				echo -e "  ${RED}❌ ${res_label} 삭제 실패${NC}"
 				((failure_count++))
+				vl_log_delete_delete_fail "$step_delete" "$res_label" "$name"
 			fi
 		else
 			((failure_count++))
-			vl_http_echo_step_line "$step_get"
 			record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$code" "$body" "$timestamp_get"
 			local err_msg
 			err_msg=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
 			[[ -z "$err_msg" || "$err_msg" == "null" ]] && err_msg="$rtype가 존재하지 않음"
 			record_failure "$step_get" "$code" "$err_msg"
-			echo -e "  ${RED}❌ ${res_label} 미존재 또는 GET 실패${NC}"
+			vl_log_delete_get_fail "$step_get" "$code" "$body" "$rtype" "$name"
 		fi
-		echo ""
-		echo "--------------------------------------------------"
-		echo ""
+    vl_log_phase_sep
 	}
 
 	echo ""
@@ -194,31 +186,26 @@ scenario_6_service_mesh_delete() {
 	# 네임스페이스 Istio 비활성화 (공통 함수 재사용)
 	((step_count++))
 	local step_name="9. Namespace Istio 비활성화 (post)"
-	echo "📋 $step_name"; start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	if disable_namespace_istio_injection; then
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"; ((success_count++))
+		vl_log_delete_step_pass "$step_name"
+		((success_count++))
 	else
 		record_failure "$step_name" "${LAST_FAILURE_HTTP_CODE:-}" "$LAST_FAILURE_MESSAGE"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"; ((failure_count++))
+		vl_log_delete_step_fail "$step_name" "${LAST_FAILURE_HTTP_CODE:-}" "${LAST_FAILURE_MESSAGE:-}"
+		((failure_count++))
 	fi
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# 네임스페이스 Istio 상태 확인 (라벨이 false여야 함)
 	((step_count++))
 	step_name="10. Namespace Istio 상태 확인 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_open_wait "$step_name" "Namespace Istio 상태 확인 대기..." 3
 
 	call_api_get_with_parsing "/namespaces/$NAMESPACE" "$step_name"
-	sleep 3
 	echo ""
 	
-	local chk_resp=$(api_get_with_status "/namespaces/$NAMESPACE" "$step_name")
-	parse_api_response "$chk_resp"
 	local chk_code="$API_PARSE_HTTP_CODE"
 	local chk_body="$API_PARSE_RESPONSE_BODY"
 	local chk_ok=$(echo "$chk_body" | jq -r '.success // empty' 2>/dev/null)
@@ -240,7 +227,7 @@ scenario_6_service_mesh_delete() {
 		echo "   >> Istio Injection:  \"${istio_injection_display}\""
 		echo ""
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$chk_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $step_name 완료"
+		vl_log_delete_step_pass "$step_name"
 		((success_count++))
 	else
 		echo "  ❌ Namespace Istio 비활성화 실패"
@@ -249,13 +236,10 @@ scenario_6_service_mesh_delete() {
 		echo ""
 		record_failure "$step_name" "$chk_code" "$chk_body"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$chk_code" "$chk_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $step_name 실패"
+		vl_log_delete_step_fail "$step_name" "$chk_code" "$chk_body"
 		((failure_count++))
 	fi
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# 요약 및 종료
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 

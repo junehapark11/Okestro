@@ -27,29 +27,14 @@ record_step_result() {
     viola_tc_record_step_result_tc_report "$@"
 }
 
-# 실패 정보 수집 함수 (create/delete 공통, 중복 실패 방지)
-# message가 JSON이면 .message 추출, 아니면 format_error_message_display로 정제 후 저장
+# 실패 정보 수집 (create/delete 공통, 중복 실패 방지) — 메시지 정제는 vl_http.sh 공통 함수 사용
 record_failure() {
     local step_name="$1"
     local http_code="$2"
     local raw_message="$3"
-    local display_msg="$raw_message"
+    local display_msg
+    display_msg=$(viola_normalize_failure_message "$raw_message")
 
-    if [[ -n "$raw_message" && "$raw_message" != "null" ]]; then
-        if command -v jq >/dev/null 2>&1 && echo "$raw_message" | jq -e . >/dev/null 2>&1; then
-            local json_msg
-            json_msg=$(echo "$raw_message" | jq -r '.message // empty' 2>/dev/null)
-            if [[ -n "$json_msg" ]]; then
-                display_msg="$json_msg"
-            elif declare -f format_error_message_display >/dev/null 2>&1; then
-                display_msg=$(format_error_message_display "$raw_message")
-            fi
-        elif declare -f format_error_message_display >/dev/null 2>&1; then
-            display_msg=$(format_error_message_display "$raw_message")
-        fi
-    fi
-
-    # 중복 실패 방지
     for existing_step in "${failed_steps[@]:-}"; do
         if [[ "$existing_step" == "$step_name" ]]; then
             return 0
@@ -59,6 +44,17 @@ record_failure() {
     failed_steps+=("$step_name")
     failed_http_codes+=("$http_code")
     failed_messages+=("$display_msg")
+}
+
+# record_failure + (vl_log 활성 시) vl_log_step_fail — 시나리오 보일러플레이트 축소
+viola_record_step_failure() {
+    local step_name="$1"
+    local http_code="${2:-}"
+    local detail="${3:-}"
+    record_failure "$step_name" "$http_code" "$detail"
+    if [[ "${VL_LOG_ENABLED:-}" == "1" ]] && declare -f vl_log_step_fail &>/dev/null; then
+        vl_log_step_fail "$step_name" "$http_code" "$detail"
+    fi
 }
 
 # =============================================================================
@@ -118,7 +114,7 @@ start_create_scenario_resources() {
     save_resource_id "SCENARIO_NAME" "$scenario_name"
     save_resource_id "RESOURCE_PREFIX" "$resource_prefix"
     echo "" >> "$PROJECT_ROOT/config/ids/ids.env"
-    echo "=================================================="
+    ui_divider double
     echo ""
 }
 
@@ -181,8 +177,8 @@ delete_single_resource() {
         return 1
     fi
 
-    echo -e "${YELLOW}🗑️ $step_name: $resource_name${NC}"
-    start_step_timer "$step_name"
+    [[ "${VL_LOG_ENABLED:-}" != "1" ]] && echo -e "${YELLOW}🗑️ $step_name: $resource_name${NC}"
+    start_step_timer_once "$step_name"
 
     if [[ "$resource_type" == "PVC" ]]; then
         echo "  >> PVC 삭제 전 30초 대기..."
@@ -247,7 +243,7 @@ print_scenario_result() {
     fi
 
     echo ""
-    echo "=================================================="
+    ui_divider double
     echo -e "${BLUE}📊 $scenario_name 결과:${NC}"
     echo "   - 총 단계: $step_count"
     echo "   - 성공: $success_count"
@@ -257,16 +253,20 @@ print_scenario_result() {
     if [[ "${failure_count:-0}" -gt 0 ]]; then
         echo ""
         echo -e "${RED}❌ 실패한 단계 상세 정보:${NC}"
-        for i in "${!failed_steps[@]}"; do
-            local step_name="${failed_steps[$i]}"
-            local http_code="${failed_http_codes[$i]}"
-            local message="${failed_messages[$i]}"
-            if [[ -n "$message" && "$message" != "null" ]]; then
-                echo "   - $step_name: HTTP $http_code - $message"
-            else
-                echo "   - $step_name: HTTP $http_code"
-            fi
-        done
+        if [[ "${VL_LOG_ENABLED:-}" == "1" ]] && declare -f vl_log_print_scenario_failed_details &>/dev/null; then
+            vl_log_print_scenario_failed_details
+        else
+            for i in "${!failed_steps[@]}"; do
+                local step_name="${failed_steps[$i]}"
+                local http_code="${failed_http_codes[$i]}"
+                local message="${failed_messages[$i]}"
+                if [[ -n "$message" && "$message" != "null" ]]; then
+                    echo "   - $step_name: HTTP $http_code - $message"
+                else
+                    echo "   - $step_name: HTTP $http_code"
+                fi
+            done
+        fi
     fi
     echo ""
 }
@@ -284,7 +284,7 @@ finish_scenario_with_logging() {
         echo ""
         echo -e "${YELLOW}💡 viola UI 화면에서 다시 확인해주세요${NC}"
         echo ""
-        echo "=================================================="
+        ui_divider double
         end_logging
         return 1
     fi
@@ -308,7 +308,7 @@ finish_scenario_with_logging() {
         echo ""
     fi
 
-    echo "=================================================="
+    ui_divider double
     end_logging
     return 0
 }

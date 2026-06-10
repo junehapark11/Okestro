@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리 설정
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s6"
@@ -66,13 +68,13 @@ scenario_6_service_mesh_create() {
 	mark_success() {
 		local name="$1"; local code="$2"; local started_at="$3"
 		record_step_result "$name" "true" "$(end_step_timer "$name")" "$code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  🎉 $name 완료"
+		vl_log_step_pass "$name"
 	}
 	mark_failure() {
 		local name="$1"; local code="$2"; local msg="$3"
 		record_failure "$name" "$code" "$msg"
 		record_step_result "$name" "false" "$(end_step_timer "$name")" "$code" "$msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo "  ❌ $name 실패"
+		vl_log_step_fail "$name" "$code" "$msg"
 	}
 
 	# 유틸: ConfigMap index.html 출력 공통 함수
@@ -252,14 +254,14 @@ scenario_6_service_mesh_create() {
 	# -----------------------------------------------------------------------------
 	# 1단계: 네임스페이스 Istio 활성화
 	# -----------------------------------------------------------------------------
-	echo "📋 1. (INT-VLA-082) service-mesh pre-setting 1 - namespace에 istio 비활성화 > 활성화로 변경"
+	vl_log_phase_header "1.(INT-VLA-082) service-mesh pre-setting 1 - namespace에 istio 비활성화 > 활성화로 변경"
 	local stage1_ok=true
 	echo ""
 
 	((step_count++))
 	local step_name="1-1. [AT-VLA-S06-001] Namespace Istio 활성화 (post)"
 	# 📋 줄은 call_api_post_with_parsing → print_api_success 에서 동일 스텝명이 출력됨 (중복 방지)
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 
 	local body_ns_istio_raw=$(ISTIO_ENABLED="$ISTIO_ENABLED" envsubst < "$TEMPLATE_DIR/istio.json")
 	local body_ns_istio="$body_ns_istio_raw"
@@ -280,7 +282,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage1_ok" == true ]]; then
 		((step_count++))
 		step_name="1-2. [AT-VLA-S06-002] Namespace Istio 상태 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE" "$step_name"
 		sleep 5
 		echo ""
@@ -312,27 +314,24 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage1_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 1단계 완료: 네임스페이스 Istio 활성화"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 1단계 실패: 네임스페이스 Istio 활성화 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("1단계: 네임스페이스 Istio 활성화 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 2단계: 버전별 페이지 설정(ConfigMap) 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 2. (INT-VLA-083) service-mesh pre-setting 2 - configmap 생성"
+	vl_log_phase_header "2.(INT-VLA-083) service-mesh pre-setting 2 - configmap 생성"
 	echo ""
 	local stage2_ok=true
 
 	((step_count++))
 	local step_name="2-1. [AT-VLA-S06-003] ConfigMap(v1) 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_cfg1=$(CONFIG_1_NAME="$CONFIG_1_NAME" envsubst < "$TEMPLATE_DIR/config1.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg1" "$step_name" "CONFIG_1_NAME" "$CONFIG_1_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -345,7 +344,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
 		step_name="2-2. [AT-VLA-S06-004] ConfigMap(v1) 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		local get1=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name")
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_1_NAME" "$step_name"
 		parse_api_response "$get1"
@@ -365,7 +364,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
 		step_name="2-3. [AT-VLA-S06-003] ConfigMap(v2) 생성 (post)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		local body_cfg2=$(CONFIG_2_NAME="$CONFIG_2_NAME" envsubst < "$TEMPLATE_DIR/config2.json")
 		if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body_cfg2" "$step_name" "CONFIG_2_NAME" "$CONFIG_2_NAME"; then
 			mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -379,7 +378,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage2_ok" == true ]]; then
 		((step_count++))
 		step_name="2-4. [AT-VLA-S06-004] ConfigMap(v2) 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		local get2=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name")
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/configmaps/$CONFIG_2_NAME" "$step_name"
 		parse_api_response "$get2"
@@ -398,27 +397,24 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage2_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 2단계 완료: ConfigMap 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 2단계 실패: ConfigMap 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("2단계: ConfigMap 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 3단계: 버전별 Deployment 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 3. (INT-VLA-084) servicemesh - deployment 생성"
+	vl_log_phase_header "3.(INT-VLA-084) servicemesh - deployment 생성"
 	local stage3_ok=true
 	echo ""
 
 	((step_count++))
 	step_name="3-1. [AT-VLA-S06-005] Deployment(v1) 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_d1=$(DEPLOYMENT_1_NAME="$DEPLOYMENT_1_NAME" CONFIG_1_NAME="$CONFIG_1_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy1.json")
 
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d1" "$step_name" "DEPLOYMENT_1_NAME" "$DEPLOYMENT_1_NAME"; then
@@ -433,7 +429,7 @@ scenario_6_service_mesh_create() {
 		sleep 5
 		((step_count++))
 		step_name="3-2. [AT-VLA-S06-006] Deployment(v1) 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name"
 		local g1=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name")
 		parse_api_response "$g1"
@@ -441,7 +437,7 @@ scenario_6_service_mesh_create() {
 		local b1="$API_PARSE_RESPONSE_BODY"
 		local ok=$(echo "$b1" | jq -r '.success // empty' 2>/dev/null)
 		if [[ "$c1" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
-			s6_print_deployment_from_body "$b1"
+			print_deployment_details_from_body "$b1" "1"
 			mark_success "$step_name" "$c1"
 		else
 			mark_failure "$step_name" "$c1" "$b1"; stage3_ok=false
@@ -453,7 +449,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage3_ok" == true ]]; then
 		((step_count++))
 		step_name="3-3. [AT-VLA-S06-005] Deployment(v2) 생성 (post)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		local body_d2=$(DEPLOYMENT_2_NAME="$DEPLOYMENT_2_NAME" CONFIG_2_NAME="$CONFIG_2_NAME" CONTAINER_NAME="$CONTAINER_NAME" IMAGE_A="$IMAGE_A" NAMESPACE="$NAMESPACE" WORKER_NODE_NAME="$WORKER_NODE_NAME" envsubst < "$TEMPLATE_DIR/deploy2.json")
 
 		if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$body_d2" "$step_name" "DEPLOYMENT_2_NAME" "$DEPLOYMENT_2_NAME"; then
@@ -469,7 +465,7 @@ scenario_6_service_mesh_create() {
 		sleep 5
 		((step_count++))
 		step_name="3-4. [AT-VLA-S06-006] Deployment(v2) 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name"
 		local g2=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name")
 		parse_api_response "$g2"
@@ -477,7 +473,7 @@ scenario_6_service_mesh_create() {
 		local b2="$API_PARSE_RESPONSE_BODY"
 		local ok2=$(echo "$b2" | jq -r '.success // empty' 2>/dev/null)
 		if [[ "$c2" =~ ^(200|201|202)$ && "$ok2" == "true" ]]; then
-			s6_print_deployment_from_body "$b2"
+			print_deployment_details_from_body "$b2" "2"
 			mark_success "$step_name" "$c2"
 		else
 			mark_failure "$step_name" "$c2" "$b2"; stage3_ok=false
@@ -490,11 +486,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage3_ok" == true ]]; then
 		((step_count++))
 		step_name="3-5. [AT-VLA-S06-007] Deployment로부터 생성된 Pod 상세 확인 (get)"
-		echo "📋 $step_name"
-		start_step_timer "$step_name"
-
-		echo "   ⏱ Pod running을 위해 10초 대기..."
-		sleep 10
+		vl_log_step_open_wait "$step_name" "Pod running을 위해 10초 대기..." 10
 		echo ""
 
 		local pods_resp=$(api_get_with_status "/namespaces/$NAMESPACE/pods" "$step_name")
@@ -560,26 +552,23 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage3_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 3단계 완료: Deployment 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 3단계 실패: Deployment 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("3단계: Deployment 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 4단계: Service 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 4. (INT-VLA-085) servicemesh - service 생성"
+	vl_log_phase_header "4.(INT-VLA-085) servicemesh - service 생성"
 	local stage4_ok=true
 
 	((step_count++))
 	step_name="4-1. [AT-VLA-S06-008] Service 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_svc=$(SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/service.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body_svc" "$step_name" "SERVICE_NAME" "$SERVICE_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -592,7 +581,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage4_ok" == true ]]; then
 		((step_count++))
 		step_name="4-2. [AT-VLA-S06-009] Service 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name"
 		local gs=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_NAME" "$step_name")
 		parse_api_response "$gs"
@@ -600,7 +589,7 @@ scenario_6_service_mesh_create() {
 		local bs="$API_PARSE_RESPONSE_BODY"
 		local oks=$(echo "$bs" | jq -r '.success // empty' 2>/dev/null)
 		if [[ "$cs" =~ ^(200|201|202)$ && "$oks" == "true" ]]; then
-			s6_print_service_detail_from_body "$bs"
+			print_service_details_from_body "$bs" "1"
 			mark_success "$step_name" "$cs"
 		else
 			mark_failure "$step_name" "$cs" "$bs"; stage4_ok=false
@@ -611,26 +600,23 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage4_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 4단계 완료: 서비스 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 4단계 실패: 서비스 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("4단계: 서비스 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 5단계: VirtualService 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 5. (INT-VLA-087) servicemesh - virtualservice 생성"
+	vl_log_phase_header "5.(INT-VLA-087) servicemesh - virtualservice 생성"
 	local stage5_ok=true
 
 	((step_count++))
 	step_name="5-1. [AT-VLA-S06-012] VirtualService 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 
 	local body_vs_raw=$(VIRTUAL_SERVICE_NAME="$VIRTUAL_SERVICE_NAME" GATEWAY_NAME="$GATEWAY_NAME" SERVICE_NAME="$SERVICE_NAME" WEIGHT_1="$WEIGHT_1" WEIGHT_2="$WEIGHT_2" envsubst < "$TEMPLATE_DIR/virtualservice.json")
 	local body_vs="$body_vs_raw"
@@ -650,7 +636,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage5_ok" == true ]]; then
 		((step_count++))
 		step_name="5-2. [AT-VLA-S06-013] VirtualService 상세 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name"
 		local vsl=$(api_get_with_status "/namespaces/$NAMESPACE/virtualservices/$VIRTUAL_SERVICE_NAME" "$step_name")
 		parse_api_response "$vsl"
@@ -671,26 +657,23 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage5_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 5단계 완료: VirtualService 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 5단계 실패: VirtualService 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("5단계: VirtualService 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 6단계: Gateway 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 6. (INT-VLA-086) servicemesh - gateway 생성"
+	vl_log_phase_header "6.(INT-VLA-086) servicemesh - gateway 생성"
 	local stage6_ok=true
 
 	((step_count++))
 	step_name="6-1. [AT-VLA-S06-010] Gateway 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_gw=$(GATEWAY_NAME="$GATEWAY_NAME" envsubst < "$TEMPLATE_DIR/gateway.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/gateways" "$body_gw" "$step_name" "GATEWAY_NAME" "$GATEWAY_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -699,12 +682,13 @@ scenario_6_service_mesh_create() {
 	fi
 
 	echo ""
+	vl_log_wait "Gateway 반영을 위해 10초 대기..."
 	sleep 10
 
 	if [[ "$stage6_ok" == true ]]; then
 		((step_count++))
 		step_name="6-2. [AT-VLA-S06-011] Gateway 상세 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name"
 		local gl=$(api_get_with_status "/namespaces/$NAMESPACE/gateways/$GATEWAY_NAME" "$step_name")
 		parse_api_response "$gl"
@@ -724,26 +708,23 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage6_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 6단계 완료: Gateway 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 6단계 실패: Gateway 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("6단계: Gateway 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# -----------------------------------------------------------------------------
 	# 7단계: DestinationRule 생성 및 확인
 	# -----------------------------------------------------------------------------
-	echo "📋 7. (INT-VLA-088) servicemesh - 트래픽 정책 생성"
+	vl_log_phase_header "7.(INT-VLA-088) servicemesh - 트래픽 정책 생성"
 	local stage7_ok=true
 
 	((step_count++))
 	step_name="7-1. [AT-VLA-S06-014] Destination Rule 생성 (post)"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 	local body_dr=$(DESTINATION_RULE_NAME="$DESTINATION_RULE_NAME" SERVICE_NAME="$SERVICE_NAME" envsubst < "$TEMPLATE_DIR/destinationrules.json")
 	if call_api_post_with_parsing "/namespaces/$NAMESPACE/destinationrules" "$body_dr" "$step_name" "DESTINATION_RULE_NAME" "$DESTINATION_RULE_NAME"; then
 		mark_success "$step_name" "$LAST_HTTP_CODE"
@@ -756,7 +737,7 @@ scenario_6_service_mesh_create() {
 	if [[ "$stage7_ok" == true ]]; then
 		((step_count++))
 		step_name="7-2. [AT-VLA-S06-015] DestinationRule 목록 확인 (get)"
-		start_step_timer "$step_name"
+		vl_log_step_begin "$step_name"
 		call_api_get_with_parsing "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name"
 		local drl=$(api_get_with_status "/namespaces/$NAMESPACE/destinationrules/$DESTINATION_RULE_NAME" "$step_name")
 		parse_api_response "$drl"
@@ -775,18 +756,14 @@ scenario_6_service_mesh_create() {
 
 	if [[ "$stage7_ok" == true ]]; then
 		((success_stages++))
-		echo " 🎉 7단계 완료: DestinationRule 생성/확인"
+		vl_log_phase_pass
 	else
 		((failure_count++))
-		echo " ❌ 7단계 실패: DestinationRule 생성/확인 실패"
+		vl_log_phase_fail
 		failed_stage_names+=("7단계: DestinationRule 생성/확인 실패")
 	fi
 
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 시나리오 종료 및 요약
 	# =============================================================================
@@ -796,7 +773,7 @@ scenario_6_service_mesh_create() {
 	local scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	echo "=================================================="
+	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo "✅ 생성된 리소스들:"
 	echo "  - ConfigMap(v1): $CONFIG_1_NAME"
 	echo "  - ConfigMap(v2): $CONFIG_2_NAME"

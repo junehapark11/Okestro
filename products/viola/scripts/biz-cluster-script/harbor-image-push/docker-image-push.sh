@@ -65,6 +65,10 @@ else
     exit 1
 fi
 
+_LIB_UI="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/lib/ui.sh"
+[[ -f "$_LIB_UI" ]] && source "$_LIB_UI"
+unset _LIB_UI
+
 # 기본 설정 (필요 시 env.sh에서 HARBOR_URL, HARBOR_USERNAME, HARBOR_PASSWORD를 정의 가능)
 HARBOR_USERNAME="${HARBOR_USERNAME:-admin}"
 HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
@@ -100,13 +104,13 @@ confirm_or_edit_harbor_settings() {
         return 0
     fi
     echo ""
-    echo "$SEPARATOR"
+    ui_divider thin
     echo "Harbor 접속 정보 확인"
-    echo "$SEPARATOR"
+    ui_divider thin
     echo "  URL:      $HARBOR_REGISTRY"
     echo "  사용자:   $HARBOR_USERNAME"
     echo "  비밀번호: (표시 안 함 · env 또는 기본 Cloud1234)"
-    echo "$SEPARATOR"
+    ui_divider thin
     echo  -e " > Enter 또는 y — 그대로 진행"
     echo  -e "   e — URL / 사용자 / 비밀번호 수정"
     echo  -e "   n — 종료\n "
@@ -140,9 +144,6 @@ require_cmd() {
 
 require_cmd nerdctl
 
-# 출력 구분선 (확인 단계·섹션 제목에서 공통 사용)
-SEPARATOR="------------------------------------------------------------"
-
 # 인자 지원:
 #  - 디폴트: 디렉토리 일괄 처리 ($PROJECT_ROOT/config/images/docker/*.tar)
 #  - 첫 인자가 파일(.tar)이면 해당 파일만 처리
@@ -163,9 +164,9 @@ echo ""
 
 print_section() {
     local title="$1"
-    echo "$SEPARATOR"
+    ui_divider thin
     echo "$title"
-    echo "$SEPARATOR"
+    ui_divider thin
 }
 
 process_loaded_refs() {

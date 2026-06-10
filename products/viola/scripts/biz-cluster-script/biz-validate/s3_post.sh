@@ -144,7 +144,7 @@ if [[ -z "$NODEPORT_A" && -z "$NODEPORT_B" ]]; then
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 1. (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인"
 echo "- Warning : 파드B > 노드B(NodePortB) 통신 확인시, port의 방화벽이 막혀있어 통신이 안될 수 있습니다."
 echo "- 파드A, 파드C의 nodeport 통신확인은 네트워크 정책 단계에서 함께 확인됩니다."
@@ -168,7 +168,7 @@ if [[ -n "$NODEPORT_B" ]]; then
     echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
   fi
 fi
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 # 공통: 기대/응답 타이틀 출력 및 판정 함수
 print_and_check_title() {
@@ -234,7 +234,7 @@ else
   viola_tc_report_append_post "AT-VLA-S03-011" "PASS" ""
 
   # 443 포트의 ingress-nginx-controller NodePort로 HTTPS 확인
-  echo "---------------------------------------------------------------------"
+  ui_divider light
   echo -e "\n📋 3. (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2"
   echo "   - URL(HTTPS): https://$INGRESS_HOST:$HTTPS_NODEPORT"
   echo "   - Warning : Curl https 확인 시, NodePort의 방화벽이 막혀있어 통신이 안될 수 있습니다."
@@ -273,7 +273,7 @@ else
   #fi
 fi
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n📋 3. Network Policy 확인"
 echo " - (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1"
@@ -298,7 +298,7 @@ echo "✅ C → (A,B) 통신 PASS"
 echo "✅ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
 viola_tc_report_append_post "AT-VLA-S03-022" "PASS" ""
 
-echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo -e "\n - (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
 echo ""
 
@@ -331,7 +331,7 @@ echo "✅ A → B 허용 및 A → C 차단 PASS"
 echo "✅ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
 viola_tc_report_append_post "AT-VLA-S03-023" "PASS" ""
 
-echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
 echo -e "\n - (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
 echo ""
 
@@ -363,7 +363,7 @@ echo "✅ B → C 허용 및 B → A 차단 PASS"
 echo "✅ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
 viola_tc_report_append_post "AT-VLA-S03-024" "PASS" ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo ""
 echo -e "\n✅ scen3. 네트워킹 및 서비스 자동화 검증 PASS"

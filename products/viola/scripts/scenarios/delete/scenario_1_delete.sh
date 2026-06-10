@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 S1_BACKUP_TEMPLATE_DIR="${S1_BACKUP_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s1}"
 
@@ -35,7 +37,7 @@ delete_backup_multi_cluster() {
         body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
             envsubst < "$S1_BACKUP_TEMPLATE_DIR/backup_delete.json")
     fi
-    start_step_timer "$step_name_record"
+    start_step_timer_once "$step_name_record"
     if call_api_delete_with_parsing "/management/backups" "$step_name_record" "$backup_name" "$body_json"; then
         record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 0
@@ -59,7 +61,7 @@ delete_backup_schedule_multi_cluster() {
     local body_sch
     body_sch=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_NAME="$schedule_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
         envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_delete.json")
-    start_step_timer "$step_name_record"
+    start_step_timer_once "$step_name_record"
     if call_api_delete_with_parsing "/management/backup-schedules" "$step_name_record" "$schedule_name" "$body_sch"; then
         record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 0
@@ -92,39 +94,34 @@ scenario_1_delete_resources() {
         return 1
     fi
     
-    # 시나리오 정보 표시
-    echo -e "${CYAN}📋 삭제할 시나리오: $SCENARIO_NAME${NC}"
-    echo -e "${CYAN}📋 리소스 접두사: $RESOURCE_PREFIX_NAME${NC}"
-    echo ""
-    echo "=================================================="
-    echo ""
+    vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
     # 백업/스케줄 리소스 먼저 삭제 (ids.env: S1_* 키 — K8s 이름과 분리)
     if [[ -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
         ((step_count++))
         local step_bk_file="[AT-VLA-S01-050] Schedule Backup File 삭제"
-        echo -e "${CYAN}🗑️ $step_bk_file: $S1_SCHEDULE_BACKUP_FILE_NAME${NC}"
+        vl_log_step_begin "$step_bk_file"
         if delete_backup_multi_cluster "$S1_SCHEDULE_BACKUP_FILE_NAME" "true" "$step_bk_file"; then
             ((success_count++))
+            vl_log_delete_step_pass "$step_bk_file"
         else
             ((failure_count++))
+            vl_log_delete_step_fail "$step_bk_file"
         fi
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+    vl_log_phase_sep
     fi
     if [[ -n "${S1_SCHEDULE_BACKUP_NAME:-}" ]]; then
         ((step_count++))
         local step_bk_sch="[AT-VLA-S01-049] BackupSchedule 삭제"
-        echo -e "${CYAN}🗑️ $step_bk_sch: $S1_SCHEDULE_BACKUP_NAME${NC}"
+        vl_log_step_begin "$step_bk_sch"
         if delete_backup_schedule_multi_cluster "$S1_SCHEDULE_BACKUP_NAME" "$step_bk_sch"; then
             ((success_count++))
+            vl_log_delete_step_pass "$step_bk_sch"
         else
             ((failure_count++))
+            vl_log_delete_step_fail "$step_bk_sch"
         fi
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+    vl_log_phase_sep
     fi
     
     # 삭제할 리소스 목록 정의 (역순으로 삭제 - 의존성 고려)
@@ -174,6 +171,8 @@ scenario_1_delete_resources() {
         [[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
         local step_get="${delete_idx}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
         local step_delete="${delete_idx}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
+
+        vl_log_delete_phase_header "$delete_idx" "$res_label"
         
         # 리소스 이름이 비어있으면 실패로 처리
         if [[ -z "$resource_name" ]]; then
@@ -206,32 +205,28 @@ scenario_1_delete_resources() {
         local check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
         
         if [[ "$check_success_field" == "true" ]]; then
-            vl_http_echo_step_line "$step_get"
-            echo -e "  📥 GET 성공 -> ${res_label} 삭제 전 존재 확인 완료 \n  "
+            vl_log_delete_get_ok "$step_get" "$res_label"
             record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
-            echo ""
+            vl_log_delete_delete_begin "$step_delete"
             if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
                 ((success_count++))
-                echo -e "\n ${GREEN}✅ ${res_label} 삭제 완료: $resource_name${NC}\n "
+                vl_log_delete_delete_ok "$step_delete" "$res_label" "$resource_name"
             else
                 ((failure_count++))
-                echo -e "\n ${RED}❌ ${res_label} 삭제 실패: $resource_name${NC}\n "
+                vl_log_delete_delete_fail "$step_delete" "$res_label" "$resource_name"
             fi
         else
             ((failure_count++))
-            vl_http_echo_step_line "$step_get"
             record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$check_http_code" "$check_response_body" "$timestamp_get"
             local error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
             if [[ -z "$error_message" || "$error_message" == "null" ]]; then
                 error_message="$resource_type가 존재하지 않음"
             fi
             record_failure "$step_get" "$check_http_code" "$error_message"
-            echo -e "${RED}❌ $resource_type가 존재하지 않음: $resource_name${NC}\n "
+            vl_log_delete_get_fail "$step_get" "$check_http_code" "$check_response_body" "$resource_type" "$resource_name"
         fi
         
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+    vl_log_phase_sep
     done
     
     # 시나리오 결과 기록

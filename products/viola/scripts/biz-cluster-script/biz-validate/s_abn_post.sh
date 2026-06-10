@@ -249,7 +249,9 @@ check_endpoints_empty "$ABN_SVC_PROBE" "INT-VLA-ABN-003"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-010" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. INT-VLA-ABN-006 (AT-VLA-ABN-019, SCRIPT): tcpSocket probe Service — endpoints 격리
@@ -260,7 +262,9 @@ check_endpoints_empty "$ABN_SVC_PROBE_TCP" "INT-VLA-ABN-006"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-019" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. INT-VLA-ABN-008 (AT-VLA-ABN-027, SCRIPT): exec probe Service — endpoints 격리
@@ -271,7 +275,9 @@ check_endpoints_empty "$ABN_SVC_PROBE_EXEC" "INT-VLA-ABN-008"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-027" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. INT-VLA-ABN-010 (AT-VLA-ABN-035, SCRIPT): exec2 probe Service — endpoints 격리
@@ -282,7 +288,9 @@ check_endpoints_empty "$ABN_SVC_PROBE_EXEC2" "INT-VLA-ABN-010"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-035" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. INT-VLA-ABN-012 (AT-VLA-ABN-043, SCRIPT): host probe Service — endpoints 격리
@@ -293,7 +301,9 @@ check_endpoints_empty "$ABN_SVC_PROBE_HOST" "INT-VLA-ABN-012"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-043" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 6. INT-VLA-ABN-018 (AT-VLA-ABN-065, SCRIPT): sidecar Service — endpoints 격리
@@ -304,7 +314,9 @@ check_endpoints_empty "$ABN_SVC_SIDECAR" "INT-VLA-ABN-018"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-065" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 7. INT-VLA-ABN-020 (AT-VLA-ABN-074, SCRIPT): ReadOnly 볼륨 쓰기 — Pod CrashLoopBackOff
@@ -316,19 +328,21 @@ check_pod_crashloop "$ABN_POD_READONLY" "INT-VLA-ABN-020"
 _rc=$?
 _record_result "$_rc"
 _abn_post_tc_append "AT-VLA-ABN-074" "$_rc"
-echo ""; echo "--------------------------------------------------"; echo ""
+echo ""
+ui_divider light
+echo ""
 
 # =============================================================================
 # 최종 결과 요약
 # =============================================================================
 total=$((pass_count + fail_count + skip_count))
-echo "=================================================="
+ui_divider double
 echo "📊 ABN TC post 검증 결과"
 echo "   총 검증 항목 : $total"
 echo "   ✅ PASS      : $pass_count"
 echo "   ❌ FAIL      : $fail_count"
 echo "   ⚠️  SKIP      : $skip_count"
-echo "=================================================="
+ui_divider double
 echo ""
 
 if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then

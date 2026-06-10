@@ -342,7 +342,8 @@ fi
 
 # ----------------------------------------------------------------------------
 # AUTO 모드
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n+++ VPA-AUTO +++"
 echo "-1) (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소스 생성"
@@ -376,7 +377,8 @@ echo -e "\n ✅ (INT-VLA-057)  vpa mode 설정 - auto ) AutoScaling VPA 리소�
 viola_tc_report_append_post "AT-VLA-S05-004" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-005" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-2) (INT-VLA-056) Deployment  생성"
 echo " - deployment recommendation 값 확인"
@@ -411,7 +413,8 @@ else
   viola_tc_report_append_post "AT-VLA-S05-003" "PASS" ""
 fi
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-3. 매트릭 모니터링 확인"
 echo " - 트래픽 과부하 과정이 진행되는 동안 다음의 TC를 VIOLA UI상에서 알림과 매트릭 모니터링을 확인해주세요"
@@ -420,7 +423,7 @@ echo "  - 2. (INT-VLA-060) vpa mode 설정 - auto ) 대시보드에서 매트릭
 echo "  - 3. (INT-VLA-061) vpa mode 설정 - auto ) namespace의 대시보드에서 매트릭 모니터링"
 echo "  - 4. (INT-VLA-062) vpa mode 설정 - auto ) 이벤트 모니터링 확인"
 echo ""
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n-4) (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하 "
@@ -430,7 +433,7 @@ run_stress_ng_and_monitor "$NAMESPACE" "$POD1" "$DURATION"
 echo -e "\n ✅ (INT-VLA-058) vpa mode 설정 - auto ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-006" "PASS" ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n-5)(INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인"
 VPA_JSON_A_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$AUTO_NAME" -o json)
@@ -450,7 +453,7 @@ compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
 echo -e "\n ✅ (INT-VLA-063) vpa mode 설정 - auto ) vpa recommend 값 확인 : PASS"
 viola_tc_report_append_post "AT-VLA-S05-007" "PASS" ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n-6) (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인"
  kubectl delete pod "$POD1" -n "$NAMESPACE"
@@ -462,7 +465,7 @@ compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD" "$NAMESPACE" "$AU
 echo -e "\n ✅ (INT-VLA-064) vpa mode 설정 - auto ) pod 삭제 후, vpa recommand 값 적용 확인 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-008" "PASS" ""
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n-7) (INT-VLA-065) vpa mode 설정 - auto ) 대시보드의 매트릭 모니터링"
 echo " - 5분간 대기 하는 동안 VIOLA UI상에서 매트릭 모니터링을 확인해주세요"
@@ -473,7 +476,8 @@ echo -e "\n⏳ 5분 카운트다운 시작합니다..."
 while [[ $TOTAL_SECONDS -gt 0 ]]; do
   MIN=$((TOTAL_SECONDS / 60)); SEC=$((TOTAL_SECONDS % 60)); printf "\r - 남은 시간: %02d:%02d " "$MIN" "$SEC"; sleep 1; ((TOTAL_SECONDS--));
 done
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 # ----------------------------------------------------------------------------
 # INITIAL 모드
@@ -508,7 +512,8 @@ echo -e "\n ✅ (INT-VLA-066) vpa mode 설정 - initial : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-009" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-010" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-2) (INT-VLA-067) vpa mode 설정 - initial인 vpa와 연결될 deployment 생성"
 echo " - deployment recommendation 값 확인"
@@ -544,7 +549,8 @@ viola_tc_report_append_post "AT-VLA-S05-011" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-012" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-013" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-3) (INT-VLA-068) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하"
@@ -552,7 +558,8 @@ echo "    (${DURATION}s 동안 pod cpu/memory 과부하 (stress-ng))"
 run_stress_ng_and_monitor "$NAMESPACE" "$POD2" "$DURATION"
 echo -e "\n ✅ (INT-VLA-068) vpa mode 설정 - initial ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS"
 viola_tc_report_append_post "AT-VLA-S05-014" "PASS" ""
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-4) (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인"
 VPA_JSON_B_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$INIT_NAME" -o json)
@@ -570,7 +577,8 @@ read cpu_after mem_after < <(get_target_values "$VPA_JSON_B_RETEST")
 compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
 echo -e "\n ✅ (INT-VLA-069) vpa mode 설정 - initial ) vpa recommend 값 확인 : PASS \n"
 viola_tc_report_append_post "AT-VLA-S05-015" "PASS" ""
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-5) (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_INITIAL_NAME" 2
@@ -591,7 +599,8 @@ compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_B" "$NAMESPACE" "$
 
 echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-016" "PASS" ""
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 # ----------------------------------------------------------------------------
 # OFF 모드
@@ -626,7 +635,8 @@ echo ""
 echo -e "\n ✅ (INT-VLA-071) vpa mode 설정 - Off : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-017" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-018" "PASS" ""
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-2) (INT-VLA-072) vpa mode 설정 - Off인 vpa와 연결될 deployment 생성"
 echo " - deployment recommendation 값 확인"
@@ -662,7 +672,8 @@ viola_tc_report_append_post "AT-VLA-S05-019" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-020" "PASS" ""
 viola_tc_report_append_post "AT-VLA-S05-021" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-3) (INT-VLA-073) vpa mode 설정 - Off) 검증용 트래픽 과부화 파드 생성 및 테스트"
 echo " -> stress tools을 활용한 memory 트래픽 과부하"
@@ -671,7 +682,8 @@ run_stress_ng_and_monitor "$NAMESPACE" "$POD3" "$DURATION"
 echo -e "\n ✅ (INT-VLA-073) vpa mode 설정 - Off ) 검증용 트래픽 과부화 파드 생성 및 테스트 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-022" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-4) (INT-VLA-074) vpa mode 설정 - Off) vpa recommend 값 확인"
 VPA_JSON_C_RETEST=$( kubectl get vpa -n "$NAMESPACE" "$OFF_NAME" -o json)
@@ -691,7 +703,8 @@ compare_targets "$cpu_before" "$mem_before" "$cpu_after" "$mem_after"
 echo -e "\n ✅ (INT-VLA-074) vpa mode 설정 - Off ) vpa recommend 값 확인 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-023" "PASS" ""
 
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo -e "\n-5) (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_OFF_NAME" 2
@@ -712,7 +725,8 @@ compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_C" "$NAMESPACE" "$
 
 echo -e "\n ✅ (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
 viola_tc_report_append_post "AT-VLA-S05-024" "PASS" ""
-echo -e "\n---------------------------------------------------------------------"
+echo ""
+ui_divider light
 
 echo ""
 echo -e "\n✅ scen5. VPA 기반 오토스케일링 검증 PASS"

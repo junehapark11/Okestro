@@ -17,6 +17,8 @@ fi
 
 # 공통 스크립트 로드 (env.sh, vl_http, logger, resource_ids, timing 포함)
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 # HPA/VPA/Backup/BackupSchedule 삭제는 시나리오 4·5·1 delete 스크립트 함수 재사용
 # 시나리오 6 Istio 비활성화는 scenario_6_delete.sh disable_namespace_istio_injection 재사용
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_4_delete.sh"
@@ -181,12 +183,14 @@ run_all_scenarios_delete() {
     all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_8[@]}" "${priority_9[@]}")
     
     # 리소스 삭제 실행
-    echo "🗑️ 리소스 삭제 시작..."
-    echo "=================================================="
+    echo ""
+    echo "▶ 리소스 삭제"
+    ui_divider thin
     echo ""
     
     # 6번 시나리오(서비스 메시) 리소스 삭제 여부 추적
     local scenario_6_deleted=false
+    local del_idx=0
     
     for resource_info in "${all_resources[@]}"; do
         local resource_type="${resource_info%%:*}"
@@ -199,7 +203,8 @@ run_all_scenarios_delete() {
             failed_resources+=("$resource_type (이름 없음)")
             failed_http_codes+=("422")
             failed_messages+=("리소스 이름이 정의되지 않음")
-            echo "❌ $resource_type: 이름이 정의되지 않음"
+            echo -e "${RED}❌ $resource_type: 이름이 정의되지 않음${NC}"
+    vl_log_phase_sep
             continue
         fi
         
@@ -208,35 +213,39 @@ run_all_scenarios_delete() {
             scenario_6_deleted=true
         fi
         
-        echo "🗑️ $resource_type 삭제 중: $resource_name"
-        echo "   - 출처: $source_file"
+        ((del_idx++))
+        local step_name="${del_idx}. ${resource_type} 삭제 (DELETE)"
+        vl_log_step_begin "$step_name"
+        printf '  • 출처: %s\n' "$source_file"
         
-        # 모든 리소스를 동일한 방식으로 처리
-        if delete_resource_from_k8s "$resource_type" "$resource_name"; then
+        if delete_resource_from_k8s "$resource_type" "$resource_name" "$step_name"; then
             ((success_count++))
-            echo "✅ $resource_type 삭제 완료: $resource_name"
+            vl_log_delete_delete_ok "$step_name" "$resource_type" "$resource_name"
         else
             ((failure_count++))
             failed_resources+=("$resource_type ($resource_name)")
             failed_http_codes+=("$LAST_FAILURE_HTTP_CODE")
             failed_messages+=("$LAST_FAILURE_MESSAGE")
-            echo "❌ $resource_type 삭제 실패: $resource_name"
+            vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
         fi
         
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+    vl_log_phase_sep
     done
     
     # 6번 시나리오 리소스(Gateway/VirtualService/DestinationRule)가 삭제되었으면 Namespace Istio 비활성화 (scenario_6_delete.sh 함수 재사용)
     if [[ "$scenario_6_deleted" == "true" ]]; then
-        echo "🔧 시나리오 6 리소스 삭제 완료 - Namespace Istio Injection 비활성화 중..."
-        echo ""
-        start_step_timer "Istio Injection 비활성화"
-        disable_namespace_istio_injection
-        echo ""
-        echo "--------------------------------------------------"
-        echo ""
+        local step_istio="Istio Injection 비활성화 (post)"
+        vl_log_step_begin "$step_istio"
+        local ts_istio
+        ts_istio=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+        if disable_namespace_istio_injection; then
+            record_step_result "$step_istio" "true" "$(end_step_timer "$step_istio")" "${LAST_HTTP_CODE:-200}" "" "$ts_istio"
+            vl_log_delete_step_pass "$step_istio"
+        else
+            record_step_result "$step_istio" "false" "$(end_step_timer "$step_istio")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts_istio"
+            vl_log_delete_step_fail "$step_istio" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+        fi
+    vl_log_phase_sep
     fi
     
     # 종료 시간 기록 및 소요 시간 계산
@@ -295,16 +304,6 @@ run_all_scenarios_delete() {
 # =============================================================================
 # 헬퍼 함수들 (HPA/VPA/Backup/BackupSchedule은 scenario_4/5/1_delete.sh 함수 재사용)
 # =============================================================================
-
-# StorageClass GET 응답 요약 (삭제 전 확인용)
-_all_delete_print_storageclass_detail() {
-    local _b="${1:-}"
-    [[ -z "$_b" ]] && return 1
-    echo "    - name              : $(echo "$_b" | jq -r '.data.data.metadata.name // "-"')"
-    echo "    - provisioner       : $(echo "$_b" | jq -r '.data.data.provisioner // "-"')"
-    echo "    - reclaimPolicy     : $(echo "$_b" | jq -r '.data.data.reclaimPolicy // "-"')"
-    echo "    - volumeBindingMode : $(echo "$_b" | jq -r '.data.data.volumeBindingMode // "-"')"
-}
 
 # StorageClass 목록 조회 → 삭제 대상 선택 (0: 건너뛰기)
 # 인자: ids.env 등에 기록된 StorageClass 이름(힌트, 없으면 빈 문자열)
@@ -370,7 +369,7 @@ all_delete_select_storageclass() {
                 dcode="$API_PARSE_HTTP_CODE"
                 dok=$(echo "$dbody" | jq -r '.success // empty' 2>/dev/null)
                 if [[ "$dcode" =~ ^(200|201|202)$ && "$dok" == "true" ]]; then
-                    _all_delete_print_storageclass_detail "$dbody"
+                    print_storageclass_details_from_body "$dbody"
                 else
                     echo "    ⚠️  StorageClass 상세 GET 실패 (HTTP $dcode)"
                 fi
@@ -524,7 +523,7 @@ delete_storage_class_resource() {
     local body_json=$(STORAGE_CLASS_NAME="$storage_class_name" X_PROVIDER_ID="$X_PROVIDER_ID" envsubst < "$template_file")
     
     # api_delete_with_status 사용 (scenario_9_delete.sh와 동일)
-    start_step_timer "StorageClass 삭제"
+    start_step_timer_once "StorageClass 삭제"
     local api_response=$(api_delete_with_status "/multi-cluster/storage-class" "StorageClass 삭제" "$body_json")
     
     parse_api_response "$api_response"
@@ -532,14 +531,8 @@ delete_storage_class_resource() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     
     if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-            local success=$(echo "$response_body" | jq -r '.success // "true"')
-            local result_code=$(echo "$response_body" | jq -r '.resultCode // "K0000"')
-            local message=$(echo "$response_body" | jq -r '.message // "storage class delete success"')
-            echo "  🗑️ DELETE 성공: HTTP $http_code, success=$success, resultCode=$result_code, message=$message"
-        else
-            echo "  🗑️ DELETE 성공: HTTP $http_code"
-        fi
+        export LAST_HTTP_CODE="$http_code"
+        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
         return 0
     else
         local display_msg="$response_body"
@@ -640,6 +633,7 @@ collect_resources_from_file() {
 delete_resource_from_k8s() {
     local resource_type="$1"
     local resource_name="$2"
+    local step_name="${3:-$resource_type 삭제}"
     
     if [[ -z "$resource_name" ]]; then
         return 1
@@ -649,27 +643,27 @@ delete_resource_from_k8s() {
     local api_endpoint
     api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
     if [[ -n "$api_endpoint" ]]; then
-        delete_single_resource "$resource_type" "$resource_name"
+        delete_single_resource "$resource_type" "$resource_name" "$step_name"
         return $?
     fi
     
     case "$resource_type" in
         HorizontalPodAutoscaler)
-            delete_hpa_multi_cluster "$resource_name" "HPA 삭제"
+            delete_hpa_multi_cluster "$resource_name" "$step_name"
             return $?
             ;;
         VerticalPodAutoscaler)
-            delete_vpa_multi_cluster "$resource_name" "VPA 삭제"
+            delete_vpa_multi_cluster "$resource_name" "$step_name"
             return $?
             ;;
         Backup)
             local use_schedule_restore="false"
             [[ "$resource_name" == *"-schedule-"* ]] && use_schedule_restore="true"
-            delete_backup_multi_cluster "$resource_name" "$use_schedule_restore"
+            delete_backup_multi_cluster "$resource_name" "$use_schedule_restore" "$step_name"
             return $?
             ;;
         BackupSchedule)
-            delete_backup_schedule_multi_cluster "$resource_name"
+            delete_backup_schedule_multi_cluster "$resource_name" "$step_name"
             return $?
             ;;
         StorageClass)

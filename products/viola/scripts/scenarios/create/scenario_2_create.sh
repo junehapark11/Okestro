@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # PVC 이름을 ids.env에 추가하는 함수
 add_pvc_names_to_ids() {
@@ -57,7 +59,6 @@ check_pods_by_owner() {
     local description="$4"
     local expected_status_regex="$5"  # 예: "Completed|Succeeded", "Running", "StartError" 등
     
-    echo "  $step_name" >&2
     local pods_response=$(api_get_with_status "/multi-cluster/pods" "$step_name")
     parse_api_response "$pods_response"
     local pods_http_code="$API_PARSE_HTTP_CODE"
@@ -82,7 +83,7 @@ check_pods_by_owner() {
                     echo "    ✅ Pod 개수 검증 성공: $pod_count개 (기대값: $expected_count개)" >&2
                     check_success=true
                 else
-                    echo "    ❌ Pod 개수 검증 실패: $pod_count개 (기대값: $expected_count개)" >&2
+                    echo "    Pod 개수 검증 실패: $pod_count개 (기대값: $expected_count개)" >&2
                     check_success=false
                 fi
             else
@@ -143,12 +144,12 @@ check_pods_by_owner() {
                 echo "    📊 상태 검증: 매칭 $status_match/$status_total (허용: $expected_status_regex)" >&2
                 if [[ -n "$expected_count" ]]; then
                     if [[ "$status_match" -ne "$expected_count" ]]; then
-                        echo "    ❌ 상태 검증 실패: status_match($status_match) != expected_count($expected_count)" >&2
+                        echo "    상태 검증 실패: status_match($status_match) != expected_count($expected_count)" >&2
                         check_success=false
                     fi
                 else
                     if [[ "$status_match" -ne "$status_total" ]]; then
-                        echo "    ❌ 상태 검증 실패: status_match($status_match) != status_total($status_total)" >&2
+                        echo "    상태 검증 실패: status_match($status_match) != status_total($status_total)" >&2
                         check_success=false
                     fi
                 fi
@@ -158,7 +159,7 @@ check_pods_by_owner() {
             check_success=false
         fi
     else
-        echo "  ❌ Pods GET 실패: HTTP $pods_http_code" >&2
+        echo "  Pods GET 실패: HTTP $pods_http_code" >&2
         check_success=false
     fi
     
@@ -226,7 +227,6 @@ check_job_by_label() {
     local label_pattern="$2"
     local description="$3"
     
-    echo "  $step_name" >&2
     echo "  🔍 $description 확인 중..." >&2
     local jobs_response=$(api_get_with_status "/multi-cluster/jobs" "$step_name")
     parse_api_response "$jobs_response"
@@ -246,7 +246,7 @@ check_job_by_label() {
             check_success=true
             
             # Job 정보 파싱
-            echo "      📋 Job 정보:" >&2
+            echo "      Job 정보:" >&2
             
             # Job 정보를 개별적으로 파싱하여 중복 방지
             local job_name=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$label_pattern'")) | .name' 2>/dev/null | head -1 2>/dev/null)
@@ -280,7 +280,6 @@ check_cronjob_jobs() {
     local cronjob_pattern="$2"
     local expected_count="$3"
     
-    echo "  $step_name" >&2
     echo "  🔍 CronJob에 의해 생성된 Job 확인 중..." >&2
     echo "" >&2
 
@@ -308,13 +307,13 @@ check_cronjob_jobs() {
             done <<< "$cronjob_jobs"
             
             local job_count=${#job_array[@]}
-            echo "    📋 CronJob에 의해 생성된 Job 수: $job_count" >&2
+            echo "    CronJob에 의해 생성된 Job 수: $job_count" >&2
             
             # 각 Job의 상세 정보 출력 및 상태 집계
             local complete_count=0
             local failed_count=0
             echo "" >&2
-            echo "    📋 Job 목록:" >&2
+            echo "    Job 목록:" >&2
             for job_name in "${job_array[@]}"; do
                 if [[ -n "$job_name" ]]; then
                     # Job 상태 확인
@@ -374,7 +373,7 @@ check_cronjob_jobs() {
                 echo "      ✅ Job 상태 검증 성공: 모두 Succeeded/Complete/Running" >&2
                 check_success=true
             else
-                echo "      ❌ Job 상태 검증 실패: 개수/상태 불일치" >&2
+                echo "      Job 상태 검증 실패: 개수/상태 불일치" >&2
                 check_success=false
             fi
         else
@@ -382,7 +381,7 @@ check_cronjob_jobs() {
             check_success=false
         fi
     else
-        echo "  ❌ Jobs GET 실패: HTTP $jobs_http_code" >&2
+        echo "  Jobs GET 실패: HTTP $jobs_http_code" >&2
         check_success=false
     fi
     
@@ -395,7 +394,6 @@ check_statefulset_pvcs() {
     local step_name="$1"
     local statefulset_pattern="$2"
     
-    echo "  $step_name" >&2
     echo "  🔍 StatefulSet에 의해 생성된 PVC 확인 중..." >&2
     local pvcs_response=$(api_get_with_status "/multi-cluster/persistentvolumeclaims" "$step_name")
     parse_api_response "$pvcs_response"
@@ -456,7 +454,7 @@ check_statefulset_pvcs() {
                 echo "      ✅ PVC 상태 검증 성공: 모두 Bound 상태" >&2
                 check_success=true
             else
-                echo "      ❌ PVC 상태 검증 실패: 일부가 Bound 상태가 아님" >&2
+                echo "      PVC 상태 검증 실패: 일부가 Bound 상태가 아님" >&2
                 check_success=false
             fi
         else
@@ -464,7 +462,7 @@ check_statefulset_pvcs() {
             check_success=false
         fi
     else
-        echo "  ❌ PVCs GET 실패: HTTP $pvcs_http_code"
+        echo "  PVCs GET 실패: HTTP $pvcs_http_code"
         check_success=false
     fi
     
@@ -560,13 +558,14 @@ scenario_2_batch_jobs_create() {
     # =============================================================================
     # 1. PV 2개 생성
     # =============================================================================
-    echo -e "${CYAN}📋 1.(INT-VLA-028) 스토리지 클래스를 대신할 PV 생성(StatefulSet 생성용)${NC}"
+    vl_log_phase_header "1.(INT-VLA-028) 스토리지 클래스를 대신할 PV 생성(StatefulSet 생성용)"
     
     ((step_count++))
     local step_name="1-1. [AT-VLA-S02-018] [AT-VLA-S02-019] PV1 생성 및 확인 (POST/GET)"
     
     # Step 1-1: PV1 생성 (POST)
     local step_name_pv1="1-1. [AT-VLA-S02-018] PV1 생성 (POST)"
+    vl_log_step_open "$step_name_pv1"
     start_step_timer "$step_name"
     
     # envsubst를 사용하여 템플릿에서 PV1 데이터 로드
@@ -581,21 +580,21 @@ scenario_2_batch_jobs_create() {
     if call_api_post_with_parsing "/persistentvolumes" "$pv1_data" "$step_name_pv1" "PV1" "$resource_prefix-pv1"; then
         pv1_post_success=true
         pv1_post_http_code="$LAST_HTTP_CODE"
-        echo "  🎉 ${step_name_pv1} 완료"
+        vl_log_step_pass "$step_name_pv1"
     else
         pv1_post_http_code="$LAST_FAILURE_HTTP_CODE"
         local error_message="$LAST_FAILURE_MESSAGE"
         [[ -z "$error_message" || "$error_message" == "null" ]] && error_message="PV1 생성 실패"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$error_message"
         ((failure_count++))
-        echo "  ❌ ${step_name_pv1} 실패"
+        vl_log_step_fail "$step_name_pv1" "$LAST_FAILURE_HTTP_CODE" "$error_message"
     fi
     
     echo ""
     # GET: PV1 확인
     local step_name_pv1_get="1-2. [AT-VLA-S02-019] PV1 확인 (GET)"
+    vl_log_step_open "$step_name_pv1_get"
     start_step_timer "$step_name_pv1_get"
-    echo "  $step_name_pv1_get"
     
     local pv1_get_response=$(api_get_with_status "/persistentvolumes/$resource_prefix-pv1" "$step_name_pv1_get")
     parse_api_response "$pv1_get_response"
@@ -605,14 +604,14 @@ scenario_2_batch_jobs_create() {
     
     if [[ "$pv1_get_success_field" == "true" ]]; then
         pv1_get_success=true
-        echo "      ✅ PV1 생성 확인 완료: $resource_prefix-pv1"
-        echo "  🎉 ${step_name_pv1_get} 완료"
+        echo "    ✅ PV1 생성 확인 완료: $resource_prefix-pv1"
+        vl_log_step_pass "$step_name_pv1_get"
     else
         pv1_get_success=false
         local error_message=$(echo "$pv1_response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name_pv1_get" "$pv1_http_code" "$error_message"
         ((failure_count++))
-        echo "  ❌ ${step_name_pv1_get} 실패"
+        vl_log_step_fail "$step_name_pv1_get" "$pv1_http_code" "$error_message"
     fi
     
     # PV1 POST와 GET 모두 성공해야 PV1 성공 (s2_auto_mat 018/019)
@@ -624,9 +623,10 @@ scenario_2_batch_jobs_create() {
     
     echo ""
     
-    # Step 1-2: PV2 생성 (POST) + GET (단일 타이머로 리포트 duration 정합)
+    # Step 1-3: PV2 생성 (POST) + GET (단일 타이머로 리포트 duration 정합)
     local step_name_pv2="1-3. [AT-VLA-S02-018] PV2 생성 (POST)"
     local step_record_pv2_timer="1-3. [AT-VLA-S02-018] [AT-VLA-S02-019] PV2 생성 및 확인 (POST/GET)"
+    vl_log_step_open "$step_name_pv2"
     start_step_timer "$step_record_pv2_timer"
     
     # envsubst를 사용하여 템플릿에서 PV2 데이터 로드
@@ -641,20 +641,20 @@ scenario_2_batch_jobs_create() {
     if call_api_post_with_parsing "/persistentvolumes" "$pv2_data" "$step_name_pv2" "PV2" "$resource_prefix-pv2"; then
         pv2_post_success=true
         pv2_post_http_code="$LAST_HTTP_CODE"
-        echo "  🎉 ${step_name_pv2} 완료"
+        vl_log_step_pass "$step_name_pv2"
     else
         pv2_post_http_code="$LAST_FAILURE_HTTP_CODE"
         local error_message="$LAST_FAILURE_MESSAGE"
         [[ -z "$error_message" || "$error_message" == "null" ]] && error_message="PV2 생성 실패"
         record_failure "$step_name_pv2" "$LAST_FAILURE_HTTP_CODE" "$error_message"
         ((failure_count++))
-        echo "  ❌ ${step_name_pv2} 실패"
+        vl_log_step_fail "$step_name_pv2" "$LAST_FAILURE_HTTP_CODE" "$error_message"
     fi
     
     echo ""
     # GET: PV2 확인
     local step_name_pv2_get="1-4. [AT-VLA-S02-019] PV2 확인 (GET)"
-    echo "  $step_name_pv2_get"
+    vl_log_step_open "$step_name_pv2_get"
     local pv2_get_response=$(api_get_with_status "/persistentvolumes/$resource_prefix-pv2" "$step_name_pv2_get")
     parse_api_response "$pv2_get_response"
     local pv2_http_code="$API_PARSE_HTTP_CODE"
@@ -663,14 +663,14 @@ scenario_2_batch_jobs_create() {
     
     if [[ "$pv2_get_success_field" == "true" ]]; then
         pv2_get_success=true
-        echo "      ✅ PV2 생성 확인 완료: $resource_prefix-pv2"
-        echo "  🎉 ${step_name_pv2_get} 완료"
+        echo "    ✅ PV2 생성 확인 완료: $resource_prefix-pv2"
+        vl_log_step_pass "$step_name_pv2_get"
     else
         pv2_get_success=false
         local error_message=$(echo "$pv2_response_body" | jq -r '.message // empty' 2>/dev/null)
         record_failure "$step_name_pv2_get" "$pv2_http_code" "$error_message"
         ((failure_count++))
-        echo "  ❌ ${step_name_pv2_get} 실패"
+        vl_log_step_fail "$step_name_pv2_get" "$pv2_http_code" "$error_message"
     fi
     
     # PV2 POST와 GET 모두 성공해야 PV2 성공 (동일 TC 계열 018/019)
@@ -685,7 +685,7 @@ scenario_2_batch_jobs_create() {
     if [[ "$pv1_post_success" == "true" && "$pv1_get_success" == "true" && "$pv2_post_success" == "true" && "$pv2_get_success" == "true" ]]; then
         ((stage_success_count++))
         ((success_count++))
-        echo "  🎉 1단계 완료: PV 2개 생성 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="PV1/PV2 생성 중 하나 이상 실패"
@@ -696,22 +696,18 @@ scenario_2_batch_jobs_create() {
             failure_http_code="$pv2_http_code"
         fi
         record_failure "1.(INT-VLA-028) PV 2개 생성" "$failure_http_code" "$error_message"
-        echo "  ⚠️  1단계 실패: PV 2개 생성 중 하나 이상 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 2. PV 상태 확인
     # =============================================================================
-    echo -e "${CYAN}📋 2.(INT-VLA-028) PV Available(Bound) 상태 확인${NC}"
+    vl_log_phase_header "2.(INT-VLA-028) PV Available(Bound) 상태 확인"
     
     ((step_count++))
     local step_name="2-1. [AT-VLA-S02-019] PV Available(Bound) 상태 확인"
-    start_step_timer "$step_name"
-    echo "  $step_name"
+    vl_log_step_open_wait "$step_name" "PV 상태 확인을 위해 5초 대기중.." 5
     
     # PV1 상태 확인
     local pv1_response=$(api_get_with_status "/persistentvolumes/$resource_prefix-pv1" "PV1 상태 확인")
@@ -719,9 +715,6 @@ scenario_2_batch_jobs_create() {
     local pv1_http_code="$API_PARSE_HTTP_CODE"
     local pv1_response_body="$API_PARSE_RESPONSE_BODY"
     local pv1_success_field=$(echo "$pv1_response_body" | jq -r '.success // empty' 2>/dev/null)
-    
-    echo "  🔄 PV 상태 확인을 위해 5초 대기중.."
-    sleep 5s
 
     local pv1_success=false
     if [[ "$pv1_success_field" == "true" ]]; then
@@ -767,7 +760,7 @@ scenario_2_batch_jobs_create() {
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pv1_http_code" "" "$timestamp_step"
         ((stage_success_count++))
-        echo "  🎉 2단계 완료: PV 상태 확인 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="PV1/PV2가 아직 Available되지 않음"
@@ -779,23 +772,21 @@ scenario_2_batch_jobs_create() {
         fi
         record_failure "$step_name" "$failure_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$failure_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  2단계 실패: PV 상태 확인 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 3. CronJob 생성
     # =============================================================================
-    echo -e "${CYAN}📋 3.(INT-VLA-022) Cronjob 스케줄 작성${NC}"
+    vl_log_phase_header "3.(INT-VLA-022) Cronjob 스케줄 작성"
     
     ((step_count++))
     local step_name="3-1. [AT-VLA-S02-001] [AT-VLA-S02-002] CronJob 생성 (POST/GET)"
     
     # Step 3-1: CronJob 생성 (POST)
     local step_name_cronjob_post="3-1. [AT-VLA-S02-001] CronJob 생성 (POST)"
+    vl_log_step_open "$step_name_cronjob_post"
     start_step_timer "$step_name"
     # envsubst를 사용하여 템플릿에서 CronJob 데이터 로드
     local cronjob_data=$(envsubst < "$TEMPLATE_DIR/cronjob.json")
@@ -808,20 +799,20 @@ scenario_2_batch_jobs_create() {
     local post_http_code=""
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/cronjobs" "$cronjob_data" "$step_name_cronjob_post" "CRONJOB" "$resource_prefix-cronjob"; then
         post_success=true
-        # 실제 HTTP 응답 코드 사용
         post_http_code="$LAST_HTTP_CODE"
+        vl_log_step_pass "$step_name_cronjob_post"
     else
-        # 실패 정보 수집
         post_http_code="$LAST_FAILURE_HTTP_CODE"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         ((failure_count++))
+        vl_log_step_fail "$step_name_cronjob_post" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     
     echo ""
-    # GET: 대단계 3의 두 번째 AT (S02-002) — api_get만 쓰는 구간은 단계 줄을 직접 출력
+    # GET: 대단계 3의 두 번째 AT (S02-002)
     local step_name_cronjob_get="3-2. [AT-VLA-S02-002] CronJob 확인 (GET)"
+    vl_log_step_open "$step_name_cronjob_get"
     start_step_timer "$step_name_cronjob_get"
-    echo "  $step_name_cronjob_get"
     
     local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/cronjobs/$resource_prefix-cronjob" "$step_name_cronjob_get")
     parse_api_response "$get_response"
@@ -832,39 +823,39 @@ scenario_2_batch_jobs_create() {
     if [[ "$get_success_field" == "true" ]]; then
         get_success=true
         echo ""
-        echo "      ✅ CronJob 생성 확인 완료: $resource_prefix-cronjob"
+        echo "    ✅ CronJob 생성 확인 완료: $resource_prefix-cronjob"
         
         # CronJob 정보 파싱
-        echo "      📋 CronJob 정보 파싱 결과:"
+        echo "    CronJob 정보 파싱 결과:"
         
         # CronJob 이름 파싱
         local cronjob_name=$(echo "$response_body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
         if [[ -n "$cronjob_name" && "$cronjob_name" != "null" ]]; then
-            echo "        📌 CronJob 이름: $cronjob_name"
+            echo "      📌 CronJob 이름: $cronjob_name"
         fi
         
         # Namespace 파싱
         local namespace=$(echo "$response_body" | jq -r '.data.data.metadata.namespace // empty' 2>/dev/null)
         if [[ -n "$namespace" && "$namespace" != "null" ]]; then
-            echo "        📦 Namespace: $namespace"
+            echo "      📦 Namespace: $namespace"
         fi
         
         # Schedule 파싱
         local schedule=$(echo "$response_body" | jq -r '.data.data.spec.schedule // empty' 2>/dev/null)
         if [[ -n "$schedule" && "$schedule" != "null" ]]; then
-            echo "        ⏰ Schedule: $schedule"
+            echo "      ⏰ Schedule: $schedule"
         fi
         
         # Container 정보 파싱
         local container_name=$(echo "$response_body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].name // empty' 2>/dev/null)
         if [[ -n "$container_name" && "$container_name" != "null" ]]; then
-            echo "        🐳 컨테이너 이름: $container_name"
+            echo "      🐳 컨테이너 이름: $container_name"
         fi
         
         # Image 파싱
         local image=$(echo "$response_body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].image // empty' 2>/dev/null)
         if [[ -n "$image" && "$image" != "null" ]]; then
-            echo "        🖼️ 이미지: $image"
+            echo "      🖼️ 이미지: $image"
         fi
         
         # Command 파싱
@@ -872,7 +863,7 @@ scenario_2_batch_jobs_create() {
         if [[ -n "$command" && "$command" != "null" ]]; then
             local command_str=$(echo "$command" | jq -r 'join(" ")' 2>/dev/null)
             if [[ -n "$command_str" && "$command_str" != "null" ]]; then
-                echo "        🔧 명령어: $command_str"
+                echo "      🔧 명령어: $command_str"
             fi
         fi
         
@@ -882,25 +873,27 @@ scenario_2_batch_jobs_create() {
             if [[ -n "$args" && "$args" != "null" ]]; then
                 local args_str=$(echo "$args" | jq -r 'join(" ")' 2>/dev/null)
                 if [[ -n "$args_str" && "$args_str" != "null" ]]; then
-                    echo "        🔧 명령어: $args_str"
+                    echo "      🔧 명령어: $args_str"
                 fi
             fi
         fi
         
+        vl_log_step_pass "$step_name_cronjob_get"
     else
-        echo "      ⚠️  CronJob 생성 확인 실패"
+        echo "    ⚠️  CronJob 생성 확인 실패"
         get_success=false
         record_failure "$step_name_cronjob_get" "$http_code" "$response_body"
         ((failure_count++))
+        vl_log_step_fail "$step_name_cronjob_get" "$http_code" "$response_body"
     fi
     
-    # 3-1단계: CronJob 생성 - POST와 GET 모두 성공해야 성공
+    # 3단계: CronJob POST+GET — 리포트용 combined step_name; 대단계 pass/fail은 서브스텝 pass와 별도
     echo ""
     if [[ "$post_success" == "true" && "$get_success" == "true" ]]; then
         ((success_count++))
         ((stage_success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$post_http_code" "" "$timestamp_step"
-        echo "  🎉 3-1단계 완료: CronJob 생성 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="CronJob POST 또는 GET 실패"
@@ -912,27 +905,24 @@ scenario_2_batch_jobs_create() {
         fi
         record_failure "$step_name" "$failure_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$failure_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  3-1단계 실패: CronJob 생성 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 4.(INT-VLA-023) CronJob 실행 결과 — Job 확인 (AT 4-1, 대단계 번호는 AT 3-2 GET 과 겹치지 않게 함)
     # =============================================================================
-    echo -e "${CYAN}📋 4.(INT-VLA-023) Cronjob 스케줄링에 따른 Job 생성 확인${NC}"
+    vl_log_phase_header "4.(INT-VLA-023) Cronjob 스케줄링에 따른 Job 생성 확인"
     
-    echo "  ⏳ CronJob이 실행되어 Job과 Pod가 생성될 때까지 15분 대기 중..."
+    # Step 4-1: CronJob Job 확인
+    local step_name_cronjob_jobs="4-1. [AT-VLA-S02-003] CronJob Job 확인"
+    vl_log_step_open "$step_name_cronjob_jobs"
+    vl_log_wait "CronJob이 실행되어 Job과 Pod가 생성될 때까지 15분 대기 중..."
     echo "    -> CronJob 스케줄에 따라 Job이 생성되고 Pod가 실행됩니다."
     echo "    -> 현재 스케줄: $CRON_SCHEDULE (3분마다 실행)"
     echo "    -> 현재 시간: $(date '+%Y-%m-%d %H:%M:%S')"
     sleep 900  # 15분 = 900초
     echo ""
-    
-    # Step 4-1: CronJob Job 확인
-    local step_name_cronjob_jobs="4-1. [AT-VLA-S02-003] CronJob Job 확인"
     start_step_timer "$step_name_cronjob_jobs"
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
@@ -955,22 +945,19 @@ scenario_2_batch_jobs_create() {
     if [[ "$cronjob_jobs_success" == "true" ]]; then
         ((stage_success_count++))
         record_step_result "$step_name_cronjob_jobs" "true" "$(end_step_timer "$step_name_cronjob_jobs")" "$jobs_http_code" "" "$timestamp_step"
-        echo "  🎉 4단계 완료: CronJob Job 확인 성공!"
+        vl_log_phase_pass
     else
         local error_message="Job 개수/상태 불일치 또는 Failed 포함"
         record_failure "$step_name_cronjob_jobs" "$jobs_http_code" "$error_message"
         record_step_result "$step_name_cronjob_jobs" "false" "$(end_step_timer "$step_name_cronjob_jobs")" "$jobs_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  4단계 실패: CronJob Job 확인 실패 - $error_message"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 5.(INT-VLA-024) Job 실행 및 CronJob Pod 확인 (AT 5-1)
     # =============================================================================
-    echo -e "${CYAN}📋 5.(INT-VLA-024) Job 실행 및 Job 프로세스 진행 Pod 확인${NC}"
+    vl_log_phase_header "5.(INT-VLA-024) Job 실행 및 Job 프로세스 진행 Pod 확인"
     
     # Step 5-1: CronJob Pod 확인
     local step_name_cronjob_pods="5-1. [AT-VLA-S02-004] CronJob Pod 확인"
@@ -995,37 +982,38 @@ scenario_2_batch_jobs_create() {
     if [[ "$cronjob_pods_success" == "true" ]]; then
         ((stage_success_count++))
         record_step_result "$step_name_cronjob_pods" "true" "$(end_step_timer "$step_name_cronjob_pods")" "$pods_http_code" "" "$timestamp_step"
-        echo "  🎉 5단계 완료: CronJob Pod 확인 성공!"
         stage3_ok=true
     else
         local error_message="Pod 개수/상태 불일치"
         record_failure "$step_name_cronjob_pods" "$pods_http_code" "$error_message"
         record_step_result "$step_name_cronjob_pods" "false" "$(end_step_timer "$step_name_cronjob_pods")" "$pods_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  5단계 실패: CronJob Pod 확인 실패 - $error_message"
     fi
     
-    # Cron 구간(📋 3·4·5) 전체 요약 (stage_success_count 는 위에서 단계별로 이미 반영)
+    # Cron 구간(📋 3·4·5) 전체 요약 → 대단계 pass/fail (요약 먼저, INT pass/fail 다음)
     if [[ "$stage3_ok" == true && "$post_success" == "true" && "$get_success" == "true" && "$cronjob_jobs_success" == "true" ]]; then
-        echo "  🎉 CronJob 구간 요약: 생성·Job·Pod 검증 모두 성공"
+        vl_log_step_pass "CronJob 구간 요약: 생성·Job·Pod 검증 모두 성공"
     else
-        echo "  ❌ CronJob 구간 요약: 생성·Job·Pod 중 일부 실패"
+        vl_log_step_fail "CronJob 구간 요약: 생성·Job·Pod 중 일부 실패"
+    fi
+    if [[ "$cronjob_pods_success" == "true" ]]; then
+        vl_log_phase_pass
+    else
+        vl_log_phase_fail
     fi
     
     sleep 10s  #job 생성 전 10초 대기
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 6. Job 생성 (정상 동작)
     # =============================================================================
-    echo -e "${CYAN}📋 6.(INT-VLA-025) Job 단독 생성 및 실행(정상 동작)${NC}"
+    vl_log_phase_header "6.(INT-VLA-025) Job 단독 생성 및 실행(정상 동작)"
     
     ((step_count++))
     local step_name="6. [AT-VLA-S02-006] [AT-VLA-S02-007] [AT-VLA-S02-008] Job 정상동작 (POST/GET/Pod)"
     
     # Step 6-1: Job 생성 (POST)
     local step_name_job_success_post="6-1. [AT-VLA-S02-006] Job 생성 (정상 동작) (POST)"
+    vl_log_step_open "$step_name_job_success_post"
     start_step_timer "$step_name"
     
     # envsubst를 사용하여 템플릿에서 Job 데이터 로드
@@ -1039,23 +1027,20 @@ scenario_2_batch_jobs_create() {
     local post_http_code=""
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/jobs" "$job_data" "$step_name_job_success_post" "JOB1" "$resource_prefix-job-success"; then
         post_success=true
-        # 실제 HTTP 응답 코드 사용
         post_http_code="$LAST_HTTP_CODE"
+        vl_log_step_pass "$step_name_job_success_post"
     else
-        # 실패 정보 수집
         post_http_code="$LAST_FAILURE_HTTP_CODE"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         ((failure_count++))
+        vl_log_step_fail "$step_name_job_success_post" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     
+    echo ""
     # 6-2.GET: Job 확인
     local step_name_job_success_get="6-2. [AT-VLA-S02-007] Job 확인 (정상 동작) (GET)"
-    start_step_timer "$step_name_job_success_get"
-    
-    # Job이 생성되고 목록에 나타날 때까지 대기
-    echo "  ⏳ Job이 생성되고 Command 수행 완료 될때까지 10초 대기..."
+    vl_log_step_open_wait "$step_name_job_success_get" "Job이 생성되고 Command 수행 완료 될때까지 10초 대기..." 10
     echo ""
-    sleep 10
     
     # Job 확인 (함수 사용)
     check_job_by_label "$step_name_job_success_get" "$resource_prefix-job-success" "정상 동작 Job" > /tmp/job_success_result.tmp
@@ -1068,6 +1053,9 @@ scenario_2_batch_jobs_create() {
     if [[ "$get_success" != "true" ]]; then
         record_failure "$step_name" "$http_code" "정상 동작 Job을 찾을 수 없습니다"
         ((failure_count++))
+        vl_log_step_fail "$step_name_job_success_get" "$http_code" "정상 동작 Job을 찾을 수 없습니다"
+    else
+        vl_log_step_pass "$step_name_job_success_get"
     fi
     
     # POST와 GET 성공 여부 저장 (Pod 확인 후 최종 판정)
@@ -1079,6 +1067,7 @@ scenario_2_batch_jobs_create() {
     
     # Step 6-3: Job에 의해 생성된 Pod 확인
     local step_name_job_success_pods="6-3. [AT-VLA-S02-008] Job에 의해 생성된 Pod 확인 (정상 동작)"
+    vl_log_step_open "$step_name_job_success_pods"
     start_step_timer "$step_name_job_success_pods"
     
     echo ""
@@ -1100,31 +1089,31 @@ scenario_2_batch_jobs_create() {
     # 6단계: Job 생성 (정상 동작) - POST, GET, Pod GET 모두 성공해야 성공
     if [[ "$job_post_success" == "true" && "$job_get_success" == "true" && "$pod_check_success" == "true" ]]; then
         ((success_count++))
+        vl_log_step_pass "$step_name_job_success_pods"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods_http_code" "" "$timestamp_step"
         ((stage_success_count++))
-        echo "  🎉 6단계 완료: Job 생성 (정상 동작) 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="Job POST, Job GET, Pod GET 중 하나 이상 실패"
         record_failure "$step_name" "$pods_http_code" "$error_message"
+        vl_log_step_fail "$step_name_job_success_pods" "$pods_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  6단계 실패: Job 생성 (정상 동작) 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 7. Job 생성 (오류 동작)
     # =============================================================================
-    echo -e "${CYAN}📋 7.(INT-VLA-026) Job 단독 생성 및 실행(오류 동작)${NC}"
+    vl_log_phase_header "7.(INT-VLA-026) Job 단독 생성 및 실행(오류 동작)"
     
     ((step_count++))
     local step_name="7. [AT-VLA-S02-010] [AT-VLA-S02-011] [AT-VLA-S02-012] Job 오류동작 (POST/GET/Pod)"
     
     # Step 7-1: Job 생성 (POST)
     local step_name_job_fail_post="7-1. [AT-VLA-S02-010] Job 생성 (오류 동작) (POST)"
+    vl_log_step_open "$step_name_job_fail_post"
     start_step_timer "$step_name"
     
     # envsubst를 사용하여 템플릿에서 Job 데이터 로드
@@ -1138,23 +1127,20 @@ scenario_2_batch_jobs_create() {
     local post_http_code=""
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/jobs" "$job_data" "$step_name_job_fail_post" "JOB2" "$resource_prefix-job-fail"; then
         post_success=true
-        # 실제 HTTP 응답 코드 사용
         post_http_code="$LAST_HTTP_CODE"
+        vl_log_step_pass "$step_name_job_fail_post"
     else
-        # 실패 정보 수집
         post_http_code="$LAST_FAILURE_HTTP_CODE"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         ((failure_count++))
+        vl_log_step_fail "$step_name_job_fail_post" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     
-    # GET: Job 확인
-    local step_name_job_fail_get="7-2. [AT-VLA-S02-011] Job 확인 (오류 동작) (GET)"
-    start_step_timer "$step_name_job_fail_get"
-    
-    # Job이 생성되고 목록에 나타날 때까지 대기
-    echo -e "  ⏳ Job이 생성되고 목록에 나타날 때까지 10초 대기...\n"
     echo ""
-    sleep 10
+    # 7-2.GET: Job 확인
+    local step_name_job_fail_get="7-2. [AT-VLA-S02-011] Job 확인 (오류 동작) (GET)"
+    vl_log_step_open_wait "$step_name_job_fail_get" "Job이 생성되고 목록에 나타날 때까지 10초 대기..." 10
+    echo ""
     
     # Job 확인 (함수 사용)
     check_job_by_label "$step_name_job_fail_get" "$resource_prefix-job-fail" "오류 동작 Job" > /tmp/job_fail_result.tmp
@@ -1167,6 +1153,9 @@ scenario_2_batch_jobs_create() {
     if [[ "$get_success" != "true" ]]; then
         record_failure "$step_name" "$http_code" "오류 동작 Job을 찾을 수 없습니다"
         ((failure_count++))
+        vl_log_step_fail "$step_name_job_fail_get" "$http_code" "오류 동작 Job을 찾을 수 없습니다"
+    else
+        vl_log_step_pass "$step_name_job_fail_get"
     fi
     
     # POST와 GET 성공 여부 저장 (Pod 확인 후 최종 판정)
@@ -1178,6 +1167,7 @@ scenario_2_batch_jobs_create() {
     
     # Step 7-3: Job에 의해 생성된 Pod 확인
     local step_name_job_fail_pods="7-3. [AT-VLA-S02-012] Job에 의해 생성된 Pod 확인 (오류 동작)"
+    vl_log_step_open "$step_name_job_fail_pods"
     start_step_timer "$step_name_job_fail_pods"
     
     echo ""
@@ -1199,31 +1189,31 @@ scenario_2_batch_jobs_create() {
     echo ""
     if [[ "$job_post_success" == "true" && "$job_get_success" == "true" && "$pod_check_success" == "true" ]]; then
         ((success_count++))
+        vl_log_step_pass "$step_name_job_fail_pods"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods_http_code" "" "$timestamp_step"
         ((stage_success_count++))
-        echo "  🎉 7단계 완료: Job 생성 (오류 동작) 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="Job POST, Job GET, Pod GET 중 하나 이상 실패"
         record_failure "$step_name" "$pods_http_code" "$error_message"
+        vl_log_step_fail "$step_name_job_fail_pods" "$pods_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  7단계 실패: Job 생성 (오류 동작) 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 8. DaemonSet 생성
     # =============================================================================
-    echo -e "${CYAN}📋 8.(INT-VLA-027) DaemonSet 생성 및 수정${NC}"
+    vl_log_phase_header "8.(INT-VLA-027) DaemonSet 생성 및 수정"
     
     ((step_count++))
     local step_name="8. [AT-VLA-S02-014] [AT-VLA-S02-015] [AT-VLA-S02-016] DaemonSet (POST/GET/Pod)"
     
     # Step 8-1: DaemonSet 생성 (POST)
     local step_name_daemonset_post="8-1. [AT-VLA-S02-014] DaemonSet 생성 (POST)"
+    vl_log_step_open "$step_name_daemonset_post"
     start_step_timer "$step_name"
     
     # envsubst를 사용하여 템플릿에서 DaemonSet 데이터 로드
@@ -1237,21 +1227,22 @@ scenario_2_batch_jobs_create() {
     local post_http_code=""
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/daemonsets" "$daemonset_data" "$step_name_daemonset_post" "DAEMONSET" "$resource_prefix-daemonset"; then
         post_success=true
-        # 실제 HTTP 응답 코드 사용
         post_http_code="$LAST_HTTP_CODE"
+        vl_log_step_pass "$step_name_daemonset_post"
     else
-        # 실패 정보 수집
         post_http_code="$LAST_FAILURE_HTTP_CODE"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         ((failure_count++))
+        vl_log_step_fail "$step_name_daemonset_post" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     
-    # GET: DaemonSet 확인
+    echo ""
+    # 8-2.GET: DaemonSet 확인
     local step_name_daemonset_get="8-2. [AT-VLA-S02-015] DaemonSet 확인 (GET)"
     sleep 10s  #pod 확인 전 command 수행을 위한 10초 대기
+    vl_log_step_open "$step_name_daemonset_get"
     start_step_timer "$step_name_daemonset_get"
     echo ""
-    echo "  $step_name_daemonset_get"
     
     local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/daemonsets/$resource_prefix-daemonset" "$step_name_daemonset_get")
     parse_api_response "$get_response"
@@ -1262,12 +1253,14 @@ scenario_2_batch_jobs_create() {
     echo ""
     if [[ "$get_success_field" == "true" ]]; then
         get_success=true
-        echo "      ✅ DaemonSet 생성 확인 완료: $resource_prefix-daemonset"
+        echo "    ✅ DaemonSet 생성 확인 완료: $resource_prefix-daemonset"
+        vl_log_step_pass "$step_name_daemonset_get"
     else
-        echo "      ⚠️  DaemonSet 생성 확인 실패"
+        echo "    ⚠️  DaemonSet 생성 확인 실패"
         get_success=false
         record_failure "$step_name_daemonset_get" "$http_code" "$response_body"
         ((failure_count++))
+        vl_log_step_fail "$step_name_daemonset_get" "$http_code" "DaemonSet 생성 확인 실패"
     fi
     
     # POST와 GET 성공 여부 저장 (Pod 확인 후 최종 판정)
@@ -1279,6 +1272,7 @@ scenario_2_batch_jobs_create() {
     
     # Step 8-3: DaemonSet에 의해 생성된 Pod 확인
     local step_name_daemonset_pods="8-3. [AT-VLA-S02-016] DaemonSet에 의해 생성된 Pod 확인"
+    vl_log_step_open "$step_name_daemonset_pods"
     start_step_timer "$step_name_daemonset_pods"
     
     local daemonset_expected_pods="${NODE_NUM:-}"
@@ -1308,31 +1302,31 @@ scenario_2_batch_jobs_create() {
     echo ""
     if [[ "$daemonset_post_success" == "true" && "$daemonset_get_success" == "true" && "$pod_check_success" == "true" ]]; then
         ((success_count++))
+        vl_log_step_pass "$step_name_daemonset_pods"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods_http_code" "" "$timestamp_step"
         ((stage_success_count++))
-        echo "  🎉 8단계 완료: DaemonSet 생성 성공!"
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="DaemonSet POST, DaemonSet GET, Pod GET 중 하나 이상 실패"
         record_failure "$step_name" "$pods_http_code" "$error_message"
+        vl_log_step_fail "$step_name_daemonset_pods" "$pods_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  8단계 실패: DaemonSet 생성 실패"
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 9. StatefulSet 생성
     # =============================================================================
-    echo -e "${CYAN}📋 9.(INT-VLA-029) StatefulSet 생성 및 수정${NC}"
+    vl_log_phase_header "9.(INT-VLA-029) StatefulSet 생성 및 수정"
     
     ((step_count++))
     local step_name="9. [AT-VLA-S02-020] [AT-VLA-S02-021] [AT-VLA-S02-022] [AT-VLA-S02-023] StatefulSet (POST/GET/Pod/PVC)"
     
     # Step 9-1: StatefulSet 생성 (POST)
     local step_name_statefulset_post="9-1. [AT-VLA-S02-020] StatefulSet 생성 (POST)"
+    vl_log_step_open "$step_name_statefulset_post"
     start_step_timer "$step_name"
     
     # envsubst를 사용하여 템플릿에서 StatefulSet 데이터 로드
@@ -1346,26 +1340,18 @@ scenario_2_batch_jobs_create() {
     local post_http_code=""
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/statefulsets" "$statefulset_data" "$step_name_statefulset_post" "STATEFULSET" "$resource_prefix-statefulset"; then
         post_success=true
-        # 실제 HTTP 응답 코드 사용
         post_http_code="$LAST_HTTP_CODE"
-        
-
+        vl_log_step_pass "$step_name_statefulset_post"
     else
-        # 실패 정보 수집
         post_http_code="$LAST_FAILURE_HTTP_CODE"
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         ((failure_count++))
+        vl_log_step_fail "$step_name_statefulset_post" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     
-    # StatefulSet 생성 후 15초 대기
-    echo -e "  ⏳ StatefulSet 생성 후 command 수행 및 PVC 생성 될 때까지 15초 대기...\n"
-    sleep 15s
-
-    # Step 9-2: StatefulSet 확인
     echo ""
     local step_name_statefulset_get="9-2. [AT-VLA-S02-021] StatefulSet 확인 (GET)"
-    start_step_timer "$step_name_statefulset_get"
-    echo "  $step_name_statefulset_get"
+    vl_log_step_open_wait "$step_name_statefulset_get" "StatefulSet 생성 후 command 수행 및 PVC 생성 될 때까지 15초 대기..." 15
     
     local get_response=$(api_get_with_status "/namespaces/$NAMESPACE/statefulsets/$resource_prefix-statefulset" "$step_name_statefulset_get")
     parse_api_response "$get_response"
@@ -1376,12 +1362,14 @@ scenario_2_batch_jobs_create() {
     echo ""
     if [[ "$get_success_field" == "true" ]]; then
         get_success=true
-        echo "      ✅ StatefulSet 생성 확인 완료: $resource_prefix-statefulset"
+        echo "    ✅ StatefulSet 생성 확인 완료: $resource_prefix-statefulset"
+        vl_log_step_pass "$step_name_statefulset_get"
     else
-        echo "      ⚠️  StatefulSet 생성 확인 실패"
+        echo "    ⚠️  StatefulSet 생성 확인 실패"
         get_success=false
         record_failure "$step_name_statefulset_get" "$http_code" "$response_body"
         ((failure_count++))
+        vl_log_step_fail "$step_name_statefulset_get" "$http_code" "StatefulSet 생성 확인 실패"
     fi
     
     echo ""
@@ -1395,6 +1383,7 @@ scenario_2_batch_jobs_create() {
     
     # Step 9-3: StatefulSet에 의해 생성된 Pod 확인
     local step_name_statefulset_pods="9-3. [AT-VLA-S02-022] StatefulSet에 의해 생성된 Pod 확인"
+    vl_log_step_open "$step_name_statefulset_pods"
     start_step_timer "$step_name_statefulset_pods"
     
     
@@ -1409,9 +1398,16 @@ scenario_2_batch_jobs_create() {
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S')
     
+    if [[ "$pod_check_success" == "true" ]]; then
+        vl_log_step_pass "$step_name_statefulset_pods"
+    else
+        vl_log_step_fail "$step_name_statefulset_pods" "$pods_http_code" "StatefulSet Pod 확인 실패"
+    fi
+    
     # Step 9-4: StatefulSet에 의해 생성된 PVC 확인
     echo ""
     local step_name_statefulset_pvcs="9-4. [AT-VLA-S02-023] StatefulSet에 의해 생성된 PVC 확인"
+    vl_log_step_open "$step_name_statefulset_pvcs"
     start_step_timer "$step_name_statefulset_pvcs"
     
     # StatefulSet에 의해 생성된 PVC 확인 (함수 사용)
@@ -1425,37 +1421,36 @@ scenario_2_batch_jobs_create() {
     
     local timestamp_step=$(date '+%Y-%m-%d %H:%M:%S')
     
+    if [[ "$pvc_check_success" == "true" ]]; then
+        vl_log_step_pass "$step_name_statefulset_pvcs"
+    else
+        vl_log_step_fail "$step_name_statefulset_pvcs" "$pvcs_http_code" "StatefulSet PVC 확인 실패"
+    fi
+    
     # 9단계: StatefulSet 생성 - POST, GET, Pod GET, PVC GET 모두 성공해야 성공
     echo ""
     if [[ "$statefulset_post_success" == "true" && "$statefulset_get_success" == "true" && "$pod_check_success" == "true" && "$pvc_check_success" == "true" ]]; then
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pvcs_http_code" "" "$timestamp_step"
         ((stage_success_count++))
-        echo "  🎉 9단계 완료: StatefulSet 생성 성공!"
-        echo ""
-
         if [[ -n "$pvc_names" ]]; then
             echo "  📦 생성된 PVC: $pvc_names"
-            # PVC 이름을 ids.env에 추가
             add_pvc_names_to_ids "$pvc_names" "$resource_prefix"
         fi
+        vl_log_phase_pass
     else
         ((failure_count++))
         local error_message="StatefulSet POST, StatefulSet GET, Pod GET, PVC GET 중 하나 이상 실패"
         record_failure "$step_name" "$pvcs_http_code" "$error_message"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pvcs_http_code" "$error_message" "$timestamp_step"
-        echo "  ⚠️  9단계 실패: StatefulSet 생성 실패"
-        
         # 9단계가 실패하더라도 PVC가 생성되었다면 ids.env에 추가
         if [[ -n "$pvc_names" ]]; then
             add_pvc_names_to_ids "$pvc_names" "$resource_prefix"
         fi
+        vl_log_phase_fail
     fi
     
-    echo ""
-    echo "--------------------------------------------------"
-    echo ""
-    
+    vl_log_phase_sep
     # =============================================================================
     # 시나리오 완료
     # =============================================================================
@@ -1464,7 +1459,7 @@ scenario_2_batch_jobs_create() {
     local stage_failure_count=$((stage_count - stage_success_count))
 
     echo ""
-    echo "=================================================="
+    ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
     echo "✅ 생성된 리소스들:"
     echo " * PV1: $resource_prefix-pv1"
     echo " * PV2: $resource_prefix-pv2"

@@ -9,6 +9,8 @@ PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 # 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 # 템플릿 디렉토리(필요 시 사용)
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s10"
@@ -18,10 +20,10 @@ TEMPLATE_DIR="$PROJECT_ROOT/templates/s10"
 # =============================================================================
 scenario_10_confirm_gpu_cluster_prereq() {
 	echo ""
-	echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+	ui_divider thick --color cyan
 	echo -e "${CYAN}[사전 확인] 시나리오 10 — GPU 클러스터${NC}"
 	echo -e "${CYAN} 본 시나리오는 GPU cluster 가 구축되어야 진행할 수 있습니다.${NC}"
-	echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+	ui_divider thick --color cyan
 	echo ""
 	echo "  ① GPU cluster가 구축되어 있나요?"
 	read -r -p "      → y/n: " _gpu_q
@@ -55,20 +57,16 @@ scenario_10_gpu_pod_load_create() {
 	fi
 
 	echo -e "\n >> 본 TC는 gpu cluster의 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
-	echo ""
-	echo "=================================================="
-	echo ""
+    vl_log_phase_sep
 
 	# =============================================================================
 	# 0. 클러스터 목록 조회 및 선택
 	# =============================================================================
-	echo "📋 0. 클러스터 목록 조회"
-	echo ""
+	vl_log_phase_header "0. 클러스터 목록 조회"
 
 	((step_count++))
 	local step_name="0-1. 클러스터 목록 조회 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 
 	# X-Provider-Id 헤더 없이 전체 클러스터 목록 조회
 	local saved_provider_id="$X_PROVIDER_ID"
@@ -102,6 +100,7 @@ scenario_10_gpu_pod_load_create() {
 			echo "  ⚠️  조회된 클러스터가 없습니다."
 			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$cl_code" "No clusters found" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			record_failure "$step_name" "$cl_code" "No clusters found"
+			vl_log_step_fail "$step_name" "$cl_code" "No clusters found"
 			((failure_count++))
 			end_logging
 			return 1
@@ -136,30 +135,28 @@ scenario_10_gpu_pod_load_create() {
 		echo "  ✅ 선택된 클러스터: $selected_cluster_name (providerId: ${selected_cluster_provider_id:-없음})"
 
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$cl_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		echo -e "\n  🎉 0. 클러스터 목록 조회 완료"
+		vl_log_step_pass "$step_name"
+		vl_log_phase_pass "0"
 		((success_count++))
 	else
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$cl_code" "$cl_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		record_failure "$step_name" "$cl_code" "$cl_body"
-		echo -e "\n  ❌ 0. 클러스터 목록 조회 실패"
+		vl_log_step_fail "$step_name" "$cl_code" "$cl_body"
+		vl_log_phase_fail "0"
 		((failure_count++))
 		end_logging
 		return 1
 	fi
-	echo ""
-	echo "--------------------------------------------------"
-		echo ""
+    vl_log_phase_sep
 
 	# =============================================================================
 	# 1. (BQA-T1519) gpu 리소스 확인
 	# =============================================================================
-	echo "📋 1. (BQA-T1519) gpu 리소스 확인"
-	echo ""
+	vl_log_phase_header "1. (BQA-T1519) gpu 리소스 확인"
 
 	((step_count++))
 	local step_name="1-1. gpu 리소스 확인 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 
 	# 선택된 클러스터의 providerId로 헤더 교체 후 호출
 	local saved_provider_id="$X_PROVIDER_ID"
@@ -219,34 +216,32 @@ scenario_10_gpu_pod_load_create() {
 
 		if [[ "$step_pass" == "true" ]]; then
 			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$ds_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo -e "\n  🎉 1. gpu 리소스 확인 완료 (조회됨, running)"
+			vl_log_step_pass "$step_name"
+			vl_log_phase_pass "1"
 			((success_count++))
 		else
 			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$ds_code" "$fail_reason" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			record_failure "$step_name" "$ds_code" "$fail_reason"
-			echo -e "\n  ❌ 1. gpu 리소스 확인 실패 - $fail_reason"
+			vl_log_step_fail "$step_name" "$ds_code" "$fail_reason"
+			vl_log_phase_fail "1"
 			((failure_count++))
 		fi
 	else
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$ds_code" "$ds_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		record_failure "$step_name" "$ds_code" "$ds_body"
-		echo -e "\n  ❌ 1. gpu 리소스 확인 실패 (API 오류)"
+		vl_log_step_fail "$step_name" "$ds_code" "$ds_body"
+		vl_log_phase_fail "1"
 		((failure_count++))
 	fi
-	echo ""
-	echo "--------------------------------------------------"
-	echo ""
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 2. gpu-operator namespace의 GPU 파드 리스트 조회
 	# =============================================================================
-	echo "📋 2.  gpu-operator namespace의 GPU 파드 리스트 조회"
-	echo ""
+	vl_log_phase_header "2. gpu-operator namespace의 GPU 파드 리스트 조회"
 
 	((step_count++))
 	local step_name="2-1. gpu-operator namespace의 GPU 파드 리스트 조회 (get)"
-	echo "📋 $step_name"
-	start_step_timer "$step_name"
+	vl_log_step_begin "$step_name"
 
 	# 선택된 클러스터의 providerId로 헤더 교체 후 호출
 	local saved_provider_id="$X_PROVIDER_ID"
@@ -310,26 +305,24 @@ scenario_10_gpu_pod_load_create() {
 
 		if [[ "$step_pass" == "true" ]]; then
 			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pod_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			echo -e "\n  🎉 2. gpu-operator namespace의 GPU 파드 리스트 조회 완료 (hasGpu 파드 있음, running)"
+			vl_log_step_pass "$step_name"
+			vl_log_phase_pass "2"
 			((success_count++))
 		else
 			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pod_code" "$fail_reason" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 			record_failure "$step_name" "$pod_code" "$fail_reason"
-			echo -e "\n  ❌ 2. gpu-operator namespace의 GPU 파드 리스트 조회 실패 - $fail_reason"
+			vl_log_step_fail "$step_name" "$pod_code" "$fail_reason"
+			vl_log_phase_fail "2"
 			((failure_count++))
 		fi
 	else
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pod_code" "$pod_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		record_failure "$step_name" "$pod_code" "$pod_body"
-		echo -e "\n  ❌ 2. gpu-operator namespace의 GPU 파드 리스트 조회 실패 (API 오류)"
+		vl_log_step_fail "$step_name" "$pod_code" "$pod_body"
+		vl_log_phase_fail "2"
  		((failure_count++))
 	fi
-	echo ""
-
-	echo "--------------------------------------------------"
-	echo ""
-
-
+    vl_log_phase_sep
 	# =============================================================================
 	# 시나리오 종료 및 요약
 	# ===========================================================================

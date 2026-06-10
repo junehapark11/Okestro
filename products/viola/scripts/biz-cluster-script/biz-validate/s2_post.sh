@@ -240,7 +240,7 @@ if [[ -z "$CRONJOB_NAME" ]]; then
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 1.(INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인"
 
 echo "- 네임스페이스: $NAMESPACE"
@@ -264,7 +264,7 @@ else
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n📋 2.(INT-VLA-025) job 단독 생성 및 실행 - 정상동작"
 
@@ -296,7 +296,7 @@ else
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 
 echo -e "\n📋 3.(INT-VLA-026) job 단독 생성 및 실행 - 실패"
 
@@ -331,7 +331,7 @@ else
 fi
 PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 4. (INT-VLA-027) DaemonSet 생성 및 수정"
 
 # DaemonSet 대상 결정
@@ -347,7 +347,7 @@ collect_daemonset_owned_pods "$NAMESPACE" "$DAEMONSET_NAME"
 DS_POD_COUNT=${#DS_PODS[@]}
 
 echo "Daemonsets & Nodes 확인"
-echo "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+ui_divider light
  kubectl get daemonsets -n "$NAMESPACE" || true
 echo ""
  kubectl get nodes -o wide -n "$NAMESPACE" || true
@@ -398,7 +398,7 @@ else
   echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
 fi
 
-echo "---------------------------------------------------------------------"
+ui_divider light
 echo -e "\n📋 5.(INT-VLA-030) StatefulSet 데이터 유지 확인"
 
 # StatefulSet 대상/라벨 결정

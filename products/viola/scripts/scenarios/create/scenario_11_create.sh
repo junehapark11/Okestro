@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
 
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s11"
 
@@ -16,11 +18,11 @@ TEMPLATE_DIR="$PROJECT_ROOT/templates/s11"
 # =============================================================================
 scenario_11_confirm_prereq() {
   echo ""
-  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────────────────${NC}"
+  ui_divider thin --color yellow
   echo -e "${YELLOW}[사전 확인] 시나리오 11 — 고객사 CSI · Harbor MariaDB 이미지${NC}\n"
   echo -e "${YELLOW} >> 본 시나리오는 (1) 고객사 선택 CSI Driver or NFS CSI Driver 서버"
   echo -e "                  (2) Harbor에 bitnami-mariadb 이미지가 사전 준비되어 있어야 합니다."
-  echo -e "${YELLOW}──────────────────────────────────────────────────────────────────────────────────${NC}"
+  ui_divider thin --color yellow
   echo ""
   echo "  ① 클러스터에 NFS CSI Driver(nfs.csi.k8s.io) 혹은 고객사가 선택한 CSI Driver가 설치되어 있나요?"
   read -r -p "      → y/n: " _q1
@@ -39,35 +41,14 @@ scenario_11_confirm_prereq() {
 
   if [[ ("$_n1" == "y" || "$_n1" == "yes") && ("$_n2" == "y" || "$_n2" == "yes") && ("$_n3" == "y" || "$_n3" == "yes") ]]; then
     echo -e "  ${GREEN} ✓ 사전 확인 완료${NC}\n"
-    echo -e "--------------------------------------------------------------------------------\n"
+    ui_divider thin
+    echo ""
     return 0
   fi
   echo -e "${RED}❌ 사전 확인: 세 항목 모두 y(또는 yes)여야 진행 가능합니다.${NC}"
-  echo -e "-------------------------------------------------------------------------------\n"
+  ui_divider thin
+  echo ""
   return 1
-}
-
-# =============================================================================
-# StorageClass GET 응답 요약 출력 (인자: 전체 JSON 본문)
-# — scen11_select_storageclass 상세 조회 / 수동 이름 입력 후 조회에서 사용
-# =============================================================================
-scen11_print_storageclass_get_body() {
-  local _b="${1:-}"
-  [[ -z "$_b" ]] && return 1
-  echo "    - name              : $(echo "$_b" | jq -r '.data.data.metadata.name // "-"')"
-  echo "    - provisioner       : $(echo "$_b" | jq -r '.data.data.provisioner // "-"')"
-  echo "    - server            : $(echo "$_b" | jq -r '.data.data.parameters.server // "-"')"
-  echo "    - share             : $(echo "$_b" | jq -r '.data.data.parameters.share // "-"')"
-  echo "    - reclaimPolicy     : $(echo "$_b" | jq -r '.data.data.reclaimPolicy // "-"')"
-  echo "    - volumeBindingMode : $(echo "$_b" | jq -r '.data.data.volumeBindingMode // "-"')"
-  echo "    - parameters        :"
-  local _pl
-  _pl=$(echo "$_b" | jq -r '.data.data.parameters // {} | to_entries[] | "       \(.key): \(.value)"' 2>/dev/null)
-  if [[ -n "$_pl" ]]; then
-    printf '%s\n' "$_pl"
-  else
-    echo "       (없음)"
-  fi
 }
 
 # =============================================================================
@@ -118,7 +99,7 @@ scen11_select_storageclass() {
         dcode="$API_PARSE_HTTP_CODE"
         dok=$(echo "$dbody" | jq -r '.success // empty' 2>/dev/null)
         if [[ "$dcode" =~ ^(200|201|202)$ && "$dok" == "true" ]]; then
-          scen11_print_storageclass_get_body "$dbody"
+          print_storageclass_details_from_body "$dbody" "full"
         else
           echo "    ⚠️  StorageClass 상세 GET 실패 또는 success 아님 (HTTP $dcode)"
         fi
@@ -144,6 +125,8 @@ scen11_select_storageclass() {
 # =============================================================================
 scen11_confirm_image() {
   echo ""
+  ui_divider thin
+  echo ""
   echo "  🖼  MariaDB 이미지 기본값:"
   echo "     · registry   : $IMAGE_REGISTRY"
   echo "     · repository : $IMAGE_REPOSITORY"
@@ -164,7 +147,8 @@ scen11_confirm_image() {
     export IMAGE_TAG_UPGRADE="${_iu:-$IMAGE_TAG_UPGRADE}"
   fi
   echo -e "    ✓ $IMAGE_REGISTRY/$IMAGE_REPOSITORY:$IMAGE_TAG_INITIAL → $IMAGE_TAG_UPGRADE\n"
-  echo -e "-------------------------------------------------------------------------------\n"
+  ui_divider thin
+  echo ""
 }
 
 # =============================================================================
@@ -210,7 +194,7 @@ scen11_wait_sts_ready() {
   local interval=15
   local elapsed=0
   local ready=false
-  echo "  ⏰ StatefulSet Ready 대기 (최대 ${timeout_sec}s)..."
+  vl_log_wait "StatefulSet Ready 대기 (최대 ${timeout_sec}s)"
   while (( elapsed < timeout_sec )); do
     local gresp gbody ready_cnt desired
     gresp=$(api_get_with_status "/namespaces/$NAMESPACE/statefulsets/$STATEFULSET_NAME" "$label - 상태 조회")
@@ -262,7 +246,7 @@ scen11_wait_job_succeeded() {
         return 0
       fi
     fi
-    echo "   ⏳ Job 대기 중... (${elapsed}s / ${timeout_sec}s)"
+    vl_log_wait "Job 대기 중... (${elapsed}s / ${timeout_sec}s)"
     sleep "$interval"
     elapsed=$((elapsed + interval))
   done
@@ -347,37 +331,37 @@ scenario_11_csi_mariadb_create() {
   # --- Stage 1: INT-VLA-113 사전 환경 확인
   major_total=$((major_total+1))
   if scen11_1; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 2: INT-VLA-114 Secret 생성
   major_total=$((major_total+1))
   if scen11_2; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 3: (INT-VLA-115) 사전 생성 고객사 CSI StorageClass 확인 (API POST 생성은 생략)
   major_total=$((major_total+1))
   if scen11_3; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 4: INT-VLA-116 Headless Service 생성
   major_total=$((major_total+1))
   if scen11_4; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 5: 5-1~5-4 → AT-VLA-S11-011 ~ AT-VLA-S11-014 (s11_auto_mat.tsv)
   major_total=$((major_total+1))
   if scen11_5; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 6: INT-VLA-119 이미지 업그레이드 (PUT)
   major_total=$((major_total+1))
   if scen11_7; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # --- Stage 7: INT-VLA-120 이미지 원복 (PUT)
   major_total=$((major_total+1))
   if scen11_8; then major_ok=$((major_ok+1)); fi
-  echo ""; echo "--------------------------------------------------"; echo ""
+    vl_log_phase_sep
 
   # =============================================================================
   # 시나리오 종료 및 요약
@@ -387,7 +371,7 @@ scenario_11_csi_mariadb_create() {
   local scenario_duration=$(end_scenario_timer "$scenario_name")
 
   echo ""
-  echo "=================================================="
+  ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
   echo "✅ 생성된 리소스들:"
   echo "  - STORAGE_CLASS_NAME    : $STORAGE_CLASS_NAME"
   echo "  - SECRET_NAME           : $SECRET_NAME"
@@ -397,7 +381,7 @@ scenario_11_csi_mariadb_create() {
   echo "  - STATEFULSET_NAME      : $STATEFULSET_NAME"
   echo "  - SQL_CHECK_JOB_NAME    : $SQL_CHECK_JOB_NAME "
   echo ""
-  echo "=================================================="
+  ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 
   print_scenario_result "$scenario_name" "$scenario_duration" "$total_stages" "$major_ok" "$failure_stages"
 
@@ -417,24 +401,24 @@ scenario_11_csi_mariadb_create() {
 # Stage 1: INT-VLA-113 사전 환경 확인 + NFS StorageClass 목록 선택
 # =============================================================================
 scen11_1(){
-  echo -e "📋 1. (INT-VLA-113) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백1] 고객사 csi storageclass 설치 확인 - 환경 준비\n"
+  vl_log_phase_header "1.(INT-VLA-113) 고객사 csi storageclass 설치 확인 - 환경 준비"
   local stage_ok=true
 
   ((step_count++))
   local step_name="1-1. [AT-VLA-S11-002][AT-VLA-S11-003] 고객사 csi storageclass 설치 확인 - 환경 준비"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   if scen11_select_storageclass; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo "  🎉 $step_name 완료"
+    vl_log_step_pass "$step_name"
   else
     ((failure_count++))
     stage_ok=false
     local err_msg="고객사 csi storageclass 설치 확인 실패 (scen11_select_storageclass fail)"
     record_failure "$step_name" "" "$err_msg"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    vl_log_step_fail "$step_name" "" "$err_msg"
   fi
 
   echo ""
@@ -442,10 +426,10 @@ scen11_1(){
     if [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
       save_resource_id "STORAGE_CLASS" "$STORAGE_CLASS_NAME"
     fi
-    echo " 🎉 1단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 1] 고객사 csi storageclass 설치 확인 - 환경 준비"
+    vl_log_phase_pass "1" "고객사 csi storageclass 설치 확인 - 환경 준비"
     return 0
   else
-    echo " ❌ 1단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 1] 고객사 csi storageclass 설치 확인 - 환경 준비 실패"
+    vl_log_phase_fail "1" "고객사 csi storageclass 설치 확인 - 환경 준비 실패"
     return 1
   fi
 }
@@ -454,36 +438,33 @@ scen11_1(){
 # Stage 2: INT-VLA-114 Mariadb Secret 생성
 # =============================================================================
 scen11_2(){
-  echo -e "📋 2. (INT-VLA-114) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 2] Mariadb를 위한 secret 생성 \n"
+  vl_log_phase_header "2.(INT-VLA-114) Mariadb를 위한 secret 생성"
   local stage_ok=true
   echo ""
 
   ((step_count++))
   local step_name="2-1. [AT-VLA-S11-004] Secret 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   local body
   body=$(envsubst < "$TEMPLATE_DIR/secret.json")
   if call_api_post_with_parsing "/namespaces/$NAMESPACE/secrets" "$body" "$step_name" "SECRET" "$SECRET_NAME"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "  🎉 $step_name 완료\n"
+    vl_log_step_pass "$step_name"
   else
     ((failure_count++))
     stage_ok=false
     record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "  ❌ $step_name 실패\n"
+    vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
   fi
   echo ""
 
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="2-2. [AT-VLA-S11-005] Secret 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
-    echo -e "  ⏳ Secret 확인 대기 중...\n"
+    vl_log_step_open_wait "$step_name" "Secret 확인 대기 중..." 0
     local gresp gbody gcode gok
     gresp=$(api_get_with_status "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" "$step_name")
     parse_api_response "$gresp"
@@ -506,22 +487,22 @@ scen11_2(){
       fi
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
       ((failure_count++))
       stage_ok=false
       record_failure "$step_name" "$gcode" "$gbody"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "$gbody" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "$gcode" "$gbody"
     fi
   fi
 
   echo ""
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 2단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 2] Mariadb를 위한 secret 생성"
+    vl_log_phase_pass "2" "Mariadb를 위한 secret 생성"
     return 0
   else
-    echo " ❌ 2단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 2] Mariadb를 위한 secret 생성 실패"
+    vl_log_phase_fail "2" "Mariadb를 위한 secret 생성 실패"
     return 1
   fi
 }
@@ -531,7 +512,7 @@ scen11_2(){
 # 사전 생성된 고객사 CSI StorageClass 존재 여부만 GET으로 확인한다 (major_total/major_ok 집계에 포함).
 # =============================================================================
 scen11_3(){
-  echo -e "📋 3. (INT-VLA-115) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] 고객사에서 사용하는 csi 기반 storageclass 생성\n"
+  vl_log_phase_header "3.(INT-VLA-115) 고객사에서 사용하는 csi 기반 storageclass 생성"
   echo -e "  >> ℹ️  API POST 생성은 생략합니다. (INT-VLA-113)에서 선택한 StorageClass($STORAGE_CLASS_NAME)를 GET으로 확인합니다.\n"
   local stage_ok=true
 
@@ -542,8 +523,7 @@ scen11_3(){
 
   ((step_count++))
   local step_name="3-1. [AT-VLA-S11-006] 사전 생성 StorageClass 확인 (GET): $STORAGE_CLASS_NAME"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
   local gresp gbody gcode gok
   gresp=$(api_get_with_status "/storage-class/$STORAGE_CLASS_NAME" "$step_name")
   parse_api_response "$gresp"
@@ -552,24 +532,24 @@ scen11_3(){
   gok=$(echo "$gbody" | jq -r '.success // empty' 2>/dev/null)
   if [[ "$gcode" =~ ^(200|201|202)$ && "$gok" == "true" ]]; then
     echo "  · 3-1 StorageClass GET 요약 (재검증):"
-    scen11_print_storageclass_get_body "$gbody"
+    print_storageclass_details_from_body "$gbody" "full"
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  🎉 $step_name 완료\n"
+    vl_log_step_pass "$step_name"
   else
     ((failure_count++))
     stage_ok=false
     record_failure "$step_name" "$gcode" "$gbody"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "$gbody" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  ❌ $step_name 실패\n"
+    vl_log_step_fail "$step_name" "$gcode" "$gbody"
   fi
   echo ""
 
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 3단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] 사전 생성 StorageClass 확인"
+    vl_log_phase_pass "3" "사전 생성 StorageClass 확인"
     return 0
   fi
-  echo " ❌ 3단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 3] StorageClass 확인 실패"
+  vl_log_phase_fail "3" "StorageClass 확인 실패"
   return 1
 }
 
@@ -581,20 +561,19 @@ scen11_4_create_single_service(){
   local template_file="$2"
   local svc_name="$3"
   local resource_key="${4:-SERVICE}"
-  echo "📋 $step_label"
-  start_step_timer "$step_label"
+  vl_log_step_begin "$step_label"
   local body
   body=$(envsubst < "$TEMPLATE_DIR/$template_file")
   if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body" "$step_label" "$resource_key" "$svc_name"; then
     ((success_count++))
     record_step_result "$step_label" "true" "$(end_step_timer "$step_label")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  🎉 $step_label 완료\n"
+    vl_log_step_pass "$step_label"
     return 0
   else
     ((failure_count++))
     record_failure "$step_label" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     record_step_result "$step_label" "false" "$(end_step_timer "$step_label")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  ❌ $step_label 실패\n"
+    vl_log_step_fail "$step_label" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     return 1
   fi
 }
@@ -602,8 +581,7 @@ scen11_4_create_single_service(){
 scen11_4_get_single_service(){
   local step_label="$1"
   local svc_name="$2"
-  echo "📋 $step_label"
-  start_step_timer "$step_label"
+  vl_log_step_begin "$step_label"
   local gresp gbody gcode gok
   gresp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$svc_name" "$step_label")
   parse_api_response "$gresp"
@@ -617,19 +595,19 @@ scen11_4_get_single_service(){
     echo "   - ports             : $(echo "$gbody" | jq -r '[(.data.data.spec.ports // .data.spec.ports // [])[] | "\(.name)/\(.port)/\(.protocol)"] | join(", ")')"
     ((success_count++))
     record_step_result "$step_label" "true" "$(end_step_timer "$step_label")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  🎉 $step_label 완료\n"
+    vl_log_step_pass "$step_label"
     return 0
   else
     ((failure_count++))
     record_failure "$step_label" "$gcode" "$gbody"
     record_step_result "$step_label" "false" "$(end_step_timer "$step_label")" "$gcode" "$gbody" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  ❌ $step_label 실패\n"
+    vl_log_step_fail "$step_label" "$gcode" "$gbody"
     return 1
   fi
 }
 
 scen11_4(){
-  echo -e "📋 4. (INT-VLA-116) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 4] MariaDB(bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증1 - service 생성 \n"
+  vl_log_phase_header "4.(INT-VLA-116) MariaDB StatefulSet 배포/초기 접속 검증1 - service 생성"
   local stage_ok=true
   echo ""
 
@@ -668,10 +646,10 @@ scen11_4(){
   fi
 
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 4단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 4] MariaDB(bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증1 - service 생성"
+    vl_log_phase_pass "4" "MariaDB StatefulSet 배포/초기 접속 검증1 - service 생성"
     return 0
   else
-    echo " ❌ 4단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 4] MariaDB(bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증1 - service 생성 실패"
+    vl_log_phase_fail "4" "MariaDB StatefulSet 배포/초기 접속 검증1 - service 생성 실패"
     return 1
   fi
 }
@@ -680,36 +658,33 @@ scen11_4(){
 # Stage 5: ConfigMap(5-1·5-2) + StatefulSet(5-3·5-4) — AT-VLA-S11-011~014 각 단계 1:1
 # =============================================================================
 scen11_5(){
-  echo -e "📋 5. (INT-VLA-117) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 5] MariaDB((bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증2 - statefulset 생성 \n"
+  vl_log_phase_header "5.(INT-VLA-117) MariaDB StatefulSet 배포/초기 접속 검증2 - statefulset 생성"
   local stage_ok=true
   echo ""
 
   ((step_count++))
   local step_name="5-1. [AT-VLA-S11-011] 데이터 지속성 검증용 ConfigMap 생성 (POST)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   local body
   body=$(envsubst < "$TEMPLATE_DIR/configmap.json")
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/configmaps" "$body" "$step_name" "CONFIGMAP" "$CONFIGMAP_NAME"; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
     ((failure_count++))
     stage_ok=false
     record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  ❌ $step_name 실패\n"
+    vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
   fi
   echo ""
 
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="5-2. [AT-VLA-S11-012] ConfigMap 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
-    echo -e "  ⏳ ConfigMap 확인 대기 중...\n"
+    vl_log_step_open_wait "$step_name" "ConfigMap 확인 대기 중..." 0
     local gresp gbody gcode gok
     gresp=$(api_get_with_status "/namespaces/$NAMESPACE/configmaps/$CONFIGMAP_NAME" "$step_name")
     parse_api_response "$gresp"
@@ -724,13 +699,13 @@ scen11_5(){
       echo "    - data keys     : $(echo "$gbody" | jq -c '(.data.data.data // .data.data // {}) | keys' 2>/dev/null)"
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$gcode" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
       ((failure_count++))
       stage_ok=false
       record_failure "$step_name" "$gcode" "$gbody"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$gcode" "$gbody" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "$gcode" "$gbody"
     fi
     echo ""
   fi
@@ -738,20 +713,20 @@ scen11_5(){
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="5-3. [AT-VLA-S11-013] StatefulSet 생성 (POST, tag=$IMAGE_TAG_INITIAL)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
 
     export IMAGE_TAG="$IMAGE_TAG_INITIAL"
     body=$(envsubst < "$TEMPLATE_DIR/statefulset.json")
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/statefulsets" "$body" "$step_name" "STATEFULSET" "$STATEFULSET_NAME"; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
       ((failure_count++))
       stage_ok=false
       record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+      vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     echo ""
   fi
@@ -759,8 +734,7 @@ scen11_5(){
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="5-4. [AT-VLA-S11-014] StatefulSet Pod Ready 대기 및 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     if scen11_wait_sts_ready "$step_name" 300; then
       local g2resp g2body cur_tag
       g2resp=$(api_get_with_status "/namespaces/$NAMESPACE/statefulsets/$STATEFULSET_NAME" "$step_name - 이미지 확인")
@@ -772,14 +746,14 @@ scen11_5(){
       if [[ "$cur_tag" == *"mariadb:$IMAGE_TAG_INITIAL" ]] || [[ "$cur_tag" == *"$IMAGE_REPOSITORY:$IMAGE_TAG_INITIAL" ]]; then
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  🎉 $step_name 완료 (이미지 mariadb:$IMAGE_TAG_INITIAL 일치)\n"
+        vl_log_step_pass "$step_name"
       else
         ((failure_count++))
         stage_ok=false
         local err_msg="예상 이미지(mariadb:$IMAGE_TAG_INITIAL 또는 $IMAGE_REPOSITORY:$IMAGE_TAG_INITIAL)와 실제 불일치: $cur_tag"
         record_failure "$step_name" "" "$err_msg"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  ❌ $step_name 실패 (이미지 검증)\n"
+        vl_log_step_fail "$step_name" "" "$err_msg"
       fi
     else
       ((failure_count++))
@@ -787,16 +761,16 @@ scen11_5(){
       local err_msg="StatefulSet Pod Ready 타임아웃"
       record_failure "$step_name" "" "$err_msg"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "" "$err_msg"
     fi
   fi
 
   echo ""
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 5단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 5] MariaDB((bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증2 - statefulset 생성 완료"
+    vl_log_phase_pass "5" "MariaDB StatefulSet 배포/초기 접속 검증2 - statefulset 생성 완료"
     return 0
   fi
-  echo " ❌ 5단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 5] MariaDB((bitnami-mariadb_11.8.2-debian-12-r5) StatefulSet 배포 및 초기 접속 검증2 - statefulset 생성 실패"
+  vl_log_phase_fail "5" "MariaDB StatefulSet 배포/초기 접속 검증2 - statefulset 생성 실패"
   return 1
 }
 
@@ -804,35 +778,31 @@ scen11_5(){
 # Stage 6: INT-VLA-119 [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드(예: bitnami-mariadb_11.8.2-debian-12-r5 → bitnami-mariadb_11.8.3-debian-12-r0)
 # =============================================================================
 scen11_7(){
-  echo -e "📋 6. (INT-VLA-119) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드 ($IMAGE_TAG_INITIAL → $IMAGE_TAG_UPGRADE) \n"
+  vl_log_phase_header "6.(INT-VLA-119) MariaDB 이미지 업그레이드 ($IMAGE_TAG_INITIAL -> $IMAGE_TAG_UPGRADE)"
   local stage_ok=true
   echo ""
 
   ((step_count++))
   local step_name="6-1. [AT-VLA-S11-016] StatefulSet 이미지 업그레이드 (PUT, tag=$IMAGE_TAG_UPGRADE)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   if scen11_put_statefulset_image "$IMAGE_TAG_UPGRADE" "$step_name"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  🎉 $step_name 완료\n"
+    vl_log_step_pass "$step_name"
   else
     ((failure_count++))
     stage_ok=false
     record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "\n  ❌ $step_name 실패\n"
+    vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
   fi
   echo ""
 
   if [[ "$stage_ok" == true ]]; then
-    echo -e "⏰ Pod 재시작 및 이미지 Pull 대기...\n"
-    sleep 30
     ((step_count++))
     local step_name="6-2. [AT-VLA-S11-017] 업그레이드 후 StatefulSet Ready 및 이미지 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_open_wait "$step_name" "Pod 재시작 및 이미지 Pull 대기..." 30
     if scen11_wait_sts_ready "$step_name" 360; then
       local gresp gbody cur_tag
       gresp=$(api_get_with_status "/namespaces/$NAMESPACE/statefulsets/$STATEFULSET_NAME" "$step_name - 이미지 확인")
@@ -843,14 +813,14 @@ scen11_7(){
       if [[ "$cur_tag" == *"$IMAGE_TAG_UPGRADE" ]]; then
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  🎉 $step_name 완료\n"
+        vl_log_step_pass "$step_name"
       else
         ((failure_count++))
         stage_ok=false
         local err_msg="예상 태그($IMAGE_TAG_UPGRADE)와 실제 이미지($cur_tag) 불일치"
         record_failure "$step_name" "" "$err_msg"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  ❌ $step_name 실패\n"
+        vl_log_step_fail "$step_name" "" "$err_msg"
       fi
     else
       ((failure_count++))
@@ -858,26 +828,26 @@ scen11_7(){
       local err_msg="업그레이드 후 Ready 타임아웃"
       record_failure "$step_name" "" "$err_msg"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+      vl_log_step_fail "$step_name" "" "$err_msg"
     fi
   fi
 
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="6-3. [AT-VLA-S11-018] Job을 통한 신규 data 생성 (POST)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local job_body
     job_body=$(envsubst < "$TEMPLATE_DIR/job_sql_post_upgrade.json")
     if call_api_post_with_parsing "/namespaces/$NAMESPACE/jobs" "$job_body" "$step_name" "SQL_CHECK_JOB" "$SQL_CHECK_JOB_NAME"; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
       ((failure_count++))
       stage_ok=false
       record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     fi
     echo ""
   fi
@@ -885,28 +855,27 @@ scen11_7(){
   if [[ "$stage_ok" == true ]]; then
     ((step_count++))
     local step_name="6-4. [AT-VLA-S11-019] SQL Job 완료 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     if scen11_wait_job_succeeded "$step_name" "$SQL_CHECK_JOB_NAME" 300 10; then
       ((success_count++))
       record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "  🎉 $step_name 완료\n"
+      vl_log_step_pass "$step_name"
     else
       ((failure_count++))
       stage_ok=false
       local err_msg="SQL 검증 Job 미완료 또는 Failed"
       record_failure "$step_name" "" "$err_msg"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "" "$err_msg"
     fi
   fi
 
   echo ""
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 6단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드 ($IMAGE_TAG_INITIAL → $IMAGE_TAG_UPGRADE)"
+    vl_log_phase_pass "6" "MariaDB 이미지 업그레이드"
     return 0
   fi
-  echo " ❌ 6단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 7] MariaDB 이미지 업그레이드 ($IMAGE_TAG_INITIAL → $IMAGE_TAG_UPGRADE) 실패"
+  vl_log_phase_fail "6" "MariaDB 이미지 업그레이드 실패"
   return 1
 }
 
@@ -914,35 +883,31 @@ scen11_7(){
 # Stage 7: INT-VLA-120 이미지 원복 (PUT, initial tag)
 # =============================================================================
 scen11_8(){
-  echo -e "📋 7. (INT-VLA-120) [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 8] MariaDB 이미지 원복 ($IMAGE_TAG_UPGRADE → $IMAGE_TAG_INITIAL) \n"
+  vl_log_phase_header "7.(INT-VLA-120) MariaDB 이미지 원복 ($IMAGE_TAG_UPGRADE -> $IMAGE_TAG_INITIAL)"
   local stage_ok=true
   echo ""
 
   ((step_count++))
   local step_name="7-1. [AT-VLA-S11-021] StatefulSet 이미지 원복 (PUT, tag=$IMAGE_TAG_INITIAL)"
-  echo "📋 $step_name"
-  start_step_timer "$step_name"
+  vl_log_step_begin "$step_name"
 
   if scen11_put_statefulset_image "$IMAGE_TAG_INITIAL" "$step_name"; then
     ((success_count++))
     record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "  🎉 $step_name 완료\n"
+    vl_log_step_pass "$step_name"
   else
     ((failure_count++))
     stage_ok=false
     record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    echo -e "  ❌ $step_name 실패\n"
+    vl_log_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
   fi
   echo ""
 
   if [[ "$stage_ok" == true ]]; then
-    echo "⏰ Pod 재시작 및 이미지 Pull 대기..."
-    sleep 30
     ((step_count++))
     local step_name="7-2. [AT-VLA-S11-022] 원복 후 StatefulSet Ready 및 이미지 확인 (GET)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_open_wait "$step_name" "Pod 재시작 및 이미지 Pull 대기..." 30
     if scen11_wait_sts_ready "$step_name" 360; then
       local gresp gbody cur_tag
       gresp=$(api_get_with_status "/namespaces/$NAMESPACE/statefulsets/$STATEFULSET_NAME" "$step_name - 이미지 확인")
@@ -953,14 +918,14 @@ scen11_8(){
       if [[ "$cur_tag" == *"$IMAGE_TAG_INITIAL" ]]; then
         ((success_count++))
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  🎉 $step_name 완료\n"
+        vl_log_step_pass "$step_name"
       else
         ((failure_count++))
         stage_ok=false
         local err_msg="예상 태그($IMAGE_TAG_INITIAL)와 실제 이미지($cur_tag) 불일치"
         record_failure "$step_name" "" "$err_msg"
         record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo -e "\n  ❌ $step_name 실패\n"
+        vl_log_step_fail "$step_name" "" "$err_msg"
       fi
     else
       ((failure_count++))
@@ -968,16 +933,16 @@ scen11_8(){
       local err_msg="원복 후 Ready 타임아웃"
       record_failure "$step_name" "" "$err_msg"
       record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "" "$err_msg" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-      echo -e "\n  ❌ $step_name 실패\n"
+      vl_log_step_fail "$step_name" "" "$err_msg"
     fi
   fi
 
   echo ""
   if [[ "$stage_ok" == true ]]; then
-    echo " 🎉 7단계 완료: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 8] MariaDB 이미지 원복 ($IMAGE_TAG_UPGRADE → $IMAGE_TAG_INITIAL)"
+    vl_log_phase_pass "7" "MariaDB 이미지 원복"
     return 0
   else
-    echo " ❌ 7단계 실패: [고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 8] MariaDB 이미지 원복 ($IMAGE_TAG_UPGRADE → $IMAGE_TAG_INITIAL) 실패"
+    vl_log_phase_fail "7" "MariaDB 이미지 원복 실패"
     return 1
   fi
 }

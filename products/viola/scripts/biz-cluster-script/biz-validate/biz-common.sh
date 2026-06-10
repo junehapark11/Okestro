@@ -2,6 +2,18 @@
 # Viola Biz post 공통: ids.env, TC 리포트 경로·망, tc_report 스택, 실행 폴더 스탬프(YYMMDDHHMMSS)
 # 사용 전제: 호출 스크립트에서 PROJECT_ROOT 가 설정되어 있어야 함.
 
+biz_common_ensure_ui() {
+  if declare -f ui_divider >/dev/null 2>&1; then
+    return 0
+  fi
+  local _lib="${LIB_ROOT:-}"
+  [[ -z "$_lib" && -n "${PROJECT_ROOT:-}" ]] && _lib="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/lib"
+  if [[ -f "${_lib}/ui.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "${_lib}/ui.sh"
+  fi
+}
+
 biz_common_source_ids_env() {
   if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
     # shellcheck source=/dev/null
@@ -129,6 +141,7 @@ biz_common_set_run_stamp_from_tc_report_dir() {
 # 인자: 시나리오 id (biz_common_export_tc_report_raw_tsv_for_scenario 와 동일)
 biz_common_post_init_tc_report() {
   local scen="${1:?biz_common_post_init_tc_report: 시나리오 id (1|2|…|abn) 필요}"
+  biz_common_ensure_ui
   biz_common_source_ids_env
   biz_common_export_tc_report_environment
   biz_common_export_tc_report_raw_tsv_for_scenario "$scen"

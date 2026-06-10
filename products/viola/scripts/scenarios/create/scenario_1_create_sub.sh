@@ -87,12 +87,11 @@ s1_run_delete_k8s_after_backup_stage() {
         ((sub++))
         ((step_count++))
         local step_name="15-${sub}. ${resource_type} 삭제 (delete)"
-        echo "📋 $step_name"
-        start_step_timer "$step_name"
+        vl_log_step_begin "$step_name"
 
         if [[ -z "$resource_name" ]]; then
             record_failure "$step_name" "422" "리소스 이름이 정의되지 않음"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "리소스 이름 미정의" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "리소스 이름 미정의" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             echo "  ❌ $resource_type: 이름이 정의되지 않음"
             ok=false
             echo ""
@@ -103,7 +102,7 @@ s1_run_delete_k8s_after_backup_stage() {
         api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
         if [[ -z "$api_endpoint" ]]; then
             record_failure "$step_name" "422" "지원하지 않는 리소스 타입"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "지원하지 않는 리소스 타입" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "지원하지 않는 리소스 타입" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             echo "  ❌ 지원하지 않는 리소스 타입: $resource_type"
             ok=false
             echo ""
@@ -119,11 +118,10 @@ s1_run_delete_k8s_after_backup_stage() {
         if [[ "$check_success" == "true" ]]; then
             echo "  🗑️ $resource_type 삭제 중: $resource_name"
             if delete_single_resource "$resource_type" "$resource_name"; then
-                record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-                echo "  🎉 $step_name 완료"
+                s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             else
                 record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-                record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+                s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
                 echo "  ❌ $step_name 실패"
                 ok=false
             fi
@@ -132,7 +130,7 @@ s1_run_delete_k8s_after_backup_stage() {
             error_message=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.message // empty' 2>/dev/null)
             [[ -z "$error_message" || "$error_message" == "null" ]] && error_message="$resource_type가 존재하지 않음"
             record_failure "$step_name" "$API_PARSE_HTTP_CODE" "$error_message"
-            record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "$error_message" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "$error_message" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             echo "  ❌ $resource_type가 존재하지 않음: $resource_name"
             ok=false
         fi
@@ -198,8 +196,7 @@ s1_run_schedule_backup_flow() {
 
     ((step_count++))
     local step_name="14-1. [AT-VLA-S01-030] 스케줄 백업 생성 (post)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local schedule_ahead_min="${S1_SCHEDULE_AHEAD_MIN:-3}"
     local next_min
     next_min=$(date -d "+${schedule_ahead_min} minutes" +%M 2>/dev/null)
@@ -216,11 +213,10 @@ s1_run_schedule_backup_flow() {
         envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup.json")
     if call_api_post_with_parsing "/management/backup-schedules" "$body_sch" "$step_name" "S1_SCHEDULE_BACKUP_NAME" "$schedule_name"; then
         rewrite_resource_id "S1_SCHEDULE_BACKUP_NAME" "$schedule_name"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료 (cron: $backup_schedule)"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     else
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         stage_ok=false
     fi
 
@@ -229,8 +225,7 @@ s1_run_schedule_backup_flow() {
 
     ((step_count++))
     step_name="14-2. [AT-VLA-S01-031] 스케줄 백업 확인 (get)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     sleep 3
     local sch_resp
     sch_resp=$(api_get_with_status "/management/backup-schedules" "$step_name")
@@ -244,26 +239,23 @@ s1_run_schedule_backup_flow() {
     local status_lc
     status_lc=$(echo "$f_status" | tr '[:upper:]' '[:lower:]')
     if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ && -n "$sch_item" && "$status_lc" == "enabled" ]]; then
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     else
         record_failure "$step_name" "$API_PARSE_HTTP_CODE" "schedule status: ${f_status:-Unknown}"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "status: ${f_status:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "status: ${f_status:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 1
     fi
 
     echo ""
     ((step_count++))
     step_name="14-3. 스케줄 실행 대기 ${wait_secs}초 (wait)"
-    echo "📋 $step_name"
-    echo "  ⏳ ${wait_secs}초 대기합니다.."
-    sleep "$wait_secs"
+    vl_log_step_open_wait "$step_name" "${wait_secs}초 대기합니다.." "$wait_secs"
+    s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 
     echo ""
     ((step_count++))
     step_name="14-4. [AT-VLA-S01-032] 백업파일 확인 및 복원 확인 (get)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local find_attempt=0 max_find_attempts=3 found_name=""
     while (( find_attempt < max_find_attempts )); do
         local list_resp
@@ -280,7 +272,7 @@ s1_run_schedule_backup_flow() {
     done
     if [[ -z "$found_name" || "$found_name" == "null" ]]; then
         record_failure "$step_name" "$API_PARSE_HTTP_CODE" "스케줄 백업 파일 미발견"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "schedule backup not found" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "schedule backup not found" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 1
     fi
     export S1_SCHEDULE_BACKUP_FILE_NAME="$found_name"
@@ -299,12 +291,11 @@ s1_run_schedule_backup_flow() {
     st_lc=$(echo "$st" | tr '[:upper:]' '[:lower:]')
     if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ && "$st_lc" == "completed" ]]; then
         _s1_bk_print_backup_detail_from_body "$API_PARSE_RESPONSE_BODY"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 0
     fi
     record_failure "$step_name" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}"
-    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     return 1
 }
 
@@ -316,8 +307,7 @@ s1_run_schedule_restore_flow() {
 
     ((step_count++))
     local step_name="16-1. [AT-VLA-S01-034] 백업파일 확인 및 복원 확인 (post)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     local body_restore
     body_restore=$(SCHEDULE_BACKUP_RESTORE_NAME="$backup_file_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
         envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_restore.json")
@@ -329,19 +319,17 @@ s1_run_schedule_restore_flow() {
             [[ -n "$restore_name_from_post" && "$restore_name_from_post" != "null" ]] && export RESTORE_NAME="$restore_name_from_post"
         fi
         _s1_bk_print_restore_create_detail_from_body "$post_body"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     else
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 1
     fi
 
     echo ""
     ((step_count++))
     step_name="16-2. [AT-VLA-S01-035] 백업파일 확인 및 복원 확인 (get)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     sleep 5
     local max_retries=3 attempt=0 was_completed=false last_code="" last_body="" g_status=""
     while :; do
@@ -360,8 +348,7 @@ s1_run_schedule_restore_flow() {
         g_status_lower=$(echo "$g_status" | tr '[:upper:]' '[:lower:]')
         if [[ "$last_code" =~ ^(200|201|202)$ && -n "$g_status" && "$g_status_lower" == "completed" ]]; then
             _s1_bk_print_restore_list_item_detail "$matched_item"
-            record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$last_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-            echo "  🎉 $step_name 완료"
+            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$last_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
             was_completed=true
             break
         fi
@@ -375,26 +362,24 @@ s1_run_schedule_restore_flow() {
     done
     if [[ "$was_completed" != true ]]; then
         record_failure "$step_name" "$last_code" "restore status: ${g_status:-Unknown}"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "restore status: ${g_status:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "restore status: ${g_status:-Unknown}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 1
     fi
 
     echo ""
     ((step_count++))
     step_name="16-3. [AT-VLA-S01-036] 백업파일 확인 및 복원 확인 (get)"
-    echo "📋 $step_name"
-    start_step_timer "$step_name"
+    vl_log_step_begin "$step_name"
     echo "  ⏳ 복원 리소스(PV/RBAC/Deployment 등) 기동 대기 (20초)..."
     sleep 20
     if s1_verify_restored_k8s_resources; then
         s1_freeze_k8s_resource_ids
         rewrite_resource_id "S1_BACKUP_CYCLE_DONE" "true"
         export S1_BACKUP_CYCLE_DONE="true"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        echo "  🎉 $step_name 완료"
+        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 0
     fi
     record_failure "$step_name" "500" "복원 리소스 확인 실패"
-    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "500" "복원 리소스 확인 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "500" "복원 리소스 확인 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     return 1
 }
