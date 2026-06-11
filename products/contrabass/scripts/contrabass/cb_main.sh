@@ -23,23 +23,6 @@ if [[ -f "$_CBLIB/logger.sh" ]]; then
 fi
 unset _CBLIB
 
-# 메뉴 표시용: main.sh에서 선택한 CONTRABASS_AUTH_MODE를 우선 (남은 ACCESS_TOKEN만으로 Cookie 오인 방지)
-_cb_contrabass_env_display() {
-  if [[ -n "${ENVIRONMENT:-}" ]]; then
-    printf '%s' "$ENVIRONMENT"
-  elif [[ "${CONTRABASS_AUTH_MODE:-}" == "cookie" ]]; then
-    printf '%s' "Cookie"
-  elif [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]]; then
-    printf '%s' "Token"
-  elif [[ -n "${ACCESS_TOKEN:-}" ]]; then
-    printf '%s' "ACCESS_TOKEN"
-  elif [[ -n "${AUTH_COOKIE:-${COOKIE_HEADER:-}}" ]]; then
-    printf '%s' "AUTH_COOKIE"
-  else
-    printf '%s' "?"
-  fi
-}
-
 _cb_fetch_contrabass_solution_version() {
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
     _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
@@ -151,7 +134,7 @@ contrabass_main() {
     source "$_IDS_FILE"
     echo "✅ ids.contrabass.env 로드 완료"
   fi
-  # ids에 남은 빈 CUSTOMER_VOLUME_TYPE_* export가 위저드(env.sh) 값을 덮어쓰는 것을 막음 (배치 시 볼륨 타입 선택 스킵 등)
+  # ids에 남은 빈 CUSTOMER_VOL_TYPE_* export가 위저드(env.sh) 값을 덮어쓰는 것을 막음 (배치 시 볼륨 타입 선택 스킵 등)
   if [[ -f "${TOKEN_ENV_FILE:-}" ]]; then
     # shellcheck source=/dev/null
     source "$TOKEN_ENV_FILE"
@@ -243,11 +226,13 @@ contrabass_main() {
       1)
         start_contrabass_token_daemon
         script_start_time=$(date +%s)
-        create_resources "$script_start_time" 
+        create_resources "$script_start_time"
+        [[ $? -eq 100 ]] && return 100
         ;;
       2)
         start_contrabass_token_daemon
         contrabass_delete_resources_menu
+        [[ $? -eq 100 ]] && return 100
         ;;
       3)
         if clear_ids_env; then

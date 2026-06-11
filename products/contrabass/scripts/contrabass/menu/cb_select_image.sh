@@ -62,7 +62,6 @@ select_contrabass_image() {
 
   local images_url="${DOMAIN%/}/compute/images?size=2000&page=0"
   _cb_print_selected_resources_summary image
-  echo "🔎 이미지 목록 조회 (최근 업로드 10개)"
 
   local images_resp
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then
@@ -141,16 +140,23 @@ select_contrabass_image() {
     echo "참고용 응답 일부:"
     echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$images_resp" | head -8
     echo ""
-    read -rp "▶ Image ID 직접 입력 (비우면 취소): " manual_id
-    case "$manual_id" in
-      b|B) return 2 ;;
-    esac
-    if [[ -n "$manual_id" ]]; then
+    while true; do
+      read -rp "✏️  IMAGE_ID (b: 취소) > " manual_id
+      case "$manual_id" in
+        b|B) return 2 ;;
+      esac
+      [[ -z "$manual_id" ]] && return 1
+      if ! is_valid_contrabass_resource_id "$manual_id"; then
+        echo "❌ IMAGE_ID 형식이 올바르지 않습니다."
+        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
+        sleep 1.5
+        printf '\033[3A\033[J'
+        continue
+      fi
       export IMAGE_ID="$manual_id"
       unset IMAGE_NAME 2>/dev/null || true
       return 0
-    fi
-    return 1
+    done
   fi
 
   local -a image_ids=()
@@ -177,58 +183,77 @@ select_contrabass_image() {
     echo "참고용 응답 일부:"
     echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$images_resp" | head -8
     echo ""
-    read -rp "▶ Image ID 직접 입력 (비우면 취소): " manual_id
-    case "$manual_id" in
-      b|B) return 2 ;;
-    esac
-    if [[ -n "$manual_id" ]]; then
+    while true; do
+      read -rp "✏️  IMAGE_ID (b: 취소) > " manual_id
+      case "$manual_id" in
+        b|B) return 2 ;;
+      esac
+      [[ -z "$manual_id" ]] && return 1
+      if ! is_valid_contrabass_resource_id "$manual_id"; then
+        echo "❌ IMAGE_ID 형식이 올바르지 않습니다."
+        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
+        sleep 1.5
+        printf '\033[3A\033[J'
+        continue
+      fi
       export IMAGE_ID="$manual_id"
       unset IMAGE_NAME 2>/dev/null || true
       return 0
-    fi
-    return 1
+    done
   fi
 
+  echo "🔎 선택 가능한 이미지 목록 (최근 업로드 10개)"
   echo ""
-  ui_divider thin
-  echo -e "☰ ${BLUE}최근 업로드 이미지${NC}"
-  ui_divider thin
 
   : "${BLUE:=}" "${RED:=}" "${NC:=}"
   for ((i=0; i<image_count; i++)); do
     local date_short="${image_dates[$i]:0:19}"
     # T → 스페이스(웹과 유사한 표시)
     date_short="${date_short//T/ }"
-    printf " ${CYAN}[%d]${NC} ${BLUE}%s${NC}\n" "$((i+1))" "${image_names[$i]}"
+    printf "  ${CYAN}[%d]${NC} ${BLUE}%s${NC}\n" "$((i+1))" "${image_names[$i]}"
     printf "      %-10s: %s\n" "ID" "${image_ids[$i]}"
     if [[ -n "${image_dates[$i]}" ]]; then
       printf "      %-10s: %s\n" "Uploaded" "$date_short"
     fi
   done
   echo ""
-  printf " ${CYAN}[m]${NC} 수동 입력\n"
-  printf " ${CYAN}[b]${NC} 프로젝트 선택으로 돌아가기\n"
+  printf "  ${CYAN}[m]${NC} 수동 입력\n"
+  printf "  ${CYAN}[b]${NC} 프로젝트 선택으로 돌아가기\n"
   echo ""
 
   local selected_id selected_name
   while true; do
-    read -rp "▶ 선택 (1-${image_count} / m / b): " image_choice
+    read -rp "Select (1-${image_count} / m / b) > " image_choice
 
     if [[ "$image_choice" == "b" || "$image_choice" == "B" ]]; then
       return 2
     fi
     if [[ "$image_choice" == "m" || "$image_choice" == "M" ]]; then
-      read -rp "▶ Image ID를 직접 입력하세요: " manual_id
-      if [[ -n "$manual_id" ]]; then
+      while true; do
+        read -rp "✏️  IMAGE_ID (b: 취소) > " manual_id
+        case "$manual_id" in
+          b|B)
+            printf '\033[2A\033[J'
+            continue 2
+            ;;
+        esac
+        if [[ -z "$manual_id" ]]; then
+          echo "❌ 입력이 비어 있습니다."
+          sleep 0.9
+          printf '\033[3A\033[J'
+          continue 2
+        fi
+        if ! is_valid_contrabass_resource_id "$manual_id"; then
+          echo "❌ IMAGE_ID 형식이 올바르지 않습니다."
+          echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
+          sleep 1.5
+          printf '\033[3A\033[J'
+          continue
+        fi
         selected_id="$manual_id"
         selected_name="$manual_id"
-        break
-      else
-        echo -e "${RED}❌ 입력이 비어 있습니다. 다시 시도하세요.${NC}"
-        sleep 0.9
-        printf '\033[3A\033[J'
-        continue
-      fi
+        break 2
+      done
     elif [[ "$image_choice" =~ ^[0-9]+$ ]] && [[ "$image_choice" -ge 1 && "$image_choice" -le "$image_count" ]]; then
       local idx=$((image_choice-1))
       selected_id="${image_ids[$idx]}"

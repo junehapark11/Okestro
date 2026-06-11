@@ -451,7 +451,7 @@ delete_preconditions_resources() {
 
   if [[ $fail -eq 0 ]]; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" \
-      CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
+      CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
   fi
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"
 

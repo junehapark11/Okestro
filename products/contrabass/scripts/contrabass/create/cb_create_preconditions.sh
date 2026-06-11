@@ -55,7 +55,7 @@ create_preconditions() {
   prefix="$(cb_res_prefix)"
   TS=$(date +%y%m%d%H%M)
 
-  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). CUSTOMER_VOLUME_TYPE_* 는 마지막 선택 단계에서만 설정.
+  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). CUSTOMER_VOL_TYPE_* 는 마지막 선택 단계에서만 설정.
   QA_VOLUME_TYPE_NAME="${prefix}vt-$TS"
   KEYPAIR_NAME="${prefix}kp-$TS"
   FLAVOR_NAME="${prefix}flv-$TS"
@@ -93,9 +93,9 @@ create_preconditions() {
 
   _cb_prec_select_volume_type_for_instances() {
     if select_volume_type_for_instances; then
-      [[ -n "${CUSTOMER_VOLUME_TYPE_ID:-}" && "$CUSTOMER_VOLUME_TYPE_ID" != "null" ]] && \
-        export CUSTOMER_VOLUME_TYPE_NAME="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
-      _cb_prec_append_ids_exports CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
+      [[ -n "${CUSTOMER_VOL_TYPE_ID:-}" && "$CUSTOMER_VOL_TYPE_ID" != "null" ]] && \
+        export CUSTOMER_VOL_TYPE_NAME="${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID}"
+      _cb_prec_append_ids_exports CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
       return 0
     fi
     return 1

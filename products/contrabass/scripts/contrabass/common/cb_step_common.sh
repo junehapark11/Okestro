@@ -369,7 +369,7 @@ cb_reload_precondition_shared_ids() {
     ROUTER_ID ROUTER_NAME PORT_ID PORT_NAME STATIC_PORT_IP ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
     QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
     VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME VOLUME_GROUP_ID VOLUME_GROUP_NAME
-    CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
+    CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
   )
   local k line
   for k in "${_keys[@]}"; do
@@ -382,14 +382,14 @@ cb_reload_precondition_shared_ids() {
 
 # CUSTOMER 없으면 QA 사전조건으로 VOLUME_TYPE_* 설정
 cb_resolve_volume_type_from_precondition() {
-  if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
+  if [[ -z "${CUSTOMER_VOL_TYPE_ID:-}" || "$CUSTOMER_VOL_TYPE_ID" == "null" ]]; then
     if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then
-      export CUSTOMER_VOLUME_TYPE_ID="$VOLUME_TYPE_ID"
-      export CUSTOMER_VOLUME_TYPE_NAME="${VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
+      export CUSTOMER_VOL_TYPE_ID="$VOLUME_TYPE_ID"
+      export CUSTOMER_VOL_TYPE_NAME="${VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
     fi
   fi
 
-  if [[ -z "${CUSTOMER_VOLUME_TYPE_ID:-}" || "$CUSTOMER_VOLUME_TYPE_ID" == "null" ]]; then
+  if [[ -z "${CUSTOMER_VOL_TYPE_ID:-}" || "$CUSTOMER_VOL_TYPE_ID" == "null" ]]; then
     if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
       export VOLUME_TYPE_ID="$QA_VOLUME_TYPE_ID"
       export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
@@ -400,8 +400,8 @@ cb_resolve_volume_type_from_precondition() {
       fi
     fi
   else
-    export VOLUME_TYPE_ID="$CUSTOMER_VOLUME_TYPE_ID"
-    export VOLUME_TYPE_NAME="${CUSTOMER_VOLUME_TYPE_NAME:-$CUSTOMER_VOLUME_TYPE_ID}"
+    export VOLUME_TYPE_ID="$CUSTOMER_VOL_TYPE_ID"
+    export VOLUME_TYPE_NAME="${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID}"
     if [[ -z "${VOLUME_TYPE_NAME:-}" || "$VOLUME_TYPE_NAME" == "null" ]]; then
       export VOLUME_TYPE_NAME="${QA_VOLUME_TYPE_NAME:-$VOLUME_TYPE_ID}"
     fi

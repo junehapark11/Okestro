@@ -37,7 +37,7 @@ delete_resources_batch() {
   echo ""
 
   if [[ -z "${CB_ENABLED_SERVICES:-}" ]]; then
-    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 삭제합니다. ([4] 서비스 구성)"
+    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 삭제합니다. ([22] 서비스 구성)"
     echo ""
     delete_preconditions_resources "$script_start_time"
     return 0
@@ -178,23 +178,27 @@ contrabass_delete_resources_menu() {
     echo " ▶  실행할 작업을 선택하세요."
     ui_divider thin 100
     echo ""
-    echo " 🧩 필수"
-    echo -e " ${CYAN}[1]${NC} 사전조건 리소스 삭제"
+    echo " 🛠️ 관리 메뉴"
+    echo -e "  ${CYAN}[21]${NC} 환경 설정"
+    echo -e "  ${CYAN}[22]${NC} 서비스 구성 변경"
+    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
+    echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
-    echo " ⚙️ 서비스별 실행"
-    echo -e " ${CYAN}[2]${NC} Nova"
-    echo -e " ${CYAN}[3]${NC} Cinder"
-    echo -e " ${CYAN}[4]${NC} Keystone"
-    echo -e " ${CYAN}[5]${NC} Swift"
-    echo -e " ${CYAN}[6]${NC} Octavia"
-    echo -e " ${CYAN}[7]${NC} Barbican"
+    echo " 🧩 삭제 시나리오"
+    echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 삭제"
+    echo -e "  ${CYAN}[2]${NC} Nova"
+    echo -e "  ${CYAN}[3]${NC} Cinder"
+    echo -e "  ${CYAN}[4]${NC} Keystone"
+    echo -e "  ${CYAN}[5]${NC} Swift"
+    echo -e "  ${CYAN}[6]${NC} Octavia"
+    echo -e "  ${CYAN}[7]${NC} Barbican"
     echo ""
     echo " 🚀 일괄 실행"
-    echo -e " ${CYAN}[8]${NC} 활성 서비스 전체 삭제"
+    echo -e "  ${CYAN}[8]${NC} 활성 서비스 전체 삭제"
     echo ""
     echo " 🔙 이동"
-    echo -e " ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
-    echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
+    echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+    echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
 
     local delete_choice=""
@@ -203,9 +207,13 @@ contrabass_delete_resources_menu() {
       delete_choice="${delete_choice//[[:space:]]/}"
       echo ""
       case "$delete_choice" in
-        1|2|3|4|5|6|7|8|9|0) break ;;
+        0|1|2|3|4|5|6|7|8|9|21|22|23|24) break ;;
         *)
-          echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
+          if [[ -z "$delete_choice" ]]; then
+            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~24 중에서 선택하세요."
+          else
+            echo "⚠️ 잘못된 입력입니다. 0~9, 21~24 중에서 선택하세요."
+          fi
           sleep 1
           _cb_redraw_menu_prompt_after_invalid
           ;;
@@ -244,6 +252,10 @@ contrabass_delete_resources_menu() {
       8)
         script_start_time=$(date +%s)
         delete_resources_batch "$script_start_time"
+        ;;
+      21|22|23|24)
+        _cb_submenu_admin_dispatch "$delete_choice"
+        [[ $? -eq 100 ]] && return 100
         ;;
       9)
         break

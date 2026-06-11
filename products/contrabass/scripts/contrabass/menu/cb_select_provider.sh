@@ -43,8 +43,6 @@ select_contrabass_provider() {
   fi
 
   local provider_url="${DOMAIN%/}/infra/provider"
-  echo ""
-  echo "🔎 공급자 목록 조회"
 
   local provider_list_resp
   if [[ -n "$ACCESS_TOKEN" ]]; then
@@ -120,18 +118,27 @@ select_contrabass_provider() {
     echo "참고용 응답 일부:"
     echo "$provider_list_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$provider_list_resp" | head -8
     echo ""
-    read -rp "▶ Provider ID 직접 입력 (비우면 취소): " manual_provider
-    if [[ -n "$manual_provider" ]]; then
+    while true; do
+      read -rp "✏️  PROVIDER_ID (b: 취소) > " manual_provider
+      case "$manual_provider" in
+        b|B) return 2 ;;
+      esac
+      [[ -z "$manual_provider" ]] && return 1
+      if ! is_valid_contrabass_resource_id "$manual_provider"; then
+        echo "❌ PROVIDER_ID 형식이 올바르지 않습니다."
+        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
+        sleep 1.5
+        printf '\033[3A\033[J'
+        continue
+      fi
       export PROVIDER_ID="$manual_provider"
+      export PROVIDER_NAME="$manual_provider"
       return 0
-    fi
-    return 1
+    done
   fi
 
+  echo "🔎 선택 가능한 공급자 목록"
   echo ""
-  ui_divider thin
-  echo -e "☰ ${BLUE}사용 가능한 공급자${NC}"
-  ui_divider thin
 
   local max_nw=0
   local _i
@@ -140,32 +147,46 @@ select_contrabass_provider() {
   done
 
   for ((i=0; i<provider_count; i++)); do
-    printf " ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${provider_names[$i]}" "${provider_ids[$i]}"
+    printf "  ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${provider_names[$i]}" "${provider_ids[$i]}"
   done
   echo ""
-  printf " ${CYAN}[m]${NC} 수동 입력\n"
-  printf " ${CYAN}[b]${NC} 이전 메뉴로 돌아가기\n"
+  printf "  ${CYAN}[m]${NC} 수동 입력\n"
+  printf "  ${CYAN}[b]${NC} 이전 메뉴로 돌아가기\n"
   echo ""
 
   local selected_provider selected_name
   while true; do
-    read -rp "▶ 선택 (1-${provider_count} / m / b): " provider_choice
+    read -rp "Select (1-${provider_count} / m / b) > " provider_choice
 
     if [[ "$provider_choice" == "b" || "$provider_choice" == "B" ]]; then
       return 2
     fi
     if [[ "$provider_choice" == "m" || "$provider_choice" == "M" ]]; then
-      read -rp "▶ Provider ID 직접 입력: " manual_provider
-      if [[ -n "$manual_provider" ]]; then
+      while true; do
+        read -rp "✏️  PROVIDER_ID (b: 취소) > " manual_provider
+        case "$manual_provider" in
+          b|B)
+            printf '\033[2A\033[J'
+            continue 2
+            ;;
+        esac
+        if [[ -z "$manual_provider" ]]; then
+          echo "❌ 입력이 비어 있습니다."
+          sleep 0.9
+          printf '\033[3A\033[J'
+          continue 2
+        fi
+        if ! is_valid_contrabass_resource_id "$manual_provider"; then
+          echo "❌ PROVIDER_ID 형식이 올바르지 않습니다."
+          echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
+          sleep 1.5
+          printf '\033[3A\033[J'
+          continue
+        fi
         selected_provider="$manual_provider"
         selected_name="$manual_provider"
-        break
-      else
-        echo "❌ 입력이 비어 있습니다."
-        sleep 0.9
-        printf '\033[3A\033[J'
-        continue
-      fi
+        break 2
+      done
     elif [[ "$provider_choice" =~ ^[0-9]+$ ]] && [[ "$provider_choice" -ge 1 && "$provider_choice" -le "$provider_count" ]]; then
       local idx=$((provider_choice-1))
       selected_provider="${provider_ids[$idx]}"

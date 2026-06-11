@@ -22,7 +22,30 @@ else
   unset -v _CB_LIB_UI
 fi
 
-# cb_main 메뉴 [3] 리소스 ID 초기화 — ids.contrabass.env
+# 생성/삭제 서브메뉴 [21]~[24] 공통 (cb_delete_menu.sh 에서도 호출)
+_cb_submenu_admin_dispatch() {
+  case "$1" in
+    21) return 100 ;;
+    22)
+      cb_service_profile_menu
+      cb_service_profile_load
+      ;;
+    23) clear_ids_env ;;
+    24)
+      LOG_VIEW_PRODUCT=contrabass
+      export LOG_VIEW_PRODUCT
+      if declare -f show_logs &>/dev/null; then
+        show_logs
+      else
+        echo "⚠️ 로그 메뉴를 불러올 수 없습니다 (lib/logger.sh)."
+        sleep 2
+      fi
+      unset LOG_VIEW_PRODUCT
+      ;;
+  esac
+}
+
+# 리소스 ID 초기화 — ids.contrabass.env
 clear_ids_env() {
   if [[ -f "$IDS_FILE" ]]; then
     echo "# ids.env file cleared at $(date '+%Y-%m-%d %H:%M:%S')" > "$IDS_FILE"
@@ -77,7 +100,7 @@ create_resources_batch() {
 
   if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
     echo ""
-    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([4] 서비스 구성)"
+    echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([22] 서비스 구성)"
     if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
       cb_step_read_enter_to_continue
     fi
@@ -163,34 +186,54 @@ create_resources() {
     clear
     print_header
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 생성"
-    if declare -f _cb_print_current_env_contrabass &>/dev/null; then
-      _cb_print_current_env_contrabass
-    fi
+    _cb_print_current_env_contrabass
     ui_divider thin 100
     echo " ▶  실행할 작업을 선택하세요."
     ui_divider thin 100
     echo ""
-    echo " 🧩 필수"
-    echo -e " ${CYAN}[1]${NC} 사전조건 리소스 생성"
+    echo " 🛠️ 관리 메뉴"
+    echo -e "  ${CYAN}[21]${NC} 환경 설정"
+    echo -e "  ${CYAN}[22]${NC} 서비스 구성 변경"
+    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
+    echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
-    echo " ⚙️ 서비스별 실행"
-    echo -e " ${CYAN}[2]${NC} Nova"
-    echo -e " ${CYAN}[3]${NC} Cinder"
-    echo -e " ${CYAN}[4]${NC} Keystone"
-    echo -e " ${CYAN}[5]${NC} Swift"
-    echo -e " ${CYAN}[6]${NC} Octavia"
-    echo -e " ${CYAN}[7]${NC} Barbican"
+    echo " 🧩 생성 시나리오"
+    echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 생성"
+    echo -e "  ${CYAN}[2]${NC} Nova"
+    echo -e "  ${CYAN}[3]${NC} Cinder"
+    echo -e "  ${CYAN}[4]${NC} Keystone"
+    echo -e "  ${CYAN}[5]${NC} Swift"
+    echo -e "  ${CYAN}[6]${NC} Octavia"
+    echo -e "  ${CYAN}[7]${NC} Barbican"
     echo ""
     echo " 🚀 일괄 실행"
-    echo -e " ${CYAN}[8]${NC} 활성 서비스 전체 생성"
+    echo -e "  ${CYAN}[8]${NC} 활성 서비스 전체 생성"
     echo ""
     echo " 🔙 이동"
-    echo -e " ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
-    echo -e " ${CYAN}[0]${NC} 솔루션 선택으로 나가기"
+    echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
+    echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
 
-    cb_step_read_prompt "Select > " resource_choice
-    echo ""
+    local resource_choice=""
+    while true; do
+      cb_step_read_prompt "Select > " resource_choice
+      resource_choice="${resource_choice//[[:space:]]/}"
+      echo ""
+      case "$resource_choice" in
+        0|1|2|3|4|5|6|7|8|9|21|22|23|24) break ;;
+        *)
+          if [[ -z "$resource_choice" ]]; then
+            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~24 중에서 선택하세요."
+          else
+            echo "⚠️ 잘못된 입력입니다. 0~9, 21~24 중에서 선택하세요."
+          fi
+          sleep 1
+          if declare -f _cb_redraw_menu_prompt_after_invalid &>/dev/null; then
+            _cb_redraw_menu_prompt_after_invalid
+          fi
+          ;;
+      esac
+    done
 
     case "$resource_choice" in
       1)
@@ -220,18 +263,14 @@ create_resources() {
         create_barbican_resources "$script_start_time"
         ;;
       8) create_resources_batch "$script_start_time" ;;
+      21|22|23|24)
+        _cb_submenu_admin_dispatch "$resource_choice"
+        [[ $? -eq 100 ]] && return 100
+        ;;
       9) return 0 ;;
       0)
         export SUPPRESS_CLEANUP_MESSAGE=1
         exit 0
-        ;;
-      *)
-        if [[ -z "$resource_choice" ]]; then
-          echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 중에서 선택하세요."
-        else
-          echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 중에서 선택하세요."
-        fi
-        sleep 1
         ;;
     esac
   done
