@@ -1,5 +1,5 @@
 automation_id	tc_id	tc_name
 AT-CON-BARB-008	INT-CON-057	Barbican 인스턴스 1 삭제 (DELETE)
-AT-CON-BARB-009	INT-CON-058	Barbican 인스턴스 2 삭제 (DELETE)
-AT-CON-BARB-010	INT-CON-059	SSL 로드밸런서 삭제 (DELETE)
-AT-CON-BARB-011	INT-CON-060	SSL 인증서 Secret 삭제 (DELETE)
+AT-CON-BARB-009	INT-CON-057	Barbican 인스턴스 2 삭제 (DELETE)
+AT-CON-BARB-010	INT-CON-057	SSL 로드밸런서 삭제 (DELETE)
+AT-CON-BARB-011	INT-CON-057	SSL 인증서 Secret 삭제 (DELETE)

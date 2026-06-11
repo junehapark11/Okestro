@@ -21,6 +21,10 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 삭제 API 성공 시 PASS 직전에 출력. $4·$5 = 첫·둘째 필드 라벨(생략 시 Name / ID).
 _cb_nova_deleted_resource_line() {
   local _v1="${2:-}" _v2="${3:-}"
@@ -541,6 +545,10 @@ delete_nova_resources() {
   echo ""
   _cb_nova_delete_print_block_timestamps
 
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin nova-delete
+  fi
+
   try_step "INT-CON-057" "Instance 1 삭제 (DHCP)" del_nova_instance1
   try_step "INT-CON-057" "Instance 2 삭제 (STATIC)" del_nova_instance2
   try_step "INT-CON-057" "Instance 3 삭제 (NONSTOP)" del_nova_instance3
@@ -558,6 +566,10 @@ delete_nova_resources() {
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" HOSTS_COUNT
   fi
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 

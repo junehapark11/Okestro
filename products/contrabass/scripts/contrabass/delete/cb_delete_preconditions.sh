@@ -22,6 +22,10 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 삭제 PASS 블록용; $1 무시·$2·$3 값·$4·$5 라벨(기본 Name·ID).
 _cb_prec_deleted_resource_line() {
   local _v1="${2:-}" _v2="${3:-}"
@@ -422,6 +426,10 @@ delete_preconditions_resources() {
   echo ""
   _cb_prec_delete_print_block_timestamps
 
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin preconditions-delete
+  fi
+
   try_step "INT-CON-057" "Static Route 삭제" del_static_route_from_router
   try_step "INT-CON-057" "Volume Group 삭제" del_volume_group
   try_step "INT-CON-057" "Volume Group Type 삭제" del_volume_group_type
@@ -446,6 +454,10 @@ delete_preconditions_resources() {
       CUSTOMER_VOLUME_TYPE_ID CUSTOMER_VOLUME_TYPE_NAME
   fi
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 

@@ -1,15 +1,16 @@
 #!/bin/bash
-# Contrabass — try_step (create) 과 report/tc_report.sh 연동 (삭제 스크립트는 리포트 미생성)
-# 비활성: TC_REPORT_DISABLE=1
-# 레지스트리: report/tc_registry/contrabass/ 의 precon*.tsv · nova*.tsv · cinder*.tsv · keystone*.tsv · swift*.tsv · octavia*.tsv · barbican*.tsv 또는 CB_TC_REGISTRY_TSV
+# Contrabass try_step ↔ tc_report.sh 연동 (begin/finish/hook).
+# CSV: report/product-result/contrabass/<시나리오키>/<run_id>/ · 끄기: TC_REPORT_DISABLE=1
 
 [[ "${CB_TC_REPORT_HOOKS_LOADED:-}" == "true" ]] && return 0
 CB_TC_REPORT_HOOKS_LOADED=true
 
+# 레포 루트 경로 (report/ 의 상위 디렉터리)
 cb_tc_report_repo_root() {
   (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
+# tc_report.sh · cb_tc_id_map.sh 를 한 번 로드
 _cb_tc_report_source_lib() {
   local root tc_report_sh
   root="$(cb_tc_report_repo_root)" || return 1
@@ -26,7 +27,7 @@ _cb_tc_report_source_lib() {
 
 _cb_tc_report_source_lib || true
 
-# $1 시나리오 키(선택, 기본 preconditions)
+# 시나리오 시작 — $1=폴더명(예: nova, barbican-delete), raw TSV 생성
 cb_tc_report_begin() {
   local scenario_key="${1:-preconditions}"
   unset CB_TC_REPORT_ACTIVE
@@ -35,24 +36,26 @@ cb_tc_report_begin() {
     echo "⚠️  TC 리포트: report/tc_report.sh 로드 실패 — 건너뜁니다." >&2
     return 0
   }
-  export TC_REPORT_REPO_ROOT="${TC_REPORT_REPO_ROOT:-$(cb_tc_report_repo_root)}"
-  export TC_REPORT_PRODUCT=contrabass
-  # 배치 생성: 첫 시나리오에서만 망 입력 (tc_report.sh 는 TTY에서 TC_REPORT_ENVIRONMENT 를 매번 unset)
   local _saved_skip="${TC_REPORT_SKIP_ENV_PROMPT:-0}"
-  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" && "${CB_TC_REPORT_BATCH_ENV_DONE:-}" == "1" ]]; then
+  # 배치 create/delete: 망(environment) 입력은 첫 시나리오만
+  if [[ "${CB_TC_REPORT_BATCH_ENV_DONE:-}" == "1" && ( "${CB_BATCH_CREATE_RESOURCES:-}" == "1" || "${CB_BATCH_DELETE_RESOURCES:-}" == "1" ) ]]; then
     export TC_REPORT_SKIP_ENV_PROMPT=1
   fi
+  export TC_REPORT_ENVIRONMENT_DEFAULT="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
+  tc_report_prompt_environment
+  export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
   if ! tc_report_init "$scenario_key"; then
-    export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
     echo "⚠️  TC 리포트: tc_report_init 실패 — raw TSV 없이 계속합니다." >&2
     return 0
   fi
-  export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
-  [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]] && export CB_TC_REPORT_BATCH_ENV_DONE=1
+  if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" || "${CB_BATCH_DELETE_RESOURCES:-}" == "1" ]]; then
+    export CB_TC_REPORT_BATCH_ENV_DONE=1
+  fi
   export CB_TC_REPORT_ACTIVE=1
   return 0
 }
 
+# 시나리오 종료 — raw TSV 를 api/final CSV 로 변환 후 저장 경로 출력
 cb_tc_report_finish() {
   [[ "${CB_TC_REPORT_ACTIVE:-0}" != "1" ]] && return 0
   declare -F tc_report_write_final >/dev/null 2>&1 || {
@@ -68,10 +71,10 @@ cb_tc_report_finish() {
   unset CB_TC_REPORT_ACTIVE
 }
 
+# try_step 한 건 — 레지스트리에서 AT ID 를 찾아 raw TSV 에 PASS/FAIL 기록
 cb_try_step_tc_report_hook() {
   [[ "${CB_TC_REPORT_ACTIVE:-0}" != "1" ]] && return 0
   [[ -n "${TC_REPORT_RAW_TSV:-}" && -f "${TC_REPORT_RAW_TSV}" ]] || return 0
-  [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
 
   local tc_id="${1:--}"
   local step_title="${2:-}"

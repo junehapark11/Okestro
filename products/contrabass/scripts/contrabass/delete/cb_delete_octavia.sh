@@ -23,6 +23,10 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # GET loadbalancer 응답에서 provisioning/operating status 추출
 _cb_octavia_parse_lb_status() {
   local resp="${1:-}" st rc msg
@@ -313,6 +317,9 @@ delete_octavia_resources() {
 
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin octavia-delete
+  fi
 
   # INT-CON-057 — VM 선삭제 후 LB 삭제 (순서 고정; preflight 통과 후에만 실행)
   try_step "INT-CON-057" "Octavia 인스턴스 1 삭제 (LB 백엔드 1)" delete_octavia_instance1
@@ -322,6 +329,10 @@ delete_octavia_resources() {
   try_step "INT-CON-057" "로드밸런서 삭제 (분산처리 LB)" delete_octavia_dist_load_balancer
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_OCTAVIA" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

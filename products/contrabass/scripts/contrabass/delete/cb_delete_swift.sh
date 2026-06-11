@@ -22,6 +22,10 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 삭제 PASS 블록 Name·ID 출력 (CB_DELETE_RESOURCE_LINE_FN용)
 _cb_swift_deleted_resource_line() {
   local _v1="${2:-}" _v2="${3:-}"
@@ -229,6 +233,10 @@ delete_swift_resources() {
   echo ""
   _cb_swift_delete_print_block_timestamps
 
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin swift-delete
+  fi
+
   # INT-CON-057 — try_step 실행 (순서·의존성 고정)
   try_step "INT-CON-057" "볼륨 백업 스케줄 삭제" delete_swift_backup_schedule
   try_step "INT-CON-057" "복원된 인스턴스 삭제" delete_swift_restored_instance
@@ -237,6 +245,10 @@ delete_swift_resources() {
   try_step "INT-CON-057" "볼륨 백업 삭제 (수동 백업)" delete_swift_manual_backup
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_SWIFT" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

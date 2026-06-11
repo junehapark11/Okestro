@@ -24,15 +24,7 @@ scenario_6_service_mesh_create() {
 	start_scenario_common "$scenario_name" "scenario_6_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s6"
 
-	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-		tc_report_init scenario_6
-		{
-			echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-			echo "export VIOLA_S6_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-			echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
-			echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
-		} >>"$PROJECT_ROOT/config/ids/ids.env"
-	fi
+	viola_tc_report_begin scenario_6
 
 	local success_stages=0
 	declare -a failed_stage_names=()
@@ -789,11 +781,6 @@ scenario_6_service_mesh_create() {
 	local _success=0
 	[[ $failure_stages -eq 0 ]] && _success=1
 
-	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-		if tc_report_write_final; then
-			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-			echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
-		fi
-	fi
+	viola_tc_report_finish
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }

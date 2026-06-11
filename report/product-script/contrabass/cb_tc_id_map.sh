@@ -1,24 +1,34 @@
 #!/bin/bash
-# Contrabass — try_step (tc_id + step_title) → automation_id(AT-CON-PRE-xxx | AT-CON-NOVA-xxx | AT-CON-CIN-xxx | AT-CON-KEY-xxx | AT-CON-SWIFT-xxx | AT-CON-OCT-xxx | AT-CON-BARB-xxx)
-# 기본: precon → nova → cinder → keystone → swift → octavia → barbican → *_delete → precon_delete (delete 레지스트리는 lookup·헤더용, delete 스크립트는 리포트 미생성)
-# 덮어쓰기: export CB_TC_REGISTRY_TSV=/path/to/one.tsv (단일 파일만 사용)
-# 성공 시: CB_TC_LOOKUP_AT, CB_TC_LOOKUP_TC_ID, CB_TC_LOOKUP_TC_NAME
+# Contrabass try_step (tc_id + 제목) → 레지스트리 TSV 에서 AT automation_id 조회.
+# cb_tc_report_hooks 가 source · 덮어쓰기: CB_TC_REGISTRY_TSV
 
-cb_tc_map_repo_root() {
+# TC_REPORT_REPO_ROOT 또는 레포 루트 (cb_tc_report_hooks 와 동일 기준)
+_cb_tc_map_resolve_repo_root() {
+  [[ -n "${TC_REPORT_REPO_ROOT:-}" ]] && {
+    printf '%s' "$TC_REPORT_REPO_ROOT"
+    return 0
+  }
+  if declare -F cb_tc_report_repo_root >/dev/null 2>&1; then
+    cb_tc_report_repo_root
+    return 0
+  fi
   (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
+# report/tc_registry/contrabass 디렉터리 경로
 _cb_tc_registry_dir() {
-  local root="${TC_REPORT_REPO_ROOT:-}"
-  [[ -z "$root" ]] && root="$(cb_tc_map_repo_root)" || true
+  local root
+  root="$(_cb_tc_map_resolve_repo_root)" || return 1
   [[ -n "$root" && -d "$root" ]] || return 1
   printf '%s' "$root/report/tc_registry/contrabass"
 }
 
+# try_step 제목과 TSV tc_name 비교용 — 공백·(POST/GET/DELETE) 등 제거
 _cb_tc_norm_title() {
   printf '%s' "${1:-}" | sed 's/\r$//' | sed 's/[[:space:]]//g' | sed 's/(POST)//Ig' | sed 's/(PUT)//Ig' | sed 's/(GET)//Ig' | sed 's/(DELETE)//Ig' | sed 's/(-)//Ig'
 }
 
+# TSV 한 파일에서 tc_id + 정규화 제목이 일치하는 행 검색
 _cb_tc_lookup_scan_file() {
   local map="$1" tc="$2" n_stitle="$3"
   local line at tid tname n_row
@@ -30,7 +40,8 @@ _cb_tc_lookup_scan_file() {
     [[ "$line" == automation_id* ]] && continue
     if [[ "$line" == *$'\t'* ]]; then
       IFS=$'\t' read -r at tid tname <<<"$line"
-    elif [[ "$line" =~ ^(AT-CON-PRE-[0-9]+)[[:space:]]+([^[:space:]]+)[[:space:]]+(.*)$ ]]; then
+    # precon*.tsv 등 공백 구분 (탭 없음) — AT-CON-PRE-xxx INT-CON-xxx 이름
+    elif [[ "$line" =~ ^(-|AT-CON-PRE-[0-9]+)[[:space:]]+([^[:space:]]+)[[:space:]]+(.*)$ ]]; then
       at="${BASH_REMATCH[1]}"
       tid="${BASH_REMATCH[2]}"
       tname="${BASH_REMATCH[3]}"
@@ -39,7 +50,7 @@ _cb_tc_lookup_scan_file() {
     fi
     tname="${tname#"${tname%%[![:space:]]*}"}"
     tname="${tname%"${tname##*[![:space:]]}"}"
-    [[ -z "$at" || -z "$tid" ]] && continue
+    [[ -z "$tid" ]] && continue
     [[ "$tid" != "$tc" ]] && continue
     n_row="$(_cb_tc_norm_title "$tname")"
     [[ "$n_row" == "$n_stitle" ]] || continue
@@ -51,6 +62,7 @@ _cb_tc_lookup_scan_file() {
   return 1
 }
 
+# $1=tc_id $2=step_title — create·delete 레지스트리 TSV 순서대로 조회
 cb_tc_lookup_step() {
   CB_TC_LOOKUP_AT=""
   CB_TC_LOOKUP_TC_ID=""

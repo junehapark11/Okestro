@@ -21,6 +21,10 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
+
 # 삭제 PASS 블록용; $2·$3 값·$4·$5 라벨(기본 Name·ID).
 _cb_cinder_deleted_resource_line() {
   local _v1="${2:-}" _v2="${3:-}"
@@ -441,6 +445,10 @@ delete_cinder_resources() {
   echo ""
   _cb_cinder_delete_print_block_timestamps
 
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin cinder-delete
+  fi
+
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 인스턴스 삭제" del_cinder_vol_snap_instance
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 삭제" del_cinder_volume_snapshot
   try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
@@ -456,6 +464,10 @@ delete_cinder_resources() {
   try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 

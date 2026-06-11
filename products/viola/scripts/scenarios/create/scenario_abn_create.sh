@@ -720,15 +720,7 @@ scenario_90_abnormal_dataset_create() {
     init_resource_ids
     local ids_file="$PROJECT_ROOT/config/ids/ids.env"
 
-    if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-        tc_report_init scenario_abn
-        {
-            echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-            echo "export VIOLA_ABN_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-            echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
-            echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
-        } >>"$ids_file"
-    fi
+        viola_tc_report_begin scenario_abn "$ids_file"
 
     {
         echo "export ABN_RUN_SUFFIX=\"$ABN_RUN_SUFFIX\""
@@ -2106,12 +2098,7 @@ scenario_90_abnormal_dataset_create() {
     local _success=0
     [[ $stage_failure_count -eq 0 ]] && _success=1
 
-    if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-        if declare -F tc_report_write_final >/dev/null 2>&1 && tc_report_write_final; then
-            echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-            echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
-        fi
-    fi
+    viola_tc_report_finish
 
     finish_scenario_with_logging "$scenario_name" "$_success" 0
 }

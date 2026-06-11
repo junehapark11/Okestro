@@ -313,24 +313,11 @@ scenario_9_mariadb_helm_create() {
   start_scenario_common "$scenario_name" "scenario_9_create" "create"
   start_create_scenario_resources "$scenario_name" "bqa-s9"
 
-  if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-    tc_report_init scenario_9
-    {
-      echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-      echo "export VIOLA_S9_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
-      echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
-      echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
-    } >>"$PROJECT_ROOT/config/ids/ids.env"
-  fi
+  viola_tc_report_begin scenario_9
 
   if ! scenario_9_confirm_helm_prereq; then
     end_scenario_timer "$scenario_name" >/dev/null
-    if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
-      if tc_report_write_final; then
-        echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-        echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
-      fi
-    fi
+    viola_tc_report_finish
     finish_scenario_with_logging "$scenario_name" 0 0
     return 1
   fi
@@ -438,12 +425,7 @@ scenario_9_mariadb_helm_create() {
 	local _success=0
 	[[ $failure_stages -eq 0 ]] && _success=1
 
-	if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-		if declare -F tc_report_write_final >/dev/null 2>&1 && tc_report_write_final; then
-			echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-			echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
-		fi
-	fi
+	viola_tc_report_finish
 	finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
 

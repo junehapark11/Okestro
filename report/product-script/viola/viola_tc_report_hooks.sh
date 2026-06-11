@@ -4,6 +4,101 @@
 # 선행: scenario_common.sh 가 report/tc_report.sh · viola_tc_id_map.sh 를 로드한 뒤 source
 # =============================================================================
 
+# create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통
+viola_tc_report_prompt_run_network() {
+    export TC_REPORT_ENVIRONMENT_DEFAULT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
+    tc_report_prompt_environment
+}
+
+# Biz post: create(배포) 망과 분리해 post 망 프롬프트
+viola_tc_report_prompt_run_network_post() {
+    if [[ "${TC_REPORT_SKIP_ENV_PROMPT:-0}" == "1" ]]; then
+        return 0
+    fi
+    if [[ "${TC_REPORT_POST_ENV_FROM_CLI:-0}" == "1" ]]; then
+        return 0
+    fi
+    [[ "${TC_REPORT_REUSE_ENV:-0}" != "1" ]] && unset TC_REPORT_ENVIRONMENT
+    local _post_saved_ids_env="${VIOLA_TC_REPORT_ENVIRONMENT:-}"
+    unset VIOLA_TC_REPORT_ENVIRONMENT
+    viola_tc_report_prompt_run_network
+    if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+        export TC_REPORT_ENVIRONMENT="${_post_saved_ids_env:-내부망}"
+    fi
+}
+
+# create 종료 후 ids.env 에 TSV·run_dir·environment 기록 ($2=ids.env 경로, 생략 시 PROJECT_ROOT/config/ids/ids.env)
+viola_tc_report__write_ids_env() {
+    local scenario_key="${1:-unknown}"
+    local ids_file="${2:-}"
+    [[ -n "${TC_REPORT_RAW_TSV:-}" ]] || return 0
+    if [[ -z "$ids_file" && -n "${PROJECT_ROOT:-}" ]]; then
+        ids_file="$PROJECT_ROOT/config/ids/ids.env"
+    fi
+    [[ -n "$ids_file" ]] || return 0
+    {
+        echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
+        case "$scenario_key" in
+            scenario_1) echo "export VIOLA_S1_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_2) echo "export VIOLA_S2_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_3) echo "export VIOLA_S3_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_4) echo "export VIOLA_S4_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_5) echo "export VIOLA_S5_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_6) echo "export VIOLA_S6_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_9) echo "export VIOLA_S9_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_11) echo "export VIOLA_S11_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_abn) echo "export VIOLA_ABN_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+        esac
+        echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
+        echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+    } >>"$ids_file"
+}
+
+# create 시나리오 시작 — $1=scenario_key, $2=ids.env 경로(선택)
+viola_tc_report_begin() {
+    local scenario_key="${1:-unknown}"
+    local ids_file="${2:-}"
+    unset VIOLA_TC_REPORT_ACTIVE
+    [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
+    export TC_REPORT_PRODUCT=viola
+    viola_tc_report_prompt_run_network
+    if ! tc_report_init "$scenario_key"; then
+        echo "⚠️  TC 리포트: tc_report_init 실패 — raw TSV 없이 계속합니다." >&2
+        return 0
+    fi
+    viola_tc_report__write_ids_env "$scenario_key" "$ids_file"
+    export VIOLA_TC_REPORT_ACTIVE=1
+    return 0
+}
+
+# create 시나리오 종료 — raw TSV → CSV, 경로 출력
+viola_tc_report_finish() {
+    [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] || return 0
+    declare -F tc_report_write_final >/dev/null 2>&1 || return 0
+    if tc_report_write_final; then
+        if [[ -n "${CYAN:-}" && -n "${NC:-}" ]]; then
+            echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
+            echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
+        else
+            echo ""
+            echo "📊 TC 리포트: ${TC_REPORT_RUN_DIR:-}"
+        fi
+    fi
+    unset VIOLA_TC_REPORT_ACTIVE
+}
+
+# 파이프라인 SSH 등: export TC_REPORT_RUN_DIR 이 있으면 create run 폴더에 post 이어 씀
+viola_tc_report_apply_pinned_run_dir_from_env() {
+    if [[ "${TC_REPORT_DISABLE:-0}" == "1" ]]; then
+        return 0
+    fi
+    local rd="${TC_REPORT_RUN_DIR:-}"
+    [[ -n "$rd" && -d "$rd" ]] || return 0
+    export TC_REPORT_RUN_DIR="$rd"
+    tc_report_apply_default_artifact_paths
+    return 0
+}
+
 # record_step_result 와 동일 인자: step_name, 성공여부, duration, http_code, body, timestamp
 # TC_REPORT_CONSOLE_ONLY=1 이면 CSV 없이 콘솔에만 TC 한 줄 출력 (삭제 시나리오 등)
 viola_tc_record_step_result_tc_report() {

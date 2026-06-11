@@ -22,6 +22,10 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+# shellcheck source=/dev/null
+[[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 # shellcheck source=/dev/null
 source "$CB_DELETE_DIR/cb_delete_preconditions.sh"
 
@@ -272,6 +276,10 @@ delete_keystone_resources() {
   echo ""
   _cb_key_delete_print_quota_block_ts
 
+  if declare -F cb_tc_report_begin >/dev/null 2>&1; then
+    cb_tc_report_begin keystone-delete
+  fi
+
   # VM 배치 삭제 후 비동기 반영 대기 — _cb_delete_batch_delete 내부 1회만 (기본 3초 아님)
   export CB_DELETE_ASYNC_WAIT_SEC=15
   try_step "INT-CON-057" "쿼터 테스트 인스턴스 삭제" delete_quota_instances
@@ -281,6 +289,10 @@ delete_keystone_resources() {
   try_step "INT-CON-057" "쿼터 테스트용 프로젝트 삭제" delete_quota_project
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"
+
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

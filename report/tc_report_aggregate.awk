@@ -1,5 +1,5 @@
-# tc_report_aggregate.awk — raw_steps*.tsv → api/post CSV + final_result*.csv (출력 경로는 호출부 인자)
-# 실행: awk -f tc_report_aggregate.awk raw.tsv api.csv post.csv final.csv
+# raw_steps TSV → api/post/final CSV 변환 (tc_report.sh 의 write_final 에서 호출).
+# final 은 tc_id 단위 PASS/FAIL · api/post 는 스텝(AT) 단위 상세.
 BEGIN {
     FS = OFS = "\t"
     api_path = ARGV[2]
