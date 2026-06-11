@@ -54,7 +54,7 @@ create_octavia_resources() {
 
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin octavia
+    cb_tc_report_begin octavia || return $?
   fi
 
   TS=$(date +%y%m%d%H%M)

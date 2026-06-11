@@ -446,7 +446,7 @@ delete_cinder_resources() {
   _cb_cinder_delete_print_block_timestamps
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin cinder-delete
+    cb_tc_report_begin cinder-delete || return $?
   fi
 
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 인스턴스 삭제" del_cinder_vol_snap_instance

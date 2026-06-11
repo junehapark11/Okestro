@@ -720,7 +720,7 @@ scenario_90_abnormal_dataset_create() {
     init_resource_ids
     local ids_file="$PROJECT_ROOT/config/ids/ids.env"
 
-        viola_tc_report_begin scenario_abn "$ids_file"
+        viola_tc_report_begin scenario_abn "$ids_file" || return $?
 
     {
         echo "export ABN_RUN_SUFFIX=\"$ABN_RUN_SUFFIX\""

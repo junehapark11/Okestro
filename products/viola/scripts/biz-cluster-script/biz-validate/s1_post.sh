@@ -377,7 +377,7 @@ if [ "$OLD_COUNT" -lt 2 ]; then
   exit 1
 fi
 
-PODS_TO_DELETE=("${OLD_PODS[0]}" "${OLD_PODS[1]}")
+PODS_TO_DELETE=("${OLD_PODS[0]}" "${OLD_PODS[1]}" "${OLD_PODS[2]}")
 echo "- 삭제 대상 Pod: ${PODS_TO_DELETE[*]} (백업 복구 후, 생성된 Pod 수: $OLD_COUNT)"
 for pod in "${PODS_TO_DELETE[@]}"; do
   kubectl delete pod "$pod" -n "$NAMESPACE" --wait=false 2>/dev/null || \

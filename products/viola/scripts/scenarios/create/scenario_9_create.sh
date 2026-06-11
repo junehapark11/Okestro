@@ -313,7 +313,7 @@ scenario_9_mariadb_helm_create() {
   start_scenario_common "$scenario_name" "scenario_9_create" "create"
   start_create_scenario_resources "$scenario_name" "bqa-s9"
 
-  viola_tc_report_begin scenario_9
+  viola_tc_report_begin scenario_9 || return $?
 
   if ! scenario_9_confirm_helm_prereq; then
     end_scenario_timer "$scenario_name" >/dev/null

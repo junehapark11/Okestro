@@ -24,7 +24,7 @@ scenario_3_network_resources_create() {
 	start_scenario_common "$scenario_name" "scenario_3_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s3"
 
-	viola_tc_report_begin scenario_3
+	viola_tc_report_begin scenario_3 || return $?
 
     # 포맷팅 유틸 (실패 상세 출력 시 메시지 축약 및 리소스명 표시)
 	shorten_message() {

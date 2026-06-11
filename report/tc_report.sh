@@ -15,11 +15,18 @@ tc_report_prompt_environment() {
     fi
     local _default="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
     local _in=""
-    local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default}): "
+    local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default} / q=취소): "
     echo ""
     if [[ -t 0 ]]; then
         unset TC_REPORT_ENVIRONMENT
         read -rp "$_prompt" _in || _in=""
+        if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
+            echo ""
+            echo "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
+            echo ""
+            unset TC_REPORT_ENVIRONMENT
+            return 2
+        fi
         export TC_REPORT_ENVIRONMENT="${_in:-$_default}"
     else
         [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] && return 0
@@ -49,7 +56,10 @@ tc_report__repo_root() {
 }
 
 tc_report__sanitize_field() {
-    printf '%s' "${1:-}" | tr '\t\n\r' '   ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+    local v="${1:-}"
+    v="${v//$'\xEF\xBB\xBF'/}"
+    v="${v//$'\xEF\xBF\xBD'/}"
+    printf '%s' "$v" | tr '\t\n\r' '   ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 # 시나리오 키 등 경로 한 단에 쓸 문자열(슬래시·백슬래시 제거)
@@ -163,7 +173,7 @@ tc_report_write_final() {
     _post_tmp="$_td/post_result.csv"
     _final_tmp="$_td/final_by_tc.csv"
 
-    if ! awk -f "$_awk" "$TC_REPORT_RAW_TSV" "$_api_tmp" "$_post_tmp" "$_final_tmp"; then
+    if ! LC_ALL=C.UTF-8 LANG=C.UTF-8 awk -f "$_awk" "$TC_REPORT_RAW_TSV" "$_api_tmp" "$_post_tmp" "$_final_tmp"; then
         rm -rf "$_td"
         return 1
     fi
@@ -179,6 +189,9 @@ tc_report_write_final() {
     local bom=$'\xEF\xBB\xBF'
     for _f in "$api_csv" "$post_csv" "$final_csv"; do
         [[ -f "$_f" ]] || continue
+        if [[ "$(head -c 3 "$_f" 2>/dev/null || true)" == "$bom" ]]; then
+            continue
+        fi
         { printf '%s' "$bom"; cat "$_f"; } >"${_f}.tmp" && mv "${_f}.tmp" "$_f"
     done
     return 0

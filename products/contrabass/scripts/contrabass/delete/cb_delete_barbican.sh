@@ -285,7 +285,7 @@ delete_barbican_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin barbican-delete
+    cb_tc_report_begin barbican-delete || return $?
   fi
 
   # INT-CON-057 — try_step 실행 (순서·의존성 고정: VM → LB → Secret; preflight 통과 후에만 실행)

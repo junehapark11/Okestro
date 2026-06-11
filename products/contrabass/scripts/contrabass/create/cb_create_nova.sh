@@ -49,7 +49,7 @@ create_nova_resources() {
 
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin nova
+    cb_tc_report_begin nova || return $?
   fi
 
   TS=$(date +%y%m%d%H%M) # 리소스 이름·jq 접두에 공통 타임스탬프

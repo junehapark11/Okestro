@@ -165,7 +165,7 @@ scenario_5_vpa_autoscaling_create() {
 	start_scenario_common "$scenario_name" "scenario_5_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s5"
 
-	viola_tc_report_begin scenario_5
+	viola_tc_report_begin scenario_5 || return $?
 
 	local success_stages=0
 	declare -a failed_stage_names=()

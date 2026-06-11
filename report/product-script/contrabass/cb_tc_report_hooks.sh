@@ -42,7 +42,14 @@ cb_tc_report_begin() {
     export TC_REPORT_SKIP_ENV_PROMPT=1
   fi
   export TC_REPORT_ENVIRONMENT_DEFAULT="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
-  tc_report_prompt_environment
+  tc_report_prompt_environment || {
+    local _rc=$?
+    export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
+    if [[ $_rc -eq 2 ]] && declare -F cb_step_log_restore_stdout >/dev/null 2>&1; then
+      cb_step_log_restore_stdout
+    fi
+    return $_rc
+  }
   export TC_REPORT_SKIP_ENV_PROMPT="$_saved_skip"
   if ! tc_report_init "$scenario_key"; then
     echo "⚠️  TC 리포트: tc_report_init 실패 — raw TSV 없이 계속합니다." >&2

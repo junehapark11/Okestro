@@ -92,9 +92,13 @@ while true; do
   echo -e "  ${CYAN}[1]${NC} CONTRABASS"
   echo -e "  ${CYAN}[2]${NC} VIOLA"
   echo ""
+  echo -e "  ${CYAN}[r]${NC} Report Merge"
+  echo ""
   echo -e "  ${CYAN}[0]${NC} 종료하기"
   echo ""
   read -rp "Select > " choice
+  choice="${choice//[[:space:]]/}"
+  [[ "$choice" == "ｒ" || "$choice" == "Ｒ" ]] && choice="r"
 
   case "$choice" in
     1)
@@ -104,6 +108,16 @@ while true; do
       ;;
     2)
       run_product_main "$SCRIPT_DIR/products/viola/main.sh" || exit "$?"
+      ;;
+    r|R)
+      if [[ -f "$SCRIPT_DIR/report/report_merge.sh" ]]; then
+        # shellcheck source=/dev/null
+        source "$SCRIPT_DIR/report/report_merge.sh"
+        report_merge_wizard
+      else
+        echo "❌ report/report_merge.sh 를 찾을 수 없습니다." >&2
+        sleep 2
+      fi
       ;;
     0)
       echo ""

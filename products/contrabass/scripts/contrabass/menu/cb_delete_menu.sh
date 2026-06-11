@@ -77,28 +77,52 @@ delete_resources_batch() {
   export CB_BATCH_DELETE_RESOURCES=1
   export CB_BATCH_FINAL_STEP=0
 
-  # 서비스 단계 실패해도 사전조건 삭제는 반드시 실행(역순 배치 계약).
-  local _cb_svc_rc=0
+  # 서비스 단계 실패해도 사전조건 삭제는 반드시 실행(역순 배치 계약). q 취소(return 2) 시 배치 중단.
+  local _cb_svc_rc=0 _cb_del_cancel=0
   for k in "${_cb_del_keys[@]}"; do
     case "$k" in
       nova)
-        delete_nova_resources "$script_start_time" || _cb_svc_rc=1
+        delete_nova_resources "$script_start_time" || {
+          local _rc=$?
+          [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+          _cb_svc_rc=1
+        }
         ;;
       cinder)
-        delete_cinder_resources "$script_start_time" || _cb_svc_rc=1
+        delete_cinder_resources "$script_start_time" || {
+          local _rc=$?
+          [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+          _cb_svc_rc=1
+        }
         ;;
       keystone)
-        delete_keystone_resources "$script_start_time" || _cb_svc_rc=1
+        delete_keystone_resources "$script_start_time" || {
+          local _rc=$?
+          [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+          _cb_svc_rc=1
+        }
         ;;
       swift)
-        delete_swift_resources "$script_start_time" || _cb_svc_rc=1
+        delete_swift_resources "$script_start_time" || {
+          local _rc=$?
+          [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+          _cb_svc_rc=1
+        }
         ;;
       octavia)
-        delete_octavia_resources "$script_start_time" || _cb_svc_rc=1
+        delete_octavia_resources "$script_start_time" || {
+          local _rc=$?
+          [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+          _cb_svc_rc=1
+        }
         ;;
       barbican)
         if declare -f delete_barbican_resources &>/dev/null; then
-          delete_barbican_resources "$script_start_time" || _cb_svc_rc=1
+          delete_barbican_resources "$script_start_time" || {
+            local _rc=$?
+            [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
+            _cb_svc_rc=1
+          }
         else
           echo "❌ Barbican 삭제 스크립트를 불러올 수 없습니다."
           _cb_svc_rc=1
@@ -107,6 +131,21 @@ delete_resources_batch() {
         ;;
     esac
   done
+
+  if [[ $_cb_del_cancel -eq 1 ]]; then
+    if [[ -n "$_old_batch_delete" ]]; then
+      export CB_BATCH_DELETE_RESOURCES="$_old_batch_delete"
+    else
+      unset CB_BATCH_DELETE_RESOURCES
+    fi
+    if [[ -n "$_old_batch_final" ]]; then
+      export CB_BATCH_FINAL_STEP="$_old_batch_final"
+    else
+      unset CB_BATCH_FINAL_STEP
+    fi
+    unset CB_TC_REPORT_BATCH_ENV_DONE
+    return 0
+  fi
 
   ((_cb_svc_rc != 0)) && echo "⚠️ 일부 서비스 삭제 단계에서 오류가 있었습니다. 사전조건 삭제는 계속합니다."
   echo ""

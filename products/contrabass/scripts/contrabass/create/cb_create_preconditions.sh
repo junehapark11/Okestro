@@ -48,7 +48,7 @@ create_preconditions() {
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin
+    cb_tc_report_begin || return $?
   fi
 
   local prefix

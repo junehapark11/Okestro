@@ -262,7 +262,7 @@ scenario_11_csi_mariadb_create() {
   start_scenario_common "$scenario_name" "scenario_11_create" "create"
   start_create_scenario_resources "$scenario_name" "bqa-s11"
 
-  viola_tc_report_begin scenario_11
+  viola_tc_report_begin scenario_11 || return $?
 
   # =============================================================================
   # 공통 변수 설정

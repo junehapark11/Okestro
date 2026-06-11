@@ -195,7 +195,7 @@ create_cinder_resources() {
 
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin cinder
+    cb_tc_report_begin cinder || return $?
   fi
 
   # 사전조건 ids·필수 OpenStack env

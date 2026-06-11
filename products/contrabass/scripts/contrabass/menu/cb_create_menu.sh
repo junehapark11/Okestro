@@ -67,7 +67,12 @@ create_resources_batch() {
     export CB_BATCH_FINAL_STEP=1
   fi
   _cb_ensure_create_preconditions_loaded
-  create_preconditions "$script_start_time"
+  create_preconditions "$script_start_time" || {
+    local _rc=$?
+    unset CB_BATCH_FINAL_STEP CB_BATCH_CREATE_RESOURCES CB_TC_REPORT_BATCH_ENV_DONE
+    [[ $_rc -eq 2 ]] && return 0
+    return $_rc
+  }
   unset CB_BATCH_FINAL_STEP
 
   if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
@@ -88,17 +93,57 @@ create_resources_batch() {
     unset CB_BATCH_FINAL_STEP
     [[ $_cb_bi -eq $_cb_bn ]] && export CB_BATCH_FINAL_STEP=1
     case "$k" in
-      nova) create_nova_resources "$script_start_time" ;;
-      cinder) create_cinder_resources "$script_start_time" ;;
-      keystone) create_keystone_resources "$script_start_time" ;;
-      swift) create_swift_resources "$script_start_time" ;;
-      octavia) create_octavia_resources "$script_start_time" ;;
+      nova)
+        create_nova_resources "$script_start_time" || {
+          local _rc=$?
+          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+          [[ $_rc -eq 2 ]] && return 0
+          return $_rc
+        }
+        ;;
+      cinder)
+        create_cinder_resources "$script_start_time" || {
+          local _rc=$?
+          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+          [[ $_rc -eq 2 ]] && return 0
+          return $_rc
+        }
+        ;;
+      keystone)
+        create_keystone_resources "$script_start_time" || {
+          local _rc=$?
+          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+          [[ $_rc -eq 2 ]] && return 0
+          return $_rc
+        }
+        ;;
+      swift)
+        create_swift_resources "$script_start_time" || {
+          local _rc=$?
+          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+          [[ $_rc -eq 2 ]] && return 0
+          return $_rc
+        }
+        ;;
+      octavia)
+        create_octavia_resources "$script_start_time" || {
+          local _rc=$?
+          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+          [[ $_rc -eq 2 ]] && return 0
+          return $_rc
+        }
+        ;;
       barbican)
         if ! declare -f create_barbican_resources &>/dev/null; then
           [[ -f "$CB_CREATE_DIR/cb_create_barbican.sh" ]] && source "$CB_CREATE_DIR/cb_create_barbican.sh"
         fi
         if declare -f create_barbican_resources &>/dev/null; then
-          create_barbican_resources "$script_start_time"
+          create_barbican_resources "$script_start_time" || {
+            local _rc=$?
+            unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+            [[ $_rc -eq 2 ]] && return 0
+            return $_rc
+          }
         else
           echo "❌ Barbican 생성 스크립트를 불러올 수 없습니다."
           sleep 2

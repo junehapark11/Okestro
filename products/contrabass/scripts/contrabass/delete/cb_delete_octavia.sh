@@ -318,7 +318,7 @@ delete_octavia_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin octavia-delete
+    cb_tc_report_begin octavia-delete || return $?
   fi
 
   # INT-CON-057 — VM 선삭제 후 LB 삭제 (순서 고정; preflight 통과 후에만 실행)

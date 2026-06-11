@@ -43,7 +43,7 @@ scenario_1_basic_resources_create() {
     start_scenario_common "$scenario_name" "scenario_1_create" "create"
     start_create_scenario_resources "$scenario_name" "bqa-s1"
 
-    viola_tc_report_begin scenario_1
+    viola_tc_report_begin scenario_1 || return $?
 
     # =============================================================================
     # 공통 변수 설정

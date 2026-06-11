@@ -546,7 +546,7 @@ delete_nova_resources() {
   _cb_nova_delete_print_block_timestamps
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin nova-delete
+    cb_tc_report_begin nova-delete || return $?
   fi
 
   try_step "INT-CON-057" "Instance 1 삭제 (DHCP)" del_nova_instance1

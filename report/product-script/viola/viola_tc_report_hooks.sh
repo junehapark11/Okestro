@@ -7,7 +7,7 @@
 # create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통
 viola_tc_report_prompt_run_network() {
     export TC_REPORT_ENVIRONMENT_DEFAULT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
-    tc_report_prompt_environment
+    tc_report_prompt_environment || return $?
 }
 
 # Biz post: create(배포) 망과 분리해 post 망 프롬프트
@@ -21,7 +21,7 @@ viola_tc_report_prompt_run_network_post() {
     [[ "${TC_REPORT_REUSE_ENV:-0}" != "1" ]] && unset TC_REPORT_ENVIRONMENT
     local _post_saved_ids_env="${VIOLA_TC_REPORT_ENVIRONMENT:-}"
     unset VIOLA_TC_REPORT_ENVIRONMENT
-    viola_tc_report_prompt_run_network
+    viola_tc_report_prompt_run_network || return $?
     if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
         export TC_REPORT_ENVIRONMENT="${_post_saved_ids_env:-내부망}"
     fi
@@ -61,7 +61,7 @@ viola_tc_report_begin() {
     unset VIOLA_TC_REPORT_ACTIVE
     [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
     export TC_REPORT_PRODUCT=viola
-    viola_tc_report_prompt_run_network
+    viola_tc_report_prompt_run_network || return $?
     if ! tc_report_init "$scenario_key"; then
         echo "⚠️  TC 리포트: tc_report_init 실패 — raw TSV 없이 계속합니다." >&2
         return 0
@@ -167,14 +167,11 @@ viola_tc_report_append_post() {
     local at="${1:-}"
     local res="${2:-PASS}"
     local note="${3:-}"
-    # post 검증은 맵상 (SCRIPT) 행만 사용 — 구버전 037=DELETE 오매칭 방지
-    if ! viola_tc_lookup_at "$at" "SCRIPT"; then
-        echo "⚠️  TC 맵 조회 실패: post automation_id=$at (SCRIPT 행 없음). s1_auto_mat.tsv 확인." >&2
-        return 0
-    fi
-
-    if [[ "$VIOLA_TC_LOOKUP_TC_NAME" != *"(SCRIPT)"* ]]; then
-        echo "⚠️  TC 레지스트리 불일치: post automation_id=$at → ($VIOLA_TC_LOOKUP_TC_ID) $VIOLA_TC_LOOKUP_TC_NAME" >&2
+    if ! viola_tc_lookup_at "$at"; then
+        local _map_hint=""
+        declare -F viola_tc_registry_file_hint_from_at >/dev/null 2>&1 && \
+            _map_hint="$(viola_tc_registry_file_hint_from_at "$at" 2>/dev/null || true)"
+        echo "⚠️  TC 맵 조회 실패: post automation_id=$at${_map_hint:+ (${_map_hint} 확인)}." >&2
         return 0
     fi
 

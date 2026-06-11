@@ -24,7 +24,7 @@ scenario_4_autoscaling_create() {
 	start_scenario_common "$scenario_name" "scenario_4_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s4"
 
-	viola_tc_report_begin scenario_4
+	viola_tc_report_begin scenario_4 || return $?
 
 	# =============================================================================
 	# 공통 변수 설정

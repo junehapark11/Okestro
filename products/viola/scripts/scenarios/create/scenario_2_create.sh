@@ -482,7 +482,7 @@ scenario_2_batch_jobs_create() {
     start_scenario_common "$scenario_name" "scenario_2_create" "create"
     start_create_scenario_resources "$scenario_name" "bqa-s2"
 
-    viola_tc_report_begin scenario_2
+    viola_tc_report_begin scenario_2 || return $?
 
     # =============================================================================
     # 공통 변수 설정

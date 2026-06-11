@@ -277,7 +277,7 @@ delete_keystone_resources() {
   _cb_key_delete_print_quota_block_ts
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin keystone-delete
+    cb_tc_report_begin keystone-delete || return $?
   fi
 
   # VM 배치 삭제 후 비동기 반영 대기 — _cb_delete_batch_delete 내부 1회만 (기본 3초 아님)

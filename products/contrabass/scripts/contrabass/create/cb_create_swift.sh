@@ -80,7 +80,7 @@ create_swift_resources() {
 
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin swift
+    cb_tc_report_begin swift || return $?
   fi
 
   TS=$(date +%y%m%d%H%M)

@@ -220,7 +220,11 @@ _run_scenario() {
 		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
 		return 1
 	fi
-	if "$func_name"; then
+	"$func_name"
+	local _run_rc=$?
+	if [[ "$_run_rc" -eq 2 ]]; then
+		return 2
+	elif [[ "$_run_rc" -eq 0 ]]; then
 		echo -e "${GREEN}✅ 시나리오 #${scenario_number} $verb_ok${NC}"
 	else
 		echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"

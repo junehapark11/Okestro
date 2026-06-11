@@ -234,7 +234,7 @@ delete_swift_resources() {
   _cb_swift_delete_print_block_timestamps
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin swift-delete
+    cb_tc_report_begin swift-delete || return $?
   fi
 
   # INT-CON-057 — try_step 실행 (순서·의존성 고정)

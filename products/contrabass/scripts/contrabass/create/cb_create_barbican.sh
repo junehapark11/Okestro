@@ -52,7 +52,7 @@ create_barbican_resources() {
 
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin barbican
+    cb_tc_report_begin barbican || return $?
   fi
 
   local CERT_FILE="$_ROOT/config/certs/server.pfx"

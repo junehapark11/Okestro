@@ -427,7 +427,7 @@ delete_preconditions_resources() {
   _cb_prec_delete_print_block_timestamps
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
-    cb_tc_report_begin preconditions-delete
+    cb_tc_report_begin preconditions-delete || return $?
   fi
 
   try_step "INT-CON-057" "Static Route 삭제" del_static_route_from_router

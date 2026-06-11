@@ -24,7 +24,7 @@ scenario_6_service_mesh_create() {
 	start_scenario_common "$scenario_name" "scenario_6_create" "create"
 	start_create_scenario_resources "$scenario_name" "bqa-s6"
 
-	viola_tc_report_begin scenario_6
+	viola_tc_report_begin scenario_6 || return $?
 
 	local success_stages=0
 	declare -a failed_stage_names=()
