@@ -25,19 +25,30 @@ fi
 init_env_vars() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
     declare -gA ENV_VARS
+    _ENV_VARS_INITIALIZED=1
   else
     ENV_VAR_NAMES=()
     ENV_VAR_VALUES=()
+    _ENV_VARS_INITIALIZED=1
   fi
+}
+
+# set_env_var/get_env_var 호출 전 ENV_VARS 저장소 보장 (위저드 외 경로 대비)
+_ensure_env_vars_initialized() {
+  [[ "${_ENV_VARS_INITIALIZED:-}" == "1" ]] && return 0
+  init_env_vars
 }
 
 # 메모리에 변수 값 저장
 set_env_var() {
   local key="$1"
   local value="$2"
-  
+
+  [[ -n "$key" && "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
+  _ensure_env_vars_initialized
+
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    ENV_VARS[$key]="$value"
+    ENV_VARS["$key"]="$value"
   else
     local found=false
     local i=0
@@ -59,9 +70,11 @@ set_env_var() {
 # 메모리에서 변수 값 조회
 get_env_var() {
   local key="$1"
-  
+
+  _ensure_env_vars_initialized
+
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    echo "${ENV_VARS[$key]:-}"
+    echo "${ENV_VARS["$key"]:-}"
   else
     local i=0
     for name in "${ENV_VAR_NAMES[@]}"; do
@@ -78,9 +91,11 @@ get_env_var() {
 # 메모리에 변수 키가 있는지 확인
 has_env_var() {
   local key="$1"
-  
+
+  _ensure_env_vars_initialized
+
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
-    [[ -n "${ENV_VARS[$key]+x}" ]]
+    [[ -n "${ENV_VARS["$key"]+x}" ]]
     return $?
   else
     for name in "${ENV_VAR_NAMES[@]}"; do
@@ -381,19 +396,51 @@ _cb_contrabass_auth_kind() {
   esac
 }
 
+# env.sh·세션에서 유효한 인증 모드(cookie/token) 조회
+_cb_contrabass_resolve_auth_mode() {
+  local candidate="${1:-${CONTRABASS_AUTH_MODE:-}}"
+  if [[ "$candidate" == "cookie" || "$candidate" == "token" ]]; then
+    echo "$candidate"
+    return 0
+  fi
+  local _ef
+  _ef=$(get_env_file_path)
+  if [[ -f "$_ef" ]]; then
+    # shellcheck source=/dev/null
+    source "$_ef" 2>/dev/null || true
+    candidate="${CONTRABASS_AUTH_MODE:-}"
+    if [[ "$candidate" == "cookie" || "$candidate" == "token" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  fi
+  return 1
+}
+
 # CONTRABASS 환경 설정 화면 경로(breadcrumb) 한 줄 출력
 _cb_contrabass_env_breadcrumb_line() {
   local section="${1:-}"
-  local auth_mode="${2:-${CONTRABASS_AUTH_MODE:-}}"
+  local auth_mode="${2:-}"
+  local resolved=""
+  if [[ "$auth_mode" == "cookie" || "$auth_mode" == "token" ]]; then
+    resolved="$auth_mode"
+  elif resolved=$(_cb_contrabass_resolve_auth_mode "$auth_mode"); then
+    :
+  else
+    resolved=""
+  fi
   local line="📍 제품: CONTRABASS"
-  if [[ -n "$auth_mode" ]]; then
-    line+=" ｜ 인증 방식: $(_cb_contrabass_auth_kind "$auth_mode")"
+  if [[ -n "$resolved" ]]; then
+    line+=" ｜ 인증 방식: $(_cb_contrabass_auth_kind "$resolved")"
+  else
+    : "${YELLOW:=}" "${NC:=}"
+    line+=" ｜ 인증 방식: ${YELLOW}(not set)${NC}"
   fi
   line+=" ｜ 환경 설정"
   if [[ -n "$section" ]]; then
     line+=" > ${section}"
   fi
-  echo "$line"
+  echo -e "$line"
 }
 
 # 환경 설정 화면 상단 제품·구역 표시 줄
@@ -507,32 +554,72 @@ print_env_var_guide() {
   esac
 }
 
-# Cookie/Token 인증 방식 선택 (0=이전 메뉴, return 99)
+# [1] 연결/인증 — Cookie/Token 선택 ([0]=허브 복귀 return 99, Enter=현재 유지)
 select_contrabass_auth_mode_menu() {
+  local env_file current_mode resolved_label
+  env_file=$(get_env_file_path)
+  current_mode=""
+  if [[ -f "$env_file" ]]; then
+    # shellcheck source=/dev/null
+    source "$env_file" 2>/dev/null || true
+    current_mode="${CONTRABASS_AUTH_MODE:-}"
+    [[ "$current_mode" != "cookie" && "$current_mode" != "token" ]] && current_mode=""
+  fi
+
   while true; do
     clear
     print_header
-    echo "📍 제품: CONTRABASS ｜ 인증 방식 선택"
+    _env_setup_product_line "CONTRABASS" "$current_mode" "연결/인증"
     echo ""
-    echo -e "  ${CYAN}[1]${NC} Cookie 기반 인증 (CMP)"
+    echo ""
+    echo "❯❯❯❯ 사용할 인증 방식을 선택합니다."
+    echo ""
+    if [[ -n "$current_mode" ]]; then
+      resolved_label=$(_cb_contrabass_auth_kind "$current_mode")
+    else
+      resolved_label="(미설정)"
+    fi
+    : "${PURPLE:=}" "${NC:=}"
+    ui_divider thin
+    echo ""
+    echo -e "  현재 선택: ${PURPLE}${resolved_label}${NC}"
+    echo ""
+    ui_divider thin
+    echo ""
+    echo -e "  ${CYAN}[1]${NC} Cookie 인증 (CMP)"
     echo -e "  ${CYAN}[2]${NC} Bearer Token 인증 (Bootfactory)"
     echo ""
     echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
     echo ""
     echo -n "Select > "
     read -r mode_choice
-    mode_choice="${mode_choice//[[:space:]]/}"
+    mode_choice="${mode_choice//$'\r'/}"
     case "$mode_choice" in
       1)
         export CONTRABASS_AUTH_MODE="cookie"
+        if ! _cb_contrabass_persist_auth_mode_selection "cookie"; then
+          echo ""
+          echo -e "${YELLOW}⚠️ env.sh에 인증 방식을 저장하지 못했습니다.${NC}"
+          sleep 1
+          continue
+        fi
         return 0
         ;;
       2)
         export CONTRABASS_AUTH_MODE="token"
+        if ! _cb_contrabass_persist_auth_mode_selection "token"; then
+          echo ""
+          echo -e "${YELLOW}⚠️ env.sh에 인증 방식을 저장하지 못했습니다.${NC}"
+          sleep 1
+          continue
+        fi
         return 0
         ;;
+      "")
+        echo "⚠️ 잘못된 입력입니다. 인증 방식을 선택해주세요."
+        sleep 1
+        ;;
       0)
-        unset CONTRABASS_AUTH_MODE
         return 99
         ;;
       *)
@@ -655,19 +742,21 @@ _show_env_resource_name_line() {
 
 # 연결/인증 변수 목록(인증 모드별, for_input=1이면 ACCESS_TOKEN 제외)
 _cb_contrabass_connection_vars() {
-  local auth_mode="${1:-${CONTRABASS_AUTH_MODE:-}}"
+  local auth_mode="${1:-}"
   local for_input="${2:-0}"
+  if [[ -z "$auth_mode" ]]; then
+    auth_mode=$(_cb_contrabass_resolve_auth_mode) || auth_mode=""
+  fi
   local -a _vars=(DOMAIN)
   case "$auth_mode" in
     cookie)
-      _vars+=(AUTH_COOKIE USER_ID)
+      _vars+=(USER_ID AUTH_COOKIE)
       ;;
     token)
       _vars+=(USER_ID PASSWORD_BASE64)
       [[ "$for_input" != "1" ]] && _vars+=(ACCESS_TOKEN)
       ;;
     *)
-      _vars+=(AUTH_COOKIE ACCESS_TOKEN USER_ID PASSWORD_BASE64)
       ;;
   esac
   printf '%s\n' "${_vars[@]}"
@@ -735,6 +824,137 @@ _order_env_input_vars() {
   printf '%s\n' "${order[@]}"
 }
 
+# Tier-2(공급자·프로젝트·이미지) env.sh 초기화
+_cb_contrabass_clear_tier2_resources() {
+  local env_file
+  env_file=$(get_env_file_path)
+  local -a _tier2=(
+    PROVIDER_ID PROVIDER_NAME PROJECT_ID PROJECT_NAME
+    IMAGE_ID IMAGE_NAME CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
+    BF_PROVIDER_ID CB_TIER2_SYNC_AUTH
+  )
+  local v
+  for v in "${_tier2[@]}"; do
+    set_env_var "$v" ""
+    _upsert_env_var_in_file "$env_file" "$v" "" "false" || return 1
+  done
+  return 0
+}
+
+# [2] 위저드 완료 시 Tier-1·Tier-2 일치 마커 저장
+_cb_contrabass_mark_tier2_synced() {
+  local env_file sync
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  sync="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
+  _upsert_env_var_in_file "$env_file" "CB_TIER2_SYNC_AUTH" "$sync" "false" || return 1
+}
+
+# Tier-1 변경으로 Tier-2 재설정이 필요한지
+_cb_contrabass_should_invalidate_tier2() {
+  local auth_mode="$1" prev_auth_mode="$2" prev_domain="$3" new_domain="$4"
+  local prev_access_token="$5" prev_auth_cookie="$6"
+  [[ -n "$prev_auth_mode" && "$prev_auth_mode" != "$auth_mode" ]] && return 0
+  [[ -n "$prev_domain" && "$prev_domain" != "$new_domain" ]] && return 0
+  [[ "$auth_mode" == "cookie" && -n "$prev_access_token" ]] && return 0
+  [[ "$auth_mode" == "token" && -n "$prev_auth_cookie" ]] && return 0
+  return 1
+}
+
+# [3] 진행 전 Tier-2 불일치 경고 (0=계속, 1=취소)
+_cb_contrabass_prompt_tier2_resync_if_needed() {
+  local env_file current
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  [[ -n "${PROVIDER_ID:-}" ]] || return 0
+  current="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
+  if [[ -n "${CB_TIER2_SYNC_AUTH:-}" && "${CB_TIER2_SYNC_AUTH}" == "$current" ]]; then
+    return 0
+  fi
+  : "${YELLOW:=}" "${NC:=}"
+  echo ""
+  echo -e "${YELLOW}⚠️ 연결/인증(Tier-1)과 테스트 환경(Tier-2)이 일치하지 않을 수 있습니다.${NC}"
+  echo "   [2] 테스트 환경 설정을 다시 실행하는 것을 권장합니다."
+  echo ""
+  local ans
+  read -rp "그래도 계속하시겠습니까? (y/N) > " ans
+  [[ "$ans" == "y" || "$ans" == "Y" ]]
+}
+
+# 인증 모드 env.sh 반영 (인증 선택·[1] finalize 공통)
+# set_tier2_cleared=1 이면 Tier-2 초기화 시 CB_TIER2_CLEARED 설정 (확인 화면용)
+_cb_contrabass_apply_auth_mode_to_env() {
+  local auth_mode="$1"
+  local prev_auth_mode="${2:-}"
+  local prev_domain="${3:-}"
+  local prev_access_token="${4:-}"
+  local prev_auth_cookie="${5:-}"
+  local set_tier2_cleared="${6:-0}"
+  local env_file new_domain v
+  env_file=$(get_env_file_path)
+  [[ -f "$env_file" ]] || return 1
+
+  export CONTRABASS_AUTH_MODE="$auth_mode"
+  _upsert_env_var_in_file "$env_file" "CONTRABASS_AUTH_MODE" "$auth_mode" "false" || return 1
+
+  if [[ "$auth_mode" == "cookie" ]]; then
+    for v in ACCESS_TOKEN REFRESH_TOKEN; do
+      set_env_var "$v" ""
+      _upsert_env_var_in_file "$env_file" "$v" "" "false" || return 1
+    done
+  elif [[ "$auth_mode" == "token" ]]; then
+    set_env_var "AUTH_COOKIE" ""
+    _upsert_env_var_in_file "$env_file" "AUTH_COOKIE" "" "false" || return 1
+  fi
+
+  new_domain=$(get_env_var "DOMAIN")
+  if [[ -z "$new_domain" ]]; then
+    # shellcheck source=/dev/null
+    source "$env_file" 2>/dev/null || true
+    new_domain="${DOMAIN:-}"
+  fi
+
+  if [[ "$set_tier2_cleared" == "1" ]]; then
+    unset CB_TIER2_CLEARED
+  fi
+  if _cb_contrabass_should_invalidate_tier2 \
+      "$auth_mode" "$prev_auth_mode" "$prev_domain" "$new_domain" \
+      "$prev_access_token" "$prev_auth_cookie"; then
+    _cb_contrabass_clear_tier2_resources || return 1
+    if [[ "$set_tier2_cleared" == "1" ]]; then
+      export CB_TIER2_CLEARED=1
+    fi
+  elif [[ "$set_tier2_cleared" == "1" ]]; then
+    unset CB_TIER2_CLEARED
+  fi
+
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  export CONTRABASS_AUTH_MODE="$auth_mode"
+  return 0
+}
+
+# 인증 방식 메뉴 선택 직후 env.sh에 반영 (허브·show_current_env와 동기화)
+_cb_contrabass_persist_auth_mode_selection() {
+  local auth_mode="$1"
+  local env_file
+  env_file=$(get_env_file_path)
+  [[ -f "$env_file" ]] || return 1
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  _cb_contrabass_apply_auth_mode_to_env "$auth_mode" \
+    "${CONTRABASS_AUTH_MODE:-}" "${DOMAIN:-}" \
+    "${ACCESS_TOKEN:-}" "${AUTH_COOKIE:-}" 0
+}
+
+# [1] 연결/인증 저장 후: auth mode 영구화·상대 변수 정리·Tier-2 무효화
+_cb_contrabass_finalize_connection_env() {
+  _cb_contrabass_apply_auth_mode_to_env \
+    "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" 1
+}
+
 # 연결/인증(Tier-1) 필수값 검증 — 누락 시 CB_VALIDATE_MISSING 채움
 validate_contrabass_connection_env() {
   CB_VALIDATE_MISSING=()
@@ -746,9 +966,7 @@ validate_contrabass_connection_env() {
   [[ -z "${DOMAIN:-}" ]] && CB_VALIDATE_MISSING+=("DOMAIN")
   if [[ "${CONTRABASS_AUTH_MODE:-}" == "cookie" ]]; then
     [[ -z "${AUTH_COOKIE:-}" ]] && CB_VALIDATE_MISSING+=("AUTH_COOKIE (Cookie 인증 모드)")
-    if [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]; then
-      [[ -z "${USER_ID:-}" ]] && CB_VALIDATE_MISSING+=("USER_ID")
-    fi
+    [[ -z "${USER_ID:-}" ]] && CB_VALIDATE_MISSING+=("USER_ID")
   elif [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]]; then
     if [[ -z "${ACCESS_TOKEN:-}" ]]; then
       [[ -z "${USER_ID:-}" ]] && CB_VALIDATE_MISSING+=("USER_ID")
@@ -780,16 +998,24 @@ validate_contrabass_resource_env() {
 
 # CONTRABASS 현재 설정 조회: 연결/인증 + 테스트 환경 구역 출력
 _show_current_env_contrabass_tiered() {
-  local env_file
+  local env_file auth_mode=""
   env_file=$(get_env_file_path)
-  local -a _conn_vars=()
-  if [[ "$HAS_MAPFILE" == "true" ]]; then
-    mapfile -t _conn_vars < <(_cb_contrabass_connection_vars)
+  if auth_mode=$(_cb_contrabass_resolve_auth_mode); then
+    :
   else
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      [[ -z "$line" ]] && continue
-      _conn_vars+=("$line")
-    done < <(_cb_contrabass_connection_vars)
+    auth_mode=""
+  fi
+
+  local -a _conn_vars=()
+  if [[ -n "$auth_mode" ]]; then
+    if [[ "$HAS_MAPFILE" == "true" ]]; then
+      mapfile -t _conn_vars < <(_cb_contrabass_connection_vars "$auth_mode")
+    else
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        _conn_vars+=("$line")
+      done < <(_cb_contrabass_connection_vars "$auth_mode")
+    fi
   fi
 
   local max_var_len=0 var _lbl
@@ -809,11 +1035,18 @@ _show_current_env_contrabass_tiered() {
     echo "📌 현재 설정된 CONTRABASS 환경변수 정보를 출력합니다."
     echo ""
     echo "🔐 연결 및 인증"
-    for var in "${_conn_vars[@]}"; do
-      _show_env_var_line "$max_var_len" "$var"
-    done
+    if [[ -z "$auth_mode" ]]; then
+      echo ""
+      echo "  🚨 인증 방식이 설정되지 않아 연결 정보를 표시할 수 없습니다."
+      : "${LIGHT_CYAN:=}" "${NC:=}"
+      echo -e "     ${LIGHT_CYAN}연결/인증 설정에서 Cookie 또는 Token 방식을 선택하세요.${NC}"
+    else
+      for var in "${_conn_vars[@]}"; do
+        _show_env_var_line "$max_var_len" "$var"
+      done
+    fi
     echo ""
-    echo "🧩 테스트 환경"
+    echo "⚙️ 테스트 환경"
     _show_env_resource_name_line "$max_var_len" "PROVIDER" "${PROVIDER_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "PROJECT" "${PROJECT_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "IMAGE" "${IMAGE_NAME:-}"
@@ -929,41 +1162,28 @@ input_env_values() {
   init_env_vars
   local env_file
   env_file=$(get_env_file_path)
-  
-  if [[ ! -f "$env_file" ]]; then
-    clear
-    print_header "환경변수 파일 오류"
-    echo "📍 제품: $product ｜ 환경 설정"
-    echo ""
-    echo -e "${YELLOW}❌ 환경변수 파일이 존재하지 않습니다: $env_file${NC}"
-    echo ""
-    echo "💡 config/env.sh 파일을 생성한 뒤 다시 시도해주세요."
-    echo ""
-    read -r -p "Enter 키를 누르면 메뉴로 돌아갑니다. "
-    return 100
-  fi
 
   # CONTRABASS: 인증 모드 재선택·[b]로 첫 항목 복귀 시 루프 재시작
   while true; do
   local auth_mode=""
+  local _prev_auth_mode="" _prev_domain="" _prev_access_token="" _prev_auth_cookie=""
+  unset CB_TIER2_CLEARED
   if [[ "$product" == "CONTRABASS" ]]; then
-    if [[ -n "${CONTRABASS_AUTH_MODE:-}" ]]; then
-      auth_mode="$CONTRABASS_AUTH_MODE"
-    else
-      select_contrabass_auth_mode_menu || return $?
-      auth_mode="$CONTRABASS_AUTH_MODE"
+    # shellcheck source=/dev/null
+    source "$env_file" 2>/dev/null || true
+    _prev_auth_mode="${CONTRABASS_AUTH_MODE:-}"
+    _prev_domain="${DOMAIN:-}"
+    _prev_access_token="${ACCESS_TOKEN:-}"
+    _prev_auth_cookie="${AUTH_COOKIE:-}"
+    select_contrabass_auth_mode_menu || return $?
+    auth_mode="${CONTRABASS_AUTH_MODE:-}"
+    if [[ "$auth_mode" != "cookie" && "$auth_mode" != "token" ]]; then
+      echo "❌ 인증 방식이 선택되지 않았습니다."
+      return 1
     fi
   fi
   
-  clear
   load_current_values_to_vars "$product"
-  print_header "환경변수 설정"
-  _env_setup_product_line "$product" "$auth_mode" "연결/인증"
-  echo ""
-  echo ""
-  echo "❯❯❯❯ 선택한 제품에 대한 환경변수를 설정합니다"
-  echo ""
-  sleep 1.5
   
   local vars=()
   if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
@@ -1009,6 +1229,8 @@ input_env_values() {
     
     if [[ -z "${current_val}" ]]; then
       current_val="(not set)"
+    else
+      current_val=$(_cb_preview_env_var_value "$var" "$current_val")
     fi
     
     clear
@@ -1071,7 +1293,6 @@ input_env_values() {
       return 100
     elif [[ "$input" == "b" || "$input" == "B" ]]; then
       if [[ $i -eq 0 && "$product" == "CONTRABASS" ]]; then
-        unset CONTRABASS_AUTH_MODE
         continue 2
       elif [[ $i -gt 0 ]]; then
         ((i--))
@@ -1157,22 +1378,22 @@ input_env_values() {
     fi
   done
   
-  clear
-  local complete_location
-  complete_location=$(_cb_contrabass_input_screen_title complete "$auth_mode")
-  print_header "$complete_location"
-  _env_setup_product_line "$product" "$auth_mode" "연결/인증"
-  echo ""
-  echo "✅ 모든 변수 입력 완료"
-  echo ""
-  
   local vars_list_all="${vars[*]}"
   if [[ "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
     vars_list_all="${vars_list_all} ACCESS_TOKEN REFRESH_TOKEN"
   fi
   
-  if ! update_common_env "$product" "$vars_list_all"; then
+  if ! update_common_env "$product" "$vars_list_all" 1; then
     return 1
+  fi
+
+  if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+    if ! _cb_contrabass_finalize_connection_env \
+        "$auth_mode" "$_prev_auth_mode" "$_prev_domain" \
+        "$_prev_access_token" "$_prev_auth_cookie"; then
+      return 1
+    fi
+    export CONTRABASS_AUTH_MODE="$auth_mode"
   fi
   
   confirm_env_values "$product" "${auth_mode:-}"
@@ -1194,6 +1415,7 @@ input_env_values() {
 update_common_env() {
   local product="$1"
   local vars_list="$2"
+  local quiet="${3:-0}"
   
   local env_file
   env_file=$(get_env_file_path)
@@ -1204,7 +1426,9 @@ update_common_env() {
     exit 1
   fi
   
-  echo "🔄 업데이트 중..."
+  if [[ "$quiet" != "1" ]]; then
+    echo "🔄 업데이트 중..."
+  fi
 
   local   vars_to_update=()
   if [[ -n "$vars_list" ]]; then
@@ -1225,23 +1449,25 @@ update_common_env() {
     write_single_var_to_env_file "$var_name" || return 1
   done
   
-  echo "✅ $env_file 처리 완료"
-  echo ""
-  
-  if [[ -n "$vars_list" ]]; then
-    echo "📝 설정된 변수:"
-    for var_name in $vars_list; do
-      local var_value=$(get_env_var "$var_name")
-      if [[ -n "$var_value" ]]; then
+  if [[ "$quiet" != "1" ]]; then
+    echo "✅ $env_file 처리 완료"
+    echo ""
+    
+    if [[ -n "$vars_list" ]]; then
+      echo "📝 설정된 변수:"
+      for var_name in $vars_list; do
+        local var_value=$(get_env_var "$var_name")
+        if [[ -n "$var_value" ]]; then
+          echo "  $var_name: $var_value"
+        fi
+      done
+    else
+      echo "📝 설정된 변수:"
+      for var_name in $(get_all_env_var_keys); do
+        local var_value=$(get_env_var "$var_name")
         echo "  $var_name: $var_value"
-      fi
-    done
-  else
-    echo "📝 설정된 변수:"
-    for var_name in $(get_all_env_var_keys); do
-      local var_value=$(get_env_var "$var_name")
-      echo "  $var_name: $var_value"
-    done
+      done
+    fi
   fi
   
   return 0
@@ -1261,7 +1487,7 @@ _confirm_contrabass_env_screen_loop() {
       list_heading="📝 설정된 환경변수:"
       opt1="설정 저장"
       opt2="전체 재입력"
-      input_prompt="Select (1/2) > "
+      input_prompt="Select > "
       retry_msg="ℹ️ 연결/인증 설정을 다시 시작합니다."
       ;;
     test_env)
@@ -1269,7 +1495,7 @@ _confirm_contrabass_env_screen_loop() {
       list_heading="📝 설정된 테스트 환경:"
       opt1="설정 저장"
       opt2="전체 재선택"
-      input_prompt="Select (1/2) > "
+      input_prompt="Select > "
       retry_msg="ℹ️ 테스트 환경 선택을 다시 시작합니다."
       ;;
     *)
@@ -1287,6 +1513,12 @@ _confirm_contrabass_env_screen_loop() {
     echo ""
     echo "$complete_msg"
     echo ""
+    if [[ "$body_mode" == "connection" && "${CB_TIER2_CLEARED:-}" == "1" ]]; then
+      : "${YELLOW:=}" "${NC:=}"
+      echo -e "${YELLOW}ℹ️  연결/인증 변경으로 테스트 환경(공급자·프로젝트·이미지) 설정이 초기화되었습니다.${NC}"
+      echo "   [2] 테스트 환경 설정을 다시 실행하세요."
+      echo ""
+    fi
     echo "$list_heading"
     echo ""
 
@@ -1308,12 +1540,14 @@ _confirm_contrabass_env_screen_loop() {
     confirm_answer="${confirm_answer//[[:space:]]/}"
 
     if [[ "$confirm_answer" == "1" ]]; then
+      unset CB_TIER2_CLEARED
       return 0
     elif [[ "$confirm_answer" == "2" ]]; then
       echo ""
       echo "$retry_msg"
       echo ""
       sleep 1
+      unset CB_TIER2_CLEARED
       return 98
     else
       echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."

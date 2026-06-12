@@ -18,6 +18,13 @@ _cb_service_profile_template_path() {
   printf '%s' "${CB_ROOT}/config/cb_service_profile.env.template"
 }
 
+# Windows(CRLF) 편집 파일도 WSL source 오류 없이 로드
+_cb_profile_source_env_file() {
+  local f="$1"
+  # shellcheck source=/dev/null
+  source <(tr -d '\r' < "$f")
+}
+
 # 없으면 template 복사, 없으면 전체 OFF로 폴백 생성
 _cb_service_profile_ensure_file() {
   local f="$(_cb_service_profile_path)"
@@ -26,7 +33,7 @@ _cb_service_profile_ensure_file() {
   tpl="$(_cb_service_profile_template_path)"
   mkdir -p "$(dirname "$f")"
   if [[ -f "$tpl" ]]; then
-    cp "$tpl" "$f"
+    tr -d '\r' < "$tpl" > "$f"
     echo "✅ cb_service_profile.env가 template을 기반으로 생성되었습니다."
     echo "   $f"
   else
@@ -83,8 +90,7 @@ _cb_profile_load_state() {
     return 0
   fi
   CB_ENABLED_SERVICES=""
-  # shellcheck source=/dev/null
-  source "$f"
+  _cb_profile_source_env_file "$f"
   _s="${CB_ENABLED_SERVICES:-}"
   [[ -z "$_s" ]] && return 0
   local tok

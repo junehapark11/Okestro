@@ -187,6 +187,7 @@ create_resources() {
     print_header
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 생성"
     _cb_print_current_env_contrabass
+    _cb_print_contrabass_test_guide create
     ui_divider thin 100
     echo " ▶  실행할 작업을 선택하세요."
     ui_divider thin 100
@@ -197,7 +198,7 @@ create_resources() {
     echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
     echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
-    echo " 🧩 생성 시나리오"
+    echo " 📋 테스트 실행"
     echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 생성"
     echo -e "  ${CYAN}[2]${NC} Nova"
     echo -e "  ${CYAN}[3]${NC} Cinder"
@@ -207,7 +208,7 @@ create_resources() {
     echo -e "  ${CYAN}[7]${NC} Barbican"
     echo ""
     echo " 🚀 일괄 실행"
-    echo -e "  ${CYAN}[8]${NC} 활성 서비스 전체 생성"
+    echo -e "  ${CYAN}[8]${NC} 생성 테스트 전체 실행"
     echo ""
     echo " 🔙 이동"
     echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"

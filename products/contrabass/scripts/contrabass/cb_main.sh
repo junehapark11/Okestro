@@ -79,6 +79,27 @@ _cb_print_current_env_contrabass() {
   echo ""
 }
 
+# 생성·삭제 서브메뉴 전용 안내 (create | delete)
+_cb_print_contrabass_test_guide() {
+  local mode="${1:-}"
+  case "$mode" in
+    create|delete) ;;
+    *) return 0 ;;
+  esac
+  echo "ℹ️ 테스트 가이드"
+  case "$mode" in
+    create)
+      echo -e "   ${YELLOW:-}• 리소스 생성 테스트를 처음 수행하는 경우 사전조건 리소스 생성이 선행되어야 합니다.${NC:-}"
+      echo "   • 전체 실행은 서비스 구성에 선택된 서비스만 대상으로 수행됩니다."
+      ;;
+    delete)
+      echo "   • 일괄 삭제 시 활성 서비스 삭제 후 사전조건 리소스 삭제가 수행됩니다."
+      echo "   • 전체 실행은 서비스 구성에 선택된 서비스만 대상으로 수행됩니다."
+      ;;
+  esac
+  echo ""
+}
+
 # read → echo "" → 아래 메시지 줄까지 합쳐 n줄 지운 뒤 Select 재표시
 _cb_redraw_prompt_lines() {
   local n="${1:-3}"
@@ -90,6 +111,15 @@ _cb_redraw_menu_prompt_after_invalid() {
 }
 
 start_contrabass_token_daemon() {
+    if ! declare -f contrabass_cookie_auth_active &>/dev/null; then
+      local _f="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}/cb_common.sh"
+      # shellcheck source=/dev/null
+      [[ -f "$_f" ]] && source "$_f"
+    fi
+    if declare -f contrabass_cookie_auth_active &>/dev/null && contrabass_cookie_auth_active; then
+        token_log "ℹ️ AUTH_COOKIE 인증 모드이므로 토큰 데몬을 건너뜁니다."
+        return 0
+    fi
     if [[ -n "$TOKEN_REFRESH_PID" ]] && kill -0 "$TOKEN_REFRESH_PID" 2>/dev/null; then
         token_print_already_running "$TOKEN_REFRESH_PID"
         return 0
@@ -98,6 +128,14 @@ start_contrabass_token_daemon() {
 }
 
 stop_contrabass_token_daemon() {
+    if ! declare -f contrabass_cookie_auth_active &>/dev/null; then
+      local _f="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}/cb_common.sh"
+      # shellcheck source=/dev/null
+      [[ -f "$_f" ]] && source "$_f"
+    fi
+    if declare -f contrabass_cookie_auth_active &>/dev/null && contrabass_cookie_auth_active; then
+        return 0
+    fi
     if [[ -z "$TOKEN_REFRESH_PID" ]] && [[ -f "$LOG_ROOT/token_daemon_contrabass.pid" ]]; then
         TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_contrabass.pid" 2>/dev/null)
     fi
@@ -183,17 +221,16 @@ contrabass_main() {
       echo " ▶  실행할 작업을 선택하세요."
       ui_divider thin 100
       echo ""
-      echo " 🧩 시나리오 실행"
+      echo " 📋 테스트 실행"
       echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
       echo -e "  ${CYAN}[2]${NC} 테스트 리소스 삭제"
       echo ""
-      echo " ⚙️ 설정 / 관리"
-      echo -e "  ${CYAN}[3]${NC} 리소스 ID 초기화 (ids.contrabass.env)"
-      echo -e "  ${CYAN}[4]${NC} 서비스 구성"
-      echo -e "  ${CYAN}[5]${NC} 잔여 리소스 삭제"
-      echo ""
-      echo " 📊 결과 확인"
-      echo -e "  ${CYAN}[6]${NC} 로그 확인"
+      echo " 🛠️ 관리 메뉴"
+      echo -e "  ${CYAN}[21]${NC} 환경 설정"
+      echo -e "  ${CYAN}[22]${NC} 서비스 구성 변경"
+      echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
+      echo -e "  ${CYAN}[24]${NC} 로그 확인"
+      echo -e "  ${CYAN}[25]${NC} 잔여 리소스 삭제"
       echo ""
       echo " 🔙 이동"
       echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
@@ -209,12 +246,12 @@ contrabass_main() {
       choice="${choice//[[:space:]]/}"
       echo ""
       case "$choice" in
-        1|2|3|4|5|6|9|0) break ;;
+        1|2|9|0|21|22|23|24|25) break ;;
         *)
           if [[ -z "$choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 3, 4, 5, 6, 9 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~25 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5, 6, 9 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~25 중에서 선택하세요."
           fi
           sleep 1.5
           _cb_redraw_menu_prompt_after_invalid
@@ -234,31 +271,14 @@ contrabass_main() {
         contrabass_delete_resources_menu
         [[ $? -eq 100 ]] && return 100
         ;;
-      3)
-        if clear_ids_env; then
-          _cb_redraw_prompt_lines 3
-        else
-          _cb_redraw_prompt_lines 4
-        fi
-        _CB_MAIN_SKIP_FULL_PAINT=true
-        continue
+      21|22|23|24)
+        _cb_submenu_admin_dispatch "$choice"
+        [[ $? -eq 100 ]] && return 100
         ;;
-      4) cb_service_profile_menu ;;
-      5)
+      25)
         start_contrabass_token_daemon
         script_start_time=$(date +%s)
         delete_all_resources "$script_start_time"
-        ;;
-      6)
-        LOG_VIEW_PRODUCT=contrabass
-        export LOG_VIEW_PRODUCT
-        if declare -f show_logs >/dev/null 2>&1; then
-          show_logs
-        else
-          echo "⚠️ 로그 메뉴를 불러올 수 없습니다 (lib/logger.sh)."
-          sleep 2
-        fi
-        unset LOG_VIEW_PRODUCT
         ;;
       9) return 1 ;;
       0) _cb_exit_test ;;

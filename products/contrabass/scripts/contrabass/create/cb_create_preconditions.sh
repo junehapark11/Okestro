@@ -92,7 +92,8 @@ create_preconditions() {
   }
 
   _cb_prec_select_volume_type_for_instances() {
-    if select_volume_type_for_instances; then
+    CB_VT_SHOW_RESOURCE_SUMMARY=0 select_volume_type_for_instances
+    if [[ $? -eq 0 ]]; then
       [[ -n "${CUSTOMER_VOL_TYPE_ID:-}" && "$CUSTOMER_VOL_TYPE_ID" != "null" ]] && \
         export CUSTOMER_VOL_TYPE_NAME="${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID}"
       _cb_prec_append_ids_exports CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME

@@ -108,7 +108,7 @@ IMAGE_ID="0b1ba322-04b2-4217-901f-279b50f09947"
 | 구분 | API | 비고 |
 |------|-----|------|
 | 공급자 목록 | `GET $DOMAIN/infra/provider` | 선택 시 PROVIDER_ID, PROVIDER_NAME 저장 |
-| 프로젝트 목록 | `GET $DOMAIN/provider/projects/role?page=0&size=2000` | 선택한 공급자의 `data[0].providers[].children[]` 사용. X-Project-Id 사전 불필요 |
+| 프로젝트 목록 | `GET $DOMAIN/provider/projects?page=0&size=2000` | 선택한 공급자의 `data[0].providers[].children[]` 사용. X-Project-Id 사전 불필요 (`/role` 경로는 Cookie 인증에서 401) |
 | 이미지 목록 | 이미지 조회 API | 선택 시 IMAGE_ID 저장 |
 
 **기존 설정 사용** 또는 **새로 입력 후 [2] 기존 설정 유지**를 선택하면, 위 선택 단계 없이 `config/env.sh`에 이미 있는 값을 그대로 사용합니다.

@@ -48,7 +48,7 @@ if [[ -f "$LIB_ROOT/token.sh" ]]; then
   source "$LIB_ROOT/token.sh"
 fi
 
-# 종료 시 토큰 데몬 정리 (PID + pkill)
+# 종료 시 토큰 데몬 정리 (PID + pkill). Cookie 인증 제품 실행 직후는 데몬 미사용.
 cleanup_on_exit() {
   if [[ "${RUN_CLEANUP_DONE:-false}" == "true" ]]; then
     return 0
@@ -56,7 +56,7 @@ cleanup_on_exit() {
   export RUN_CLEANUP_DONE=true
 
   if declare -f cleanup_token_on_exit >/dev/null 2>&1; then
-    cleanup_token_on_exit "$LOG_ROOT" "token_cli.sh daemon"
+    cleanup_token_on_exit "$LOG_ROOT" "token_cli.sh daemon" "${_LAST_PRODUCT_ENV_FILE:-}"
     pkill -f "ceph_token_refresh.sh daemon" 2>/dev/null || true
     pkill -f "token_refresh.sh daemon" 2>/dev/null || true
   else
@@ -69,6 +69,11 @@ cleanup_on_exit() {
 # 제품 main 실행 전후 RUN_CLEANUP_DONE 리셋(연속 선택 시 정리 스킵 방지). 반환 후 부모에서 한 번 더 정리.
 run_product_main() {
   local product_main="$1"
+  case "$product_main" in
+    *contrabass*) export _LAST_PRODUCT_ENV_FILE="$SCRIPT_DIR/products/contrabass/config/env.sh" ;;
+    *viola*)      export _LAST_PRODUCT_ENV_FILE="$SCRIPT_DIR/products/viola/config/env.sh" ;;
+    *)            unset _LAST_PRODUCT_ENV_FILE ;;
+  esac
   RUN_CLEANUP_DONE=false
   LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$product_main"
   local rc=$?

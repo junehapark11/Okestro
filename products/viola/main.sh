@@ -44,7 +44,7 @@ else
     exit 1
 fi
 if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
-    source "$LIB_ROOT/env_check.sh"
+    LIB_ENV_CHECK_LOADED= source "$LIB_ROOT/env_check.sh"
 else
     echo "❌ lib/env_check.sh를 찾을 수 없습니다: $LIB_ROOT/env_check.sh" 1>&2
     exit 1
@@ -53,7 +53,7 @@ if [[ -f "$LIB_ROOT/token.sh" ]]; then
     source "$LIB_ROOT/token.sh"
 fi
 
-# run.sh에서 이미 env_check 수행 시 건너뜀 (JQ_PATH, CURL_PATH 상속)
+# run.sh에서 JQ_PATH/CURL_PATH를 넘겼으면 재검사 생략
 if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
   if ! check_environment "$PROJECT_ROOT"; then
     echo ""

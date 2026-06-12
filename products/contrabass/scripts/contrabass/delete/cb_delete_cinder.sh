@@ -202,9 +202,11 @@ _cinder_del_compute_server() {
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" "${id_vars[@]}"
     fi
-    echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" != "1" ]]; then
+      echo -n "⏳ 인스턴스 삭제 대기 중..."
+      sleep 10
+      echo " (10초 대기 완료)"
+    fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -231,10 +233,12 @@ _cinder_del_volume_after_available() {
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_cinder_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    if ! wait_volume_gone "$vid"; then
-      cb_step_fail_reason_here "볼륨 DELETE 후에도 리소스가 남아 볼륨 타입 삭제에 영향을 줄 수 있습니다."
-      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-      return 1
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" != "1" ]]; then
+      if ! wait_volume_gone "$vid"; then
+        cb_step_fail_reason_here "볼륨 DELETE 후에도 리소스가 남아 볼륨 타입 삭제에 영향을 줄 수 있습니다."
+        unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+        return 1
+      fi
     fi
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" "${id_vars[@]}"
@@ -267,10 +271,12 @@ del_cinder_volume_snapshot() {
     _cb_cinder_deleted_resource_line "" "${CINDER_VOLUME_SNAPSHOT_NAME:-}" "$sid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    if ! wait_snapshot_gone "$sid"; then
-      cb_step_fail_reason_here "스냅샷 DELETE API는 성공했으나 포털/API에 스냅샷이 남아 있습니다."
-      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-      return 1
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" != "1" ]]; then
+      if ! wait_snapshot_gone "$sid"; then
+        cb_step_fail_reason_here "스냅샷 DELETE API는 성공했으나 포털/API에 스냅샷이 남아 있습니다."
+        unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+        return 1
+      fi
     fi
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}" CINDER_VOLUME_SNAPSHOT_ID CINDER_VOLUME_SNAPSHOT_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true

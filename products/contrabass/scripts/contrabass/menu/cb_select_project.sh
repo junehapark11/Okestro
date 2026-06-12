@@ -1,5 +1,5 @@
 #!/bin/bash
-# GET …/provider/projects/role 로 트리 조회 후 선택 공급자의 children 에서 PROJECT_ID 선택 (PROVIDER_ID 선행, source 후 select_contrabass_project)
+# GET …/provider/projects 로 트리 조회 후 선택 공급자의 children 에서 PROJECT_ID 선택 (PROVIDER_ID 선행, source 후 select_contrabass_project)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
@@ -51,7 +51,7 @@ select_contrabass_project() {
     return 1
   fi
 
-  local projects_url="${DOMAIN%/}/provider/projects/role?page=0&size=2000"
+  local projects_url="${DOMAIN%/}/provider/projects?page=0&size=2000"
   _cb_print_selected_resources_summary project
 
   local curl_headers=(
@@ -61,7 +61,7 @@ select_contrabass_project() {
     -H "X-Provider-Id: $PROVIDER_ID"
   )
   [[ -n "${PROVIDER_NAME:-}" ]] && curl_headers+=(-H "X-Provider-Name: $PROVIDER_NAME")
-  if [[ -n "${ACCESS_TOKEN:-}" ]]; then
+  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
     curl_headers+=(-H "Authorization: Bearer $ACCESS_TOKEN")
   elif [[ -n "${AUTH_COOKIE:-}" ]]; then
     curl_headers+=(-H "Cookie: ${AUTH_COOKIE:-}")
@@ -82,6 +82,22 @@ select_contrabass_project() {
   http_code=$(echo "$projects_resp" | tail -n1)
   projects_resp=$(echo "$projects_resp" | sed '$d')
   if [[ "$http_code" != "200" && "$http_code" != "201" ]]; then
+    if [[ "$http_code" == "401" || "$http_code" == "403" ]]; then
+      : "${YELLOW:=}" "${NC:=}"
+      echo ""
+      echo "❌ 인증에 실패했습니다. (HTTP $http_code)"
+      echo ""
+      if declare -f contrabass_cookie_auth_active &>/dev/null && contrabass_cookie_auth_active; then
+        echo -e "   ${YELLOW}AUTH_COOKIE가 만료되었거나 유효하지 않을 수 있습니다.${NC}"
+        echo "   환경 설정 메뉴 [1] 연결/인증 설정에서 DOMAIN·USER_ID·AUTH_COOKIE를 다시 확인하세요."
+      else
+        echo -e "   ${YELLOW}ACCESS_TOKEN이 만료되었거나 유효하지 않을 수 있습니다.${NC}"
+        echo "   환경 설정 메뉴 [1] 연결/인증 설정에서 인증 정보를 다시 확인하세요."
+      fi
+      echo ""
+      read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
+      return 3
+    fi
     echo "❌ API 응답 오류 (HTTP $http_code)"
     echo "   참고용 응답 일부:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$projects_resp" | head -8
@@ -110,30 +126,21 @@ select_contrabass_project() {
 
   local project_count=${#project_ids[@]}
   if [[ $project_count -eq 0 ]]; then
+    : "${YELLOW:=}" "${NC:=}"
+    local _prov_label="${PROVIDER_NAME:-}"
+    [[ -n "$_prov_label" && "$_prov_label" != "${PROVIDER_ID:-}" ]] && _prov_label="${_prov_label} (${PROVIDER_ID})"
+    [[ -z "$_prov_label" ]] && _prov_label="${PROVIDER_ID:-(not set)}"
     echo ""
     echo "⚠️ 조회된 프로젝트가 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 공급자 선택으로 돌아가세요."
     echo ""
-    echo "참고용 응답 일부:"
+    echo -e "   ${YELLOW}선택한 공급자(${_prov_label})에 연결된 프로젝트가 없습니다.${NC}"
+    echo "   해당 공급자에 프로젝트를 생성하거나, 프로젝트가 있는 공급자를 선택하세요."
+    echo ""
+    echo "📄 API 응답 일부:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$projects_resp" | head -8
     echo ""
-    while true; do
-      read -rp "✏️  PROJECT_ID (b: 취소) > " manual_project
-      case "$manual_project" in
-        b|B) return 2 ;;
-      esac
-      [[ -z "$manual_project" ]] && return 1
-      if ! is_valid_contrabass_resource_id "$manual_project"; then
-        echo "❌ PROJECT_ID 형식이 올바르지 않습니다."
-        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
-        sleep 1.5
-        printf '\033[3A\033[J'
-        continue
-      fi
-      export PROJECT_ID="$manual_project"
-      export PROJECT_NAME="$manual_project"
-      return 0
-    done
+    read -rp "Enter를 누르면 공급자 선택으로 돌아갑니다... " _
+    return 2
   fi
 
   echo "🔎 선택 가능한 프로젝트 목록"

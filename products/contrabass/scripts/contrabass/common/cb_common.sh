@@ -51,6 +51,27 @@ fi
 
 resolve_jq_cmd "$_ROOT"
 
+# Cookie 인증 모드 여부 (lib/token.sh portal_cookie_auth_active 위임, 미로드 시 폴백)
+contrabass_cookie_auth_active() {
+  if declare -f portal_cookie_auth_active &>/dev/null; then
+    portal_cookie_auth_active
+    return $?
+  fi
+  case "${CONTRABASS_AUTH_MODE:-}" in
+    cookie) return 0 ;;
+    token)  return 1 ;;
+  esac
+  [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]
+}
+
+# API 호출 시 Bearer 사용 여부 (Cookie 모드면 env.sh의 ACCESS_TOKEN 잔존값 무시)
+contrabass_use_bearer_auth() {
+  if contrabass_cookie_auth_active; then
+    return 1
+  fi
+  [[ -n "${ACCESS_TOKEN:-}" ]]
+}
+
 # env 재로드 + CURL_OPTS (try_step·삭제·cb_ensure_token 공통)
 cb_reload_env_and_curl_opts() {
   if [[ -f "$ENV_FILE" ]]; then
@@ -58,7 +79,7 @@ cb_reload_env_and_curl_opts() {
     source "$ENV_FILE"
   fi
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID PROVIDER_ID AUTH_COOKIE USER_ID
-  if declare -f build_curl_opts >/dev/null 2>&1; then
+  if declare -f build_curl_opts >/dev/null 2>&1 && ! contrabass_cookie_auth_active; then
     build_curl_opts --with-project
     if declare -f http_append_cmp_session_headers >/dev/null 2>&1; then
       http_append_cmp_session_headers
@@ -70,7 +91,7 @@ cb_reload_env_and_curl_opts() {
       -H "X-Project-Id: ${PROJECT_ID:-}"
       -H "X-Provider-Id: ${PROVIDER_ID:-}"
     )
-    if [[ -n "${ACCESS_TOKEN:-}" ]]; then
+    if contrabass_use_bearer_auth; then
       CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
     elif [[ -n "${AUTH_COOKIE:-}" ]]; then
       CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
@@ -87,8 +108,7 @@ cb_ensure_token_and_curl_opts() {
   local _quiet=0
   [[ "${TOKEN_QUIET:-}" == "1" || "${CB_COMMON_QUIET:-}" == "1" ]] && _quiet=1
 
-  # Cookie 전용(ACCESS_TOKEN 없음) — Bearer 우선 정책과 동일
-  if [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]; then
+  if contrabass_cookie_auth_active; then
     [[ "$_quiet" -eq 0 ]] && echo "✅ AUTH_COOKIE 모드: 토큰 갱신 불필요"
     cb_reload_env_and_curl_opts
     return 0

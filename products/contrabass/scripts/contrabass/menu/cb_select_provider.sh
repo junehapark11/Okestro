@@ -45,7 +45,7 @@ select_contrabass_provider() {
   local provider_url="${DOMAIN%/}/infra/provider"
 
   local provider_list_resp
-  if [[ -n "$ACCESS_TOKEN" ]]; then
+  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
     provider_list_resp=$(curl -ks -X GET "$provider_url" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer $ACCESS_TOKEN" \
@@ -111,30 +111,18 @@ select_contrabass_provider() {
 
   local provider_count=${#provider_ids[@]}
   if [[ $provider_count -eq 0 ]]; then
+    : "${YELLOW:=}" "${NC:=}"
     echo ""
     echo "⚠️ 조회된 공급자가 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 이전 메뉴로 돌아가세요."
     echo ""
-    echo "참고용 응답 일부:"
+    echo -e "   ${YELLOW}현재 테스트 환경에 연결된 공급자가 없습니다.${NC}"
+    echo "   Contrabass에서 공급자를 등록·연결한 뒤, 환경 설정 메뉴 [2] 테스트 환경 설정을 다시 시도하세요."
+    echo ""
+    echo "📄 API 응답 일부:"
     echo "$provider_list_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$provider_list_resp" | head -8
     echo ""
-    while true; do
-      read -rp "✏️  PROVIDER_ID (b: 취소) > " manual_provider
-      case "$manual_provider" in
-        b|B) return 2 ;;
-      esac
-      [[ -z "$manual_provider" ]] && return 1
-      if ! is_valid_contrabass_resource_id "$manual_provider"; then
-        echo "❌ PROVIDER_ID 형식이 올바르지 않습니다."
-        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
-        sleep 1.5
-        printf '\033[3A\033[J'
-        continue
-      fi
-      export PROVIDER_ID="$manual_provider"
-      export PROVIDER_NAME="$manual_provider"
-      return 0
-    done
+    read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
+    return 2
   fi
 
   echo "🔎 선택 가능한 공급자 목록"

@@ -12,6 +12,41 @@ _cb_print_selected_resources_summary() {
   fi
 }
 
+# try_step tee 시 목록이 read 프롬프트 뒤에 나오는 파이프 버퍼링 방지
+_cb_vt_is_tty_ui() {
+  [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" && -w /dev/tty ]]
+}
+
+_cb_vt_print() {
+  if _cb_vt_is_tty_ui; then
+    # shellcheck disable=SC2059
+    printf "$@" >/dev/tty
+    return 0
+  fi
+  # shellcheck disable=SC2059
+  printf "$@"
+}
+
+_cb_vt_echo() {
+  if _cb_vt_is_tty_ui; then
+    printf '%s\n' "$@" >/dev/tty
+    return 0
+  fi
+  printf '%s\n' "$@"
+}
+
+_cb_vt_read_prompt() {
+  local prompt="$1" var="${2:-REPLY}"
+  if declare -f cb_step_read_prompt &>/dev/null; then
+    cb_step_read_prompt "$prompt" "$var"
+  elif _cb_vt_is_tty_ui; then
+    printf '%s' "$prompt" >/dev/tty
+    IFS= read -r "$var" </dev/tty
+  else
+    read -rp "$prompt" "$var"
+  fi
+}
+
 [[ "${CB_SELECT_VT_INC_LOADED:-}" == "true" ]] && return 0
 CB_SELECT_VT_INC_LOADED=true
 
@@ -65,7 +100,9 @@ select_volume_type_for_instances() {
   # [OK] 안내가 위저드 전환으로 바로 사라지지 않도록
   local _cb_vt_ok_sleep=1.5
 
-  _cb_print_selected_resources_summary volume
+  if [[ "${CB_VT_SHOW_RESOURCE_SUMMARY:-1}" == "1" ]]; then
+    _cb_print_selected_resources_summary volume
+  fi
 
   last_http_body=""
   for list_url in \
@@ -73,7 +110,7 @@ select_volume_type_for_instances() {
     "${DOMAIN%/}/block-storage/volumes/volume-type?projectId=${PROJECT_ID}&size=2000&page=0" \
     "${DOMAIN%/}/block-storage/volumes/volume-type"
   do
-    if [[ -n "$ACCESS_TOKEN" ]]; then
+    if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
       vt_resp=$(curl -ks -X GET "$list_url" \
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer $ACCESS_TOKEN" \
@@ -213,8 +250,8 @@ select_volume_type_for_instances() {
     done
   fi
 
-  echo "🔎 선택 가능한 볼륨 타입 목록"
-  echo ""
+  _cb_vt_echo "🔎 선택 가능한 볼륨 타입 목록"
+  _cb_vt_echo ""
 
   local max_nw=0
   local _j
@@ -223,17 +260,17 @@ select_volume_type_for_instances() {
   done
 
   for ((i=0; i<vt_count; i++)); do
-    printf " ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${vt_names[$i]}" "${vt_ids[$i]}"
+    _cb_vt_print "  ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${vt_names[$i]}" "${vt_ids[$i]}"
   done
-  echo ""
-  printf "  ${CYAN}[0]${NC} 수동 입력\n"
-  printf "  ${CYAN}[n]${NC} 지정 안 함 (사전조건 생성 볼륨 타입 사용)\n"
-  printf "  ${CYAN}[b]${NC} 이미지 선택으로 돌아가기\n"
-  echo ""
+  _cb_vt_echo ""
+  _cb_vt_print "  ${CYAN}[0]${NC} 수동 입력\n"
+  _cb_vt_print "  ${CYAN}[n]${NC} 지정 안 함 (사전조건 생성 볼륨 타입 사용)\n"
+  _cb_vt_print "  ${CYAN}[b]${NC} 이미지 선택으로 돌아가기\n"
+  _cb_vt_echo ""
 
   local selected_id selected_name vt_choice idx manual_id
   while true; do
-    read -rp "Select (1-${vt_count} / 0 / n / b) > " vt_choice
+    _cb_vt_read_prompt "Select (1-${vt_count} / 0 / n / b) > " vt_choice
     case "$vt_choice" in
       b|B) return 2 ;;
       n|N)

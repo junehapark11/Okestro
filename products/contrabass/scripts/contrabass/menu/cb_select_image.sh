@@ -64,7 +64,7 @@ select_contrabass_image() {
   _cb_print_selected_resources_summary image
 
   local images_resp
-  if [[ -n "${ACCESS_TOKEN:-}" ]]; then
+  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
     images_resp=$(curl -ks -X GET "$images_url" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer $ACCESS_TOKEN" \

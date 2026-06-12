@@ -316,28 +316,55 @@ cleanup_token_logs() {
   done
 }
 
+# Cookie(CMP) 인증 모드 — Contrabass·Viola 공통 (이 모드에서는 토큰 데몬 미사용)
+portal_cookie_auth_active() {
+  case "${CONTRABASS_AUTH_MODE:-}" in
+    cookie) return 0 ;;
+    token)  return 1 ;;
+  esac
+  case "${ENVIRONMENT:-}" in
+    Auth)   return 0 ;;
+    Bearer) return 1 ;;
+  esac
+  [[ "${BEARER_MODE_ENABLED:-}" == "true" ]] && return 1
+  [[ -n "${AUTH_COOKIE:-}" && -z "${ACCESS_TOKEN:-}" ]]
+}
+
 # PID 파일 기반 종료 → pkill fallback → PID 파일 삭제 (main.sh trap용)
+# $3: env.sh 경로(선택) — 미지정 시 TOKEN_ENV_FILE 사용
 cleanup_token_on_exit() {
   local log_dir="${1:-${LOG_ROOT:-}}"
   local pkill_pattern="${2:-token_cli.sh daemon}"
+  local _env="${3:-${TOKEN_ENV_FILE:-}}"
   [[ -z "$log_dir" ]] && log_dir="$(pwd)/logs"
+  if [[ -f "$_env" ]] && (
+      # shellcheck source=/dev/null
+      source "$_env" 2>/dev/null || exit 1
+      portal_cookie_auth_active
+    ); then
+    return 0
+  fi
   # [DEBUG] uncomment for verbose: echo ""; echo "🔻 스크립트 종료를 감지했습니다. 토큰 데몬을 종료합니다..."
-  local pid_file pid
+  local pid_file pid _did_cleanup=0
   for pid_file in "$log_dir"/token_daemon_*.pid; do
     [[ -f "$pid_file" ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null | tr -d '[:space:]' | head -1)
     _kill_gracefully "$pid"
+    _did_cleanup=1
     # [DEBUG] uncomment for verbose: echo "✅ 토큰 데몬 종료 완료"
     rm -f "$pid_file" 2>/dev/null || true
   done
   if pkill -f "$pkill_pattern" 2>/dev/null; then
+    _did_cleanup=1
     sleep 1
     pkill -9 -f "$pkill_pattern" 2>/dev/null || true
     # [DEBUG] uncomment for verbose: echo "✅ 토큰 데몬 종료 완료"
   fi
   # [DEBUG] uncomment for verbose: echo "🧹 토큰 로그 및 PID 파일을 정리합니다..."
-  cleanup_token_logs "$log_dir"
-  if [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" && "${TOKEN_STOP_MESSAGE_EMITTED:-}" != "1" ]]; then
+  if [[ "$_did_cleanup" -eq 1 ]]; then
+    cleanup_token_logs "$log_dir"
+  fi
+  if [[ "$_did_cleanup" -eq 1 && "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" && "${TOKEN_STOP_MESSAGE_EMITTED:-}" != "1" ]]; then
     token_log "✅ 토큰 데몬 종료 및 정리 완료"
   fi
   unset TOKEN_STOP_MESSAGE_EMITTED
@@ -442,6 +469,7 @@ reload_bearer_token() { reload_token_env; }
 
 # Bearer 모드 토큰 데몬 시작
 start_token_refresh_daemon() {
+  portal_cookie_auth_active && return 0
   [[ "${BEARER_MODE_ENABLED:-}" != "true" ]] && return 0
   TOKEN_PROMPT_PASSWORD_IF_EMPTY="true" start_token_daemon || {
     token_log "❌ 토큰 발급에 실패하여 Token 환경으로는 진행할 수 없습니다."
@@ -452,6 +480,7 @@ start_token_refresh_daemon() {
 
 # Bearer 모드 토큰 데몬 중지
 stop_token_refresh_daemon() {
+  portal_cookie_auth_active && return 0
   TOKEN_STOP_UPDATE_VARS="${TOKEN_STOP_UPDATE_VARS:-BEARER_MODE_ENABLED=false}" stop_token_daemon "${LOG_ROOT:-}" "token_cli.sh daemon"
   export BEARER_MODE_ENABLED="false"
 }

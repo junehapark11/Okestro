@@ -23,13 +23,14 @@ else
   exit 1
 fi
 if [[ -f "$LIB_ROOT/env_check.sh" ]]; then
-  source "$LIB_ROOT/env_check.sh"
+  # run.sh가 LIB_ENV_CHECK_LOADED만 넘기면 함수 없이 조기 return 될 수 있음 → 항상 전체 로드
+  LIB_ENV_CHECK_LOADED= source "$LIB_ROOT/env_check.sh"
 else
   echo "❌ lib/env_check.sh를 찾을 수 없습니다: $LIB_ROOT/env_check.sh" 1>&2
   exit 1
 fi
 
-# run.sh에서 환경 검사를 이미 수행했으면 재검사 생략
+# run.sh에서 JQ_PATH/CURL_PATH를 넘겼으면 재검사 생략
 if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
   if ! check_environment "$PROJECT_ROOT"; then
     echo ""
@@ -57,7 +58,7 @@ if [[ -f "$LIB_ROOT/token.sh" ]]; then
   source "$LIB_ROOT/token.sh"
 fi
 
-# 종료 시 토큰 데몬 정리(중복 실행 방지)
+# 종료 시 토큰 데몬 정리(중복 실행 방지). Cookie 인증 모드는 데몬 미사용.
 cleanup_on_exit() {
     if [[ "${CLEANUP_DONE:-false}" == "true" ]]; then
         return 0
@@ -65,15 +66,16 @@ cleanup_on_exit() {
     export CLEANUP_DONE=true
     local log_dir="${LOG_ROOT:-}"
     [[ -z "$log_dir" ]] && log_dir="$(cd "${PROJECT_ROOT:-$(pwd)}/../.." 2>/dev/null && pwd)/logs"
+    local _env="${ENV_FILE:-$PROJECT_ROOT/config/env.sh}"
     if declare -f cleanup_token_on_exit >/dev/null 2>&1; then
-        cleanup_token_on_exit "$log_dir" "token_cli.sh daemon"
+        cleanup_token_on_exit "$log_dir" "token_cli.sh daemon" "$_env"
     else
         echo "🛑 [TOKEN] token_cleanup.sh 미로드, pkill fallback만 수행"
         pkill -f "token_cli.sh daemon" 2>/dev/null || true
     fi
 }
 
-# Contrabass 선택 단계 실패 시에만 데몬 정리
+# Contrabass 선택 단계 실패 시에만 데몬 정리 (Cookie 모드 생략은 stop_contrabass_token_daemon에서 처리)
 _abort_contrabass_after_token_daemon() {
     TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
     source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
@@ -86,6 +88,41 @@ source "$PROJECT_ROOT/scripts/bf_3.0.4.23/bf_main.sh"
 if [[ -f "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh" ]]; then
   source "$PROJECT_ROOT/scripts/sds_plus/ceph_main.sh"
 fi
+
+# cb_common 로드 (contrabass_cookie_auth_active 등)
+_cb_contrabass_load_common() {
+  declare -f contrabass_cookie_auth_active &>/dev/null && return 0
+  local _f="${1:-$PROJECT_ROOT/scripts/contrabass/common/cb_common.sh}"
+  [[ -f "$_f" ]] && source "$_f"
+}
+
+# Cookie 모드가 아니면 토큰 데몬 기동 (0=성공·생략, 1=실패)
+_cb_contrabass_start_token_daemon_if_needed() {
+  _cb_contrabass_load_common
+  if declare -f contrabass_cookie_auth_active &>/dev/null && contrabass_cookie_auth_active; then
+    return 0
+  fi
+  export TOKEN_QUIET=1
+  token_print_starting
+  start_contrabass_token_daemon
+  local _rc=$?
+  unset TOKEN_QUIET
+  return "$_rc"
+}
+
+# 테스트 환경 위저드 — ❯❯❯❯ 문구 하단 DOMAIN 표시
+_cb_print_wizard_domain_line() {
+  : "${PURPLE:=}" "${YELLOW:=}" "${NC:=}"
+  # shellcheck source=/dev/null
+  source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
+  if [[ -n "${DOMAIN:-}" ]]; then
+    printf '   • %-6s : ' "DOMAIN"
+    echo -e "${PURPLE}${DOMAIN}${NC}"
+  else
+    printf '   • %-6s : ' "DOMAIN"
+    echo -e "${YELLOW}(not set)${NC}"
+  fi
+}
 
 # 리소스 선택 위저드: 진행률 + 단계 제목 (env_setup [1] 입력 화면과 동일 레이아웃)
 # $3 이후: 선택적 --yellow-guides 다음 가이드 문구(한 줄씩) 들여쓰기 출력 (기본 BLUE)
@@ -103,6 +140,7 @@ _cb_contrabass_resource_wizard_step_header() {
   echo ""
   echo "❯❯❯❯ 테스트 수행에 사용할 환경 정보를 선택합니다."
   echo ""
+  _cb_print_wizard_domain_line
   echo ""
   echo "📊 진행률: [${n}/4]"
   echo ""
@@ -129,7 +167,7 @@ _cb_contrabass_select_screen() {
   print_header
 }
 
-# Contrabass 1/4~4/4 리소스 선택 위저드 (0=성공, 1=실패, 2=사용자 취소)
+# Contrabass 1/4~4/4 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·허브 복귀)
 _run_contrabass_select_wizard() {
   # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -181,9 +219,11 @@ _run_contrabass_select_wizard() {
           continue 2
         fi
         if [[ $prc -ne 0 ]]; then
-          echo "❌ 프로젝트 선택이 필요합니다."
-          read -rp "Press Enter to continue..." _
-          _abort_contrabass_after_token_daemon
+          if [[ $prc -ne 3 ]]; then
+            echo "❌ 프로젝트 선택이 필요합니다."
+            read -rp "Press Enter to continue..." _
+            _abort_contrabass_after_token_daemon
+          fi
           break 2
         fi
         local _cb_wiz_project_id="${PROJECT_ID}" _cb_wiz_project_name="${PROJECT_NAME:-${PROJECT_ID}}"
@@ -259,27 +299,28 @@ _run_contrabass_select_wizard() {
   if [[ $pvr -eq 2 ]]; then
     return 2
   fi
+  if [[ ${prc:-0} -eq 3 ]]; then
+    return 2
+  fi
   if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 ]]; then
     return 1
   fi
   return 0
 }
 
-# 환경 설정 [2]: 토큰 데몬 기동 후 리소스 위저드만 실행
+# 환경 설정 [2]: 토큰 데몬 기동 후 리소스 위저드만 실행 (Cookie 모드는 데몬 생략)
 _cb_run_contrabass_resource_wizard_from_env_menu() {
   source "$ENV_FILE" 2>/dev/null || true
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-  export TOKEN_QUIET=1
-  token_print_starting
-  if ! start_contrabass_token_daemon; then
-    unset TOKEN_QUIET
+  if ! _cb_contrabass_start_token_daemon_if_needed; then
     echo ""
-    echo "❌ 토큰 데몬을 시작하지 못했습니다. [1] 연결/인증 변경을 확인하세요."
+    echo "❌ 토큰을 사용할 수 없습니다."
     echo ""
-    read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
+    echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
+    echo ""
+    read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
     return 1
   fi
-  unset TOKEN_QUIET
   source "$ENV_FILE"
 
   while true; do
@@ -291,6 +332,9 @@ _cb_run_contrabass_resource_wizard_from_env_menu() {
       local _confirm_rc=$?
       if [[ $_confirm_rc -eq 98 ]]; then
         continue
+      fi
+      if [[ $_confirm_rc -eq 0 ]]; then
+        _cb_contrabass_mark_tier2_synced || true
       fi
       return 0
     elif [[ $_wiz_rc -eq 2 ]]; then
@@ -307,15 +351,16 @@ _cb_run_contrabass_resource_wizard_from_env_menu() {
 _run_contrabass_product() {
   source "$ENV_FILE" 2>/dev/null || true
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
-  export TOKEN_QUIET=1
-  token_print_starting
-  if ! start_contrabass_token_daemon; then
-    unset TOKEN_QUIET
+  if ! _cb_contrabass_start_token_daemon_if_needed; then
     CONTRABASS_ENV_RETRY=true
-    read -rp "토큰 데몬을 시작하지 못했습니다. Enter → 환경 설정 메뉴로 돌아갑니다... " _
+    echo ""
+    echo "❌ 토큰을 사용할 수 없습니다."
+    echo ""
+    echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
+    echo ""
+    read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
     return 2
   fi
-  unset TOKEN_QUIET
   source "$ENV_FILE"
   cd "$PROJECT_ROOT/scripts/contrabass"
   source "$ENV_FILE"
@@ -355,10 +400,14 @@ _run_ceph_product() {
   source "$ENV_FILE"
   if [[ "$env_setup_choice" == "2" ]] && [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
     echo ""
-    echo "❌ CEPH_PROVIDER_ID가 설정되지 않았습니다."
-    echo "   [1] 새로운 설정 적용으로 CEPH_DOMAIN·인증·CEPH_PROVIDER_ID를 입력해주세요."
+    echo "❌ 환경변수 정보가 설정되지 않았습니다."
     echo ""
-    read -rp "Press Enter to continue..." _
+    echo "다음 항목이 필요합니다:"
+    echo -e "  - ${RED}CEPH_PROVIDER_ID${NC}"
+    echo ""
+    echo "⚠️ 환경 설정을 완료한 후 다시 시도하세요."
+    echo ""
+    read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
     return 2
   fi
   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
@@ -461,11 +510,6 @@ while true; do
     esac
     export UI_TARGET_PRODUCT="$PRODUCT"
     fi
-    # 재진입 시 Contrabass 인증 모드 선택 메뉴 생략
-    CONTRABASS_SKIP_AUTH_MENU=false
-    if [[ "${CONTRABASS_ENV_RETRY:-}" == "true" ]]; then
-      CONTRABASS_SKIP_AUTH_MENU=true
-    fi
     CONTRABASS_ENV_RETRY=false
 
     # 환경 설정 메뉴 진입 전 env_setup 재로드
@@ -520,23 +564,14 @@ while true; do
       fi
     fi
 
-    # Contrabass는 인증 모드 선택 후 환경 입력
-    if [[ "$PRODUCT" == "CONTRABASS" ]]; then
-      if [[ "${CONTRABASS_SKIP_AUTH_MENU:-}" == "true" ]]; then
-        unset CONTRABASS_SKIP_AUTH_MENU
-      else
-        select_contrabass_auth_mode_menu
-        _cb_auth_menu_ret=$?
-        if [[ $_cb_auth_menu_ret -eq 99 ]]; then
-          continue
-        fi
-      fi
-    else
+    if [[ "$PRODUCT" != "CONTRABASS" ]]; then
       unset CONTRABASS_AUTH_MODE
     fi
 
     while true; do
       input_result=""
+      source "$ENV_FILE" 2>/dev/null || true
+      [[ -n "${CONTRABASS_AUTH_MODE:-}" ]] && export CONTRABASS_AUTH_MODE
       clear
       print_header "환경변수 설정"
       _env_setup_product_line "$PRODUCT" "${CONTRABASS_AUTH_MODE:-}"
@@ -549,12 +584,12 @@ while true; do
         echo -e "  ${CYAN}[2]${NC} 테스트 환경 설정"
         echo -e "  ${CYAN}[3]${NC} 현재 설정으로 계속"
         echo ""
-        echo -e "  ${CYAN}[0]${NC} 테스트 대상으로 돌아가기"
+        echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
       else
         echo -e "  ${CYAN}[1]${NC} 새로운 설정 적용"
         echo -e "  ${CYAN}[2]${NC} 기존 설정 유지"
         echo ""
-        echo -e "  ${CYAN}[0]${NC} 테스트 대상으로 돌아가기"
+        echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
       fi
       echo ""
       read -rp "Select> " env_setup_choice
@@ -597,14 +632,14 @@ while true; do
           if [[ "$PRODUCT" == "CONTRABASS" ]]; then
             if ! validate_contrabass_connection_env; then
               echo ""
-              echo "❌ 연결/인증 설정이 완료되지 않았습니다."
+              echo "❌ 연결/인증 정보가 설정되지 않았습니다."
               echo ""
               echo "다음 항목이 필요합니다:"
               for _m in "${CB_VALIDATE_MISSING[@]}"; do
                 echo -e "  - ${RED}${_m}${NC}"
               done
               echo ""
-              echo "⚠️ [1] 연결/인증 변경을 먼저 선택하세요."
+              echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
               echo ""
               read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
               continue
@@ -625,14 +660,14 @@ while true; do
           fi
           if [[ ${#_missing[@]} -gt 0 ]]; then
             echo ""
-            echo "❌ 필수 환경 변수가 설정되어 있지 않습니다."
+            echo "❌ 환경변수 정보가 설정되지 않았습니다."
             echo ""
-            echo "다음 변수가 필요합니다:"
+            echo "다음 항목이 필요합니다:"
             for _m in "${_missing[@]}"; do
               echo -e "  - ${RED}${_m}${NC}"
             done
             echo ""
-            echo "👉 [1] 새로운 설정 적용을 선택하세요."
+            echo "⚠️ 환경 설정을 완료한 후 다시 시도하세요."
             echo ""
             read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
             continue
@@ -647,30 +682,33 @@ while true; do
           fi
           if ! validate_contrabass_connection_env; then
             echo ""
-            echo "❌ 연결/인증 설정이 완료되지 않았습니다."
+            echo "❌ 연결/인증 정보가 설정되지 않았습니다."
             echo ""
             echo "다음 항목이 필요합니다:"
             for _m in "${CB_VALIDATE_MISSING[@]}"; do
               echo -e "  - ${RED}${_m}${NC}"
             done
             echo ""
-            echo "👉 [1] 연결/인증 변경을 선택하세요."
+            echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
             echo ""
             read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
             continue
           fi
           if ! validate_contrabass_resource_env; then
             echo ""
-            echo "❌ 테스트 환경이 설정되지 않았습니다."
+            echo "❌ 테스트 환경 정보가 설정되지 않았습니다."
             echo ""
             echo "다음 항목이 필요합니다:"
             for _m in "${CB_VALIDATE_MISSING[@]}"; do
               echo -e "  - ${RED}${_m}${NC}"
             done
             echo ""
-            echo "👉 [2] 테스트 환경 변경을 선택하세요."
+            echo "⚠️ 테스트 환경 설정을 완료한 후 다시 시도하세요."
             echo ""
             read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
+            continue
+          fi
+          if ! _cb_contrabass_prompt_tier2_resync_if_needed; then
             continue
           fi
           break

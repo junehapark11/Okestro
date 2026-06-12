@@ -160,8 +160,12 @@ preview_secret() {
   fi
 }
 
-# 메뉴 인증 라벨 (ACCESS_TOKEN → Token, AUTH_COOKIE → Cookie)
+# 메뉴 인증 라벨 (CONTRABASS_AUTH_MODE 우선, 없으면 ACCESS_TOKEN/AUTH_COOKIE)
 ui_auth_context_label() {
+  case "${CONTRABASS_AUTH_MODE:-}" in
+    cookie) printf '%s' "Cookie"; return ;;
+    token)  printf '%s' "Token"; return ;;
+  esac
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then
     printf '%s' "Token"
   elif [[ -n "${AUTH_COOKIE:-}" ]]; then

@@ -5,3 +5,4 @@
 *.env text eol=lf
 products/contrabass/config/env.sh text eol=lf
 products/contrabass/config/env.sh.template text eol=lf
+products/contrabass/config/cb_service_profile.env.template text eol=lf

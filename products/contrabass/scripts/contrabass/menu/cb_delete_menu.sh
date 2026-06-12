@@ -174,6 +174,7 @@ contrabass_delete_resources_menu() {
     print_header
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 삭제"
     _cb_print_current_env_contrabass
+    _cb_print_contrabass_test_guide delete
     ui_divider thin 100
     echo " ▶  실행할 작업을 선택하세요."
     ui_divider thin 100

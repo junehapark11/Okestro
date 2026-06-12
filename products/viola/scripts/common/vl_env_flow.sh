@@ -225,8 +225,19 @@ select_environment() {
         case "$env_choice" in
             1)
                 ENVIRONMENT="Auth"
-                if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
+                if [[ "${BEARER_MODE_ENABLED:-}" == "true" ]] && declare -f stop_token_refresh_daemon >/dev/null 2>&1; then
                     stop_token_refresh_daemon
+                fi
+                export BEARER_MODE_ENABLED="false"
+                _env_file="${TOKEN_ENV_FILE:-${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}/config/env.sh}"
+                if [[ -f "$_env_file" ]] && grep -q '^export BEARER_MODE_ENABLED=' "$_env_file"; then
+                    if sed --version >/dev/null 2>&1; then
+                        sed -i 's|^export BEARER_MODE_ENABLED=.*|export BEARER_MODE_ENABLED="false"|' "$_env_file"
+                    else
+                        sed -i '' 's|^export BEARER_MODE_ENABLED=.*|export BEARER_MODE_ENABLED="false"|' "$_env_file"
+                    fi
+                elif [[ -f "$_env_file" ]]; then
+                    echo 'export BEARER_MODE_ENABLED="false"' >> "$_env_file"
                 fi
                 ;;
             2)
@@ -267,9 +278,10 @@ select_environment() {
     return 0
 }
 
-# 종료 시 Bearer 토큰 데몬 정리 후 프로세스 종료
+# 종료 시 Bearer 토큰 데몬 정리 후 프로세스 종료 (Cookie/Auth 모드는 데몬 미사용)
 cleanup_on_exit() {
-    if [[ "$BEARER_MODE_ENABLED" == "true" ]]; then
+    if [[ "${BEARER_MODE_ENABLED:-}" == "true" ]] && \
+       ! { declare -f portal_cookie_auth_active &>/dev/null && portal_cookie_auth_active; }; then
         stop_token_refresh_daemon
     fi
     if [[ "${SUPPRESS_CLEANUP_MESSAGE:-}" != "1" ]]; then
