@@ -130,6 +130,18 @@ run_all_scenarios_delete() {
         return 0
     fi
     
+    # type:name 기준 중복 제거 (ids.env + backup 에 동일 리소스가 두 번 수집되는 경우)
+    declare -A _all_delete_seen=()
+    local -a _all_delete_deduped=()
+    local _ri _key
+    for _ri in "${all_resources[@]}"; do
+        _key="${_ri%%|*}"
+        [[ -n "${_all_delete_seen[$_key]:-}" ]] && continue
+        _all_delete_seen[$_key]=1
+        _all_delete_deduped+=("$_ri")
+    done
+    all_resources=("${_all_delete_deduped[@]}")
+
     total_resources=${#all_resources[@]}
     echo "📊 총 $total_resources 개의 리소스를 발견했습니다."
     echo ""

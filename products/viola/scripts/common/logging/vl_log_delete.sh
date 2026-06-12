@@ -1,10 +1,10 @@
 #!/bin/bash
 # Viola delete 시나리오 공통 화면 포맷
 
-if [[ "${VL_LOG_DELETE_LOADED:-}" == "true" ]]; then
+if [[ "${VL_LOG_DELETE_LOADED:-}" == "true" ]] && declare -f vl_log_delete_delete_ok &>/dev/null; then
 	return 0 2>/dev/null || exit 0
 fi
-export VL_LOG_DELETE_LOADED="true"
+VL_LOG_DELETE_LOADED="true"
 
 vl_log_delete_show_target() {
 	local scenario_name="${1:-}" prefix="${2:-}"
@@ -15,7 +15,7 @@ vl_log_delete_show_target() {
 	if declare -f _vl_log_phase_divider &>/dev/null; then
 		_vl_log_phase_divider
 	elif declare -f ui_divider &>/dev/null; then
-		ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-${UI_DIVIDER_WIDTH:-100}}"
+		ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	fi
 	echo ""
 }

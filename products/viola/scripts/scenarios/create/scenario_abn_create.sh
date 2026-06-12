@@ -41,14 +41,14 @@ vl_log_phase_pass() {
 	unset -v phase_no message
 	echo ""
 	_abn_parse_phase_summary
-	printf '  ✅ pass | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
+	printf '  ✅ PASS | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
 }
 
 vl_log_phase_fail() {
 	unset -v phase_no message
 	echo ""
 	_abn_parse_phase_summary
-	printf '  ❌ fail | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
+	printf '  ❌ FAIL | %s | %s\n' "${ABN_LOG_PHASE_INT:--}" "${ABN_LOG_PHASE_TITLE:-?}"
 }
 
 # 템플릿: products/viola/templates/s_abn

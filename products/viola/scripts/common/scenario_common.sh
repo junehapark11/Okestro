@@ -213,6 +213,13 @@ delete_single_resource() {
         fi
     fi
 
+    # 클러스터에 없음(HTTP 400 + Resource not found 등) — cleanup/delete 에서는 성공으로 간주
+    if [[ "$delete_message" == *"Resource not found"* ]]; then
+        [[ "${VL_LOG_ENABLED:-}" == "1" ]] && echo -e "  ${YELLOW}⏭️ 이미 삭제됨: ${resource_type} (${resource_name})${NC}"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${delete_http_code:-404}" "" "$timestamp_step"
+        return 0
+    fi
+
     record_failure "$step_name" "$delete_http_code" "$delete_message"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$delete_http_code" "$delete_message" "$timestamp_step"
     return 1

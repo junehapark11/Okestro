@@ -1,12 +1,11 @@
 #!/bin/bash
 # Viola 시나리오 실행 화면 포맷 (단계·페이즈·TC pass/fail 한 줄)
 
-if [[ "${VL_LOG_FORMAT_LOADED:-}" == "true" ]]; then
+if [[ "${VL_LOG_FORMAT_LOADED:-}" == "true" ]] && declare -f vl_log_step_begin &>/dev/null; then
 	return 0 2>/dev/null || exit 0
 fi
-export VL_LOG_FORMAT_LOADED="true"
+VL_LOG_FORMAT_LOADED="true"
 
-export VL_LOG_STEP_DIVIDER_WIDTH="${VL_LOG_STEP_DIVIDER_WIDTH:-${UI_DIVIDER_WIDTH_SECTION:-76}}"
 export VL_LOG_PHASE_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 
 _vl_log_ensure_tc_id_map() {
@@ -66,15 +65,15 @@ _vl_log_parse_step_ids() {
 	fi
 }
 
-# 소단계 pass/fail — step_name 그대로 (예: ✅ 1-1. [AT-VLA-S03-001] Deployment 생성 1 (post))
+# 소단계 pass/fail — step_name 앞에 PASS/FAIL 라벨 (예: ✅ PASS | 1-1. [AT-VLA-S03-001] Deployment 생성 1 (post))
 _vl_log_emit_step_pass_line() {
 	local step_name="${1:-}"
-	printf '  ✅ %s\n' "${step_name:-?}"
+	printf '  ✅ PASS | %s\n' "${step_name:-?}"
 }
 
 _vl_log_emit_step_fail_line() {
 	local step_name="${1:-}"
-	printf '  ❌ %s\n' "${step_name:-?}"
+	printf '  ❌ FAIL | %s\n' "${step_name:-?}"
 }
 
 # 대단계 헤더 제목 → VL_LOG_PHASE_INT, VL_LOG_PHASE_TITLE
@@ -104,12 +103,12 @@ _vl_log_parse_phase_title() {
 
 _vl_log_emit_phase_pass_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	printf '  ✅ pass | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
+	printf '  ✅ PASS | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
 }
 
 _vl_log_emit_phase_fail_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	printf '  ❌ fail | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
+	printf '  ❌ FAIL | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
 }
 
 _vl_log_format_fail_reason() {
@@ -151,7 +150,7 @@ vl_log_print_scenario_failed_details() {
 
 _vl_log_phase_divider() {
 	# 대단계: ASCII '-' 100자 (thin). ui.sh 스타일/색상과 무관하게 고정.
-	local w="${VL_LOG_PHASE_DIVIDER_WIDTH:-${UI_DIVIDER_WIDTH:-100}}"
+	local w="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	local s="" i
 	for ((i = 0; i < w; i++)); do s+='-'; done
 	printf '%s\n' "$s"
@@ -162,14 +161,6 @@ vl_log_phase_sep() {
 	echo ""
 	_vl_log_phase_divider
 	echo ""
-}
-
-_vl_log_step_divider() {
-	# 서브단계: ASCII '-' 만 사용 (ui_divider light/─ 는 직선처럼 보임). S02 참조 로그와 동일.
-	local w="${VL_LOG_STEP_DIVIDER_WIDTH:-${UI_DIVIDER_WIDTH_SECTION:-76}}"
-	local s="" i
-	for ((i = 0; i < w; i++)); do s+='-'; done
-	printf '%s\n' "$s"
 }
 
 vl_log_phase_header() {
@@ -188,19 +179,18 @@ vl_log_phase_header() {
 vl_log_step_open() {
 	local step_name="${1:-}"
 	echo ""
-	_vl_log_step_divider
 	echo "📋 ${step_name}"
 	export VL_LOG_STEP_OPEN_DONE="1"
 }
 
-# S03 표준: 구분선 + 📋 + start_step_timer (POST/GET 즉시 실행)
+# S03 표준: 📋 + start_step_timer (POST/GET 즉시 실행)
 vl_log_step_begin() {
 	local step_name="${1:-}"
 	vl_log_step_open "$step_name"
 	start_step_timer "$step_name"
 }
 
-# S03 1-4 패턴: ──── 📋 step → ⏳ wait → sleep → timer → API/검증
+# S03 1-4 패턴: 📋 step → ⏳ wait → sleep → timer → API/검증
 vl_log_step_open_wait() {
 	local step_name="${1:-}"
 	local wait_msg="${2:-}"
@@ -243,7 +233,7 @@ vl_log_step_fail() {
 	_vl_log_emit_step_fail_line "$step_name"
 }
 
-# 대단계 요약만 pass | INT | tcname (vl_log_phase_header 제목 기준)
+# 대단계 요약만 PASS | INT | tcname (vl_log_phase_header 제목 기준)
 vl_log_phase_pass() {
 	unset -v phase_no message
 	echo ""

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Viola API 응답 출력 포맷 (vl_http.sh print_api_success / handle_api_failure 대체)
 
-if [[ "${VL_LOG_API_LOADED:-}" == "true" ]]; then
+if [[ "${VL_LOG_API_LOADED:-}" == "true" ]] && declare -f vl_log_print_api_success &>/dev/null; then
 	return 0 2>/dev/null || exit 0
 fi
-export VL_LOG_API_LOADED="true"
+VL_LOG_API_LOADED="true"
 
 export VL_LOG_API_LABEL_WIDTH="${VL_LOG_API_LABEL_WIDTH:-20}"
 export VL_LOG_API_MESSAGE_MAX="${VL_LOG_API_MESSAGE_MAX:-240}"

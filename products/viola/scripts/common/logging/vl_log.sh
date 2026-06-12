@@ -1,10 +1,12 @@
 #!/bin/bash
 # Viola 시나리오 로그·화면 포맷 진입점 (lib/logger.sh 는 변경하지 않음)
 
-if [[ "${VL_LOG_LOADED:-}" == "true" ]]; then
+# VL_LOG_LOADED 는 export 하지 않음 — 메뉴 셸에서 시나리오 source 후 bash 서브셸(all delete 등)이
+# 플래그만 상속받고 함수는 없어 vl_log_step_begin: command not found 가 나는 문제 방지
+if [[ "${VL_LOG_LOADED:-}" == "true" ]] && declare -f vl_log_step_begin &>/dev/null; then
 	return 0 2>/dev/null || exit 0
 fi
-export VL_LOG_LOADED="true"
+VL_LOG_LOADED="true"
 export VL_LOG_ENABLED="1"
 
 _VL_LOG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,6 +19,9 @@ if [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/ui.sh" ]] && ! declare -f ui_divider
 	source "${LIB_ROOT}/ui.sh"
 fi
 export UI_DIVIDER_STYLE="${UI_DIVIDER_STYLE:-thin}"
+# 시나리오 create/delete 로그·화면 구분선 너비 통일 (ui_divider 기본 120 과 vl_log 대단계 100 불일치 방지)
+export VL_LOG_PHASE_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+export UI_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH}"
 
 # shellcheck source=/dev/null
 source "${_VL_LOG_DIR}/vl_log_format.sh"
@@ -31,7 +36,7 @@ if declare -f print_api_success &>/dev/null; then
 	vl_log_hook_api_printers
 fi
 
-# start_step_timer 호출 시 구분선+📋 자동 출력 (vl_log_step_open 미사용 시). vl_log_step_begin 은 open 선행.
+# start_step_timer 호출 시 📋 자동 출력 (vl_log_step_open 미사용 시). vl_log_step_begin 은 open 선행.
 if declare -f start_step_timer &>/dev/null && ! declare -f _vl_log_orig_start_step_timer &>/dev/null; then
 	eval "$(declare -f start_step_timer | sed '1s/start_step_timer/_vl_log_orig_start_step_timer/')"
 	start_step_timer() {
