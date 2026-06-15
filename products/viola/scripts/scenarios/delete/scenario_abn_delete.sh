@@ -132,12 +132,12 @@ _safe_delete() {
 # ids.env 한 파일만 사용 — source 로 ABN_RUN_SUFFIX 가 설정되면 abn_export_resource_names 로 이름 복원
 
 scenario_90_abnormal_dataset_delete() {
-    local scenario_name="90. 비정상 dataset TC - 리소스 삭제"
+    local scenario_name="비정상 dataset TC - 리소스 삭제"
     start_scenario_common "$scenario_name" "scenario_abn_delete" "delete"
 
     local _ids_file="$PROJECT_ROOT/config/ids/ids.env"
     if [[ ! -f "$_ids_file" ]]; then
-        echo -e "${RED}❌ $_ids_file 없음. 시나리오 90 생성(create)을 먼저 실행하세요.${NC}"
+        echo -e "${RED}❌ $_ids_file 없음. 비정상 dataset TC 생성(create)을 먼저 실행하세요.${NC}"
         echo ""
         finish_scenario_with_logging "$scenario_name" 0 0
         return 1

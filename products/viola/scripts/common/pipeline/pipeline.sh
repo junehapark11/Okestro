@@ -2,11 +2,11 @@
 # =============================================================================
 # 통합 파이프라인 — 단계 실행·오케스트레이션 (Deploy에서 source)
 # 공통: pipeline-env.sh (env·SSH·rsync 등)
-# 메뉴(92): pipeline_precheck_confirm 후 1)[pre]~[3] · 2)post 검증 · 3)뒤로
+# 메뉴(p): pipeline_precheck_confirm 후 1)[pre]~[3] · 2)post 검증 · 3)뒤로
 # Biz post 성공 후 TC 리포트 자동 rsync: TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST=1 로 끔
-# (92) 2)에서 run 폴더를 고르면 Deploy→Biz→post→Deploy leaf 동기화(전체 pull 대신 해당 폴더만)
-# API 시나리오(create/delete)는 메인 메뉴에서 수행, (92)의 2)는 Biz post만
-# menu.sh(92) 가 run_pipeline_wizard 호출
+# (p) 2)에서 run 폴더를 고르면 Deploy→Biz→post→Deploy leaf 동기화(전체 pull 대신 해당 폴더만)
+# API 시나리오(create/delete)는 메인 메뉴에서 수행, (p)의 2)는 Biz post만
+# menu.sh(p) 가 run_pipeline_wizard 호출
 # =============================================================================
 
 __PIPELINE_THIS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,7 +58,7 @@ get_scenario_post_script() {
 		6)  echo "s6_post.sh" ;;
 		9)  echo "s9_post.sh" ;;
 		11) echo "s11_post.sh" ;;
-		90) echo "s_abn_post.sh" ;;
+		abn) echo "s_abn_post.sh" ;;
 		*)  echo "" ;;
 	esac
 }
@@ -590,7 +590,7 @@ _pipeline_wizard_run_post_only() {
 	echo -e "     ${LIGHT_BLUE}(6)${NC}  시나리오 6: 서비스 메시 구성 및 연결 확인"
 	echo -e "     ${LIGHT_BLUE}(9)${NC}  시나리오 9: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 "
 	echo -e "     ${LIGHT_BLUE}(11)${NC} 시나리오 11: 고객사 CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 \n"
-	echo -e "     ${LIGHT_BLUE}(90)${NC} 시나리오 90: ABN 시나리오 생성 및 검증\n"
+	echo -e "     ${LIGHT_BLUE}(abn)${NC} 비정상 dataset TC: ABN 시나리오 생성 및 검증\n"
 
 	read -r -p "   ➜ 시나리오 번호 > " scen_num
 	if [[ -z "$scen_num" ]]; then

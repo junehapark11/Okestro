@@ -709,7 +709,7 @@ _run_pod_pending_split_steps() {
 # =============================================================================
 
 scenario_90_abnormal_dataset_create() {
-    local scenario_name="90. 비정상 dataset TC"
+    local scenario_name="비정상 dataset TC"
     start_scenario_common "$scenario_name" "scenario_abn_create" "create"
 
     export ABN_RUN_SUFFIX

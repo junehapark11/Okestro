@@ -30,7 +30,7 @@ get_scenario_script_and_func() {
         9)  [[ "$mode" == "create" ]] && echo "scenario_9_create.sh scenario_9_mariadb_helm_create"     || echo "scenario_9_delete.sh scenario_9_mariadb_helm_delete" ;;
         10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_gpu_pod_load_create"    || echo "scenario_10_delete.sh scenario_10_gpu_pod_load_delete" ;;
         11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_csi_mariadb_create"      || echo "scenario_11_delete.sh scenario_11_nfs_mariadb_delete" ;;
-		90) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
+		abn) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
         *)  echo "" ;;
     esac
 }
@@ -75,26 +75,29 @@ show_menu() {
     echo "        2) Biz-cluster 서버: Harbor 로 docker·helm Push"
     echo "        3) Deploy 서버 : 시나리오 선택 후 API 실행"
     echo -e "        4) Biz-cluster 서버: 3번 수행 성공 후, 해당 시나리오 post 검증 스크립트\n"
-    echo -e "     ℹ️ ${LIGHT_BLUE}(92)${NC} 통합 파이프라인을 통해 BIZ-cluster에서 수행이 필요한 1,2,4번 작업을 수행하실 수 있습니다.\n"
+    echo -e "     ℹ️ ${LIGHT_BLUE}(p)${NC} 통합 파이프라인을 통해 BIZ-cluster에서 수행이 필요한 1,2,4번 작업을 수행하실 수 있습니다.\n"
 	ui_divider thin
 	echo ""
 	echo ""
 	show_admin_tools
 	show_test_scenarios
+	show_back_navigation
 }
 
 show_admin_tools() {
 	echo "🛠️ 관리자 메뉴"
 	echo ""
 	echo -e " ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
-	echo -e " ${CYAN}[101]${NC} 📋 로그 조회"
-	echo -e " ${CYAN}[102]${NC} ⚙️ 환경 설정 변경"
-	echo -e " ${CYAN}[0]${NC}   🔙 제품 선택으로 돌아가기"
+	echo -e " ${CYAN}[101]${NC} ⚙️ 환경 설정 변경"
+	echo -e " ${CYAN}[102]${NC} 📋 로그 조회"
+	echo -e " ${CYAN}[103]${NC} 🧹 잔여 리소스 전체 삭제"
 	echo ""
 }
 
 show_test_scenarios() {
 	echo "📝 테스트 시나리오"
+	echo ""
+	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인"
 	echo ""
 	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
 	echo -e " ${CYAN}[2]${NC}  S02: 배치 작업 및 스케줄"
@@ -109,9 +112,14 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[11]${NC} S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
 	echo -e " ${CYAN}[12]${NC} S12: Grafana 연동 확인"
 	echo ""
-	echo -e " ${CYAN}[90]${NC} 비정상 dataset TC - K8S 환경에서 비정상 dataset 에 대한 동작을 확인합니다."
-	echo -e " ${CYAN}[91]${NC} 🧹 잔여 리소스 전체 삭제"
-	echo -e " ${CYAN}[92]${NC} 🔗 통합 파이프라인 \n"
+	echo -e " ${CYAN}[abn]${NC} 비정상 dataset TC"
+	echo ""
+}
+
+show_back_navigation() {
+	echo "🔙 이동"
+	echo -e " ${CYAN}[0]${NC} 제품 선택으로 나가기"
+	echo ""
 }
 
 go_back() {
@@ -265,12 +273,26 @@ menu_loop() {
 		[[ "$choice" == "７" ]] && choice="7"
 		[[ "$choice" == "８" ]] && choice="8"
 		[[ "$choice" == "９" ]] && choice="9"
-		if [[ ! "$choice" =~ ^(0|90|91|92|100|101|102|10|11|12|[1-9])$ ]]; then
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, 90-92, 100–102)를 입력해 주세요.${NC}"
+		choice="${choice,,}"
+		if [[ ! "$choice" =~ ^(0|p|abn|100|101|102|103|10|11|12|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, p, abn, 100–103)를 입력해 주세요.${NC}"
 			sleep 1
 			continue
 		fi
 		case "$choice" in
+			p)
+				if declare -f run_pipeline_wizard >/dev/null 2>&1; then
+					run_pipeline_wizard
+				else
+					echo -e "${RED}❌ 통합 파이프라인을 로드할 수 없습니다. scripts/common/pipeline/pipeline.sh 를 확인하세요.${NC}"
+					read -rp "계속하려면 Enter..." _
+				fi
+				;;
+			0)
+				echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
+				export SUPPRESS_CLEANUP_MESSAGE=1
+				exit 0
+				;;
 			1) scen_header "S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
 			   select_scenario_action "1" "S01: 기본 리소스 생성·배포 및 스케줄 백업/복원" ;;
 			2) scen_header "S02: 배치 작업 및 스케줄"
@@ -332,25 +354,9 @@ menu_loop() {
                 echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
-			90)
-                scen_header "시나리오 #90: 비정상 dataset TC"
-                select_scenario_action "90" "시나리오 #90: 비정상 dataset TC" ;;
-            91)
-                if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
-                    bash "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh"
-                else
-                    echo -e "${RED}❌ ${SCENARIOS_BASE}/delete/all_scenarios_delete.sh 파일이 없습니다.${NC}"
-                fi
-                read -rp "계속하려면 Enter를 누르세요..." _
-                ;;
-			92)
-                if declare -f run_pipeline_wizard >/dev/null 2>&1; then
-                    run_pipeline_wizard
-                else
-                    echo -e "${RED}❌ 통합 파이프라인을 로드할 수 없습니다. scripts/common/pipeline/pipeline.sh 를 확인하세요.${NC}"
-                    read -rp "계속하려면 Enter..." _
-                fi
-                ;;
+			abn)
+                scen_header "비정상 dataset TC"
+                select_scenario_action "abn" "비정상 dataset TC" ;;
             100)
                 echo -e "${BLUE}🔄 환경 재선택 (Auth/Bearer) 중...${NC}"
                 if declare -f log_execution >/dev/null 2>&1; then
@@ -368,6 +374,11 @@ menu_loop() {
                 break
                 ;;
             101)
+                env_settings_menu
+                local _env_menu_back=$?
+                [[ "$_env_menu_back" -eq 2 ]] && continue
+                ;;
+            102)
                 echo -e "${BLUE}📋 로그 확인 중...${NC}"
                 if declare -f log_execution >/dev/null 2>&1; then
                     log_execution "로그 확인" "로그 파일 확인 수행"
@@ -377,15 +388,14 @@ menu_loop() {
                     continue
                 fi
                 ;;
-            102)
-                env_settings_menu
-                local _env_menu_back=$?
-                [[ "$_env_menu_back" -eq 2 ]] && continue
+            103)
+                if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then
+                    bash "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh"
+                else
+                    echo -e "${RED}❌ ${SCENARIOS_BASE}/delete/all_scenarios_delete.sh 파일이 없습니다.${NC}"
+                fi
+                read -rp "계속하려면 Enter를 누르세요..." _
                 ;;
-            0) 
-			echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
-			export SUPPRESS_CLEANUP_MESSAGE=1
-			exit 0 ;;
         esac
         echo ""
     done

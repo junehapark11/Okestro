@@ -114,7 +114,7 @@ if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/menu.sh"
 fi
 
-## 통합 파이프라인 (메뉴 [92] run_pipeline_wizard)
+## 통합 파이프라인 (메뉴 [p] run_pipeline_wizard)
 if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh" ]]; then
     # shellcheck disable=SC1091
     source "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh"
