@@ -1,63 +1,61 @@
 #!/bin/bash
-# GET …/compute/images 로 목록 조회 후 최근 업로드 10건만 표시·선택 → IMAGE_ID (source 후 select_contrabass_image)
+# GET …/compute/images 로 목록 조회 후 최근 업로드 20건만 표시·선택 → IMAGE_ID (source 후 select_contrabass_image)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
 ENV_FILE="$_ROOT/config/env.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_select_http.inc.sh"
 
-# jq 실행 파일 경로를 stdout에 출력
-get_jq_cmd() {
-  if [[ -n "${JQ_CMD:-}" ]]; then
-    echo "$JQ_CMD"
-    return
-  fi
-  if command -v jq >/dev/null 2>&1; then
-    echo "jq"
-    return
-  fi
-  if [[ -f "$_ROOT/jq" ]]; then
-    echo "$_ROOT/jq"
-    return
-  fi
-  echo "jq"
+# 선택 가능한 이미지 없음 안내 후 프로젝트 선택(return 2)으로 복귀
+_cb_image_empty_return_to_project() {
+  local title="$1"
+  local resp="$2"
+  local jq_cmd="$3"
+  : "${YELLOW:=}" "${NC:=}"
+  local _prov_label="${PROVIDER_NAME:-}"
+  [[ -n "$_prov_label" && "$_prov_label" != "${PROVIDER_ID:-}" ]] && _prov_label="${_prov_label} (${PROVIDER_ID})"
+  [[ -z "$_prov_label" ]] && _prov_label="${PROVIDER_ID:-(not set)}"
+  local _proj_label="${PROJECT_NAME:-}"
+  [[ -n "$_proj_label" && "$_proj_label" != "${PROJECT_ID:-}" ]] && _proj_label="${_proj_label} (${PROJECT_ID})"
+  [[ -z "$_proj_label" ]] && _proj_label="${PROJECT_ID:-(not set)}"
+  echo ""
+  echo "⚠️ ${title}"
+  echo ""
+  echo -e "   ${YELLOW}선택한 프로젝트(${_proj_label})에서 선택 가능한 이미지가 없습니다.${NC}"
+  echo "   해당 프로젝트에 이미지를 업로드하거나, 이미지가 있는 프로젝트를 선택하세요."
+  echo ""
+  echo "📄 API 응답 일부:"
+  echo "$resp" | $jq_cmd '.' 2>/dev/null | head -12 || echo "$resp" | head -8
+  echo ""
+  echo "   [b] 프로젝트 선택으로 돌아가기"
+  echo "   [0] 환경 설정 메뉴로 돌아가기"
+  echo ""
+  local _empty_choice
+  while true; do
+    read -rp "Select (b / 0) > " _empty_choice
+    case "$_empty_choice" in
+      b|B) return 2 ;;
+      0) return 5 ;;
+      *)
+        echo "❌ b 또는 0 중 입력하세요."
+        sleep 0.9
+        ;;
+    esac
+  done
 }
 
-# 이미지 목록 표시·선택, IMAGE_ID export (PROJECT_ID·X-Project-Id 필요)
+# 이미지 목록 표시·선택, IMAGE_ID export (선행: cb_common → JQ_CMD·env)
 select_contrabass_image() {
-  local JQ_CMD
-  JQ_CMD=$(get_jq_cmd)
-
-  if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
-    return 1
-  fi
-  local _saved_provider="${PROVIDER_ID:-}"
-  local _saved_project="${PROJECT_ID:-}"
-  local _saved_project_name="${PROJECT_NAME:-}"
-  local _saved_provider_name="${PROVIDER_NAME:-}"
+  local _saved_provider="${PROVIDER_ID:-}" _saved_provider_name="${PROVIDER_NAME:-}"
+  local _saved_project="${PROJECT_ID:-}" _saved_project_name="${PROJECT_NAME:-}"
+  # shellcheck source=/dev/null
   source "$ENV_FILE"
   [[ -n "$_saved_provider" ]] && export PROVIDER_ID="$_saved_provider"
+  [[ -n "$_saved_provider_name" ]] && export PROVIDER_NAME="$_saved_provider_name"
   if [[ -n "$_saved_project" ]]; then
     export PROJECT_ID="$_saved_project"
     export PROJECT_NAME="${_saved_project_name:-${PROJECT_NAME:-}}"
-  fi
-  [[ -n "$_saved_provider_name" ]] && export PROVIDER_NAME="$_saved_provider_name"
-
-  if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
-    return 1
-  fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
-    echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
-    return 1
-  fi
-  if [[ -z "${PROVIDER_ID:-}" ]]; then
-    echo "❌ 공급자를 먼저 선택해주세요. (PROVIDER_ID 없음)"
-    return 1
-  fi
-  if [[ -z "${PROJECT_ID:-}" ]]; then
-    echo "❌ 프로젝트를 먼저 선택해주세요. (PROJECT_ID 없음)"
-    return 1
   fi
 
   local images_url="${DOMAIN%/}/compute/images?size=2000&page=0"
@@ -65,25 +63,23 @@ select_contrabass_image() {
 
   local images_resp
   if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-    images_resp=$(curl -ks -X GET "$images_url" \
+    images_resp=$(curl -ks -w "\n%{http_code}" -X GET "$images_url" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer $ACCESS_TOKEN" \
       -H "X-Project-Id: ${PROJECT_ID:-}" \
       -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
   else
-    images_resp=$(curl -ks -X GET "$images_url" \
+    images_resp=$(curl -ks -w "\n%{http_code}" -X GET "$images_url" \
       -H "Content-Type: application/json" \
       -H "Cookie: ${AUTH_COOKIE:-}" \
       -H "X-Project-Id: ${PROJECT_ID:-}" \
       -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
   fi
 
-  if echo "$images_resp" | grep -q "curl:"; then
-    echo "❌ API 호출에 실패했습니다."
-    local _cerr="$images_resp"
-    [[ ${#_cerr} -gt 400 ]] && _cerr="${_cerr:0:400}..."
-    echo "   ${_cerr}"
-    return 1
+  _cb_select_check_api_response images_resp "$JQ_CMD"
+  local _api_rc=$?
+  if [[ $_api_rc -ne 0 ]]; then
+    return $_api_rc
   fi
 
   # 배열 후보: .data(배열) → .data.images 등 → .content → 루트(배열일 때만)
@@ -100,8 +96,8 @@ select_contrabass_image() {
     arr_json='[]'
   fi
 
-  # updatedAt/createdAt(및 스네이크) 기준 내림차순 → id/uuid 등 식별자 있는 항목만 → 상위 10개
-  # (웹과 동일하게 10줄을 기대할 때, 먼저 10개를 자른 뒤 ID 없는 행을 bash에서 제외하면 8개만 나오는 문제 방지)
+  # updatedAt/createdAt(및 스네이크) 기준 내림차순 → id/uuid 등 식별자 있는 항목만 → 상위 20개
+  # (웹과 동일하게 20줄을 기대할 때, 먼저 20개를 자른 뒤 ID 없는 행을 bash에서 제외하면 부족해지는 문제 방지)
   local sorted_json
   sorted_json=$(echo "$arr_json" | $JQ_CMD -c '
     def imgid: (.id // .uuid // .imageId // .image_id) | if . == null then "" else tostring end;
@@ -112,7 +108,7 @@ select_contrabass_image() {
       | sort_by(._sort_key)
       | reverse
       | map(select((imgid | length > 0) and (imgid != "null")))
-      | .[0:10]
+      | .[0:20]
       | map(del(._sort_key)))
     else
       []
@@ -123,7 +119,7 @@ select_contrabass_image() {
     sorted_json=$(echo "$arr_json" | $JQ_CMD -c '
       def imgid: (.id // .uuid // .imageId // .image_id) | if . == null then "" else tostring end;
       if type == "array" then
-        [.[] | select((imgid | length > 0) and (imgid != "null"))] | .[0:10]
+        [.[] | select((imgid | length > 0) and (imgid != "null"))] | .[0:20]
       else
         []
       end
@@ -133,100 +129,54 @@ select_contrabass_image() {
   local count
   count=$(echo "$sorted_json" | $JQ_CMD 'length' 2>/dev/null || echo "0")
   if [[ -z "$count" || "$count" == "0" ]]; then
-    echo ""
-    echo "⚠️ 조회된 이미지가 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 프로젝트 선택으로 돌아가세요."
-    echo ""
-    echo "참고용 응답 일부:"
-    echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$images_resp" | head -8
-    echo ""
-    while true; do
-      read -rp "✏️  IMAGE_ID (b: 취소) > " manual_id
-      case "$manual_id" in
-        b|B) return 2 ;;
-      esac
-      [[ -z "$manual_id" ]] && return 1
-      if ! is_valid_contrabass_resource_id "$manual_id"; then
-        echo "❌ IMAGE_ID 형식이 올바르지 않습니다."
-        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
-        sleep 1.5
-        printf '\033[3A\033[J'
-        continue
-      fi
-      export IMAGE_ID="$manual_id"
-      unset IMAGE_NAME 2>/dev/null || true
-      return 0
-    done
+    _cb_image_empty_return_to_project "조회된 이미지가 없습니다" "$images_resp" "$JQ_CMD"
+    return $?
   fi
 
   local -a image_ids=()
   local -a image_names=()
-  local -a image_dates=()
   for ((i=0; i<count; i++)); do
-    local img_id img_name img_date
+    local img_id img_name
     img_id=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .id // .uuid // .imageId // .image_id // empty" 2>/dev/null)
     img_name=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .name // .displayName // .imageName // empty" 2>/dev/null)
-    img_date=$(echo "$sorted_json" | $JQ_CMD -r ".[$i] | .updatedAt // .createdAt // .updated_at // .created_at // \"\"" 2>/dev/null)
     if [[ -n "$img_id" && "$img_id" != "null" ]]; then
       image_ids+=("$img_id")
       image_names+=("${img_name:-$img_id}")
-      image_dates+=("${img_date:-}")
     fi
   done
 
   local image_count=${#image_ids[@]}
   if [[ $image_count -eq 0 ]]; then
-    echo ""
-    echo "⚠️ 파싱된 이미지가 없습니다."
-    echo "   수동으로 입력하거나 [b]를 눌러 프로젝트 선택으로 돌아가세요."
-    echo ""
-    echo "참고용 응답 일부:"
-    echo "$images_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$images_resp" | head -8
-    echo ""
-    while true; do
-      read -rp "✏️  IMAGE_ID (b: 취소) > " manual_id
-      case "$manual_id" in
-        b|B) return 2 ;;
-      esac
-      [[ -z "$manual_id" ]] && return 1
-      if ! is_valid_contrabass_resource_id "$manual_id"; then
-        echo "❌ IMAGE_ID 형식이 올바르지 않습니다."
-        echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
-        sleep 1.5
-        printf '\033[3A\033[J'
-        continue
-      fi
-      export IMAGE_ID="$manual_id"
-      unset IMAGE_NAME 2>/dev/null || true
-      return 0
-    done
+    _cb_image_empty_return_to_project "선택 가능한 이미지가 없습니다" "$images_resp" "$JQ_CMD"
+    return $?
   fi
 
-  echo "🔎 선택 가능한 이미지 목록 (최근 업로드 10개)"
+  echo "🔎 선택 가능한 이미지 목록 (최근 업로드 20개)"
   echo ""
 
-  : "${BLUE:=}" "${RED:=}" "${NC:=}"
+  : "${CYAN:=}" "${NC:=}"
+  local max_nw=0 _j
+  for ((_j=0; _j<image_count; _j++)); do
+    [[ ${#image_names[$_j]} -gt $max_nw ]] && max_nw=${#image_names[$_j]}
+  done
   for ((i=0; i<image_count; i++)); do
-    local date_short="${image_dates[$i]:0:19}"
-    # T → 스페이스(웹과 유사한 표시)
-    date_short="${date_short//T/ }"
-    printf "  ${CYAN}[%d]${NC} ${BLUE}%s${NC}\n" "$((i+1))" "${image_names[$i]}"
-    printf "      %-10s: %s\n" "ID" "${image_ids[$i]}"
-    if [[ -n "${image_dates[$i]}" ]]; then
-      printf "      %-10s: %s\n" "Uploaded" "$date_short"
-    fi
+    printf "  ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${image_names[$i]}" "${image_ids[$i]}"
   done
   echo ""
-  printf "  ${CYAN}[m]${NC} 수동 입력\n"
+  printf "  ${CYAN}[m]${NC} ID 직접 입력\n"
   printf "  ${CYAN}[b]${NC} 프로젝트 선택으로 돌아가기\n"
+  printf "  ${CYAN}[0]${NC} 환경 설정 메뉴로 돌아가기\n"
   echo ""
 
   local selected_id selected_name
   while true; do
-    read -rp "Select (1-${image_count} / m / b) > " image_choice
+    read -rp "Select (1-${image_count} / m / b / 0) > " image_choice
 
     if [[ "$image_choice" == "b" || "$image_choice" == "B" ]]; then
       return 2
+    fi
+    if [[ "$image_choice" == "0" ]]; then
+      return 5
     fi
     if [[ "$image_choice" == "m" || "$image_choice" == "M" ]]; then
       while true; do
@@ -260,7 +210,7 @@ select_contrabass_image() {
       selected_name="${image_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 입력입니다. 1-${image_count}, m, b 중 하나를 입력하세요."
+      echo "❌ 잘못된 입력입니다. 1-${image_count}, m, b, 0 중 하나를 입력하세요."
       sleep 0.9
       printf '\033[2A\033[J'
     fi

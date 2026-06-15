@@ -194,7 +194,7 @@ create_resources() {
     echo ""
     echo " 🛠️ 관리 메뉴"
     echo -e "  ${CYAN}[21]${NC} 환경 설정"
-    echo -e "  ${CYAN}[22]${NC} 서비스 구성 변경"
+    echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
     echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
     echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""

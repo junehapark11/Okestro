@@ -258,17 +258,17 @@ delete_barbican_resources() {
   local -a failed_steps=()
 
   if [[ ! -f "$IDS_FILE" ]]; then
-    cb_step_fail_reason "-" "$CB_DELETE_TITLE_BARBICAN" "ids.contrabass.env 파일이 존재하지 않습니다." \
-      "File" "$(basename "$IDS_FILE")" "Hint" "Barbican 생성을 먼저 실행하세요."
-    cb_step_read_enter_to_continue
-    return 1
+    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_BARBICAN" \
+      "ids.contrabass.env 파일이 존재하지 않습니다." "Barbican 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_BARBICAN}"; then
-    cb_step_fail_reason "-" "$CB_DELETE_TITLE_BARBICAN" "ids에 Barbican 블록이 없습니다." \
-      "File" "$(basename "$IDS_FILE")" "Hint" "Barbican 생성을 먼저 실행하세요."
-    cb_step_read_enter_to_continue
-    return 1
+    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_BARBICAN" \
+      "ids에 Barbican 블록이 없습니다." "Barbican 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Barbican 리소스 삭제 실행 중 — cb_delete_barbican.sh"

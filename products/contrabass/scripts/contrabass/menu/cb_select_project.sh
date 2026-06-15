@@ -1,55 +1,20 @@
 #!/bin/bash
-# GET …/provider/projects 로 트리 조회 후 선택 공급자의 children 에서 PROJECT_ID 선택 (PROVIDER_ID 선행, source 후 select_contrabass_project)
+# GET …/provider/projects 트리 조회·선택
+# → PROJECT_ID (PROVIDER_ID 선행, source 후 select_contrabass_project)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
 ENV_FILE="$_ROOT/config/env.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_select_http.inc.sh"
 
-# jq 실행 파일 경로를 stdout에 출력
-get_jq_cmd() {
-  if [[ -n "${JQ_CMD:-}" ]]; then
-    echo "$JQ_CMD"
-    return
-  fi
-  if command -v jq >/dev/null 2>&1; then
-    echo "jq"
-    return
-  fi
-  if [[ -f "$_ROOT/jq" ]]; then
-    echo "$_ROOT/jq"
-    return
-  fi
-  echo "jq"
-}
-
-# 프로젝트 목록 표시·선택, PROJECT_ID export (X-Project-Id 불필요)
+# 프로젝트 목록 표시·선택, PROJECT_ID export (선행: cb_common → JQ_CMD·env)
 select_contrabass_project() {
-  local JQ_CMD
-  JQ_CMD=$(get_jq_cmd)
-
-  if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
-    return 1
-  fi
-  # env.sh가 빈 PROVIDER_ID를 넣을 수 있어 source 전 값 보존
-  local _saved_provider="${PROVIDER_ID:-}"
-  local _saved_provider_name="${PROVIDER_NAME:-}"
+  local _saved_provider="${PROVIDER_ID:-}" _saved_provider_name="${PROVIDER_NAME:-}"
+  # shellcheck source=/dev/null
   source "$ENV_FILE"
   [[ -n "$_saved_provider" ]] && export PROVIDER_ID="$_saved_provider"
   [[ -n "$_saved_provider_name" ]] && export PROVIDER_NAME="$_saved_provider_name"
-
-  if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
-    return 1
-  fi
-  if [[ -z "$PROVIDER_ID" ]]; then
-    echo "❌ 공급자를 먼저 선택해주세요. (PROVIDER_ID 없음)"
-    return 1
-  fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
-    echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
-    return 1
-  fi
 
   local projects_url="${DOMAIN%/}/provider/projects?page=0&size=2000"
   _cb_print_selected_resources_summary project
@@ -70,38 +35,10 @@ select_contrabass_project() {
   local projects_resp
   projects_resp=$(curl -ks -w "\n%{http_code}" -X GET "$projects_url" "${curl_headers[@]}" 2>&1)
 
-  if echo "$projects_resp" | grep -q "curl:"; then
-    echo "❌ API 호출에 실패했습니다."
-    local _cerr="$projects_resp"
-    [[ ${#_cerr} -gt 400 ]] && _cerr="${_cerr:0:400}..."
-    echo "   ${_cerr}"
-    return 1
-  fi
-
-  local http_code
-  http_code=$(echo "$projects_resp" | tail -n1)
-  projects_resp=$(echo "$projects_resp" | sed '$d')
-  if [[ "$http_code" != "200" && "$http_code" != "201" ]]; then
-    if [[ "$http_code" == "401" || "$http_code" == "403" ]]; then
-      : "${YELLOW:=}" "${NC:=}"
-      echo ""
-      echo "❌ 인증에 실패했습니다. (HTTP $http_code)"
-      echo ""
-      if declare -f contrabass_cookie_auth_active &>/dev/null && contrabass_cookie_auth_active; then
-        echo -e "   ${YELLOW}AUTH_COOKIE가 만료되었거나 유효하지 않을 수 있습니다.${NC}"
-        echo "   환경 설정 메뉴 [1] 연결/인증 설정에서 DOMAIN·USER_ID·AUTH_COOKIE를 다시 확인하세요."
-      else
-        echo -e "   ${YELLOW}ACCESS_TOKEN이 만료되었거나 유효하지 않을 수 있습니다.${NC}"
-        echo "   환경 설정 메뉴 [1] 연결/인증 설정에서 인증 정보를 다시 확인하세요."
-      fi
-      echo ""
-      read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
-      return 3
-    fi
-    echo "❌ API 응답 오류 (HTTP $http_code)"
-    echo "   참고용 응답 일부:"
-    echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$projects_resp" | head -8
-    return 1
+  _cb_select_check_api_response projects_resp "$JQ_CMD"
+  local _api_rc=$?
+  if [[ $_api_rc -ne 0 ]]; then
+    return $_api_rc
   fi
 
   # data[0].providers[] 에서 id==PROVIDER_ID 인 항목의 children[] 추출
@@ -139,8 +76,21 @@ select_contrabass_project() {
     echo "📄 API 응답 일부:"
     echo "$projects_resp" | $JQ_CMD '.' 2>/dev/null | head -12 || echo "$projects_resp" | head -8
     echo ""
-    read -rp "Enter를 누르면 공급자 선택으로 돌아갑니다... " _
-    return 2
+    echo "   [b] 공급자 선택으로 돌아가기"
+    echo "   [0] 환경 설정 메뉴로 돌아가기"
+    echo ""
+    local _empty_choice
+    while true; do
+      read -rp "Select (b / 0) > " _empty_choice
+      case "$_empty_choice" in
+        b|B) return 2 ;;
+        0) return 5 ;;
+        *)
+          echo "❌ b 또는 0 중 하나를 입력하세요."
+          sleep 0.9
+          ;;
+      esac
+    done
   fi
 
   echo "🔎 선택 가능한 프로젝트 목록"
@@ -156,16 +106,20 @@ select_contrabass_project() {
     printf "  ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${project_names[$i]}" "${project_ids[$i]}"
   done
   echo ""
-  printf "  ${CYAN}[m]${NC} 수동 입력\n"
+  printf "  ${CYAN}[m]${NC} ID 직접 입력\n"
   printf "  ${CYAN}[b]${NC} 공급자 선택으로 돌아가기\n"
+  printf "  ${CYAN}[0]${NC} 환경 설정 메뉴로 돌아가기\n"
   echo ""
 
   local selected_id selected_name
   while true; do
-    read -rp "Select (1-${project_count} / m / b) > " project_choice
+    read -rp "Select (1-${project_count} / m / b / 0) > " project_choice
 
     if [[ "$project_choice" == "b" || "$project_choice" == "B" ]]; then
       return 2
+    fi
+    if [[ "$project_choice" == "0" ]]; then
+      return 5
     fi
     if [[ "$project_choice" == "m" || "$project_choice" == "M" ]]; then
       while true; do
@@ -199,7 +153,7 @@ select_contrabass_project() {
       selected_name="${project_names[$idx]}"
       break
     else
-      echo "❌ 잘못된 입력입니다. 1-${project_count}, m, b 중 하나를 입력하세요."
+      echo "❌ 잘못된 입력입니다. 1-${project_count}, m, b, 0 중 하나를 입력하세요."
       sleep 0.9
       # 프롬프트·입력 줄 + 오류 줄을 지우고 다음 read에서 프롬프트만 다시 표시
       printf '\033[2A\033[J'

@@ -1,26 +1,18 @@
 #!/bin/bash
-# =============================================================================
-# lib/env_check.sh - 환경 검사 (Bash, jq, curl). jq/curl은 tools/ 바이너리 사용.
-# =============================================================================
-# - check_environment [ROOT]: Bash/jq/curl 검사. JQ_PATH, CURL_PATH export.
-# - jq·curl은 레포 루트 tools/ 에 바이너리(jq, curl 등)를 두고 사용.
-# - 의존: lib/ui.sh (print_header, 색상). source 전에 ui.sh 로드 권장.
-# =============================================================================
+# lib/env_check.sh - 스크립트 실행 전 Bash, jq, curl 사용 가능 여부 점검
+# 사용: source 후 check_environment [ROOT] 호출 → JQ_PATH, CURL_PATH export
 
-# 중복 로딩 방지
+# 같은 파일을 여러 번 source해도 한 번만 로드
 if [[ "${LIB_ENV_CHECK_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export LIB_ENV_CHECK_LOADED="true"
 
-# 공통 도구 경로 (레포 루트, 절대경로). 덮어쓰려면 호출 전 COMMON_TOOLS_ROOT 설정
+# 번들 jq/curl이 있는 레포 루트 경로 (필요 시 COMMON_TOOLS_ROOT로 덮어쓰기 가능)
 _ENV_CHECK_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON_TOOLS_ROOT="${COMMON_TOOLS_ROOT:-$(cd "$_ENV_CHECK_LIB_DIR/.." && pwd)}"
 
-# -----------------------------------------------------------------------------
-# 내부 검사 (_check_jq/_check_curl는 JQ_PATH/CURL_PATH 설정)
-# -----------------------------------------------------------------------------
-
+# Bash 실행 여부와 권장 버전(기본 4.0+) 확인
 _check_bash() {
   if [[ -z "${BASH_VERSION:-}" ]]; then
     echo "  ❌ Bash로 실행 중이 아닙니다. (현재: $(ps -p $$ -o comm= 2>/dev/null || echo "unknown"))"
@@ -40,6 +32,7 @@ _check_bash() {
   return 0
 }
 
+# jq 경로 탐색 및 JQ_PATH 저장 (PATH → tools/ → 프로젝트 루트 순)
 _check_jq() {
   local root="${1:-${PROJECT_ROOT:-.}}"
   if [[ -n "${JQ_PATH:-}" ]] && ( command -v "$JQ_PATH" &>/dev/null || [[ -f "$JQ_PATH" ]] ); then
@@ -69,6 +62,7 @@ _check_jq() {
   return 0
 }
 
+# curl 경로 탐색 및 CURL_PATH 저장 (PATH → tools/ → 프로젝트 루트 순)
 _check_curl() {
   local root="${1:-${PROJECT_ROOT:-.}}"
   if [[ -n "${CURL_PATH:-}" ]] && ( command -v "$CURL_PATH" &>/dev/null || [[ -f "$CURL_PATH" ]] ); then
@@ -97,11 +91,7 @@ _check_curl() {
   return 0
 }
 
-# -----------------------------------------------------------------------------
-# check_environment [ROOT]
-# Bash/jq/curl 검사. JQ_PATH, CURL_PATH export. 실패 시 1, 성공 시 0.
-# jq·curl은 tools/ 바이너리 사용 전제 (설치 시도 없음).
-# -----------------------------------------------------------------------------
+# Bash/jq/curl 순차 점검, 성공 시 JQ_PATH·CURL_PATH export
 check_environment() {
   local root="${1:-${PROJECT_ROOT:-.}}"
 

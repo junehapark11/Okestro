@@ -521,17 +521,17 @@ delete_nova_resources() {
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if [[ ! -f "$IDS_FILE" ]]; then
-    cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_NOVA" "ids.contrabass.env 파일이 존재하지 않습니다."
-    cb_step_log_restore_stdout
-    return 1
+    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
+      "ids.contrabass.env 파일이 존재하지 않습니다." "Nova 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}"; then
-    cb_step_fail_reason "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
-      "ids에 Nova 블록이 없습니다." \
-      "File" "$(basename "$IDS_FILE")" "Hint" "Nova 생성을 먼저 실행하세요."
-    cb_step_log_restore_stdout
-    return 1
+    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
+      "ids에 Nova 블록이 없습니다." "Nova 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   export _CB_NOVA_IDS_HAD_BATCH_INSTANCES=0

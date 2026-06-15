@@ -89,7 +89,7 @@ _cb_print_contrabass_test_guide() {
   echo "ℹ️ 테스트 가이드"
   case "$mode" in
     create)
-      echo -e "   ${YELLOW:-}• 리소스 생성 테스트를 처음 수행하는 경우 사전조건 리소스 생성이 선행되어야 합니다.${NC:-}"
+      echo -e "   ${YELLOW:-}• 리소스 생성 테스트를 처음 수행하는 경우, 사전조건 리소스 생성이 선행되어야 합니다.${NC:-}"
       echo "   • 전체 실행은 서비스 구성에 선택된 서비스만 대상으로 수행됩니다."
       ;;
     delete)
@@ -182,6 +182,10 @@ contrabass_main() {
   cb_service_profile_load
   echo "✅ cb_service_profile.env 로드 완료"
   source "$CB_MENU_DIR/cb_create_menu.sh"
+  # 리소스 선택 스크립트는 cb_create_preconditions(→ vol_type)보다 먼저 로드
+  source "$CB_MENU_DIR/cb_select_provider.sh"
+  source "$CB_MENU_DIR/cb_select_project.sh"
+  source "$CB_MENU_DIR/cb_select_image.sh"
   # 사전조건: 메뉴는 cb_create_preconditions.sh 만 로드 (cb_create_preconditions-edit.sh 미사용)
   source "$CB_CREATE_DIR/cb_create_preconditions.sh"
   source "$CB_CREATE_DIR/cb_create_nova.sh"
@@ -199,9 +203,6 @@ contrabass_main() {
   source "$CB_DELETE_DIR/cb_delete_keystone.sh"
   source "$CB_DELETE_DIR/cb_delete_swift.sh"
   source "$CB_MENU_DIR/cb_delete_menu.sh"
-  source "$CB_MENU_DIR/cb_select_provider.sh"
-  source "$CB_MENU_DIR/cb_select_project.sh"
-  source "$CB_MENU_DIR/cb_select_image.sh"
 
   while true; do
     if [[ "${_CB_FIRST_MENU:-true}" == "true" ]]; then
@@ -227,7 +228,7 @@ contrabass_main() {
       echo ""
       echo " 🛠️ 관리 메뉴"
       echo -e "  ${CYAN}[21]${NC} 환경 설정"
-      echo -e "  ${CYAN}[22]${NC} 서비스 구성 변경"
+      echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
       echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
       echo -e "  ${CYAN}[24]${NC} 로그 확인"
       echo -e "  ${CYAN}[25]${NC} 잔여 리소스 삭제"

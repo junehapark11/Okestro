@@ -167,7 +167,7 @@ _cb_contrabass_select_screen() {
   print_header
 }
 
-# Contrabass 1/4~4/4 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·허브 복귀)
+# Contrabass 1/4~4/4 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·이전 단계, 3=API 오류→환경 설정, 4=볼륨타입 없음→프로젝트, 5=환경 설정 허브)
 _run_contrabass_select_wizard() {
   # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -191,6 +191,9 @@ _run_contrabass_select_wizard() {
     select_contrabass_provider
     pvr=$?
     if [[ $pvr -eq 2 ]]; then
+      break
+    fi
+    if [[ $pvr -eq 3 ]]; then
       break
     fi
     if [[ $pvr -ne 0 ]]; then
@@ -218,6 +221,9 @@ _run_contrabass_select_wizard() {
         if [[ $prc -eq 2 ]]; then
           continue 2
         fi
+        if [[ $prc -eq 5 ]]; then
+          break 2
+        fi
         if [[ $prc -ne 0 ]]; then
           if [[ $prc -ne 3 ]]; then
             echo "❌ 프로젝트 선택이 필요합니다."
@@ -243,6 +249,12 @@ _run_contrabass_select_wizard() {
       img_rc=$?
       if [[ $img_rc -eq 2 ]]; then
         continue
+      fi
+      if [[ $img_rc -eq 5 ]]; then
+        break 2
+      fi
+      if [[ $img_rc -eq 3 ]]; then
+        break 2
       fi
       if [[ $img_rc -ne 0 ]]; then
         echo "❌ 이미지 선택이 필요합니다."
@@ -271,6 +283,16 @@ _run_contrabass_select_wizard() {
         _cb_wizard_skip_project=1
         continue
       fi
+      if [[ $vt_rc -eq 4 ]]; then
+        _cb_wizard_skip_project=0
+        continue
+      fi
+      if [[ $vt_rc -eq 5 ]]; then
+        break 2
+      fi
+      if [[ $vt_rc -eq 3 ]]; then
+        break 2
+      fi
       if [[ $vt_rc -ne 0 ]]; then
         echo "❌ 볼륨 타입 선택이 필요합니다."
         read -rp "Press Enter to continue..." _
@@ -296,10 +318,10 @@ _run_contrabass_select_wizard() {
     break
   done
 
-  if [[ $pvr -eq 2 ]]; then
+  if [[ $pvr -eq 2 || ${prc:-0} -eq 5 || ${img_rc:-0} -eq 5 || ${vt_rc:-0} -eq 5 ]]; then
     return 2
   fi
-  if [[ ${prc:-0} -eq 3 ]]; then
+  if [[ $pvr -eq 3 || ${prc:-0} -eq 3 || ${img_rc:-0} -eq 3 || ${vt_rc:-0} -eq 3 ]]; then
     return 2
   fi
   if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 ]]; then

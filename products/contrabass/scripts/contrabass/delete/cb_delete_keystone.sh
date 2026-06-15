@@ -75,17 +75,17 @@ delete_keystone_resources() {
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
   if [[ ! -f "$IDS_FILE" ]]; then
-    cb_step_fail_reason "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" "ids.contrabass.env 파일이 존재하지 않습니다." \
-      "$(basename "$IDS_FILE")"
-    cb_step_read_enter_to_continue
-    return 1
+    cb_delete_skip_no_ids "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" \
+      "ids.contrabass.env 파일이 존재하지 않습니다." "Keystone 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"; then
-    cb_step_fail_reason "-" "$CB_DELETE_TITLE_KEYSTONE" "ids에 Keystone 쿼터 블록이 없습니다." \
-      "File" "$(basename "$IDS_FILE")" "Hint" "Keystone 생성을 먼저 실행하세요."
-    cb_step_read_enter_to_continue
-    return 1
+    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_KEYSTONE" \
+      "ids에 Keystone 쿼터 블록이 없습니다." "Keystone 생성을 먼저 실행하세요."
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip"
+    return 0
   fi
 
   # X-Project-Id 를 쿼터 테스트 프로젝트 ID 로 치환한 CURL_OPTS 복사본

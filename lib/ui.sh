@@ -190,7 +190,7 @@ _ui_sub_header_for_product() {
 
 # 진입 배너 (제품·버전·서브 타이틀)
 print_header() {
-  local suite="${UI_SUITE_TITLE:-API Automation Test Suite}"
+  local suite="${UI_SUITE_TITLE:-Test Automation Tool}"
   local supported="${UI_SUPPORTED_PRODUCTS:-CONTRABASS · VIOLA}"
   local target="${UI_TARGET_PRODUCT:-}"
   local sub_header="${UI_SUB_HEADER:-$(_ui_sub_header_for_product)}"

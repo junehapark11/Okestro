@@ -126,8 +126,7 @@ while true; do
       ;;
     0)
       echo ""
-      echo "스크립트를 종료합니다..."
-      echo ""
+      echo "[X] 스크립트를 종료합니다."
       exit 0
       ;;
     *)

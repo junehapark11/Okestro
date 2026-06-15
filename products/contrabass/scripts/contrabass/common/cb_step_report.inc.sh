@@ -397,12 +397,18 @@ _cb_step_fail_split_kv_lines() {
     fi
   done
   if ((${#plain[@]} > 0)); then
-    merged=""
-    for line in "${plain[@]}"; do
-      [[ -n "$merged" ]] && merged+=" | "
-      merged+="$line"
-    done
-    pairs+=( "Message" "$merged" )
+    if ((${#plain[@]} % 2 == 0)); then
+      for ((i = 0; i < ${#plain[@]}; i += 2)); do
+        pairs+=( "${plain[i]}" "${plain[i + 1]}" )
+      done
+    else
+      merged=""
+      for line in "${plain[@]}"; do
+        [[ -n "$merged" ]] && merged+=" | "
+        merged+="$line"
+      done
+      pairs+=( "Message" "$merged" )
+    fi
   fi
   for ((i = 0; i < ${#ck[@]}; i++)); do
     pairs+=( "${ck[i]}" "${cv[i]}" )
@@ -928,6 +934,17 @@ cb_delete_skip_missing_id() {
   ((total++))
   ((skip++))
   cb_step_skip "$tc" "$title" "Cause" "${var} 없음" "Action" "$action" "Note" "$note"
+  unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
+}
+
+# ids 파일/블록 없음 — 시나리오 SKIP (호출 스크립트에 total·skip 변수 필요).
+cb_delete_skip_no_ids() {
+  local tc="${1:--}" title="$2" cause="$3" hint="$4"
+  ((total++))
+  ((skip++))
+  cb_step_skip "$tc" "$title" \
+    "Cause" "$cause" "Action" "삭제 테스트 미실행" \
+    "File" "$(basename "${IDS_FILE:-ids.contrabass.env}")" "Hint" "$hint"
   unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
 }
 

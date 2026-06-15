@@ -2,67 +2,30 @@
 # GET …/infra/provider 로 공급자 목록 조회 후 선택 → PROVIDER_ID (source 후 select_contrabass_provider)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
-ENV_FILE="$_ROOT/config/env.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/cb_select_http.inc.sh"
 
-# jq 실행 파일 경로를 stdout에 출력
-get_jq_cmd() {
-  if [[ -n "${JQ_CMD:-}" ]]; then
-    echo "$JQ_CMD"
-    return
-  fi
-  if command -v jq >/dev/null 2>&1; then
-    echo "jq"
-    return
-  fi
-  if [[ -f "$_ROOT/jq" ]]; then
-    echo "$_ROOT/jq"
-    return
-  fi
-  echo "jq"
-}
-
-# 공급자 목록 표시·선택, PROVIDER_ID·PROVIDER_NAME export
+# 공급자 목록 표시·선택, PROVIDER_ID·PROVIDER_NAME export (선행: cb_common → JQ_CMD·env)
 select_contrabass_provider() {
-  local JQ_CMD
-  JQ_CMD=$(get_jq_cmd)
-
-  if [[ ! -f "$ENV_FILE" ]]; then
-    echo "❌ env.sh 파일을 찾을 수 없습니다: $ENV_FILE"
-    return 1
-  fi
-  source "$ENV_FILE"
-
-  if [[ -z "$DOMAIN" ]]; then
-    echo "❌ DOMAIN이 설정되어 있지 않습니다. config/env.sh를 확인하세요."
-    return 1
-  fi
-  if [[ -z "${ACCESS_TOKEN:-}" && -z "${AUTH_COOKIE:-}" ]]; then
-    echo "❌ ACCESS_TOKEN 또는 AUTH_COOKIE가 필요합니다."
-    return 1
-  fi
-
   local provider_url="${DOMAIN%/}/infra/provider"
 
   local provider_list_resp
   if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-    provider_list_resp=$(curl -ks -X GET "$provider_url" \
+    provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer $ACCESS_TOKEN" \
       -H "X-Project-Id: ${PROJECT_ID:-}" 2>&1)
   else
-    provider_list_resp=$(curl -ks -X GET "$provider_url" \
+    provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
       -H "Content-Type: application/json" \
       -H "Cookie: ${AUTH_COOKIE:-}" \
       -H "X-Project-Id: ${PROJECT_ID:-}" 2>&1)
   fi
 
-  if echo "$provider_list_resp" | grep -q "curl:"; then
-    echo "❌ API 호출에 실패했습니다."
-    local _cerr="$provider_list_resp"
-    [[ ${#_cerr} -gt 400 ]] && _cerr="${_cerr:0:400}..."
-    echo "   ${_cerr}"
-    return 1
+  _cb_select_check_api_response provider_list_resp "$JQ_CMD"
+  local _api_rc=$?
+  if [[ $_api_rc -ne 0 ]]; then
+    return $_api_rc
   fi
 
   # JSON: .data 배열·루트 배열·단일 객체·.data[idx] 등
@@ -138,7 +101,7 @@ select_contrabass_provider() {
     printf "  ${CYAN}[%d]${NC} %-*s  (%s)\n" "$((i+1))" "$max_nw" "${provider_names[$i]}" "${provider_ids[$i]}"
   done
   echo ""
-  printf "  ${CYAN}[m]${NC} 수동 입력\n"
+  printf "  ${CYAN}[m]${NC} ID 직접 입력\n"
   printf "  ${CYAN}[b]${NC} 이전 메뉴로 돌아가기\n"
   echo ""
 
