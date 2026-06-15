@@ -619,7 +619,7 @@ rm__execute_merge() {
             cp -f "$out" "${out}.bak.${ts}" 2>/dev/null || true
         fi
 
-        if ! rm__run_awk -f "$_RM_AWK" "$manifest" >"$tmp"; then
+        if ! rm__run_awk -f "$_RM_AWK" -v product="$_RM_PRODUCT" "$manifest" >"$tmp"; then
             rm -f "$tmp" "$manifest"
             echo -e "${RED:-}❌ Merge 실패: ${out}${NC:-}" >&2
             return 1
