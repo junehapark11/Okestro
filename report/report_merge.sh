@@ -311,11 +311,41 @@ rm__clear_picks() {
 }
 
 # ---------------------------------------------------------------------------
+how_to_use() {
+    echo " >> Report Merge는 여러 시나리오의 final_result.csv를 하나의 CSV 결과 파일로 합치는 기능입니다."
+    echo ""
+    echo " [사전 준비] API 검증 수행"
+    echo "  - 각 솔루션의 모든 시나리오에 대해 API 검증을 완료합니다."
+    echo "  - VIOLA는 API 검증 후, 통합 파이프라인에서 post 검증까지 수행해 주세요."
+    echo ""
+    echo " [1] Report Merge 실행"
+    echo "  - run.sh > Report Merge에서 제품·시나리오를 선택해 merge합니다."
+    echo "  - 결과 파일: report/product-result/{제품}_result_{망}.csv"
+    echo "    (예: viola_result_DR.csv)"
+    echo ""
+    echo " [2] 통합 테스트 결과서(Excel)에 merge 결과 연결"
+    echo "  2-1. report/tc_registry/통합_테스트_결과서_master.xlsx 를 복사한 뒤, 복사본을 엽니다. (원본은 수정하지 않습니다.)"
+    echo "  2-2. 해당 솔루션 탭으로 이동합니다."
+    echo "  2-3. Ctrl+F → [바꾸기]에서 아래처럼 파일명을 교체합니다."
+    echo "       · 찾을 내용: L5 또는 O5 셀에 적힌 기존 CSV 파일명"
+    echo "         (예: viola_result_외부망.csv)"
+    echo "       · 바꿀 내용: [1]에서 생성한 merge 결과 파일명"
+    echo "         (예: viola_result_DR.csv)"
+    echo "  2-4. [모두 찾기] → [모두 바꾸기] 실행"
+    echo "       → Excel이 새 CSV를 참조하며 merge 결과가 결과서에 반영됩니다."
+    echo ""
+    echo " ※ merge CSV 위치: report/product-result/"
+    echo "   (시나리오 하위 폴더가 아니라, product-result 바로 아래에 생성됩니다.)"
+}
 rm__screen_product() {
     while true; do
         clear
         UI_TARGET_PRODUCT="REPORT_MERGE" print_header 2>/dev/null || true
         echo "📊 Report Merge ｜ 제품 선택"
+        echo ""
+        ui_divider thin 2>/dev/null || printf '%*s\n' "${UI_DIVIDER_WIDTH:-120}" '' | tr ' ' '-'
+        how_to_use
+        ui_divider thin 2>/dev/null || printf '%*s\n' "${UI_DIVIDER_WIDTH:-120}" '' | tr ' ' '-'
         echo ""
         echo -e "  ${CYAN:-}[1]${NC:-} CONTRABASS"
         echo -e "  ${CYAN:-}[2]${NC:-} VIOLA"
