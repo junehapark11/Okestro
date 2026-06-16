@@ -166,7 +166,7 @@ cb_step_emit_summary() {
   done
 
   _cb_step_divider_thick
-  echo "📊 CONTRABASS 자동화 테스트 결과"
+  echo "📊 ${CB_STEP_PRODUCT_LABEL:-CONTRABASS} 자동화 테스트 결과"
   _cb_step_divider_thick
   echo ""
   echo "📋 테스트 정보"

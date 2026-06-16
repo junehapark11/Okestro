@@ -3,7 +3,8 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
-CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 CB_DELETE_TITLE_NOVA="Nova 리소스 삭제"
 

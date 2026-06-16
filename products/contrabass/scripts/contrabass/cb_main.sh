@@ -3,12 +3,14 @@
 
 CB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="$CB_SCRIPT_DIR"
-CB_COMMON_DIR="$CB_SCRIPT_ROOT/common"
+CB_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_DIR")")}"
+SCRIPTS_COMMON_DIR="$CB_ROOT/scripts/common"
+CB_COMMON_DIR="$SCRIPTS_COMMON_DIR"
+CB_PROFILE_DIR="$CB_SCRIPT_ROOT/profile"
 CB_MENU_DIR="${CB_MENU_DIR:-$CB_SCRIPT_ROOT/menu}"
 CB_CREATE_DIR="${CB_CREATE_DIR:-$CB_SCRIPT_ROOT/create}"
 CB_DELETE_DIR="${CB_DELETE_DIR:-$CB_SCRIPT_ROOT/delete}"
-CB_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_DIR")")}"
-export CB_SCRIPT_ROOT CB_COMMON_DIR CB_MENU_DIR CB_CREATE_DIR CB_DELETE_DIR CB_ROOT
+export CB_SCRIPT_ROOT CB_ROOT SCRIPTS_COMMON_DIR CB_COMMON_DIR CB_PROFILE_DIR CB_MENU_DIR CB_CREATE_DIR CB_DELETE_DIR
 LOG_ROOT="${LOG_ROOT:-$(cd "$CB_ROOT/../.." 2>/dev/null && pwd)/logs}"
 
 export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}"
@@ -112,7 +114,7 @@ _cb_redraw_menu_prompt_after_invalid() {
 
 start_contrabass_token_daemon() {
     if ! declare -f contrabass_cookie_auth_active &>/dev/null; then
-      local _f="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}/cb_common.sh"
+      local _f="${CB_COMMON_DIR:-${SCRIPTS_COMMON_DIR:-$CB_ROOT/scripts/common}}/cb_common.sh"
       # shellcheck source=/dev/null
       [[ -f "$_f" ]] && source "$_f"
     fi
@@ -129,7 +131,7 @@ start_contrabass_token_daemon() {
 
 stop_contrabass_token_daemon() {
     if ! declare -f contrabass_cookie_auth_active &>/dev/null; then
-      local _f="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}/cb_common.sh"
+      local _f="${CB_COMMON_DIR:-${SCRIPTS_COMMON_DIR:-$CB_ROOT/scripts/common}}/cb_common.sh"
       # shellcheck source=/dev/null
       [[ -f "$_f" ]] && source "$_f"
     fi
@@ -156,29 +158,16 @@ contrabass_main() {
     [[ -f "$_CB_LIB/solution_version.sh" ]] && source "$_CB_LIB/solution_version.sh"
   fi
 
-  local _IDS_FILE="${CB_ROOT}/config/ids/ids.contrabass.env"
-  if [[ ! -f "$_IDS_FILE" ]]; then
-    mkdir -p "$(dirname "$_IDS_FILE")"
-    {
-      echo "# ids.contrabass.env — Contrabass 리소스 ID (사전조건 생성 시 추가됨)"
-      echo "# 자동 생성: $(date '+%Y-%m-%d %H:%M:%S')"
-      echo ""
-    } > "$_IDS_FILE"
-    echo ""
-    echo "ℹ️ ids.contrabass.env 가 없어 최소 템플릿을 만들었습니다: $_IDS_FILE"
-  fi
-  if [[ -f "$_IDS_FILE" ]]; then
-    # shellcheck source=/dev/null
-    source "$_IDS_FILE"
-    echo "✅ ids.contrabass.env 로드 완료"
-  fi
+  # shellcheck source=/dev/null
+  [[ -f "$CB_COMMON_DIR/cb_ids_manager.sh" ]] && source "$CB_COMMON_DIR/cb_ids_manager.sh"
+  cb_ids_env_bootstrap_at_entry "$CB_ROOT" "ids.contrabass.env"
   # ids에 남은 빈 CUSTOMER_VOL_TYPE_* export가 위저드(env.sh) 값을 덮어쓰는 것을 막음 (배치 시 볼륨 타입 선택 스킵 등)
   if [[ -f "${TOKEN_ENV_FILE:-}" ]]; then
     # shellcheck source=/dev/null
     source "$TOKEN_ENV_FILE"
   fi
 
-  source "$CB_COMMON_DIR/cb_service_profile.sh"
+  source "$CB_PROFILE_DIR/cb_service_profile.sh"
   cb_service_profile_load
   echo "✅ cb_service_profile.env 로드 완료"
   source "$CB_MENU_DIR/cb_create_menu.sh"
@@ -218,9 +207,9 @@ contrabass_main() {
       print_header
       echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
       _cb_print_current_env_contrabass
-      ui_divider thin 100
+      ui_divider thin
       echo " ▶  실행할 작업을 선택하세요."
-      ui_divider thin 100
+      ui_divider thin
       echo ""
       echo " 📋 테스트 실행"
       echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
@@ -229,9 +218,10 @@ contrabass_main() {
       echo " 🛠️ 관리 메뉴"
       echo -e "  ${CYAN}[21]${NC} 환경 설정"
       echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
-      echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
-      echo -e "  ${CYAN}[24]${NC} 로그 확인"
-      echo -e "  ${CYAN}[25]${NC} 잔여 리소스 삭제"
+      echo -e "  ${CYAN}[23]${NC} 저장된 리소스 ID 보기"
+      echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
+      echo -e "  ${CYAN}[25]${NC} 로그 확인"
+      echo -e "  ${CYAN}[26]${NC} 잔여 리소스 삭제"
       echo ""
       echo " 🔙 이동"
       echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
@@ -247,12 +237,12 @@ contrabass_main() {
       choice="${choice//[[:space:]]/}"
       echo ""
       case "$choice" in
-        1|2|9|0|21|22|23|24|25) break ;;
+        1|2|9|0|21|22|23|24|25|26) break ;;
         *)
           if [[ -z "$choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~25 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~26 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~25 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~26 중에서 선택하세요."
           fi
           sleep 1.5
           _cb_redraw_menu_prompt_after_invalid
@@ -272,11 +262,11 @@ contrabass_main() {
         contrabass_delete_resources_menu
         [[ $? -eq 100 ]] && return 100
         ;;
-      21|22|23|24)
+      21|22|23|24|25)
         _cb_submenu_admin_dispatch "$choice"
         [[ $? -eq 100 ]] && return 100
         ;;
-      25)
+      26)
         start_contrabass_token_daemon
         script_start_time=$(date +%s)
         delete_all_resources "$script_start_time"

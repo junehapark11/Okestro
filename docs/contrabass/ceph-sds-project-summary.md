@@ -35,10 +35,9 @@
    - CephFS 서브볼륨 생성
    - CephFS 스냅샷 생성
 
-5. **Management**
+5. **Service (cluster service)**
    - NFS 서비스 생성/삭제
    - MDS 서비스 생성/삭제
-   - RGW 서비스 생성/삭제
 
 #### **최신 버그 수정 (2025년 1월 12일)**
 - **RGW Bucket 생성 오류 해결**
@@ -63,8 +62,8 @@ api-auto/
 │   ├── ceph_block.sh                 # RBD 블록 스토리지
 │   ├── ceph_object.sh                # RGW 오브젝트 스토리지
 │   ├── ceph_file.sh                  # CephFS 파일 스토리지
-│   ├── ceph_management.sh            # 서비스/데몬 관리
-│   ├── ceph_token_refresh.sh         # 토큰 관리
+│   ├── create/ceph_create_service.sh # cluster service (NFS, MDS) 생성
+│   ├── delete/ceph_delete_service.sh # cluster service (NFS, MDS) 삭제
 │   ├── ceph_common.sh                # 공통 함수
 │   └── ids.env                       # 생성된 리소스 ID 저장
 └── docs/
@@ -107,10 +106,9 @@ CEPH (SDS+) TEST MENU >
 - CephFS 서브볼륨 생성
 - CephFS 스냅샷 생성
 
-#### 5. Management
+#### 5. Service (NFS, MDS)
 - NFS 서비스 생성
 - MDS 서비스 생성
-- RGW 서비스 생성
 
 ## 🔧 기술 스택
 
@@ -180,8 +178,8 @@ vim config/env.sh  # 환경 변수 설정
 
 ### 스크립트 파일 상세
 - **메인**: ceph_main.sh
-- **공통**: ceph_common.sh, ceph_token_refresh.sh
-- **기능별**: ceph_cluster.sh, ceph_block.sh, ceph_object.sh, ceph_file.sh, ceph_management.sh
+- **공통**: ceph_common.sh, scripts/common/cb_token_refresh.sh
+- **기능별**: ceph_cluster.sh, ceph_block.sh, ceph_object.sh, ceph_file.sh, create/ceph_create_service.sh, delete/ceph_delete_service.sh
 
 ## 🔄 다음 단계
 

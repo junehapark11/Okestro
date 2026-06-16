@@ -1,13 +1,13 @@
 #!/bin/bash
-# cb_token_refresh.sh — Contrabass 토큰 CLI (lib/token_cli.sh 위임)
+# cb_token_refresh.sh — Contrabass·CEPH(SDS+) 공통 토큰 CLI (lib/token_cli.sh 위임)
 # 사용법: bash cb_token_refresh.sh {issue|refresh|ensure_valid_token|daemon}
-# TOKEN_ENV_FILE 등은 cb_main.sh bootstrap에서 설정됨
+# TOKEN_ENV_FILE 등은 cb_main.sh / ceph_main.sh bootstrap에서 설정됨
 
 set +e
 set -u
 
 _CB_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$_CB_COMMON_DIR")")")}}"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$_CB_COMMON_DIR")")}}"
 _LIB="${LIB_ROOT:-}"
 [[ -z "$_LIB" || ! -f "$_LIB/token_cli.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 

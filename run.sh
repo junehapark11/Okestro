@@ -57,11 +57,9 @@ cleanup_on_exit() {
 
   if declare -f cleanup_token_on_exit >/dev/null 2>&1; then
     cleanup_token_on_exit "$LOG_ROOT" "token_cli.sh daemon" "${_LAST_PRODUCT_ENV_FILE:-}"
-    pkill -f "ceph_token_refresh.sh daemon" 2>/dev/null || true
     pkill -f "token_refresh.sh daemon" 2>/dev/null || true
   else
     pkill -f "token_cli.sh daemon" 2>/dev/null || true
-    pkill -f "ceph_token_refresh.sh daemon" 2>/dev/null || true
     pkill -f "token_refresh.sh daemon" 2>/dev/null || true
   fi
 }

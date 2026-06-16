@@ -10,7 +10,7 @@
 
 1. **Contrabass 3.0.4** – OpenStack 서비스 자동화 테스트 (Nova, Cinder, Keystone, Swift, Octavia, Barbican 등)
 2. **BF 3.0.4.23** – BootFactory 기능 테스트
-3. **CEPH (SDS+)** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Management)
+3. **CEPH (SDS+)** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Service)
 
 ### 최근 변경 사항 (2026-02)
 
@@ -70,8 +70,8 @@ contrabass-3.0.4-automation/
 │   ├── ceph_block.sh                # RBD 블록 스토리지
 │   ├── ceph_object.sh               # RGW 오브젝트 스토리지
 │   ├── ceph_file.sh                 # CephFS 파일 스토리지
-│   ├── ceph_management.sh            # 서비스/데몬 관리
-│   ├── ceph_token_refresh.sh        # 토큰 관리
+│   ├── create/ceph_create_service.sh
+│   ├── delete/ceph_delete_service.sh
 │   └── ceph_common.sh               # 공통 함수
 ├── logs/                            # 로그 디렉토리
 └── jq                               # jq 바이너리 (Linux 등)

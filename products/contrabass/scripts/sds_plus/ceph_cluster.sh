@@ -22,10 +22,7 @@ create_cluster_resources() {
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/ceph/create/ceph_cluster_create_${TIMESTAMP}.log"
   
-  mkdir -p "$(dirname "$LOG_FILE")"
-  
-  exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  ceph_step_log_begin "$LOG_FILE"
   
   local total=0 success=0 fail=0
   local -a failed_steps=()
@@ -36,35 +33,8 @@ create_cluster_resources() {
   echo "🚀 Cluster 리소스 생성 시작"
   echo "======================================================================"
   
-  # 토큰 발급
-  echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env.sh"
-  # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
-  export DOMAIN="$CEPH_DOMAIN"
-  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-  
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
-    source "$_ROOT/config/env.sh"
-    # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
-    export DOMAIN="$CEPH_DOMAIN"
-    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-    fi
-  else
-    echo "❌ 토큰 발급 실패"
-    exec 1>&3 3>&-
+  if ! ceph_prepare_api_env; then
+    ceph_step_log_end
     return 1
   fi
   
@@ -206,72 +176,23 @@ create_cluster_resources() {
   fi
   
   # ─────────────────────────────────────────────────────────────
-  # ids.env에 저장
+  # ids.ceph.env에 저장 (섹션 append)
   # ─────────────────────────────────────────────────────────────
   echo ""
   echo "──────────────────────────────────────────────────────────"
-  echo "💾 ids.env에 저장"
+  echo "💾 ids.ceph.env에 저장"
   echo "──────────────────────────────────────────────────────────"
-  
-  # 새로 생성된 값 임시 저장
-  local new_ec_profile_name="$CLUSTER_EC_PROFILE_NAME"
-  local new_pool_name="$CLUSTER_POOL_NAME"
-  local new_erasure_pool_name="$CLUSTER_ERASURE_POOL_NAME"
-  
-  # 기존 ids.env 로드 (다른 카테고리 데이터 유지)
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
-  fi
-  
-  # 새로 생성된 Cluster 값으로 덮어쓰기
-  CLUSTER_EC_PROFILE_NAME="$new_ec_profile_name"
-  CLUSTER_POOL_NAME="$new_pool_name"
-  CLUSTER_ERASURE_POOL_NAME="$new_erasure_pool_name"
-  
-  # ids.env 파일 업데이트
-  {
-    echo "#!/bin/bash"
-    echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
-    echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
-    echo ""
-    echo "# ====== Provider & Cluster ======"
-    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
-    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
-    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
-    echo ""
-    echo "# ====== Cluster ======"
-    echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-    echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-    echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
-    echo ""
-    echo "# ====== Block ======"
-    echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-    echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
-    echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
-    echo ""
-    echo "# ====== Object ======"
-    echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
-    echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
-    echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
-    echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
-    echo "export OBJECT_BUCKET_ID=\"${OBJECT_BUCKET_ID:-}\""
-    echo ""
-    echo "# ====== File ======"
-    echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
-    echo "export FILE_FS_ID=\"${FILE_FS_ID:-}\""
-    echo "export FILE_VOLGROUP_NAME=\"${FILE_VOLGROUP_NAME:-}\""
-    echo "export FILE_SUBVOL_NAME=\"${FILE_SUBVOL_NAME:-}\""
-    echo "export FILE_SNAPSHOT_NAME=\"${FILE_SNAPSHOT_NAME:-}\""
-  } > "$IDS_FILE"
-  
-  echo "→ CLUSTER_POOL_NAME=$CLUSTER_POOL_NAME"
-  echo "→ CLUSTER_EC_PROFILE_NAME=$CLUSTER_EC_PROFILE_NAME"
-  echo "→ CLUSTER_ERASURE_POOL_NAME=$CLUSTER_ERASURE_POOL_NAME"
-  
-  echo "✅ ids.env 저장 완료"
+
+  ceph_append_ids_section "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+    CLUSTER_POOL_NAME CLUSTER_EC_PROFILE_NAME CLUSTER_ERASURE_POOL_NAME
+
+  echo "→ CLUSTER_POOL_NAME=${CLUSTER_POOL_NAME:-}"
+  echo "→ CLUSTER_EC_PROFILE_NAME=${CLUSTER_EC_PROFILE_NAME:-}"
+  echo "→ CLUSTER_ERASURE_POOL_NAME=${CLUSTER_ERASURE_POOL_NAME:-}"
+  echo "✅ ids.ceph.env 저장 완료"
   
   # 결과 출력
-  exec 1>&3 3>&-
+  ceph_step_log_end
   
   local script_end_time=$(date +%s)
   local elapsed=$((script_end_time - script_start_time))
@@ -300,54 +221,23 @@ delete_cluster_resources() {
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/ceph/delete/ceph_cluster_delete_${TIMESTAMP}.log"
   
-  mkdir -p "$(dirname "$LOG_FILE")"
-  
-  exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
-  
-  if [[ ! -f "$IDS_FILE" ]]; then
-    echo "❌ ids.env 파일이 없습니다."
-    exec 1>&3 3>&-
-    return 1
+  ceph_step_log_begin "$LOG_FILE"
+
+  local total=0 success=0 fail=0 skip=0
+  if ! ceph_delete_guard_ids_section "Cluster 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_CLUSTER" "Cluster 생성을 먼저 실행하세요."; then
+    ceph_step_log_end
+    return 0
   fi
-  
-  source "$IDS_FILE"
-  
-  local total=0 success=0 fail=0
+
   local -a failed_steps=()
+  local -a _cluster_ids_removed=()
   
   echo "🗑️ Cluster 리소스 삭제 시작"
   echo "======================================================================"
   
-  # 토큰 발급
-  echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env.sh"
-  # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
-  export DOMAIN="$CEPH_DOMAIN"
-  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-  
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
-    source "$_ROOT/config/env.sh"
-    # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
-    export DOMAIN="$CEPH_DOMAIN"
-    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-    fi
-  else
-    echo "❌ 토큰 발급 실패"
-    exec 1>&3 3>&-
+  if ! ceph_prepare_api_env; then
+    ceph_step_log_end
     return 1
   fi
   
@@ -381,6 +271,7 @@ delete_cluster_resources() {
       ((success++))
       echo "✅ Erasure Pool 삭제 성공"
       CLUSTER_ERASURE_POOL_NAME=""
+      _cluster_ids_removed+=(CLUSTER_ERASURE_POOL_NAME)
     else
       ((fail++))
       failed_steps+=("Erasure Pool 삭제")
@@ -423,6 +314,7 @@ delete_cluster_resources() {
       ((success++))
       echo "✅ EC Profile 삭제 성공"
       CLUSTER_EC_PROFILE_NAME=""
+      _cluster_ids_removed+=(CLUSTER_EC_PROFILE_NAME)
     else
       ((fail++))
       failed_steps+=("EC Profile 삭제")
@@ -465,6 +357,7 @@ delete_cluster_resources() {
       ((success++))
       echo "✅ Pool 삭제 성공"
       CLUSTER_POOL_NAME=""
+      _cluster_ids_removed+=(CLUSTER_POOL_NAME)
     else
       ((fail++))
       failed_steps+=("Pool 삭제")
@@ -477,32 +370,14 @@ delete_cluster_resources() {
     echo "⚠️ 삭제할 Pool이 없습니다."
   fi
   
-  # ids.env 업데이트 (삭제된 리소스 제거)
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
-    {
-      echo "#!/bin/bash"
-      echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
-      echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
-      echo ""
-      echo "# ====== Cluster ======"
-      echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-      echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-      echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
-      echo ""
-      echo "# ====== Block ======"
-      echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-      echo ""
-      echo "# ====== Object ======"
-      echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
-      echo ""
-      echo "# ====== File ======"
-      echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
-    } > "$IDS_FILE"
+  # ids.ceph.env 업데이트 (삭제 성공 export만 제거; re-source 금지)
+  if [[ ${#_cluster_ids_removed[@]} -gt 0 ]]; then
+    ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_CLUSTER" "${_cluster_ids_removed[@]}"
+    echo "✅ ids.ceph.env 업데이트 완료 (삭제된 Cluster 리소스 제거됨)"
   fi
   
   # 결과 출력
-  exec 1>&3 3>&-
+  ceph_step_log_end
   
   echo ""
   echo "======================================================================"

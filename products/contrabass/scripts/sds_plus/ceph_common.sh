@@ -36,6 +36,38 @@ if ! declare -f get_jwt_claim &>/dev/null; then
   fi
 fi
 
+CEPH_ROOT="${CEPH_ROOT:-$_ROOT}"
+export CEPH_ROOT
+CEPH_IDS_FILE="${CEPH_IDS_FILE:-$CEPH_ROOT/config/ids/ids.ceph.env}"
+IDS_FILE="$CEPH_IDS_FILE"
+export CEPH_IDS_FILE IDS_FILE
+
+# ids.ceph.env 섹션 마커 (cb_step_common awk: 구분선 + "# {marker} {timestamp}")
+CEPH_IDS_SECTION_MARKER_PROVIDER='Provider 리소스 (단계 성공 시 기록)'
+CEPH_IDS_SECTION_MARKER_MANAGEMENT='Management 리소스 (단계 성공 시 기록)'
+CEPH_IDS_SECTION_MARKER_CLUSTER='Cluster 리소스 (단계 성공 시 기록)'
+CEPH_IDS_SECTION_MARKER_BLOCK='Block 리소스 (단계 성공 시 기록)'
+CEPH_IDS_SECTION_MARKER_OBJECT='Object 리소스 (단계 성공 시 기록)'
+CEPH_IDS_SECTION_MARKER_FILE='File 리소스 (단계 성공 시 기록)'
+CEPH_IDS_ALL_MARKERS=(
+  "$CEPH_IDS_SECTION_MARKER_PROVIDER"
+  "$CEPH_IDS_SECTION_MARKER_MANAGEMENT"
+  "$CEPH_IDS_SECTION_MARKER_CLUSTER"
+  "$CEPH_IDS_SECTION_MARKER_BLOCK"
+  "$CEPH_IDS_SECTION_MARKER_OBJECT"
+  "$CEPH_IDS_SECTION_MARKER_FILE"
+)
+export CEPH_IDS_SECTION_MARKER_PROVIDER CEPH_IDS_SECTION_MARKER_MANAGEMENT
+export CEPH_IDS_SECTION_MARKER_CLUSTER CEPH_IDS_SECTION_MARKER_BLOCK
+export CEPH_IDS_SECTION_MARKER_OBJECT CEPH_IDS_SECTION_MARKER_FILE
+
+_SCRIPTS_COMMON_EARLY="${SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+if [[ -f "$_SCRIPTS_COMMON_EARLY/ceph_step.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$_SCRIPTS_COMMON_EARLY/ceph_step.sh"
+fi
+unset _SCRIPTS_COMMON_EARLY
+
 # env.sh 로드 및 Ceph 필수값 검사
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
@@ -52,16 +84,7 @@ if [[ -f "$ENV_FILE" ]]; then
   
   # CEPH_DOMAIN을 DOMAIN으로 별칭 설정 (하위 호환성)
   export DOMAIN="$CEPH_DOMAIN"
-  
-  # CEPH_PROVIDER_ID를 PROVIDER_ID로 별칭 설정 (하위 호환성)
-  # 선택한 Provider ID가 있으면 우선 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  elif [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
-    export PROVIDER_ID="$CEPH_PROVIDER_ID"
-  fi
-  
+  ceph_apply_runtime_provider_alias
   # CEPH_CLUSTER_ID를 CLUSTER_ID로 별칭 설정 (하위 호환성)
   if [[ -n "${CEPH_CLUSTER_ID:-}" ]]; then
     export CLUSTER_ID="$CEPH_CLUSTER_ID"
@@ -122,6 +145,13 @@ else
   safe_jq() { echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""; }
 fi
 
+_SCRIPTS_COMMON="${_SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+if ! declare -f cb_ids_source_latest_section &>/dev/null; then
+  # shellcheck source=/dev/null
+  [[ -f "$_SCRIPTS_COMMON/cb_step_common.sh" ]] && source "$_SCRIPTS_COMMON/cb_step_common.sh"
+fi
+unset _SCRIPTS_COMMON
+
 # build_curl_opts 후 CMP 세션 헤더까지 갱신. 토큰 갱신 직후에도 호출 권장.
 ceph_http_prepare() {
   if declare -f build_curl_opts &>/dev/null; then
@@ -165,3 +195,11 @@ get_cluster_hosts() {
   echo "$host_list_resp"
   return 0
 }
+
+# PR4-A: try_step / cb_step_log 연동 (ceph_http_prepare 정의 후 로드)
+_SCRIPTS_COMMON="${SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+if [[ -f "$_SCRIPTS_COMMON/ceph_step.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$_SCRIPTS_COMMON/ceph_step.sh"
+fi
+unset _SCRIPTS_COMMON

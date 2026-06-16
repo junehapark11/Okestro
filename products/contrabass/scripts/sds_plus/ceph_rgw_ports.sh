@@ -6,6 +6,16 @@ if [[ "${CEPH_RGW_PORTS_SH_LOADED:-}" == "true" ]]; then
 fi
 export CEPH_RGW_PORTS_SH_LOADED="true"
 
+_ceph_rgw_sync_runtime_provider() {
+  local _step="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/../common/ceph_step.sh"
+  if ! declare -f ceph_apply_runtime_provider_alias &>/dev/null; then
+    # shellcheck source=/dev/null
+    [[ -f "$_step" ]] && source "$_step"
+  fi
+  [[ -n "${CEPH_PROVIDER_ID:-}" ]] || return 1
+  ceph_apply_runtime_provider_alias
+}
+
 check_rgw_ports() {
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
@@ -22,31 +32,22 @@ check_rgw_ports() {
     source "$SCRIPT_DIR/ceph_common.sh" 2>/dev/null || true
   fi
 
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-
-  if [[ -z "$PROVIDER_ID" ]]; then
-    echo "❌ CEPH_PROVIDER_ID(또는 PROVIDER_ID)가 설정되어 있지 않습니다."
+  if ! _ceph_rgw_sync_runtime_provider; then
+    echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
     return 1
   fi
 
-  echo "   Provider ID: $PROVIDER_ID"
+  echo "   Provider ID: $CEPH_PROVIDER_ID"
   echo ""
 
   echo "ℹ️  토큰 발급 중…"
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
+  if bash "${CB_COMMON_DIR:-$SCRIPT_DIR/../common}/cb_token_refresh.sh" issue; then
     echo "✅ 토큰 발급에 성공했습니다."
     source "$CEPH_ROOT/config/env.sh"
     export DOMAIN="$CEPH_DOMAIN"
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
+    if ! _ceph_rgw_sync_runtime_provider; then
+      echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
+      return 1
     fi
   else
     echo "❌ 토큰 발급에 실패했습니다."

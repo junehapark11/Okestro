@@ -159,9 +159,9 @@ cb_service_profile_menu() {
     if declare -f _cb_print_current_env_contrabass &>/dev/null; then
       _cb_print_current_env_contrabass
     fi
-    ui_divider thin 100
+    ui_divider thin
     echo " ▶  서비스를 선택하세요."
-    ui_divider thin 100
+    ui_divider thin
     echo ""
     local max_name=0 _l
     for _l in "${CB_PROFILE_LABELS[@]}"; do
@@ -174,7 +174,7 @@ cb_service_profile_menu() {
       _cb_profile_print_row "$i" "$label" "${_cb_prof_on[$k]:-0}" "$max_name"
     done
     echo ""
-    ui_divider thin 100
+    ui_divider thin
     echo ""
     echo -e "  ${BOLD}🔧 일괄 설정${NC}"
     echo -e "    ${CYAN}[a]${NC}  전체 ON        ${CYAN}[x]${NC}  전체 OFF"
@@ -183,7 +183,7 @@ cb_service_profile_menu() {
     echo -e "    ${CYAN}[s]${NC}  저장 후 메인으로"
     echo -e "    ${CYAN}[q]${NC}  취소 (저장 안 함)"
     echo ""
-    ui_divider thin 100
+    ui_divider thin
     read -rp "선택 (1-6 / a / x / s / q) > " choice
     echo ""
 

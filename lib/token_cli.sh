@@ -42,6 +42,15 @@ fi
 unset LIB_TOKEN_LOADED
 source "$_TOKEN_CLI_DIR/token.sh"
 
+# Cookie 인증 모드: ensure_valid_token은 불필요 — 시작 로그 없이 종료
+if [[ "${1:-}" == "ensure_valid_token" ]]; then
+  # shellcheck source=/dev/null
+  source "$TOKEN_ENV_FILE" 2>/dev/null || true
+  if portal_cookie_auth_active; then
+    exit 0
+  fi
+fi
+
 # 환경변수 기본값, 로그/PID 디렉터리 생성
 TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}"
 TOKEN_PID_FILE="${TOKEN_PID_FILE:-}"

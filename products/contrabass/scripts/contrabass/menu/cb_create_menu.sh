@@ -5,6 +5,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_CREATE_DIR="${CB_CREATE_DIR:-$(dirname "$SCRIPT_DIR")}"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}/config/ids/ids.contrabass.env"
 
+_cb_ensure_ids_env() {
+  declare -f cb_ids_env_show &>/dev/null && return 0
+  local _d="${CB_ROOT}/scripts/common"
+  # shellcheck source=/dev/null
+  [[ -f "$_d/cb_ids_manager.sh" ]] && source "$_d/cb_ids_manager.sh"
+}
+_cb_ensure_ids_env
+
 # cb_main이 cb_create_preconditions.sh 를 먼저 source 하지 않은 경우(단독 로드·순서 이슈) 대비
 _cb_ensure_create_preconditions_loaded() {
   declare -f create_preconditions &>/dev/null && return 0
@@ -22,16 +30,18 @@ else
   unset -v _CB_LIB_UI
 fi
 
-# 생성/삭제 서브메뉴 [21]~[24] 공통 (cb_delete_menu.sh 에서도 호출)
+# 생성/삭제 서브메뉴 [21]~[25] 공통 (cb_delete_menu.sh 에서도 호출)
 _cb_submenu_admin_dispatch() {
+  _cb_ensure_ids_env
   case "$1" in
     21) return 100 ;;
     22)
       cb_service_profile_menu
       cb_service_profile_load
       ;;
-    23) clear_ids_env ;;
-    24)
+    23) cb_ids_env_show "$CB_ROOT" "ids.contrabass.env" ;;
+    24) cb_ids_env_clear "$CB_ROOT" "ids.contrabass.env" ;;
+    25)
       LOG_VIEW_PRODUCT=contrabass
       export LOG_VIEW_PRODUCT
       if declare -f show_logs &>/dev/null; then
@@ -43,22 +53,6 @@ _cb_submenu_admin_dispatch() {
       unset LOG_VIEW_PRODUCT
       ;;
   esac
-}
-
-# 리소스 ID 초기화 — ids.contrabass.env
-clear_ids_env() {
-  if [[ -f "$IDS_FILE" ]]; then
-    echo "# ids.env file cleared at $(date '+%Y-%m-%d %H:%M:%S')" > "$IDS_FILE"
-    echo "# This file contains exported resource IDs for Contrabass testing" >> "$IDS_FILE"
-    echo "" >> "$IDS_FILE"
-    echo "✅ ids.contrabass.env 파일 내용이 삭제되었습니다."
-    sleep 1
-    return 0
-  fi
-  echo "⚠️ ids.contrabass.env 파일이 존재하지 않습니다."
-  echo "   경로: $IDS_FILE"
-  sleep 2
-  return 1
 }
 
 # CB_ENABLED_SERVICES·CB_PROFILE_SERVICE_KEYS(cb_service_profile.sh) 순서: 사전조건 후 nova→…→barbican
@@ -188,15 +182,16 @@ create_resources() {
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 생성"
     _cb_print_current_env_contrabass
     _cb_print_contrabass_test_guide create
-    ui_divider thin 100
+    ui_divider thin
     echo " ▶  실행할 작업을 선택하세요."
-    ui_divider thin 100
+    ui_divider thin
     echo ""
     echo " 🛠️ 관리 메뉴"
     echo -e "  ${CYAN}[21]${NC} 환경 설정"
     echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
-    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
-    echo -e "  ${CYAN}[24]${NC} 로그 확인"
+    echo -e "  ${CYAN}[23]${NC} 저장된 리소스 ID 보기"
+    echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
+    echo -e "  ${CYAN}[25]${NC} 로그 확인"
     echo ""
     echo " 📋 테스트 실행"
     echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 생성"
@@ -221,12 +216,12 @@ create_resources() {
       resource_choice="${resource_choice//[[:space:]]/}"
       echo ""
       case "$resource_choice" in
-        0|1|2|3|4|5|6|7|8|9|21|22|23|24) break ;;
+        0|1|2|3|4|5|6|7|8|9|21|22|23|24|25) break ;;
         *)
           if [[ -z "$resource_choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~24 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~25 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0~9, 21~24 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0~9, 21~25 중에서 선택하세요."
           fi
           sleep 1
           if declare -f _cb_redraw_menu_prompt_after_invalid &>/dev/null; then
@@ -264,7 +259,7 @@ create_resources() {
         create_barbican_resources "$script_start_time"
         ;;
       8) create_resources_batch "$script_start_time" ;;
-      21|22|23|24)
+      21|22|23|24|25)
         _cb_submenu_admin_dispatch "$resource_choice"
         [[ $? -eq 100 ]] && return 100
         ;;

@@ -94,8 +94,8 @@ contrabass-3.0.4-automation/
 │   ├── ceph_block.sh                 # RBD 블록 스토리지
 │   ├── ceph_object.sh                # RGW 오브젝트 스토리지
 │   ├── ceph_file.sh                  # CephFS 파일 스토리지
-│   ├── ceph_management.sh            # 서비스/데몬 관리
-│   ├── ceph_token_refresh.sh         # 토큰 관리
+│   ├── create/ceph_create_service.sh
+│   ├── delete/ceph_delete_service.sh
 │   └── ceph_common.sh                # 공통 함수
 ├── logs/                             # 로그 디렉토리
 ├── jq                                # jq 바이너리 (Linux용)

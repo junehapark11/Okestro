@@ -38,6 +38,10 @@ _cb_try_step_header_label() {
 }
 
 _cb_try_step_reload_curl_opts() {
+  if declare -F ceph_reload_env_and_curl_opts >/dev/null 2>&1; then
+    ceph_reload_env_and_curl_opts
+    return 0
+  fi
   if declare -F cb_reload_env_and_curl_opts >/dev/null 2>&1; then
     cb_reload_env_and_curl_opts
     return 0

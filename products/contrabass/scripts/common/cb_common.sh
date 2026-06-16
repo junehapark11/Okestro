@@ -8,7 +8,7 @@ if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
 # 스크립트/프로젝트/로그 경로
 CB_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_DIR="$CB_COMMON_DIR"
-_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$CB_COMMON_DIR")")")}}"
+_ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$CB_COMMON_DIR")")}}"
 CB_ROOT="$_ROOT"
 export CB_COMMON_DIR CB_ROOT
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"

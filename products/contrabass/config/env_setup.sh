@@ -318,7 +318,7 @@ write_single_var_to_env_file() {
 # DOMAIN에서 BF_DOMAIN·CEPH_DOMAIN 계산 후 메모리에 저장
 apply_contrabass_domain_derived_vars() {
   local product="$1"
-  [[ "$product" != "CONTRABASS" ]] && return 1
+  [[ "$product" != "CONTRABASS" && "$product" != "CEPH (SDS+)" ]] && return 1
   local domain_val
   domain_val=$(get_env_var "DOMAIN")
   [[ -z "$domain_val" ]] && return 1
@@ -347,7 +347,7 @@ apply_domain_derived_to_env_file() {
 # DOMAIN 저장 직후 파생 도메인 저장 및 안내 메시지 출력
 _cb_after_contrabass_domain_saved() {
   local product="$1"
-  [[ "$product" != "CONTRABASS" ]] && return 0
+  [[ "$product" != "CONTRABASS" && "$product" != "CEPH (SDS+)" ]] && return 0
   if apply_domain_derived_to_env_file "$product"; then
     local base
     base=$(get_domain_base "$(get_env_var "DOMAIN")")
@@ -380,8 +380,11 @@ get_required_vars_for_product() {
     vars+=("BF_PROVIDER_ID")
     vars+=("BF_USER_USER_ID")
   elif [[ "$product" == "CEPH (SDS+)" ]]; then
-    vars+=("CEPH_DOMAIN")
-    vars+=("CEPH_PROVIDER_ID")
+    vars+=("DOMAIN")
+    vars+=("AUTH_COOKIE")
+    vars+=("ACCESS_TOKEN")
+    vars+=("USER_ID")
+    vars+=("PASSWORD_BASE64")
   fi
   
   printf '%s\n' "${vars[@]}"
@@ -396,11 +399,28 @@ _cb_contrabass_auth_kind() {
   esac
 }
 
-# env.sh·세션에서 유효한 인증 모드(cookie/token) 조회
+# env.sh·세션에서 유효한 인증 모드(cookie/token) 조회 (미설정 시 자격증명으로 추론)
+_cb_contrabass_infer_auth_mode_from_credentials() {
+  if [[ -n "${ACCESS_TOKEN:-}" || -n "${PASSWORD_BASE64:-}" ]]; then
+    echo "token"
+    return 0
+  fi
+  if [[ -n "${AUTH_COOKIE:-}" ]]; then
+    echo "cookie"
+    return 0
+  fi
+  return 1
+}
+
 _cb_contrabass_resolve_auth_mode() {
   local candidate="${1:-${CONTRABASS_AUTH_MODE:-}}"
   if [[ "$candidate" == "cookie" || "$candidate" == "token" ]]; then
     echo "$candidate"
+    return 0
+  fi
+  local _inferred=""
+  if _inferred=$(_cb_contrabass_infer_auth_mode_from_credentials); then
+    echo "$_inferred"
     return 0
   fi
   local _ef
@@ -413,14 +433,19 @@ _cb_contrabass_resolve_auth_mode() {
       echo "$candidate"
       return 0
     fi
+    if _inferred=$(_cb_contrabass_infer_auth_mode_from_credentials); then
+      echo "$_inferred"
+      return 0
+    fi
   fi
   return 1
 }
 
-# CONTRABASS 환경 설정 화면 경로(breadcrumb) 한 줄 출력
-_cb_contrabass_env_breadcrumb_line() {
-  local section="${1:-}"
-  local auth_mode="${2:-}"
+# 환경 설정 화면 경로(breadcrumb) 한 줄 출력
+_env_setup_breadcrumb_line() {
+  local product="$1"
+  local section="${2:-}"
+  local auth_mode="${3:-}"
   local resolved=""
   if [[ "$auth_mode" == "cookie" || "$auth_mode" == "token" ]]; then
     resolved="$auth_mode"
@@ -429,7 +454,7 @@ _cb_contrabass_env_breadcrumb_line() {
   else
     resolved=""
   fi
-  local line="📍 제품: CONTRABASS"
+  local line="📍 제품: $product"
   if [[ -n "$resolved" ]]; then
     line+=" ｜ 인증 방식: $(_cb_contrabass_auth_kind "$resolved")"
   else
@@ -443,13 +468,18 @@ _cb_contrabass_env_breadcrumb_line() {
   echo -e "$line"
 }
 
+# CONTRABASS 환경 설정 breadcrumb (하위 호환)
+_cb_contrabass_env_breadcrumb_line() {
+  _env_setup_breadcrumb_line "CONTRABASS" "${1:-}" "${2:-}"
+}
+
 # 환경 설정 화면 상단 제품·구역 표시 줄
 _env_setup_product_line() {
   local product="$1"
   local auth_mode="${2:-}"
   local section="${3:-}"
-  if [[ "$product" == "CONTRABASS" ]]; then
-    _cb_contrabass_env_breadcrumb_line "$section" "$auth_mode"
+  if [[ "$product" == "CONTRABASS" || "$product" == "CEPH (SDS+)" ]]; then
+    _env_setup_breadcrumb_line "$product" "$section" "$auth_mode"
   else
     echo "📍 제품: $product ｜ 환경 설정"
   fi
@@ -490,7 +520,14 @@ _env_var_required_when_kept_empty() {
       case "$var" in BF_PROVIDER_ID|BF_USER_USER_ID) return 0 ;; esac
       ;;
     "CEPH (SDS+)")
-      case "$var" in CEPH_DOMAIN|CEPH_PROVIDER_ID) return 0 ;; esac
+      case "${auth_mode:-}" in
+        cookie)
+          case "$var" in DOMAIN|AUTH_COOKIE|USER_ID) return 0 ;; esac
+          ;;
+        token)
+          case "$var" in DOMAIN|USER_ID|PASSWORD_BASE64) return 0 ;; esac
+          ;;
+      esac
       ;;
   esac
   return 1
@@ -771,7 +808,7 @@ _cb_contrabass_connection_input_vars() {
 _connection_confirm_vars() {
   local product="$1"
   local auth_mode="$2"
-  if [[ "$product" == "CONTRABASS" ]]; then
+  if [[ "$product" == "CONTRABASS" || "$product" == "CEPH (SDS+)" ]]; then
     _cb_contrabass_connection_vars "$auth_mode"
   else
     _order_env_input_vars $(get_required_vars_for_product "$product")
@@ -832,6 +869,7 @@ _cb_contrabass_clear_tier2_resources() {
     PROVIDER_ID PROVIDER_NAME PROJECT_ID PROJECT_NAME
     IMAGE_ID IMAGE_NAME CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
     BF_PROVIDER_ID CB_TIER2_SYNC_AUTH
+    CEPH_PROVIDER_ID CEPH_PROVIDER_NAME CEPH_TIER2_SYNC_AUTH
   )
   local v
   for v in "${_tier2[@]}"; do
@@ -871,6 +909,37 @@ _cb_contrabass_prompt_tier2_resync_if_needed() {
   [[ -n "${PROVIDER_ID:-}" ]] || return 0
   current="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
   if [[ -n "${CB_TIER2_SYNC_AUTH:-}" && "${CB_TIER2_SYNC_AUTH}" == "$current" ]]; then
+    return 0
+  fi
+  : "${YELLOW:=}" "${NC:=}"
+  echo ""
+  echo -e "${YELLOW}⚠️ 연결/인증(Tier-1)과 테스트 환경(Tier-2)이 일치하지 않을 수 있습니다.${NC}"
+  echo "   [2] 테스트 환경 설정을 다시 실행하는 것을 권장합니다."
+  echo ""
+  local ans
+  read -rp "그래도 계속하시겠습니까? (y/N) > " ans
+  [[ "$ans" == "y" || "$ans" == "Y" ]]
+}
+
+# [2] CEPH 위저드 완료 시 Tier-1·Tier-2 일치 마커 저장
+_cb_ceph_mark_tier2_synced() {
+  local env_file sync
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  sync="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
+  _upsert_env_var_in_file "$env_file" "CEPH_TIER2_SYNC_AUTH" "$sync" "false" || return 1
+}
+
+# [3] CEPH 진행 전 Tier-2 불일치 경고 (0=계속, 1=취소)
+_cb_ceph_prompt_tier2_resync_if_needed() {
+  local env_file current
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+  [[ -n "${CEPH_PROVIDER_ID:-}" ]] || return 0
+  current="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
+  if [[ -n "${CEPH_TIER2_SYNC_AUTH:-}" && "${CEPH_TIER2_SYNC_AUTH}" == "$current" ]]; then
     return 0
   fi
   : "${YELLOW:=}" "${NC:=}"
@@ -996,6 +1065,71 @@ validate_contrabass_resource_env() {
   ((${#CB_VALIDATE_MISSING[@]} == 0))
 }
 
+# CEPH 테스트 환경(Tier-2) 필수값 검증
+validate_ceph_resource_env() {
+  CB_VALIDATE_MISSING=()
+  local env_file
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  source "$env_file" 2>/dev/null || true
+
+  [[ -z "${CEPH_DOMAIN:-}" ]] && CB_VALIDATE_MISSING+=("CEPH_DOMAIN (DOMAIN 저장 시 자동 파생)")
+  [[ -z "${CEPH_PROVIDER_ID:-}" ]] && CB_VALIDATE_MISSING+=("CEPH_PROVIDER_ID")
+  ((${#CB_VALIDATE_MISSING[@]} == 0))
+}
+
+# validate_* 실패 시 env 메뉴 안내 (CB_VALIDATE_MISSING 배열 사용)
+_cb_prompt_validate_missing() {
+  local category="$1"
+  local action_hint="$2"
+  : "${RED:=}" "${NC:=}"
+  echo ""
+  echo "❌ ${category} 정보가 설정되지 않았습니다."
+  echo ""
+  echo "다음 항목이 필요합니다:"
+  local _m
+  for _m in "${CB_VALIDATE_MISSING[@]}"; do
+    echo -e "  - ${RED}${_m}${NC}"
+  done
+  echo ""
+  echo "⚠️ ${action_hint}"
+  echo ""
+  read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
+}
+
+# env.sh에 name/value 쌍 flush 후 source (위저드·main.sh 공용)
+_write_env_vars_flush() {
+  local env_file="${ENV_FILE:-$(get_env_file_path)}"
+  local name val
+  while [[ $# -ge 2 ]]; do
+    name="$1"
+    val="$2"
+    shift 2
+    [[ -z "$val" ]] && continue
+    _upsert_env_var_in_file "$env_file" "$name" "$val" "false" || return 1
+  done
+  # shellcheck source=/dev/null
+  source "$env_file"
+}
+
+# 토큰 데몬 기동 실패 시 env 메뉴·제품 진입 공용 안내
+_cb_prompt_token_unavailable() {
+  echo ""
+  echo "❌ 토큰을 사용할 수 없습니다."
+  echo ""
+  echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
+  echo ""
+  read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
+}
+
+# CEPH 테스트 환경(PROVIDER) 요약
+_cb_show_ceph_resource_summary() {
+  local pad="${1:-  }"
+  local max_label_len=8
+  # shellcheck source=/dev/null
+  _cb_echo_resource_line "PROVIDER" "${CEPH_PROVIDER_NAME:-}" "${CEPH_PROVIDER_ID:-}" "$pad" "$max_label_len"
+}
+
 # CONTRABASS 현재 설정 조회: 연결/인증 + 테스트 환경 구역 출력
 _show_current_env_contrabass_tiered() {
   local env_file auth_mode=""
@@ -1054,12 +1188,79 @@ _show_current_env_contrabass_tiered() {
   )
 }
 
+# CEPH (SDS+) 현재 설정 — Contrabass 공유 env + PROVIDER 요약
+_show_current_env_ceph_tiered() {
+  local env_file auth_mode=""
+  env_file=$(get_env_file_path)
+  if auth_mode=$(_cb_contrabass_resolve_auth_mode); then
+    :
+  else
+    auth_mode=""
+  fi
+
+  local -a _conn_vars=()
+  if [[ -n "$auth_mode" ]]; then
+    if [[ "$HAS_MAPFILE" == "true" ]]; then
+      mapfile -t _conn_vars < <(_cb_contrabass_connection_vars "$auth_mode")
+    else
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        _conn_vars+=("$line")
+      done < <(_cb_contrabass_connection_vars "$auth_mode")
+    fi
+  fi
+
+  local max_var_len=0 var _lbl
+  for var in "${_conn_vars[@]}"; do
+    [[ -z "$var" ]] && continue
+    ((${#var} > max_var_len)) && max_var_len=${#var}
+  done
+  for _lbl in PROVIDER; do
+    ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
+  done
+
+  (
+    # shellcheck source=/dev/null
+    source "$env_file" 2>&1 || true
+    echo ""
+    echo "✅ $(basename "$env_file") 파일이 존재합니다."
+    echo "📌 현재 설정된 CEPH (SDS+) 환경변수 정보를 출력합니다."
+    echo ""
+    echo "🔐 연결 및 인증"
+    if [[ -z "$auth_mode" ]]; then
+      echo ""
+      echo "  🚨 인증 방식이 설정되지 않아 연결 정보를 표시할 수 없습니다."
+      : "${LIGHT_CYAN:=}" "${NC:=}"
+      echo -e "     ${LIGHT_CYAN}연결/인증 설정에서 Cookie 또는 Token 방식을 선택하세요.${NC}"
+    else
+      for var in "${_conn_vars[@]}"; do
+        _show_env_var_line "$max_var_len" "$var"
+      done
+    fi
+    echo ""
+    echo "⚙️ 테스트 환경"
+    local _pid="${CEPH_PROVIDER_ID:-}"
+    local _pname="${CEPH_PROVIDER_NAME:-}"
+    if [[ -n "$_pid" ]]; then
+      _cb_echo_resource_line "PROVIDER" "$_pname" "$_pid" "  " "$max_var_len"
+    else
+      printf '  • %-*s : ' "$max_var_len" "PROVIDER"
+      echo -e "${YELLOW}(not set)${NC}"
+    fi
+  )
+}
+
 # [기존 설정 유지] 메뉴용 — env.sh 현재 값 출력
 show_current_env() {
   local product="$1"
 
   if [[ "$product" == "CONTRABASS" ]]; then
     _show_current_env_contrabass_tiered
+    return 0
+  fi
+
+  if [[ "$product" == "CEPH (SDS+)" ]]; then
+    _show_current_env_ceph_tiered
     return 0
   fi
 
@@ -1168,7 +1369,9 @@ input_env_values() {
   local auth_mode=""
   local _prev_auth_mode="" _prev_domain="" _prev_access_token="" _prev_auth_cookie=""
   unset CB_TIER2_CLEARED
-  if [[ "$product" == "CONTRABASS" ]]; then
+  local _tier1_product=0
+  [[ "$product" == "CONTRABASS" || "$product" == "CEPH (SDS+)" ]] && _tier1_product=1
+  if [[ $_tier1_product -eq 1 ]]; then
     # shellcheck source=/dev/null
     source "$env_file" 2>/dev/null || true
     _prev_auth_mode="${CONTRABASS_AUTH_MODE:-}"
@@ -1186,7 +1389,7 @@ input_env_values() {
   load_current_values_to_vars "$product"
   
   local vars=()
-  if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+  if [[ $_tier1_product -eq 1 && -n "$auth_mode" ]]; then
     if [[ "$HAS_MAPFILE" == "true" ]]; then
       mapfile -t vars < <(_cb_contrabass_connection_input_vars "$auth_mode")
     else
@@ -1292,13 +1495,13 @@ input_env_values() {
       echo "❌ 입력이 취소되었습니다."
       return 100
     elif [[ "$input" == "b" || "$input" == "B" ]]; then
-      if [[ $i -eq 0 && "$product" == "CONTRABASS" ]]; then
+      if [[ $i -eq 0 && $_tier1_product -eq 1 ]]; then
         continue 2
       elif [[ $i -gt 0 ]]; then
         ((i--))
       fi
     elif [[ -n "$input" ]]; then
-      if [[ "$var" == "DOMAIN" && "$product" == "CONTRABASS" ]]; then
+      if [[ "$var" == "DOMAIN" && $_tier1_product -eq 1 ]]; then
         local normalized_domain
         normalized_domain=$(normalize_contrabass_domain_input "$input")
         if ! is_valid_contrabass_domain "$normalized_domain"; then
@@ -1317,27 +1520,8 @@ input_env_values() {
           echo ""
         fi
         input="$normalized_domain"
-      elif [[ "$var" == "CEPH_DOMAIN" && "$product" == "CEPH (SDS+)" ]]; then
-        local normalized_domain
-        normalized_domain=$(normalize_ceph_domain_input "$input")
-        if [[ -z "$normalized_domain" ]]; then
-          echo ""
-          echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
-          echo "   • https:// 또는 http:// 로 시작해야 합니다."
-          echo "   • 예: https://tst.console.bf.okestro.cloud"
-          echo "   • DOMAIN 설정 가이드를 확인하세요."
-          echo ""
-          sleep 2
-          continue
-        fi
-        if [[ "$normalized_domain" != "$input" ]]; then
-          echo ""
-          echo "   ℹ️  ${var} 자동 보정: ${normalized_domain}"
-          echo ""
-        fi
-        input="$normalized_domain"
       fi
-      if [[ "$var" == "AUTH_COOKIE" && "$product" == "CONTRABASS" ]] && ! is_valid_contrabass_auth_cookie "$input"; then
+      if [[ "$var" == "AUTH_COOKIE" && $_tier1_product -eq 1 ]] && ! is_valid_contrabass_auth_cookie "$input"; then
         echo ""
         echo -e "${YELLOW}⚠️ AUTH_COOKIE 형식이 올바르지 않습니다.${NC}"
         echo "   • Cookie 문자열은 _oauth2_proxy= 로 시작해야 합니다."
@@ -1348,7 +1532,7 @@ input_env_values() {
       set_env_var "$var" "$input"
       write_single_var_to_env_file "$var"
       [[ "$var" == "DOMAIN" ]] && _cb_after_contrabass_domain_saved "$product"
-      if [[ "$var" == "PASSWORD_BASE64" && "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+      if [[ "$var" == "PASSWORD_BASE64" && $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
         if ! _cb_contrabass_issue_tokens_after_password; then
           continue
         fi
@@ -1369,7 +1553,7 @@ input_env_values() {
       fi
       write_single_var_to_env_file "$var"
       [[ "$var" == "DOMAIN" ]] && _cb_after_contrabass_domain_saved "$product"
-      if [[ "$var" == "PASSWORD_BASE64" && "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+      if [[ "$var" == "PASSWORD_BASE64" && $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
         if ! _cb_contrabass_issue_tokens_after_password; then
           continue
         fi
@@ -1379,7 +1563,7 @@ input_env_values() {
   done
   
   local vars_list_all="${vars[*]}"
-  if [[ "$product" == "CONTRABASS" && "${auth_mode:-}" == "token" ]]; then
+  if [[ $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
     vars_list_all="${vars_list_all} ACCESS_TOKEN REFRESH_TOKEN"
   fi
   
@@ -1387,7 +1571,7 @@ input_env_values() {
     return 1
   fi
 
-  if [[ "$product" == "CONTRABASS" && -n "$auth_mode" ]]; then
+  if [[ $_tier1_product -eq 1 && -n "$auth_mode" ]]; then
     if ! _cb_contrabass_finalize_connection_env \
         "$auth_mode" "$_prev_auth_mode" "$_prev_domain" \
         "$_prev_access_token" "$_prev_auth_cookie"; then
@@ -1515,7 +1699,11 @@ _confirm_contrabass_env_screen_loop() {
     echo ""
     if [[ "$body_mode" == "connection" && "${CB_TIER2_CLEARED:-}" == "1" ]]; then
       : "${YELLOW:=}" "${NC:=}"
-      echo -e "${YELLOW}ℹ️  연결/인증 변경으로 테스트 환경(공급자·프로젝트·이미지) 설정이 초기화되었습니다.${NC}"
+      if [[ "$product" == "CEPH (SDS+)" ]]; then
+        echo -e "${YELLOW}ℹ️  연결/인증 변경으로 테스트 환경(Provider) 설정이 초기화되었습니다.${NC}"
+      else
+        echo -e "${YELLOW}ℹ️  연결/인증 변경으로 테스트 환경(공급자·프로젝트·이미지) 설정이 초기화되었습니다.${NC}"
+      fi
       echo "   [2] 테스트 환경 설정을 다시 실행하세요."
       echo ""
     fi
@@ -1524,6 +1712,10 @@ _confirm_contrabass_env_screen_loop() {
 
     if [[ "$body_mode" == "connection" ]]; then
       _show_connection_env_summary "$product" "$auth_mode"
+    elif [[ "$product" == "CEPH (SDS+)" ]]; then
+      # shellcheck source=/dev/null
+      source "$env_file" 2>/dev/null || true
+      _cb_show_ceph_resource_summary "  "
     else
       # shellcheck source=/dev/null
       source "$env_file" 2>/dev/null || true
@@ -1564,4 +1756,9 @@ confirm_env_values() {
 # 테스트 환경 위저드 완료 확인 화면 (return 98=전체 재선택)
 confirm_contrabass_test_env_values() {
   _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" CONTRABASS
+}
+
+# CEPH 테스트 환경 위저드 완료 확인 화면 (return 98=전체 재선택)
+confirm_ceph_test_env_values() {
+  _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" "CEPH (SDS+)"
 }

@@ -22,10 +22,7 @@ create_file_resources() {
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/ceph/create/ceph_file_create_${TIMESTAMP}.log"
   
-  mkdir -p "$(dirname "$LOG_FILE")"
-  
-  exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  ceph_step_log_begin "$LOG_FILE"
   
   local total=0 success=0 fail=0
   local -a failed_steps=()
@@ -36,35 +33,8 @@ create_file_resources() {
   echo "🚀 File 리소스 생성 시작"
   echo "======================================================================"
   
-  # 토큰 발급
-  echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env.sh"
-  # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
-  export DOMAIN="$CEPH_DOMAIN"
-  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-  
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
-    source "$_ROOT/config/env.sh"
-    # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
-    export DOMAIN="$CEPH_DOMAIN"
-    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-    fi
-  else
-    echo "❌ 토큰 발급 실패"
-    exec 1>&3 3>&-
+  if ! ceph_prepare_api_env; then
+    ceph_step_log_end
     return 1
   fi
   
@@ -351,81 +321,25 @@ create_file_resources() {
   fi
   
   # ─────────────────────────────────────────────────────────────
-  # ids.env에 저장
+  # ids.ceph.env에 저장 (섹션 append)
   # ─────────────────────────────────────────────────────────────
   echo ""
   echo "──────────────────────────────────────────────────────────"
-  echo "💾 ids.env에 저장"
+  echo "💾 ids.ceph.env에 저장"
   echo "──────────────────────────────────────────────────────────"
-  
-  # 새로 생성된 값 임시 저장
-  local new_fs_name="$FILE_FS_NAME"
-  local new_fs_id="$FILE_FS_ID"
-  local new_volgroup_name="$FILE_VOLGROUP_NAME"
-  local new_subvol_name="$FILE_SUBVOL_NAME"
-  local new_snapshot_name="$FILE_SNAPSHOT_NAME"
-  
-  # 기존 ids.env 로드 (다른 카테고리 데이터 유지)
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
-  fi
-  
-  # 새로 생성된 File 값으로 덮어쓰기
-  FILE_FS_NAME="$new_fs_name"
-  FILE_FS_ID="$new_fs_id"
-  FILE_VOLGROUP_NAME="$new_volgroup_name"
-  FILE_SUBVOL_NAME="$new_subvol_name"
-  FILE_SNAPSHOT_NAME="$new_snapshot_name"
-  
-  # ids.env 파일 업데이트
-  {
-    echo "#!/bin/bash"
-    echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
-    echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
-    echo ""
-    echo "# ====== Provider & Cluster ======"
-    echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
-    echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
-    echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
-    echo ""
-    echo "# ====== Management ======"
-    echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
-    echo "export MGMT_MDS_SERVICE_NAME=\"${MGMT_MDS_SERVICE_NAME:-}\""
-    echo "export MGMT_RGW_SERVICE_NAME=\"${MGMT_RGW_SERVICE_NAME:-}\""
-    echo ""
-    echo "# ====== Cluster ======"
-    echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-    echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-    echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
-    echo ""
-    echo "# ====== Block ======"
-    echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-    echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
-    echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
-    echo ""
-    echo "# ====== Object ======"
-    echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
-    echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
-    echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
-    echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
-    echo ""
-    echo "# ====== File ======"
-    echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
-    echo "export FILE_FS_ID=\"${FILE_FS_ID:-}\""
-    echo "export FILE_VOLGROUP_NAME=\"${FILE_VOLGROUP_NAME:-}\""
-    echo "export FILE_SUBVOL_NAME=\"${FILE_SUBVOL_NAME:-}\""
-    echo "export FILE_SNAPSHOT_NAME=\"${FILE_SNAPSHOT_NAME:-}\""
-  } > "$IDS_FILE"
-  
-  echo "→ FILE_FS_NAME=$FILE_FS_NAME"
-  echo "→ FILE_FS_ID=$FILE_FS_ID"
-  echo "→ FILE_VOLGROUP_NAME=$FILE_VOLGROUP_NAME"
-  echo "→ FILE_SUBVOL_NAME=$FILE_SUBVOL_NAME"
-  echo "→ FILE_SNAPSHOT_NAME=$FILE_SNAPSHOT_NAME"
-  echo "✅ ids.env 저장 완료"
+
+  ceph_append_ids_section "$CEPH_IDS_SECTION_MARKER_FILE" \
+    FILE_FS_NAME FILE_FS_ID FILE_VOLGROUP_NAME FILE_SUBVOL_NAME FILE_SNAPSHOT_NAME
+
+  echo "→ FILE_FS_NAME=${FILE_FS_NAME:-}"
+  echo "→ FILE_FS_ID=${FILE_FS_ID:-}"
+  echo "→ FILE_VOLGROUP_NAME=${FILE_VOLGROUP_NAME:-}"
+  echo "→ FILE_SUBVOL_NAME=${FILE_SUBVOL_NAME:-}"
+  echo "→ FILE_SNAPSHOT_NAME=${FILE_SNAPSHOT_NAME:-}"
+  echo "✅ ids.ceph.env 저장 완료"
   
   # 결과 출력
-  exec 1>&3 3>&-
+  ceph_step_log_end
   
   local script_end_time=$(date +%s)
   local elapsed=$((script_end_time - script_start_time))
@@ -454,54 +368,23 @@ delete_file_resources() {
   local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/ceph/delete/ceph_file_delete_${TIMESTAMP}.log"
   
-  mkdir -p "$(dirname "$LOG_FILE")"
-  
-  exec 3>&1
-  exec > >(tee -a "$LOG_FILE") 2>&1
-  
-  if [[ ! -f "$IDS_FILE" ]]; then
-    echo "❌ ids.env 파일이 없습니다."
-    exec 1>&3 3>&-
-    return 1
+  ceph_step_log_begin "$LOG_FILE"
+
+  local total=0 success=0 fail=0 skip=0
+  if ! ceph_delete_guard_ids_section "File 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_FILE" "File 생성을 먼저 실행하세요."; then
+    ceph_step_log_end
+    return 0
   fi
-  
-  source "$IDS_FILE"
-  
-  local total=0 success=0 fail=0
+
   local -a failed_steps=()
+  local -a _file_ids_removed=()
   
   echo "🗑️ File 리소스 삭제 시작"
   echo "======================================================================"
   
-  # 토큰 발급
-  echo ""
-  echo "🔄 [TOKEN] 토큰 발급 중..."
-  source "$_ROOT/config/env.sh"
-  # CEPH_DOMAIN을 DOMAIN으로 설정 (CEPH 스크립트용)
-  export DOMAIN="$CEPH_DOMAIN"
-  # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용
-  if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-    export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-  else
-    export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-  fi
-  
-  if bash "$SCRIPT_DIR/ceph_token_refresh.sh" issue; then
-    echo "✅ 토큰 발급 성공"
-    source "$_ROOT/config/env.sh"
-    # CEPH_DOMAIN을 DOMAIN으로 재설정 (source 후 덮어씌워진 경우 대비)
-    export DOMAIN="$CEPH_DOMAIN"
-    # 선택한 Provider ID가 있으면 우선 사용, 없으면 env.sh의 값 사용 (source 후 덮어씌워진 경우 대비)
-    if [[ -n "${SELECTED_PROVIDER_ID:-}" ]]; then
-      export CEPH_PROVIDER_ID="$SELECTED_PROVIDER_ID"
-      export PROVIDER_ID="$SELECTED_PROVIDER_ID"
-    else
-      export PROVIDER_ID="${CEPH_PROVIDER_ID:-}"
-    fi
-  else
-    echo "❌ 토큰 발급 실패"
-    exec 1>&3 3>&-
+  if ! ceph_prepare_api_env; then
+    ceph_step_log_end
     return 1
   fi
   
@@ -545,6 +428,7 @@ delete_file_resources() {
       FILE_VOLGROUP_NAME=""
       FILE_SUBVOL_NAME=""
       FILE_SNAPSHOT_NAME=""
+      _file_ids_removed+=(FILE_FS_NAME FILE_FS_ID FILE_VOLGROUP_NAME FILE_SUBVOL_NAME FILE_SNAPSHOT_NAME)
     else
       ((fail++))
       failed_steps+=("CephFS 삭제")
@@ -557,51 +441,14 @@ delete_file_resources() {
     echo "⚠️ 삭제할 CephFS 파일시스템이 없습니다."
   fi
   
-  # ids.env 업데이트 (삭제된 리소스 제거)
-  if [[ -f "$IDS_FILE" ]]; then
-    source "$IDS_FILE"
-    {
-      echo "#!/bin/bash"
-      echo "# CEPH (SDS+) 생성된 리소스 ID 저장 파일"
-      echo "# Updated at $(date '+%Y-%m-%d %H:%M:%S')"
-      echo ""
-      echo "# ====== Provider & Cluster ======"
-      echo "export SELECTED_PROVIDER_ID=\"${SELECTED_PROVIDER_ID:-}\""
-      echo "export CEPH_PROVIDER_ID=\"${CEPH_PROVIDER_ID:-}\""
-      echo "export CEPH_CLUSTER_ID=\"${CEPH_CLUSTER_ID:-}\""
-      echo ""
-      echo "# ====== Management ======"
-      echo "export MGMT_NFS_SERVICE_NAME=\"${MGMT_NFS_SERVICE_NAME:-}\""
-      echo "export MGMT_MDS_SERVICE_NAME=\"${MGMT_MDS_SERVICE_NAME:-}\""
-      echo "export MGMT_RGW_SERVICE_NAME=\"${MGMT_RGW_SERVICE_NAME:-}\""
-      echo ""
-      echo "# ====== Cluster ======"
-      echo "export CLUSTER_POOL_NAME=\"${CLUSTER_POOL_NAME:-}\""
-      echo "export CLUSTER_EC_PROFILE_NAME=\"${CLUSTER_EC_PROFILE_NAME:-}\""
-      echo "export CLUSTER_ERASURE_POOL_NAME=\"${CLUSTER_ERASURE_POOL_NAME:-}\""
-      echo ""
-      echo "# ====== Block ======"
-      echo "export BLOCK_IMAGE_NAME=\"${BLOCK_IMAGE_NAME:-}\""
-      echo "export BLOCK_IMAGE_POOL=\"${BLOCK_IMAGE_POOL:-}\""
-      echo "export BLOCK_SNAPSHOT_NAME=\"${BLOCK_SNAPSHOT_NAME:-}\""
-      echo ""
-      echo "# ====== Object ======"
-      echo "export OBJECT_USER_UID=\"${OBJECT_USER_UID:-}\""
-      echo "export OBJECT_DAEMON_NAME=\"${OBJECT_DAEMON_NAME:-}\""
-      echo "export OBJECT_ROLE_NAME=\"${OBJECT_ROLE_NAME:-}\""
-      echo "export OBJECT_BUCKET_NAME=\"${OBJECT_BUCKET_NAME:-}\""
-      echo ""
-      echo "# ====== File ======"
-      echo "export FILE_FS_NAME=\"${FILE_FS_NAME:-}\""
-      echo "export FILE_FS_ID=\"${FILE_FS_ID:-}\""
-      echo "export FILE_VOLGROUP_NAME=\"${FILE_VOLGROUP_NAME:-}\""
-      echo "export FILE_SUBVOL_NAME=\"${FILE_SUBVOL_NAME:-}\""
-      echo "export FILE_SNAPSHOT_NAME=\"${FILE_SNAPSHOT_NAME:-}\""
-    } > "$IDS_FILE"
+  # ids.ceph.env 업데이트 (삭제 성공 export만 제거; re-source 금지)
+  if [[ ${#_file_ids_removed[@]} -gt 0 ]]; then
+    ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_FILE" "${_file_ids_removed[@]}"
+    echo "✅ ids.ceph.env 업데이트 완료 (삭제된 File 리소스 제거됨)"
   fi
   
   # 결과 출력
-  exec 1>&3 3>&-
+  ceph_step_log_end
   
   echo ""
   echo "======================================================================"

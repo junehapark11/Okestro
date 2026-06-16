@@ -175,15 +175,16 @@ contrabass_delete_resources_menu() {
     echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 삭제"
     _cb_print_current_env_contrabass
     _cb_print_contrabass_test_guide delete
-    ui_divider thin 100
+    ui_divider thin
     echo " ▶  실행할 작업을 선택하세요."
-    ui_divider thin 100
+    ui_divider thin
     echo ""
     echo " 🛠️ 관리 메뉴"
     echo -e "  ${CYAN}[21]${NC} 환경 설정"
     echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
-    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
-    echo -e "  ${CYAN}[24]${NC} 로그 확인"
+    echo -e "  ${CYAN}[23]${NC} 저장된 리소스 ID 보기"
+    echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
+    echo -e "  ${CYAN}[25]${NC} 로그 확인"
     echo ""
     echo " 📋 테스트 실행"
     echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 삭제"
@@ -208,12 +209,12 @@ contrabass_delete_resources_menu() {
       delete_choice="${delete_choice//[[:space:]]/}"
       echo ""
       case "$delete_choice" in
-        0|1|2|3|4|5|6|7|8|9|21|22|23|24) break ;;
+        0|1|2|3|4|5|6|7|8|9|21|22|23|24|25) break ;;
         *)
           if [[ -z "$delete_choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~24 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0~9, 21~25 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0~9, 21~24 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0~9, 21~25 중에서 선택하세요."
           fi
           sleep 1
           _cb_redraw_menu_prompt_after_invalid
@@ -254,7 +255,7 @@ contrabass_delete_resources_menu() {
         script_start_time=$(date +%s)
         delete_resources_batch "$script_start_time"
         ;;
-      21|22|23|24)
+      21|22|23|24|25)
         _cb_submenu_admin_dispatch "$delete_choice"
         [[ $? -eq 100 ]] && return 100
         ;;

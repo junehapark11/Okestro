@@ -6,7 +6,8 @@
 # 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
-CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null

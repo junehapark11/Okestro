@@ -271,7 +271,7 @@ _wait_enter_to_continue() {
 
 # less/more/cat으로 로그 페이징($2: +1 또는 +G)
 _logger_run_log_pager() {
-    local f="$1" start="$2"
+    local f="$1" start="${2:-+1}"
     local _lp=' q 종료  g 맨위  G 맨아래 '
     if command -v less >/dev/null 2>&1; then
         env LESS="${LESS:--R}" less -Ps"${_lp}" "${start}" -- "$f"
@@ -282,6 +282,11 @@ _logger_run_log_pager() {
         echo ""
         read -rp "$(echo -e "${YELLOW}less가 없어 전체를 출력했습니다. Enter로 계속...${NC}")" _
     fi
+}
+
+# 단일 파일 페이징 뷰 (q/↑↓/g/G — less 위임). ids.env 보기 등에서 사용.
+view_file_pager() {
+    _logger_run_log_pager "$@"
 }
 
 # 페이저로 본 뒤 맨 위/아래/메뉴 복귀 선택
@@ -297,7 +302,7 @@ _logger_view_log_fullscreen() {
     while true; do
         clear
         echo -e "${CYAN}${title}${NC}\n"
-        _logger_run_log_pager "$logf" "$less_start"
+        view_file_pager "$logf" "$less_start"
         echo ""
         ui_divider thin
         if [[ -n "$invalid_hint" ]]; then

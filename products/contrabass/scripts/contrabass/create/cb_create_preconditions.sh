@@ -3,7 +3,8 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
-CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_SCRIPT_ROOT/common}"
+CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
+CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
 IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
 
 # cb_step_emit_summary 시나리오 제목
@@ -19,7 +20,7 @@ else
 fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
-source "${CB_MENU_DIR:-$(dirname "$CB_COMMON_DIR")/menu}/cb_select_vol_type.inc.sh"
+source "${CB_MENU_DIR:-$CB_SCRIPT_ROOT/menu}/cb_select_vol_type.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
