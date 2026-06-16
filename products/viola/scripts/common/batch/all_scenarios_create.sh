@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Viola 일괄 생성 — 시나리오마다 create → post → delete (S10·abn 제외)
+# Viola 일괄 생성 — 범위 선택 후 시나리오마다 create → post → delete
 # =============================================================================
 
 __VL_BATCH_CREATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,15 +9,22 @@ source "${__VL_BATCH_CREATE_DIR}/viola_batch_common.sh"
 
 run_all_scenarios_create() {
 	local root="${PROJECT_ROOT:-$VL_BATCH_PROJECT_ROOT}"
-	local scen _rc
+	local scen _rc _scope_rc
 
-	if declare -f scen_header >/dev/null 2>&1; then
-		scen_header "일괄 생성 테스트"
+	_scope_rc=0
+	viola_batch_select_scope || _scope_rc=$?
+	if [[ "$_scope_rc" -eq 2 ]]; then
+		return 2
+	fi
+	if [[ "$_scope_rc" -ne 0 ]]; then
+		return 1
 	fi
 
 	echo ""
 	ui_divider thick 2>/dev/null || true
-	echo "▶ 일괄 생성: S1→S2→S3→S4→S5→S6→S9→S11 각각 create → post → delete"
+	echo "▶ 일괄 생성: $(viola_batch_scope_order_label)"
+	echo "   범위: ${VIOLA_BATCH_SCOPE_LABEL:-}"
+	echo "   (각 시나리오: create → post → delete)"
 	ui_divider thick 2>/dev/null || true
 	echo ""
 
@@ -40,6 +47,11 @@ run_all_scenarios_create() {
 	fi
 
 	if ! viola_batch_prompt_tc_environment_once; then
+		return 1
+	fi
+
+	if ! viola_batch_run_preflight_for_scope; then
+		echo -e "${RED:-}❌ 사전 확인 실패 — 일괄 실행을 중단합니다.${NC:-}"
 		return 1
 	fi
 

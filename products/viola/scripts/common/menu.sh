@@ -369,10 +369,15 @@ menu_loop() {
                 scen_header "비정상 dataset TC"
                 select_scenario_action "abn" "비정상 dataset TC" ;;
 			b)
+				local _batch_rc=0
 				if declare -f run_all_scenarios_create >/dev/null 2>&1; then
-					run_all_scenarios_create
+					run_all_scenarios_create || _batch_rc=$?
 				else
 					echo -e "${RED}❌ 일괄 생성을 로드할 수 없습니다. scripts/common/batch/all_scenarios_create.sh 를 확인하세요.${NC}"
+					_batch_rc=1
+				fi
+				if [[ "$_batch_rc" -eq 2 ]]; then
+					continue
 				fi
 				read -rp "계속하려면 Enter..." _
 				;;

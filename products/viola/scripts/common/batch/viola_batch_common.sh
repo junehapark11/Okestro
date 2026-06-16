@@ -6,6 +6,46 @@
 __VL_BATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VL_BATCH_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__VL_BATCH_DIR}/../../.." && pwd)}"
 
+# shellcheck disable=SC1091
+source "${__VL_BATCH_DIR}/viola_batch_menu.sh"
+
+VIOLA_BATCH_READ_QUEUE=()
+
+viola_batch_read_wrapper_install() {
+	if declare -f read >/dev/null 2>&1 && [[ "$(type -t read)" == "function" ]]; then
+		return 0
+	fi
+	# shellcheck disable=SC2120
+	read() {
+		if [[ "${VIOLA_BATCH_READ_WRAPPER_ACTIVE:-}" == "1" && ${#VIOLA_BATCH_READ_QUEUE[@]} -gt 0 ]]; then
+			REPLY="${VIOLA_BATCH_READ_QUEUE[0]}"
+			VIOLA_BATCH_READ_QUEUE=("${VIOLA_BATCH_READ_QUEUE[@]:1}")
+			return 0
+		fi
+		builtin read "$@"
+	}
+}
+
+viola_batch_read_wrapper_enable() {
+	export VIOLA_BATCH_READ_WRAPPER_ACTIVE=1
+}
+
+viola_batch_read_wrapper_disable() {
+	unset VIOLA_BATCH_READ_WRAPPER_ACTIVE
+	unset -f read 2>/dev/null || true
+	viola_batch_read_wrapper_install
+}
+
+viola_batch_read_queue_push() {
+	VIOLA_BATCH_READ_QUEUE+=("$1")
+}
+
+viola_batch_read_queue_clear() {
+	VIOLA_BATCH_READ_QUEUE=()
+}
+
+viola_batch_read_wrapper_install
+
 # pipeline.sh · pipeline-env.sh · pipeline/ssh/ (main.sh 미경유 단독 실행 대비)
 viola_batch_ensure_pipeline() {
 	if declare -f pipeline_prompt_biz_ssh_settings >/dev/null 2>&1 \
@@ -21,13 +61,13 @@ viola_batch_ensure_pipeline() {
 	source "$_pl"
 }
 
-# 일괄 create 순서 (S10·abn 제외) — 시나리오마다 create→post→delete
-VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 9 11)
+# 일괄 create 순서 — viola_batch_select_scope() 에서 설정 (기본: S01~S06)
+VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6)
 
 # post 스크립트 있는 시나리오
 viola_batch_has_post() {
 	case "$1" in
-		1|2|3|4|5|6|9|11) return 0 ;;
+		1|2|3|4|5|6|9|11|abn) return 0 ;;
 		*) return 1 ;;
 	esac
 }
@@ -42,6 +82,7 @@ viola_batch_scenario_key() {
 		6) echo "scenario_6" ;;
 		9) echo "scenario_9" ;;
 		11) echo "scenario_11" ;;
+		abn) echo "scenario_abn" ;;
 		*) echo "scenario_${1}" ;;
 	esac
 }
@@ -52,7 +93,16 @@ viola_batch_run_dir() {
 
 _viola_batch_create_cleanup() {
 	pipeline_biz_ssh_session_close 2>/dev/null || true
+	viola_batch_read_wrapper_disable
+	viola_batch_read_queue_clear
 	unset VIOLA_BATCH_CREATE VIOLA_BATCH_TC_ENV_DONE TC_REPORT_SKIP_ENV_PROMPT
+	unset VIOLA_BATCH_SCOPE_KEY VIOLA_BATCH_SCOPE_LABEL
+	unset VIOLA_BATCH_S9_HELM_OK VIOLA_BATCH_S9_HARBOR_PUSH_OK VIOLA_BATCH_S9_PREFLIGHT_DONE
+	unset VIOLA_BATCH_S9_SC_MODE VIOLA_BATCH_S9_SC_NAME
+	unset VIOLA_BATCH_S11_PREREQ_OK VIOLA_BATCH_S11_PREFLIGHT_DONE VIOLA_BATCH_S11_IMAGE_PREFLIGHT_DONE
+	unset VIOLA_BATCH_S11_SC_NAME
+	unset VIOLA_BATCH_S11_IMAGE_REGISTRY VIOLA_BATCH_S11_IMAGE_REPOSITORY
+	unset VIOLA_BATCH_S11_IMAGE_TAG_INITIAL VIOLA_BATCH_S11_IMAGE_TAG_UPGRADE
 }
 
 # 일괄 생성 시작 시 TC 리포트 실행 망(환경) 1회만 입력
@@ -99,6 +149,8 @@ viola_batch_init_run_state() {
 	local manifest
 	manifest="$(viola_batch_manifest_path)"
 	printf '%s\n' "batch_run_id	$(date '+%Y%m%d_%H%M%S')" >"$manifest"
+	printf '%s\n' "batch_scope	${VIOLA_BATCH_SCOPE_KEY:-base}" >>"$manifest"
+	printf '%s\n' "batch_scope_label	${VIOLA_BATCH_SCOPE_LABEL:-}" >>"$manifest"
 	printf '%s\n' "phase	scenario	status	reason	tc_leaf	ids_snapshot" >>"$manifest"
 	return 0
 }
@@ -136,9 +188,9 @@ viola_batch_restore_ids() {
 	return 0
 }
 
-# TC_REPORT_RUN_DIR → scenario_N/run_id leaf
-viola_batch_tc_leaf_from_env() {
-	local rd="${TC_REPORT_RUN_DIR:-}"
+# TC_REPORT_RUN_DIR 절대경로 → scenario_N/run_id leaf
+viola_batch_tc_leaf_from_run_dir() {
+	local rd="$1"
 	[[ -n "$rd" ]] || return 1
 	local repo_root scen_key run_id parent
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
@@ -156,18 +208,49 @@ viola_batch_tc_leaf_from_env() {
 			printf '%s\n' "${rd##*/}"
 			return 0
 			;;
+		*/*)
+			scen_key="${rd%/*}"
+			run_id="${rd##*/}"
+			printf '%s/%s\n' "${scen_key##*/}" "$run_id"
+			return 0
+			;;
 	esac
 	return 1
 }
 
-# $1=scenario_num $2=default_leaf(optional) → stdout leaf, 0=ok
+# TC_REPORT_RUN_DIR → scenario_N/run_id leaf (현재 셸 env)
+viola_batch_tc_leaf_from_env() {
+	viola_batch_tc_leaf_from_run_dir "${TC_REPORT_RUN_DIR:-}"
+}
+
+# ids 스냅샷의 TC_REPORT_RUN_DIR → leaf
+viola_batch_tc_leaf_from_ids_snapshot() {
+	local scen="$1"
+	local snap rd
+	snap="$(viola_batch_ids_snapshot_path "$scen")"
+	[[ -f "$snap" ]] || return 1
+	rd="$(
+		grep -E '^export TC_REPORT_RUN_DIR=' "$snap" 2>/dev/null | tail -1 \
+			| sed -E 's/^export TC_REPORT_RUN_DIR="?([^"]*)"?/\1/'
+	)"
+	viola_batch_tc_leaf_from_run_dir "$rd"
+}
+
+# $1=scenario_num $2=out_var(optional, printf -v)
+# 반환: 0=leaf 선택, 1=SKIP(배치 post 생략)
 viola_batch_select_tc_leaf_for_post() {
 	local scen="$1"
-	local default_leaf="${2:-}"
-	local scen_key repo_root base
+	local out_var="${2:-_VIOLA_BATCH_SELECTED_TC_LEAF}"
+	local scen_key repo_root base ids_leaf
 	scen_key="$(viola_batch_scenario_key "$scen")"
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
 	base="${repo_root}/report/product-result/viola"
+
+	ids_leaf="$(viola_batch_tc_leaf_from_ids_snapshot "$scen" 2>/dev/null || true)"
+	if [[ -z "$ids_leaf" ]]; then
+		echo -e "   ${YELLOW:-}ℹ️ post SKIP — ids 스냅샷에 TC_REPORT_RUN_DIR 없음 (create 미완료 또는 TC 리포트 미생성)${NC:-}" >&2
+		return 1
+	fi
 
 	local -a dirs=()
 	local run
@@ -182,49 +265,109 @@ viola_batch_select_tc_leaf_for_post() {
 	fi
 	shopt -u nullglob
 
-	if [[ -n "$default_leaf" ]]; then
-		local found=0 leaf
-		for leaf in "${dirs[@]}"; do
-			[[ "$leaf" == "$default_leaf" ]] && found=1 && break
-		done
-		if [[ "$found" -eq 1 && ${#dirs[@]} -le 1 ]]; then
-			printf '%s\n' "$default_leaf"
-			return 0
-		fi
-	fi
-
 	if [[ ${#dirs[@]} -eq 0 ]]; then
-		if [[ -n "$default_leaf" && -d "${base}/${default_leaf}" ]]; then
-			printf '%s\n' "$default_leaf"
-			return 0
-		fi
-		echo -e "   ${RED:-}❌ 시나리오 ${scen} TC run 폴더 없음 (report/product-result/viola/${scen_key})${NC:-}" >&2
+		echo -e "   ${YELLOW:-}ℹ️ post SKIP — TC run 폴더 없음 (report/product-result/viola/${scen_key}, ids: ${ids_leaf})${NC:-}" >&2
 		return 1
 	fi
 
-	if [[ ${#dirs[@]} -eq 1 ]]; then
-		printf '%s\n' "${dirs[0]}"
-		return 0
-	fi
-
-	echo ""
-	echo -e "   ${CYAN:-}━━ 시나리오 ${scen} — TC 리포트 run 선택 ━━${NC:-}"
-	local i
-	for ((i = 0; i < ${#dirs[@]}; i++)); do
-		local mark=""
-		[[ "${dirs[$i]}" == "$default_leaf" ]] && mark=" (이번 배치)"
-		echo "     $((i + 1))) ${dirs[$i]}${mark}"
+	local matched=0 leaf
+	for leaf in "${dirs[@]}"; do
+		[[ "$leaf" == "$ids_leaf" ]] && matched=1 && break
 	done
-	echo ""
-	local sel
-	read -r -p "   ➜ 번호 > " sel || true
-	sel="${sel:-1}"
-	if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > ${#dirs[@]})); then
-		echo -e "   ${RED:-}❌ 잘못된 번호${NC:-}" >&2
+	if [[ "$matched" -ne 1 ]]; then
+		echo -e "   ${YELLOW:-}ℹ️ post SKIP — ids TC run(${ids_leaf})과 일치하는 로컬 폴더 없음${NC:-}" >&2
+		if [[ ${#dirs[@]} -ge 2 ]]; then
+			echo "" >&2
+			echo -e "   ${CYAN:-}━━ 시나리오 ${scen} — TC 리포트 run (로컬) ━━${NC:-}" >&2
+			local i
+			for ((i = 0; i < ${#dirs[@]}; i++)); do
+				echo "     $((i + 1))) ${dirs[$i]}" >&2
+			done
+			echo "" >&2
+		fi
 		return 1
 	fi
-	printf '%s\n' "${dirs[$((sel - 1))]}"
+
+	if [[ ${#dirs[@]} -ge 2 ]]; then
+		echo "" >&2
+		echo -e "   ${CYAN:-}━━ 시나리오 ${scen} — TC 리포트 run 선택 ━━${NC:-}" >&2
+		local i
+		for ((i = 0; i < ${#dirs[@]}; i++)); do
+			local mark=""
+			[[ "${dirs[$i]}" == "$ids_leaf" ]] && mark=" (이번 create — 자동 선택)"
+			echo "     $((i + 1))) ${dirs[$i]}${mark}" >&2
+		done
+		echo "" >&2
+	fi
+	echo -e "   ${GREEN:-}→ TC run 자동 선택: ${ids_leaf}${NC:-}" >&2
+	printf -v "$out_var" '%s' "$ids_leaf"
 	return 0
+}
+
+# create 실행 시 S9/S11 대화형 확인을 배치 사전 확인(env)으로 대체
+viola_batch_patch_create_interactive() {
+	local scen="$1"
+	[[ "$scen" == "9" && "${VIOLA_BATCH_S9_PREFLIGHT_DONE:-}" == "1" ]] || \
+		[[ "$scen" == "11" && "${VIOLA_BATCH_S11_PREFLIGHT_DONE:-}" == "1" ]] || return 0
+
+	case "$scen" in
+		9)
+			scenario_9_confirm_helm_prereq() {
+				if [[ "${VIOLA_BATCH_S9_HELM_OK:-}" == "1" ]]; then
+					echo -e "  ${GREEN:-}✓ Helm · Harbor 사전 확인 완료 (배치 사전 확인)${NC:-}"
+					return 0
+				fi
+				return 1
+			}
+			scen9_select_storageclass() {
+				unset STORAGE_CLASS_NAME
+				unset S9_USE_STATIC_PVC
+				if [[ "${VIOLA_BATCH_S9_SC_MODE:-}" == "2" ]]; then
+					return 0
+				fi
+				if [[ "${VIOLA_BATCH_S9_SC_MODE:-}" == "1" && -n "${VIOLA_BATCH_S9_SC_NAME:-}" ]]; then
+					export STORAGE_CLASS_NAME="${VIOLA_BATCH_S9_SC_NAME}"
+					echo "  ✓ StorageClass: ${STORAGE_CLASS_NAME} (배치 사전 확인)"
+					return 0
+				fi
+				return 1
+			}
+			viola_batch_read_queue_clear
+			if [[ "${VIOLA_BATCH_S9_HARBOR_PUSH_OK:-}" == "1" ]]; then
+				viola_batch_read_queue_push "y"
+			fi
+			viola_batch_read_wrapper_enable
+			;;
+		11)
+			scenario_11_confirm_prereq() {
+				if [[ "${VIOLA_BATCH_S11_PREREQ_OK:-}" == "1" ]]; then
+					echo -e "  ${GREEN:-} ✓ 사전 확인 완료 (배치 사전 확인)${NC:-}"
+					return 0
+				fi
+				return 1
+			}
+			scen11_confirm_image() {
+				if [[ "${VIOLA_BATCH_S11_IMAGE_PREFLIGHT_DONE:-}" == "1" ]]; then
+					export IMAGE_REGISTRY="${VIOLA_BATCH_S11_IMAGE_REGISTRY:-${IMAGE_A%%/*}}"
+					export IMAGE_REPOSITORY="${VIOLA_BATCH_S11_IMAGE_REPOSITORY:-library/mariadb}"
+					export IMAGE_TAG_INITIAL="${VIOLA_BATCH_S11_IMAGE_TAG_INITIAL:-11.8.2-debian-12-r5}"
+					export IMAGE_TAG_UPGRADE="${VIOLA_BATCH_S11_IMAGE_TAG_UPGRADE:-11.8.3-debian-12-r0}"
+					echo -e "    ✓ ${IMAGE_REGISTRY}/${IMAGE_REPOSITORY}:${IMAGE_TAG_INITIAL} → ${IMAGE_TAG_UPGRADE} (배치 사전 확인)"
+					return 0
+				fi
+				return 1
+			}
+			scen11_select_storageclass() {
+				unset STORAGE_CLASS_NAME
+				if [[ -n "${VIOLA_BATCH_S11_SC_NAME:-}" ]]; then
+					export STORAGE_CLASS_NAME="${VIOLA_BATCH_S11_SC_NAME}"
+					echo "  ✓ StorageClass: ${STORAGE_CLASS_NAME} (배치 사전 확인)"
+					return 0
+				fi
+				return 1
+			}
+			;;
+	esac
 }
 
 # get_scenario_script_and_func · SCENARIOS_BASE 는 menu.sh 에서 정의
@@ -232,6 +375,7 @@ viola_batch_invoke_scenario() {
 	local scenario_number="$1"
 	local mode="$2"
 	local pair script_name func_name script_path
+	local _read_was_active=0
 
 	if ! declare -f get_scenario_script_and_func >/dev/null 2>&1; then
 		echo -e "${RED:-}❌ get_scenario_script_and_func 없음 — menu.sh 로드 확인${NC:-}" >&2
@@ -247,12 +391,20 @@ viola_batch_invoke_scenario() {
 	[[ -f "$script_path" ]] || script_path="${SCENARIOS_BASE:-${VL_BATCH_PROJECT_ROOT}/scripts/scenarios}/${script_name}"
 	[[ -f "$script_path" ]] || return 1
 
+	[[ "${VIOLA_BATCH_READ_WRAPPER_ACTIVE:-}" == "1" ]] && _read_was_active=1
+
 	# shellcheck disable=SC1090
 	source "$script_path" || return 1
+	if [[ "$mode" == "create" ]]; then
+		viola_batch_patch_create_interactive "$scenario_number"
+	fi
 	export VIOLA_BATCH_MODE=1
 	"$func_name"
 	local _rc=$?
 	unset VIOLA_BATCH_MODE
+	if [[ "$mode" == "create" && "$_read_was_active" != "1" ]]; then
+		viola_batch_read_wrapper_disable
+	fi
 	return "$_rc"
 }
 
@@ -260,10 +412,13 @@ viola_batch_invoke_scenario() {
 # 반환: 0=완료, 2=사용자 취소(일괄 중단)
 viola_batch_run_micro_cycle() {
 	local scen="$1"
-	local leaf snap _rc _post_rc _del_rc _tc_leaf
+	local leaf snap _rc _post_rc _del_rc _tc_leaf _scen_ref
+
+	_scen_ref="$(viola_batch_scenario_display_ref "$scen")"
 
 	echo ""
-	echo -e "${CYAN:-}━━ 시나리오 ${scen} — create ━━${NC:-}"
+	echo -e "${CYAN:-}━━ ${_scen_ref} — create ━━${NC:-}"
+	echo "  $(viola_batch_scenario_label "$scen")"
 	_rc=0
 	viola_batch_invoke_scenario "$scen" create || _rc=$?
 	if [[ "$_rc" -eq 2 ]]; then
@@ -274,22 +429,22 @@ viola_batch_run_micro_cycle() {
 	snap=""
 	if viola_batch_snapshot_ids "$scen"; then
 		snap="$(viola_batch_ids_snapshot_path "$scen")"
+		leaf="$(viola_batch_tc_leaf_from_ids_snapshot "$scen" 2>/dev/null || true)"
 	fi
-	leaf="$(viola_batch_tc_leaf_from_env 2>/dev/null || true)"
 
 	if [[ "$_rc" -eq 0 ]]; then
 		viola_batch_manifest_append "create" "$scen" "OK" "" "$leaf" "$snap"
 	else
 		viola_batch_manifest_append "create" "$scen" "FAIL" "rc=${_rc} (post/delete 계속)" "$leaf" "$snap"
-		echo -e "${YELLOW:-}⚠️ S${scen} create 일부 API 실패(rc=${_rc}) — post·delete 는 계속 수행합니다.${NC:-}"
+		echo -e "${YELLOW:-}⚠️ ${_scen_ref} create 일부 API 실패(rc=${_rc}) — post·delete 는 계속 수행합니다.${NC:-}"
 	fi
 
 	echo ""
-	echo -e "${CYAN:-}━━ 시나리오 ${scen} — post ━━${NC:-}"
+	echo -e "${CYAN:-}━━ ${_scen_ref} — post ━━${NC:-}"
 	_post_rc=0
 	_tc_leaf=""
 	if viola_batch_has_post "$scen"; then
-		if _tc_leaf="$(viola_batch_select_tc_leaf_for_post "$scen" "$leaf")"; then
+		if viola_batch_select_tc_leaf_for_post "$scen" _tc_leaf; then
 			if viola_batch_run_post "$scen" "$_tc_leaf"; then
 				viola_batch_manifest_append "post" "$scen" "OK" "" "$_tc_leaf" ""
 			else
@@ -297,15 +452,14 @@ viola_batch_run_micro_cycle() {
 				viola_batch_manifest_append "post" "$scen" "FAIL" "pipeline_step_post_script" "$_tc_leaf" ""
 			fi
 		else
-			_post_rc=1
-			viola_batch_manifest_append "post" "$scen" "FAIL" "tc_leaf 선택 실패" "" ""
+			viola_batch_manifest_append "post" "$scen" "SKIP" "tc_leaf 자동 선택 불가" "" ""
 		fi
 	else
 		viola_batch_manifest_append "post" "$scen" "SKIP" "post 없음" "" ""
 	fi
 
 	echo ""
-	echo -e "${CYAN:-}━━ 시나리오 ${scen} — delete ━━${NC:-}"
+	echo -e "${CYAN:-}━━ ${_scen_ref} — delete ━━${NC:-}"
 	viola_batch_restore_ids "$scen" 2>/dev/null || true
 	_del_rc=0
 	viola_batch_invoke_scenario "$scen" delete || _del_rc=$?
@@ -318,8 +472,8 @@ viola_batch_run_micro_cycle() {
 		viola_batch_manifest_append "delete" "$scen" "FAIL" "scenario_${scen}_delete" "" ""
 	fi
 
-	[[ "$_post_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ S${scen} post 실패 — delete 는 수행함${NC:-}"
-	[[ "$_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ S${scen} create API 실패 있음 — post·delete 단계는 완료했습니다.${NC:-}"
+	[[ "$_post_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} post 실패 — delete 는 수행함${NC:-}"
+	[[ "$_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} create API 실패 있음 — post·delete 단계는 완료했습니다.${NC:-}"
 	return 0
 }
 
@@ -368,12 +522,17 @@ viola_batch_print_summary() {
 	echo ""
 	ui_divider thick 2>/dev/null || echo "======================================================================"
 	echo "📋 일괄 실행 요약 (manifest: config/ids/batch/manifest.tsv)"
+	local _scope_label=""
+	while IFS=$'\t' read -r _k _v; do
+		[[ "$_k" == "batch_scope_label" ]] && _scope_label="$_v"
+	done <"$manifest"
+	[[ -n "$_scope_label" ]] && echo "   범위: ${_scope_label}"
 	ui_divider thin 2>/dev/null || true
 	echo ""
 
 	local ok=0 fail=0 skip=0
 	while IFS=$'\t' read -r phase scen status reason _rest; do
-		[[ "$phase" == "phase" || "$phase" == "batch_run_id" ]] && continue
+		[[ "$phase" == "phase" || "$phase" == "batch_run_id" || "$phase" == "batch_scope" || "$phase" == "batch_scope_label" ]] && continue
 		[[ -z "$phase" ]] && continue
 		case "$status" in
 			OK) ((ok++)) ;;
