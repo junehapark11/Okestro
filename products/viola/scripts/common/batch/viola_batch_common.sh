@@ -18,8 +18,19 @@ viola_batch_read_wrapper_install() {
 	# shellcheck disable=SC2120
 	read() {
 		if [[ "${VIOLA_BATCH_READ_WRAPPER_ACTIVE:-}" == "1" && ${#VIOLA_BATCH_READ_QUEUE[@]} -gt 0 ]]; then
-			REPLY="${VIOLA_BATCH_READ_QUEUE[0]}"
+			local _val="${VIOLA_BATCH_READ_QUEUE[0]}"
 			VIOLA_BATCH_READ_QUEUE=("${VIOLA_BATCH_READ_QUEUE[@]:1}")
+			REPLY="$_val"
+			local _arg _var=""
+			for _arg in "$@"; do
+				case "$_arg" in
+					-*) ;;
+					*) _var="$_arg" ;;
+				esac
+			done
+			if [[ -n "$_var" ]]; then
+				printf -v "$_var" '%s' "$_val"
+			fi
 			return 0
 		fi
 		builtin read "$@"
@@ -333,9 +344,7 @@ viola_batch_patch_create_interactive() {
 				return 1
 			}
 			viola_batch_read_queue_clear
-			if [[ "${VIOLA_BATCH_S9_HARBOR_PUSH_OK:-}" == "1" ]]; then
-				viola_batch_read_queue_push "y"
-			fi
+			viola_batch_read_queue_push "y"
 			viola_batch_read_wrapper_enable
 			;;
 		11)

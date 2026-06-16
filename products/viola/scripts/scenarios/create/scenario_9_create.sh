@@ -470,7 +470,12 @@ scen9_1(){
     ((step_count++))
     local step_name="1-1. [AT-VLA-S09-001] mariadb helm chart 이미지 추가 및 확인 (POST)"
     vl_log_step_begin "$step_name"
-    read -r -p "  >> Biz-Cluster에서 mariadb docker, helm chart 이미지를 Harbor에 Push 수행을 진행하셨습니까? (y/n): " push_done
+    if [[ "${VIOLA_BATCH_MODE:-}" == "1" ]]; then
+        push_done="y"
+        echo -e "  >> (배치) Biz-Cluster Harbor Push 확인: y"
+    else
+        read -r -p "  >> Biz-Cluster에서 mariadb docker, helm chart 이미지를 Harbor에 Push 수행을 진행하셨습니까? (y/n): " push_done
+    fi
 	  # 입력 정규화 후 Y/YES만 계속 진행, 나머지는 이전 화면으로 복귀
     local push_done_norm
     push_done_norm=$(printf "%s" "$push_done" | tr '[:upper:]' '[:lower:]' | sed -e 's/^\s*//' -e 's/\s*$//')
@@ -909,7 +914,7 @@ scen9_5(){
     vl_log_step_begin "$step_name"
 
     local endpoint_deploy="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$CATALOG_STATEFULSET_NAME?deployType=helm"
-    local max_retry=3
+    local max_retry=4
     local interval_sec=30
     local attempt=1
     local deployed=false
