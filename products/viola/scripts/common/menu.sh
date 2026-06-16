@@ -81,12 +81,12 @@ show_menu() {
 	echo ""
 	show_admin_tools
 	show_test_scenarios
+	show_batch_execution
 	show_back_navigation
 }
 
 show_admin_tools() {
 	echo "🛠️ 관리자 메뉴"
-	echo ""
 	echo -e " ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
 	echo -e " ${CYAN}[101]${NC} ⚙️ 환경 설정 변경"
 	echo -e " ${CYAN}[102]${NC} 📋 로그 조회"
@@ -96,7 +96,6 @@ show_admin_tools() {
 
 show_test_scenarios() {
 	echo "📝 테스트 시나리오"
-	echo ""
 	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인"
 	echo ""
 	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
@@ -113,6 +112,12 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[12]${NC} S12: Grafana 연동 확인"
 	echo ""
 	echo -e " ${CYAN}[abn]${NC} 비정상 dataset TC"
+	echo ""
+}
+
+show_batch_execution() {
+	echo "🚀 일괄 실행"
+	echo -e " ${CYAN}[b]${NC} 시나리오 별 전체 일괄 실행 - create → post → delete"
 	echo ""
 }
 
@@ -199,6 +204,7 @@ _run_scenario() {
 	pair="$(get_scenario_script_and_func "$scenario_number" "$mode")"
 	if [[ -z "$pair" ]]; then
 		echo -e "${RED}❌ 지원하지 않는 시나리오입니다.${NC}"
+		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		echo ""
 		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
 		return 1
@@ -216,6 +222,7 @@ _run_scenario() {
 		echo "   시도한 경로:"
 		echo "   - ${SCENARIOS_BASE}/${mode}/${script_name}"
 		echo "   - ${SCENARIOS_BASE}/${script_name}"
+		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		echo ""
 		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
 		return 1
@@ -224,6 +231,7 @@ _run_scenario() {
 	if ! source "$script_path"; then
 		echo -e "${RED}❌ $script_name 로드 실패${NC}"
 		echo "   사용한 경로: $script_path"
+		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		echo ""
 		echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
 		return 1
@@ -236,6 +244,9 @@ _run_scenario() {
 		echo -e "${GREEN}✅ 시나리오 #${scenario_number} $verb_ok${NC}"
 	else
 		echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"
+	fi
+	if [[ "${VIOLA_BATCH_MODE:-}" == "1" ]]; then
+		return "$_run_rc"
 	fi
 	echo ""
 	echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"; read -r; clear; show_menu
@@ -274,8 +285,8 @@ menu_loop() {
 		[[ "$choice" == "８" ]] && choice="8"
 		[[ "$choice" == "９" ]] && choice="9"
 		choice="${choice,,}"
-		if [[ ! "$choice" =~ ^(0|p|abn|100|101|102|103|10|11|12|[1-9])$ ]]; then
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, p, abn, 100–103)를 입력해 주세요.${NC}"
+		if [[ ! "$choice" =~ ^(0|p|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, p, abn, b, 100–103)를 입력해 주세요.${NC}"
 			sleep 1
 			continue
 		fi
@@ -357,6 +368,14 @@ menu_loop() {
 			abn)
                 scen_header "비정상 dataset TC"
                 select_scenario_action "abn" "비정상 dataset TC" ;;
+			b)
+				if declare -f run_all_scenarios_create >/dev/null 2>&1; then
+					run_all_scenarios_create
+				else
+					echo -e "${RED}❌ 일괄 생성을 로드할 수 없습니다. scripts/common/batch/all_scenarios_create.sh 를 확인하세요.${NC}"
+				fi
+				read -rp "계속하려면 Enter..." _
+				;;
             100)
                 echo -e "${BLUE}🔄 환경 재선택 (Auth/Bearer) 중...${NC}"
                 if declare -f log_execution >/dev/null 2>&1; then

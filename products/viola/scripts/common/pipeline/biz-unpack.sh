@@ -1,11 +1,5 @@
 #!/bin/bash
 # Biz: 툴·검증 아카이브 해제 → config/images/docker·helm 반영 (파이프라인 [2] + 수동)
-#
-# (A) 통합 파이프라인: Deploy 가 ssh 로 stdin 전달
-#     bash -s -- --pipeline-remote-unpack <TOOL_ROOT> <TOOL_TAR|NONE> <BUNDLE_TAR|NONE> <STRIP> < biz-unpack.sh
-#
-# (B) 수동: docker·helm 소스만 반영
-#     bash scripts/common/pipeline/biz-unpack.sh <docker_src> <helm_src>
 
 set -euo pipefail
 
@@ -220,8 +214,10 @@ PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 # ---------- (B) 수동: docker_src helm_src ----------
 usage() {
 	echo "사용:"
-	echo "  (파이프라인) bash -s -- --pipeline-resolve-project-root TOOL_ROOT < $0"
-	echo "  (파이프라인) bash -s -- --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP < $0"
+	echo "  (파이프라인) pipeline_biz_ssh_bash_stdin $0 --pipeline-resolve-project-root TOOL_ROOT"
+	echo "  (파이프라인) pipeline_biz_ssh_bash_stdin $0 --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP"
+	echo "  (원격 직접) bash -s -- --pipeline-resolve-project-root TOOL_ROOT < $0"
+	echo "  (원격 직접) bash -s -- --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP < $0"
 	echo "  (수동)       bash $0 <docker_src> <helm_src>"
 	echo "  docker_src / helm_src: Biz 서버 내 절대경로 (디렉터리 또는 단일 압축 파일)"
 	echo "  두 인자가 같으면: 묶음 아카이브 1개 또는 디렉터리 1개 (docker/, helm/ 하위)"

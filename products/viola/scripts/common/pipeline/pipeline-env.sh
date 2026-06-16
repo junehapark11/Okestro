@@ -1,5 +1,5 @@
 #!/bin/bash
-# 통합 파이프라인 공통: (1) env.sh 저장·재사용 (2) Biz SSH/SCP/원격 (3) 반입용 로컬 목록·선택·rsync
+# 통합 파이프라인 공통: (1) env.sh 저장·재사용 (2) Biz SSH — pipeline/ssh/ (3) 반입용 로컬 목록·선택·rsync
 # pipeline.sh 에서 source. 상단 헤더는 menu.sh 의 scen_header 사용.
 
 # =============================================================================
@@ -111,51 +111,10 @@ pipeline_env_print_saved_message() {
 	echo -e "\n   ${GREEN:-}✅ 설정이 config/env.sh 파일에 저장되었습니다.${NC:-}"
 }
 
-# =============================================================================
-# Biz SSH (BIZ_SSH_* 는 config/env.sh, pipeline.sh 단계에서 사용)
-# =============================================================================
-
-# Biz SSH: user@host (실패 시 메시지)
-pipeline_biz_ssh_target() {
-	if [[ -z "${BIZ_SSH_HOST:-}" ]]; then
-		echo -e "   ${RED:-}❌ BIZ_SSH_HOST 가 config/env.sh 에 설정되어 있지 않습니다.${NC:-}" >&2
-		return 1
-	fi
-	printf '%s@%s' "${BIZ_SSH_USER:-root}" "$BIZ_SSH_HOST"
-}
-
-# Biz SSH 한 줄 실행 (원격은 bash -lc)
-pipeline_biz_ssh_bash() {
-	local remote_line="$1"
-	local target port ssh_opts
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
-	# shellcheck disable=SC2086
-	ssh $ssh_opts -p "$port" "$target" "bash -lc $(printf '%q' "$remote_line")"
-}
-
-# Biz SSH + 원격 PTY(-tt). nerdctl/helm 스크립트의 read·Harbor 확인 화면에 필요.
-# 로컬 stdin이 터미널이 아닐 때도 강제하려면 PIPELINE_BIZ_SSH_FORCE_TTY=1
-pipeline_biz_ssh_bash_tty() {
-	local remote_line="$1"
-	local target port ssh_opts
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
-	# shellcheck disable=SC2086
-	ssh $ssh_opts -tt -p "$port" "$target" "bash -lc $(printf '%q' "$remote_line")"
-}
-
-# Harbor push용: 터미널에서 파이프라인 돌리면 원격도 대화형, CI·리다이렉트면 비TTY 유지
-pipeline_biz_ssh_bash_harbor_step() {
-	local remote_line="$1"
-	if [[ -t 0 ]] || [[ -n "${PIPELINE_BIZ_SSH_FORCE_TTY:-}" ]]; then
-		pipeline_biz_ssh_bash_tty "$remote_line"
-	else
-		pipeline_biz_ssh_bash "$remote_line"
-	fi
-}
+# Biz-cluster SSH (ControlMaster·config·원격 실행) — pipeline/ssh/
+__VL_PIPELINE_ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "${__VL_PIPELINE_ENV_DIR}/ssh/ssh.sh"
 
 # =============================================================================
 # Biz 원격: biz-unpack 스트리밍·env scp·원격 아카이브 목록
@@ -172,37 +131,19 @@ pipeline_biz_extract_archives_on_remote() {
 	local tool_tar="${2:-NONE}"
 	local bundle_tar="${3:-NONE}"
 	local strip="${4:-0}"
-	local script_path target port ssh_opts
+	local script_path
 	script_path="$(pipeline_biz_unpack_script_path)"
-	[[ -f "$script_path" ]] || {
-		echo -e "   ${RED:-}❌ 스크립트 없음: $script_path${NC:-}" >&2
-		return 1
-	}
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
 	echo "   → Biz에서 실행: biz-unpack.sh --pipeline-remote-unpack"
-	# shellcheck disable=SC2086
-	if ! ssh $ssh_opts -p "$port" "$target" bash -s -- \
-		--pipeline-remote-unpack "$tool_root" "$tool_tar" "$bundle_tar" "$strip" <"$script_path"; then
-		return 1
-	fi
+	pipeline_biz_ssh_bash_stdin "$script_path" \
+		--pipeline-remote-unpack "$tool_root" "$tool_tar" "$bundle_tar" "$strip"
 }
 
 # TOOL_ROOT 기준 자동화 툴 프로젝트 루트(vl_* 등) 절대경로 1줄
 pipeline_biz_resolve_remote_project_root() {
 	local tool_root="$1"
-	local script_path target port ssh_opts out
+	local script_path out
 	script_path="$(pipeline_biz_unpack_script_path)"
-	[[ -f "$script_path" ]] || {
-		echo -e "   ${RED:-}❌ 스크립트 없음: $script_path${NC:-}" >&2
-		return 1
-	}
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
-	if ! out="$(ssh $ssh_opts -p "$port" "$target" bash -s -- \
-		--pipeline-resolve-project-root "$tool_root" <"$script_path")"; then
+	if ! out="$(pipeline_biz_ssh_bash_stdin "$script_path" --pipeline-resolve-project-root "$tool_root")"; then
 		echo -e "   ${RED:-}❌ Biz에서 자동화 툴 프로젝트 루트를 찾지 못했습니다. (TOOL_ROOT=${tool_root})${NC:-}" >&2
 		return 1
 	fi
@@ -219,35 +160,6 @@ pipeline_biz_resolve_remote_project_root() {
 pipeline_biz_resolve_remote_project_for_deploy() {
 	pipeline_biz_resolve_remote_project_root "${BIZ_TOOL_ROOT:-$1}"
 }
-
-# Deploy config/env.sh → Biz 자동화 툴 config/env.sh (scp)
-pipeline_biz_scp_deploy_env_sh() {
-	local root="$1"
-	local remote_proj="$2"
-	local env_file="${root}/config/env.sh"
-	env_file="$(pipeline_env_resolve_env_file "$root")"
-	if [[ ! -f "$env_file" ]]; then
-		echo -e "   ${RED:-}❌ Deploy 측 env.sh 가 없습니다: $env_file${NC:-}" >&2
-		return 1
-	fi
-	if ! command -v scp >/dev/null 2>&1; then
-		echo -e "   ${RED:-}❌ scp 가 없습니다.${NC:-}" >&2
-		return 1
-	fi
-	local target port ssh_opts r_cfg
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
-	r_cfg="${remote_proj}/config"
-	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_cfg")" || return 1
-	echo "   → scp: $(basename "$env_file")  →  ${r_cfg}/"
-	# shellcheck disable=SC2086
-	scp $ssh_opts -P "$port" "$env_file" "${target}:${r_cfg}/env.sh" || {
-		echo -e "   ${RED:-}❌ env.sh scp 실패${NC:-}" >&2
-		return 1
-	}
-}
-
 
 # Biz 서버 TOOL_ROOT 이하 tar/zip/tgz 목록 (줄 단위)
 pipeline_biz_fetch_remote_archive_list() {
@@ -347,6 +259,11 @@ pipeline_select_and_rsync_archives() {
 	local ssh_opts="$6"
 	local with_tgz="${7:-0}"
 	local mode="${8:-optional}" # required | optional
+	local rsync_e rsync_tgt
+
+	pipeline_biz_ssh_ensure_config 2>/dev/null || true
+	rsync_e="$(pipeline_biz_ssh_rsync_e)"
+	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
 
 	PIPELINE_LAST_ARCHIVE_COPIED=0
 
@@ -406,8 +323,7 @@ pipeline_select_and_rsync_archives() {
 	for idx in "${PIPELINE_SELECTED_IDX[@]}"; do
 		f="${PIPELINE_ARCHIVE_CANDS[$((idx - 1))]}"
 		echo "   → rsync: $(basename "$f")"
-		# shellcheck disable=SC2086
-		if ! rsync -az -e "ssh $ssh_opts -p $port" "$f" "${target}:${remote_abs}/"; then
+		if ! rsync -az -e "$rsync_e" "$f" "${rsync_tgt}:${remote_abs}/"; then
 			echo -e "   ${RED:-}❌ rsync 실패: $f${NC:-}"
 			return 1
 		fi
@@ -425,6 +341,11 @@ pipeline_select_and_rsync_docker_helm_archives() {
 	local port="$5"
 	local ssh_opts="$6"
 	local mode="${7:-optional}" # required | optional
+	local rsync_e rsync_tgt
+
+	pipeline_biz_ssh_ensure_config 2>/dev/null || true
+	rsync_e="$(pipeline_biz_ssh_rsync_e)"
+	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
 
 	PIPELINE_LAST_ARCHIVE_COPIED=0
 
@@ -481,8 +402,7 @@ pipeline_select_and_rsync_docker_helm_archives() {
 		f="${PIPELINE_ARCHIVE_CANDS[$((idx - 1))]}"
 		bn="${f##*/}"
 		echo "   → rsync: $bn  →  ${remote_images}/"
-		# shellcheck disable=SC2086
-		if ! rsync -az -e "ssh $ssh_opts -p $port" "$f" "${target}:${remote_images}/"; then
+		if ! rsync -az -e "$rsync_e" "$f" "${rsync_tgt}:${remote_images}/"; then
 			echo -e "   ${RED:-}❌ rsync 실패: $f${NC:-}"
 			return 1
 		fi
@@ -501,10 +421,10 @@ pipeline_rsync_tc_report_leaf_to_biz() {
 	local local_base="$1"
 	local leaf="$2"
 	local remote_reports="$3"
-	local target port ssh_opts src
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
+	local rsync_e rsync_tgt src
+	pipeline_biz_ssh_ensure_config 2>/dev/null || true
+	rsync_e="$(pipeline_biz_ssh_rsync_e)"
+	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
 	src="${local_base%/}/$leaf/"
 	if [[ ! -d "${src%/}" ]]; then
 		echo -e "   ${RED:-}❌ 로컬 TC run 폴더 없음: ${src%/}${NC:-}" >&2
@@ -512,7 +432,7 @@ pipeline_rsync_tc_report_leaf_to_biz() {
 	fi
 	# --inplace: drvfs(/mnt/c 등)에서 임시파일→rename 시 Permission denied(13) 나는 경우 완화
 	# shellcheck disable=SC2086
-	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "ssh $ssh_opts -p $port" "$src" "${target}:${remote_reports}/${leaf}/" || return 1
+	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "$rsync_e" "$src" "${rsync_tgt}:${remote_reports}/${leaf}/" || return 1
 	return 0
 }
 
@@ -520,14 +440,14 @@ pipeline_rsync_tc_report_leaf_from_biz() {
 	local local_base="$1"
 	local leaf="$2"
 	local remote_reports="$3"
-	local target port ssh_opts
-	target="$(pipeline_biz_ssh_target)" || return 1
-	port="${BIZ_SSH_PORT:-22}"
-	ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
+	local rsync_e rsync_tgt
+	pipeline_biz_ssh_ensure_config 2>/dev/null || true
+	rsync_e="$(pipeline_biz_ssh_rsync_e)"
+	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
 	mkdir -p "${local_base%/}/$leaf" || return 1
 	# --inplace: 수신측이 /mnt/c(Windows 마운트)일 때 rename 실패 방지 (rsync code 23 등)
 	# shellcheck disable=SC2086
-	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "ssh $ssh_opts -p $port" "${target}:${remote_reports}/${leaf}/" "${local_base%/}/$leaf/" || return 1
+	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "$rsync_e" "${rsync_tgt}:${remote_reports}/${leaf}/" "${local_base%/}/$leaf/" || return 1
 	return 0
 }
 

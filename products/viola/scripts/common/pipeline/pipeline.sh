@@ -1,13 +1,6 @@
 #!/bin/bash
-# =============================================================================
-# 통합 파이프라인 — 단계 실행·오케스트레이션 (Deploy에서 source)
-# 공통: pipeline-env.sh (env·SSH·rsync 등)
-# 메뉴(p): pipeline_precheck_confirm 후 1)[pre]~[3] · 2)post 검증 · 3)뒤로
-# Biz post 성공 후 TC 리포트 자동 rsync: TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST=1 로 끔
-# (p) 2)에서 run 폴더를 고르면 Deploy→Biz→post→Deploy leaf 동기화(전체 pull 대신 해당 폴더만)
-# API 시나리오(create/delete)는 메인 메뉴에서 수행, (p)의 2)는 Biz post만
-# menu.sh(p) 가 run_pipeline_wizard 호출
-# =============================================================================
+# 통합 파이프라인 — Deploy→Biz 반입·해제·Harbor·post (메뉴 [p], run_pipeline_wizard)
+# pipeline-env.sh · pipeline/ssh/
 
 __PIPELINE_THIS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__PIPELINE_THIS}/../../.." && pwd)}"
@@ -101,10 +94,9 @@ pipeline_precheck_confirm() {
 	return 1
 }
 
-# [1] Deploy → Biz 반입 (SSH IP·계정·포트 입력 후 rsync, scp 와 동일 목적)
+# [1] Deploy → Biz 반입 (pipeline/ssh/ ControlMaster → rsync)
 pipeline_step1_copy_deploy_to_biz() {
 	local root="$1"
-	local ssh_opts="${BIZ_SSH_EXTRA_OPTS:-}"
 	local env_file="${root}/config/env.sh"
 	if declare -f pipeline_env_resolve_env_file >/dev/null 2>&1; then
 		env_file="$(pipeline_env_resolve_env_file "$root")"
@@ -119,35 +111,16 @@ pipeline_step1_copy_deploy_to_biz() {
 	local local_tool_src local_images_src remote_root
 	pipeline_step1_try_apply_saved_env "$root" use_saved local_tool_src local_images_src remote_root
 
-	local def_host in_host ssh_host in_user in_port
 	local _tool _img
-	local user port target
 
 	if [[ "$use_saved" -ne 1 ]]; then
-		def_host="${BIZ_SSH_HOST:-}"
-		read -r -p "   [1/5] Biz-cluster의 master 1번 서버 IP > " in_host
-		ssh_host="${in_host:-$def_host}"
-		if [[ -z "$ssh_host" ]]; then
-			echo -e "${RED}❌ Biz-cluster의 master 1번 서버 IP가 필요합니다.${NC}"
+		if ! pipeline_prompt_biz_ssh_settings "$root" input_only; then
 			return 1
 		fi
-		export BIZ_SSH_HOST="$ssh_host"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "BIZ_SSH_HOST" "$BIZ_SSH_HOST" || return 1
-		fi
 
-		read -r -p "   [2/5] Biz-cluster의 master 1번 서버의 user name [ex. ${BIZ_SSH_USER:-root}] > " in_user
-		export BIZ_SSH_USER="${in_user:-${BIZ_SSH_USER:-root}}"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "BIZ_SSH_USER" "$BIZ_SSH_USER" || return 1
+		if ! pipeline_biz_ssh_open_session_after_settings; then
+			echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — rsync마다 비밀번호를 물어볼 수 있습니다.${NC}"
 		fi
-
-		read -r -p "   [3/5] SSH 포트 [ex. ${BIZ_SSH_PORT:-22}] > " in_port
-		export BIZ_SSH_PORT="${in_port:-${BIZ_SSH_PORT:-22}}"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "BIZ_SSH_PORT" "$BIZ_SSH_PORT" || return 1
-		fi
-		echo ""
 
 		read -r -p "   [4/5] Deploy 서버 내 자동화 tool의 tar/zip 파일이 위치한 경로 [ex. ${root}] > " _tool
 		local_tool_src="${_tool:-${PIPELINE_LOCAL_TOOL_SRC:-$root}}"
@@ -169,11 +142,11 @@ pipeline_step1_copy_deploy_to_biz() {
 				pipeline_env_print_saved_message
 			fi
 		fi
+	else
+		if ! pipeline_biz_ssh_open_session_after_settings; then
+			echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — rsync마다 비밀번호를 물어볼 수 있습니다.${NC}"
+		fi
 	fi
-
-	user="$BIZ_SSH_USER"
-	port="$BIZ_SSH_PORT"
-	target="${user}@${BIZ_SSH_HOST}"
 
 	echo -e "\n   → ${GREEN}Biz-cluster의 master 1번 서버의 ${remote_root}${NC} 경로로 선택한 파일을 복사합니다."
 	read -r -p "    지금 파일을 위의 경로로 복사할까요? (y=실행 / N·Enter=사전 반입 완료 or 수동 복사 완료) > " do_copy
@@ -198,12 +171,12 @@ pipeline_step1_copy_deploy_to_biz() {
 	local r_images="${remote_root}"
 	local _img_ok=0
 
-	if ! pipeline_select_and_rsync_archives "자동화 tool tar/zip 파일 선택" "$local_tool_src" "$remote_root" "$target" "$port" "$ssh_opts" 0 required; then
+	if ! pipeline_select_and_rsync_archives "자동화 tool tar/zip 파일 선택" "$local_tool_src" "$remote_root" "" "" "" 0 required; then
 		sleep 2
 		return 1
 	fi
 
-	if ! pipeline_select_and_rsync_docker_helm_archives "Docker·Helm 검증 이미지 파일" "$local_images_src" "$r_images" "$target" "$port" "$ssh_opts" optional; then
+	if ! pipeline_select_and_rsync_docker_helm_archives "Docker·Helm 검증 이미지 파일" "$local_images_src" "$r_images" "" "" "" optional; then
 		sleep 2
 		return 1
 	fi
@@ -429,6 +402,11 @@ pipeline_step_post_script() {
 	if [[ -z "$post_script" ]]; then
 		return 0
 	fi
+
+	if ! pipeline_biz_ssh_ensure_session_for_work; then
+		echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — post/rsync 마다 비밀번호를 물어볼 수 있습니다.${NC}"
+	fi
+
 	local remote_proj
 	if ! remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")"; then
 		return 1
@@ -534,6 +512,10 @@ pipeline_step_post_script() {
 	return 0
 }
 
+_pipeline_ssh_session_end() {
+	pipeline_biz_ssh_session_close 2>/dev/null || true
+}
+
 # Docker/Helm 이미지 이후 Harbor push (precheck는 run_pipeline_wizard에서 선행)
 _pipeline_wizard_run_pre3() {
 	local root="$1"
@@ -554,17 +536,20 @@ _pipeline_wizard_run_pre3() {
 	echo -e "${CYAN}━━ 구간: Docker, Helm 이미지 ➜  Harbor push ━━${NC}\n"
 
 	if ! pipeline_step_extract_on_biz "$root"; then
+		_pipeline_ssh_session_end
 		_pipeline_pre3_logging_finalize
 		read -rp "계속하려면 Enter..." _
 		return 1
 	fi
 
 	if ! pipeline_step_harbor_push "$root"; then
+		_pipeline_ssh_session_end
 		_pipeline_pre3_logging_finalize
 		read -rp "계속하려면 Enter..." _
 		return 1
 	fi
 
+	_pipeline_ssh_session_end
 	_pipeline_pre3_logging_finalize
 
 	read -rp "계속하려면 Enter..." _
@@ -630,10 +615,14 @@ _pipeline_wizard_run_post_only() {
 	if [[ -n "$_tc_sync_leaf" ]]; then
 		echo -e "   ${CYAN}   (TC run 동기화: report/product-result/viola/${_tc_sync_leaf})${NC}"
 	fi
+
 	if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$_tc_sync_leaf"; then
+		_pipeline_ssh_session_end
 		read -rp "계속하려면 Enter..." _
 		return 1
 	fi
+
+	_pipeline_ssh_session_end
 
 	read -rp "계속하려면 Enter..." _
 	return 0
