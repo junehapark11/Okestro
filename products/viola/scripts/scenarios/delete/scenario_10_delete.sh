@@ -115,41 +115,83 @@ scenario_10_gpu_pod_load_delete() {
 	echo "  🔑 providerId: ${X_PROVIDER_ID:-없음}"
 	echo ""
 
+	# AT 는 report/tc_registry/viola/s10_auto_mat.tsv 삭제 행(009~010)과 일치
+	local stage1_ok=true stage2_ok=true
+
 	# =============================================================================
 	# 1. gpu 사용 pod 삭제
 	# =============================================================================
-	vl_log_phase_header "1. gpu 사용 pod 삭제"
-
-	local stage1_ok=true
-	local _fail_before=$failure_count
-
 	if [[ -z "$pod_name" ]]; then
 		echo "  ⚠️  POD_NAME이 ids.env에 없습니다. Pod 삭제 단계를 건너뜁니다."
+		vl_log_phase_sep
 	else
-		vl_log_delete_resource_step \
-			"1-1. [AT-VLA-S10-010] gpu pod 삭제 (DELETE)" "Pod" "$pod_name" \
-			"/namespaces/$NAMESPACE/pods/$pod_name" "" "" "" "" "true"
-	fi
+		local at_suffix="010" res_label="Pod"
+		local at_id="AT-VLA-S10-$at_suffix"
+		local tc_id=""
+		if viola_tc_lookup_at "$at_id"; then
+			tc_id="$VIOLA_TC_LOOKUP_TC_ID"
+		fi
+		local tc_paren=""
+		[[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
+		local step_get="1-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
+		local step_delete="1-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
+		local api_endpoint="/namespaces/$NAMESPACE/pods/$pod_name"
 
-	[[ $failure_count -gt $_fail_before ]] && stage1_ok=false
-	if [[ "$stage1_ok" == true ]]; then
-		vl_log_phase_pass "1"
-	else
-		vl_log_phase_fail "1"
+		vl_log_delete_phase_header "1" "$res_label"
+
+		((step_count++))
+		local timestamp_get
+		timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+		start_step_timer "$step_get"
+		local check_response
+		check_response=$(api_get_with_status "$api_endpoint" "$step_get")
+		parse_api_response "$check_response"
+		local check_http_code="$API_PARSE_HTTP_CODE"
+		local check_response_body="$API_PARSE_RESPONSE_BODY"
+		local check_success
+		check_success=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
+
+		if [[ "$check_success" == "true" ]]; then
+			vl_log_delete_get_ok "$step_get" "$res_label"
+			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
+
+			vl_log_delete_delete_begin "$step_delete"
+			if delete_single_resource "Pod" "$pod_name" "$step_delete"; then
+				((success_count++))
+				vl_log_delete_delete_ok "$step_delete" "$res_label" "$pod_name"
+			else
+				stage1_ok=false
+				((failure_count++))
+				vl_log_delete_delete_fail "$step_delete" "$res_label" "$pod_name"
+			fi
+		else
+			echo -e "  ${YELLOW}⚠️  Pod '$pod_name' 없음 (이미 삭제됨)${NC}"
+			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "${check_http_code:-404}" "" "$timestamp_get"
+			vl_log_delete_step_pass "$step_get"
+			((success_count++))
+		fi
+		vl_log_phase_sep
 	fi
-	vl_log_phase_sep
 
 	# =============================================================================
 	# 2. gpu cluster namespace 삭제
 	# =============================================================================
-	vl_log_phase_header "2.  gpu cluster namespace 삭제"
+	local at_suffix="009" res_label="Namespace"
+	local at_id="AT-VLA-S10-$at_suffix"
+	local tc_id=""
+	if viola_tc_lookup_at "$at_id"; then
+		tc_id="$VIOLA_TC_LOOKUP_TC_ID"
+	fi
+	local tc_paren=""
+	[[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
+	local step_get="2-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
+	local step_delete="2-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
 
-	local step_get="2-1. namespace 존재 확인 (GET)"
-	local step_delete="2-2. [AT-VLA-S10-009] namespace 삭제 (DELETE)"
-	local stage2_ok=true
+	vl_log_delete_phase_header "2" "$res_label"
 
 	((step_count++))
-	vl_log_step_begin "$step_get"
+	local timestamp_get
+	timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
 	start_step_timer "$step_get"
 	local check_response
 	check_response=$(api_get_with_status "/namespaces/$NAMESPACE" "$step_get")
@@ -160,30 +202,23 @@ scenario_10_gpu_pod_load_delete() {
 	check_success=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
 
 	if [[ "$check_success" == "true" ]]; then
-		vl_log_delete_get_ok "$step_get" "Namespace"
-		record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		vl_log_delete_get_ok "$step_get" "$res_label"
+		record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
 
-		((step_count++))
 		vl_log_delete_delete_begin "$step_delete"
 		if delete_s10_namespace_multi_cluster "$step_delete"; then
 			((success_count++))
-			vl_log_delete_delete_ok "$step_delete" "Namespace" "$NAMESPACE"
+			vl_log_delete_delete_ok "$step_delete" "$res_label" "$NAMESPACE"
 		else
 			stage2_ok=false
 			((failure_count++))
-			vl_log_delete_delete_fail "$step_delete" "Namespace" "$NAMESPACE"
+			vl_log_delete_delete_fail "$step_delete" "$res_label" "$NAMESPACE"
 		fi
 	else
 		echo -e "  ${YELLOW}⚠️  Namespace '$NAMESPACE' 없음 (이미 삭제됨)${NC}"
-		record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "${check_http_code:-404}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+		record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "${check_http_code:-404}" "" "$timestamp_get"
 		vl_log_delete_step_pass "$step_get"
 		((success_count++))
-	fi
-
-	if [[ "$stage2_ok" == true ]]; then
-		vl_log_phase_pass "2"
-	else
-		vl_log_phase_fail "2"
 	fi
 	vl_log_phase_sep
 
