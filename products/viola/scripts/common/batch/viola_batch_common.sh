@@ -102,6 +102,72 @@ viola_batch_run_dir() {
 	printf '%s\n' "${VL_BATCH_PROJECT_ROOT}/config/ids/batch"
 }
 
+# 일괄 실행 공통 환경(biz cluster) 스냅샷 — S10 preflight/실행이 ns·cluster·repo 를 덮어쓰지 않도록
+viola_batch_save_base_ctx() {
+	[[ -n "${VIOLA_BATCH_BASE_CTX_SAVED:-}" ]] && return 0
+	export VIOLA_BATCH_BASE_NAMESPACE="${NAMESPACE:-}"
+	export VIOLA_BATCH_BASE_X_PROVIDER_ID="${X_PROVIDER_ID:-}"
+	export VIOLA_BATCH_BASE_X_PROVIDER_NAME="${X_PROVIDER_NAME:-}"
+	export VIOLA_BATCH_BASE_WORKER_NODE="${WORKER_NODE_NAME:-${WorkerNodeName:-}}"
+	export VIOLA_BATCH_BASE_IMAGE_REPO="${IMAGE_REPO:-}"
+	export VIOLA_BATCH_BASE_GPU_RESOURCE_TYPE="${GPU_RESOURCE_TYPE:-}"
+	export VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_ID="${VL_HTTP_PROVIDER_ID:-}"
+	export VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_NAME="${VL_HTTP_PROVIDER_NAME:-}"
+	export VIOLA_BATCH_BASE_CTX_SAVED=1
+}
+
+viola_batch_restore_base_ctx() {
+	[[ "${VIOLA_BATCH_BASE_CTX_SAVED:-}" != "1" ]] && return 0
+	export NAMESPACE="${VIOLA_BATCH_BASE_NAMESPACE:-}"
+	export X_PROVIDER_ID="${VIOLA_BATCH_BASE_X_PROVIDER_ID:-}"
+	export X_PROVIDER_NAME="${VIOLA_BATCH_BASE_X_PROVIDER_NAME:-}"
+	export WORKER_NODE_NAME="${VIOLA_BATCH_BASE_WORKER_NODE:-}"
+	export WorkerNodeName="${VIOLA_BATCH_BASE_WORKER_NODE:-}"
+	if [[ -n "${VIOLA_BATCH_BASE_IMAGE_REPO:-}" ]]; then
+		export IMAGE_REPO="${VIOLA_BATCH_BASE_IMAGE_REPO}"
+	else
+		unset IMAGE_REPO
+	fi
+	if [[ -n "${VIOLA_BATCH_BASE_GPU_RESOURCE_TYPE:-}" ]]; then
+		export GPU_RESOURCE_TYPE="${VIOLA_BATCH_BASE_GPU_RESOURCE_TYPE}"
+	else
+		unset GPU_RESOURCE_TYPE
+	fi
+	if [[ -n "${VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_ID:-}" ]]; then
+		export VL_HTTP_PROVIDER_ID="${VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_ID}"
+	else
+		unset VL_HTTP_PROVIDER_ID
+	fi
+	if [[ -n "${VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_NAME:-}" ]]; then
+		export VL_HTTP_PROVIDER_NAME="${VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_NAME}"
+	else
+		unset VL_HTTP_PROVIDER_NAME
+	fi
+}
+
+# S10 시나리오 실행 시에만 배치 사전 확인 값으로 cluster·node·GPU 리소스 적용
+viola_batch_apply_s10_ctx() {
+	[[ "${VIOLA_BATCH_S10_PREFLIGHT_DONE:-}" != "1" ]] && return 0
+	if [[ -n "${VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID:-}" ]]; then
+		export VL_HTTP_PROVIDER_ID="${VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID}"
+	else
+		unset VL_HTTP_PROVIDER_ID
+	fi
+	if [[ -n "${VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME:-}" && "${VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME}" != "-" ]]; then
+		export VL_HTTP_PROVIDER_NAME="${VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME}"
+	else
+		unset VL_HTTP_PROVIDER_NAME
+	fi
+	[[ -n "${VIOLA_BATCH_S10_WORKER_NODE_NAME:-}" ]] && export WORKER_NODE_NAME="${VIOLA_BATCH_S10_WORKER_NODE_NAME}"
+	[[ -n "${VIOLA_BATCH_S10_GPU_RESOURCE_TYPE:-}" ]] && export GPU_RESOURCE_TYPE="${VIOLA_BATCH_S10_GPU_RESOURCE_TYPE}"
+}
+
+# S10 preflight 중 임시로 설정된 런타임 env 정리 (저장값은 VIOLA_BATCH_S10_* 유지)
+viola_batch_clear_s10_runtime_leaks() {
+	unset WORKER_NODE_NAME GPU_RESOURCE_TYPE
+	unset VL_HTTP_PROVIDER_ID VL_HTTP_PROVIDER_NAME
+}
+
 _viola_batch_create_cleanup() {
 	pipeline_biz_ssh_session_close 2>/dev/null || true
 	viola_batch_read_wrapper_disable
@@ -114,6 +180,14 @@ _viola_batch_create_cleanup() {
 	unset VIOLA_BATCH_S11_SC_NAME
 	unset VIOLA_BATCH_S11_IMAGE_REGISTRY VIOLA_BATCH_S11_IMAGE_REPOSITORY
 	unset VIOLA_BATCH_S11_IMAGE_TAG_INITIAL VIOLA_BATCH_S11_IMAGE_TAG_UPGRADE
+	unset VIOLA_BATCH_S10_GPU_CLUSTER_OK VIOLA_BATCH_S10_PREFLIGHT_DONE
+	unset VIOLA_BATCH_S10_CLUSTER_NAME VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME
+	unset VIOLA_BATCH_S10_WORKER_NODE_NAME VIOLA_BATCH_S10_GPU_RESOURCE_TYPE
+	unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+	unset VIOLA_BATCH_BASE_CTX_SAVED
+	unset VIOLA_BATCH_BASE_NAMESPACE VIOLA_BATCH_BASE_X_PROVIDER_ID VIOLA_BATCH_BASE_X_PROVIDER_NAME
+	unset VIOLA_BATCH_BASE_WORKER_NODE VIOLA_BATCH_BASE_IMAGE_REPO VIOLA_BATCH_BASE_GPU_RESOURCE_TYPE
+	unset VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_ID VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_NAME
 }
 
 # 일괄 생성 시작 시 TC 리포트 실행 망(환경) 1회만 입력
@@ -315,10 +389,11 @@ viola_batch_select_tc_leaf_for_post() {
 	return 0
 }
 
-# create 실행 시 S9/S11 대화형 확인을 배치 사전 확인(env)으로 대체
+# create 실행 시 S9/S10/S11 대화형 확인을 배치 사전 확인(env)으로 대체
 viola_batch_patch_create_interactive() {
 	local scen="$1"
 	[[ "$scen" == "9" && "${VIOLA_BATCH_S9_PREFLIGHT_DONE:-}" == "1" ]] || \
+		[[ "$scen" == "10" && "${VIOLA_BATCH_S10_PREFLIGHT_DONE:-}" == "1" ]] || \
 		[[ "$scen" == "11" && "${VIOLA_BATCH_S11_PREFLIGHT_DONE:-}" == "1" ]] || return 0
 
 	case "$scen" in
@@ -346,6 +421,15 @@ viola_batch_patch_create_interactive() {
 			viola_batch_read_queue_clear
 			viola_batch_read_queue_push "y"
 			viola_batch_read_wrapper_enable
+			;;
+		10)
+			scenario_10_confirm_gpu_cluster_prereq() {
+				if [[ "${VIOLA_BATCH_S10_GPU_CLUSTER_OK:-}" == "1" ]]; then
+					echo -e "  ${GREEN:-}✓ GPU 클러스터 사전 확인 완료 (배치 사전 확인)${NC:-}"
+					return 0
+				fi
+				return 1
+			}
 			;;
 		11)
 			scenario_11_confirm_prereq() {
@@ -407,10 +491,18 @@ viola_batch_invoke_scenario() {
 	if [[ "$mode" == "create" ]]; then
 		viola_batch_patch_create_interactive "$scenario_number"
 	fi
+	if [[ "$scenario_number" == "10" && "${VIOLA_BATCH_S10_PREFLIGHT_DONE:-}" == "1" ]]; then
+		viola_batch_apply_s10_ctx
+	else
+		viola_batch_restore_base_ctx
+	fi
 	export VIOLA_BATCH_MODE=1
 	"$func_name"
 	local _rc=$?
 	unset VIOLA_BATCH_MODE
+	if [[ "$scenario_number" == "10" ]]; then
+		viola_batch_restore_base_ctx
+	fi
 	if [[ "$mode" == "create" && "$_read_was_active" != "1" ]]; then
 		viola_batch_read_wrapper_disable
 	fi

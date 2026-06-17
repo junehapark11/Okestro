@@ -50,10 +50,15 @@ run_all_scenarios_create() {
 		return 1
 	fi
 
+	viola_batch_save_base_ctx
+
 	if ! viola_batch_run_preflight_for_scope; then
 		echo -e "${RED:-}❌ 사전 확인 실패 — 일괄 실행을 중단합니다.${NC:-}"
 		return 1
 	fi
+
+	viola_batch_clear_s10_runtime_leaks
+	viola_batch_restore_base_ctx
 
 	export VIOLA_BATCH_CREATE=1
 

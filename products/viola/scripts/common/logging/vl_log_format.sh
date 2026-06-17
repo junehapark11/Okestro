@@ -185,6 +185,13 @@ vl_log_step_open() {
 	export VL_LOG_STEP_OPEN_DONE="1"
 }
 
+# 대기 메시지 (S03 1-4 패턴의 ⏳ 단계)
+vl_log_wait() {
+	local msg="${1:-}"
+	[[ -n "$msg" ]] || return 0
+	printf '  ⏳ %s\n' "$msg"
+}
+
 # S03 표준: 📋 + start_step_timer (POST/GET 즉시 실행)
 vl_log_step_begin() {
 	local step_name="${1:-}"

@@ -190,10 +190,13 @@ delete_single_resource() {
 
     local timestamp_step
     timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+    export VL_CLEANUP_TREAT_NOT_FOUND_AS_OK=1
     if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
+        unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
         return 0
     fi
+    unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
 
     local delete_http_code="$LAST_FAILURE_HTTP_CODE"
     local delete_message="$LAST_FAILURE_MESSAGE"

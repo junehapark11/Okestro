@@ -56,6 +56,13 @@ delete_s10_namespace_multi_cluster() {
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
 		return 0
 	else
+		viola_parse_api_failure "$http_code" "$response_body"
+		export LAST_HTTP_CODE="$http_code"
+		export LAST_FAILURE_MESSAGE="${VIOLA_FAIL_RAW_MESSAGE:-$response_body}"
+		if [[ "${VL_CLEANUP_TREAT_NOT_FOUND_AS_OK:-}" == "1" \
+			&& "${LAST_FAILURE_MESSAGE:-}" == *"Resource not found"* ]]; then
+			return 1
+		fi
 		handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
 		record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
 		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"

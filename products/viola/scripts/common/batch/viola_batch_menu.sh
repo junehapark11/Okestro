@@ -1,11 +1,11 @@
 #!/bin/bash
 # =============================================================================
-# Viola 일괄 실행 — 범위 선택 UI · S9/S11 사전 확인 (preflight)
+# Viola 일괄 실행 — 범위 선택 UI · S9/S10/S11 사전 확인 (preflight)
 # =============================================================================
 
 # shellcheck disable=SC2034
 VL_BATCH_SCOPE_BASE=(1 2 3 4 5 6)
-VL_BATCH_SCOPE_EXCLUDED=(7 8 10 12)
+VL_BATCH_SCOPE_EXCLUDED=(7 8 12)
 VL_BATCH_BOX_INNER_WIDTH=62
 VL_BATCH_BOX_INDENT='      '
 
@@ -178,13 +178,17 @@ viola_batch_print_scope_action_menu() {
 	viola_batch_print_action_option_desc \
 		"· S01~S06 + $(viola_batch_scenario_label 9)" 
 	echo ""
-	echo -e " ${CYAN:-}[3]${NC} 기본 Scenario set + StorageClass"
+	echo -e " ${CYAN:-}[3]${NC} 기본 scenario set + GPU"
+	viola_batch_print_action_option_desc \
+		"· S01~S06 + $(viola_batch_scenario_label 10)"
+	echo ""
+	echo -e " ${CYAN:-}[4]${NC} 기본 Scenario set + StorageClass"
 	viola_batch_print_action_option_desc \
 		"· S01~S06 + $(viola_batch_scenario_label 11)"
 	echo ""
-	echo -e " ${CYAN:-}[4]${NC} 전체 Scenario set"
+	echo -e " ${CYAN:-}[5]${NC} 전체 Scenario set"
 	viola_batch_print_action_option_desc \
-		"· S01~S06 + S09 + S11 + $(viola_batch_scenario_label abn)" 
+		"· S01~S06 + S09 + S10 + S11 + $(viola_batch_scenario_label abn)"
 	echo ""
 	echo -e " ${CYAN:-}[0]${NC} 뒤로가기"
 	viola_batch_print_excluded_notice
@@ -205,9 +209,10 @@ viola_batch_select_scope() {
 		[[ "$choice" == "２" ]] && choice="2"
 		[[ "$choice" == "３" ]] && choice="3"
 		[[ "$choice" == "４" ]] && choice="4"
+		[[ "$choice" == "５" ]] && choice="5"
 
-		if [[ ! "$choice" =~ ^[01234]$ ]]; then
-			echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4 중에서 입력해 주세요.${NC:-}"
+		if [[ ! "$choice" =~ ^[012345]$ ]]; then
+			echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5 중에서 입력해 주세요.${NC:-}"
 			sleep 1
 			continue
 		fi
@@ -229,15 +234,21 @@ viola_batch_select_scope() {
 				return 0
 				;;
 			3)
+				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 10)
+				export VIOLA_BATCH_SCOPE_KEY="base+s10"
+				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S10"
+				return 0
+				;;
+			4)
 				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 11)
 				export VIOLA_BATCH_SCOPE_KEY="base+s11"
 				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S11"
 				return 0
 				;;
-			4)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 9 11 abn)
+			5)
+				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 9 10 11 abn)
 				export VIOLA_BATCH_SCOPE_KEY="full"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S09 + S11 + abn"
+				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S09 + S10 + S11 + abn"
 				return 0
 				;;
 		esac
@@ -508,13 +519,224 @@ viola_batch_preflight_s11() {
 	return 0
 }
 
-# 선택된 범위에 따라 S9/S11 사전 확인 수행
+viola_batch_preflight_s10_load_helpers() {
+	if declare -f scen10_cluster_records_from_body >/dev/null 2>&1; then
+		return 0
+	fi
+	local _root="${VL_BATCH_PROJECT_ROOT}"
+	viola_batch_ensure_api_helpers || return 1
+	if ! declare -f call_api_get_v2_with_parsing >/dev/null 2>&1; then
+		# shellcheck disable=SC1091
+		[[ -f "${_root}/scripts/common/vl_http.sh" ]] && source "${_root}/scripts/common/vl_http.sh"
+	fi
+	# shellcheck disable=SC1091
+	[[ -f "${_root}/scripts/common/scenario_common.sh" ]] && source "${_root}/scripts/common/scenario_common.sh"
+	# shellcheck disable=SC1091
+	[[ -f "${_root}/scripts/scenarios/create/scenario_10_create.sh" ]] && source "${_root}/scripts/scenarios/create/scenario_10_create.sh"
+	declare -f scen10_cluster_records_from_body >/dev/null 2>&1
+}
+
+# S10 GPU 클러스터·node·리소스 타입 사전 선택
+viola_batch_preflight_s10() {
+	viola_batch_preflight_s10_load_helpers || return 1
+
+	export VIOLA_BATCH_S10_PREFLIGHT_ACTIVE=1
+	unset VIOLA_BATCH_S10_GPU_CLUSTER_OK VIOLA_BATCH_S10_PREFLIGHT_DONE
+	unset VIOLA_BATCH_S10_CLUSTER_NAME VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME
+	unset VIOLA_BATCH_S10_WORKER_NODE_NAME VIOLA_BATCH_S10_GPU_RESOURCE_TYPE
+
+	echo ""
+	ui_divider thin --color yellow 2>/dev/null || true
+	echo -e "${YELLOW:-}[사전 확인] 시나리오 10 — GPU 클러스터 · Node · 리소스 타입${NC:-}"
+	echo -e "${YELLOW:-} 본 시나리오는 GPU cluster 가 구축되어 있어야 진행할 수 있습니다.${NC:-}"
+	ui_divider thin --color yellow 2>/dev/null || true
+	echo ""
+
+	local _gpu_q
+	echo "  ① GPU cluster가 구축되어 있나요?"
+	read -r -p "      → y/n: " _gpu_q </dev/tty || true
+	echo ""
+	if ! viola_batch_is_yes "$_gpu_q"; then
+		echo -e "${RED:-}❌ 사전 확인: GPU cluster 구축이 확인되지 않았습니다.${NC:-}"
+		unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+		return 1
+	fi
+	export VIOLA_BATCH_S10_GPU_CLUSTER_OK=1
+
+	echo -e "  ${GREEN:-}✓ GPU 클러스터 사전 확인 완료${NC:-}"
+	echo ""
+	echo "  ② GPU 클러스터 · Node · GPU 리소스 타입을 선택합니다."
+	echo ""
+
+	declare -a cluster_ids=()
+	declare -a cluster_names=()
+	declare -a cluster_provider_names=()
+	declare -a cluster_statuses=()
+	declare -a cluster_gpu_used=()
+	declare -a cluster_gpu_statuses=()
+	declare -a cluster_provider_ids=()
+
+	local selected_idx selected_cluster_name selected_cluster_provider_id selected_cluster_provider_name
+
+	export VL_HTTP_OMIT_PROVIDER_HEADERS=1
+	call_api_get_v2_with_parsing "/management/clusters" "클러스터 목록 조회 (배치 사전 확인)"
+	unset VL_HTTP_OMIT_PROVIDER_HEADERS
+
+	local cl_code="$API_PARSE_HTTP_CODE"
+	local cl_body="$API_PARSE_RESPONSE_BODY"
+	local cl_ok
+	cl_ok=$(printf '%s' "$cl_body" | tr -d '\r' | scen10_jq -r '.success // empty' 2>/dev/null)
+
+	if [[ ! "$cl_code" =~ ^(200|201|202)$ || "$cl_ok" != "true" ]]; then
+		echo -e "${RED:-}❌ 클러스터 목록 조회 실패 (HTTP ${cl_code:-?})${NC:-}"
+		unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+		return 1
+	fi
+
+	local rec cid cname pname cstatus gpu_used gpu_status cpid
+	while IFS= read -r rec; do
+		[[ -z "$rec" ]] && continue
+		IFS=$'\x1f' read -r cid cname pname cstatus gpu_used gpu_status cpid <<< "$rec"
+		[[ -z "$cname" || "$cname" == "-" || "$cname" == "null" ]] && continue
+		[[ "$pname" == "null" || -z "$pname" ]] && pname="-"
+		[[ "$cstatus" == "null" || -z "$cstatus" ]] && cstatus="UNKNOWN"
+		[[ "$gpu_used" != "true" ]] && gpu_used="false"
+		[[ "$gpu_status" != "true" ]] && gpu_status="false"
+		[[ "$cpid" == "null" ]] && cpid=""
+		cluster_ids+=("$cid")
+		cluster_names+=("$cname")
+		cluster_provider_names+=("$pname")
+		cluster_statuses+=("$cstatus")
+		cluster_gpu_used+=("$gpu_used")
+		cluster_gpu_statuses+=("$gpu_status")
+		cluster_provider_ids+=("$cpid")
+	done < <(scen10_cluster_records_from_body "$cl_body")
+
+	if [[ ${#cluster_ids[@]} -eq 0 ]]; then
+		echo -e "${RED:-}❌ 조회된 클러스터가 없습니다.${NC:-}"
+		unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+		return 1
+	fi
+
+	echo -e "  📊 총 ${#cluster_ids[@]}개의 클러스터 조회됨"
+	echo ""
+	printf "     %-4s  %-18s  %-16s  %-10s  %-10s  %-12s\n" \
+		"#" "CLUSTER" "PROVIDER" "STATUS" "GPU_USED" "GPU_STATUS"
+	printf "     %-4s  %-18s  %-16s  %-10s  %-10s  %-12s\n" \
+		"---" "------------------" "----------------" "----------" "----------" "------------"
+	local i
+	for i in "${!cluster_ids[@]}"; do
+		printf "     %-4s  %-18s  %-16s  %-10s  %-10s  %-12s\n" \
+			"$((i+1))" \
+			"${cluster_names[$i]}" \
+			"${cluster_provider_names[$i]}" \
+			"${cluster_statuses[$i]}" \
+			"${cluster_gpu_used[$i]}" \
+			"${cluster_gpu_statuses[$i]}"
+	done
+	echo ""
+
+	scen10_interactive_pick_cluster
+	scen10_set_cluster_api_headers "$selected_cluster_provider_id" "$selected_cluster_provider_name"
+	echo ""
+	echo "  ✅ 선택된 클러스터: $selected_cluster_name"
+	echo "     1. providerName: ${cluster_provider_names[$selected_idx]}  |  clusterStatus: ${cluster_statuses[$selected_idx]}"
+	echo "     2. isGpuUsed: ${cluster_gpu_used[$selected_idx]}  |  gpuStatus: ${cluster_gpu_statuses[$selected_idx]}"
+	if [[ -n "$selected_cluster_provider_id" ]]; then
+		echo -e "     3. providerId: $selected_cluster_provider_id"
+	fi
+	echo ""
+
+	export VIOLA_BATCH_S10_CLUSTER_NAME="$selected_cluster_name"
+	export VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID="$selected_cluster_provider_id"
+	export VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME="$selected_cluster_provider_name"
+
+	declare -a node_names=()
+	declare -a node_cluster_names=()
+	declare -a node_statuses=()
+	declare -a node_gpu_used=()
+	declare -a node_roles=()
+
+	scen10_ensure_cluster_api_headers
+	call_api_get_with_parsing "/multi-cluster/nodes" "node 목록 조회 (배치 사전 확인)"
+	local node_code="$API_PARSE_HTTP_CODE"
+	local node_body="$API_PARSE_RESPONSE_BODY"
+	local node_ok
+	node_ok=$(printf '%s' "$node_body" | tr -d '\r' | scen10_jq -r '.success // empty' 2>/dev/null)
+
+	if [[ ! "$node_code" =~ ^(200|201|202)$ || "$node_ok" != "true" ]]; then
+		echo -e "${RED:-}❌ node 목록 조회 실패 (HTTP ${node_code:-?})${NC:-}"
+		unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+		return 1
+	fi
+
+	local nrec nname ncluster nstatus ngpu nrole
+	while IFS= read -r nrec; do
+		[[ -z "$nrec" ]] && continue
+		IFS=$'\x1f' read -r nname ncluster nstatus ngpu nrole <<< "$nrec"
+		[[ -z "$nname" || "$nname" == "-" || "$nname" == "null" ]] && continue
+		[[ "$nstatus" == "null" || -z "$nstatus" ]] && nstatus="UNKNOWN"
+		[[ "$ngpu" != "true" ]] && ngpu="false"
+		[[ "$nrole" == "null" || -z "$nrole" ]] && nrole="-"
+		node_names+=("$nname")
+		node_cluster_names+=("$ncluster")
+		node_statuses+=("$nstatus")
+		node_gpu_used+=("$ngpu")
+		node_roles+=("$nrole")
+	done < <(scen10_node_records_from_body "$node_body" "$selected_cluster_name")
+
+	if [[ ${#node_names[@]} -eq 0 ]]; then
+		echo -e "${RED:-}❌ 클러스터 '${selected_cluster_name}'에 조회된 node가 없습니다.${NC:-}"
+		unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+		return 1
+	fi
+
+	echo -e "\n  🖥️  클러스터: $selected_cluster_name"
+	echo "  📊 총 ${#node_names[@]}개의 node 조회됨"
+	echo ""
+	printf "     %-4s  %-32s  %-10s  %-10s  %-20s\n" \
+		"#" "NODE" "STATUS" "GPU_USED" "ROLE"
+	printf "     %-4s  %-32s  %-10s  %-10s  %-20s\n" \
+		"---" "--------------------------------" "----------" "----------" "--------------------"
+	for i in "${!node_names[@]}"; do
+		printf "     %-4s  %-32s  %-10s  %-10s  %-20s\n" \
+			"$((i+1))" \
+			"${node_names[$i]}" \
+			"${node_statuses[$i]}" \
+			"${node_gpu_used[$i]}" \
+			"${node_roles[$i]}"
+	done
+	echo ""
+
+	scen10_interactive_pick_node
+	export VIOLA_BATCH_S10_WORKER_NODE_NAME="${WORKER_NODE_NAME:-}"
+
+	unset VIOLA_BATCH_S10_GPU_RESOURCE_TYPE
+	scen10_prompt_gpu_resource_type
+	export VIOLA_BATCH_S10_GPU_RESOURCE_TYPE="${GPU_RESOURCE_TYPE:-}"
+
+	export VIOLA_BATCH_S10_PREFLIGHT_DONE=1
+	unset VIOLA_BATCH_S10_PREFLIGHT_ACTIVE
+	if declare -f viola_batch_clear_s10_runtime_leaks >/dev/null 2>&1; then
+		viola_batch_clear_s10_runtime_leaks
+	fi
+	echo -e "  ${GREEN:-}✓ S10 GPU 클러스터 · Node · 리소스 타입 사전 확인 완료${NC:-}"
+	echo ""
+	return 0
+}
+
+# 선택된 범위에 따라 S9/S10/S11 사전 확인 수행
 viola_batch_run_preflight_for_scope() {
 	local _n
 	for _n in "${VL_BATCH_CREATE_ORDER[@]}"; do
 		case "$_n" in
 			9)
 				if ! viola_batch_preflight_s9; then
+					return 1
+				fi
+				;;
+			10)
+				if ! viola_batch_preflight_s10; then
 					return 1
 				fi
 				;;

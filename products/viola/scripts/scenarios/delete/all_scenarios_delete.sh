@@ -90,30 +90,30 @@ run_all_scenarios_delete() {
     declare -a failed_http_codes=()
     declare -a failed_messages=()
     
-    echo "📋 ids.env 및 backup 파일들에서 리소스 정보 수집 중..."
+    echo "📋 ids.env 에서 리소스 정보 수집 중..."
     
     # ids.env 파일들에서 리소스 정보 수집 (전역 배열)
     declare -a all_resources=()
     
-    # 현재 ids.env 파일 처리
-    if [[ -f "config/ids/ids.env" ]]; then
-        echo "📁 현재 ids.env 파일 처리 중..."
-        collect_resources_from_file "config/ids/ids.env" "현재" "$log_file"
-    fi
-    
-    # backup 파일들 처리
-    local backup_files=$(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort)
-    if [[ -n "$backup_files" ]]; then
-        echo "📁 backup 파일들 처리 중..."
-        while IFS= read -r backup_file; do
-            if [[ -f "$backup_file" ]]; then
-                local backup_timestamp=$(basename "$backup_file" | sed 's/ids.env.backup.//')
-                echo "   - $(basename "$backup_file") (생성시간: $backup_timestamp)"
-                collect_resources_from_file "$backup_file" "backup-$backup_timestamp" "$log_file"
-            fi
-        done <<< "$backup_files"
+    local ids_env_path="config/ids/ids.env"
+    local ids_context_path=""
+    if [[ -f "$ids_env_path" ]]; then
+        ids_context_path="$ids_env_path"
+        echo "📁 현재 ids.env 만 삭제 대상으로 사용합니다."
+        collect_resources_from_file "$ids_env_path" "ids.env (현재 run)" "$log_file"
     else
-        echo "📁 backup 파일이 없습니다."
+        local latest_backup=""
+        latest_backup=$(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort | tail -n 1)
+        if [[ -n "$latest_backup" && -f "$latest_backup" ]]; then
+            ids_context_path="$latest_backup"
+            local backup_timestamp
+            backup_timestamp=$(basename "$latest_backup" | sed 's/ids.env.backup.//')
+            echo "📁 ids.env 없음 — 가장 최근 backup 만 사용합니다."
+            echo "   - $(basename "$latest_backup") (생성시간: $backup_timestamp)"
+            collect_resources_from_file "$latest_backup" "ids.env.backup.${backup_timestamp} (이전 run)" "$log_file"
+        else
+            echo "📁 ids.env 및 backup 파일이 없습니다."
+        fi
     fi
     
     if [[ ${#all_resources[@]} -eq 0 ]]; then
@@ -132,7 +132,7 @@ run_all_scenarios_delete() {
         return 0
     fi
     
-    # type:name 기준 중복 제거 (ids.env + backup 에 동일 리소스가 두 번 수집되는 경우)
+    # type:name 기준 중복 제거 (동일 파일 내 중복 라인)
     declare -A _all_delete_seen=()
     local -a _all_delete_deduped=()
     local _ri _key
@@ -143,6 +143,13 @@ run_all_scenarios_delete() {
         _all_delete_deduped+=("$_ri")
     done
     all_resources=("${_all_delete_deduped[@]}")
+
+    if [[ -n "$ids_context_path" && -f "$ids_context_path" ]]; then
+        # shellcheck source=/dev/null
+        source "$ids_context_path"
+        [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+        [[ -n "${RESOURCE_PREFIX_NAME:-}" ]] && echo "   - run prefix: $RESOURCE_PREFIX_NAME"
+    fi
 
     total_resources=${#all_resources[@]}
     echo "📊 총 $total_resources 개의 리소스를 발견했습니다."
@@ -196,13 +203,6 @@ run_all_scenarios_delete() {
     # 우선순위에 따라 병합 (시나리오 9 삭제 순서와 동일, Namespace는 가장 마지막)
     all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_8[@]}" "${priority_9[@]}")
 
-    # ids.env — 시나리오 10 GPU Pod 삭제 시 NAMESPACE·provider 헤더용
-    if [[ -f "config/ids/ids.env" ]]; then
-        # shellcheck source=/dev/null
-        source "config/ids/ids.env"
-        [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
-    fi
-    
     # 리소스 삭제 실행
     echo ""
     echo "▶ 리소스 삭제"
@@ -336,6 +336,12 @@ all_delete_apply_s10_api_headers() {
     [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
     export X_PROVIDER_ID="${S10_PROVIDER_NAME:-$X_PROVIDER_ID}"
     scen10_delete_set_cluster_api_headers "${S10_PROVIDER_NAME:-}" "${S10_CLUSTER_PROVIDER_NAME:-}"
+}
+
+# 시나리오 10 GPU namespace (bqa-s10-*-gpu-ns)
+all_delete_is_s10_gpu_namespace() {
+    local ns="${1:-}"
+    [[ "$ns" == bqa-s10-*-gpu-ns ]]
 }
 
 # StorageClass 목록 조회 → 삭제 대상 선택 (0: 건너뛰기)
@@ -655,9 +661,9 @@ collect_resources_from_file() {
         esac
         
         if [[ -n "$resource_type" ]]; then
-            # 리소스 정보를 배열에 추가 (형식: "리소스타입:리소스이름|출처파일")
+            # 리소스 정보를 배열에 추가 (형식: "리소스타입:리소스이름|출처")
             all_resources+=("$resource_type:$resource_name|$source_label")
-            echo "     - 발견: $resource_type ($resource_name)"
+            echo "     - 발견: $resource_type ($resource_name)  ← $source_label"
         fi
     done < "$file_path"
 }
@@ -673,20 +679,29 @@ delete_resource_from_k8s() {
     fi
 
     # 시나리오 10: GPU Pod·gpu-ns Namespace — provider 헤더 + multi-cluster namespace DELETE
-    if all_delete_is_s10_context \
-        && { { [[ "$resource_type" == "Pod" && "$resource_name" == "${POD_NAME:-}" ]] \
-            || [[ "$resource_type" == "Namespace" && "$resource_name" == "${NAMESPACE_NAME:-}" ]]; } }; then
-        all_delete_apply_s10_api_headers
-        if [[ "$resource_type" == "Namespace" ]]; then
-            delete_s10_namespace_multi_cluster "$step_name"
+    if all_delete_is_s10_context; then
+		if [[ "$resource_type" == "Namespace" ]] && all_delete_is_s10_gpu_namespace "$resource_name"; then
+			export NAMESPACE="$resource_name"
+			all_delete_apply_s10_api_headers
+			export VL_CLEANUP_TREAT_NOT_FOUND_AS_OK=1
+			delete_s10_namespace_multi_cluster "$step_name"
+			local _s10_rc=$?
+			unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
+            if [[ "$_s10_rc" -ne 0 && "${LAST_FAILURE_MESSAGE:-}" == *"Resource not found"* ]]; then
+                echo -e "  ${YELLOW}⏭️  이미 삭제됨: Namespace (${resource_name})${NC}"
+                _s10_rc=0
+            fi
+            scen10_delete_clear_cluster_api_headers
+            [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+            return "$_s10_rc"
+        fi
+        if [[ "$resource_type" == "Pod" && "$resource_name" == "${POD_NAME:-}" ]]; then
+            all_delete_apply_s10_api_headers
+            delete_single_resource "$resource_type" "$resource_name" "$step_name"
             local _s10_rc=$?
             scen10_delete_clear_cluster_api_headers
             return "$_s10_rc"
         fi
-        delete_single_resource "$resource_type" "$resource_name" "$step_name"
-        local _s10_rc=$?
-        scen10_delete_clear_cluster_api_headers
-        return "$_s10_rc"
     fi
     
     # 공통 엔드포인트가 있으면 scenario_common.delete_single_resource 사용 (재시도·실패 기록 포함)

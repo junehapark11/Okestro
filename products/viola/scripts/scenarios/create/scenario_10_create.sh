@@ -156,6 +156,13 @@ scen10_set_image_repo_from_image_a() {
 
 # GPU 리소스 타입 선택 → GPU_RESOURCE_TYPE export
 scen10_prompt_gpu_resource_type() {
+	if [[ -n "${VIOLA_BATCH_S10_GPU_RESOURCE_TYPE:-}" ]]; then
+		export GPU_RESOURCE_TYPE="${VIOLA_BATCH_S10_GPU_RESOURCE_TYPE}"
+		echo ""
+		echo "  ✅ GPU_RESOURCE_TYPE: $GPU_RESOURCE_TYPE (배치 사전 확인)"
+		return 0
+	fi
+
 	declare -a gpu_resource_options=(
 		"nvidia.com/gpu"
 		"nvidia.com/mig-1g.5gb"
@@ -284,6 +291,109 @@ scenario_10_confirm_gpu_cluster_prereq() {
 	return 1
 }
 
+# cluster_ids 등 배열이 채워진 뒤 사용자가 클러스터 번호 선택
+# 설정: selected_idx, selected_cluster_name, selected_cluster_provider_id, selected_cluster_provider_name
+scen10_interactive_pick_cluster() {
+	local cl_choice=""
+	while true; do
+		read -r -p "  >> 클러스터를 선택하세요 (번호 입력): " cl_choice </dev/tty || true
+		cl_choice=$(printf "%s" "$cl_choice" | tr -d '[:space:]')
+		if [[ "$cl_choice" =~ ^[0-9]+$ ]] && (( cl_choice >= 1 && cl_choice <= ${#cluster_ids[@]} )); then
+			break
+		fi
+		echo "  ⚠️  올바른 번호를 입력하세요 (1 ~ ${#cluster_ids[@]})"
+	done
+
+	selected_idx=$(( cl_choice - 1 ))
+	selected_cluster_name="${cluster_names[$selected_idx]}"
+	selected_cluster_provider_id="${cluster_provider_ids[$selected_idx]}"
+	selected_cluster_provider_name="${cluster_provider_names[$selected_idx]}"
+	if [[ "$selected_cluster_provider_name" == "-" || -z "$selected_cluster_provider_name" ]]; then
+		selected_cluster_provider_name="$selected_cluster_name"
+	fi
+}
+
+scen10_apply_cluster_selection() {
+	local idx="${1:-$selected_idx}"
+	scen10_set_cluster_api_headers "$selected_cluster_provider_id" "$selected_cluster_provider_name"
+	if declare -f save_resource_id >/dev/null 2>&1; then
+		[[ -n "$selected_cluster_provider_id" ]] && save_resource_id "S10_PROVIDER" "$selected_cluster_provider_id"
+		[[ -n "$selected_cluster_provider_name" ]] && save_resource_id "S10_CLUSTER_PROVIDER" "$selected_cluster_provider_name"
+		[[ -n "$selected_cluster_name" ]] && save_resource_id "S10_CLUSTER" "$selected_cluster_name"
+	fi
+	echo ""
+	echo "  ✅ 선택된 클러스터: $selected_cluster_name"
+	echo "     1. providerName: ${cluster_provider_names[$idx]}  |  clusterStatus: ${cluster_statuses[$idx]}"
+	echo "     2. isGpuUsed: ${cluster_gpu_used[$idx]}  |  gpuStatus: ${cluster_gpu_statuses[$idx]}"
+	if [[ -n "$selected_cluster_provider_id" ]]; then
+		echo -e "     3. providerId: $selected_cluster_provider_id\n"
+		echo "     →  X-Provider-Id=$selected_cluster_provider_id"
+		echo "        X-Provider-Name=$selected_cluster_provider_name"
+	else
+		echo -e "     providerId: 없음 (후속 API 호출 시 X-Provider-Id 미설정)\n"
+		scen10_clear_cluster_api_headers
+	fi
+}
+
+scen10_apply_batch_cluster_selection() {
+	selected_cluster_name="${VIOLA_BATCH_S10_CLUSTER_NAME:-}"
+	selected_cluster_provider_id="${VIOLA_BATCH_S10_CLUSTER_PROVIDER_ID:-}"
+	selected_cluster_provider_name="${VIOLA_BATCH_S10_CLUSTER_PROVIDER_NAME:-}"
+	local idx=-1 i
+	for i in "${!cluster_names[@]}"; do
+		if [[ "${cluster_names[$i]}" == "$selected_cluster_name" ]]; then
+			idx=$i
+			break
+		fi
+	done
+	if [[ "$idx" -lt 0 ]]; then
+		echo "  ⚠️  배치 사전 확인 클러스터(${selected_cluster_name})를 목록에서 찾을 수 없습니다."
+		return 1
+	fi
+	selected_idx=$idx
+	scen10_apply_cluster_selection "$idx"
+	echo "     (배치 사전 확인)"
+	return 0
+}
+
+# node_names 등 배열이 채워진 뒤 사용자가 node 번호 선택 → WORKER_NODE_NAME export
+scen10_interactive_pick_node() {
+	local node_choice=""
+	while true; do
+		read -r -p "  >> node를 선택하세요 (번호 입력): " node_choice </dev/tty || true
+		node_choice=$(printf "%s" "$node_choice" | tr -d '[:space:]')
+		if [[ "$node_choice" =~ ^[0-9]+$ ]] && (( node_choice >= 1 && node_choice <= ${#node_names[@]} )); then
+			break
+		fi
+		echo "  ⚠️  올바른 번호를 입력하세요 (1 ~ ${#node_names[@]})"
+	done
+
+	local selected_node_idx=$(( node_choice - 1 ))
+	export WORKER_NODE_NAME="${node_names[$selected_node_idx]}"
+	if declare -f save_resource_id >/dev/null 2>&1 && [[ "${VIOLA_BATCH_S10_PREFLIGHT_ACTIVE:-}" != "1" ]]; then
+		save_resource_id "WORKER_NODE" "$WORKER_NODE_NAME"
+	fi
+	echo ""
+	echo "  ✅ 선택된 node: $WORKER_NODE_NAME"
+	echo "    >> WORKER_NODE_NAME: $WORKER_NODE_NAME"
+	echo "       status: ${node_statuses[$selected_node_idx]}  |  isGpuUsed: ${node_gpu_used[$selected_node_idx]}  |  role: ${node_roles[$selected_node_idx]}"
+}
+
+scen10_apply_batch_node_selection() {
+	export WORKER_NODE_NAME="${VIOLA_BATCH_S10_WORKER_NODE_NAME:-}"
+	if [[ -z "$WORKER_NODE_NAME" ]]; then
+		echo "  ⚠️  배치 사전 확인 WORKER_NODE_NAME 이 비어 있습니다."
+		return 1
+	fi
+	if declare -f save_resource_id >/dev/null 2>&1; then
+		save_resource_id "WORKER_NODE" "$WORKER_NODE_NAME"
+	fi
+	echo ""
+	echo "  ✅ 선택된 node: $WORKER_NODE_NAME"
+	echo "    >> WORKER_NODE_NAME: $WORKER_NODE_NAME (배치 사전 확인)"
+	return 0
+}
+
 # =============================================================================
 # 시나리오 10: GPU 사용하는 Pod 부하 확인 (Create)
 # =============================================================================
@@ -386,38 +496,19 @@ scenario_10_gpu_pod_load_create() {
 		done
 		echo ""
 
-		local cl_choice=""
-		while true; do
-			read -r -p "  >> 클러스터를 선택하세요 (번호 입력): " cl_choice
-			cl_choice=$(printf "%s" "$cl_choice" | tr -d '[:space:]')
-			if [[ "$cl_choice" =~ ^[0-9]+$ ]] && (( cl_choice >= 1 && cl_choice <= ${#cluster_ids[@]} )); then
-				break
+		if [[ "${VIOLA_BATCH_S10_PREFLIGHT_DONE:-}" == "1" ]]; then
+			if ! scen10_apply_batch_cluster_selection; then
+				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$cl_code" "Batch cluster not found" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+				record_failure "$step_name" "$cl_code" "Batch cluster not found"
+				vl_log_step_fail "$step_name" "$cl_code" "Batch cluster not found"
+				((failure_count++))
+				viola_tc_report_finish
+				end_logging
+				return 1
 			fi
-			echo "  ⚠️  올바른 번호를 입력하세요 (1 ~ ${#cluster_ids[@]})"
-		done
-
-		local selected_idx=$(( cl_choice - 1 ))
-		local selected_cluster_name="${cluster_names[$selected_idx]}"
-		local selected_cluster_provider_id="${cluster_provider_ids[$selected_idx]}"
-		local selected_cluster_provider_name="${cluster_provider_names[$selected_idx]}"
-		if [[ "$selected_cluster_provider_name" == "-" || -z "$selected_cluster_provider_name" ]]; then
-			selected_cluster_provider_name="$selected_cluster_name"
-		fi
-		scen10_set_cluster_api_headers "$selected_cluster_provider_id" "$selected_cluster_provider_name"
-		[[ -n "$selected_cluster_provider_id" ]] && save_resource_id "S10_PROVIDER" "$selected_cluster_provider_id"
-		[[ -n "$selected_cluster_provider_name" ]] && save_resource_id "S10_CLUSTER_PROVIDER" "$selected_cluster_provider_name"
-		[[ -n "$selected_cluster_name" ]] && save_resource_id "S10_CLUSTER" "$selected_cluster_name"
-		echo ""
-		echo "  ✅ 선택된 클러스터: $selected_cluster_name"
-		echo "     1. providerName: ${cluster_provider_names[$selected_idx]}  |  clusterStatus: ${cluster_statuses[$selected_idx]}"
-		echo "     2. isGpuUsed: ${cluster_gpu_used[$selected_idx]}  |  gpuStatus: ${cluster_gpu_statuses[$selected_idx]}"
-		if [[ -n "$selected_cluster_provider_id" ]]; then
-			echo -e "     3. providerId: $selected_cluster_provider_id\n"
-			echo "     →  X-Provider-Id=$selected_cluster_provider_id"
-			echo "        X-Provider-Name=$selected_cluster_provider_name"
 		else
-			echo -e "     providerId: 없음 (후속 API 호출 시 X-Provider-Id 미설정)\n"
-			scen10_clear_cluster_api_headers
+			scen10_interactive_pick_cluster
+			scen10_apply_cluster_selection
 		fi
 
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$cl_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
@@ -634,29 +725,23 @@ scenario_10_gpu_pod_load_create() {
 			done
 			echo ""
 
-			local node_choice=""
-			while true; do
-				read -r -p "  >> node를 선택하세요 (번호 입력): " node_choice
-				node_choice=$(printf "%s" "$node_choice" | tr -d '[:space:]')
-				if [[ "$node_choice" =~ ^[0-9]+$ ]] && (( node_choice >= 1 && node_choice <= ${#node_names[@]} )); then
-					break
+			if [[ "${VIOLA_BATCH_S10_PREFLIGHT_DONE:-}" == "1" ]]; then
+				if ! scen10_apply_batch_node_selection; then
+					stage3_ok=false
+					record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$node_code" "Batch node not set" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+					record_failure "$step_name" "$node_code" "Batch node not set"
+					vl_log_step_fail "$step_name" "$node_code" "Batch node not set"
+					((failure_count++))
 				fi
-				echo "  ⚠️  올바른 번호를 입력하세요 (1 ~ ${#node_names[@]})"
-			done
+			else
+				scen10_interactive_pick_node
+			fi
 
-			local selected_node_idx=$(( node_choice - 1 ))
-			local selected_node_name="${node_names[$selected_node_idx]}"
-			export WORKER_NODE_NAME="$selected_node_name"
-			save_resource_id "WORKER_NODE" "$WORKER_NODE_NAME"
-
-			echo ""
-			echo "  ✅ 선택된 node: $selected_node_name"
-			echo "    >> WORKER_NODE_NAME: $WORKER_NODE_NAME"
-			echo "       status: ${node_statuses[$selected_node_idx]}  |  isGpuUsed: ${node_gpu_used[$selected_node_idx]}  |  role: ${node_roles[$selected_node_idx]}"
-
-			record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$node_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			vl_log_step_pass "$step_name"
-			((success_count++))
+			if [[ "$stage3_ok" == true ]]; then
+				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$node_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+				vl_log_step_pass "$step_name"
+				((success_count++))
+			fi
 		fi
 	else
 		stage3_ok=false
@@ -830,6 +915,16 @@ scenario_10_gpu_pod_load_create() {
 		fi
 	fi
 	vl_log_phase_sep
+
+	# =============================================================================
+	# 5. UI 확인 (부하 후 GPU graph)
+	# =============================================================================
+
+	echo " 5. Viola UI 화면을 확인해주세요"
+	echo "  - (INT-VLA-110) 부하 후, graph 확인1 - 대시보드 > GPU cluster 대시보드 확인"
+	echo "  - (INT-VLA-111) 부하 후, graph 확인2 - GPU Pod 대시보드 확인"
+	echo "  - (INT-VLA-112) 부하 후, graph 확인3 - GPU 대시보드 확인"
+	echo ""
 
 	# =============================================================================
 	# 시나리오 종료 및 요약
