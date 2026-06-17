@@ -1,30 +1,29 @@
 #!/bin/bash
-# CEPH (SDS+) bootstrap·진입 — 메뉴는 menu/ceph_menu.sh, 시나리오는 ceph_*.sh (추후 create/delete/)
+# CEPH (SDS+) bootstrap — menu/ceph_menu.sh, 시나리오 ceph_*.sh
 
 export CEPH_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CEPH_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_DIR")")}"
-LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
+CEPH_ROOT="$(cd "$(dirname "$CEPH_SCRIPT_DIR")/.." && pwd)"
 CEPH_MENU_DIR="${CEPH_MENU_DIR:-$CEPH_SCRIPT_DIR/menu}"
-# PR5-B: create/delete 시나리오 분리 시 사용 예정
 CEPH_CREATE_DIR="${CEPH_CREATE_DIR:-$CEPH_SCRIPT_DIR/create}"
 CEPH_DELETE_DIR="${CEPH_DELETE_DIR:-$CEPH_SCRIPT_DIR/delete}"
-export CEPH_ROOT CEPH_MENU_DIR CEPH_CREATE_DIR CEPH_DELETE_DIR
+LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
+CEPH_LIB="${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"
 
-_ceph_lib() { printf '%s' "${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"; }
-
-_CEPH_LIB="$(_ceph_lib)"
-if [[ -f "$_CEPH_LIB/logger.sh" ]]; then
-  # shellcheck source=/dev/null
-  source "$_CEPH_LIB/logger.sh"
-fi
-unset _CEPH_LIB
-
-export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}"
+export CEPH_ROOT PROJECT_ROOT="$CEPH_ROOT" CEPH_MENU_DIR CEPH_CREATE_DIR CEPH_DELETE_DIR
+CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
+export CEPH_COMMON_DIR
+export TOKEN_ENV_FILE="$CEPH_ROOT/config/env.sh" ENV_FILE="$CEPH_ROOT/config/env.sh"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
-export TOKEN_CLI="${TOKEN_CLI:-$(_ceph_lib)/token_cli.sh}"
+export TOKEN_CLI="${TOKEN_CLI:-$CEPH_LIB/token_cli.sh}"
 
-# 토큰 데몬 종료 — 시작은 main.sh _cb_contrabass_start_token_daemon_if_needed (TOKEN_PID_FILE=ceph)
+# shellcheck source=/dev/null
+[[ -f "$CEPH_LIB/logger.sh" ]] && source "$CEPH_LIB/logger.sh"
+# shellcheck source=/dev/null
+[[ -f "$CEPH_LIB/ui.sh" ]] && source "$CEPH_LIB/ui.sh"
+: "${CYAN:=}${NC:=}${PURPLE:=}${BOLD:=}${LIGHT_CYAN:=}${BLUE:=}${YELLOW:=}"
+
+# main.sh 종료 시 Ceph 토큰 데몬 정리
 stop_ceph_token_daemon() {
   if [[ -z "${TOKEN_REFRESH_PID:-}" ]] && [[ -f "$LOG_ROOT/token_daemon_ceph.pid" ]]; then
     TOKEN_REFRESH_PID=$(cat "$LOG_ROOT/token_daemon_ceph.pid" 2>/dev/null)
@@ -32,61 +31,62 @@ stop_ceph_token_daemon() {
   stop_token_daemon "$LOG_ROOT" "token_cli.sh daemon"
 }
 
-if [[ -f "$(_ceph_lib)/ui.sh" ]]; then
+# env.sh 재로드 (메뉴 루프: [21] 환경 설정 반영)
+_ceph_reload_env() {
   # shellcheck source=/dev/null
-  source "$(_ceph_lib)/ui.sh"
-fi
-: "${CYAN:=}${NC:=}${PURPLE:=}${BOLD:=}${LIGHT_CYAN:=}${BLUE:=}${YELLOW:=}"
+  source "$TOKEN_ENV_FILE"
+  export DOMAIN="${CEPH_DOMAIN:-$DOMAIN}"
+}
 
-# 진입: env·ceph_* 로드 후 메인 루프. CEPH_PROVIDER_ID 없으면 안내 후 return 1
+# CEPH_PROVIDER_ID 미설정 시 안내
+_ceph_require_provider() {
+  [[ -n "${CEPH_PROVIDER_ID:-}" ]] && return 0
+  clear
+  print_header
+  echo ""
+  echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
+  echo ""
+  echo "   환경 설정에서 연결/인증·테스트 환경(Provider)을 완료해 주세요."
+  echo "   → 상위 메뉴: CEPH (SDS+) ｜ [1] 연결/인증 ｜ [2] 테스트 환경 ｜ [3] 현재 설정으로 계속"
+  echo ""
+  _ceph_press_enter
+  return 1
+}
+
+# 시나리오·공통 모듈 일괄 source
+_ceph_load_scenarios() {
+  local f
+  for f in \
+    "$CEPH_SCRIPT_DIR/ceph_common.sh" \
+    "$CEPH_CREATE_DIR/ceph_create_service.sh" \
+    "$CEPH_CREATE_DIR/ceph_create_cluster.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_service.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_cluster.sh" \
+    "$CEPH_CREATE_DIR/ceph_create_block.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_block.sh" \
+    "$CEPH_SCRIPT_DIR/ceph_object.sh" \
+    "$CEPH_SCRIPT_DIR/ceph_file.sh"
+  do
+    # shellcheck source=/dev/null
+    [[ -f "$f" ]] && source "$f" 2>/dev/null || true
+  done
+}
+
 ceph_main() {
   # shellcheck source=/dev/null
   [[ -f "$CEPH_MENU_DIR/ceph_menu.sh" ]] && source "$CEPH_MENU_DIR/ceph_menu.sh"
 
+  _ceph_reload_env
+  _ceph_require_provider || return 1
+
+  _ceph_load_scenarios
   # shellcheck source=/dev/null
-  source "$CEPH_ROOT/config/env.sh"
-
-  if [[ -z "${CEPH_PROVIDER_ID:-}" ]]; then
-    clear
-    print_header
-    echo ""
-    echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
-    echo ""
-    echo "   환경 설정에서 연결/인증·테스트 환경(Provider)을 완료해 주세요."
-    echo "   → 상위 메뉴: CEPH (SDS+) ｜ [1] 연결/인증 ｜ [2] 테스트 환경 ｜ [3] 현재 설정으로 계속"
-    echo ""
-    _ceph_press_enter
-    return 1
-  fi
-
-  # env·DOMAIN·Ceph API용 PROVIDER_ID 별칭은 ceph_common.sh 에서 처리
-  # shellcheck source=/dev/null
-  source "$CEPH_SCRIPT_DIR/ceph_common.sh" 2>/dev/null || true
-  source "$CEPH_SCRIPT_DIR/ceph_cluster.sh" 2>/dev/null || true
-  source "$CEPH_CREATE_DIR/ceph_create_service.sh" 2>/dev/null || true
-  source "$CEPH_DELETE_DIR/ceph_delete_service.sh" 2>/dev/null || true
-  source "$CEPH_SCRIPT_DIR/ceph_block.sh" 2>/dev/null || true
-  source "$CEPH_SCRIPT_DIR/ceph_object.sh" 2>/dev/null || true
-  source "$CEPH_SCRIPT_DIR/ceph_file.sh" 2>/dev/null || true
-
-  _ceph_ensure_ids_env
+  [[ -f "$CEPH_COMMON_DIR/cb_ids_manager.sh" ]] && source "$CEPH_COMMON_DIR/cb_ids_manager.sh"
   cb_ids_env_bootstrap_at_entry "$CEPH_ROOT" "ids.ceph.env"
-  # ids 빈 export가 env.sh(CEPH_PROVIDER_ID 등)를 덮지 않도록 재적용 (Contrabass cb_main 동일)
-  if [[ -f "${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}" ]]; then
-    # shellcheck source=/dev/null
-    source "${TOKEN_ENV_FILE:-$CEPH_ROOT/config/env.sh}"
-    export DOMAIN="${CEPH_DOMAIN:-$DOMAIN}"
-    if declare -f ceph_apply_runtime_provider_alias &>/dev/null; then
-      ceph_apply_runtime_provider_alias
-    fi
-  fi
 
-  # 메인 메뉴 루프 (Contrabass cb_main.contrabass_main 과 동일 층)
   while true; do
     clear
-    # shellcheck source=/dev/null
-    source "$CEPH_ROOT/config/env.sh"
-    export DOMAIN="${CEPH_DOMAIN:-$DOMAIN}"
+    _ceph_reload_env
     print_header
     _ceph_menu_title_line "메인 메뉴"
     _ceph_print_current_env
@@ -129,18 +129,9 @@ ceph_main() {
     done
 
     case "$choice" in
-      1)
-        create_menu
-        [[ $? -eq 100 ]] && return 100
-        ;;
-      2)
-        delete_menu
-        [[ $? -eq 100 ]] && return 100
-        ;;
-      21|22|23|24)
-        _ceph_submenu_admin_dispatch "$choice"
-        [[ $? -eq 100 ]] && return 100
-        ;;
+      1) create_menu; [[ $? -eq 100 ]] && return 100 ;;
+      2) delete_menu; [[ $? -eq 100 ]] && return 100 ;;
+      21|22|23|24) _ceph_submenu_admin_dispatch "$choice"; [[ $? -eq 100 ]] && return 100 ;;
       9) return 1 ;;
       0) _ceph_exit_test ;;
     esac

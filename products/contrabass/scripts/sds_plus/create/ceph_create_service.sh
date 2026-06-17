@@ -1,5 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) cluster service 생성 — NFS, MDS (/cluster/service)
+# CEPH (SDS+) Management 생성 — NFS, MDS (POST /cluster/service)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -20,6 +20,11 @@ CEPH_CREATE_TITLE_SERVICE="${CEPH_CREATE_TITLE_SERVICE:-Service 리소스 생성
 
 create_service_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
+  local total=0 success=0 fail=0 skip=0
+  local -a failed_steps=()
+  local TS prefix placement_json
+  local NFS_SERVICE_ID NFS_SERVICE_NAME MDS_SERVICE_ID MDS_SERVICE_NAME
+
   script_start_time=$(date +%s)
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
   TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -27,11 +32,8 @@ create_service_resources() {
 
   ceph_step_log_begin "$LOG_FILE"
 
-  local total=0 success=0 fail=0 skip=0
-  local -a failed_steps=()
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
-  # Service 생성 리소스 이름 (POST 요청용)
   NFS_SERVICE_ID="${prefix}nfs-${TS}"
   NFS_SERVICE_NAME="nfs.${NFS_SERVICE_ID}"
   MDS_SERVICE_ID="${prefix}mds-${TS}"
@@ -39,8 +41,16 @@ create_service_resources() {
 
   ceph_step_source_try_step
 
+  placement_json=$("$JQ_CMD" -c -n --arg csv "${CEPH_SELECTED_HOSTS:-}" \
+    'if $csv == "" then {count:"1"}
+     else ($csv | split(",") | map(select(length > 0))) as $h
+     | if ($h | length) > 0 then {count:"1", hosts: $h} else {count:"1"} end
+     end')
+
   local _ceph_svc_ids_header_done=0
-  _ceph_svc_append_ids_exports() {
+
+  # 단계 성공 시 ids.ceph.env Management 섹션에 append
+  _ceph_svc_append_ids() {
     [[ -n "${IDS_FILE:-}" ]] || return 0
     local var _v
     mkdir -p "$(dirname "$IDS_FILE")"
@@ -57,23 +67,22 @@ create_service_resources() {
     done
   }
 
-  _ceph_svc_create_nfs() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-}"
+  # $1=serviceType $2=serviceId $3=serviceName $4=ids export 변수명
+  _ceph_svc_create_one() {
+    local svc_type="$1" svc_id="$2" svc_name="$3" ids_var="$4"
+    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
       -d '{
       "serviceSpec": {
-        "serviceType": "nfs",
+        "serviceType": "'"$svc_type"'",
         "unmanaged": false,
-        "placement": {
-          "count": "1"
-        },
-        "serviceId": "'"$NFS_SERVICE_ID"'"
+        "placement": '"$placement_json"',
+        "serviceId": "'"$svc_id"'"
       },
-      "serviceName": "'"$NFS_SERVICE_NAME"'"
+      "serviceName": "'"$svc_name"'"
     }'; then
       cb_step_fail_after_safe_curl "$resp"
       return 1
@@ -86,53 +95,34 @@ create_service_resources() {
       return 1
     fi
 
-    MGMT_NFS_SERVICE_NAME="$NFS_SERVICE_NAME"
-    _ceph_svc_append_ids_exports MGMT_NFS_SERVICE_NAME
+    printf -v "$ids_var" '%s' "$svc_name"
+    _ceph_svc_append_ids "$ids_var"
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Service ID" "$NFS_SERVICE_ID" "Service Name" "$NFS_SERVICE_NAME"
+      "Service ID" "$svc_id" "Service Name" "$svc_name"
     return 0
   }
 
+  _ceph_svc_create_nfs() {
+    _ceph_svc_create_one nfs "$NFS_SERVICE_ID" "$NFS_SERVICE_NAME" MGMT_NFS_SERVICE_NAME
+  }
+
   _ceph_svc_create_mds() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg
-
-    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
-      -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
-      -d '{
-      "serviceSpec": {
-        "serviceType": "mds",
-        "unmanaged": false,
-        "placement": {
-          "count": "1"
-        },
-        "serviceId": "'"$MDS_SERVICE_ID"'"
-      },
-      "serviceName": "'"$MDS_SERVICE_NAME"'"
-    }'; then
-      cb_step_fail_after_safe_curl "$resp"
-      return 1
-    fi
-
-    rc=$(safe_jq '.returnCode // .status // empty' "$resp")
-    msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    MGMT_MDS_SERVICE_NAME="$MDS_SERVICE_NAME"
-    _ceph_svc_append_ids_exports MGMT_MDS_SERVICE_NAME
-    cb_step_emit_create_result_pass "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Service ID" "$MDS_SERVICE_ID" "Service Name" "$MDS_SERVICE_NAME"
-    return 0
+    _ceph_svc_create_one mds "$MDS_SERVICE_ID" "$MDS_SERVICE_NAME" MGMT_MDS_SERVICE_NAME
   }
 
   echo "▶ ${CEPH_CREATE_TITLE_SERVICE} — ceph_create_service.sh"
   ui_divider thick
+  echo ""
+  local _plc_hosts _plc_count _plc_lw=0
+  local _lbl_hosts="• Placement Hosts" _lbl_count="• Placement Count"
+  _plc_hosts=$("$JQ_CMD" -n -r --argjson p "$placement_json" \
+    'if ($p.hosts? | length) > 0 then $p.hosts | join(", ") else "-" end')
+  _plc_count=$("$JQ_CMD" -n -r --argjson p "$placement_json" '$p.count // "1"')
+  [[ ${#_lbl_hosts} -gt _plc_lw ]] && _plc_lw=${#_lbl_hosts}
+  [[ ${#_lbl_count} -gt _plc_lw ]] && _plc_lw=${#_lbl_count}
+  printf '%-*s : %s\n' "$_plc_lw" "$_lbl_hosts" "$_plc_hosts"
+  printf '%-*s : %s\n' "$_plc_lw" "$_lbl_count" "$_plc_count"
   echo ""
 
   try_step "INT-CEPH-001" "NFS 서비스 생성" _ceph_svc_create_nfs

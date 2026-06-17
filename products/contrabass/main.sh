@@ -375,6 +375,16 @@ _cb_ceph_print_wizard_api_lines() {
     printf '   • %-10s : ' "DOMAIN"
     echo -e "${YELLOW}(not set)${NC}"
   fi
+  if [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
+    local _pname="${CEPH_PROVIDER_NAME:-$CEPH_PROVIDER_ID}"
+    if [[ -n "${CEPH_PROVIDER_NAME:-}" && "$CEPH_PROVIDER_NAME" != "$CEPH_PROVIDER_ID" ]]; then
+      printf '   • %-10s : ' "PROVIDER"
+      echo -e "${PURPLE}${_pname} (${CEPH_PROVIDER_ID})${NC}"
+    else
+      printf '   • %-10s : ' "PROVIDER"
+      echo -e "${PURPLE}${CEPH_PROVIDER_ID}${NC}"
+    fi
+  fi
 }
 
 _cb_ceph_resource_wizard_step_header() {
@@ -386,7 +396,7 @@ _cb_ceph_resource_wizard_step_header() {
   echo ""
   _cb_ceph_print_wizard_api_lines
   echo ""
-  echo "📊 진행률: [${n}/1]"
+  echo "📊 진행률: [${n}/2]"
   echo ""
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
@@ -398,7 +408,7 @@ _cb_ceph_resource_wizard_step_header() {
   echo ""
 }
 
-# CEPH 1/1 Provider 선택 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
+# CEPH 1/2~2/2 Provider·호스트 선택 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
 _run_ceph_select_wizard() {
   export CEPH_ROOT="$PROJECT_ROOT"
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -413,39 +423,85 @@ _run_ceph_select_wizard() {
   source "$CB_MENU_DIR/cb_select_http.inc.sh"
   # shellcheck source=/dev/null
   source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_provider.sh"
+  # shellcheck source=/dev/null
+  source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_host.sh"
 
-  local pvr=0
+  local pvr=0 hsr=0
   while true; do
-    clear
-    print_header
-    _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
-    _cb_ceph_resource_wizard_step_header "1" "공급자 선택"
-    select_ceph_provider
-    pvr=$?
-    if [[ $pvr -eq 2 ]]; then
+    while true; do
+      clear
+      print_header
+      _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+      _cb_ceph_resource_wizard_step_header "1" "공급자 선택"
+      select_ceph_provider
+      pvr=$?
+      if [[ $pvr -eq 2 ]]; then
+        break 2
+      fi
+      if [[ $pvr -eq 3 ]]; then
+        break 2
+      fi
+      if [[ $pvr -ne 0 ]]; then
+        echo "❌ 공급자 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      _write_env_vars_flush \
+        CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID" \
+        CEPH_PROVIDER_NAME "${CEPH_PROVIDER_NAME:-$CEPH_PROVIDER_ID}"
+      _upsert_env_var_in_file "$ENV_FILE" "CEPH_SELECTED_HOSTS" "" "false" || return 1
+      # shellcheck source=/dev/null
+      source "$ENV_FILE"
+      export CEPH_SELECTED_HOSTS=""
+      echo "→ env.sh에 CEPH_PROVIDER_ID, CEPH_PROVIDER_NAME 반영됨"
+      echo ""
       break
-    fi
-    if [[ $pvr -eq 3 ]]; then
+    done
+
+    if [[ $pvr -eq 2 || $pvr -eq 3 ]]; then
       break
     fi
     if [[ $pvr -ne 0 ]]; then
-      echo "❌ 공급자 선택이 필요합니다."
-      read -rp "Press Enter to continue..." _
-      _abort_contrabass_after_token_daemon
       break
     fi
-    _write_env_vars_flush \
-      CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID" \
-      CEPH_PROVIDER_NAME "${CEPH_PROVIDER_NAME:-$CEPH_PROVIDER_ID}"
-    echo "→ env.sh에 CEPH_PROVIDER_ID, CEPH_PROVIDER_NAME 반영됨"
-    echo ""
+
+    while true; do
+      clear
+      print_header
+      _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+      _cb_ceph_resource_wizard_step_header "2" "호스트 선택"
+      select_ceph_hosts
+      hsr=$?
+      if [[ $hsr -eq 4 ]]; then
+        continue 2
+      fi
+      if [[ $hsr -eq 2 || $hsr -eq 3 ]]; then
+        break 2
+      fi
+      if [[ $hsr -ne 0 ]]; then
+        echo "❌ 호스트 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
+        _write_env_vars_flush CEPH_SELECTED_HOSTS "$CEPH_SELECTED_HOSTS"
+      else
+        _upsert_env_var_in_file "$ENV_FILE" "CEPH_SELECTED_HOSTS" "" "false" || return 1
+        # shellcheck source=/dev/null
+        source "$ENV_FILE"
+        export CEPH_SELECTED_HOSTS=""
+      fi
+      break
+    done
     break
   done
 
-  if [[ $pvr -eq 2 || $pvr -eq 3 ]]; then
+  if [[ $pvr -eq 2 || $pvr -eq 3 || $hsr -eq 2 || $hsr -eq 3 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 ]]; then
+  if [[ $pvr -ne 0 || $hsr -ne 0 ]]; then
     return 1
   fi
   return 0

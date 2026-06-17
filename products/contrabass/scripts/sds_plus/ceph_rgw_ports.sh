@@ -19,8 +19,6 @@ _ceph_rgw_sync_runtime_provider() {
 check_rgw_ports() {
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
-  print_header
-
   echo ""
   echo "📍 CEPH (SDS+) ｜ RGW 포트 조회 (디버그)"
   echo ""

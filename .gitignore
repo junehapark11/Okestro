@@ -30,3 +30,7 @@ config/ids/
 *.zip
 #*.tar.gz
 report/product-result/*
+
+# 에디터·IDE 로컬 설정
+.editorconfig
+.vscode/

@@ -97,19 +97,19 @@ _ceph_print_current_env() {
   else
     echo -e "${YELLOW:-}(not set)${NC}"
   fi
+  printf '  • %-10s : ' "HOSTS"
+  if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
+    echo -e "${PURPLE}${CEPH_SELECTED_HOSTS}${NC}"
+  else
+    echo "(자동 배치 — 호스트 미지정)"
+  fi
   echo ""
 }
 
-_ceph_ids_common_dir() {
-  printf '%s' "${CEPH_ROOT}/scripts/common"
-}
-
 _ceph_ensure_ids_env() {
-  declare -f cb_ids_env_show &>/dev/null && return 0
-  local _d
-  _d="$(_ceph_ids_common_dir)"
+  declare -f cb_ids_env_bootstrap_at_entry &>/dev/null && return 0
   # shellcheck source=/dev/null
-  [[ -f "$_d/cb_ids_manager.sh" ]] && source "$_d/cb_ids_manager.sh"
+  [[ -f "$CEPH_COMMON_DIR/cb_ids_manager.sh" ]] && source "$CEPH_COMMON_DIR/cb_ids_manager.sh"
 }
 
 # create/delete 서브메뉴 [21][22~24] (Ceph 전용 번호; Contrabass [22] 서비스 구성 없음)
@@ -136,13 +136,15 @@ _ceph_submenu_admin_dispatch() {
 # 리소스 생성·삭제 서브메뉴 (Contrabass cb_create_menu / cb_delete_menu 톤)
 _ceph_resource_submenu() {
   local mode="${1:-create}"
-  local screen_label invalid_hint
+  local screen_label invalid_hint test_section_label
   if [[ "$mode" == create ]]; then
     screen_label="리소스 생성"
     invalid_hint="0, 1~5, 9, A, 21, 22~24"
+    test_section_label="생성 테스트 실행"
   else
     screen_label="리소스 삭제"
     invalid_hint="0, 1~5, 9, 21, 22~24"
+    test_section_label="삭제 테스트 실행"
   fi
 
   while true; do
@@ -160,12 +162,12 @@ _ceph_resource_submenu() {
     echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
     echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
-    echo " 📋 테스트 실행"
-    echo -e "  ${CYAN}[1]${NC} Cluster — 클러스터·Pool"
-    echo -e "  ${CYAN}[2]${NC} Block — RBD"
-    echo -e "  ${CYAN}[3]${NC} File — CephFS"
-    echo -e "  ${CYAN}[4]${NC} Object — RGW"
-    echo -e "  ${CYAN}[5]${NC} Service — cluster service (NFS, MDS)"
+    echo " 📋 ${test_section_label}"
+    echo -e "  ${CYAN}[1]${NC} Management - 서비스 / 데몬 관리 (NVMe-oF, NFS, MDS)"
+    echo -e "  ${CYAN}[2]${NC} Cluster    - 클러스터 / Pool 관리"
+    echo -e "  ${CYAN}[3]${NC} Block      - RBD 블록 스토리지 관리"
+    echo -e "  ${CYAN}[4]${NC} Object     - RGW 오브젝트 스토리지 관리"
+    echo -e "  ${CYAN}[5]${NC} File       - CephFS 파일 스토리지 관리"
     if [[ "$mode" == create ]]; then
       echo ""
       echo " 🔧 디버그"
@@ -214,33 +216,27 @@ _ceph_resource_submenu() {
 
     case "$choice" in
       1)
-        clear
-        if [[ "$mode" == create ]]; then create_cluster_resources; else delete_cluster_resources; fi
+        if [[ "$mode" == create ]]; then create_service_resources; else delete_service_resources; fi
         _ceph_press_enter
         ;;
       2)
-        clear
-        if [[ "$mode" == create ]]; then create_block_resources; else delete_block_resources; fi
+        if [[ "$mode" == create ]]; then create_cluster_resources; else delete_cluster_resources; fi
         _ceph_press_enter
         ;;
       3)
-        clear
-        if [[ "$mode" == create ]]; then create_file_resources; else delete_file_resources; fi
+        if [[ "$mode" == create ]]; then create_block_resources; else delete_block_resources; fi
         _ceph_press_enter
         ;;
       4)
-        clear
         if [[ "$mode" == create ]]; then create_object_resources; else delete_object_resources; fi
         _ceph_press_enter
         ;;
       5)
-        clear
-        if [[ "$mode" == create ]]; then create_service_resources; else delete_service_resources; fi
+        if [[ "$mode" == create ]]; then create_file_resources; else delete_file_resources; fi
         _ceph_press_enter
         ;;
       A|a)
         [[ "$mode" != create ]] && continue
-        clear
         check_rgw_ports
         _ceph_press_enter
         ;;

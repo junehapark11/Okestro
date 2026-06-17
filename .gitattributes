@@ -1,8 +1,32 @@
-# WSL/Linux 실행: shell 스크립트는 LF 유지 (CRLF 시 shebang·source 오류)
+# Linux/WSL: 텍스트는 LF. checkout/commit 시 Git이 정규화 (CRLF 로컬 편집 후 commit 방지)
+* text=auto eol=lf
+
+# shell·설정·문서
 *.sh text eol=lf
 *.inc.sh text eol=lf
 *.awk text eol=lf
 *.env text eol=lf
+*.template text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.tsv text eol=lf
+*.csv text eol=lf
+
+# 바이너리 (줄바꿈 변환 제외)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.jar binary
+*.pdf binary
+
+# 로컬 전용 (선택)
 products/contrabass/config/env.sh text eol=lf
 products/contrabass/config/env.sh.template text eol=lf
 products/contrabass/config/cb_service_profile.env.template text eol=lf

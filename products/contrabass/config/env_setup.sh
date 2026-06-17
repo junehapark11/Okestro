@@ -869,7 +869,7 @@ _cb_contrabass_clear_tier2_resources() {
     PROVIDER_ID PROVIDER_NAME PROJECT_ID PROJECT_NAME
     IMAGE_ID IMAGE_NAME CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
     BF_PROVIDER_ID CB_TIER2_SYNC_AUTH
-    CEPH_PROVIDER_ID CEPH_PROVIDER_NAME CEPH_TIER2_SYNC_AUTH
+    CEPH_PROVIDER_ID CEPH_PROVIDER_NAME CEPH_SELECTED_HOSTS CEPH_TIER2_SYNC_AUTH
   )
   local v
   for v in "${_tier2[@]}"; do
@@ -1122,12 +1122,26 @@ _cb_prompt_token_unavailable() {
   read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
 }
 
-# CEPH 테스트 환경(PROVIDER) 요약
+# CEPH 테스트 환경 HOSTS 요약 한 줄
+_cb_show_ceph_hosts_summary_line() {
+  local pad="${1:-  }"
+  local max_label_len="${2:-8}"
+  : "${PURPLE:=}" "${NC:=}"
+  if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
+    printf '%s• %-*s : ' "$pad" "$max_label_len" "HOSTS"
+    echo -e "${PURPLE}${CEPH_SELECTED_HOSTS}${NC}"
+  else
+    printf '%s• %-*s : (자동 배치 — 호스트 미지정)\n' "$pad" "$max_label_len" "HOSTS"
+  fi
+}
+
+# CEPH 테스트 환경(PROVIDER·HOSTS) 요약
 _cb_show_ceph_resource_summary() {
   local pad="${1:-  }"
   local max_label_len=8
   # shellcheck source=/dev/null
   _cb_echo_resource_line "PROVIDER" "${CEPH_PROVIDER_NAME:-}" "${CEPH_PROVIDER_ID:-}" "$pad" "$max_label_len"
+  _cb_show_ceph_hosts_summary_line "$pad" "$max_label_len"
 }
 
 # CONTRABASS 현재 설정 조회: 연결/인증 + 테스트 환경 구역 출력
@@ -1215,7 +1229,7 @@ _show_current_env_ceph_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER; do
+  for _lbl in PROVIDER HOSTS; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1247,6 +1261,7 @@ _show_current_env_ceph_tiered() {
       printf '  • %-*s : ' "$max_var_len" "PROVIDER"
       echo -e "${YELLOW}(not set)${NC}"
     fi
+    _cb_show_ceph_hosts_summary_line "  " "$max_var_len"
   )
 }
 

@@ -193,7 +193,7 @@ create_resources() {
     echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
     echo -e "  ${CYAN}[25]${NC} 로그 확인"
     echo ""
-    echo " 📋 테스트 실행"
+    echo " 📋 생성 테스트 실행"
     echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 생성"
     echo -e "  ${CYAN}[2]${NC} Nova"
     echo -e "  ${CYAN}[3]${NC} Cinder"

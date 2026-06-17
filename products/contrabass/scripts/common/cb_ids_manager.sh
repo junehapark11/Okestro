@@ -174,14 +174,14 @@ cb_ids_env_show() {
     echo "⚠️ ${label} 파일이 없습니다."
     echo "   경로: $path"
     echo ""
-    ui_divider thin 100
+    ui_divider thin
     return 1
   fi
 
   clear
   echo -e "${CYAN:-}📋 ${label}${NC:-}"
   echo "   $path"
-  ui_divider thin 100
+  ui_divider thin
   echo ""
 
   view_file_pager "$path" "+1"
@@ -191,39 +191,52 @@ cb_ids_env_show() {
 cb_ids_env_clear() {
   local root="$1" filename="$2"
   local label="${3:-$filename}"
-  local path confirm
+  local path confirm _clear_rc=0
 
   _cb_ids_env_ensure_ui
   path="$(_cb_ids_env_path "$root" "$filename")"
 
   echo ""
-  echo "🧹 ${label} 초기화"
-  ui_divider thin 100
+  echo "⚠️ ${label} 초기화"
+  ui_divider thin
 
   if [[ ! -f "$path" ]]; then
     echo "⚠️ ${label} 파일이 없습니다."
     echo "   경로: $path"
     echo ""
-    ui_divider thin 100
+    ui_divider thin
     return 1
   fi
 
   _cb_ids_env_print_clear_summary "$path" "$filename"
-  ui_divider thin 100
+  ui_divider thin
   echo ""
-  read -rp "초기화하시겠습니까? (y/N): " confirm
 
-  if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-    _cb_ids_env_write_empty "$path" || return 1
-    # shellcheck source=/dev/null
-    source "$path"
-    echo "✅ ${label} 초기화 완료"
-  else
-    echo "❌ 취소했습니다."
-    return 1
-  fi
+  while true; do
+    read -rp "🧹 초기화하시겠습니까? (y/n): " confirm
+    confirm="${confirm//$'\r'/}"
+    confirm="${confirm#"${confirm%%[![:space:]]*}"}"
+    confirm="${confirm%"${confirm##*[![:space:]]}"}"
+
+    if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+      _cb_ids_env_write_empty "$path" || return 1
+      # shellcheck source=/dev/null
+      source "$path"
+      echo "✅ ${label} 초기화 완료"
+      _clear_rc=0
+      break
+    elif [[ "$confirm" == "n" || "$confirm" == "N" ]]; then
+      echo "❌ 취소되었습니다."
+      _clear_rc=1
+      break
+    else
+      echo "❌ 잘못된 입력입니다. y 또는 n을 입력하세요."
+      sleep 0.9
+    fi
+  done
 
   echo ""
-  ui_divider thin 100
-  return 0
+  ui_divider thin
+  _cb_ids_env_message_pause
+  return $_clear_rc
 }
