@@ -89,6 +89,46 @@ print_pod_details_with_enrichment() {
 	export LAST_POD_STATUS="$status"
 }
 
+# Pod GET 응답 본문 요약 (S10 등 /namespaces/{ns}/pods/{name} 단건 조회)
+print_pod_details_from_body() {
+	local response_body="$1"
+	local pod_name pod_ip node_name phase gpu_label has_gpu container_name container_ready container_state
+	pod_name=$(echo "$response_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .result.data.metadata.name // empty' 2>/dev/null)
+	pod_ip=$(echo "$response_body" | jq -r '.data.data.status.podIP // .data.status.podIP // "N/A"' 2>/dev/null)
+	node_name=$(echo "$response_body" | jq -r '.data.nodeName // .data.data.spec.nodeName // .data.spec.nodeName // "N/A"' 2>/dev/null)
+	phase=$(echo "$response_body" | jq -r '.data.data.status.phase // .data.status.phase // "Unknown"' 2>/dev/null)
+	gpu_label=$(echo "$response_body" | jq -r '.data.data.metadata.labels.gpu // .data.metadata.labels.gpu // "-"' 2>/dev/null)
+	has_gpu=$(echo "$response_body" | jq -r '.data.hasGpu // false' 2>/dev/null)
+	container_name=$(echo "$response_body" | jq -r '.data.data.status.containerStatuses[0].name // "-"' 2>/dev/null)
+	container_ready=$(echo "$response_body" | jq -r '.data.data.status.containerStatuses[0].ready // false' 2>/dev/null)
+	container_state=$(echo "$response_body" | jq -r '
+		.data.data.status.containerStatuses[0].state //
+		.data.status.containerStatuses[0].state // {} |
+		if .running != null then "running"
+		elif .waiting != null then "waiting (\(.waiting.reason // "unknown"))"
+		elif .terminated != null then "terminated (\(.terminated.reason // "unknown"))"
+		else "unknown" end
+	' 2>/dev/null)
+
+	local ready_disp="❌ NotReady"
+	if [[ "$phase" == "Running" && "$container_ready" == "true" ]]; then
+		ready_disp="✅ Ready"
+	fi
+
+	echo "  * Pod"
+	echo "    🧩 Name        : ${pod_name:-N/A}"
+	echo "    🌐 Pod IP      : ${pod_ip:-N/A}"
+	echo "    🔖 Label(gpu)  : ${gpu_label:--}"
+	echo "    🖥️ Node        : ${node_name:-N/A}"
+	echo "    🧭 Phase       : ${phase:-Unknown}"
+	echo "    🎮 hasGpu      : ${has_gpu}"
+	echo "    📦 Container   : ${container_name} (${container_state})"
+	echo "    💡 준비 여부   : ${ready_disp}"
+	vl_get_resource_detail_sep
+	export LAST_POD_STATUS="$phase"
+	export LAST_POD_CONTAINER_STATE="$container_state"
+}
+
 # StorageClass GET 응답 요약 (S09·S11·all delete 공통)
 # detail_level: brief (기본 4필드) | full (CSI server/share/parameters 포함)
 print_storageclass_details_from_body() {

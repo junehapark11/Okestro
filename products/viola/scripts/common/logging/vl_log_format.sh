@@ -123,6 +123,8 @@ _vl_log_format_fail_reason() {
 _vl_log_should_skip_failed_summary_step() {
 	local step_name="${1:-}"
 	[[ "$step_name" =~ ^[0-9]+단계: ]] && return 0
+	# Viola 소단계 (예: 4-1. gpu-burn container 로그 조회) — 요약에 표시
+	[[ "$step_name" =~ ^[0-9]+-[0-9]+\. ]] && return 1
 	[[ ! "$step_name" =~ AT-VLA- ]] && return 0
 	if [[ "$step_name" =~ \[AT-VLA[^\]]+\][[:space:]].*[[:space:]]-[[:space:]][^[:space:]]+ ]]; then
 		return 0
@@ -244,9 +246,4 @@ vl_log_phase_fail() {
 	unset -v phase_no message
 	echo ""
 	_vl_log_emit_phase_fail_line "${VL_LOG_CURRENT_PHASE_TITLE:-}"
-}
-
-vl_log_wait() {
-	local message="${1:-}"
-	echo "  ⏳ ${message}"
 }

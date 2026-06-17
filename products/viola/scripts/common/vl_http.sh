@@ -134,8 +134,14 @@ _vl_http_set_headers() {
         [[ -n "$_ck" ]] && arr+=(-H "Cookie: $_ck")
         [[ -z "$_ck" && -n "$(get_bearer_jwt)" ]] && arr+=(-H "Authorization: Bearer $(get_bearer_jwt)")
     fi
-    [[ -n "${X_PROVIDER_ID:-}" ]] && arr+=(-H "X-Provider-Id: $X_PROVIDER_ID")
-    [[ "$ENVIRONMENT" == "Bearer" && -n "${X_PROVIDER_NAME:-}" ]] && arr+=(-H "X-Provider-Name: $X_PROVIDER_NAME")
+    # VL_HTTP_OMIT_PROVIDER_HEADERS=1: /management/clusters 등 전체 목록 조회 시
+    # (ensure_valid_bearer_token → reload_token_env가 env.sh를 재로드해 X_PROVIDER_*가 복원되므로 export 비우기만으로는 부족)
+    if [[ "${VL_HTTP_OMIT_PROVIDER_HEADERS:-}" != "1" ]]; then
+        local _provider_id="${VL_HTTP_PROVIDER_ID:-${X_PROVIDER_ID:-}}"
+        local _provider_name="${VL_HTTP_PROVIDER_NAME:-${X_PROVIDER_NAME:-}}"
+        [[ -n "$_provider_id" ]] && arr+=(-H "X-Provider-Id: $_provider_id")
+        [[ "$ENVIRONMENT" == "Bearer" && -n "$_provider_name" ]] && arr+=(-H "X-Provider-Name: $_provider_name")
+    fi
     http_set_headers "${arr[@]}"
 }
 
@@ -469,6 +475,31 @@ api_get_with_status() {
     echo "TIME:${HTTP_TIME:-}"
     echo "${HTTP_BODY:-}"
     [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
+}
+
+# DOMAIN(.../v1/k8s) → v2 management API base (.../v2/k8s)
+viola_domain_v2() {
+    echo "${DOMAIN/\/v1\/k8s/\/v2\/k8s}"
+}
+
+# v2 base로 GET (상태 코드·본문 반환) — /management/clusters 등
+api_get_v2_with_status() {
+    local endpoint="$1" description="$2"
+    local saved_domain="$DOMAIN"
+    export DOMAIN="$(viola_domain_v2)"
+    local resp
+    resp=$(api_get_with_status "$endpoint" "$description")
+    export DOMAIN="$saved_domain"
+    printf '%s' "$resp"
+}
+
+# v2 base로 GET + 결과 파싱·화면 출력
+call_api_get_v2_with_parsing() {
+    local endpoint="$1" step_name="$2"
+    local saved_domain="$DOMAIN"
+    export DOMAIN="$(viola_domain_v2)"
+    call_api_get_with_parsing "$endpoint" "$step_name"
+    export DOMAIN="$saved_domain"
 }
 
 # api_get_with_status 등 출력 형식(HTTP_CODE:/TIME:/본문)을 파싱해 전역 변수에 담음.

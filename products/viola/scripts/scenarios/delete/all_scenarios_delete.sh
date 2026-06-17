@@ -21,10 +21,12 @@ source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 # HPA/VPA/Backup/BackupSchedule 삭제는 시나리오 4·5·1 delete 스크립트 함수 재사용
 # 시나리오 6 Istio 비활성화는 scenario_6_delete.sh disable_namespace_istio_injection 재사용
+# 시나리오 10 GPU Pod/Namespace 삭제는 scenario_10_delete.sh 함수 재사용
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_4_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_5_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_1_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_6_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_10_delete.sh"
 
 # 메인 메뉴·시나리오 실행 화면과 동일한 상단 배너 (lib/ui.sh print_header)
 _all_delete_print_viola_header() {
@@ -193,6 +195,13 @@ run_all_scenarios_delete() {
     
     # 우선순위에 따라 병합 (시나리오 9 삭제 순서와 동일, Namespace는 가장 마지막)
     all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_8[@]}" "${priority_9[@]}")
+
+    # ids.env — 시나리오 10 GPU Pod 삭제 시 NAMESPACE·provider 헤더용
+    if [[ -f "config/ids/ids.env" ]]; then
+        # shellcheck source=/dev/null
+        source "config/ids/ids.env"
+        [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+    fi
     
     # 리소스 삭제 실행
     echo ""
@@ -316,6 +325,18 @@ run_all_scenarios_delete() {
 # =============================================================================
 # 헬퍼 함수들 (HPA/VPA/Backup/BackupSchedule은 scenario_4/5/1_delete.sh 함수 재사용)
 # =============================================================================
+
+# ids.env 기준 시나리오 10 (GPU Pod) 잔여 리소스 여부
+all_delete_is_s10_context() {
+    [[ "${RESOURCE_PREFIX_NAME:-}" == *"s10"* || "${RESOURCE_PREFIX_NAME:-}" == *"S10"* ]] \
+        || [[ "${SCENARIO_NAME:-}" == *"10."* && "${SCENARIO_NAME:-}" == *"GPU"* ]]
+}
+
+all_delete_apply_s10_api_headers() {
+    [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+    export X_PROVIDER_ID="${S10_PROVIDER_NAME:-$X_PROVIDER_ID}"
+    scen10_delete_set_cluster_api_headers "${S10_PROVIDER_NAME:-}" "${S10_CLUSTER_PROVIDER_NAME:-}"
+}
 
 # StorageClass 목록 조회 → 삭제 대상 선택 (0: 건너뛰기)
 # 인자: ids.env 등에 기록된 StorageClass 이름(힌트, 없으면 빈 문자열)
@@ -629,7 +650,7 @@ collect_resources_from_file() {
                 # resource_name은 이미 CATALOG_ID 값이 됨
                 ;;
             "POD_NAME") resource_type="Pod" ;;
-            "NAMESPACE") resource_type="Namespace" ;;
+            "NAMESPACE"|"NAMESPACE_NAME") resource_type="Namespace" ;;
             *) continue ;; # 지원하지 않는 리소스 타입은 건너뛰기
         esac
         
@@ -649,6 +670,23 @@ delete_resource_from_k8s() {
     
     if [[ -z "$resource_name" ]]; then
         return 1
+    fi
+
+    # 시나리오 10: GPU Pod·gpu-ns Namespace — provider 헤더 + multi-cluster namespace DELETE
+    if all_delete_is_s10_context \
+        && { { [[ "$resource_type" == "Pod" && "$resource_name" == "${POD_NAME:-}" ]] \
+            || [[ "$resource_type" == "Namespace" && "$resource_name" == "${NAMESPACE_NAME:-}" ]]; } }; then
+        all_delete_apply_s10_api_headers
+        if [[ "$resource_type" == "Namespace" ]]; then
+            delete_s10_namespace_multi_cluster "$step_name"
+            local _s10_rc=$?
+            scen10_delete_clear_cluster_api_headers
+            return "$_s10_rc"
+        fi
+        delete_single_resource "$resource_type" "$resource_name" "$step_name"
+        local _s10_rc=$?
+        scen10_delete_clear_cluster_api_headers
+        return "$_s10_rc"
     fi
     
     # 공통 엔드포인트가 있으면 scenario_common.delete_single_resource 사용 (재시도·실패 기록 포함)

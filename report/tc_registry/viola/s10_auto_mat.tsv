@@ -1,0 +1,11 @@
+automation_id	tc_id	tc_name
+AT-VLA-S10-001	INT-VLA-106	gpu cluster에 namespace 생성 (POST)
+AT-VLA-S10-002	INT-VLA-106	gpu cluster에 namespace 생성 (GET)
+AT-VLA-S10-003	INT-VLA-107	gpu 리소스 확인 (GET)
+AT-VLA-S10-004	INT-VLA-107	gpu 리소스 확인 (GET)
+AT-VLA-S10-005	INT-VLA-108	gpu 사용하는 pod 생성 (GET)
+AT-VLA-S10-006	INT-VLA-108	gpu 사용하는 pod 생성 (POST)
+AT-VLA-S10-007	INT-VLA-108	gpu 사용하는 pod 생성 (GET)
+AT-VLA-S10-008	INT-VLA-109	gpu 사용량 부하 (GET)
+AT-VLA-S10-009	INT-VLA-106	gpu cluster에 namespace 생성 (DELETE)
+AT-VLA-S10-010	INT-VLA-108	gpu 사용하는 pod 생성 (DELETE)

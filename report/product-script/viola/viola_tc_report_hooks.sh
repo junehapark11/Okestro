@@ -46,6 +46,7 @@ viola_tc_report__write_ids_env() {
             scenario_5) echo "export VIOLA_S5_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
             scenario_6) echo "export VIOLA_S6_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
             scenario_9) echo "export VIOLA_S9_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
+            scenario_10) echo "export VIOLA_S10_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
             scenario_11) echo "export VIOLA_S11_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
             scenario_abn) echo "export VIOLA_ABN_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
         esac

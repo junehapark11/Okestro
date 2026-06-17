@@ -1,5 +1,8 @@
 [
-    {"name":"$NAMESPACE",
-    "providerId":"$X_PROVIDER_ID",
-    "resourceType":"Namespace",
-    "namespace":"$NAMESPACE"}]
+    {
+        "name":"$NAMESPACE",
+        "providerId":"$X_PROVIDER_ID",
+        "resourceType":"Namespace",
+        "namespace":"$NAMESPACE"
+    }
+]

@@ -338,16 +338,16 @@ menu_loop() {
 			   select_scenario_action "9" "S09: Helm 기반 MariaDB 배포/업그레이드/롤백" ;;
 			10)
 				scen_header "S10: GPU Pod 부하 테스트"
-			 	echo ">> Information : [시나리오 10. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
-				echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n"
-				echo -e "    >> (INT-VLA-106) [gpu 사용하는 pod 부하 확인1] gpu cluster에 namespace 생성"
-				echo -e "       (INT-VLA-107) [gpu 사용하는 pod 부하 확인2] gpu 리소스 확인"
-				echo -e "       (INT-VLA-108) [gpu 사용하는 pod 부하 확인3] gpu 사용하는 pod 생성"
-				echo -e "       (INT-VLA-109) [gpu 사용하는 pod 부하 확인4] gpu 사용량 부하"
-				echo -e "       (INT-VLA-110) [gpu 사용하는 pod 부하 확인5] 부하 후, graph 확인1"
-				echo -e "       (INT-VLA-111) [gpu 사용하는 pod 부하 확인6] 부하 후, graph 확인2"
-				echo -e "       (INT-VLA-112) [gpu 사용하는 pod 부하 확인7] 부하 후, graph 확인3 \n"
-				sleep 5
+			 	#echo ">> Information : [시나리오 10. GPU 사용하는 Pod 부하 확인]은 GPU 관련 daemonset과 pod 목록을 단순 조회(Get api)하는 자동화로 이루어져 있습니다."
+				#echo -e "	상세 TC 수행이 필요한 경우, 수동 TC로 수행해주세요(5초 대기중...)\n"
+				#echo -e "    >> (INT-VLA-106) [gpu 사용하는 pod 부하 확인1] gpu cluster에 namespace 생성"
+				#echo -e "       (INT-VLA-107) [gpu 사용하는 pod 부하 확인2] gpu 리소스 확인"
+				#echo -e "       (INT-VLA-108) [gpu 사용하는 pod 부하 확인3] gpu 사용하는 pod 생성"
+				#echo -e "       (INT-VLA-109) [gpu 사용하는 pod 부하 확인4] gpu 사용량 부하"
+				#echo -e "       (INT-VLA-110) [gpu 사용하는 pod 부하 확인5] 부하 후, graph 확인1"
+				#echo -e "       (INT-VLA-111) [gpu 사용하는 pod 부하 확인6] 부하 후, graph 확인2"
+				#echo -e "       (INT-VLA-112) [gpu 사용하는 pod 부하 확인7] 부하 후, graph 확인3 \n"
+				#sleep 5
 				select_scenario_action "10" "S10: GPU Pod 부하 테스트"
 				;;
 			11)
