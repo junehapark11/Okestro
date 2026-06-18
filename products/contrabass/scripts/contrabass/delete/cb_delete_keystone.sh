@@ -30,33 +30,6 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 source "$CB_DELETE_DIR/cb_delete_preconditions.sh"
 
-# ids「Keystone 쿼터 …」주석 블록의 최신 기록 시각
-_cb_key_delete_print_quota_block_ts() {
-  local f="${IDS_FILE:-}"
-  if [[ -z "$f" || ! -f "$f" ]]; then
-    echo "🎯 삭제 대상(Keystone 쿼터 블록): 없음"
-    echo ""
-    return 0
-  fi
-  local _out
-  _out=$(awk '
-    /^#/ && /Keystone/ && /쿼터 테스트 리소스/ {
-      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
-        last_ts = substr($0, RSTART, RLENGTH)
-    }
-    END {
-      if (length(last_ts) > 0) print last_ts
-    }
-  ' "$f")
-  if [[ -n "$_out" ]]; then
-    echo "🎯 삭제 대상(Keystone 쿼터 블록)"
-    echo "$_out" | sed 's/^/   /'
-  else
-    echo "🎯 삭제 대상(Keystone 쿼터 블록): 없음"
-  fi
-  echo ""
-}
-
 delete_keystone_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -75,16 +48,8 @@ delete_keystone_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  if [[ ! -f "$IDS_FILE" ]]; then
-    cb_delete_skip_no_ids "INT-CON-046" "$CB_DELETE_TITLE_KEYSTONE" \
-      "ids.contrabass.env 파일이 존재하지 않습니다." "Keystone 생성을 먼저 실행하세요."
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip"
-    return 0
-  fi
-
-  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_KEYSTONE" \
-      "ids에 Keystone 쿼터 블록이 없습니다." "Keystone 생성을 먼저 실행하세요."
+  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_KEYSTONE" \
+      "${CB_IDS_SECTION_MARKER_KEYSTONE}" "Keystone 생성을 먼저 실행하세요."; then
     cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_KEYSTONE" "$total" "$success" "$fail" "$skip"
     return 0
   fi
@@ -275,7 +240,7 @@ delete_keystone_resources() {
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Keystone 쿼터 테스트 리소스 삭제 — cb_delete_keystone.sh"
   ui_divider thick
   echo ""
-  _cb_key_delete_print_quota_block_ts
+  cb_ids_print_delete_target_block "Keystone 쿼터 블록" "${CB_IDS_SECTION_MARKER_KEYSTONE}"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin keystone-delete || return $?

@@ -158,33 +158,6 @@ wait_snapshot_gone() {
   return 1
 }
 
-# ids 주석「Cinder 리소스 (단계 성공 시 기록) …」블록 기록 시각
-_cb_cinder_delete_print_block_timestamps() {
-  local f="${IDS_FILE:-}"
-  if [[ -z "$f" || ! -f "$f" ]]; then
-    echo "🎯 삭제 대상(Cinder 블록): 없음"
-    echo ""
-    return 0
-  fi
-  local _out
-  _out=$(awk '
-    /^#/ && index($0, "Cinder 리소스 (단계 성공 시 기록)") > 0 {
-      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
-        last_ts = substr($0, RSTART, RLENGTH)
-    }
-    END {
-      if (length(last_ts) > 0) print last_ts
-    }
-  ' "$f")
-  if [[ -n "$_out" ]]; then
-    echo "🎯 삭제 대상(Cinder 블록)"
-    echo "$_out" | sed 's/^/   /'
-  else
-    echo "🎯 삭제 대상(Cinder 블록): 없음"
-  fi
-  echo ""
-}
-
 # compute 서버 배치 DELETE + 성공 시 ids 정리·10초 대기
 _cinder_del_compute_server() {
   local id="$1" name="${2:-}" skip_var="$3"
@@ -433,16 +406,8 @@ delete_cinder_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  if [[ ! -f "$IDS_FILE" ]]; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_CINDER" \
-      "ids.contrabass.env 파일이 존재하지 않습니다." "Cinder 생성을 먼저 실행하세요."
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "$skip"
-    return 0
-  fi
-
-  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_CINDER}"; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_CINDER" \
-      "ids에 Cinder 블록이 없습니다." "Cinder 생성을 먼저 실행하세요."
+  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_CINDER" \
+      "${CB_IDS_SECTION_MARKER_CINDER}" "Cinder 생성을 먼저 실행하세요."; then
     cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_CINDER" "$total" "$success" "$fail" "$skip"
     return 0
   fi
@@ -450,7 +415,7 @@ delete_cinder_resources() {
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Cinder 리소스 삭제 실행 중 — cb_delete_cinder.sh"
   ui_divider thick
   echo ""
-  _cb_cinder_delete_print_block_timestamps
+  cb_ids_print_delete_target_block "Cinder 블록" "${CB_IDS_SECTION_MARKER_CINDER}"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin cinder-delete || return $?

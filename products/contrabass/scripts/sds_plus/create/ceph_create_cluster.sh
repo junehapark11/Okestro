@@ -1,5 +1,8 @@
 #!/bin/bash
-# CEPH (SDS+) Cluster 생성 — Replicated Pool → EC Profile → Erasure Pool
+# CEPH (SDS+) Cluster 생성 (3단계, 의존성 순)
+#   [1] Replicated Pool — 독립 리소스 (RBD/RGW/CephFS용)
+#   [2] EC Profile     — Erasure Pool 선행 조건
+#   [3] Erasure Pool   — erasureCodeProfile → [2] 참조
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -16,7 +19,7 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-CEPH_CREATE_TITLE_CLUSTER="${CEPH_CREATE_TITLE_CLUSTER:-Cluster 리소스 생성 (Pool, EC Profile)}"
+CEPH_CREATE_TITLE_CLUSTER="${CEPH_CREATE_TITLE_CLUSTER:-Cluster 기본 리소스 생성}"
 
 create_cluster_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
@@ -57,6 +60,43 @@ create_cluster_resources() {
     done
   }
 
+  _ceph_cluster_check_pool_create_rc() {
+    local tc="$1" title="$2" rc="$3" msg="$4" pool_kind="$5"
+    local -a _extra=("HTTP" "${SAFE_CURL_HTTP_CODE:-?}")
+
+    [[ -n "$rc" ]] && cb_step_rc_ok "$rc" && return 0
+    [[ "$msg" == "null" ]] && msg=""
+    [[ -n "$rc" ]] && _extra+=("returnCode" "$rc")
+
+    if [[ "$rc" == "CPH-400-2" || "$msg" == *"creatable PGs"* ]]; then
+      if [[ -n "$msg" && "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" != "1" ]]; then
+        _extra+=("Message" "$msg")
+      fi
+      cb_step_fail_reason "$tc" "$title" \
+        "PG 생성 가능 수 초과 - 현재 클러스터 정책/PG 한도상 ${pool_kind} 생성 불가" \
+        "${_extra[@]}"
+      return 1
+    fi
+
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+    return 1
+  }
+
+  # safe_curl 비2xx — PG 한도면 📄 오류 정보(Cause), 아니면 기본 HTTP FAIL
+  _ceph_cluster_fail_pool_create_curl() {
+    local tc="$1" title="$2" resp="$3" pool_kind="$4"
+    local rc msg
+
+    rc=$(safe_jq '.returnCode // .status // empty' "$resp")
+    msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
+    if [[ "$rc" == "CPH-400-2" || "$msg" == *"creatable PGs"* ]]; then
+      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "$pool_kind"
+      return 1
+    fi
+    cb_step_fail_after_safe_curl "$resp"
+    return 1
+  }
+
   _ceph_cluster_create_replicated_pool() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
@@ -66,23 +106,23 @@ create_cluster_resources() {
       -d '{
       "pool": "'"$POOL_NAME"'",
       "poolType": "replicated",
-      "pgNum": 32,
+      "pgNum": 8,
       "pgAutoscaleMode": "on",
-      "applicationMetadata": ["cephfs", "rbd", "rgw"],
+      "applicationMetadata": ["rbd"],
       "configuration": {},
       "size": 3,
       "compressionMode": "none",
       "flags": [],
       "ruleName": "replicated_rule"
     }'; then
-      cb_step_fail_after_safe_curl "$resp"
+      _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "Replicated Pool"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "Replicated Pool"
       return 1
     fi
 
@@ -90,7 +130,7 @@ create_cluster_resources() {
     _ceph_cluster_append_ids CLUSTER_POOL_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Pool Name" "$POOL_NAME"
+      "Name" "$POOL_NAME"
     return 0
   }
 
@@ -126,7 +166,7 @@ create_cluster_resources() {
     _ceph_cluster_append_ids CLUSTER_EC_PROFILE_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "EC Profile" "$EC_PROFILE_NAME"
+      "Name" "$EC_PROFILE_NAME"
     return 0
   }
 
@@ -139,7 +179,7 @@ create_cluster_resources() {
       -d '{
       "pool": "'"$ERASURE_POOL_NAME"'",
       "poolType": "erasure",
-      "pgNum": 32,
+      "pgNum": 1,
       "pgAutoscaleMode": "on",
       "applicationMetadata": ["cephfs"],
       "configuration": {},
@@ -148,14 +188,14 @@ create_cluster_resources() {
       "flags": [],
       "erasureCodeProfile": "'"$EC_PROFILE_NAME"'"
     }'; then
-      cb_step_fail_after_safe_curl "$resp"
+      _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "Erasure Pool"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "Erasure Pool"
       return 1
     fi
 
@@ -163,7 +203,7 @@ create_cluster_resources() {
     _ceph_cluster_append_ids CLUSTER_ERASURE_POOL_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Erasure Pool" "$ERASURE_POOL_NAME"
+      "Name" "$ERASURE_POOL_NAME"
     return 0
   }
 
@@ -173,9 +213,10 @@ create_cluster_resources() {
 
   try_step "INT-CEPH-002" "Replicated Pool 생성" _ceph_cluster_create_replicated_pool
   cb_step_wait_async_done 3
-  try_step "INT-CEPH-002" "EC Profile 생성" _ceph_cluster_create_ec_profile
+  try_step "INT-CEPH-005" "EC Profile 생성" _ceph_cluster_create_ec_profile
   cb_step_wait_async_done 3
-  try_step "INT-CEPH-002" "Erasure Pool 생성" _ceph_cluster_create_erasure_pool
+  try_step "INT-CEPH-004" "Erasure Pool 생성" _ceph_cluster_create_erasure_pool
+  cb_step_wait_async_done 3
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

@@ -163,11 +163,11 @@ _ceph_resource_submenu() {
     echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
     echo " 📋 ${test_section_label}"
-    echo -e "  ${CYAN}[1]${NC} Management - 서비스 / 데몬 관리 (NVMe-oF, NFS, MDS)"
-    echo -e "  ${CYAN}[2]${NC} Cluster    - 클러스터 / Pool 관리"
-    echo -e "  ${CYAN}[3]${NC} Block      - RBD 블록 스토리지 관리"
-    echo -e "  ${CYAN}[4]${NC} Object     - RGW 오브젝트 스토리지 관리"
-    echo -e "  ${CYAN}[5]${NC} File       - CephFS 파일 스토리지 관리"
+    echo -e "  ${CYAN}[1]${NC} Cluster    - Replicated Pool / EC Profile / Erasure Pool"
+    echo -e "  ${CYAN}[2]${NC} Management - NFS / MDS Service"
+    echo -e "  ${CYAN}[3]${NC} Block      - RBD / Snapshot / NVMe-oF"
+    echo -e "  ${CYAN}[4]${NC} Object     - RGW User / Role / Bucket"
+    echo -e "  ${CYAN}[5]${NC} File       - CephFS / Subvolume / Snapshot"
     if [[ "$mode" == create ]]; then
       echo ""
       echo " 🔧 디버그"
@@ -216,11 +216,11 @@ _ceph_resource_submenu() {
 
     case "$choice" in
       1)
-        if [[ "$mode" == create ]]; then create_service_resources; else delete_service_resources; fi
+        if [[ "$mode" == create ]]; then create_cluster_resources; else delete_cluster_resources; fi
         _ceph_press_enter
         ;;
       2)
-        if [[ "$mode" == create ]]; then create_cluster_resources; else delete_cluster_resources; fi
+        if [[ "$mode" == create ]]; then create_service_resources; else delete_service_resources; fi
         _ceph_press_enter
         ;;
       3)

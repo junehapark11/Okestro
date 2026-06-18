@@ -299,6 +299,25 @@ _cb_ids_section_awk() {
         trim_print_out(out, outc)
         exit 0
       }
+      if (action == "all_var_names") {
+        delete seen
+        for (i = 1; i <= n; i++) {
+          if (is_title(buf[i]) && i >= 2 && is_sep(buf[i - 1])) {
+            for (j = i + 1; j <= n; j++) {
+              if (is_sep(buf[j])) break
+              if (buf[j] ~ /^export[[:space:]]+[A-Za-z_][A-Za-z0-9_]*=/) {
+                line = buf[j]
+                sub(/^export[[:space:]]+/, "", line)
+                split(line, a, "=")
+                gsub(/[[:space:]]+$/, "", a[1])
+                if (length(a[1]) > 0) seen[a[1]] = 1
+              }
+            }
+          }
+        }
+        for (k in seen) print k
+        exit 0
+      }
       exit 1
     }
   ' "$f"
@@ -328,6 +347,83 @@ cb_ids_source_latest_section() {
     _n=$((_n + 1))
   done <<< "$_lines"
   [[ $_n -gt 0 ]]
+}
+
+# marker 섹션(전체 run)에 등장한 export 변수명 — 삭제 로드 전 stale unset 용
+_cb_ids_all_marker_var_names() {
+  local f="${1:?ids file}" marker="${2:?section marker}"
+  [[ -f "$f" ]] || return 0
+  _cb_ids_section_awk "$f" "$marker" all_var_names
+}
+
+# delete 전용 — marker 변수 stale unset 후 최신 블록만 eval (create는 cb_ids_source_latest_section)
+_cb_ids_source_latest_section_for_delete() {
+  local f="${1:?ids file}" marker="${2:?section marker}"
+  local _v
+  while IFS= read -r _v || [[ -n "$_v" ]]; do
+    [[ -n "$_v" ]] && unset -v "$_v" 2>/dev/null || true
+  done < <(_cb_ids_all_marker_var_names "$f" "$marker")
+  cb_ids_source_latest_section "$f" "$marker"
+}
+
+_cb_ids_file_has_marker_sections() {
+  local f="${1:?ids file}" marker="${2:?section marker}"
+  [[ -f "$f" ]] || return 1
+  grep -Fq "$marker" "$f" 2>/dev/null || return 1
+  grep -Fq '# ----------------------------------------------------------------------' "$f" 2>/dev/null
+}
+
+# Contrabass·Ceph delete 공통 — 🎯 삭제 대상 블록 안내
+cb_ids_print_delete_target_block() {
+  local block_label="$1" marker="$2"
+  local f="${3:-${IDS_FILE:-}}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "🎯 삭제 대상(${block_label}): 없음"
+    echo ""
+    return 0
+  fi
+  local _ts
+  _ts=$(awk -v m="$marker" '
+    /^#/ && index($0, m) > 0 {
+      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
+        last_ts = substr($0, RSTART, RLENGTH)
+    }
+    END { if (length(last_ts) > 0) print last_ts }
+  ' "$f")
+  if [[ -n "$_ts" ]]; then
+    echo "🎯 삭제 대상(${block_label})"
+    printf '   %-12s : %s\n' "실행 시간" "$_ts"
+  else
+    echo "🎯 삭제 대상(${block_label}): 없음"
+  fi
+  echo ""
+}
+
+# delete 시작 — ids 파일·최신 섹션 로드 (없으면 SKIP, 1 반환)
+# $1=tc_id $2=title $3=marker $4=hint $5=ids_file(선택)
+cb_delete_guard_ids_section() {
+  local tc_id="$1" title="$2" marker="$3" hint="${4:-생성을 먼저 실행하세요.}"
+  local f="${5:-${IDS_FILE:-}}"
+
+  if [[ ! -f "$f" ]]; then
+    cb_delete_skip_no_ids "$tc_id" "$title" \
+      "$(basename "$f") 파일이 존재하지 않습니다." "$hint"
+    return 1
+  fi
+
+  if _cb_ids_file_has_marker_sections "$f" "$marker"; then
+    if ! _cb_ids_source_latest_section_for_delete "$f" "$marker"; then
+      cb_delete_skip_no_ids "$tc_id" "$title" \
+        "ids에 해당 블록이 없습니다." "$hint"
+      return 1
+    fi
+    return 0
+  fi
+
+  # legacy flat ids
+  # shellcheck source=/dev/null
+  source "$f"
+  return 0
 }
 
 # 최신 섹션에서 지정 export 제거

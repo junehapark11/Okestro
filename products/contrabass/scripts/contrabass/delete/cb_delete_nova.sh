@@ -66,33 +66,6 @@ wait_volume_available() {
   return 1
 }
 
-# ids 주석「Nova 리소스 (단계 성공 시 기록) …」줄에서 기록 시각 추출 (cb_create_nova.sh 와 동일).
-_cb_nova_delete_print_block_timestamps() {
-  local f="${IDS_FILE:-}"
-  if [[ -z "$f" || ! -f "$f" ]]; then
-    echo "🎯 삭제 대상(Nova 블록): 없음"
-    echo ""
-    return 0
-  fi
-  local _out
-  _out=$(awk '
-    /^#/ && index($0, "Nova 리소스 (단계 성공 시 기록)") > 0 {
-      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
-        last_ts = substr($0, RSTART, RLENGTH)
-    }
-    END {
-      if (length(last_ts) > 0) print last_ts
-    }
-  ' "$f")
-  if [[ -n "$_out" ]]; then
-    echo "🎯 삭제 대상(Nova 블록)"
-    echo "$_out" | sed 's/^/   /'
-  else
-    echo "🎯 삭제 대상(Nova 블록): 없음"
-  fi
-  echo ""
-}
-
 # _cb_delete_batch_delete 성공 후 볼륨 스냅샷 단계용 추가 대기(내부 3초 + 5초 ≈ 기존 8초)
 _cb_delete_batch_delete_snapshot_extra_wait() {
   if _cb_delete_batch_delete "$1" "$2"; then
@@ -521,16 +494,8 @@ delete_nova_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  if [[ ! -f "$IDS_FILE" ]]; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
-      "ids.contrabass.env 파일이 존재하지 않습니다." "Nova 생성을 먼저 실행하세요."
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip"
-    return 0
-  fi
-
-  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}"; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
-      "ids에 Nova 블록이 없습니다." "Nova 생성을 먼저 실행하세요."
+  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_NOVA" \
+      "${CB_IDS_SECTION_MARKER_NOVA}" "Nova 생성을 먼저 실행하세요."; then
     cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_NOVA" "$total" "$success" "$fail" "$skip"
     return 0
   fi
@@ -544,7 +509,7 @@ delete_nova_resources() {
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Nova 리소스 삭제 실행 중 — cb_delete_nova.sh"
   ui_divider thick
   echo ""
-  _cb_nova_delete_print_block_timestamps
+  cb_ids_print_delete_target_block "Nova 블록" "${CB_IDS_SECTION_MARKER_NOVA}"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin nova-delete || return $?

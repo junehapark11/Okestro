@@ -232,14 +232,40 @@ _ceph_block_select_nvme_action() {
   done
 }
 
+_ceph_block_fetch_rbd_gw_groups() {
+  local api_path resp
+  for api_path in \
+    "/rbd/nvme/gateway/group/list" \
+    "/rbd/nvme/gateway/list" \
+    "/rbd/nvme/gw-group/list"; do
+    resp=$(_ceph_block_curl_get "$api_path") || continue
+    if echo "$resp" | "$JQ_CMD" -e '.data' >/dev/null 2>&1; then
+      echo "$resp" | "$JQ_CMD" -r '
+        [.data[]?
+          | if type == "string" then .
+            else (.group // .gwGroup // .gatewayGroup // .name // .id // empty)
+            end
+          | select(. != "" and . != null)
+        ] | unique | .[]
+      ' 2>/dev/null
+      return 0
+    fi
+  done
+  return 1
+}
+
 _ceph_block_resolve_gw_group() {
   local service_resp="$1" svc_name="$2" fallback="${3:-}"
-  local items item grp sid detail di resolved=""
+  local items item grp sid detail di explicit_gw
+  local -a candidates=()
+  local c g rbd_list resolved="" seen=""
   items=$(_ceph_block_service_items "$service_resp")
   item=$(echo "$items" | "$JQ_CMD" -c --arg sn "$svc_name" \
     '[.[]? | select((.serviceName // .name // .id // "") == $sn)][0] // empty' 2>/dev/null)
   grp=$(echo "$item" | "$JQ_CMD" -r '.serviceSpec.group // .group // empty' 2>/dev/null)
   sid=$(echo "$item" | "$JQ_CMD" -r '.serviceSpec.serviceId // .serviceId // empty' 2>/dev/null)
+  explicit_gw=$(echo "$item" | "$JQ_CMD" -r \
+    '.gwGroup // .gatewayGroup // .serviceSpec.gwGroup // empty' 2>/dev/null)
   if [[ -z "$grp" || "$grp" == "null" ]]; then
     detail=$(_ceph_block_curl_get "/cluster/service/${svc_name}")
     if [[ -n "$detail" ]]; then
@@ -247,11 +273,279 @@ _ceph_block_resolve_gw_group() {
       grp=$(echo "$di" | "$JQ_CMD" -r '.serviceSpec.group // .group // empty' 2>/dev/null)
       [[ -z "$sid" || "$sid" == "null" ]] && \
         sid=$(echo "$di" | "$JQ_CMD" -r '.serviceSpec.serviceId // .serviceId // empty' 2>/dev/null)
+      [[ -z "$explicit_gw" || "$explicit_gw" == "null" ]] && explicit_gw=$(echo "$di" | "$JQ_CMD" -r \
+        '.gwGroup // .gatewayGroup // .serviceSpec.gwGroup // empty' 2>/dev/null)
     fi
   fi
-  resolved=$(_ceph_block_nvme_gw_group "$grp" "$svc_name" "$sid" || true)
-  [[ -z "$resolved" && -n "$fallback" ]] && resolved="$fallback"
+  [[ -n "$explicit_gw" && "$explicit_gw" != "null" ]] && candidates+=("$explicit_gw")
+  c=$(_ceph_block_nvme_gw_group "$grp" "$svc_name" "$sid" || true)
+  [[ -n "$c" ]] && candidates+=("$c")
+  [[ -n "$grp" && "$grp" != "null" ]] && candidates+=("$grp")
+  [[ -n "$fallback" ]] && candidates+=("$fallback")
+  rbd_list=$(_ceph_block_fetch_rbd_gw_groups 2>/dev/null) || rbd_list=""
+  if [[ -n "$rbd_list" ]]; then
+    for c in "${candidates[@]}"; do
+      [[ -z "$c" ]] && continue
+      while IFS= read -r g; do
+        [[ "$g" == "$c" ]] && resolved="$c" && break
+      done <<< "$rbd_list"
+      [[ -n "$resolved" ]] && break
+    done
+    if [[ -z "$resolved" ]]; then
+      while IFS= read -r g; do
+        [[ -z "$g" ]] && continue
+        if [[ -n "$grp" && "$g" == "$grp" ]]; then resolved="$g"; break; fi
+        if [[ -n "$grp" && "$g" == *"$grp"* ]]; then resolved="$g"; break; fi
+        if [[ -n "$sid" && "$g" == *"${sid##*.}"* ]]; then resolved="$g"; break; fi
+      done <<< "$rbd_list"
+    fi
+  fi
+  if [[ -z "$resolved" ]]; then
+    for c in "${candidates[@]}"; do
+      [[ -z "$c" ]] && continue
+      [[ " $seen " == *" $c "* ]] && continue
+      seen+="$c "
+      resolved="$c"
+      break
+    done
+  fi
   [[ -n "$resolved" ]] && echo "$resolved"
+}
+
+_ceph_block_nvmeof_names() {
+  _ceph_block_nvmeof_tsv "$1" | cut -f1
+}
+
+_ceph_block_nvmeof_count() {
+  local names n=0
+  names=$(_ceph_block_nvmeof_names "$1")
+  [[ -z "$names" ]] && { echo 0; return; }
+  n=$(grep -c . <<< "$names" 2>/dev/null) || n=0
+  echo "$n"
+}
+
+_ceph_block_debug_service_names() {
+  local service_resp="$1" total
+  total=$(echo "$(_ceph_block_service_items "$service_resp")" | "$JQ_CMD" 'length' 2>/dev/null)
+  total="${total:-0}"
+  echo ""
+  echo "   [디버그] API 전체 서비스 ${total}개 (필드: serviceName / name / id)"
+  _ceph_block_service_items "$service_resp" | "$JQ_CMD" -r '
+    .[]?
+    | "   - " + (.serviceName // .name // .id // "(이름없음)")
+      + "  type=" + (.serviceSpec.serviceType // .serviceType // "-")
+  ' 2>/dev/null
+}
+
+_ceph_block_nvmeof_hosts_from_item() {
+  local item_json="$1" svc_name="${2:-}"
+  [[ -z "$item_json" || "$item_json" == "null" ]] && return 0
+  echo "$item_json" | "$JQ_CMD" -r --arg sn "$svc_name" '
+    def normalize_daemon($name; $svc):
+      if ($svc != "" and ($name | startswith($svc + "."))) then
+        $name[($svc|length + 1):]
+      elif ($svc != "" and ($name | startswith($svc + "/"))) then
+        $name[($svc|length + 1):]
+      elif ($name | test("/")) then ($name | split("/")[-1])
+      else $name end;
+    [
+      (.hosts[]? | if type == "string" then . else (.hostname // .host // .name // empty) end),
+      (.running[]? | if type == "string" then . else (.hostname // .host // .name // empty) end),
+      (.daemons[]?.hostname // empty), (.daemons[]?.host // empty),
+      (.serviceSpec.placement.hosts[]? // empty), (.placement.hosts[]? // empty),
+      (.daemons[]?.name // empty), (.daemons[]?.daemon_name // empty)
+    ]
+    | map(select(. != "" and . != null))
+    | map(normalize_daemon(.; $sn))
+    | map(select(. != "" and . != $sn and . != "nvmeof"))
+    | unique | .[]
+  ' 2>/dev/null
+}
+
+_ceph_block_nvmeof_hosts_for_service() {
+  local service_resp="$1" svc_name="$2"
+  local items list_item detail detail_item all_hosts="" hn
+  items=$(_ceph_block_service_items "$service_resp")
+  list_item=$(echo "$items" | "$JQ_CMD" -c --arg sn "$svc_name" \
+    '[.[]? | select((.serviceName // .name // .id // "") == $sn)][0] // empty' 2>/dev/null)
+  if [[ -n "$list_item" && "$list_item" != "null" ]]; then
+    while IFS= read -r hn; do
+      [[ -n "$hn" ]] && all_hosts+="${hn}"$'\n'
+    done < <(_ceph_block_nvmeof_hosts_from_item "$list_item" "$svc_name")
+  fi
+  detail=$(_ceph_block_curl_get "/cluster/service/${svc_name}")
+  if [[ -n "$detail" ]]; then
+    detail_item=$(echo "$detail" | "$JQ_CMD" -c '.data // .' 2>/dev/null)
+    while IFS= read -r hn; do
+      [[ -n "$hn" ]] && all_hosts+="${hn}"$'\n'
+    done < <(_ceph_block_nvmeof_hosts_from_item "$detail_item" "$svc_name")
+  fi
+  printf '%s' "$all_hosts" | grep -v '^$' | sort -u
+}
+
+ceph_block_print_nvmeof_services_info() {
+  local service_resp="$1" count idx=0
+  local svc_name svc_type svc_id pool grp status placement_disp host_info
+  local detail list_item items gw_group detail_item
+
+  echo ""
+  echo "══════════════════════════════════════════════════════════"
+  echo "📋 NVMe-oF 서비스 조회 (GET /cluster/service/admin)"
+  echo "   필터: serviceName에 nvmeof 포함 또는 serviceType=nvmeof"
+  echo "══════════════════════════════════════════════════════════"
+  echo "→ Provider ID : ${PROVIDER_ID:-}"
+  echo "→ Cluster ID  : ${CEPH_CLUSTER_ID:-${SELECTED_PROVIDER_ID:-}}"
+  echo ""
+
+  count=$(_ceph_block_nvmeof_count "$service_resp")
+  if [[ "$count" -eq 0 ]]; then
+    echo "   nvmeof 서비스가 없습니다."
+    _ceph_block_debug_service_names "$service_resp"
+    echo "══════════════════════════════════════════════════════════"
+    echo ""
+    return 0
+  fi
+
+  echo "   총 ${count}개 NVMe-oF 서비스"
+  echo ""
+
+  while IFS= read -r svc_name; do
+    [[ -z "$svc_name" ]] && continue
+    ((idx++)) || true
+    items=$(_ceph_block_service_items "$service_resp")
+    list_item=$(echo "$items" | "$JQ_CMD" -c --arg sn "$svc_name" \
+      '[.[]? | select((.serviceName // .name // .id // "") == $sn)][0] // empty' 2>/dev/null)
+    svc_type=$(echo "$list_item" | "$JQ_CMD" -r '.serviceSpec.serviceType // .serviceType // "-"' 2>/dev/null)
+    svc_id=$(echo "$list_item" | "$JQ_CMD" -r '.serviceSpec.serviceId // .serviceId // "-"' 2>/dev/null)
+    pool=$(echo "$list_item" | "$JQ_CMD" -r '.serviceSpec.pool // .pool // "-"' 2>/dev/null)
+    grp=$(echo "$list_item" | "$JQ_CMD" -r '.serviceSpec.group // .group // "-"' 2>/dev/null)
+    status=$(echo "$list_item" | "$JQ_CMD" -r '.status // .serviceStatus // .state // "-"' 2>/dev/null)
+    placement_disp=""
+    if declare -f ceph_format_placement_display &>/dev/null; then
+      placement_disp=$(ceph_format_placement_display "$list_item")
+    fi
+    host_info=$(_ceph_block_nvmeof_hosts_for_service "$service_resp" "$svc_name" | paste -sd ', ' -)
+    detail=$(_ceph_block_curl_get "/cluster/service/${svc_name}")
+    if [[ -n "$detail" ]]; then
+      detail_item=$(echo "$detail" | "$JQ_CMD" -c '.data // .' 2>/dev/null)
+      if [[ -z "$status" || "$status" == "-" ]]; then
+        status=$(echo "$detail_item" | "$JQ_CMD" -r \
+          '.status // .serviceStatus // .state // "-"' 2>/dev/null)
+      fi
+      if [[ -z "$placement_disp" ]] && declare -f ceph_format_placement_display &>/dev/null; then
+        placement_disp=$(ceph_format_placement_display "$detail_item")
+      fi
+    fi
+    gw_group=$(_ceph_block_nvme_gw_group "$grp" "$svc_name" "$svc_id" || true)
+    gw_group="${gw_group:--}"
+    echo "   [$idx] serviceName : $svc_name"
+    echo "       serviceType : ${svc_type:--}"
+    echo "       pool        : ${pool:--}"
+    echo "       group       : ${grp:--}"
+    echo "       gwGroup     : ${gw_group}"
+    echo "       status      : ${status:-}"
+    echo "       hosts       : ${host_info:-(조회 없음)}"
+    echo "       placement   : ${placement_disp:-(-)}"
+    echo ""
+  done < <(_ceph_block_nvmeof_names "$service_resp")
+
+  echo "══════════════════════════════════════════════════════════"
+  echo ""
+}
+
+_ceph_block_print_nvmeof_host_map() {
+  local service_resp="$1"
+  local svc_name list_item items placement_disp count=0
+
+  echo ""
+  echo "── NVMe-oF 서비스별 placement (cluster/service) ──"
+  items=$(_ceph_block_service_items "$service_resp")
+  while IFS= read -r svc_name; do
+    [[ -z "$svc_name" ]] && continue
+    ((count++)) || true
+    list_item=$(echo "$items" | "$JQ_CMD" -c --arg sn "$svc_name" \
+      '[.[]? | select((.serviceName // .name // .id // "") == $sn)][0] // empty' 2>/dev/null)
+    placement_disp=""
+    if declare -f ceph_format_placement_display &>/dev/null; then
+      placement_disp=$(ceph_format_placement_display "$list_item")
+    fi
+    echo "   ${svc_name}  →  placement: ${placement_disp:-(-)}"
+  done < <(_ceph_block_nvmeof_names "$service_resp")
+  [[ "$count" -eq 0 ]] && echo "   (nvmeof 서비스 없음)"
+  echo ""
+}
+
+_ceph_block_select_nvme_service_interactive() {
+  local service_resp="$1" count=0 choice idx=0
+  local name sid pool grp st
+
+  count=$(_ceph_block_nvmeof_count "$service_resp")
+  [[ "$count" -eq 0 ]] && return 1
+
+  echo ""
+  echo "사용할 NVMe-oF 서비스 선택:"
+  while IFS=$'\t' read -r name _sid pool grp st; do
+    [[ -z "$name" ]] && continue
+    ((idx++)) || true
+    echo "   [$idx] $name  (status: ${st:-})"
+  done < <(_ceph_block_nvmeof_tsv "$service_resp")
+  echo "   [0] 취소"
+  echo ""
+
+  while true; do
+    read -rp "서비스 선택 (0-${count}): " choice
+    choice="${choice//[[:space:]]/}"
+    [[ "$choice" == "0" ]] && return 1
+    if [[ "$choice" =~ ^[0-9]+$ && "$choice" -ge 1 && "$choice" -le "$count" ]]; then
+      idx=0
+      while IFS=$'\t' read -r name sid pool grp st; do
+        [[ -z "$name" ]] && continue
+        ((idx++)) || true
+        if [[ "$idx" -eq "$choice" ]]; then
+          [[ -z "$grp" && "$name" == nvmeof.* ]] && grp="${name##*.}"
+          SELECT_NVME_SVC_NAME="$name"
+          SELECT_NVME_SVC_POOL="$pool"
+          SELECT_NVME_SVC_GROUP="$grp"
+          SELECT_NVME_SVC_GW_GROUP=$(_ceph_block_nvme_gw_group "$grp" "$name" "$sid" || true)
+          SELECT_NVME_SVC_STATUS="$st"
+          return 0
+        fi
+      done < <(_ceph_block_nvmeof_tsv "$service_resp")
+    fi
+    echo "⚠️ 0-${count} 중에서 선택하세요."
+  done
+}
+
+# running 대기 → 목록 재조회 → Subsystem용 NVMe-oF 재선택
+ceph_block_wait_and_select_nvme_service() {
+  local expected_name="$1" max="${2:-72}" refreshed_resp=""
+
+  NVME_SERVICE_RESP_REFRESHED=""
+
+  if ! _ceph_block_wait_nvme_running "$expected_name" "$max"; then
+    return 1
+  fi
+
+  echo ""
+  echo "──────────────────────────────────────────────────────────"
+  echo "📋 NVMe-oF 서비스 재조회 (GET /cluster/service/admin)"
+  echo "──────────────────────────────────────────────────────────"
+
+  refreshed_resp=$(_ceph_block_fetch_service_list 2>/dev/null) || refreshed_resp=""
+  [[ -z "$refreshed_resp" ]] && return 1
+
+  NVME_SERVICE_RESP_REFRESHED="$refreshed_resp"
+  ceph_block_print_nvmeof_services_info "$refreshed_resp"
+
+  echo "💡 방금 생성한 서비스: $expected_name"
+  echo "   Subsystem 생성에 사용할 NVMe-oF 서비스를 선택해주세요."
+  if _ceph_block_select_nvme_service_interactive "$refreshed_resp"; then
+    echo ""
+    echo "✅ NVMe-oF 서비스 선택: $SELECT_NVME_SVC_NAME"
+    return 0
+  fi
+  echo "❌ NVMe-oF 서비스 선택이 취소되었습니다."
+  return 1
 }
 
 _ceph_block_resolve_nvme_delete_name() {

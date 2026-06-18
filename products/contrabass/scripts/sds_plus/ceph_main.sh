@@ -68,7 +68,7 @@ _ceph_load_scenarios() {
     "$CEPH_SCRIPT_DIR/ceph_file.sh"
   do
     # shellcheck source=/dev/null
-    [[ -f "$f" ]] && source "$f" 2>/dev/null || true
+    [[ -f "$f" ]] && source "$f" || true
   done
 }
 

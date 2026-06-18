@@ -1,14 +1,17 @@
 #!/bin/bash
 # CEPH (SDS+) 공통 함수/설정
 
-# 중복 로딩 방지
+SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+export CEPH_COMMON_DIR
+
 if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
+  declare -f ceph_step_log_begin &>/dev/null || source "$CEPH_COMMON_DIR/ceph_step_common.sh"
   return 0 2>/dev/null || exit 0
 fi
 export CEPH_COMMON_LOADED="true"
 
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (scripts/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
-SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
@@ -61,13 +64,6 @@ export CEPH_IDS_SECTION_MARKER_PROVIDER CEPH_IDS_SECTION_MARKER_MANAGEMENT
 export CEPH_IDS_SECTION_MARKER_CLUSTER CEPH_IDS_SECTION_MARKER_BLOCK
 export CEPH_IDS_SECTION_MARKER_OBJECT CEPH_IDS_SECTION_MARKER_FILE
 
-_SCRIPTS_COMMON_EARLY="${SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
-if [[ -f "$_SCRIPTS_COMMON_EARLY/ceph_step.sh" ]]; then
-  # shellcheck source=/dev/null
-  source "$_SCRIPTS_COMMON_EARLY/ceph_step.sh"
-fi
-unset _SCRIPTS_COMMON_EARLY
-
 # env.sh 로드 및 Ceph 필수값 검사
 if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
@@ -84,6 +80,8 @@ if [[ -f "$ENV_FILE" ]]; then
   
   # CEPH_DOMAIN을 DOMAIN으로 별칭 설정 (하위 호환성)
   export DOMAIN="$CEPH_DOMAIN"
+  # shellcheck source=/dev/null
+  source "$CEPH_COMMON_DIR/ceph_step_common.sh"
   ceph_apply_runtime_provider_alias
   # CEPH_CLUSTER_ID를 CLUSTER_ID로 별칭 설정 (하위 호환성)
   if [[ -n "${CEPH_CLUSTER_ID:-}" ]]; then
@@ -145,7 +143,7 @@ else
   safe_jq() { echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""; }
 fi
 
-_SCRIPTS_COMMON="${_SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+_SCRIPTS_COMMON="${CEPH_COMMON_DIR:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
 if ! declare -f cb_ids_source_latest_section &>/dev/null; then
   # shellcheck source=/dev/null
   [[ -f "$_SCRIPTS_COMMON/cb_step_common.sh" ]] && source "$_SCRIPTS_COMMON/cb_step_common.sh"
@@ -196,10 +194,85 @@ get_cluster_hosts() {
   return 0
 }
 
-# PR4-A: try_step / cb_step_log 연동 (ceph_http_prepare 정의 후 로드)
-_SCRIPTS_COMMON="${SCRIPTS_COMMON:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
-if [[ -f "$_SCRIPTS_COMMON/ceph_step.sh" ]]; then
-  # shellcheck source=/dev/null
-  source "$_SCRIPTS_COMMON/ceph_step.sh"
-fi
-unset _SCRIPTS_COMMON
+# --- cluster/service placement (리소스 타입 공통 · jq 포맷) ---
+
+# CEPH_SELECTED_HOSTS CSV → bash 배열명 $1
+ceph_load_hosts_from_csv() {
+  local arr_name="$1"
+  local csv="${2:-${CEPH_SELECTED_HOSTS:-}}"
+  local part
+  eval "${arr_name}=()"
+  [[ -z "$csv" ]] && return 1
+  IFS=',' read -ra _ceph_host_parts <<< "$csv"
+  for part in "${_ceph_host_parts[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    [[ -n "$part" ]] && eval "${arr_name}+=(\"\$part\")"
+  done
+  eval "[[ \${#${arr_name}[@]} -gt 0 ]]"
+}
+
+# cluster/service 항목 JSON — placement 표시용
+ceph_format_placement_display() {
+  local item_json="$1"
+  [[ -z "$item_json" || "$item_json" == "null" ]] && return 0
+  echo "$item_json" | "$JQ_CMD" -r '
+    (.serviceSpec.placement // .placement // empty) as $p
+    | if $p == null or $p == "" then empty
+      elif ($p | type) == "string" then $p
+      elif ($p | type) == "object" then
+        (if ($p.hosts? | type) == "array" and ($p.hosts | length) > 0
+         then ($p.hosts | map(if type == "string" then . else (.hostname // .host // empty) end)
+               | map(select(. != "" and . != null)) | join(","))
+         else empty end) as $h
+        | if $h != "" then
+            $h + (if ($p.count? != null and ($p.count | tostring) != "") then ";count:" + ($p.count | tostring) else "" end)
+          elif ($p.count? != null and ($p.count | tostring) != "") then
+            "count:" + ($p.count | tostring)
+          else ($p | tojson)
+          end
+      else ($p | tostring)
+      end
+  ' 2>/dev/null
+}
+
+# placement 문자열/객체 → 호스트명 (한 줄에 하나)
+ceph_placement_hostnames_from_item() {
+  local item_json="$1"
+  [[ -z "$item_json" || "$item_json" == "null" ]] && return 0
+  echo "$item_json" | "$JQ_CMD" -r '
+    (.serviceSpec.placement // .placement // empty) as $p
+    | if $p == null or $p == "" then empty
+      elif ($p | type) == "string" then
+        ($p | split(";")[0] | split(",")[]
+          | gsub("^[[:space:]]+|[[:space:]]+$"; "")
+          | select(. != "" and . != null))
+      elif ($p | type) == "object" and ($p.hosts? | type) == "array" then
+        $p.hosts[] | if type == "string" then . else (.hostname // .host // empty) end
+      else empty end
+  ' 2>/dev/null
+}
+
+# list API JSON 배열에 field==value 존재 여부 — 0=있음, 1=없음(삭제됨), 2=판별 불가
+# $4=필드명 (기본 name; service 목록은 serviceName 등)
+ceph_json_name_in_list_response() {
+  local resp="$1" value="$2" http="${3:-}" field="${4:-name}"
+  local rc
+
+  [[ -n "$resp" && "$http" =~ ^2 ]] || return 2
+
+  rc=$("$JQ_CMD" -r --arg v "$value" --arg f "$field" '
+    (if type == "array" then .
+     elif (.data | type) == "array" then .data
+     elif (.data.content | type) == "array" then .data.content
+     elif (.content | type) == "array" then .content
+     else [] end)
+    | any(.[$f] == $v)
+  ' <<< "$resp" 2>/dev/null) || rc=""
+
+  case "$rc" in
+    true) return 0 ;;
+    false) return 1 ;;
+    *) return 2 ;;
+  esac
+}

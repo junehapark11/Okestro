@@ -7,7 +7,7 @@ fi
 export CEPH_RGW_PORTS_SH_LOADED="true"
 
 _ceph_rgw_sync_runtime_provider() {
-  local _step="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/../common/ceph_step.sh"
+  local _step="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/../common/ceph_step_common.sh"
   if ! declare -f ceph_apply_runtime_provider_alias &>/dev/null; then
     # shellcheck source=/dev/null
     [[ -f "$_step" ]] && source "$_step"

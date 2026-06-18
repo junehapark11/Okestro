@@ -1,8 +1,8 @@
 #!/bin/bash
-# Ceph (SDS+) 시나리오 실행 프레임워크 — Contrabass cb_step_* / try_step 연동
+# Ceph (SDS+) 생성·삭제 시나리오 공통 — Contrabass cb_step_* / try_step 연동
 # 선행: ceph_common.sh (ceph_http_prepare, ENV_FILE, _ROOT)
 
-if [[ "${CEPH_STEP_LOADED:-}" == "true" ]]; then
+if [[ "${CEPH_STEP_COMMON_LOADED:-}" == "true" ]] && declare -f ceph_step_log_begin &>/dev/null; then
   return 0 2>/dev/null || exit 0
 fi
 
@@ -195,30 +195,58 @@ ceph_remove_ids_exports() {
   cb_ids_cleanup_latest_section_if_empty "$ids_file" "$marker"
 }
 
-# 삭제: 파일/섹션 없으면 Contrabass cb_delete_skip_no_ids 와 동일 SKIP (1 반환)
-ceph_delete_guard_ids_section() {
-  local title="$1" marker="$2" hint="${3:-생성을 먼저 실행하세요.}"
-  local f="${CEPH_IDS_FILE:-${IDS_FILE:-}}"
+# ── 삭제 반영 확인 (list GET 폴링 · Contrabass cb_step_poll_* 출력) ─────────────
+# $1=리소스 표시명 $2=Name $3=list GET URL
+# $4=판정 함수 — 인자 resp name http [field] → 0=목록에 있음, 1=없음(삭제됨), 2=조회 불가
+# CEPH_DELETE_VERIFY_MAX / CEPH_DELETE_VERIFY_INTERVAL_SEC (구 CEPH_CLUSTER_* 폴백)
+ceph_step_poll_until_absent() {
+  local resource_title="$1" name="$2" list_url="$3"
+  local check_fn="${4:?check_fn}"
+  local resp http st="-"
+  local -i max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-12}}"
+  local -i interval="${CEPH_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_DELETE_VERIFY_INTERVAL_SEC:-5}}"
+  local -i max_sec=$((max * interval))
+  local -i i elapsed=0 _rem exists_rc
 
-  if [[ ! -f "$f" ]]; then
-    cb_delete_skip_no_ids "-" "$title" \
-      "ids.ceph.env 파일이 존재하지 않습니다." "$hint"
-    return 1
-  fi
+  _cb_step_poll_print_header 0 "${resource_title} 삭제 반영 확인" "$max_sec" "$interval" "$name"
 
-  if _ceph_ids_file_has_sections "$f"; then
-    if ! cb_ids_source_latest_section "$f" "$marker"; then
-      cb_delete_skip_no_ids "-" "$title" \
-        "ids에 해당 블록이 없습니다." "$hint"
-      return 1
+  cb_step_poll_progress_init
+  for ((i = 1; i <= max; i++)); do
+    resp=""
+    export CB_STEP_SERVER_POLL_QUIET=1
+    cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$list_url" || true
+    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+    http="${SAFE_CURL_HTTP_CODE:-?}"
+
+    "$check_fn" "$resp" "$name" "$http"
+    exists_rc=$?
+
+    if [[ $exists_rc -eq 1 ]]; then
+      _cb_step_emit_poll_target_reached "deleted" "$elapsed"
+      cb_step_pass_here
+      return 0
     fi
-    return 0
-  fi
 
-  # legacy flat ids.ceph.env
-  # shellcheck source=/dev/null
-  source "$f"
-  return 0
+    if [[ $exists_rc -eq 0 ]]; then
+      st="in list"
+    else
+      st="list query pending (HTTP ${http})"
+    fi
+
+    _rem=$((max_sec - elapsed))
+    (( _rem < 0 )) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "$st" "$elapsed"
+
+    if (( i < max )); then
+      sleep "$interval"
+      elapsed=$((elapsed + interval))
+    fi
+  done
+
+  cb_step_fail_validate_here \
+    "목록에서 제거 확인 실패 (최종: ${st}, ${max_sec}초 타임아웃)" \
+    "Name" "$name"
+  return 1
 }
 
-export CEPH_STEP_LOADED="true"
+export CEPH_STEP_COMMON_LOADED="true"

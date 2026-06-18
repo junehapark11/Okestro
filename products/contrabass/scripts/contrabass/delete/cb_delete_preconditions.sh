@@ -40,33 +40,6 @@ _cb_prec_deleted_resource_line() {
   fi
 }
 
-# ids 파일에서 «사전조건 … 리소스» 블록의 최신 타임스탬프만 출력.
-_cb_prec_delete_print_block_timestamps() {
-  local f="${IDS_FILE:-}"
-  if [[ -z "$f" || ! -f "$f" ]]; then
-    echo "🎯 삭제 대상(사전조건 블록): 없음"
-    echo ""
-    return 0
-  fi
-  local _out
-  _out=$(awk '
-    /^#/ && /사전조건/ && /리소스/ {
-      if (match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}/))
-        last_ts = substr($0, RSTART, RLENGTH)
-    }
-    END {
-      if (length(last_ts) > 0) print last_ts
-    }
-  ' "$f")
-  if [[ -n "$_out" ]]; then
-    echo "🎯 삭제 대상(사전조건 블록)"
-    printf '   %-12s : %s\n' "실행 시간" "$_out"
-  else
-    echo "🎯 삭제 대상(사전조건 블록): 없음"
-  fi
-  echo ""
-}
-
 # 1. INT-CON-057 - Static Route 삭제
 del_static_route_from_router() {
   if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
@@ -408,16 +381,8 @@ delete_preconditions_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  if [[ ! -f "$IDS_FILE" ]]; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_PRECONDITIONS" \
-      "ids.contrabass.env 파일이 존재하지 않습니다." "사전조건 생성을 먼저 실행하세요."
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip"
-    return 0
-  fi
-
-  if ! cb_ids_source_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"; then
-    cb_delete_skip_no_ids "INT-CON-057" "$CB_DELETE_TITLE_PRECONDITIONS" \
-      "ids에 사전조건 블록이 없습니다." "사전조건 생성을 먼저 실행하세요."
+  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_PRECONDITIONS" \
+      "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" "사전조건 생성을 먼저 실행하세요."; then
     cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip"
     return 0
   fi
@@ -425,7 +390,7 @@ delete_preconditions_resources() {
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }사전조건 리소스 삭제 실행 중 — cb_delete_preconditions.sh"
   ui_divider thick
   echo ""
-  _cb_prec_delete_print_block_timestamps
+  cb_ids_print_delete_target_block "사전조건 블록" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin preconditions-delete || return $?
