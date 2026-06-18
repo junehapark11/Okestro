@@ -25,8 +25,7 @@
             "containers": [
                 {
                     "name": "gpu-burn",
-                    //"image": "$IMAGE_REPO/library/gpu-burn:latest",
-                    "image": "oguzpastirmaci/gpu-burn:latest",
+                    "image": "$IMAGE_REPO/library/gpu-burn:latest",
                     "command": [
                         "sh",
                         "-c",

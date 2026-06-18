@@ -6,8 +6,12 @@
 # shellcheck disable=SC2034
 VL_BATCH_SCOPE_BASE=(1 2 3 4 5 6)
 VL_BATCH_SCOPE_EXCLUDED=(7 8 12)
+VL_BATCH_REQ_KEYS=(gpu helm storageclass none)
+VL_BATCH_REQ_LABELS=("GPU" "Helm" "StorageClass" "현 고객사 요구사항 없음")
 VL_BATCH_BOX_INNER_WIDTH=62
 VL_BATCH_BOX_INDENT='      '
+
+declare -A _vl_batch_req_on
 
 viola_batch_display_width() {
 	local _w
@@ -114,13 +118,6 @@ viola_batch_scope_order_label() {
 	printf '%s' "${_parts[*]}"
 }
 
-viola_batch_print_scope_list_block() {
-	local _n
-	for _n in "${VL_BATCH_SCOPE_BASE[@]}"; do
-		viola_batch_box_content "$(viola_batch_scenario_label "$_n")"
-	done
-}
-
 viola_batch_print_excluded_list_block() {
 	local _n
 	for _n in "${VL_BATCH_SCOPE_EXCLUDED[@]}"; do
@@ -128,128 +125,279 @@ viola_batch_print_excluded_list_block() {
 	done
 }
 
-viola_batch_show_scope_screen() {
+viola_batch_show_requirements_header() {
+	: "${GREEN:=}" "${LIGHT_GRAY:=}" "${BOLD:=}" "${CYAN:=}" "${NC:=}"
 	if declare -f scen_header >/dev/null 2>&1; then
-		scen_header "시나리오 별 전체 일괄 실행"
+		scen_header "일괄 실행 — 고객사 요구사항"
 	else
 		clear
 		if declare -f print_header >/dev/null 2>&1; then
 			print_header
 		fi
-		echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label 2>/dev/null || echo "?") ｜ 시나리오 실행"
+		echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label 2>/dev/null || echo "?") ｜ 일괄 실행"
 		echo ""
 		echo "📌 테스트 환경 정보"
 		echo "  • DOMAIN      : ${DOMAIN:-}"
 		echo "  • NAMESPACE   : ${NAMESPACE:-}"
 		echo ""
-		echo -e "🎯 선택한 시나리오:"
-		echo -e "  ${PURPLE:-}시나리오 별 전체 일괄 실행${NC:-}"
-		echo ""
 	fi
 }
 
 viola_batch_print_excluded_notice() {
-	echo ""
 	echo -e " ${YELLOW:-}⚠️  일괄 대상 제외${NC:-} ${LIGHT_GRAY:-}(개별 수행 · UI 확인 필요 시나리오)${NC:-}"
 	viola_batch_box_top "제외 시나리오"
 	viola_batch_print_excluded_list_block
 	viola_batch_box_bottom
 }
 
-viola_batch_print_action_option_desc() {
-	while [[ $# -gt 0 ]]; do
-		echo "      $1"
-		shift
+viola_batch_req_init_state() {
+	local k
+	for k in "${VL_BATCH_REQ_KEYS[@]}"; do
+		_vl_batch_req_on["$k"]=0
 	done
 }
 
-viola_batch_print_scope_action_menu() {
-	local _n
+viola_batch_req_toggle() {
+	local key="$1"
+	case "$key" in
+		none)
+			if [[ "${_vl_batch_req_on[none]:-0}" == "1" ]]; then
+				_vl_batch_req_on[none]=0
+			else
+				_vl_batch_req_on[none]=1
+				_vl_batch_req_on[gpu]=0
+				_vl_batch_req_on[helm]=0
+				_vl_batch_req_on[storageclass]=0
+			fi
+			;;
+		gpu|helm|storageclass)
+			if [[ "${_vl_batch_req_on[$key]:-0}" == "1" ]]; then
+				_vl_batch_req_on[$key]=0
+			else
+				_vl_batch_req_on[$key]=1
+				_vl_batch_req_on[none]=0
+			fi
+			;;
+	esac
+}
+
+viola_batch_req_set_all() {
+	local v="$1" k
+	if [[ "$v" == "0" ]]; then
+		for k in "${VL_BATCH_REQ_KEYS[@]}"; do
+			_vl_batch_req_on["$k"]=0
+		done
+	else
+		for k in gpu helm storageclass; do
+			_vl_batch_req_on["$k"]="$v"
+		done
+		_vl_batch_req_on[none]=0
+	fi
+}
+
+viola_batch_req_print_row() {
+	local idx="$1" label="$2" on="$3" max_w="$4"
+	local pad _lw
+	_lw="$(viola_batch_display_width "$label")"
+	pad=$((max_w - _lw + 2))
+	((pad < 0)) && pad=0
+	printf '  %s[%s]%s %s' "${CYAN:-}" "$idx" "${NC:-}" "$label"
+	printf '%*s' "$pad" ""
+	if [[ "$on" == "1" ]]; then
+		printf '%b\n' "${GREEN:-}[ON]${NC:-}"
+	else
+		printf '%b\n' "${LIGHT_GRAY:-}[OFF]${NC:-}"
+	fi
+}
+
+viola_batch_req_enabled_labels() {
+	local out=() i=0 k label
+	for k in "${VL_BATCH_REQ_KEYS[@]}"; do
+		label="${VL_BATCH_REQ_LABELS[$i]}"
+		((i++))
+		[[ "${_vl_batch_req_on[$k]:-0}" == "1" ]] && out+=("$label")
+	done
+	if [[ ${#out[@]} -eq 0 ]]; then
+		printf '%s' "(선택 없음 — 기본 S01~S06)"
+		return 0
+	fi
+	local IFS=' · '
+	printf '%s' "${out[*]}"
+}
+
+# 요구사항 ON/OFF → VL_BATCH_CREATE_ORDER · scope env
+viola_batch_apply_scope_from_requirements() {
+	local -a order=(1 2 3 4 5 6)
+	local -a label_parts=("S01~S06")
+	local key_parts=()
+
+	if [[ "${_vl_batch_req_on[none]:-0}" == "1" ]]; then
+		VL_BATCH_CREATE_ORDER=("${order[@]}")
+		export VIOLA_BATCH_SCOPE_KEY="req:none"
+		export VIOLA_BATCH_SCOPE_LABEL="S01~S06 (현 고객사 요구사항 없음)"
+		return 0
+	fi
+
+	if [[ "${_vl_batch_req_on[helm]:-0}" == "1" ]]; then
+		order+=(9)
+		label_parts+=("S09")
+		key_parts+=(helm)
+	elif [[ "${_vl_batch_req_on[storageclass]:-0}" == "1" ]]; then
+		order+=(11)
+		label_parts+=("S11")
+		key_parts+=(storageclass)
+	fi
+
+	if [[ "${_vl_batch_req_on[gpu]:-0}" == "1" ]]; then
+		order+=(10)
+		label_parts+=("S10")
+		key_parts+=(gpu)
+	fi
+
+	VL_BATCH_CREATE_ORDER=("${order[@]}")
+	if [[ ${#key_parts[@]} -eq 0 ]]; then
+		export VIOLA_BATCH_SCOPE_KEY="req:base"
+	else
+		local IFS='+'
+		export VIOLA_BATCH_SCOPE_KEY="req:${key_parts[*]}"
+	fi
+	local IFS=' + '
+	export VIOLA_BATCH_SCOPE_LABEL="${label_parts[*]}"
+	return 0
+}
+
+viola_batch_print_requirements_menu() {
+	local max_name=0 _l i=0 k label
+	for _l in "${VL_BATCH_REQ_LABELS[@]}"; do
+		local _lw
+		_lw="$(viola_batch_display_width "$_l")"
+		((_lw > max_name)) && max_name=$_lw
+	done
+	echo ""
 	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
-	echo "👉 실행할 작업을 선택해주세요."
+	echo " ▶  고객사 요구사항을 선택하세요."
 	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
-	echo -e " ${CYAN:-}[1]${NC} 기본 Scenario set (고객사 공통 API 검증용)"
-	viola_batch_print_action_option_desc 
-	 for _n in "${VL_BATCH_SCOPE_BASE[@]}"; do
-	 	viola_batch_print_action_option_desc "· $(viola_batch_scenario_label "$_n")"
-	 done
 	echo ""
-	echo -e " ${CYAN:-}[2]${NC} 기본 Scenario set + Helm + StorageClass"
-	viola_batch_print_action_option_desc \
-		"· S01~S06 + $(viola_batch_scenario_label 9)" 
+	for k in "${VL_BATCH_REQ_KEYS[@]}"; do
+		label="${VL_BATCH_REQ_LABELS[$i]}"
+		((i++))
+		viola_batch_req_print_row "$i" "$label" "${_vl_batch_req_on[$k]:-0}" "$max_name"
+	done
 	echo ""
-	echo -e " ${CYAN:-}[3]${NC} 기본 scenario set + GPU"
-	viola_batch_print_action_option_desc \
-		"· S01~S06 + $(viola_batch_scenario_label 10)"
-	echo ""
-	echo -e " ${CYAN:-}[4]${NC} 기본 Scenario set + StorageClass"
-	viola_batch_print_action_option_desc \
-		"· S01~S06 + $(viola_batch_scenario_label 11)"
-	echo ""
-	echo -e " ${CYAN:-}[5]${NC} 전체 Scenario set"
-	viola_batch_print_action_option_desc \
-		"· S01~S06 + S09 + S10 + S11 + $(viola_batch_scenario_label abn)"
-	echo ""
-	echo -e " ${CYAN:-}[0]${NC} 뒤로가기"
 	viola_batch_print_excluded_notice
 	echo ""
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
+	echo ""
+	echo -e "  ${BOLD:-}🔧 일괄 설정${NC:-}"
+	echo -e "    ${CYAN:-}[a]${NC}  전체 ON        ${CYAN:-}[x]${NC}  전체 OFF"
+	echo ""
+	echo -e "  ${BOLD:-}💾 다음 단계${NC:-}"
+	echo -e "    ${CYAN:-}[s]${NC}  선택 완료 (수행 시나리오 확인)"
+	echo -e "    ${CYAN:-}[q]${NC}  취소 (메인으로)"
+	echo ""
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
+}
+
+viola_batch_print_confirm_scope_menu() {
+	local _n
+	echo ""
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
+	echo " ▶  일괄 수행 예정 시나리오"
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
+	echo ""
+	echo -e "  ${BOLD:-}선택한 요구사항:${NC:-} $(viola_batch_req_enabled_labels)"
+	echo ""
+	echo -e "  ${BOLD:-}기본 세트 (항상 수행):${NC:-}"
+	for _n in "${VL_BATCH_SCOPE_BASE[@]}"; do
+		echo "    · $(viola_batch_scenario_label "$_n")"
+	done
+	echo ""
+	local -a _extra=()
+	for _n in "${VL_BATCH_CREATE_ORDER[@]}"; do
+		case "$_n" in
+			1|2|3|4|5|6) ;;
+			*) _extra+=("$_n") ;;
+		esac
+	done
+	if [[ ${#_extra[@]} -gt 0 ]]; then
+		echo -e "  ${BOLD:-}추가 시나리오:${NC:-}"
+		for _n in "${_extra[@]}"; do
+			echo "    · $(viola_batch_scenario_label "$_n")"
+		done
+		echo ""
+	fi
+	echo -e "  ${BOLD:-}실행 순서:${NC:-} $(viola_batch_scope_order_label)"
+	echo ""
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
+	echo -e "  ${CYAN:-}[1]${NC}  일괄 실행 시작"
+	echo -e "  ${CYAN:-}[0]${NC}  뒤로가기 (요구사항 재선택)"
+	echo ""
+	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
 }
 
 # 반환: 0=선택 완료, 2=메인 메뉴(취소)
 viola_batch_select_scope() {
-	local choice=""
-	while true; do
-		viola_batch_show_scope_screen
-		viola_batch_print_scope_action_menu
-		read -rp "Select> " choice
-		echo ""
-		choice="${choice//[[:space:]]/}"
-		[[ "$choice" == "０" ]] && choice="0"
-		[[ "$choice" == "１" ]] && choice="1"
-		[[ "$choice" == "２" ]] && choice="2"
-		[[ "$choice" == "３" ]] && choice="3"
-		[[ "$choice" == "４" ]] && choice="4"
-		[[ "$choice" == "５" ]] && choice="5"
+	local choice="" phase="requirements"
 
-		if [[ ! "$choice" =~ ^[012345]$ ]]; then
-			echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 0, 1, 2, 3, 4, 5 중에서 입력해 주세요.${NC:-}"
-			sleep 1
+	viola_batch_req_init_state
+
+	while true; do
+		if [[ "$phase" == "requirements" ]]; then
+			viola_batch_show_requirements_header
+			viola_batch_print_requirements_menu
+			read -rp "선택 (1-4 / a / x / s / q) > " choice
+			echo ""
+			choice="${choice//$'\r'/}"
+			choice="${choice//[[:space:]]/}"
+			[[ "$choice" == "１" ]] && choice="1"
+			[[ "$choice" == "２" ]] && choice="2"
+			[[ "$choice" == "３" ]] && choice="3"
+			[[ "$choice" == "４" ]] && choice="4"
+
+			case "${choice,,}" in
+				1|2|3|4)
+					viola_batch_req_toggle "${VL_BATCH_REQ_KEYS[$((choice - 1))]}"
+					;;
+				a|A)
+					viola_batch_req_set_all 1
+					;;
+				x|X)
+					viola_batch_req_set_all 0
+					;;
+				s|S)
+					viola_batch_apply_scope_from_requirements
+					phase="confirm"
+					;;
+				q|Q)
+					return 2
+					;;
+				*)
+					echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 1-4 / a / x / s / q 중에서 입력해 주세요.${NC:-}"
+					sleep 1
+					;;
+			esac
 			continue
 		fi
 
+		viola_batch_show_requirements_header
+		viola_batch_print_confirm_scope_menu
+		read -rp "선택 (0 / 1) > " choice
+		echo ""
+		choice="${choice//$'\r'/}"
+		choice="${choice//[[:space:]]/}"
+		[[ "$choice" == "０" ]] && choice="0"
+		[[ "$choice" == "１" ]] && choice="1"
+
 		case "$choice" in
-			0)
-				return 2
-				;;
 			1)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6)
-				export VIOLA_BATCH_SCOPE_KEY="base"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06"
 				return 0
 				;;
-			2)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 9)
-				export VIOLA_BATCH_SCOPE_KEY="base+s9"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S09"
-				return 0
+			0)
+				phase="requirements"
 				;;
-			3)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 10)
-				export VIOLA_BATCH_SCOPE_KEY="base+s10"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S10"
-				return 0
-				;;
-			4)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 11)
-				export VIOLA_BATCH_SCOPE_KEY="base+s11"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S11"
-				return 0
-				;;
-			5)
-				VL_BATCH_CREATE_ORDER=(1 2 3 4 5 6 9 10 11 abn)
-				export VIOLA_BATCH_SCOPE_KEY="full"
-				export VIOLA_BATCH_SCOPE_LABEL="S01~S06 + S09 + S10 + S11 + abn"
-				return 0
+			*)
+				echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 0 또는 1을 입력해 주세요.${NC:-}"
+				sleep 1
 				;;
 		esac
 	done
@@ -355,7 +503,7 @@ viola_batch_preflight_s9() {
 	ui_divider thin --color yellow 2>/dev/null || true
 	echo -e "${YELLOW:-}[사전 확인] 시나리오 9 — Helm · Harbor${NC:-}"
 	echo -e "${YELLOW:-} 본 시나리오는 Helm 차트(mariadb)가 Harbor에 등록되어 있어야 합니다.${NC:-}"
-	echo -e "${YELLOW:-} (고객사에 Helm 미도입 시 [1] 기본 일괄만 사용하세요.)${NC:-}"
+	echo -e "${YELLOW:-} (고객사에 Helm 미도입 시 요구사항에서 Helm을 선택하지 마세요.)${NC:-}"
 	ui_divider thin --color yellow 2>/dev/null || true
 	echo ""
 
