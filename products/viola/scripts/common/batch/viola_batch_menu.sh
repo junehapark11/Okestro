@@ -5,13 +5,17 @@
 
 # shellcheck disable=SC2034
 VL_BATCH_SCOPE_BASE=(1 2 3 4 5 6)
-VL_BATCH_SCOPE_EXCLUDED=(7 8 12)
 VL_BATCH_REQ_KEYS=(gpu helm storageclass none)
 VL_BATCH_REQ_LABELS=("GPU" "Helm" "StorageClass" "현 고객사 요구사항 없음")
-VL_BATCH_BOX_INNER_WIDTH=62
-VL_BATCH_BOX_INDENT='      '
 
 declare -A _vl_batch_req_on
+
+_vl_batch_ensure_menu_manual_scenarios() {
+	declare -f vl_menu_print_manual_scenarios_list_block >/dev/null 2>&1 && return 0
+	local _root="${VL_BATCH_PROJECT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+	# shellcheck disable=SC1091
+	[[ -f "${_root}/scripts/common/menu.sh" ]] && source "${_root}/scripts/common/menu.sh"
+}
 
 viola_batch_display_width() {
 	local _w
@@ -30,43 +34,6 @@ print(w)
 PY
 	)"
 	printf '%s' "${_w:-0}"
-}
-
-viola_batch_box_repeat_char() {
-	local _count="$1" _ch="${2:-─}" _i _out=""
-	for ((_i = 0; _i < _count; _i++)); do
-		_out+="${_ch}"
-	done
-	printf '%s' "$_out"
-}
-
-viola_batch_box_top() {
-	local _title="$1"
-	local _head _hw _dash _n
-	_head="─ ${_title} ─"
-	_hw="$(viola_batch_display_width "$_head")"
-	_dash=$((VL_BATCH_BOX_INNER_WIDTH - _hw))
-	((_dash < 0)) && _dash=0
-	printf '%s┌%s' "$VL_BATCH_BOX_INDENT" "$_head"
-	viola_batch_box_repeat_char "$_dash"
-	printf '┐\n'
-}
-
-viola_batch_box_bottom() {
-	printf '%s└' "$VL_BATCH_BOX_INDENT"
-	viola_batch_box_repeat_char "$VL_BATCH_BOX_INNER_WIDTH"
-	printf '┘\n'
-}
-
-viola_batch_box_content() {
-	local _content="$1"
-	local _cw _pad
-	_cw="$(viola_batch_display_width "$_content")"
-	_pad=$((VL_BATCH_BOX_INNER_WIDTH - _cw - 1))
-	((_pad < 0)) && _pad=0
-	printf '%s│ %s' "$VL_BATCH_BOX_INDENT" "$_content"
-	viola_batch_box_repeat_char "$_pad" ' '
-	printf '│\n'
 }
 
 viola_batch_scenario_display_ref() {
@@ -118,13 +85,6 @@ viola_batch_scope_order_label() {
 	printf '%s' "${_parts[*]}"
 }
 
-viola_batch_print_excluded_list_block() {
-	local _n
-	for _n in "${VL_BATCH_SCOPE_EXCLUDED[@]}"; do
-		viola_batch_box_content "$(viola_batch_scenario_label "$_n")"
-	done
-}
-
 viola_batch_show_requirements_header() {
 	: "${GREEN:=}" "${LIGHT_GRAY:=}" "${BOLD:=}" "${CYAN:=}" "${NC:=}"
 	if declare -f scen_header >/dev/null 2>&1; then
@@ -144,10 +104,11 @@ viola_batch_show_requirements_header() {
 }
 
 viola_batch_print_excluded_notice() {
+	_vl_batch_ensure_menu_manual_scenarios
 	echo -e " ${YELLOW:-}⚠️  일괄 대상 제외${NC:-} ${LIGHT_GRAY:-}(개별 수행 · UI 확인 필요 시나리오)${NC:-}"
-	viola_batch_box_top "제외 시나리오"
-	viola_batch_print_excluded_list_block
-	viola_batch_box_bottom
+	vl_menu_box_top "제외 시나리오"
+	vl_menu_print_manual_scenarios_list_block
+	vl_menu_box_bottom
 }
 
 viola_batch_req_init_state() {

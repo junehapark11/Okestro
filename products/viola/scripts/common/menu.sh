@@ -16,6 +16,90 @@ else
 	SCENARIOS_BASE="${__MENU_ROOT}/scripts/scenarios"
 fi
 
+# shellcheck disable=SC2034
+VL_MENU_MANUAL_SCENARIOS=(7 8 12)
+VL_MENU_BOX_INNER_WIDTH=62
+VL_MENU_BOX_INDENT='      '
+
+vl_menu_display_width() {
+	local _w
+	_w="$(
+		VIOLA_MENU_WC_STR="$1" python3 - <<'PY' 2>/dev/null || echo "${#1}"
+import os
+import unicodedata
+
+s = os.environ.get("VIOLA_MENU_WC_STR", "")
+w = 0
+for ch in s:
+    if unicodedata.combining(ch):
+        continue
+    w += 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+print(w)
+PY
+	)"
+	printf '%s' "${_w:-0}"
+}
+
+vl_menu_box_repeat_char() {
+	local _count="$1" _ch="${2:-─}" _i _out=""
+	for ((_i = 0; _i < _count; _i++)); do
+		_out+="${_ch}"
+	done
+	printf '%s' "$_out"
+}
+
+vl_menu_box_top() {
+	local _title="$1"
+	local _head _hw _dash
+	_head="─ ${_title} ─"
+	_hw="$(vl_menu_display_width "$_head")"
+	_dash=$((VL_MENU_BOX_INNER_WIDTH - _hw))
+	((_dash < 0)) && _dash=0
+	printf '%s┌%s' "$VL_MENU_BOX_INDENT" "$_head"
+	vl_menu_box_repeat_char "$_dash"
+	printf '┐\n'
+}
+
+vl_menu_box_bottom() {
+	printf '%s└' "$VL_MENU_BOX_INDENT"
+	vl_menu_box_repeat_char "$VL_MENU_BOX_INNER_WIDTH"
+	printf '┘\n'
+}
+
+vl_menu_box_content() {
+	local _content="$1"
+	local _cw _pad
+	_cw="$(vl_menu_display_width "$_content")"
+	_pad=$((VL_MENU_BOX_INNER_WIDTH - _cw - 1))
+	((_pad < 0)) && _pad=0
+	printf '%s│ %s' "$VL_MENU_BOX_INDENT" "$_content"
+	vl_menu_box_repeat_char "$_pad" ' '
+	printf '│\n'
+}
+
+vl_menu_manual_scenario_label() {
+	case "$1" in
+		7) echo "S07: 대시보드 확인" ;;
+		8) echo "S08: 추가 클러스터 생성 및 검증" ;;
+		12) echo "S12: Grafana 연동 확인" ;;
+		*) echo "S${1}: (알 수 없음)" ;;
+	esac
+}
+
+vl_menu_print_manual_scenarios_list_block() {
+	local _n
+	for _n in "${VL_MENU_MANUAL_SCENARIOS[@]}"; do
+		vl_menu_box_content "$(vl_menu_manual_scenario_label "$_n")"
+	done
+}
+
+vl_menu_print_manual_scenarios_notice() {
+	echo -e " ${YELLOW:-}⚠️  수동 확인 필요${NC:-} ${LIGHT_GRAY:-}(UI 확인 · 개별 수행 시나리오)${NC:-}"
+	vl_menu_box_top "수동 수행 시나리오"
+	vl_menu_print_manual_scenarios_list_block
+	vl_menu_box_bottom
+}
+
 # 시나리오 번호·모드(create|delete) → 스크립트파일명 함수명 (공백 구분)
 get_scenario_script_and_func() {
     local num="$1"
@@ -79,9 +163,9 @@ show_menu() {
 	ui_divider thin
 	echo ""
 	echo ""
-	show_admin_tools
 	show_test_scenarios
 	show_batch_execution
+	show_admin_tools
 	show_back_navigation
 }
 
@@ -96,6 +180,9 @@ show_admin_tools() {
 
 show_test_scenarios() {
 	echo "📝 테스트 시나리오"
+	echo ""
+	vl_menu_print_manual_scenarios_notice
+	echo ""
 	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인"
 	echo ""
 	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
@@ -104,12 +191,9 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[4]${NC}  S04: HPA 오토스케일링"
 	echo -e " ${CYAN}[5]${NC}  S05: VPA 오토스케일링"
 	echo -e " ${CYAN}[6]${NC}  S06: 서비스 메시 구성"
-	echo -e " ${CYAN}[7]${NC}  S07: 대시보드 확인"
-	echo -e " ${CYAN}[8]${NC}  S08: 추가 클러스터 생성 및 검증"
 	echo -e " ${CYAN}[9]${NC}  S09: Helm 기반 MariaDB 배포/업그레이드/롤백"
 	echo -e " ${CYAN}[10]${NC} S10: GPU Pod 부하 테스트"
 	echo -e " ${CYAN}[11]${NC} S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백"
-	echo -e " ${CYAN}[12]${NC} S12: Grafana 연동 확인"
 	echo ""
 	echo -e " ${CYAN}[abn]${NC} 비정상 dataset TC"
 	echo ""
