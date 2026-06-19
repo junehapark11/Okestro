@@ -780,8 +780,8 @@ create_preconditions() {
   try_step "INT-CON-005" "무중단 인스턴스용 인스턴스 유형 생성" create_nonstop_flavor
   try_step "INT-CON-006" "DHCP 네트워크 생성" create_dhcp_network
   try_step "INT-CON-006" "STATIC 네트워크 생성" create_static_network
-  try_step "INT-CON-012" "DHCP 서브넷 생성" create_dhcp_subnet
-  try_step "INT-CON-013" "STATIC 서브넷 생성" create_static_subnet
+  try_step "INT-CON-006" "DHCP 서브넷 생성" create_dhcp_subnet
+  try_step "INT-CON-006" "STATIC 서브넷 생성" create_static_subnet
   try_step "INT-CON-013" "보안 그룹 생성" create_security_group
   try_step "INT-CON-013" "보안 그룹 규칙 추가" create_security_group_rules
   try_step "INT-CON-032" "라우터 생성" create_router

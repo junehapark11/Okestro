@@ -31,6 +31,7 @@ _cb_nova_deleted_resource_line() {
   local _v1="${2:-}" _v2="${3:-}"
   local _l1="${4:-Name}"
   local _l2="${5:-ID}"
+  [[ "$_v1" == "-" ]] && _v1=""
   if [[ -n "$_v1" && "$_v1" != "null" ]]; then
     cb_delete_result_pair "$_l1" "$_v1"
   fi
@@ -39,31 +40,14 @@ _cb_nova_deleted_resource_line() {
   fi
 }
 
-# 볼륨 상태 확인 및 AVAILABLE 대기 (선행: try_step 가 CURL_OPTS 설정)
-wait_volume_available() {
-  local volume_id="$1"
-  local max_attempts=60
-  local interval=5
-
-  echo "⏳ 볼륨 상태 확인 중... (최대 5분)"
-  local i resp status
-  for ((i = 1; i <= max_attempts; i++)); do
-    sleep "$interval"
-    resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
-    status=$(safe_jq '.data.volume.status // empty' "$resp")
-    if [[ "$status" == "available" ]]; then
-      echo "   ✔ AVAILABLE 상태 확인"
-      echo ""
-      return 0
-    elif [[ "$status" == "error" ]]; then
-      echo "   ✖ 볼륨 ERROR 상태 (삭제 불가)"
-      echo ""
-      return 1
-    fi
-  done
-  echo "   ✖ AVAILABLE 대기 시간 초과"
-  echo ""
-  return 1
+# GET /block-storage/volumes/{id} → Cinder 볼륨 name (표시용)
+_cb_nova_fetch_volume_name() {
+  local vid="$1" resp="" name=""
+  [[ -z "$vid" || "$vid" == "null" ]] && return 0
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vid" || true
+  name=$(safe_jq '.data.volume.name // empty' "$resp")
+  [[ "$name" == "null" ]] && name=""
+  printf '%s' "$name"
 }
 
 # _cb_delete_batch_delete 성공 후 볼륨 스냅샷 단계용 추가 대기(내부 3초 + 5초 ≈ 기존 8초)
@@ -108,7 +92,7 @@ del_nova_instance2() {
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${INSTANCE_NAME2:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE2_ID INSTANCE_NAME2
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE2_ID INSTANCE_NAME2 INSTANCE2_VOLUME_ID INSTANCE2_VOLUME_NAME
     echo -n "⏳ 인스턴스 삭제 대기 중..."
     sleep 10
     echo " (10초 대기 완료)"
@@ -152,7 +136,7 @@ del_nova_snap_instance() {
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${SNAP_INSTANCE_NAME:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_SNAP_INSTANCE_ID VOL_NOVA1_SNAP_INSTANCE_ID SNAP_INSTANCE_NAME VOL_SNAP_INSTANCE_NAME
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_SNAP_INSTANCE_ID SNAP_INSTANCE_NAME
     echo -n "⏳ 인스턴스 삭제 대기 중..."
     sleep 10
     echo " (10초 대기 완료)"
@@ -330,9 +314,9 @@ del_nova_instance_snapshot_image() {
   fi
   local url="$DOMAIN/compute/images"
   local data="{\"imageIds\":[\"$id\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$id" "Name" "ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${SNAPSHOT_IMAGE_NAME:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_ID VOLUME_SNAPSHOT_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_ID SNAPSHOT_IMAGE_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -348,9 +332,9 @@ del_nova_backup_snapshot() {
   fi
   local url="$DOMAIN/compute/images"
   local data="{\"imageIds\":[\"$BACKUP_SNAPSHOT_ID\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$BACKUP_SNAPSHOT_ID" "Name" "ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${BACKUP_SNAPSHOT_NAME:-}" "$BACKUP_SNAPSHOT_ID" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BACKUP_SNAPSHOT_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BACKUP_SNAPSHOT_ID BACKUP_SNAPSHOT_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -367,10 +351,10 @@ del_nova_backup_volume_snapshot() {
   local url="$DOMAIN/block-storage/volumes/snapshots"
   local data="{\"snapshotIds\":[\"$BACKUP_VOLUME_SNAPSHOT_ID\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "" "-" "$BACKUP_VOLUME_SNAPSHOT_ID" "Name" "ID"
+    _cb_nova_deleted_resource_line "" "${BACKUP_VOLUME_SNAPSHOT_NAME:-}" "$BACKUP_VOLUME_SNAPSHOT_ID" "Name" "ID"
   }
   if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BACKUP_VOLUME_SNAPSHOT_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BACKUP_VOLUME_SNAPSHOT_ID BACKUP_VOLUME_SNAPSHOT_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -387,10 +371,10 @@ del_nova_auto_volume_snapshot() {
   local url="$DOMAIN/block-storage/volumes/snapshots"
   local data="{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "" "-" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "Name" "ID"
+    _cb_nova_deleted_resource_line "" "${SNAPSHOT_FOR_SNAPSHOT_VOLUME_NAME:-}" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "Name" "ID"
   }
   if _cb_delete_batch_delete_snapshot_extra_wait "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID SNAPSHOT_FOR_SNAPSHOT_VOLUME_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -405,17 +389,17 @@ del_nova_snapshot_source_volume() {
     cb_step_skip_missing_id_here "SNAPSHOT_SOURCE_VOLUME_ID"
     return 0
   fi
-  if ! wait_volume_available "$vid"; then
-    cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
+  if ! cb_step_wait_volume_for_delete "$vid" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_SOURCE_VOLUME_ID; then
     return 1
   fi
+  [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "" "-" "$vid" "Name" "ID"
+    _cb_nova_deleted_resource_line "" "${SNAPSHOT_SOURCE_VOLUME_NAME:-${INSTANCE_NAME1:-}}" "$vid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_SOURCE_VOLUME_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" SNAPSHOT_SOURCE_VOLUME_ID SNAPSHOT_SOURCE_VOLUME_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -428,19 +412,22 @@ del_nova_instance2_volume() {
   local vid="${INSTANCE2_VOLUME_ID:-}"
   if [[ -z "$vid" || "$vid" == "null" ]]; then
     cb_step_skip_missing_id_here "INSTANCE2_VOLUME_ID"
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" INSTANCE2_VOLUME_ID INSTANCE2_VOLUME_NAME
     return 0
   fi
-  if ! wait_volume_available "$vid"; then
-    cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
+  if ! cb_step_wait_volume_for_delete "$vid" "${CB_IDS_SECTION_MARKER_NOVA}" INSTANCE2_VOLUME_ID; then
     return 1
   fi
+  [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"
+  local _vol_name
+  _vol_name=$(_cb_nova_fetch_volume_name "$vid")
   CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "" "-" "$vid" "Name" "ID"
+    _cb_nova_deleted_resource_line "" "${_vol_name:-}" "$vid" "Name" "ID"
   }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" INSTANCE2_VOLUME_ID
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" INSTANCE2_VOLUME_ID INSTANCE2_VOLUME_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -465,7 +452,7 @@ del_nova_server_group() {
   fi
   local url="$DOMAIN/compute/server-groups"
   local data="{\"serverGroupIds\":[\"$BATCH_GROUP_ID\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "-" "$BATCH_GROUP_ID" "Name" "ID"; }
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${BATCH_GROUP_NAME:-}" "$BATCH_GROUP_ID" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BATCH_GROUP_ID BATCH_GROUP_NAME
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -515,22 +502,19 @@ delete_nova_resources() {
     cb_tc_report_begin nova-delete || return $?
   fi
 
-  try_step "INT-CON-057" "Instance 1 삭제 (DHCP)" del_nova_instance1
-  try_step "INT-CON-057" "Instance 2 삭제 (STATIC)" del_nova_instance2
-  try_step "INT-CON-057" "Instance 3 삭제 (NONSTOP)" del_nova_instance3
+  try_step "INT-CON-057" "인스턴스 1 삭제 (DHCP)" del_nova_instance1
+  try_step "INT-CON-057" "인스턴스 2 삭제 (STATIC)" del_nova_instance2
+  try_step "INT-CON-057" "인스턴스 3 삭제 (NONSTOP)" del_nova_instance3
   try_step "INT-CON-057" "스냅샷 인스턴스 삭제" del_nova_snap_instance
-  try_step "INT-CON-057" "배치 그룹 인스턴스 삭제" del_nova_batch_instances
+  try_step "INT-CON-057" "배치 그룹 인스턴스들 삭제" del_nova_batch_instances
   try_step "INT-CON-057" "인스턴스 스냅샷(이미지) 삭제" del_nova_instance_snapshot_image
   try_step "INT-CON-057" "백업 스케줄 스냅샷 삭제" del_nova_backup_snapshot
   try_step "INT-CON-057" "백업 스케줄 볼륨 스냅샷 삭제" del_nova_backup_volume_snapshot
-  try_step "INT-CON-057" "자동 생성 볼륨 스냅샷 삭제" del_nova_auto_volume_snapshot
+  try_step "INT-CON-057" "인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제" del_nova_auto_volume_snapshot
   try_step "INT-CON-057" "인스턴스 스냅샷 원본 볼륨 삭제" del_nova_snapshot_source_volume
-  try_step "INT-CON-057" "Instance 2 볼륨 삭제" del_nova_instance2_volume
+  try_step "INT-CON-057" "인스턴스 2 볼륨 삭제" del_nova_instance2_volume
   try_step "INT-CON-057" "배치 그룹 삭제" del_nova_server_group
 
-  if [[ $fail -eq 0 ]]; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" HOSTS_COUNT
-  fi
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}"
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then

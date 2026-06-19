@@ -78,6 +78,8 @@ _cb_print_current_env_contrabass() {
       echo -e "${YELLOW:-}(활성 서비스 없음)${NC}"
     fi
   fi
+  printf '  • %-10s : ' "PREFIX"
+  echo -e "${PURPLE}$(cb_res_prefix)${NC}"
   echo ""
 }
 

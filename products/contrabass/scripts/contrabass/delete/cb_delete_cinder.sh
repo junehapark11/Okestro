@@ -39,33 +39,6 @@ _cb_cinder_deleted_resource_line() {
   fi
 }
 
-# detach 반영 대기 후 available 확인 (선행: try_step 가 CURL_OPTS 설정)
-wait_volume_available() {
-  local volume_id="$1"
-  local max_attempts=60
-  local interval=5
-
-  echo "⏳ 볼륨 상태 확인 중... (최대 5분)"
-  local i resp status
-  for ((i = 1; i <= max_attempts; i++)); do
-    sleep "$interval"
-    resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
-    status=$(safe_jq '.data.volume.status // empty' "$resp")
-    if [[ "$status" == "available" ]]; then
-      echo "   ✔ AVAILABLE 상태 확인"
-      echo ""
-      return 0
-    elif [[ "$status" == "error" ]]; then
-      echo "   ✖ 볼륨 ERROR 상태 (삭제 불가)"
-      echo ""
-      return 1
-    fi
-  done
-  echo "   ✖ AVAILABLE 대기 시간 초과"
-  echo ""
-  return 1
-}
-
 # DELETE 요청 후 GET 으로 볼륨 소멸(deleting 종료·404) 확인
 wait_volume_gone() {
   local volume_id="$1"
@@ -198,10 +171,10 @@ _cinder_del_volume_after_available() {
     cb_step_skip_missing_id_here "$skip_var"
     return 0
   fi
-  if ! wait_volume_available "$vid"; then
-    cb_step_fail_reason_here "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다."
+  if ! cb_step_wait_volume_for_delete "$vid" "${CB_IDS_SECTION_MARKER_CINDER}" "${id_vars[@]}"; then
     return 1
   fi
+  [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
 
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"

@@ -41,6 +41,7 @@ _cb_step_emit_error_pairs_then_fail() {
   local tc="$1" title="$2"
   shift 2
   local -a _fail_pairs=("$@")
+  _cb_delete_prepend_resource_pairs_to_fail _fail_pairs
   local _hdr="${CB_STEP_ERROR_BLOCK_TITLE:-📄 오류 정보}"
   local -i _w="${CB_STEP_ERROR_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
   export CB_STEP_LAST_FAIL_NOTE="$(_cb_step_format_fail_note_from_pairs "${_fail_pairs[@]}")"
@@ -102,7 +103,7 @@ _cb_step_cause_from_return_code() {
       401) printf '%s' 'API 인증 거부(returnCode)'; return 0 ;;
       403) printf '%s' 'API 권한 거부(returnCode)'; return 0 ;;
       404) printf '%s' '대상 리소스 없음(returnCode)'; return 0 ;;
-      409) printf '%s' '리소스 충돌/중복(returnCode)'; return 0 ;;
+      409) printf '%s' '요청 거부(상태 불일치 또는 충돌)'; return 0 ;;
       422) printf '%s' '요청 검증 실패(returnCode)'; return 0 ;;
       500|501|502|503|504) printf '%s' '백엔드 처리 오류(returnCode)'; return 0 ;;
     esac
@@ -134,6 +135,34 @@ _cb_step_cause_from_return_code() {
   esac
 
   printf '%s' 'API 응답 오류'
+}
+
+# HTTP·returnCode·returnMessage 종합 Cause (메시지가 더 구체적이면 우선).
+_cb_step_cause_from_api_error() {
+  local http="${1:-?}" rc="${2:-}" msg="${3:-}"
+  local msg_lc=""
+
+  if [[ -n "$msg" && "$msg" != "—" && "$msg" != "null" ]]; then
+    msg_lc="${msg,,}"
+    if [[ "$msg_lc" == *"vm_state"* || "$msg_lc" == *"while it is in"* \
+      || "$msg_lc" == *"while it is"* || "$msg_lc" == *"invalid state"* \
+      || "$msg_lc" == *"not in a valid state"* || "$msg_lc" == *"wrong state"* ]]; then
+      printf '%s' '인스턴스 상태 불일치(작업 불가)'
+      return 0
+    fi
+    if [[ "$msg_lc" == *"already exist"* || "$msg_lc" == *"already in use"* \
+      || "$msg_lc" == *"duplicate"* || "$msg_lc" == *"conflict with"* ]]; then
+      printf '%s' '리소스 중복/충돌'
+      return 0
+    fi
+  fi
+
+  if [[ -n "$rc" && "$rc" != "?" && "$rc" != "null" ]]; then
+    _cb_step_cause_from_return_code "$rc"
+    return 0
+  fi
+
+  _cb_step_cause_from_http "$http"
 }
 
 # 배치/일반 JSON 응답에서 오류 메시지 한 줄 추출.
@@ -240,6 +269,12 @@ _cb_delete_skip_if_resource_not_found() {
   return 0
 }
 
+# stderr에 HTTP 응답 본문을 이미 덤프했는지 (오류 정보 KV 중복 방지).
+_cb_step_http_response_stderr_dumped() {
+  [[ "${CB_STEP_HTTP_RESPONSE_STDERR_DUMPED:-}" == "1" ]] || \
+    [[ "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" == "1" ]]
+}
+
 # stderr에 JSON 응답을 이미 덤프했는지 (FAIL의 response 중복 방지).
 _cb_step_http_json_stderr_dumped() {
   [[ "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" == "1" ]]
@@ -284,9 +319,11 @@ _cb_step_http_stderr_dump_failure() {
     echo "   (본문 없음)" >&2
   elif declare -f safe_parse_json >/dev/null 2>&1 && safe_parse_json '.' "$http_body" &>/dev/null; then
     export CB_STEP_HTTP_JSON_STDERR_DUMPED=1
+    export CB_STEP_HTTP_RESPONSE_STDERR_DUMPED=1
     safe_parse_json '.' "$http_body" | sed 's/^/   /' | head -20 >&2
     [[ $(safe_parse_json '.' "$http_body" | wc -l) -gt 20 ]] && echo "   ... (이하 생략)" >&2
   else
+    export CB_STEP_HTTP_RESPONSE_STDERR_DUMPED=1
     echo "$http_body" | fold -s -w 80 | sed 's/^/   /' | head -20 >&2
     [[ $(echo "$http_body" | wc -l) -gt 20 ]] && echo "   ... (이하 생략)" >&2
   fi
@@ -351,13 +388,15 @@ cb_step_safe_curl() {
   return 0
 }
 
-# HTTP transport 실패 FAIL (stderr JSON 덤프 시 response 필드 생략).
+# HTTP transport 실패 FAIL (stderr 응답 덤프 시 HTTP·response 필드 생략).
 cb_step_fail_http() {
   local tc="$1" title="$2" http="${3:-?}" note="${4:-}"
   local _cause _pairs
   _cause=$(_cb_step_cause_from_http "$http")
-  _pairs=( "Cause" "$_cause" "HTTP" "$http" )
-  if ! _cb_step_http_json_stderr_dumped; then
+  if _cb_step_http_response_stderr_dumped; then
+    _pairs=( "Cause" "$_cause" )
+  else
+    _pairs=( "Cause" "$_cause" "HTTP" "$http" )
     [[ -z "$note" ]] && note="(세부 없음)"
     _pairs+=( "response" "$note" )
   fi
@@ -369,11 +408,15 @@ cb_step_fail_return_code() {
   local tc="$1" title="$2" http="$3" rc="$4" msg="$5"
   local body="${msg:-}" _cause _pairs
   [[ -z "$body" || "$body" == "null" ]] && body="—"
-  _cause=$(_cb_step_cause_from_return_code "$rc")
-  _pairs=( "Cause" "$_cause" "HTTP" "${http:-?}" )
-  [[ -n "$rc" && "$rc" != "?" && "$rc" != "null" ]] && _pairs+=( "returnCode" "$rc" )
-  if ! _cb_step_http_json_stderr_dumped && [[ -n "$body" && "$body" != "—" ]]; then
-    _pairs+=( "response" "$body" )
+  _cause=$(_cb_step_cause_from_api_error "${http:-?}" "$rc" "$body")
+  if _cb_step_http_response_stderr_dumped; then
+    _pairs=( "Cause" "$_cause" )
+  else
+    _pairs=( "Cause" "$_cause" "HTTP" "${http:-?}" )
+    [[ -n "$rc" && "$rc" != "?" && "$rc" != "null" ]] && _pairs+=( "returnCode" "$rc" )
+    if [[ -n "$body" && "$body" != "—" ]]; then
+      _pairs+=( "response" "$body" )
+    fi
   fi
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${_pairs[@]}"
 }
@@ -470,17 +513,25 @@ cb_step_skip() {
   echo "⚠️ SKIP | $(_cb_step_status_line_suffix "$tc" "$title")"
 }
 
-# stdout KV 블록 출력 후 PASS (생성/삭제/확인 공통 내부).
-_cb_step_emit_kv_block_then_pass() {
-  local tc="$1" title="$2" hdr="$3"
-  local -i _w="$4"
-  shift 4
+# stdout KV 블록만 출력 (PASS/FAIL 없음).
+_cb_step_emit_kv_block() {
+  local hdr="$1"
+  local -i _w="$2"
+  shift 2
   echo "$hdr"
   while (($# >= 2)); do
     printf '   %-*s : %s\n' "$_w" "$1" "$2"
     shift 2
   done
   echo ""
+}
+
+# stdout KV 블록 출력 후 PASS (생성/삭제/확인 공통 내부).
+_cb_step_emit_kv_block_then_pass() {
+  local tc="$1" title="$2" hdr="$3"
+  local -i _w="$4"
+  shift 4
+  _cb_step_emit_kv_block "$hdr" "$_w" "$@"
   CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
   cb_step_pass "$tc" "$title"
   unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
@@ -489,6 +540,12 @@ _cb_step_emit_kv_block_then_pass() {
 # _cb_step_emit_kv_block_then_pass public 별칭.
 cb_step_emit_kv_block_then_pass() {
   _cb_step_emit_kv_block_then_pass "$@"
+}
+
+# 📄 생성 결과 KV만 (PASS 없음 — 대기·검증 후 cb_step_pass_here).
+cb_step_emit_create_result_kv() {
+  _cb_step_emit_kv_block "${CB_STEP_RESULT_BLOCK_TITLE:-📄 생성 결과}" \
+    "${CB_STEP_RESULT_LABEL_WIDTH:-20}" "${@:3}"
 }
 
 # 📄 생성 결과 KV 후 PASS (CB_STEP_RESULT_BLOCK_TITLE·LABEL_WIDTH).
@@ -520,6 +577,24 @@ cb_delete_result_pair() {
   local _k="${1:?}" _v="${2:-}"
   [[ -z "$_v" || "$_v" == "null" ]] && return 0
   _CB_DELETE_RESULT_PAIRS+=("$_k" "$_v")
+}
+
+# DELETE FAIL 시 CB_DELETE_RESOURCE_LINE_FN → 오류 정보 블록 앞에 Name·ID 등 삽입.
+_cb_delete_prepend_resource_pairs_to_fail() {
+  local -n _out="${1:?}"
+  local _i=0
+  if [[ "$(type -t CB_DELETE_RESOURCE_LINE_FN 2>/dev/null)" != function ]]; then
+    return 0
+  fi
+  _CB_DELETE_RESULT_PAIRS=()
+  CB_DELETE_RESOURCE_LINE_FN
+  ((${#_CB_DELETE_RESULT_PAIRS[@]} == 0)) && return 0
+  local -a _prefixed=()
+  while ((_i < ${#_CB_DELETE_RESULT_PAIRS[@]})); do
+    _prefixed+=("${_CB_DELETE_RESULT_PAIRS[_i]}" "${_CB_DELETE_RESULT_PAIRS[_i + 1]}")
+    ((_i += 2))
+  done
+  _out=("${_prefixed[@]}" "${_out[@]}")
 }
 
 # returnCode/status가 성공 코드(200·COMMON_OK 등)이면 0.
@@ -888,6 +963,116 @@ cb_step_poll_server_until_status() {
   return 1
 }
 
+# GET /block-storage/volumes/{id} → status (소문자, 없으면 빈 문자열)
+_cb_step_fetch_volume_status() {
+  local volume_id="$1"
+  local resp="" st=""
+  local -i _cto="${CB_VOLUME_POLL_CONNECT_TIMEOUT:-${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}}"
+  local -i _mto="${CB_VOLUME_POLL_MAX_TIME:-${CINDER_STATUS_POLL_MAX_TIME:-45}}"
+
+  if declare -f cb_step_safe_curl_into &>/dev/null; then
+    export CB_STEP_SERVER_POLL_QUIET=1
+    cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+      --connect-timeout "$_cto" --max-time "$_mto" \
+      -X GET "$DOMAIN/block-storage/volumes/$volume_id" || true
+    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+  else
+    resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
+      -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null) || resp=""
+  fi
+
+  if declare -f _cb_step_response_is_resource_not_found &>/dev/null && \
+     _cb_step_response_is_resource_not_found "${SAFE_CURL_HTTP_CODE:-}" "$resp"; then
+    printf '%s' '__NOT_FOUND__'
+    return 0
+  fi
+
+  st=$(safe_jq '.data.volume.status // empty' "$resp")
+  [[ "$st" == "null" ]] && st=""
+  printf '%s' "$(echo "$st" | tr '[:upper:]' '[:lower:]')"
+}
+
+# Cinder 볼륨 status 폴링 ($1=volume_id $2=want $3=max초 $4=간격; 0=도달 1=실패 3=없음)
+cb_step_poll_volume_until_status() {
+  local volume_id="$1"
+  local want="${2:-available}"
+  local -i max_sec="${3:-300}"
+  local -i interval="${4:-5}"
+  local -i max_attempts elapsed=0 _rem _i
+  local status="" want_lower title
+  local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
+
+  [[ -z "$volume_id" || "$volume_id" == "null" ]] && return 1
+  want_lower=$(echo "$want" | tr '[:upper:]' '[:lower:]')
+  [[ "$interval" -gt 0 ]] || interval=5
+  max_attempts=$(( (max_sec + interval - 1) / interval ))
+
+  title="${CB_STEP_VOLUME_POLL_TITLE:-볼륨 ${want_lower} 대기}"
+  _cb_step_poll_print_header 0 "$title" "$max_sec" "$interval" ""
+  printf '   %-*s : %s\n' "$lw" "Volume ID" "$volume_id"
+
+  cb_step_poll_progress_init
+  for (( _i = 1; _i <= max_attempts; _i++ )); do
+    status=$(_cb_step_fetch_volume_status "$volume_id")
+    if [[ "$status" == "__NOT_FOUND__" ]]; then
+      echo ""
+      return 3
+    fi
+    [[ -z "$status" ]] && status="?"
+
+    if [[ "$status" == "$want_lower" ]]; then
+      _cb_step_emit_poll_target_reached "$want_lower" "$elapsed"
+      echo ""
+      return 0
+    fi
+    if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
+      export CB_STEP_LAST_VOLUME_POLL_STATUS="$status"
+      echo ""
+      return 1
+    fi
+
+    _rem=$((max_sec - elapsed))
+    (( _rem < 0 )) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "$status" "$elapsed"
+
+    if (( _i < max_attempts )); then
+      sleep "$interval"
+      elapsed=$((elapsed + interval))
+    fi
+  done
+
+  export CB_STEP_LAST_VOLUME_POLL_STATUS="${status:-?}"
+  echo ""
+  return 1
+}
+
+# 삭제 전 AVAILABLE 대기 ($1=volume_id $2=ids marker $3~=ids 변수; 404→SKIP+ids 정리)
+cb_step_wait_volume_for_delete() {
+  local vid="$1" ids_marker="${2:-}"
+  shift 2
+  local -a id_vars=("$@") rc
+
+  export CB_STEP_VOLUME_POLL_TITLE="볼륨 AVAILABLE 상태 대기"
+  cb_step_poll_volume_until_status "$vid" "available" 300 5
+  rc=$?
+  unset CB_STEP_VOLUME_POLL_TITLE 2>/dev/null || true
+
+  [[ $rc -eq 0 ]] && return 0
+  if [[ $rc -eq 3 ]]; then
+    cb_step_skip_resource_not_found_here "Volume ID: $vid"
+    [[ -n "$ids_marker" && ${#id_vars[@]} -gt 0 && -n "${IDS_FILE:-}" ]] && \
+      cb_ids_remove_from_latest_section "$IDS_FILE" "$ids_marker" "${id_vars[@]}"
+    return 0
+  fi
+  if [[ "${CB_STEP_LAST_VOLUME_POLL_STATUS:-}" == error || "${CB_STEP_LAST_VOLUME_POLL_STATUS:-}" == error_deleting ]]; then
+    cb_step_fail_reason_here "볼륨 ERROR 상태로 삭제할 수 없습니다."
+  else
+    cb_step_fail_reason_here \
+      "볼륨이 AVAILABLE 상태가 되지 않아 삭제할 수 없습니다. (최종: ${CB_STEP_LAST_VOLUME_POLL_STATUS:-?})"
+  fi
+  return 1
+}
+
 # 고정 sleep 대기 ($1=총초 $2=라벨) — 상태 폴링 없음, 경과·상태 줄 출력하지 않음
 cb_step_countdown_sleep_seconds() {
   local total="${1:-0}"
@@ -982,6 +1167,7 @@ cb_step_safe_curl_into() {
   tmp=$(mktemp "${TMPDIR:-/tmp}/cb_safe_curl.XXXXXX" 2>/dev/null) || return 1
   export SAFE_CURL_HTTP_CODE_FILE="$tmp"
   unset CB_STEP_HTTP_JSON_STDERR_DUMPED 2>/dev/null || true
+  unset CB_STEP_HTTP_RESPONSE_STDERR_DUMPED 2>/dev/null || true
 
   stderr_file=$(mktemp 2>/dev/null) || stderr_file=""
   if [[ -n "$stderr_file" ]]; then

@@ -1,9 +1,12 @@
 #!/bin/bash
 # 생성·삭제 시나리오 공통 (로그 tee·요약·ids). 선행: cb_common.sh, lib/ui.sh
 
-# 리소스 이름 접두사 (CB_RES_PREFIX 또는 bqa-)
+# 리소스 이름 Prefix (CB_RES_PREFIX 또는 bqa-)
 cb_res_prefix() {
-  printf '%s' "${CB_RES_PREFIX:-bqa-}"
+  local p="${CB_RES_PREFIX:-bqa-}"
+  [[ -z "$p" ]] && p="bqa-"
+  [[ "$p" != *- ]] && p="${p}-"
+  printf '%s' "$p"
 }
 
 # 로그 파일 [INIT]/[RUN] 헤더 기록

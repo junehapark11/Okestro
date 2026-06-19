@@ -1,5 +1,6 @@
 #!/bin/bash
-# Contrabass Nova 리소스 생성 (DHCP/STATIC/NONSTOP·배치·제어).
+# Contrabass Nova 생성 자동화 — 인스턴스·resize·스냅샷·배치·제어 시나리오를 try_step으로 실행한다.
+# 성공 시 ids.contrabass.env에 리소스 ID를 기록한다.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -26,12 +27,84 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 인스턴스 status (cb_step_report 공통 fetch 위임; RESIZE 등 다중 상태 폴링용)
+# 인스턴스 status 조회
 _nova_get_instance_status() {
   _cb_step_fetch_server_status "$1"
 }
 
-# Nova 시나리오: try_step·tee 로그·ids.contrabass.env(단계 성공 시 append)
+# 서버 GET (quiet, 단계 FAIL 없음)
+_nova_quiet_get_server() {
+  local instance_id="$1"
+  local -n _out_resp="$2"
+
+  _out_resp=""
+  [[ -z "$instance_id" || "$instance_id" == "null" ]] && return 1
+  export CB_STEP_SERVER_POLL_QUIET=1
+  cb_step_safe_curl_into _out_resp "" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$instance_id" || true
+  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+  [[ -n "$_out_resp" ]]
+}
+
+# 서버 GET — status·vmState 동시 반환
+_nova_fetch_server_status_and_vm_state() {
+  local instance_id="$1"
+  local -n _out_st="$2"
+  local -n _out_vm="$3"
+  local resp=""
+
+  _out_st=""
+  _out_vm=""
+  _nova_quiet_get_server "$instance_id" resp || return 1
+  _out_st=$(_cb_step_parse_poll_server_status "$resp")
+  _out_vm=$(safe_jq -r '.data.server.vmState // .data.server["OS-EXT-STS:vm_state"] // .data.vmState // empty' "$resp")
+  [[ "$_out_vm" == "null" ]] && _out_vm=""
+  return 0
+}
+
+# 볼륨 스냅샷 목록에서 최신 1건 선택
+_cb_nova_pick_latest_volume_snapshot() {
+  local resp="$1" volume_id="$2" name_prefix="${3:-}"
+
+  echo "$resp" | $JQ_CMD -r --arg volume_id "$volume_id" --arg snap_pref "$name_prefix" '
+    (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.snapshots // []) else [] end)
+    | map(select(.volumeId == $volume_id or ($snap_pref != "" and (.name | startswith($snap_pref)))))
+    | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
+    | reverse
+    | .[0]
+  ' 2>/dev/null
+}
+
+# RESIZE confirmResize 필요 여부
+_nova_resize_needs_confirm() {
+  local st="${1:-}" vmst="${2:-}"
+  [[ "$st" == "VERIFY_RESIZE" ]] && return 0
+  [[ "$vmst" == "resized" || "$vmst" == "verify_resize" ]] && return 0
+  return 1
+}
+
+# RESIZE 확정 완료 여부
+_nova_resize_confirm_done() {
+  local st="${1:-}" vmst="${2:-}"
+  [[ "$st" == "ACTIVE" || "$st" == "active" ]] || return 1
+  [[ -z "$vmst" || "$vmst" == "active" ]] && return 0
+  return 1
+}
+
+# 스냅샷 조회 결과 출력
+_cb_nova_emit_snapshot_probe_block() {
+  local _title="$1" _id="$2" _name="$3" _at="$4"
+  echo "$_title"
+  if [[ -n "$_id" && "$_id" != "null" ]]; then
+    printf '   %-11s : %s\n' "ID" "$_id"
+    printf '   %-11s : %s\n' "Name" "${_name:-?}"
+    printf '   %-11s : %s\n' "Created At" "${_at:-?}"
+  else
+    printf '   %-11s : %s\n' "Result" "조건에 맞는 스냅샷이 조회되지 않음"
+  fi
+  echo ""
+}
+
+# Nova 생성 시나리오 메인
 create_nova_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -42,7 +115,6 @@ create_nova_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
   cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
@@ -53,9 +125,8 @@ create_nova_resources() {
     cb_tc_report_begin nova || return $?
   fi
 
-  TS=$(date +%y%m%d%H%M) # 리소스 이름·jq 접두에 공통 타임스탬프
+  TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"
-  # Nova 생성 리소스 이름 (POST 요청용; API 응답 name 으로 일부 덮어쓸 수 있음)
   INSTANCE_NAME1="${prefix}dhcp-$TS"
   INSTANCE_NAME2="${prefix}static-$TS"
   INSTANCE_NAME3="${prefix}nonstop-$TS"
@@ -63,7 +134,7 @@ create_nova_resources() {
   SNAP_INSTANCE_NAME="snap-${prefix}dhcp-$TS"
   BATCH_GROUP_NAME="${prefix}batch-group-$TS"
   BATCH_INSTANCE_NAME_PREFIX="${prefix}batch-$TS"
-  # jq/list 조회용 이름 접두 (플랫폼 자동 생성 스냅샷 필터)
+  unset NOVA1_INSTANCE2_BACKUP_SCHEDULE_READY 2>/dev/null || true
   NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX="snapshot for ${SNAPSHOT_IMAGE_NAME}"
   NOVA_JQ_STATIC_NAME_PREFIX="${prefix}static-"
   NOVA_JQ_VOL_SNAP_STATIC_PREFIX="snapshot for ${INSTANCE_NAME2}"
@@ -82,7 +153,7 @@ create_nova_resources() {
   }
 
   local _cb_nova_ids_header_done=0
-  # $*: 변수명 — 값이 비어 있으면 export 생략(실패 스텝 미반영)
+  # ids.env에 export 줄 append
   _cb_nova_append_ids_exports() {
     [[ -n "${IDS_FILE:-}" ]] || return 0
     local var _v
@@ -95,12 +166,51 @@ create_nova_resources() {
     fi
     for var in "$@"; do
       _v="${!var-}"
-      [[ -z "$_v" ]] && continue
+      [[ -z "$_v" || "$_v" == "null" ]] && continue
       printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
     done
   }
 
-  # ids 파일에서만 export 줄 제거(셸 변수는 유지) — 배치 VM 목록 갱신용
+  # 부팅 볼륨 ID 조회 (POST 본문 또는 GET)
+  _cb_nova_resolve_boot_volume_id() {
+    local instance_id="$1" create_resp="${2:-}"
+    local vol_id="" detail_resp=""
+    if [[ -n "$create_resp" ]]; then
+      vol_id=$(echo "$create_resp" | $JQ_CMD -r '
+        .data.server.osExtendedVolumesVolumesAttached[0].id //
+        .data.osExtendedVolumesVolumesAttached[0].id //
+        empty
+      ' 2>/dev/null)
+    fi
+    if [[ ( -z "$vol_id" || "$vol_id" == "null" ) && -n "$instance_id" && "$instance_id" != "null" ]]; then
+      _nova_quiet_get_server "$instance_id" detail_resp || true
+      [[ -n "$detail_resp" ]] && vol_id=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id // empty' "$detail_resp")
+    fi
+    [[ "$vol_id" == "null" ]] && vol_id=""
+    printf '%s' "$vol_id"
+  }
+
+  # 인스턴스 생성 직후 ids.env 기록
+  _cb_nova_persist_instance_create_ids() {
+    local _id_var="$1" _name_var="$2" _vol_var="${3:-}" _vol_name_var="${4:-}" _resp="$5"
+    local _vol_id="" _vol_name="" -a _export_vars=()
+    _export_vars+=("$_id_var" "$_name_var")
+    if [[ -n "$_vol_var" ]]; then
+      _vol_id=$(_cb_nova_resolve_boot_volume_id "${!_id_var}" "$_resp")
+      if [[ -n "$_vol_id" ]]; then
+        printf -v "$_vol_var" '%s' "$_vol_id"
+        _export_vars+=("$_vol_var")
+        if [[ -n "$_vol_name_var" ]]; then
+          _vol_name="${!_name_var}"
+          printf -v "$_vol_name_var" '%s' "$_vol_name"
+          _export_vars+=("$_vol_name_var")
+        fi
+      fi
+    fi
+    _cb_nova_append_ids_exports "${_export_vars[@]}"
+  }
+
+  # ids.env에서 지정 export 줄만 제거
   _cb_nova_ids_strip_exports_from_file() {
     local f="${1:-}" _line _v _skip
     shift
@@ -123,7 +233,6 @@ create_nova_resources() {
   # 01. INT-CON-014 — 인스턴스 생성 (DHCP)
   create_instance_dhcp() {
     local resp rc msg
-    # POST 생성 → returnCode·본문 ID 검증 → NOVA1_INSTANCE1_ID 설정
     cb_step_safe_curl_into resp "Instance 생성 (DHCP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$INSTANCE_NAME1"'",
@@ -171,14 +280,14 @@ create_nova_resources() {
     if [[ -n "$NOVA1_INSTANCE1_ID" && "$NOVA1_INSTANCE1_ID" != "null" && "$NOVA1_INSTANCE1_ID" != "" ]]; then
       cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
         "Name" "$INSTANCE_NAME1" "ID" "$NOVA1_INSTANCE1_ID"
-      _cb_nova_append_ids_exports NOVA1_INSTANCE1_ID INSTANCE_NAME1
+      _cb_nova_persist_instance_create_ids NOVA1_INSTANCE1_ID INSTANCE_NAME1 INSTANCE1_VOLUME_ID "" "$resp"
       return 0
     fi
     cb_step_fail_validate_here "DHCP Instance ID 없음 또는 null" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Name: ${INSTANCE_NAME1:-}"
     return 1
   }
 
-  # ACTIVE 폴링; $3=1이면 ERROR에서도 종료(인스턴스 3) — 표준 poll 출력
+  # ACTIVE 폴링 ($3=1이면 ERROR에서 종료)
   _wait_nova_instance_active_simple() {
     local break_on_error="${3:-0}"
     unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
@@ -197,7 +306,7 @@ create_nova_resources() {
     _wait_nova_instance_active_simple "$NOVA1_INSTANCE1_ID" "$INSTANCE_NAME1"
   }
 
-  # 상세 GET 공통; $3=inst1|inst2|inst3
+  # 인스턴스 상세 GET ($3=inst1|inst2|inst3)
   _cb_nova_get_instance_details() {
     local curl_label="$1"
     local instance_id="$2"
@@ -223,7 +332,6 @@ create_nova_resources() {
     [[ -z "$_d_status" || "$_d_status" == "null" ]] && _d_status="-"
     [[ -z "$_d_flavor" || "$_d_flavor" == "null" ]] && _d_flavor="-"
 
-    # inst1: resize·스냅 / inst2: 백업 필터 / inst3: 무중단 — 글로벌 변수 채움
     case "$extras" in
       inst1)
         INSTANCE1_HOST_NAME=$(safe_jq '.data.server.osExtSrvAttrHost' "$resp")
@@ -255,7 +363,9 @@ create_nova_resources() {
             "Host Name" "$_d_host" "Volume ID" "$_d_vol"
           ;;
         inst2)
-          _cb_nova_append_ids_exports INSTANCE2_VOLUME_ID
+          if [[ -n "$INSTANCE2_VOLUME_ID" && "$INSTANCE2_VOLUME_ID" != "null" ]]; then
+            _cb_nova_append_ids_exports INSTANCE2_VOLUME_ID
+          fi
           cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
             "Name" "$_d_name" "ID" "$instance_id" "Status" "$_d_status" "Flavor ID" "$_d_flavor" \
             "Volume ID" "$_d_v2" "Created At" "$_d_ca"
@@ -286,25 +396,32 @@ create_nova_resources() {
     _cb_nova_get_instance_details "Instance 3 상세조회" "$NOVA1_INSTANCE3_ID" inst3
   }
 
-  # 04. INT-CON-015 · INT-CON-018 — 인스턴스 생성 (수동 IP) - 스냅샷 자동생성 활성화
+  # 현재 시각 + N분 → hour·minute
+  _cb_nova_compute_backup_time_plus_minutes() {
+    local offset_min="${1:-4}"
+    local -n _out_h="$2"
+    local -n _out_m="$3"
+    local current_hour current_minute
+    current_hour=$(date +%-H)
+    current_minute=$(date +%-M)
+    _out_m=$((current_minute + offset_min))
+    _out_h=$current_hour
+    if ((_out_m >= 60)); then
+      _out_m=$((_out_m - 60))
+      _out_h=$((_out_h + 1))
+    fi
+    if ((_out_h >= 24)); then
+      _out_h=$((_out_h - 24))
+    fi
+  }
+
+  # 04. INT-CON-015 · INT-CON-018 — 인스턴스 생성 (STATIC) + 백업 스케줄 1차 설정
   create_instance_static() {
-    # backupSchedule: "지금+4분" 근처로 잡아 스케줄 트리거·스냅 생성 타이밍 확보
-    local current_hour=$(date +%-H)
-    local current_minute=$(date +%-M)
-    local backup_minute=$((current_minute + 4))
-    local backup_hour=$current_hour
-
-    if [[ $backup_minute -ge 60 ]]; then
-      backup_minute=$((backup_minute - 60))
-      backup_hour=$((backup_hour + 1))
-    fi
-
-    if [[ $backup_hour -ge 24 ]]; then
-      backup_hour=$((backup_hour - 24))
-    fi
+    local backup_hour backup_minute
+    _cb_nova_compute_backup_time_plus_minutes 4 backup_hour backup_minute
 
     local resp
-    cb_step_safe_curl_into resp "Instance 생성 (STATIC IP) - 스냅샷 자동생성 활성화" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+    cb_step_safe_curl_into resp "Instance 생성 (STATIC IP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
         "name": "'"$INSTANCE_NAME2"'",
         "description": "자동화테스트",
@@ -362,8 +479,8 @@ create_nova_resources() {
     if [[ -n "$NOVA1_INSTANCE2_ID" && "$NOVA1_INSTANCE2_ID" != "null" ]]; then
       cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
         "Name" "$INSTANCE_NAME2" "ID" "$NOVA1_INSTANCE2_ID" \
-        "Backup schedule" "${backup_hour}시 ${backup_minute}분 (요청 시각 +4분)"
-      _cb_nova_append_ids_exports NOVA1_INSTANCE2_ID INSTANCE_NAME2
+        "Backup schedule" "${backup_hour}시 ${backup_minute}분 (생성 시 +4분)"
+      _cb_nova_persist_instance_create_ids NOVA1_INSTANCE2_ID INSTANCE_NAME2 INSTANCE2_VOLUME_ID "" "$resp"
       return 0
     fi
     cb_step_fail_validate_here "STATIC Instance ID 없음 또는 null" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}" "Name: ${INSTANCE_NAME2:-}"
@@ -432,9 +549,54 @@ create_nova_resources() {
     _wait_nova_instance_active_simple "$NOVA1_INSTANCE3_ID" "$INSTANCE_NAME3" 1
   }
 
-  # 05. INT-CON-015 — 인스턴스 2 ACTIVE 상태 대기
-  wait_instance2_active() {
-    _wait_nova_instance_active_simple "$NOVA1_INSTANCE2_ID" "$INSTANCE_NAME2"
+  # 05. INT-CON-015 · INT-CON-018 — ACTIVE 대기 후 백업 스케줄 재설정 (PUT)
+  wait_instance2_active_and_enable_backup_schedule() {
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
+      CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=result_line
+    export CB_STEP_POLL_INDENT=0
+    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
+    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
+    if ! cb_step_poll_server_until_status "$NOVA1_INSTANCE2_ID" ACTIVE "$INSTANCE_NAME2" \
+        "${INSTANCE_WAIT_TIMEOUT:-300}" "${INSTANCE_WAIT_INTERVAL:-5}" \
+        "인스턴스 ID가 없습니다. 앞 단계(생성) 성공 여부를 확인하세요. Name: ${INSTANCE_NAME2:-?}"; then
+      return 1
+    fi
+
+    if [[ -z "${PROVIDER_ID:-}" || "$PROVIDER_ID" == "null" ]]; then
+      cb_step_fail_validate_here "PROVIDER_ID 없음" "백업 스케줄 API에 providerId 쿼리 필요"
+      return 1
+    fi
+
+    local backup_hour backup_minute resp url rc msg
+    _cb_nova_compute_backup_time_plus_minutes 4 backup_hour backup_minute
+
+    url="$DOMAIN/compute/servers/schedules/${NOVA1_INSTANCE2_ID}?providerId=${PROVIDER_ID}"
+    cb_step_safe_curl_into resp "Instance 2 백업 스케줄 재설정" "${CURL_OPTS[@]}" -X PUT "$url" -d '{
+      "enabled": true,
+      "checkAll": true,
+      "days": ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"],
+      "hour": '"$backup_hour"',
+      "minute": '"$backup_minute"',
+      "backupCount": 7
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      return 1
+    fi
+
+    cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "${INSTANCE_NAME2:-?}" "ID" "${NOVA1_INSTANCE2_ID:-?}" \
+      "Status" "ACTIVE" \
+      "Backup schedule" "${backup_hour}시 ${backup_minute}분 (ACTIVE 확인 후 +4분, 재설정)" \
+      "providerId" "${PROVIDER_ID:-?}" \
+      "Result" "ACTIVE reached and backup schedule re-applied via PUT"
+    export NOVA1_INSTANCE2_BACKUP_SCHEDULE_READY=1
+    return 0
   }
 
   # 06. INT-CON-015 — 인스턴스2 상세 조회
@@ -446,11 +608,10 @@ create_nova_resources() {
   get_instance_list() {
     local resp
     local url="$DOMAIN/compute/servers"
-    # 프로젝트 스코프 목록(가능 시)
     if [[ -n "$PROJECT_ID" ]]; then
       url="$DOMAIN/compute/servers?projectId=$PROJECT_ID"
     fi
-    
+
     cb_step_safe_curl_into resp "Instance 목록 조회" "${CURL_OPTS[@]}" -X GET "$url" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
     local return_code msg
     return_code=$(safe_jq '.returnCode // empty' "$resp")
@@ -471,7 +632,6 @@ create_nova_resources() {
     printf '   %-14s : %s\n' "총 인스턴스 수" "$total_count"
     echo ""
     echo "📄 최근 생성 인스턴스"
-    # createdAt 정렬 후 상위 10개 — DHCP·STATIC 생성분이 목록에 있는지 검증
     local top10_instances=$(echo "$resp" | $JQ_CMD -r '
       .data
       | sort_by(.createdAt // 0)
@@ -484,7 +644,6 @@ create_nova_resources() {
     local count=0
     local instance1_found=false
     local instance2_found=false
-    # 표시용 이름 열 폭(초과 시 말줄임 — UTF-8 로케일에서 문자 기준)
     local -i _nm_max=30
 
     while IFS='|' read -r index instance_id instance_name instance_status; do
@@ -529,7 +688,6 @@ create_nova_resources() {
   # 08. INT-CON-019 — 웹콘솔 접근 동작 확인
   create_remote_console() {
     local instance_status
-    # 콘솔 API는 보통 ACTIVE에서만 허용 → 선행 상태 확인
     instance_status=$(_nova_get_instance_status "$NOVA1_INSTANCE1_ID")
 
     echo "⏳ 인스턴스 상태 확인"
@@ -554,7 +712,6 @@ create_nova_resources() {
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     local console_type console_protocol return_code msg
-    # Contrabass: data.remoteConsole.{protocol,type} — OSS 스타일 data.remote_console / 최상위 remote_console 은 보조
     console_type=$(safe_jq '.data.remoteConsole.type // .data.remote_console.type // .remote_console.type // .data.console.type // .data.type // empty' "$resp")
     console_protocol=$(safe_jq '.data.remoteConsole.protocol // .data.remote_console.protocol // .remote_console.protocol // .data.console.protocol // .data.protocol // empty' "$resp")
     return_code=$(safe_jq '.returnCode // empty' "$resp")
@@ -573,7 +730,6 @@ create_nova_resources() {
 
   # 09. INT-CON-020 — 인스턴스 사양 변경 (Instance 1을 마이그레이션 플레이버로 변경)
   resize_instance1() {
-    # 일반 resize(nonStop=false); hostName은 상세조회에서 채운 INSTANCE1_HOST_NAME
     if [[ -z "$MIG_FLAVOR_ID" ]]; then
       cb_step_fail_validate_here "마이그레이션 플레이버 ID가 없습니다. 사전조건을 먼저 실행해주세요."
       return 1
@@ -629,6 +785,45 @@ create_nova_resources() {
       "인스턴스 ID 없음"
   }
 
+  # 10b. INT-CON-020 — VERIFY_RESIZE·vm_state resized 시 confirmResize (attach 전 필수)
+  confirm_instance1_resize() {
+    local st vmst resp return_code msg
+    _nova_fetch_server_status_and_vm_state "$NOVA1_INSTANCE1_ID" st vmst || {
+      cb_step_fail_validate_here "인스턴스 상태 조회 실패" "ID" "${NOVA1_INSTANCE1_ID:-?}"
+      return 1
+    }
+
+    if _nova_resize_confirm_done "$st" "$vmst"; then
+      cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "-" "returnCode" "-" \
+        "Name" "${INSTANCE_NAME1:-}" "ID" "${NOVA1_INSTANCE1_ID:-}" \
+        "Status" "${st:-}" "vmState" "${vmst:-—}" "Result" "RESIZE 확정 불필요"
+      return 0
+    fi
+
+    if ! _nova_resize_needs_confirm "$st" "$vmst"; then
+      cb_step_fail_validate_here "RESIZE 확정 불가 상태" "Status" "${st:-?(조회 실패)}" "vmState" "${vmst:-—}"
+      return 1
+    fi
+
+    cb_step_safe_curl_into resp "Instance 1 RESIZE 확정" "${CURL_OPTS[@]}" -X POST \
+      "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/action/confirmResize" \
+      -d '{"confirmResize": null}' \
+      || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+
+    return_code=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.returnMessage // .message // .data.message // empty' "$resp")
+
+    if cb_step_rc_ok "$return_code"; then
+      cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
+        "Name" "${INSTANCE_NAME1:-}" "ID" "${NOVA1_INSTANCE1_ID:-}" \
+        "Status" "${st:-}" "vmState" "${vmst:-—}" "Result" "RESIZE 확정 요청 수락"
+      return 0
+    fi
+    cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$return_code" "$msg"
+    return 1
+  }
+
   # 11. INT-CON-020 — RESIZE 후 ACTIVE 대기 (표준 ACTIVE 폴링과 동일 출력)
   wait_instance1_resize_to_active() {
     unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
@@ -643,7 +838,6 @@ create_nova_resources() {
 
   # 12. INT-CON-022 — 인스턴스 1에 네트워크 추가 (추가 STATIC 포트 연결)
   attach_network_to_instance1() {
-    # 사전조건에서 만든 고정 IP 포트를 os-interface로 부착
     if [[ -z "$ADDITIONAL_PORT_ID" ]]; then
       cb_step_fail_validate_here "추가 STATIC 포트 ID가 없습니다. 사전조건을 먼저 실행해주세요."
       return 1
@@ -690,12 +884,11 @@ create_nova_resources() {
     local return_code msg snapshot_id
     return_code=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    # Contrabass 응답: 스냅샷 식별자는 imageId
     snapshot_id=$(safe_jq '.data.imageId' "$resp")
 
     if [[ "$return_code" == "200" || "$return_code" == "202" ]]; then
       SNAPSHOT_ID="$snapshot_id"
-      _cb_nova_append_ids_exports SNAPSHOT_ID
+      _cb_nova_append_ids_exports SNAPSHOT_ID SNAPSHOT_IMAGE_NAME
       cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
         "Name" "$SNAPSHOT_IMAGE_NAME" "Image ID" "${snapshot_id:-?}" "Server ID" "${NOVA1_INSTANCE1_ID:-?}" \
         "Result" "Snapshot create accepted"
@@ -711,7 +904,7 @@ create_nova_resources() {
       cb_step_fail_validate_here "스냅샷 ID가 없습니다. 스냅샷 생성을 먼저 실행해주세요."
       return 1
     fi
-    
+
     local max_attempts=120
     echo "⏳ 인스턴스 스냅샷 AVAILABLE 상태 대기 (최대 600초)"
 
@@ -719,13 +912,11 @@ create_nova_resources() {
     for i in $(seq 1 $max_attempts); do
       sleep 5
       local resp status
-      # 이미지 API는 폴링만 — safe_curl 생략
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images/$SNAPSHOT_ID" 2>/dev/null)
       status=$(echo "$resp" | $JQ_CMD -r '.data.image.status // .data.status // empty' 2>/dev/null || echo "")
 
       cb_step_poll_progress_maybe_emit "$((600 - i * 5))" "${status:-}" "$((i * 5))"
 
-      # Glance 계열: active ≈ 사용 가능(AVAILABLE)
       if [[ "$status" == "active" || "$status" == "ACTIVE" ]]; then
         cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "-" "returnCode" "-" \
           "Image ID" "${SNAPSHOT_ID:-}" "Result" "Snapshot image ACTIVE"
@@ -746,12 +937,11 @@ create_nova_resources() {
 
   # 15. INT-CON-023 — 스냅샷으로부터 인스턴스 생성
   create_instance_from_snapshot() {
-    # blockDevice sourceType=image, uuid=SNAPSHOT_ID 로 부트 볼륨 생성
     if [[ -z "$SNAPSHOT_ID" ]]; then
       cb_step_fail_validate_here "스냅샷 ID가 없습니다. 스냅샷 생성을 먼저 실행해주세요."
       return 1
     fi
-    
+
     local resp
     cb_step_safe_curl_into resp "스냅샷으로부터 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
@@ -810,7 +1000,7 @@ create_nova_resources() {
     return 1
   }
 
-  # 고정 N초 대기·메시지
+  # 고정 초 대기
   _cb_create_sleep_progress() {
     local sec="$1"
     local msg_start="$2"
@@ -823,12 +1013,11 @@ create_nova_resources() {
 
   # 20. INT-CON-021 — 무중단 인스턴스 설정 후 안정화 대기
   wait_nonstop_instance_stabilization() {
-    _cb_create_sleep_progress 60 "무중단 설정 반영 대기 (60초)" "대기 완료 (60초)"
+    _cb_create_sleep_progress 60 "무중단 설정 반영 대기 (60초)"
   }
 
   # 19. INT-CON-021 — 무중단 인스턴스 설정 (ON)
   enable_nonstop_instance() {
-    # 상세조회에서 host 비면 API 호환용 기본값
     if [[ -z "$INSTANCE3_HOST_NAME" || "$INSTANCE3_HOST_NAME" == "null" ]]; then
       echo "⚠️ hostName 값을 확인할 수 없어 기본값 'allinone01'을 사용합니다"
       INSTANCE3_HOST_NAME="allinone01"
@@ -866,9 +1055,8 @@ create_nova_resources() {
     return 1
   }
 
-  # 무중단 resize POST 공통 (인스턴스 3)
+  # 무중단 resize POST 공통
   _nonstop_resize_instance3() {
-    # nonStopResize + flavorCpu/Memory JSON 문자열 — 플랫폼 무중단 경로
     local curl_label="$1"
     local flavor_ref="$2"
     local cpu_json="$3"
@@ -921,7 +1109,7 @@ create_nova_resources() {
 
   # 22. INT-CON-021 — 무중단 인스턴스 변경 1차 후 대기 (60초)
   wait_nonstop_resize1_stabilization() {
-    _cb_create_sleep_progress 60 "무중단 변경 1차 반영 대기 (60초)" "대기 완료 (60초)"
+    _cb_create_sleep_progress 60 "무중단 변경 1차 반영 대기 (60초)"
   }
 
   # 23. INT-CON-021 — 무중단 인스턴스 변경 2차 (무중단 플레이버로 감소)
@@ -955,59 +1143,44 @@ create_nova_resources() {
     fi
 
     local latest_snapshot
-    local data_type
-    data_type=$(safe_jq '.data | type' "$resp")
-
-    # API가 .data 배열 vs .data.snapshots 객체 — 동일 필터로 최신 1건 선택
-    echo "📄 볼륨 스냅샷 목록 조회"
-    echo "- Instance 1: latest snapshot matching volumeId or name prefix"
     local _l1="Name" _l2="volumeId" _rkw=${#_l1}
     [[ ${#_l2} -gt $_rkw ]] && _rkw=${#_l2}
+    echo "🔍 조회 조건"
     printf '   %-*s : %s\n' "$_rkw" "$_l1" "${INSTANCE_NAME1:-?}"
     printf '   %-*s : %s\n' "$_rkw" "$_l2" "$INSTANCE1_VOLUME_ID"
     echo ""
 
-    if [[ "$data_type" == "array" ]]; then
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg volume_id "$INSTANCE1_VOLUME_ID" --arg snap_pref "$NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX" '
-        .data
-        | map(select(.volumeId == $volume_id or (.name | startswith($snap_pref))))
-        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
-        | reverse
-        | .[0]
-      ' 2>/dev/null)
-    else
-      latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg volume_id "$INSTANCE1_VOLUME_ID" --arg snap_pref "$NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX" '
-        .data.snapshots
-        | map(select(.volumeId == $volume_id or (.name | startswith($snap_pref))))
-        | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
-        | reverse
-        | .[0]
-      ' 2>/dev/null)
-    fi
+    latest_snapshot=$(_cb_nova_pick_latest_volume_snapshot "$resp" "$INSTANCE1_VOLUME_ID" "$NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX")
 
     if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
       SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=$(safe_jq '.id' "$latest_snapshot")
       local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
       local snapshot_status=$(safe_jq '.status' "$latest_snapshot")
       SNAPSHOT_SOURCE_VOLUME_ID=$(safe_jq '.volumeId' "$latest_snapshot")
+      SNAPSHOT_FOR_SNAPSHOT_VOLUME_NAME="$snapshot_name"
+      SNAPSHOT_SOURCE_VOLUME_NAME="${INSTANCE_NAME1:-}"
       local snapshot_size=$(safe_jq '.size' "$latest_snapshot")
       local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
 
-      _cb_nova_append_ids_exports SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID SNAPSHOT_SOURCE_VOLUME_ID
-      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
-        "Name" "${snapshot_name:-?}" "ID" "${SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID:-?}" \
+      _cb_nova_emit_snapshot_probe_block "🔍 Volume Snapshot" \
+        "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "$snapshot_name" "$created_at"
+
+      _cb_nova_append_ids_exports SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID SNAPSHOT_SOURCE_VOLUME_ID \
+        SNAPSHOT_FOR_SNAPSHOT_VOLUME_NAME SNAPSHOT_SOURCE_VOLUME_NAME
+      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
         "Status" "${snapshot_status:-?}" "Source volumeId" "${SNAPSHOT_SOURCE_VOLUME_ID:-?}" \
-        "Size (GB)" "${snapshot_size:-?}" "Created At" "${created_at:-?}" \
-        "Result" "Latest volume snapshot for Instance 1 (volumeId or name prefix)"
+        "Size (GB)" "${snapshot_size:-?}" \
+        "Result" "Instance 1 볼륨 스냅샷 확인"
       return 0
     fi
 
     SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID=""
     SNAPSHOT_SOURCE_VOLUME_ID=""
-    cb_step_fail_validate_here \
-      "조건에 맞는 볼륨 스냅샷이 없습니다." \
-      "기대: volumeId=${INSTANCE1_VOLUME_ID} 또는 name 접두 \"${NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX}\"" \
-      "인스턴스 스냅샷 단계 성공 여부·동기화 지연을 확인하세요."
+    _cb_nova_emit_snapshot_probe_block "🔍 Volume Snapshot" "" "" ""
+    cb_step_fail_reason_here "Volume snapshot verification failed" \
+      "Volume Snapshot: not found" \
+      "Note: 인스턴스 스냅샷 생성 여부 및 볼륨 스냅샷 동기화 상태를 확인하세요."
     return 1
   }
 
@@ -1091,12 +1264,11 @@ create_nova_resources() {
       return 1
     fi
 
-    # 호스트 수+1번 생성 시도: 마지막 1대는 배치 불가 → ERROR 또는 API 거부로 검증
     local instances_to_create=$((HOSTS_COUNT + 1))
     local -a BATCH_INSTANCE_IDS=()
     local -a BATCH_INSTANCE_NAMES=()
 
-    # POST 성공·ACTIVE/ERROR 대기 FAIL 포함 — 배치 VM ID 목록만 ids에 즉시 기록 (삭제: BATCH_ALL_INSTANCE_IDS)
+    # 배치 VM ID를 ids.env에 즉시 반영
     _cb_nova_persist_batch_instances_partial() {
       [[ ${#BATCH_INSTANCE_IDS[@]} -eq 0 ]] && return 0
       local _all_ids
@@ -1137,7 +1309,6 @@ create_nova_resources() {
 
       echo "➤ [$i/$instances_to_create] 생성 요청"
 
-      # try_step 은 단계 시작 1회만 토큰 확인 — 루프·ACTIVE 대기(수 분) 후 POST 전 재확인 필수
       if ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token; then
         _cb_nova_persist_batch_instances_partial
         cb_step_fail_reason_here "토큰 확인 실패" \
@@ -1210,11 +1381,10 @@ create_nova_resources() {
         printf '   %-*s : %s/%s\n' "$_skw" "$_sk4" "${#BATCH_INSTANCE_IDS[@]}" "$instances_to_create"
         echo ""
 
-        # ACTIVE 대기 전 ids 반영 — 대기·검증 FAIL 후에도 cb_delete_nova 가 삭제할 수 있음
+        # ACTIVE 대기 전 ids 반영
         _cb_nova_persist_batch_instances_partial
 
         if [[ $i -eq $instances_to_create ]]; then
-          # 초과 분: 스케줄러가 ERROR로 둔다는 전제 (대기 안내는 check_instance_error_state → _cb_nova_poll_instance_status)
           if check_instance_error_state "$server_id" "$wait_name" "$_skw"; then
             printf '   ℹ Host Count 초과 인스턴스 ERROR 상태 확인 (anti-affinity)\n'
             echo ""
@@ -1237,7 +1407,6 @@ create_nova_resources() {
         echo ""
 
         if [[ $i -eq $instances_to_create ]]; then
-          # 플랫폼에 따라 마지막 요청이 HTTP 거절로 끝나는 경우
           printf '   %-*s : %s\n' "$_bgw" "검증" "호스트 수(${HOSTS_COUNT}) 초과 생성이 API에서 차단됨 (anti-affinity)"
           echo ""
           break
@@ -1302,153 +1471,6 @@ create_nova_resources() {
       "ERROR 전이 확인: 인스턴스 ID가 비어 있습니다."
   }
 
-  # 29. INT-CON-018 — Instance 2의 백업 스케줄 스냅샷 조회
-  find_backup_snapshot_for_instance2() {
-    # ① 인스턴스 스냅 목록에서 백업 스케줄 후보 → ② 볼륨 스냅에서 짝 맞춤
-    if [[ -z "$NOVA1_INSTANCE2_ID" || "$NOVA1_INSTANCE2_ID" == "null" ]]; then
-      cb_step_fail_validate_here "Instance 2 ID(NOVA1_INSTANCE2_ID)가 없습니다."
-      return 1
-    fi
-
-    local resp
-    cb_step_safe_curl_into resp "Instance 2 백업 스케줄 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/snapshots?serverId=$NOVA1_INSTANCE2_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
-    local return_code msg
-    return_code=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-
-    if [[ "$return_code" != "200" ]]; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$return_code" "$msg"
-      return 1
-    fi
-
-    local latest_snapshot
-    local instance_created_at="${INSTANCE2_CREATED_AT:-}"
-    [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]] && instance_created_at=""
-
-    local _target_label="대상 인스턴스" _prefix_label="이름 접두"
-    local _condw=${#_target_label}
-    [[ ${#_prefix_label} -gt $_condw ]] && _condw=${#_prefix_label}
-    echo "🔍 조회 조건"
-    printf '   %-*s : %s\n' "$_condw" "$_target_label" "${INSTANCE_NAME2:-$NOVA1_INSTANCE2_ID}"
-    printf '   %-*s : %s\n' "$_condw" "$_prefix_label" "${NOVA_JQ_STATIC_NAME_PREFIX}"
-    echo ""
-
-    # 이름 접두·server/instance·createdAt 조건으로 최신 1건
-    latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" --arg static_p "$NOVA_JQ_STATIC_NAME_PREFIX" '
-      (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.images // []) else [] end)
-      | map(select(
-          (.name | startswith($static_p)) and
-          (
-            (.serverId == $instance_id or .instanceId == $instance_id) or
-            (($instance_created_at != "") and (.createdAt != null) and (
-              if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
-                .createdAt > $instance_created_at
-              elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
-                ((.createdAt | tonumber) > ($instance_created_at | tonumber))
-              else
-                false
-              end
-            )) or
-            (($instance_created_at == "") or (.createdAt == null))
-          )
-        ))
-      | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
-      | reverse
-      | .[0]
-    ' 2>/dev/null)
-
-    if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
-      BACKUP_SNAPSHOT_ID=$(safe_jq '.id' "$latest_snapshot")
-      local snapshot_name=$(safe_jq '.name' "$latest_snapshot")
-      local created_at=$(safe_jq '.createdAt' "$latest_snapshot")
-
-      if [[ -n "$BACKUP_SNAPSHOT_ID" && "$BACKUP_SNAPSHOT_ID" != "null" ]]; then
-        local _ib1="ID" _ib2="Name" _ib3="Created At"
-        local _ibw=${#_ib1}
-        [[ ${#_ib2} -gt $_ibw ]] && _ibw=${#_ib2}
-        [[ ${#_ib3} -gt $_ibw ]] && _ibw=${#_ib3}
-        echo "🔍 Backup schedule instance snapshot"
-        printf '   %-*s : %s\n' "$_ibw" "$_ib1" "${BACKUP_SNAPSHOT_ID:-?}"
-        printf '   %-*s : %s\n' "$_ibw" "$_ib2" "${snapshot_name:-?}"
-        printf '   %-*s : %s\n' "$_ibw" "$_ib3" "${created_at:-?}"
-        echo ""
-      else
-        cb_step_fail_validate_here "인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
-        return 1
-      fi
-    else
-      if [[ -n "$INSTANCE2_CREATED_AT" && "$INSTANCE2_CREATED_AT" != "null" ]]; then
-        cb_step_fail_validate_here "인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다." \
-          "Instance 2 생성 시간: $INSTANCE2_CREATED_AT"
-      else
-        cb_step_fail_validate_here "인스턴스 자동스냅샷 생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 스냅샷이 생성되지 않았습니다."
-      fi
-      return 1
-    fi
-
-    # 볼륨 스냅: volumeId 또는 static 이름 접두로 최신 1건
-    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
-      local instance2_resp
-      cb_step_safe_curl_into instance2_resp "Instance 2 상세조회 (볼륨 ID 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID" || { cb_step_fail_after_safe_curl "$instance2_resp"; return 1; }
-      INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$instance2_resp")
-    fi
-
-    if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
-      cb_step_fail_validate_here "Instance 2의 볼륨 ID를 찾을 수 없습니다."
-      return 1
-    fi
-
-    local volume_resp
-    cb_step_safe_curl_into volume_resp "Instance 2 백업 스케줄 볼륨 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" || { cb_step_fail_after_safe_curl "$volume_resp"; return 1; }
-    local volume_return_code volume_msg
-    volume_return_code=$(safe_jq '.returnCode // empty' "$volume_resp")
-    volume_msg=$(safe_jq '.message // .data.message // empty' "$volume_resp")
-
-    if [[ "$volume_return_code" != "200" ]]; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$volume_return_code" "$volume_msg"
-      return 1
-    fi
-
-    local latest_volume_snapshot
-    latest_volume_snapshot=$(echo "$volume_resp" | $JQ_CMD -r --arg volume_id "$INSTANCE2_VOLUME_ID" --arg vol_static_p "$NOVA_JQ_VOL_SNAP_STATIC_PREFIX" '
-      (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.snapshots // []) else [] end)
-      | map(select(.volumeId == $volume_id or (.name | startswith($vol_static_p))))
-      | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
-      | reverse
-      | .[0]
-    ' 2>/dev/null)
-
-    if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
-      BACKUP_VOLUME_SNAPSHOT_ID=$(safe_jq '.id' "$latest_volume_snapshot")
-      local volume_snapshot_name=$(safe_jq '.name' "$latest_volume_snapshot")
-
-      if [[ -n "$BACKUP_VOLUME_SNAPSHOT_ID" && "$BACKUP_VOLUME_SNAPSHOT_ID" != "null" ]]; then
-        local _vb1="ID" _vb2="Name" _vb4="volumeId"
-        local _vbw=${#_vb1}
-        [[ ${#_vb2} -gt $_vbw ]] && _vbw=${#_vb2}
-        [[ ${#_vb4} -gt $_vbw ]] && _vbw=${#_vb4}
-        echo "🔍 Backup schedule volume snapshot"
-        printf '   %-*s : %s\n' "$_vbw" "$_vb1" "${BACKUP_VOLUME_SNAPSHOT_ID:-?}"
-        printf '   %-*s : %s\n' "$_vbw" "$_vb2" "${volume_snapshot_name:-?}"
-        printf '   %-*s : %s\n' "$_vbw" "$_vb4" "${INSTANCE2_VOLUME_ID:-?}"
-        echo ""
-        _cb_nova_append_ids_exports BACKUP_SNAPSHOT_ID BACKUP_VOLUME_SNAPSHOT_ID
-        cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$volume_return_code" \
-          "Image ID" "${BACKUP_SNAPSHOT_ID:-?}" "Instance snapshot name" "${snapshot_name:-?}" \
-          "Volume snapshot ID" "${BACKUP_VOLUME_SNAPSHOT_ID:-?}" "Volume snapshot name" "${volume_snapshot_name:-?}" \
-          "Volume ID" "${INSTANCE2_VOLUME_ID:-?}" \
-          "Result" "Backup schedule instance and volume snapshots verified"
-        return 0
-      else
-        cb_step_fail_validate_here "볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
-        return 1
-      fi
-    else
-      cb_step_fail_validate_here "볼륨 스냅샷 자동생성 실패: Instance 2 ($NOVA1_INSTANCE2_ID)에 대한 백업 스케줄 볼륨 스냅샷이 생성되지 않았습니다."
-      return 1
-    fi
-  }
-
   # try_step 순서·의존성 고정 (함수 주석 번호·요약과 동일)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Nova 리소스 생성 실행 중 — cb_create_nova.sh"
   ui_divider thick
@@ -1457,31 +1479,32 @@ create_nova_resources() {
   try_step "INT-CON-014" "인스턴스 1 ACTIVE 대기" wait_instance1_active
   try_step "INT-CON-014" "인스턴스 1 상세 조회" get_instance1_details
   try_step "INT-CON-015 · INT-CON-018" "인스턴스 생성 (STATIC·백업 스케줄)" create_instance_static
-  try_step "INT-CON-015" "인스턴스 2 ACTIVE 대기" wait_instance2_active
+  try_step "INT-CON-015 · INT-CON-018" "인스턴스 2 ACTIVE 대기 및 백업 스케줄 설정" wait_instance2_active_and_enable_backup_schedule
   try_step "INT-CON-015" "인스턴스 2 상세 조회" get_instance2_details
   try_step "INT-CON-015" "인스턴스 목록 조회" get_instance_list
-  try_step "INT-CON-019" "웹 콘솔 생성" create_remote_console
+  try_step "INT-CON-019" "웹 콘솔 접근 생성" create_remote_console
   try_step "INT-CON-020" "인스턴스 1 사양 변경 (마이그레이션 flavor)" resize_instance1
   try_step "INT-CON-020" "인스턴스 1 사양 변경 상태 확인" check_instance1_resize_status
+  try_step "INT-CON-020" "인스턴스 1 RESIZE 확정" confirm_instance1_resize
   try_step "INT-CON-020" "인스턴스 1 RESIZE 후 ACTIVE 대기" wait_instance1_resize_to_active
-  try_step "INT-CON-022" "인스턴스 1 네트워크 추가" attach_network_to_instance1
+  try_step "INT-CON-022" "인스턴스 1에 네트워크 추가" attach_network_to_instance1
   try_step "INT-CON-023" "인스턴스 1 스냅샷 생성" create_instance1_snapshot
-  try_step "INT-CON-023" "스냅샷 ACTIVE 대기" wait_snapshot_available
-  try_step "INT-CON-023" "스냅샷에서 인스턴스 생성" create_instance_from_snapshot
+  try_step "INT-CON-023" "인스턴스 스냅샷 AVAILABLE 대기" wait_snapshot_available
+  try_step "INT-CON-023" "스냅샷으로부터 인스턴스 생성" create_instance_from_snapshot
   try_step "INT-CON-021" "인스턴스 생성 (NONSTOP)" create_instance_nonstop
   try_step "INT-CON-021" "인스턴스 3 ACTIVE 대기" wait_instance3_active
   try_step "INT-CON-021" "인스턴스 3 상세 조회" get_instance3_details
   try_step "INT-CON-021" "무중단 인스턴스 설정 (ON)" enable_nonstop_instance
-  try_step "INT-CON-021" "무중단 설정 안정화 대기 (60초)" wait_nonstop_instance_stabilization
-  try_step "INT-CON-021" "무중단 변경 1차 (마이그레이션 flavor)" nonstop_resize_instance3_to_migration
-  try_step "INT-CON-021" "무중단 변경 1차 안정화 (60초)" wait_nonstop_resize1_stabilization
-  try_step "INT-CON-021" "무중단 변경 2차 (NONSTOP flavor)" nonstop_resize_instance3_to_nonstop
-  try_step "INT-CON-023" "볼륨 스냅샷 조회 (스냅샷 연동)" find_latest_volume_snapshot
+  try_step "INT-CON-021" "무중단 인스턴스 설정 안정화 대기 (60초)" wait_nonstop_instance_stabilization
+  try_step "INT-CON-021" "무중단 인스턴스 변경 1차 (마이그레이션 flavor로 증가)" nonstop_resize_instance3_to_migration
+  try_step "INT-CON-021" "무중단 인스턴스 변경 1차 안정화 (60초)" wait_nonstop_resize1_stabilization
+  try_step "INT-CON-021" "무중단 인스턴스 변경 2차 (무중단 flavor로 감소)" nonstop_resize_instance3_to_nonstop
+  try_step "INT-CON-023" "인스턴스 스냅샷으로부터 자동 생성된 볼륨 스냅샷 조회" find_latest_volume_snapshot
   try_step "INT-CON-027" "호스트 개수 조회" get_compute_hosts_count
   try_step "INT-CON-027" "배치 그룹 생성" create_server_group
-  try_step "INT-CON-027" "배치 그룹 anti-affinity 검증" create_instance_in_batch_group
-  try_step "INT-CON-029" "인스턴스 제어 (Soft/Hard/Shutdown)" test_instance_control
-  try_step "INT-CON-018" "백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
+  try_step "INT-CON-027" "배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증" create_instance_in_batch_group
+  try_step "INT-CON-029" "인스턴스 제어 테스트 (Soft/Hard/Shutdown)" test_instance_control
+  try_step "INT-CON-018" "인스턴스 2에 대한 백업 스케줄 스냅샷 조회" find_backup_snapshot_for_instance2
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish
@@ -1531,6 +1554,7 @@ check_instance_status() {
   return 1
 }
 
+# INT-CON-029 요청 결과 출력
 _cb_nova_029_emit_request_lines() {
   local -i _w="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
   printf '   %-*s : %s\n' "$_w" "Request" "accepted"
@@ -1538,12 +1562,11 @@ _cb_nova_029_emit_request_lines() {
   printf '   %-*s : %s\n' "$_w" "HTTP" "${2:-?}"
 }
 
-# Soft/Hard reboot POST·ACTIVE 복구 대기
+# Soft/Hard reboot POST 및 ACTIVE 복구 대기
 _nova_reboot_soft_or_hard() {
   local server_id="$1"
   local type_upper="$2"
   local path_lower="$3"
-  local action_label="$4"
 
   cb_ensure_token_and_curl_opts refresh_or_issue || return 1
 
@@ -1551,7 +1574,6 @@ _nova_reboot_soft_or_hard() {
   body=$(printf '{"reboot":{"type":"%s"}}' "$type_upper")
   local resp reboot_http
   cb_step_safe_curl_into resp "$type_upper Reboot" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$server_id/action/reboot/$path_lower" -d "$body" || return 1
-  # 이후 check_instance_status는 quiet curl이라 여기서 HTTP 고정
   reboot_http="${SAFE_CURL_HTTP_CODE:-?}"
 
   local return_code msg
@@ -1574,12 +1596,12 @@ _nova_reboot_soft_or_hard() {
 
 # 28b. INT-CON-029 보조 — Soft Reboot
 soft_reboot_instance() {
-  _nova_reboot_soft_or_hard "$1" "SOFT" "soft" "Soft Reboot"
+  _nova_reboot_soft_or_hard "$1" "SOFT" "soft"
 }
 
 # 28c. INT-CON-029 보조 — Hard Reboot
 hard_reboot_instance() {
-  _nova_reboot_soft_or_hard "$1" "HARD" "hard" "Hard Reboot"
+  _nova_reboot_soft_or_hard "$1" "HARD" "hard"
 }
 
 # 28d. INT-CON-029 보조 — Shutdown
@@ -1592,7 +1614,7 @@ shutdown_instance() {
   cb_step_safe_curl_into resp "Shutdown" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$server_id/action/stop" -d '{
     "pause": {}
   }' || return 1
-  stop_http="${SAFE_CURL_HTTP_CODE:-?}" # 폴링 전 action HTTP 보존
+  stop_http="${SAFE_CURL_HTTP_CODE:-?}"
 
   local return_code msg
   return_code=$(safe_jq '.returnCode // empty' "$resp")
@@ -1614,7 +1636,6 @@ shutdown_instance() {
 
 # 28. INT-CON-029 — 인스턴스 제어 (Soft/Hard/Shutdown) 테스트 메인 함수
 test_instance_control() {
-  # ACTIVE 전제 → Soft/Hard → Shutdown; 서브는 return 만, FAIL/PASS는 여기서만
   cb_ensure_token_and_curl_opts ensure_valid_token || return 1
 
   if [[ -z "$NOVA1_INSTANCE1_ID" || "$NOVA1_INSTANCE1_ID" == "null" ]]; then
@@ -1713,4 +1734,130 @@ test_instance_control() {
   return 0
 }
 
-# (레거시 Nova2 경로 제거됨 — Nova1 단일 흐름)
+# --- INT-CON-018 Instance 2 백업 스케줄 스냅샷 조회 ---
+
+# 29. INT-CON-018 — Instance 2의 백업 스케줄 스냅샷 조회
+find_backup_snapshot_for_instance2() {
+  if [[ -z "$NOVA1_INSTANCE2_ID" || "$NOVA1_INSTANCE2_ID" == "null" ]]; then
+    cb_step_fail_validate_here "Instance 2 ID(NOVA1_INSTANCE2_ID)가 없습니다." \
+      "4번(인스턴스 생성) 단계 실패 여부를 확인하세요"
+    return 1
+  fi
+  if [[ "${NOVA1_INSTANCE2_BACKUP_SCHEDULE_READY:-}" != "1" ]]; then
+    cb_step_fail_reason_here "Snapshot verification failed" \
+      "Instance Snapshot: not found" \
+      "Volume Snapshot: not found" \
+      "Note: 5번(ACTIVE 대기·백업 스케줄 PUT) 단계 미완료 — 6번 상세조회로 상태(ERROR 등) 확인"
+    return 1
+  fi
+
+  local resp
+  cb_step_safe_curl_into resp "Instance 2 백업 스케줄 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/snapshots?serverId=$NOVA1_INSTANCE2_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+  local return_code msg
+  return_code=$(safe_jq '.returnCode // empty' "$resp")
+  msg=$(safe_jq '.message // .data.message // empty' "$resp")
+
+  if [[ "$return_code" != "200" ]]; then
+    cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$return_code" "$msg"
+    return 1
+  fi
+
+  local latest_snapshot
+  local instance_created_at="${INSTANCE2_CREATED_AT:-}"
+  [[ -z "$instance_created_at" || "$instance_created_at" == "null" ]] && instance_created_at=""
+
+  if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+    local instance2_resp
+    cb_step_safe_curl_into instance2_resp "Instance 2 상세조회 (볼륨 ID 확인)" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$NOVA1_INSTANCE2_ID" || { cb_step_fail_after_safe_curl "$instance2_resp"; return 1; }
+    INSTANCE2_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$instance2_resp")
+  fi
+
+  if [[ -z "$INSTANCE2_VOLUME_ID" || "$INSTANCE2_VOLUME_ID" == "null" ]]; then
+    cb_step_fail_validate_here "Instance 2의 볼륨 ID를 찾을 수 없습니다."
+    return 1
+  fi
+
+  local _cond1="Instance Name" _cond2="Volume ID"
+  local _condw=${#_cond1}
+  [[ ${#_cond2} -gt $_condw ]] && _condw=${#_cond2}
+  echo "🔍 조회 조건"
+  printf '   %-*s : %s\n' "$_condw" "$_cond1" "${INSTANCE_NAME2:-$NOVA1_INSTANCE2_ID}"
+  printf '   %-*s : %s\n' "$_condw" "$_cond2" "${INSTANCE2_VOLUME_ID:-?}"
+  echo ""
+
+  local volume_resp
+  cb_step_safe_curl_into volume_resp "Instance 2 백업 스케줄 볼륨 스냅샷 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" || { cb_step_fail_after_safe_curl "$volume_resp"; return 1; }
+  local volume_return_code volume_msg
+  volume_return_code=$(safe_jq '.returnCode // empty' "$volume_resp")
+  volume_msg=$(safe_jq '.message // .data.message // empty' "$volume_resp")
+
+  if [[ "$volume_return_code" != "200" ]]; then
+    cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$volume_return_code" "$volume_msg"
+    return 1
+  fi
+
+  latest_snapshot=$(echo "$resp" | $JQ_CMD -r --arg instance_id "$NOVA1_INSTANCE2_ID" --arg instance_created_at "$instance_created_at" --arg static_p "$NOVA_JQ_STATIC_NAME_PREFIX" '
+    (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.images // []) else [] end)
+    | map(select(
+        (.name | startswith($static_p)) and
+        (
+          (.serverId == $instance_id or .instanceId == $instance_id) or
+          (($instance_created_at != "") and (.createdAt != null) and (
+            if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
+              .createdAt > $instance_created_at
+            elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
+              ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+            else
+              false
+            end
+          )) or
+          (($instance_created_at == "") or (.createdAt == null))
+        )
+      ))
+    | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
+    | reverse
+    | .[0]
+  ' 2>/dev/null)
+
+  local latest_volume_snapshot
+  latest_volume_snapshot=$(_cb_nova_pick_latest_volume_snapshot "$volume_resp" "$INSTANCE2_VOLUME_ID" "$NOVA_JQ_VOL_SNAP_STATIC_PREFIX")
+
+  local snapshot_name="" created_at="" volume_snapshot_name="" volume_created_at=""
+  local backup_snapshot_id="" backup_volume_snapshot_id=""
+
+  if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
+    backup_snapshot_id=$(safe_jq '.id' "$latest_snapshot")
+    snapshot_name=$(safe_jq '.name' "$latest_snapshot")
+    created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+  fi
+
+  if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
+    backup_volume_snapshot_id=$(safe_jq '.id' "$latest_volume_snapshot")
+    volume_snapshot_name=$(safe_jq '.name' "$latest_volume_snapshot")
+    volume_created_at=$(safe_jq '.createdAt' "$latest_volume_snapshot")
+  fi
+
+  _cb_nova_emit_snapshot_probe_block "🔍 Instance Snapshot" "$backup_snapshot_id" "$snapshot_name" "$created_at"
+  _cb_nova_emit_snapshot_probe_block "🔍 Volume Snapshot" "$backup_volume_snapshot_id" "$volume_snapshot_name" "$volume_created_at"
+
+  if [[ -n "$backup_snapshot_id" && "$backup_snapshot_id" != "null" &&
+        -n "$backup_volume_snapshot_id" && "$backup_volume_snapshot_id" != "null" ]]; then
+    BACKUP_SNAPSHOT_ID="$backup_snapshot_id"
+    BACKUP_SNAPSHOT_NAME="$snapshot_name"
+    BACKUP_VOLUME_SNAPSHOT_ID="$backup_volume_snapshot_id"
+    BACKUP_VOLUME_SNAPSHOT_NAME="$volume_snapshot_name"
+    _cb_nova_append_ids_exports BACKUP_SNAPSHOT_ID BACKUP_VOLUME_SNAPSHOT_ID \
+      BACKUP_SNAPSHOT_NAME BACKUP_VOLUME_SNAPSHOT_NAME
+    cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "-" "returnCode" "-" \
+      "Result" "Scheduled instance and volume snapshots found"
+    return 0
+  fi
+
+  local _inst_status="not found" _vol_status="not found"
+  [[ -n "$backup_snapshot_id" && "$backup_snapshot_id" != "null" ]] && _inst_status="found"
+  [[ -n "$backup_volume_snapshot_id" && "$backup_volume_snapshot_id" != "null" ]] && _vol_status="found"
+  cb_step_fail_reason_here "Snapshot verification failed" \
+    "Instance Snapshot: $_inst_status" \
+    "Volume Snapshot: $_vol_status"
+  return 1
+}

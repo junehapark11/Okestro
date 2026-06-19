@@ -362,9 +362,9 @@ _cb_after_contrabass_domain_saved() {
 # 제품별 env.sh 변수 목록 반환(한 줄에 하나)
 get_required_vars_for_product() {
   local product="$1"
-  
+
   local vars=()
-  
+
   if [[ "$product" == "CONTRABASS" ]]; then
     vars+=("DOMAIN")
     vars+=("AUTH_COOKIE")
@@ -386,7 +386,7 @@ get_required_vars_for_product() {
     vars+=("USER_ID")
     vars+=("PASSWORD_BASE64")
   fi
-  
+
   printf '%s\n' "${vars[@]}"
 }
 
@@ -703,6 +703,74 @@ _cb_echo_resource_line() {
   fi
 }
 
+# cb_res_prefix() 와 동일 — env_setup 단독 로드 시에도 동일 기본값 (끝 - 없으면 보정)
+_cb_res_prefix_effective() {
+  local p="${CB_RES_PREFIX:-bqa-}"
+  [[ -z "$p" ]] && p="bqa-"
+  [[ "$p" != *- ]] && p="${p}-"
+  printf '%s' "$p"
+}
+
+# 테스트 환경 위저드 Prefix — CB_RES_PREFIX 입력 후 env.sh 저장
+# $1= [b] 뒤로가기 라벨  $2= 루프마다 clear+헤더+가이드 표시 함수명
+# return: 0=성공, 1=실패, 2=이전 단계, 5=환경 설정 메뉴
+_cb_prompt_res_prefix_to_env() {
+  local back_label="${1:-}"
+  local redraw_fn="${2:-}"
+  local env_file current input new_prefix nav
+  env_file=$(get_env_file_path)
+  # shellcheck source=/dev/null
+  [[ -f "$env_file" ]] && source "$env_file"
+  current="$(_cb_res_prefix_effective)"
+  : "${CYAN:=}" "${NC:=}"
+
+  while true; do
+    if [[ -n "$redraw_fn" ]] && declare -F "$redraw_fn" &>/dev/null; then
+      "$redraw_fn"
+    fi
+
+    echo "📌 현재 설정"
+    printf '   • %-6s : %s\n' "PREFIX" "${current}"
+    echo ""
+    if [[ -n "$back_label" ]]; then
+      echo -e "  ${CYAN}[b]${NC} ${back_label}"
+    fi
+    echo -e "  ${CYAN}[0]${NC} 환경 설정 메뉴로 돌아가기"
+    echo ""
+    echo -n "리소스 이름 Prefix (Enter=유지, 1~6자 영문·숫자) > "
+    IFS= read -r input || input=""
+    input="${input//$'\r'/}"
+    nav="${input//[[:space:]]/}"
+    case "$nav" in
+      b|B) return 2 ;;
+      0) return 5 ;;
+    esac
+    if [[ -z "${input//[[:space:]]/}" ]]; then
+      new_prefix="$current"
+    else
+      input="${input//[[:space:]]/}"
+      if [[ ! "$input" =~ ^[a-zA-Z0-9]+$ ]]; then
+        echo "⚠️ 영문·숫자만 입력할 수 있습니다."
+        sleep 1.5
+        continue
+      fi
+      if ((${#input} < 1 || ${#input} > 6)); then
+        echo "⚠️ 1~6자로 입력하세요. (현재 ${#input}자)"
+        sleep 1.5
+        continue
+      fi
+      new_prefix="${input}-"
+    fi
+    if ! _write_env_vars_flush CB_RES_PREFIX "$new_prefix"; then
+      echo "❌ env.sh에 CB_RES_PREFIX를 저장하지 못했습니다."
+      return 1
+    fi
+    echo "→ env.sh에 CB_RES_PREFIX 반영됨: ${new_prefix}"
+    echo ""
+    return 0
+  done
+}
+
 # 테스트 환경 리소스(PROVIDER/PROJECT/IMAGE/볼륨 타입) 요약 블록 출력
 _cb_show_contrabass_resource_summary() {
   local phase="${1:-volume}"
@@ -720,6 +788,9 @@ _cb_show_contrabass_resource_summary() {
   fi
   if [[ "$phase" == "volume" && "$with_vol_type" == "1" ]]; then
     _res_labels+=("CUSTOMER_VOL_TYPE")
+  fi
+  if [[ "$phase" == "volume" ]]; then
+    _res_labels+=("PREFIX")
   fi
   local _lbl
   for _lbl in "${_res_labels[@]}"; do
@@ -743,6 +814,11 @@ _cb_show_contrabass_resource_summary() {
     else
       printf '%s• %-*s : (미지정 — 사전조건 QA 볼륨 타입 사용)\n' "$pad" "$max_label_len" "CUSTOMER_VOL_TYPE"
     fi
+  fi
+  if [[ "$phase" == "volume" ]]; then
+    : "${PURPLE:=}" "${NC:=}"
+    printf '%s• %-*s : ' "$pad" "$max_label_len" "PREFIX"
+    echo -e "${PURPLE}$(_cb_res_prefix_effective)${NC}"
   fi
   if [[ "$show_header" == "1" ]]; then
     echo ""
@@ -1138,10 +1214,13 @@ _cb_show_ceph_hosts_summary_line() {
 # CEPH 테스트 환경(PROVIDER·HOSTS) 요약
 _cb_show_ceph_resource_summary() {
   local pad="${1:-  }"
-  local max_label_len=8
+  local max_label_len=10
   # shellcheck source=/dev/null
   _cb_echo_resource_line "PROVIDER" "${CEPH_PROVIDER_NAME:-}" "${CEPH_PROVIDER_ID:-}" "$pad" "$max_label_len"
   _cb_show_ceph_hosts_summary_line "$pad" "$max_label_len"
+  : "${PURPLE:=}" "${NC:=}"
+  printf '%s• %-*s : ' "$pad" "$max_label_len" "PREFIX"
+  echo -e "${PURPLE}$(_cb_res_prefix_effective)${NC}"
 }
 
 # CONTRABASS 현재 설정 조회: 연결/인증 + 테스트 환경 구역 출력
@@ -1171,7 +1250,7 @@ _show_current_env_contrabass_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE; do
+  for _lbl in PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1199,6 +1278,7 @@ _show_current_env_contrabass_tiered() {
     _show_env_resource_name_line "$max_var_len" "PROJECT" "${PROJECT_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "IMAGE" "${IMAGE_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "CUSTOMER_VOL_TYPE" "${CUSTOMER_VOL_TYPE_NAME:-}"
+    _show_env_resource_name_line "$max_var_len" "PREFIX" "$(_cb_res_prefix_effective)"
   )
 }
 
@@ -1229,7 +1309,7 @@ _show_current_env_ceph_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER HOSTS; do
+  for _lbl in PROVIDER HOSTS PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1262,6 +1342,7 @@ _show_current_env_ceph_tiered() {
       echo -e "${YELLOW}(not set)${NC}"
     fi
     _cb_show_ceph_hosts_summary_line "  " "$max_var_len"
+    _show_env_resource_name_line "$max_var_len" "PREFIX" "$(_cb_res_prefix_effective)"
   )
 }
 
@@ -1317,16 +1398,16 @@ show_current_env() {
 # env.sh 값을 입력 세션 메모리(ENV_VARS)로 로드
 load_current_values_to_vars() {
   local product="$1"
-  
+
   local env_file
   env_file=$(get_env_file_path)
-  
+
   local temp_env
   temp_env=$(mktemp)
-  
+
   (
     source "$env_file" 2>/dev/null || true
-    
+
     local required_vars=()
     if [[ "$HAS_MAPFILE" == "true" ]]; then
       mapfile -t required_vars < <(get_required_vars_for_product "$product")
@@ -1336,7 +1417,7 @@ load_current_values_to_vars() {
         required_vars+=("$line")
       done < <(get_required_vars_for_product "$product")
     fi
-    
+
     for var_name in "${required_vars[@]}"; do
       local var_value=""
       if [[ -n "${!var_name+x}" ]]; then
@@ -1346,35 +1427,35 @@ load_current_values_to_vars() {
       printf "%s\n" "$var_value"
     done
   ) > "$temp_env"
-  
+
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" ]] && continue
-    
+
     if [[ "$line" != *"="* ]]; then
       continue
     fi
-    
+
     local key="${line%%=*}"
     local value="${line#*=}"
-    
+
     if [[ -z "$key" || "$key" =~ [[:space:]] ]]; then
       continue
     fi
-    
+
     if [[ ! "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
       continue
     fi
-    
+
     set_env_var "$key" "$value"
   done < "$temp_env"
-  
+
   rm -f "$temp_env"
 }
 
 # [1] 연결/인증 입력 위저드: 인증 선택 → 변수 입력 → 확인
 input_env_values() {
   local product="$1"
-  
+
   init_env_vars
   local env_file
   env_file=$(get_env_file_path)
@@ -1400,9 +1481,9 @@ input_env_values() {
       return 1
     fi
   fi
-  
+
   load_current_values_to_vars "$product"
-  
+
   local vars=()
   if [[ $_tier1_product -eq 1 && -n "$auth_mode" ]]; then
     if [[ "$HAS_MAPFILE" == "true" ]]; then
@@ -1437,20 +1518,20 @@ input_env_values() {
     echo "❌ 설정할 환경변수가 없습니다."
     return 1
   fi
-  
+
   local i=0
   while [[ $i -lt ${#vars[@]} ]]; do
     local var="${vars[$i]}"
     local current_val=""
-    
+
     current_val=$(get_env_var "$var")
-    
+
     if [[ -z "${current_val}" ]]; then
       current_val="(not set)"
     else
       current_val=$(_cb_preview_env_var_value "$var" "$current_val")
     fi
-    
+
     clear
     local progress_location
     progress_location=$(_cb_contrabass_input_screen_title progress "$auth_mode")
@@ -1485,7 +1566,7 @@ input_env_values() {
       done
       echo ""
     fi
-    
+
     if [[ $i -lt $((${#vars[@]} - 1)) ]]; then
       echo "⏳ 남은 항목 ($((${#vars[@]} - i - 1))개):"
       local remaining_list=""
@@ -1496,16 +1577,16 @@ input_env_values() {
       echo "   $remaining_list"
       echo ""
     fi
-    
+
     echo -e "💡 ${CYAN}[Enter]${NC}: 현재값 유지"
     echo -e "   ${CYAN}[입력]${NC}: 새값 변경"
     echo -e "   ${CYAN}[b]${NC}: 이전 항목으로"
     echo -e "   ${CYAN}[q]${NC}: 취소"
     echo ""
-    
+
     echo -e -n "✏️  ${BLUE}${var}${NC} > "
     read -r input
-    
+
     if [[ "$input" == "q" || "$input" == "Q" ]]; then
       echo "❌ 입력이 취소되었습니다."
       return 100
@@ -1576,12 +1657,12 @@ input_env_values() {
       ((i++))
     fi
   done
-  
+
   local vars_list_all="${vars[*]}"
   if [[ $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
     vars_list_all="${vars_list_all} ACCESS_TOKEN REFRESH_TOKEN"
   fi
-  
+
   if ! update_common_env "$product" "$vars_list_all" 1; then
     return 1
   fi
@@ -1594,17 +1675,17 @@ input_env_values() {
     fi
     export CONTRABASS_AUTH_MODE="$auth_mode"
   fi
-  
+
   confirm_env_values "$product" "${auth_mode:-}"
   confirm_result=$?
-  
+
   if [[ $confirm_result -eq 98 ]]; then
     return 98
   fi
   if [[ $confirm_result -eq 99 ]]; then
     return 99
   fi
-  
+
   break
   done
   return 0
@@ -1615,16 +1696,16 @@ update_common_env() {
   local product="$1"
   local vars_list="$2"
   local quiet="${3:-0}"
-  
+
   local env_file
   env_file=$(get_env_file_path)
-  
+
   if [[ ! -f "$env_file" ]]; then
     echo "❌ 환경변수 파일을 찾을 수 없습니다: $env_file"
     echo "❌ 스크립트를 종료합니다."
     exit 1
   fi
-  
+
   if [[ "$quiet" != "1" ]]; then
     echo "🔄 업데이트 중..."
   fi
@@ -1639,7 +1720,7 @@ update_common_env() {
       vars_to_update+=("$var_name")
     done
   fi
-  
+
   if apply_contrabass_domain_derived_vars "$product"; then
     vars_to_update+=("BF_DOMAIN" "CEPH_DOMAIN")
   fi
@@ -1647,11 +1728,11 @@ update_common_env() {
   for var_name in "${vars_to_update[@]}"; do
     write_single_var_to_env_file "$var_name" || return 1
   done
-  
+
   if [[ "$quiet" != "1" ]]; then
     echo "✅ $env_file 처리 완료"
     echo ""
-    
+
     if [[ -n "$vars_list" ]]; then
       echo "📝 설정된 변수:"
       for var_name in $vars_list; do
@@ -1668,7 +1749,7 @@ update_common_env() {
       done
     fi
   fi
-  
+
   return 0
 }
 

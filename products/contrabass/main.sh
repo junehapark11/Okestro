@@ -139,7 +139,7 @@ _cb_contrabass_resource_wizard_step_header() {
   echo ""
   _cb_print_wizard_domain_line
   echo ""
-  echo "📊 진행률: [${n}/4]"
+  echo "📊 진행률: [${n}/5]"
   echo ""
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
@@ -158,13 +158,35 @@ _cb_contrabass_resource_wizard_step_header() {
   fi
 }
 
+# Prefix 위저드 [5/5]·[3/3] — clear + 헤더 + 가이드
+_cb_res_prefix_wizard_guides=(
+  "테스트 수행 시 생성되는 리소스 이름 앞에 붙는 값을 설정합니다."
+  "테스트 리소스 식별을 위해 고유한 값을 사용하는 것을 권장합니다."
+  "(예: bqa, bqa305, oke306)"
+)
+
+_cb_contrabass_wizard_prefix_screen() {
+  _cb_contrabass_select_screen
+  _cb_contrabass_env_breadcrumb_line "테스트 환경"
+  _cb_contrabass_resource_wizard_step_header "5" "리소스 이름 Prefix" --yellow-guides \
+    "${_cb_res_prefix_wizard_guides[@]}"
+}
+
+_cb_ceph_wizard_prefix_screen() {
+  clear
+  print_header
+  _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+  _cb_ceph_resource_wizard_step_header "3" "리소스 이름 Prefix" --yellow-guides \
+    "${_cb_res_prefix_wizard_guides[@]}"
+}
+
 # Contrabass 선택 단계 공통 화면 초기화
 _cb_contrabass_select_screen() {
   clear
   print_header
 }
 
-# Contrabass 1/4~4/4 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·이전 단계, 3=API 오류→환경 설정, 4=볼륨타입 없음→프로젝트, 5=환경 설정 허브)
+# Contrabass 1/5~5/5 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·이전 단계, 3=API 오류→환경 설정, 4=볼륨타입 없음→프로젝트, 5=환경 설정 허브)
 _run_contrabass_select_wizard() {
   # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -182,7 +204,7 @@ _run_contrabass_select_wizard() {
   # shellcheck source=/dev/null
   source "$CB_MENU_DIR/cb_select_vol_type.inc.sh"
 
-  local pvr=0 prc=0 img_rc=0 vt_rc=0
+  local pvr=0 prc=0 img_rc=0 vt_rc=0 prefix_rc=0
   while true; do
     _cb_contrabass_select_screen
     _cb_contrabass_env_breadcrumb_line "테스트 환경"
@@ -208,8 +230,9 @@ _run_contrabass_select_wizard() {
     echo "→ env.sh에 PROVIDER_ID, PROVIDER_NAME, BF_PROVIDER_ID 반영됨"
     echo ""
 
-    # 볼륨 타입 [b] 뒤로가기 시 이미지(3단계)로만 이동 — 안쪽 continue 가 프로젝트부터 재시작되는 것을 방지
+    # 볼륨 타입 [b] → 이미지만, Prefix [b] → 볼륨 타입만 (프로젝트부터 재시작 방지)
     local _cb_wizard_skip_project=0
+    local _cb_wizard_skip_to_vol_type=0
     while true; do
       if [[ $_cb_wizard_skip_project -eq 0 ]]; then
         _cb_contrabass_select_screen
@@ -241,6 +264,7 @@ _run_contrabass_select_wizard() {
         _cb_wizard_skip_project=0
       fi
 
+      if [[ $_cb_wizard_skip_to_vol_type -eq 0 ]]; then
       _cb_contrabass_select_screen
       _cb_contrabass_env_breadcrumb_line "테스트 환경"
       _cb_contrabass_resource_wizard_step_header "3" "이미지 선택"
@@ -266,6 +290,9 @@ _run_contrabass_select_wizard() {
         IMAGE_NAME "${IMAGE_NAME:-$IMAGE_ID}"
       echo "→ env.sh에 IMAGE_ID, IMAGE_NAME 반영됨"
       echo ""
+      else
+        _cb_wizard_skip_to_vol_type=0
+      fi
 
       export SCRIPT_DIR="$PROJECT_ROOT/scripts/contrabass"
       : "${JQ_CMD:=jq}"
@@ -312,18 +339,34 @@ _run_contrabass_select_wizard() {
         source "$ENV_FILE"
       fi
       echo ""
+
+      _cb_prompt_res_prefix_to_env "볼륨 타입 선택으로 돌아가기" "_cb_contrabass_wizard_prefix_screen"
+      prefix_rc=$?
+      if [[ $prefix_rc -eq 2 ]]; then
+        _cb_wizard_skip_project=1
+        _cb_wizard_skip_to_vol_type=1
+        continue
+      fi
+      if [[ $prefix_rc -eq 5 ]]; then
+        break 2
+      fi
+      if [[ $prefix_rc -ne 0 ]]; then
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
       break
     done
+
     break
   done
 
-  if [[ $pvr -eq 2 || ${prc:-0} -eq 5 || ${img_rc:-0} -eq 5 || ${vt_rc:-0} -eq 5 ]]; then
+  if [[ $pvr -eq 2 || ${prc:-0} -eq 5 || ${img_rc:-0} -eq 5 || ${vt_rc:-0} -eq 5 || ${prefix_rc:-0} -eq 5 ]]; then
     return 2
   fi
   if [[ $pvr -eq 3 || ${prc:-0} -eq 3 || ${img_rc:-0} -eq 3 || ${vt_rc:-0} -eq 3 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 ]]; then
+  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
     return 1
   fi
   return 0
@@ -390,13 +433,20 @@ _cb_ceph_print_wizard_api_lines() {
 _cb_ceph_resource_wizard_step_header() {
   local n="$1"
   local title="$2"
+  shift 2
+  : "${YELLOW:=}" "${NC:=}"
+  local _guide=""
+  if [[ "${1:-}" == "--yellow-guides" ]]; then
+    shift
+    _guide="${YELLOW}"
+  fi
   echo ""
   echo ""
   echo "❯❯❯❯ 테스트 수행에 사용할 환경 정보를 선택합니다."
   echo ""
   _cb_ceph_print_wizard_api_lines
   echo ""
-  echo "📊 진행률: [${n}/2]"
+  echo "📊 진행률: [${n}/3]"
   echo ""
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
@@ -406,9 +456,16 @@ _cb_ceph_resource_wizard_step_header() {
     ui_divider thin
   fi
   echo ""
+  if [[ -n "$_guide" && $# -gt 0 ]]; then
+    local _g
+    for _g in "$@"; do
+      echo -e "   ${_guide}${_g}${NC}"
+    done
+    echo ""
+  fi
 }
 
-# CEPH 1/2~2/2 Provider·호스트 선택 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
+# CEPH 1/3~3/3 Provider·호스트·Prefix 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
 _run_ceph_select_wizard() {
   export CEPH_ROOT="$PROJECT_ROOT"
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -426,7 +483,7 @@ _run_ceph_select_wizard() {
   # shellcheck source=/dev/null
   source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_host.sh"
 
-  local pvr=0 hsr=0
+  local pvr=0 hsr=0 prefix_rc=0
   while true; do
     while true; do
       clear
@@ -493,15 +550,29 @@ _run_ceph_select_wizard() {
         source "$ENV_FILE"
         export CEPH_SELECTED_HOSTS=""
       fi
+
+      _cb_prompt_res_prefix_to_env "호스트 선택으로 돌아가기" "_cb_ceph_wizard_prefix_screen"
+      prefix_rc=$?
+      if [[ $prefix_rc -eq 2 ]]; then
+        continue
+      fi
+      if [[ $prefix_rc -eq 5 ]]; then
+        break 2
+      fi
+      if [[ $prefix_rc -ne 0 ]]; then
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
       break
     done
+
     break
   done
 
-  if [[ $pvr -eq 2 || $pvr -eq 3 || $hsr -eq 2 || $hsr -eq 3 ]]; then
+  if [[ $pvr -eq 2 || $pvr -eq 3 || $hsr -eq 2 || $hsr -eq 3 || ${prefix_rc:-0} -eq 5 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 || $hsr -ne 0 ]]; then
+  if [[ $pvr -ne 0 || $hsr -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
     return 1
   fi
   return 0
