@@ -173,7 +173,7 @@ contrabass_main() {
   cb_service_profile_load
   echo "✅ cb_service_profile.env 로드 완료"
   source "$CB_MENU_DIR/cb_create_menu.sh"
-  # 리소스 선택 스크립트는 cb_create_preconditions(→ vol_type)보다 먼저 로드
+  # 리소스 선택 스크립트는 cb_create_preconditions 보다 먼저 로드 (볼륨 타입 선택은 테스트 설정 위저드)
   source "$CB_MENU_DIR/cb_select_provider.sh"
   source "$CB_MENU_DIR/cb_select_project.sh"
   source "$CB_MENU_DIR/cb_select_image.sh"

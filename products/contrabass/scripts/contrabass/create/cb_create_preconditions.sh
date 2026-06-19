@@ -19,14 +19,12 @@ else
   unset -v _CB_LIB_UI
 fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
-# shellcheck source=/dev/null
-source "${CB_MENU_DIR:-$CB_SCRIPT_ROOT/menu}/cb_select_vol_type.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# try_step 21단계(생성 20 + 볼륨 타입 선택 1)·로그·ids.contrabass.env 단계별 갱신
+# try_step 20단계(리소스 생성)·로그·ids.contrabass.env 단계별 갱신
 create_preconditions() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -56,7 +54,7 @@ create_preconditions() {
   prefix="$(cb_res_prefix)"
   TS=$(date +%y%m%d%H%M)
 
-  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). CUSTOMER_VOL_TYPE_* 는 마지막 선택 단계에서만 설정.
+  # 사전조건 전용 multiattach 볼륨 타입 (볼륨 그룹 등). CUSTOMER_VOL_TYPE_* 는 테스트 설정(env.sh)에서 설정.
   QA_VOLUME_TYPE_NAME="${prefix}vt-$TS"
   KEYPAIR_NAME="${prefix}kp-$TS"
   FLAVOR_NAME="${prefix}flv-$TS"
@@ -90,17 +88,6 @@ create_preconditions() {
       [[ -z "$_v" ]] && continue
       printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
     done
-  }
-
-  _cb_prec_select_volume_type_for_instances() {
-    CB_VT_SHOW_RESOURCE_SUMMARY=0 select_volume_type_for_instances
-    if [[ $? -eq 0 ]]; then
-      [[ -n "${CUSTOMER_VOL_TYPE_ID:-}" && "$CUSTOMER_VOL_TYPE_ID" != "null" ]] && \
-        export CUSTOMER_VOL_TYPE_NAME="${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID}"
-      _cb_prec_append_ids_exports CUSTOMER_VOL_TYPE_ID CUSTOMER_VOL_TYPE_NAME
-      return 0
-    fi
-    return 1
   }
 
   # 1. INT-CON-007 — 볼륨 타입 생성 (사전조건 전용 → QA_VOLUME_TYPE_*)
@@ -768,8 +755,7 @@ create_preconditions() {
     return 1
   }
 
-  # try_step 순서 변경 금지 — 위 함수 정의·주석과 동일한 호출 순서 (1–20 생성 + 21 볼륨 타입 선택)
-  # 볼륨 타입 선택: cb_select_vol_type.inc.sh
+  # try_step 순서 변경 금지 — 위 함수 정의·주석과 동일한 호출 순서 (1–20)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }사전조건 리소스 생성 실행 중 — cb_create_preconditions.sh"
   ui_divider thick
   echo ""
@@ -793,7 +779,6 @@ create_preconditions() {
   try_step "INT-CON-037" "볼륨 그룹 타입 생성" create_volume_group_type
   try_step "INT-CON-037" "볼륨 그룹 생성" create_volume_group
   try_step "INT-CON-016" "이미지 메타데이터 추가 (QEMU 활성화)" add_image_metadata
-  try_step "볼륨 타입 선택 (인스턴스/볼륨 생성용)" _cb_prec_select_volume_type_for_instances
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish
