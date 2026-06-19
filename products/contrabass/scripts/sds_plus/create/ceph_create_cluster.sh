@@ -7,7 +7,6 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CEPH_ROOT="${CEPH_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_ROOT")")}"
-IDS_FILE="${CEPH_IDS_FILE:-$CEPH_ROOT/config/ids/ids.ceph.env}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
@@ -32,33 +31,16 @@ create_cluster_resources() {
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
-  local TS prefix POOL_NAME EC_PROFILE_NAME ERASURE_POOL_NAME
+  local TS prefix REPLICATED_POOL_NAME EC_PROFILE_NAME ERASURE_POOL_NAME
+  local _ceph_cluster_ids_header_done=0
 
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
-  POOL_NAME="${prefix}pool-${TS}"
+  REPLICATED_POOL_NAME="${prefix}rp-${TS}"
   EC_PROFILE_NAME="${prefix}ec-${TS}"
-  ERASURE_POOL_NAME="${prefix}erasure-pool-${TS}"
+  ERASURE_POOL_NAME="${prefix}ep-${TS}"
 
   ceph_step_source_try_step
-
-  local _ceph_cluster_ids_header_done=0
-  _ceph_cluster_append_ids() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_ceph_cluster_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# ${CEPH_IDS_SECTION_MARKER_CLUSTER} $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _ceph_cluster_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
-  }
 
   _ceph_cluster_check_pool_create_rc() {
     local tc="$1" title="$2" rc="$3" msg="$4" pool_kind="$5"
@@ -104,7 +86,7 @@ create_cluster_resources() {
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
       -d '{
-      "pool": "'"$POOL_NAME"'",
+      "pool": "'"$REPLICATED_POOL_NAME"'",
       "poolType": "replicated",
       "pgNum": 8,
       "pgAutoscaleMode": "on",
@@ -126,11 +108,12 @@ create_cluster_resources() {
       return 1
     fi
 
-    CLUSTER_POOL_NAME="$POOL_NAME"
-    _ceph_cluster_append_ids CLUSTER_POOL_NAME
+    CLUSTER_REPLICATED_POOL_NAME="$REPLICATED_POOL_NAME"
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+      _ceph_cluster_ids_header_done CLUSTER_REPLICATED_POOL_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$POOL_NAME"
+      "Name" "$REPLICATED_POOL_NAME"
     return 0
   }
 
@@ -163,7 +146,8 @@ create_cluster_resources() {
     fi
 
     CLUSTER_EC_PROFILE_NAME="$EC_PROFILE_NAME"
-    _ceph_cluster_append_ids CLUSTER_EC_PROFILE_NAME
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+      _ceph_cluster_ids_header_done CLUSTER_EC_PROFILE_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Name" "$EC_PROFILE_NAME"
@@ -200,7 +184,8 @@ create_cluster_resources() {
     fi
 
     CLUSTER_ERASURE_POOL_NAME="$ERASURE_POOL_NAME"
-    _ceph_cluster_append_ids CLUSTER_ERASURE_POOL_NAME
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+      _ceph_cluster_ids_header_done CLUSTER_ERASURE_POOL_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Name" "$ERASURE_POOL_NAME"

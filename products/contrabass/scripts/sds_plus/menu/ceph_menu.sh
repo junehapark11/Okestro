@@ -103,6 +103,8 @@ _ceph_print_current_env() {
   else
     echo "(자동 배치 — 호스트 미지정)"
   fi
+  printf '  • %-10s : ' "PREFIX"
+  echo -e "${PURPLE}$(cb_res_prefix)${NC}"
   echo ""
 }
 

@@ -58,9 +58,9 @@ _ceph_load_scenarios() {
   local f
   for f in \
     "$CEPH_SCRIPT_DIR/ceph_common.sh" \
-    "$CEPH_CREATE_DIR/ceph_create_service.sh" \
+    "$CEPH_CREATE_DIR/ceph_create_management.sh" \
     "$CEPH_CREATE_DIR/ceph_create_cluster.sh" \
-    "$CEPH_DELETE_DIR/ceph_delete_service.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_management.sh" \
     "$CEPH_DELETE_DIR/ceph_delete_cluster.sh" \
     "$CEPH_CREATE_DIR/ceph_create_block.sh" \
     "$CEPH_DELETE_DIR/ceph_delete_block.sh" \

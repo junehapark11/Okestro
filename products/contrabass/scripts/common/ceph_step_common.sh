@@ -181,6 +181,28 @@ ceph_append_ids_section() {
   done
 }
 
+# 생성 run 중 섹션 헤더 1회 + 변수 export append ($2=헤더 완료 플래그 변수명)
+ceph_append_ids_exports_incremental() {
+  local marker="${1:?section marker}"
+  local header_flag_name="${2:?header flag var name}"
+  shift 2
+  local ids_file="${CEPH_IDS_FILE:-${IDS_FILE:-}}"
+  [[ -n "$ids_file" ]] || return 0
+  local var _v
+  mkdir -p "$(dirname "$ids_file")"
+  if [[ "${!header_flag_name:-0}" -eq 0 ]]; then
+    echo "" >> "$ids_file"
+    echo "# ----------------------------------------------------------------------" >> "$ids_file"
+    echo "# ${marker} $(date '+%Y-%m-%d %H:%M:%S')" >> "$ids_file"
+    printf -v "$header_flag_name" '%s' 1
+  fi
+  for var in "$@"; do
+    _v="${!var-}"
+    [[ -z "$_v" ]] && continue
+    printf 'export %s=%q\n' "$var" "$_v" >> "$ids_file"
+  done
+}
+
 # 삭제 성공 export 제거 + 빈 섹션 정리
 ceph_remove_ids_exports() {
   local marker="${1:?section marker}"

@@ -42,26 +42,10 @@ create_block_resources() {
 
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
-  pool_name="${CLUSTER_POOL_NAME:-}"
+  pool_name="${CLUSTER_REPLICATED_POOL_NAME:-}"
   [[ -n "$pool_name" ]] && nvme_enabled=1
 
   local _ceph_block_ids_header_done=0
-  _ceph_block_append_ids() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_ceph_block_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# ${CEPH_IDS_SECTION_MARKER_BLOCK} $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _ceph_block_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
-  }
 
   _ceph_block_apply_gw_group() {
     local rg="$1" current="$2"
@@ -109,10 +93,10 @@ create_block_resources() {
       BLOCK_NVME_SERVICE_NAME=""
       BLOCK_NVME_OWNS_SERVICE=""
       BLOCK_NVME_REUSED="1"
-      _ceph_block_append_ids BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
+      ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
       rg=$(_ceph_block_resolve_gw_group "$nvme_service_resp" "$nvme_service_name" "$nvme_gw_group" || true)
       _ceph_block_apply_gw_group "$rg" "$nvme_gw_group"
-      [[ -n "$rg" ]] && _ceph_block_append_ids BLOCK_NVME_GW_GROUP
+      [[ -n "$rg" ]] && ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_GW_GROUP
       if _ceph_block_wait_nvme_running "$nvme_service_name" 24; then
         nvme_gw_ready=1
       else
@@ -150,7 +134,7 @@ create_block_resources() {
     BLOCK_NVME_GW_GROUP="$nvme_gw_group"
     BLOCK_NVME_OWNS_SERVICE="1"
     BLOCK_NVME_REUSED=""
-    _ceph_block_append_ids BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP \
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP \
       BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE
 
     created_nvme_name="$nvme_service_name"
@@ -171,7 +155,7 @@ create_block_resources() {
       BLOCK_NVME_SERVICE_NAME="$nvme_service_name"
       BLOCK_NVME_OWNS_SERVICE="1"
       BLOCK_NVME_REUSED=""
-      _ceph_block_append_ids BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP \
+      ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP \
         BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE
     else
       echo ""
@@ -180,7 +164,7 @@ create_block_resources() {
       BLOCK_NVME_SERVICE_NAME=""
       BLOCK_NVME_OWNS_SERVICE=""
       BLOCK_NVME_REUSED="1"
-      _ceph_block_append_ids BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
+      ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
       ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
         BLOCK_NVME_SERVICE_NAME BLOCK_NVME_OWNS_SERVICE 2>/dev/null || true
     fi
@@ -188,7 +172,7 @@ create_block_resources() {
     [[ -n "${NVME_SERVICE_RESP_REFRESHED:-}" ]] && nvme_service_resp="$NVME_SERVICE_RESP_REFRESHED"
     rg=$(_ceph_block_resolve_gw_group "$nvme_service_resp" "$nvme_service_name" "$nvme_gw_group" || true)
     _ceph_block_apply_gw_group "$rg" "$nvme_gw_group"
-    [[ -n "$rg" ]] && _ceph_block_append_ids BLOCK_NVME_GW_GROUP
+    [[ -n "$rg" ]] && ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_GW_GROUP
 
     nvme_gw_ready=1
     cb_step_emit_create_result_pass "$tc" "$title" \
@@ -228,7 +212,7 @@ create_block_resources() {
     fi
 
     BLOCK_NVME_NQN="$nqn"
-    _ceph_block_append_ids BLOCK_NVME_NQN
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_NQN
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "NQN" "$nqn" "gwGroup" "$gw"
@@ -240,7 +224,7 @@ create_block_resources() {
     local resp rc msg
 
     image_name="${prefix}image-${TS}"
-    pool_name="${CLUSTER_POOL_NAME:-images}"
+    pool_name="${CLUSTER_REPLICATED_POOL_NAME:-images}"
     pool_name="${pool_name:-images}"
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
@@ -270,7 +254,7 @@ create_block_resources() {
 
     BLOCK_IMAGE_NAME="$image_name"
     BLOCK_IMAGE_POOL="$pool_name"
-    _ceph_block_append_ids BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Image Name" "$image_name" "Pool" "$pool_name"
@@ -303,7 +287,7 @@ create_block_resources() {
     fi
 
     BLOCK_SNAPSHOT_NAME="$snapshot_name"
-    _ceph_block_append_ids BLOCK_SNAPSHOT_NAME
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_SNAPSHOT_NAME
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Snapshot" "$snapshot_name"
@@ -315,12 +299,12 @@ create_block_resources() {
   echo ""
 
   if [[ $nvme_enabled -eq 0 ]]; then
-    echo "ℹ️ CLUSTER_POOL_NAME 없음 — NVMe-oF/Subsystem 단계 생략 (RBD만 생성)"
+    echo "ℹ️ CLUSTER_REPLICATED_POOL_NAME 없음 — NVMe-oF/Subsystem 단계 생략 (RBD만 생성)"
     echo "   → Create 순서: Cluster → Block"
     echo ""
   else
     placement_json=$(_ceph_block_nvme_placement_json)
-    _ceph_block_print_nvme_placement "$placement_json"
+    ceph_print_placement_json "$placement_json" "(자동)"
     echo ""
     try_step "INT-CEPH-003" "NVMe-oF 서비스 생성" _ceph_block_create_nvmeof
     try_step "INT-CEPH-003" "NVMe Subsystem 생성" _ceph_block_create_subsystem

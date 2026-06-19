@@ -153,23 +153,6 @@ _ceph_block_nvme_placement_json() {
      end'
 }
 
-_ceph_block_print_nvme_placement() {
-  local json="$1" hosts count _lw=0
-  local _lh="• Placement Hosts" _lc="• Placement Count"
-  if [[ "$json" == "{}" || -z "$json" ]]; then
-    hosts="-"
-    count="(자동)"
-  else
-    hosts=$("$JQ_CMD" -n -r --argjson p "$json" \
-      'if ($p.hosts? | length) > 0 then $p.hosts | join(", ") else "-" end')
-    count=$("$JQ_CMD" -n -r --argjson p "$json" '$p.count // "(자동)"')
-  fi
-  [[ ${#_lh} -gt _lw ]] && _lw=${#_lh}
-  [[ ${#_lc} -gt _lw ]] && _lw=${#_lc}
-  printf '%-*s : %s\n' "$_lw" "$_lh" "$hosts"
-  printf '%-*s : %s\n' "$_lw" "$_lc" "$count"
-}
-
 _ceph_block_select_nvme_action() {
   local service_resp="$1" count=0 choice idx=0
   local -a _names=() _ids=() _pools=() _groups=() _status=()
@@ -558,7 +541,7 @@ _ceph_block_resolve_nvme_delete_name() {
     { echo "nvmeof.${pool}.${gw_group}"; return 0; }
   [[ -n "$pool" && -n "$group" && "$group" != "nvme" ]] && \
     { echo "nvmeof.${pool}.${group}"; return 0; }
-  pool="${pool:-${CLUSTER_POOL_NAME:-}}"
+  pool="${pool:-${CLUSTER_REPLICATED_POOL_NAME:-}}"
   [[ -z "$pool" ]] && return 1
   resp=$(_ceph_block_fetch_service_list 2>/dev/null) || return 1
   while IFS= read -r n; do

@@ -164,7 +164,7 @@ delete_cluster_resources() {
   try_step "INT-CEPH-002" "EC Profile 삭제" \
     _ceph_cluster_delete_one CLUSTER_EC_PROFILE_NAME ec-profile
   try_step "INT-CEPH-002" "Replicated Pool 삭제" \
-    _ceph_cluster_delete_one CLUSTER_POOL_NAME pool
+    _ceph_cluster_delete_one CLUSTER_REPLICATED_POOL_NAME pool
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
