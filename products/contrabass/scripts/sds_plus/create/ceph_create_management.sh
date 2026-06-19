@@ -1,5 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) Management 생성 — NFS, MDS (POST /cluster/service, running 대기)
+# CEPH (SDS+) Management 생성 — NFS, MDS (POST /cluster/service, daemons running + events fast-fail)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -16,6 +16,274 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
 fi
 
 CEPH_CREATE_TITLE_SERVICE="${CEPH_CREATE_TITLE_SERVICE:-Management 리소스 생성 (NFS, MDS)}"
+
+# --- NFS/MDS placement (CEPH_SELECTED_HOSTS) ---
+
+ceph_load_hosts_from_csv() {
+  local arr_name="$1"
+  local csv="${2:-${CEPH_SELECTED_HOSTS:-}}"
+  local part
+  eval "${arr_name}=()"
+  [[ -z "$csv" ]] && return 1
+  IFS=',' read -ra _ceph_host_parts <<< "$csv"
+  for part in "${_ceph_host_parts[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    [[ -n "$part" ]] && eval "${arr_name}+=(\"\$part\")"
+  done
+  eval "[[ \${#${arr_name}[@]} -gt 0 ]]"
+}
+
+ceph_hosts_to_json_array() {
+  local -a hosts=("$@")
+  if [[ ${#hosts[@]} -eq 0 ]]; then
+    echo "[]"
+    return 0
+  fi
+  printf '%s\n' "${hosts[@]}" | "$JQ_CMD" -R . | "$JQ_CMD" -s .
+}
+
+ceph_placement_json_from_hosts() {
+  local -a hosts=("$@")
+  local hosts_json n="${#hosts[@]}"
+  if [[ "$n" -eq 0 ]]; then
+    echo '{"count":"1"}'
+    return 0
+  fi
+  hosts_json=$(ceph_hosts_to_json_array "${hosts[@]}")
+  "$JQ_CMD" -n --arg count "$n" --argjson hosts "$hosts_json" '{count: $count, hosts: $hosts}'
+}
+
+build_service_placement_json() {
+  local -a hosts=()
+  if ceph_load_hosts_from_csv hosts "${CEPH_SELECTED_HOSTS:-}"; then
+    ceph_placement_json_from_hosts "${hosts[@]}"
+  else
+    echo '{"count":"1"}'
+  fi
+}
+
+# --- daemons running 폴링 (GET .../daemons) ---
+
+_ceph_mgmt_fetch_service_daemons() {
+  local service_name="$1"
+  local resp=""
+
+  ceph_http_prepare
+  if ! cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    -X GET "$DOMAIN/cluster/service/${service_name}/daemons?provider=$PROVIDER_ID"; then
+    return 1
+  fi
+  printf '%s' "$resp"
+}
+
+_ceph_mgmt_daemon_status_from_resp() {
+  local resp="$1"
+  local statuses="" s all_running=1 any_running=0
+
+  statuses=$("$JQ_CMD" -r '
+    (.data // empty)
+    | if type == "array" then .
+      elif type == "object" then (.daemons // .items // [])
+      else [] end
+    | .[]
+    | (.statusDesc // .status // .daemon_status // .state // empty)
+    | select(. != "" and . != null)
+    | ascii_downcase
+  ' <<< "$resp" 2>/dev/null)
+
+  if [[ -z "$statuses" ]]; then
+    echo "unknown"
+    return 0
+  fi
+
+  while IFS= read -r s; do
+    [[ -z "$s" ]] && continue
+    if [[ "$s" == "running" ]]; then
+      any_running=1
+    else
+      all_running=0
+    fi
+  done <<< "$statuses"
+
+  if [[ $all_running -eq 1 ]] || [[ $any_running -eq 1 ]]; then
+    echo "running"
+  else
+    echo "$statuses" | head -n1
+  fi
+}
+
+_ceph_mgmt_daemon_poll_display_status() {
+  local resp="$1" http="${2:-?}"
+  local status
+
+  if [[ -z "$resp" ]]; then
+    if [[ "$http" == "?" || -z "$http" || "$http" == "0" ]]; then
+      printf '%s' 'daemons 조회 실패'
+    else
+      printf 'daemons 조회 실패 (HTTP %s)' "$http"
+    fi
+    return 0
+  fi
+
+  status=$(_ceph_mgmt_daemon_status_from_resp "$resp")
+  if [[ -z "$status" || "$status" == "unknown" ]]; then
+    printf '%s' 'unknown'
+    return 0
+  fi
+  printf '%s' "$(echo "$status" | tr '[:lower:]' '[:upper:]')"
+}
+
+# --- 서비스 이벤트 (GET .../events) — 콘솔 이벤트 탭과 동일 ---
+_ceph_mgmt_fetch_service_events() {
+  local service_name="$1"
+  local resp=""
+
+  ceph_http_prepare
+  if ! cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    -X GET "$DOMAIN/cluster/service/${service_name}/events?provider=$PROVIDER_ID"; then
+    return 1
+  fi
+  printf '%s' "$resp"
+}
+
+# 이벤트 message 요약 (긴 cephadm stderr → ERROR:/Failed while placing 등)
+_ceph_mgmt_summarize_event_message() {
+  local msg="${1:-}"
+  local line summary="" _last=""
+
+  [[ -z "$msg" ]] && return 0
+
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == *"ERROR:"* || "$line" == *"Failed while placing"* \
+        || "$line" == *"already in use"* || "$line" == *"Address already in use"* ]]; then
+      _last="$line"
+    fi
+  done <<< "$msg"
+
+  summary="${_last:-$(printf '%s' "$msg" | tail -n1)}"
+  summary="${summary//$'\r'/}"
+  summary="${summary//$'\n'/ }"
+  summary="${summary//$'\t'/ }"
+  if ((${#summary} > 280)); then
+    summary="${summary:0:277}..."
+  fi
+  printf '%s' "$summary"
+}
+
+# events 응답 → 최신 ERROR message ($2=serviceName)
+_ceph_mgmt_events_latest_fatal_message() {
+  local resp="$1" service_name="${2:-}"
+  local msg
+
+  msg=$("$JQ_CMD" -r --arg svc "$service_name" '
+    [.data[]?
+      | if ($svc != "" and (.name? // "") != "" and .name != $svc) then empty else . end
+      | .events[]?
+      | select((.level? | ascii_upcase) == "ERROR")
+      | {created: (.created // ""), message: (.message // "")}
+    ]
+    | sort_by(.created) | reverse
+    | .[0].message // empty
+  ' <<< "$resp" 2>/dev/null)
+
+  [[ -z "$msg" || "$msg" == "null" ]] && return 1
+  _ceph_mgmt_summarize_event_message "$msg"
+}
+
+# ERROR 이벤트 조회 ($1=serviceName) — stdout 요약, 0=치명 오류
+_ceph_mgmt_service_events_check_fatal() {
+  local service_name="$1"
+  local resp="" fatal_msg=""
+
+  resp=$(_ceph_mgmt_fetch_service_events "$service_name") || return 1
+  fatal_msg=$(_ceph_mgmt_events_latest_fatal_message "$resp" "$service_name") || return 1
+  printf '%s' "$fatal_msg"
+}
+
+# 이벤트 FAIL 블록용 Detail (ERROR: 접두어 제거)
+_ceph_mgmt_event_fail_detail() {
+  local msg="${1:-}"
+  msg="${msg#ERROR: }"
+  msg="${msg#ERROR:}"
+  printf '%s' "$msg"
+}
+
+# NFS/MDS: daemons running 폴링 + 서비스 이벤트 ERROR fast-fail
+_ceph_mgmt_wait_service_daemons_running() {
+  local service_name="$1"
+  local max_attempts="${2:-72}"
+  local post_ready_wait="${3:-0}"
+  local label="${4:-서비스}"
+  local interval="${CEPH_MGMT_RUNNING_WAIT_INTERVAL_SEC:-5}"
+  local -i max_sec=$((max_attempts * interval))
+  local -i i elapsed=0 _rem
+  local -i _events_min="${CEPH_MGMT_EVENTS_CHECK_MIN_ATTEMPT:-2}"
+  local resp status_lower display_st http poll_title event_fatal_msg=""
+
+  unset CEPH_MGMT_EVENT_FATAL_MSG 2>/dev/null || true
+
+  poll_title="${label} 서비스 running 대기"
+  _cb_step_poll_print_header 0 "$poll_title" "$max_sec" "$interval" "$service_name"
+  cb_step_poll_progress_init
+
+  for ((i = 1; i <= max_attempts; i++)); do
+    resp=""
+    http="?"
+    export CB_STEP_SERVER_POLL_QUIET=1
+    resp=$(_ceph_mgmt_fetch_service_daemons "$service_name") || resp=""
+    http="${SAFE_CURL_HTTP_CODE:-?}"
+    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+
+    display_st=$(_ceph_mgmt_daemon_poll_display_status "$resp" "$http")
+    status_lower=$(echo "$display_st" | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$status_lower" == "running" ]]; then
+      _cb_step_emit_poll_target_reached "running" "$elapsed"
+      if [[ "$post_ready_wait" =~ ^[0-9]+$ && "$post_ready_wait" -gt 0 ]]; then
+        cb_step_countdown_sleep_seconds "$post_ready_wait" "${label} 서비스 안정화"
+      fi
+      unset CEPH_MGMT_LAST_DAEMON_POLL_STATUS CEPH_MGMT_EVENT_FATAL_MSG 2>/dev/null || true
+      return 0
+    fi
+
+    if (( i >= _events_min )) && event_fatal_msg=$(_ceph_mgmt_service_events_check_fatal "$service_name"); then
+      export CEPH_MGMT_EVENT_FATAL_MSG="$event_fatal_msg"
+      export CEPH_MGMT_LAST_DAEMON_POLL_STATUS="ERROR (events)"
+      export CEPH_MGMT_RUNNING_POLL_MAX_SEC="$elapsed"
+      _rem=$((max_sec - elapsed))
+      (( _rem < 0 )) && _rem=0
+      cb_step_poll_progress_maybe_emit "$_rem" "ERROR (events)" "$elapsed"
+      return 1
+    fi
+
+    _rem=$((max_sec - elapsed))
+    (( _rem < 0 )) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "$display_st" "$elapsed"
+
+    if (( i < max_attempts )); then
+      sleep "$interval"
+      elapsed=$((elapsed + interval))
+    fi
+  done
+
+  export CEPH_MGMT_LAST_DAEMON_POLL_STATUS="${display_st:-?}"
+  export CEPH_MGMT_RUNNING_POLL_MAX_SEC="$max_sec"
+  return 1
+}
+
+# 레거시(ceph_create_management_new.sh) 호환
+wait_cluster_service_daemons_running() {
+  _ceph_mgmt_wait_service_daemons_running "$@"
+}
+
+# running 대기 실패 시 포트 충돌 안내 (NFS/MDS — Management 생성 전용)
+_print_mgmt_daemon_port_conflict_hint() {
+  echo ""
+  echo "   ⚠️ 서비스 생성은 완료되었으나 데몬 기동에 실패했습니다."
+  echo "   위의 오류 정보(Detail)를 확인하고, 배치 호스트 상태 및 서비스 구성을 점검해 주세요."
+}
 
 create_service_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
@@ -47,7 +315,7 @@ create_service_resources() {
   _ceph_svc_create_one() {
     local svc_type="$1" svc_id="$2" svc_name="$3" ids_var="$4" wait_label="$5"
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg
+    local resp rc msg _event_detail
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
@@ -74,16 +342,24 @@ create_service_resources() {
     printf -v "$ids_var" '%s' "$svc_name"
     cb_step_emit_create_result_kv "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Service ID" "$svc_id" "Service Name" "$svc_name"
+      "ID" "$svc_id" "Name" "$svc_name"
 
-    if ! wait_cluster_service_daemons_running "$svc_name" \
+    if ! _ceph_mgmt_wait_service_daemons_running "$svc_name" \
         "${CEPH_MGMT_RUNNING_WAIT_MAX:-72}" \
         "${CEPH_MGMT_POST_READY_WAIT_SEC:-0}" \
         "$wait_label"; then
       mgmt_running_wait_failed=1
-      cb_step_fail_validate_here \
-        "${wait_label} 서비스 running 미확인 (최종: ${CEPH_MGMT_LAST_DAEMON_POLL_STATUS:-?}, ${CEPH_MGMT_RUNNING_POLL_MAX_SEC:-?}초 타임아웃)" \
-        "Service Name" "$svc_name"
+      if [[ -n "${CEPH_MGMT_EVENT_FATAL_MSG:-}" ]]; then
+        _event_detail=$(_ceph_mgmt_event_fail_detail "$CEPH_MGMT_EVENT_FATAL_MSG")
+        cb_step_fail_reason_here \
+          "${wait_label} service failed to reach running state" \
+          "Name" "$svc_name" \
+          "Detail" "$_event_detail"
+      else
+        cb_step_fail_validate_here \
+          "${wait_label} 서비스 running 미확인 (최종: ${CEPH_MGMT_LAST_DAEMON_POLL_STATUS:-?}, ${CEPH_MGMT_RUNNING_POLL_MAX_SEC:-?}초 타임아웃)" \
+          "Name" "$svc_name"
+      fi
       return 1
     fi
 

@@ -68,7 +68,7 @@ delete_service_resources() {
 
     _emit_delete_result() {
       _CB_DELETE_RESULT_PAIRS=("HTTP" "$http" "returnCode" "$rc")
-      cb_delete_result_pair "Service Name" "$svc_name"
+      cb_delete_result_pair "Name" "$svc_name"
       echo "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}"
       for ((_i = 0; _i < ${#_CB_DELETE_RESULT_PAIRS[@]}; _i += 2)); do
         _k="${_CB_DELETE_RESULT_PAIRS[_i]}"

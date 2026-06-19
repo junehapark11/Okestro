@@ -432,12 +432,14 @@ _cb_step_fail_split_kv_lines() {
     if [[ "$line" == *:* ]]; then
       k=$(printf '%s' "${line%%:*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
       v=$(printf '%s' "${line#*:}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-      [[ -z "$k" ]] && k="세부"
-      ck+=("$k")
-      cv+=("$v")
-    else
-      plain+=("$line")
+      # «Label: value» 한 줄만 분리 (0.0.0.0:2049 등 값 내 콜론은 plain KV 쌍으로 유지)
+      if [[ "$k" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
+        ck+=("$k")
+        cv+=("$v")
+        continue
+      fi
     fi
+    plain+=("$line")
   done
   if ((${#plain[@]} > 0)); then
     if ((${#plain[@]} % 2 == 0)); then
