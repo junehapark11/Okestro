@@ -46,17 +46,6 @@ record_failure() {
     failed_messages+=("$display_msg")
 }
 
-# record_failure + (vl_log 활성 시) vl_log_step_fail — 시나리오 보일러플레이트 축소
-viola_record_step_failure() {
-    local step_name="$1"
-    local http_code="${2:-}"
-    local detail="${3:-}"
-    record_failure "$step_name" "$http_code" "$detail"
-    if [[ "${VL_LOG_ENABLED:-}" == "1" ]] && declare -f vl_log_step_fail &>/dev/null; then
-        vl_log_step_fail "$step_name" "$http_code" "$detail"
-    fi
-}
-
 # =============================================================================
 # 시나리오 시작 공통 (카운터·배열·로깅·타이머) — Create/Delete 공통
 # - 호출 후 step_count, success_count, failure_count, failed_steps, failed_http_codes, failed_messages 가 전역으로 설정됨.
@@ -225,6 +214,45 @@ delete_single_resource() {
 
     record_failure "$step_name" "$delete_http_code" "$delete_message"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$delete_http_code" "$delete_message" "$timestamp_step"
+    return 1
+}
+
+# =============================================================================
+# Delete: multi-cluster / management API (JSON body DELETE)
+# - HPA, VPA, Backup 등 /multi-cluster/*, /management/* 엔드포인트 공통 처리
+# - 성공 HTTP: 200, 201, 202, 204
+# =============================================================================
+delete_multi_cluster_with_body() {
+    local endpoint="$1"
+    local body_json="$2"
+    local step_name="$3"
+    local resource_name="$4"
+    local resource_label="${5:-리소스}"
+
+    if [[ -z "$resource_name" ]]; then
+        echo "❌ ${resource_label} 이름이 지정되지 않았습니다."
+        export LAST_FAILURE_HTTP_CODE="422"
+        export LAST_FAILURE_MESSAGE="${resource_label} 이름이 지정되지 않음"
+        return 1
+    fi
+
+    start_step_timer_once "$step_name"
+    local api_response
+    api_response=$(api_delete_with_status "$endpoint" "$step_name" "$body_json")
+    parse_api_response "$api_response"
+    local http_code="$API_PARSE_HTTP_CODE"
+    local response_body="$API_PARSE_RESPONSE_BODY"
+
+    export LAST_HTTP_CODE="$http_code"
+    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
+        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, ${resource_name} 삭제 완료"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        return 0
+    fi
+
+    handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
+    record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
+    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     return 1
 }
 
@@ -399,24 +427,6 @@ storageclass_is_owned_by_resource_prefix() {
     [[ -n "${RESOURCE_PREFIX_NAME:-}" && "$sc_name" == *"${RESOURCE_PREFIX_NAME}"* ]] && return 0
     [[ "$sc_name" == *"-s9-"* || "$sc_name" == bqa-s9* ]] && return 0
     return 1
-}
-
-storage_pvc_jq_select_by_prefix() {
-    local pvc_body="$1"
-    local prefix="$2"
-    echo "$pvc_body" | jq -c --arg pfx "$prefix" '.data[]? | select((.name // "") | startswith($pfx))' 2>/dev/null
-}
-
-storage_pvc_count_by_prefix() {
-    local pvc_body="$1"
-    local prefix="$2"
-    echo "$pvc_body" | jq -r --arg pfx "$prefix" '[.data[]? | select((.name // "") | startswith($pfx))] | length' 2>/dev/null
-}
-
-storage_print_matched_pvcs_by_prefix() {
-    local pvc_body="$1"
-    local prefix="$2"
-    echo "$pvc_body" | jq -r --arg pfx "$prefix" '.data[]? | select((.name // "") | startswith($pfx)) | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
 }
 
 storage_pvc_should_delete_bound_pv() {

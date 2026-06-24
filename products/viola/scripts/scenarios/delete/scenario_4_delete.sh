@@ -23,36 +23,11 @@ delete_hpa_multi_cluster() {
     local hpa_name="$1"
     local step_name="$2"
 
-    if [[ -z "$hpa_name" ]]; then
-        echo "❌ HPA 이름이 지정되지 않았습니다."
-        return 1
-    fi
-
-    # envsubst용 변수 준비
     export HPA_NAME="$hpa_name"
     export x_provider_id="$X_PROVIDER_ID"
-    local body_json=$(envsubst < "$S4_TEMPLATE_DIR/hpa_delete.json")
-
-    # 공통 API 직접 호출하여 일관된 출력 제공
-    start_step_timer_once "$step_name"
-    local api_response=$(api_delete_with_status "/multi-cluster/horizontalpodautoscalers" "$step_name" "$body_json")
-
-    # 응답 파싱
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-
-    export LAST_HTTP_CODE="$http_code"
-    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $hpa_name 삭제 완료"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        return 0
-    else
-        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
-        record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        return 1
-    fi
+    local body_json
+    body_json=$(envsubst < "$S4_TEMPLATE_DIR/hpa_delete.json")
+    delete_multi_cluster_with_body "/multi-cluster/horizontalpodautoscalers" "$body_json" "$step_name" "$hpa_name" "HPA"
 }
 
 # =============================================================================

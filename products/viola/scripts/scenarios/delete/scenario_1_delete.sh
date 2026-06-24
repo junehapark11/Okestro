@@ -22,13 +22,6 @@ delete_backup_multi_cluster() {
     local use_schedule_restore="${2:-false}"
     local step_name_record="${3:-Backup 삭제}"
 
-    if [[ -z "$backup_name" ]]; then
-        echo "❌ Backup 이름이 지정되지 않았습니다."
-        export LAST_FAILURE_HTTP_CODE="422"
-        export LAST_FAILURE_MESSAGE="Backup 이름이 지정되지 않음"
-        return 1
-    fi
-
     local body_json=""
     if [[ "$use_schedule_restore" == "true" || "$use_schedule_restore" == "1" ]]; then
         body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_RESTORE_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
@@ -37,38 +30,17 @@ delete_backup_multi_cluster() {
         body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
             envsubst < "$S1_BACKUP_TEMPLATE_DIR/backup_delete.json")
     fi
-    start_step_timer_once "$step_name_record"
-    if call_api_delete_with_parsing "/management/backups" "$step_name_record" "$backup_name" "$body_json"; then
-        record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        return 0
-    fi
-    record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-    record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    return 1
+    delete_multi_cluster_with_body "/management/backups" "$body_json" "$step_name_record" "$backup_name" "Backup"
 }
 
 delete_backup_schedule_multi_cluster() {
     local schedule_name="$1"
     local step_name_record="${2:-BackupSchedule 삭제}"
 
-    if [[ -z "$schedule_name" ]]; then
-        echo "❌ BackupSchedule 이름이 지정되지 않았습니다."
-        export LAST_FAILURE_HTTP_CODE="422"
-        export LAST_FAILURE_MESSAGE="BackupSchedule 이름이 지정되지 않음"
-        return 1
-    fi
-
     local body_sch
     body_sch=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_NAME="$schedule_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
         envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_delete.json")
-    start_step_timer_once "$step_name_record"
-    if call_api_delete_with_parsing "/management/backup-schedules" "$step_name_record" "$schedule_name" "$body_sch"; then
-        record_step_result "$step_name_record" "true" "$(end_step_timer "$step_name_record")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-        return 0
-    fi
-    record_failure "$step_name_record" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-    record_step_result "$step_name_record" "false" "$(end_step_timer "$step_name_record")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    return 1
+    delete_multi_cluster_with_body "/management/backup-schedules" "$body_sch" "$step_name_record" "$schedule_name" "BackupSchedule"
 }
 
 # =============================================================================

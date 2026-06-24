@@ -437,33 +437,6 @@ get_bearer_jwt() {
 # API 호출 래퍼 함수
 # =============================================================================
 
-api_call() {
-    local method="$1" endpoint="$2" data="$3" description="$4"
-    local retry_count=0
-    ensure_valid_bearer_token
-    _vl_http_set_base_opts
-    _vl_http_set_headers
-    while (( retry_count < ${MAX_RETRIES:-3} )); do
-        http_request "$method" "$DOMAIN$endpoint" "$data"
-        if [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]]; then
-            echo "$HTTP_BODY"
-            return 0
-        fi
-        (( retry_count++ ))
-        [[ $retry_count -lt ${MAX_RETRIES:-3} ]] && sleep "${RETRY_DELAY:-2}"
-    done
-    return 1
-}
-
-
-
-# GET 요청
-api_get() {
-    local endpoint="$1"
-    local description="$2"
-    api_call "GET" "$endpoint" "" "$description"
-}
-
 # GET 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, 출력은 create/delete 로그 포맷(HTTP_CODE/TIME/body)
 api_get_with_status() {
     local endpoint="$1" description="$2"
@@ -611,30 +584,6 @@ api_delete_with_status() {
     [[ "${HTTP_STATUS:-}" =~ ^(200|201|202|204)$ ]] && return 0 || return 1
 }
 
-# DELETE 요청 (multipart/form-data) — lib/http.sh http_request + extra_opts(-F) 사용, CURL_BASE_OPTS 미사용
-api_delete_multipart_with_status() {
-    local endpoint="$1" description="$2" data_optional="${3:-}"
-    local field_name="${MULTIPART_FIELD_NAME:-request}"
-    local temp_data_file=""
-    ensure_valid_bearer_token
-    _vl_http_set_base_opts
-    _vl_http_set_headers
-    if [[ -n "$data_optional" ]]; then
-        temp_data_file=$(mktemp 2>/dev/null)
-        [[ -n "$temp_data_file" ]] && printf '%s' "$data_optional" > "$temp_data_file"
-    fi
-    if [[ -n "$temp_data_file" && -f "$temp_data_file" ]]; then
-        http_request "DELETE" "$DOMAIN$endpoint" "" -F "${field_name}=@${temp_data_file};type=application/json"
-        rm -f "$temp_data_file" 2>/dev/null || true
-    else
-        http_request "DELETE" "$DOMAIN$endpoint" ""
-    fi
-    echo "HTTP_CODE:${HTTP_STATUS:-}"
-    echo "TIME:${HTTP_TIME:-}"
-    echo "${HTTP_BODY:-}"
-    [[ "${HTTP_STATUS:-}" =~ ^(200|201|202|204)$ ]] && return 0 || return 1
-}
-
 # =============================================================================
 # 고급 API 호출 함수들
 # =============================================================================
@@ -742,28 +691,6 @@ call_api_delete_with_parsing() {
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
-        return 1
-    fi
-}
-
-# DELETE 멀티파트 호출 및 결과 파싱 함수
-call_api_delete_multipart_with_parsing() {
-    local endpoint="$1"
-    local step_name="$2"
-    local resource_name="$3"
-    local data_optional="$4"  # multipart JSON
-
-    local api_response=$(api_delete_multipart_with_status "$endpoint" "$step_name" "$data_optional")
-    local api_exit_code=$?
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-    export LAST_HTTP_CODE="$http_code"
-    if [[ "$http_code" =~ ^(200|204)$ ]]; then
-        print_api_success "🗑️ DELETE(multipart) 결과:" "$http_code" "$response_body" "🗑️ DELETE(multipart) 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
-        return 0
-    else
-        handle_api_failure "$http_code" "$response_body" "DELETE(multipart)" "$step_name"
         return 1
     fi
 }
