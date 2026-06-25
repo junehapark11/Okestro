@@ -178,6 +178,3 @@ scenario_5_vpa_autoscaling_delete() {
 	[[ $failure_count -eq 0 ]] && _success=1
 	finish_scenario_with_logging "$scenario_name" "$_success" 1
 }
-
-
-

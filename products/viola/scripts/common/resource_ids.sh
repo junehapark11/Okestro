@@ -105,6 +105,37 @@ EOF
     echo "📁 리소스 ID 파일 초기화: $ids_file"
 }
 
+# StatefulSet 등으로 생성된 PVC 이름들을 ids.env에 추가 (시나리오2)
+add_pvc_names_to_ids() {
+    local pvc_names="$1"
+    local resource_prefix="$2"
+
+    if [[ -n "$pvc_names" ]]; then
+        local ids_file="$PROJECT_ROOT/config/ids/ids.env"
+        mkdir -p "$PROJECT_ROOT/config/ids"
+
+        IFS=',' read -ra pvc_array <<< "$pvc_names"
+
+        local pvc_count=${#pvc_array[@]}
+        if ! grep -q "^export PVC_COUNT=" "$ids_file"; then
+            echo "export PVC_COUNT=\"${pvc_count}\"" >> "$ids_file"
+        else
+            echo "    ⚠️  PVC_COUNT는 이미 존재합니다" >&2
+        fi
+
+        for i in "${!pvc_array[@]}"; do
+            local pvc_name="${pvc_array[$i]}"
+            local pvc_var_name="PVC$((i+1))_NAME"
+
+            if ! grep -q "^export ${pvc_var_name}=" "$ids_file"; then
+                echo "export ${pvc_var_name}=\"${pvc_name}\"" >> "$ids_file"
+            else
+                echo "    ⚠️  $pvc_var_name는 이미 존재합니다" >&2
+            fi
+        done
+    fi
+}
+
 # ids.env 파일 로드 함수
 load_resource_ids() {
     local ids_file="$PROJECT_ROOT/config/ids/ids.env"

@@ -948,5 +948,3 @@ scenario_10_gpu_pod_load_create() {
 	viola_tc_report_finish
     finish_scenario_with_logging "$scenario_name" "$_success" 0
 }
-
-

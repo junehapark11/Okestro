@@ -3,17 +3,298 @@
 # K8s API 자동화 - 시나리오 3: 네트워킹 및 서비스 자동화 (Deployment/Service/Secret/Ingress/NetworkPolicy)
 # =============================================================================
 
-# 스크립트 디렉토리 찾기
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
-# 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 
-# 템플릿 디렉토리 설정
 TEMPLATE_DIR="$PROJECT_ROOT/templates/s3"
+
+# -----------------------------------------------------------------------------
+# 시나리오 3 공통 헬퍼 (scenario_1 패턴)
+# -----------------------------------------------------------------------------
+
+s3_record_step_result() {
+	if declare -f _vl_log_orig_record_step_result >/dev/null 2>&1; then
+		_vl_log_orig_record_step_result "$@"
+	else
+		record_step_result "$@"
+	fi
+	local step_name="$1" success="$2"
+	if [[ "$success" == "true" ]]; then
+		vl_log_step_pass "$step_name"
+	elif [[ "$success" == "false" ]]; then
+		vl_log_step_fail "$step_name" "${4:-}" "${5:-}"
+	fi
+}
+
+_s3_ts() { date '+%Y-%m-%d %H:%M:%S.%3N'; }
+
+_s3_api_get() {
+	local endpoint="$1" label="$2"
+	local resp
+	resp=$(api_get_with_status "$endpoint" "$label")
+	parse_api_response "$resp"
+	S3_GET_HTTP="$API_PARSE_HTTP_CODE"
+	S3_GET_BODY="$API_PARSE_RESPONSE_BODY"
+}
+
+_s3_finalize_step() {
+	local step_name="$1" ok="$2" http_code="$3" err_msg="$4"
+	local ts
+	ts=$(_s3_ts)
+	if [[ "$ok" == true ]]; then
+		s3_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
+		return 0
+	fi
+	((failure_count++))
+	record_failure "$step_name" "$http_code" "$err_msg"
+	s3_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$err_msg" "$ts"
+	return 1
+}
+
+_s3_do_post() {
+	local step_name="$1" endpoint="$2" template_file="$3"
+	local resource_type="$4" resource_name="$5"
+	((step_count++))
+	vl_log_step_begin "$step_name"
+	local ts payload
+	ts=$(_s3_ts)
+	payload=$(envsubst < "$template_file")
+	if call_api_post_with_parsing "$endpoint" "$payload" "$step_name" "$resource_type" "$resource_name"; then
+		s3_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$ts"
+		return 0
+	fi
+	((failure_count++))
+	record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+	s3_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts"
+	S3_LAST_FAIL_CODE="$LAST_FAILURE_HTTP_CODE"
+	return 1
+}
+
+# Service 생성 재시도: nodePort 충돌 시 +1 하여 최대 3회 재시도
+create_service_with_retry() {
+	local template_path="$1"
+	local step_name_local="$2"
+	local service_label="$3"   # SERVICE_1 | SERVICE_2 | SERVICE_3
+	local service_name="$4"
+	local port_env_var="$5"    # NODE_PORT_1 | NODE_PORT_2 | NODE_PORT_3
+
+	local current_port="${!port_env_var}"
+	local attempts=0
+	local max_attempts=3
+
+	while (( attempts < max_attempts )); do
+		export "$port_env_var"="$current_port"
+		local body_json
+		body_json=$(envsubst < "$template_path" | jq '.value.spec.ports[0].nodePort |= tonumber')
+		if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body_json" "$step_name_local" "$service_label" "$service_name"; then
+			return 0
+		fi
+		local code="$LAST_FAILURE_HTTP_CODE"
+		local msg="$LAST_FAILURE_MESSAGE"
+		if { [[ "$code" == "400" || "$code" == "409" || "$code" == "422" ]] && [[ "$msg" == *"nodePort"* || "$msg" == *"in use"* || "$msg" == *"already allocated"* || "$msg" == *"already"* ]]; }; then
+			((current_port++))
+			((attempts++))
+			echo "    ↻ nodePort 충돌 감지, 다음 포트로 재시도: $current_port (시도: $attempts/$max_attempts)"
+			echo ""
+			continue
+		fi
+		return 1
+	done
+	return 1
+}
+
+_s3_do_service_post() {
+	local step_name="$1" template_file="$2" service_label="$3" service_name="$4" port_var="$5"
+	((step_count++))
+	vl_log_step_begin "$step_name"
+	echo ""
+	local ts
+	ts=$(_s3_ts)
+	if create_service_with_retry "$template_file" "$step_name" "$service_label" "$service_name" "$port_var"; then
+		s3_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$ts"
+		return 0
+	fi
+	((failure_count++))
+	record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+	s3_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts"
+	S3_LAST_FAIL_CODE="$LAST_FAILURE_HTTP_CODE"
+	return 1
+}
+
+_s3_do_get_verify() {
+	local step_name="$1" endpoint="$2" verify_fn="$3"
+	local failure_msg="${4:-GET 실패}"
+	((step_count++))
+	vl_log_step_begin "$step_name"
+	_s3_api_get "$endpoint" "$step_name"
+	if api_response_body_success "$S3_GET_BODY" && "$verify_fn" "$S3_GET_BODY"; then
+		_s3_finalize_step "$step_name" true "$S3_GET_HTTP" ""
+		return 0
+	fi
+	local err="$S3_GET_BODY"
+	[[ -n "$failure_msg" && "$failure_msg" != "GET 실패" ]] && err="$failure_msg"
+	_s3_finalize_step "$step_name" false "$S3_GET_HTTP" "$err"
+	return 1
+}
+
+_s3_do_get_verify_wait() {
+	local step_name="$1" endpoint="$2" verify_fn="$3"
+	local wait_secs="${4:-10}" wait_msg="${5:-pod running을 위해 10초 대기합니다..}"
+	local failure_msg="${6:-GET 실패}"
+	((step_count++))
+	vl_log_step_open_wait "$step_name" "$wait_msg" "$wait_secs"
+	_s3_api_get "$endpoint" "$step_name"
+	if api_response_body_success "$S3_GET_BODY" && "$verify_fn" "$S3_GET_BODY"; then
+		_s3_finalize_step "$step_name" true "$S3_GET_HTTP" ""
+		return 0
+	fi
+	local err="$failure_msg"
+	_s3_finalize_step "$step_name" false "$S3_GET_HTTP" "$err"
+	return 1
+}
+
+_s3_verify_multi_deployments() {
+	local step_name="$1" dep1_name="$2" dep2_name="$3"
+	((step_count++))
+	vl_log_step_begin "$step_name"
+	local dep1_ok=false dep2_ok=false dep1_code="" dep2_code=""
+	_s3_api_get "/namespaces/$NAMESPACE/deployments/$dep1_name" "$step_name - dep1"
+	dep1_code="$S3_GET_HTTP"
+	if api_response_body_success "$S3_GET_BODY"; then
+		dep1_ok=true
+		print_deployment_details_from_body "$S3_GET_BODY" "1"
+	else
+		record_failure "$step_name" "$dep1_code" "$S3_GET_BODY"
+	fi
+	_s3_api_get "/namespaces/$NAMESPACE/deployments/$dep2_name" "$step_name - dep2"
+	dep2_code="$S3_GET_HTTP"
+	if api_response_body_success "$S3_GET_BODY"; then
+		dep2_ok=true
+		print_deployment_details_from_body "$S3_GET_BODY" "2"
+	else
+		record_failure "$step_name" "$dep2_code" "$S3_GET_BODY"
+	fi
+	if [[ "$dep1_ok" == true && "$dep2_ok" == true ]]; then
+		_s3_finalize_step "$step_name" true "200" ""
+		return 0
+	fi
+	local fail_code="$dep2_code"
+	[[ -z "$fail_code" ]] && fail_code="$dep1_code"
+	S3_GET_HTTP="$fail_code"
+	_s3_finalize_step "$step_name" false "$fail_code" "Deployment GET 실패"
+	return 1
+}
+
+_s3_verify_multi_services() {
+	local step_name="$1" svc1_name="$2" svc2_name="$3"
+	((step_count++))
+	vl_log_step_begin "$step_name"
+	local svc1_ok=false svc2_ok=false svc1_code="" svc2_code=""
+	_s3_api_get "/namespaces/$NAMESPACE/services/$svc1_name" "$step_name - svc1"
+	svc1_code="$S3_GET_HTTP"
+	if api_response_body_success "$S3_GET_BODY"; then
+		svc1_ok=true
+		print_service_details_from_body "$S3_GET_BODY" "1"
+	else
+		record_failure "$step_name - $svc1_name" "$svc1_code" "$S3_GET_BODY"
+	fi
+	_s3_api_get "/namespaces/$NAMESPACE/services/$svc2_name" "$step_name - svc2"
+	svc2_code="$S3_GET_HTTP"
+	if api_response_body_success "$S3_GET_BODY"; then
+		svc2_ok=true
+		print_service_details_from_body "$S3_GET_BODY" "2"
+	else
+		record_failure "$step_name - $svc2_name" "$svc2_code" "$S3_GET_BODY"
+	fi
+	if [[ "$svc1_ok" == true && "$svc2_ok" == true ]]; then
+		_s3_finalize_step "$step_name" true "200" ""
+		return 0
+	fi
+	local fail_code="$svc2_code"
+	[[ -z "$fail_code" ]] && fail_code="$svc1_code"
+	S3_GET_HTTP="$fail_code"
+	_s3_finalize_step "$step_name" false "$fail_code" "Service GET 실패"
+	return 1
+}
+
+# verify 콜백: Deployment 파드 2개 Running 확인 (1-4)
+_s3_verify_dep12_pods() {
+	local body="$1"
+	local pods pod1_json pod2_json
+	pods=$(echo "$body" | jq -r '.data // empty' 2>/dev/null)
+	[[ -z "$pods" || "$pods" == "null" ]] && return 1
+	pod1_json=$(find_pod_json_for_deployment "$pods" "$DEPLOYMENT_1_NAME")
+	pod2_json=$(find_pod_json_for_deployment "$pods" "$DEPLOYMENT_2_NAME")
+	[[ -z "$pod1_json" || -z "$pod2_json" ]] && return 1
+	print_pod_details_with_enrichment "$pod1_json"
+	[[ "$LAST_POD_STATUS" != "Running" ]] && return 1
+	print_pod_details_with_enrichment "$pod2_json"
+	[[ "$LAST_POD_STATUS" == "Running" ]]
+}
+
+# verify 콜백: Deployment3 파드 Running 확인 (5-3)
+_s3_verify_dep3_pod() {
+	local body="$1"
+	local pods pod_json
+	pods=$(echo "$body" | jq -r '.data // empty' 2>/dev/null)
+	[[ -z "$pods" || "$pods" == "null" ]] && return 1
+	pod_json=$(find_pod_json_for_deployment "$pods" "$DEPLOYMENT_3_NAME")
+	[[ -z "$pod_json" ]] && return 1
+	print_pod_details_with_enrichment "$pod_json"
+	[[ "$LAST_POD_STATUS" == "Running" ]]
+}
+
+_s3_verify_secret_tls() {
+	local body="$1"
+	print_secret_tls_details_from_body "$body" "$SECRET_NAME"
+}
+
+_s3_verify_ingress() {
+	local body="$1"
+	print_ingress_details_from_body "$body"
+}
+
+_s3_verify_networkpolicies() {
+	local body="$1"
+	local np_items
+	np_items=$(echo "$body" | jq -r '.data.items // .data // empty' 2>/dev/null)
+	[[ -n "$np_items" && "$np_items" != "null" ]] || return 0
+	print_networkpolicy_details_from_items "$np_items" "$NETWORK_POLICY_INGRESS_NAME" "$NETWORK_POLICY_EGRESS_NAME"
+}
+
+_s3_verify_deploy3_from_body() {
+	local body="$1"
+	print_deployment_details_from_body "$body" "3"
+}
+
+_s3_verify_service3_from_body() {
+	local body="$1"
+	print_service_details_from_body "$body" "3"
+}
+
+_s3_finish_stage() {
+	local -n _ok_ref="$1"
+	local stage_num="$2" pass_msg="$3" fail_record="$4" fail_msg="$5"
+	shift 5
+	if [[ "$_ok_ref" == true ]]; then
+		((success_count++))
+		vl_log_phase_pass "$stage_num" "$pass_msg"
+	else
+		((failure_count++))
+		local failure_http_code=""
+		local code
+		for code in "$@"; do
+			[[ -n "$code" ]] && failure_http_code="$code" && break
+		done
+		record_failure "$fail_record" "${failure_http_code}" "단계 내 일부 실패"
+		vl_log_phase_fail "$stage_num" "$fail_msg"
+	fi
+	vl_log_phase_sep
+}
 
 # =============================================================================
 # 네트워크 리소스 생성 시나리오
@@ -26,930 +307,266 @@ scenario_3_network_resources_create() {
 
 	viola_tc_report_begin scenario_3 || return $?
 
-    # 포맷팅 유틸 (실패 상세 출력 시 메시지 축약 및 리소스명 표시)
-	shorten_message() {
-		local msg="$1"
-		if [[ -z "$msg" || "$msg" == "null" ]]; then
-			echo "(message 없음)"
-			return
-		fi
-		# 1) K8s 422 nodePort 이미 할당 메시지 정규화
-		local port_alloc=$(echo "$msg" | sed -n 's/.*Invalid value: \([0-9]\+\): provided port is already allocated.*/\1/p')
-		if [[ -n "$port_alloc" ]]; then
-			echo "nodePort ${port_alloc} 이미 사용 중"
-			return
-		fi
-
-		# 2) 텍스트 응답에 'Message:'가 포함된 경우 그 뒤만 추출
-		local after_Message=$(echo "$msg" | sed -n 's/.*Message:[[:space:]]*\(.*\)$/\1/p')
-		if [[ -n "$after_Message" ]]; then
-			echo "$after_Message" | head -c 300
-			return
-		fi
-
-		# 3) message=... 구간만 추출 (없으면 앞 200자)
-		local extracted=$(echo "$msg" | sed -E 's/.*message=([^,]+).*/\1/' 2>/dev/null)
-		if [[ -n "$extracted" && "$extracted" != "$msg" ]]; then
-			echo "$extracted" | head -c 300
-		else
-			echo "$msg" | head -c 200
-		fi
-	}
-
-	lookup_resource_for_step() {
-		local s="$1"
-		case "$s" in
-			*"Deployment 생성 1"*) echo "$DEPLOYMENT_1_NAME" ;;
-			*"Deployment 생성 2"*) echo "$DEPLOYMENT_2_NAME" ;;
-			*"Deployment 생성 3"*) echo "$DEPLOYMENT_3_NAME" ;;
-			*"Service(NodePort) 생성 1"*) echo "$SERVICE_1_NAME" ;;
-			*"Service(NodePort) 생성 2"*) echo "$SERVICE_2_NAME" ;;
-			*"Service(NodePort) 생성 3"*) echo "$SERVICE_3_NAME" ;;
-			*"Ingress 생성"*|*"Ingress 확인"*) echo "$INGRESS_NAME" ;;
-			*"NetworkPolicy(Ingress) 생성"*) echo "$NETWORK_POLICY_INGRESS_NAME" ;;
-			*"NetworkPolicy(Egress) 생성"*) echo "$NETWORK_POLICY_EGRESS_NAME" ;;
-			*) echo "" ;;
-		esac
-	}
-
-	# Service 생성 재시도 헬퍼: nodePort 충돌 시 +1 하여 최대 3회 재시도
-	create_service_with_retry() {
-		local template_path="$1"
-		local step_name_local="$2"
-		local service_label="$3"   # SERVICE_1 | SERVICE_2 | SERVICE_3
-		local service_name="$4"
-		local port_env_var="$5"    # NODE_PORT_1 | NODE_PORT_2 | NODE_PORT_3
-
-		# 현재 nodePort 값 읽기 (간접 확장)
-		local current_port="${!port_env_var}"
-		local attempts=0
-		local max_attempts=3
-
-		while (( attempts < max_attempts )); do
-			# envsubst가 최신 포트를 쓰도록 환경 변수 업데이트
-			export "$port_env_var"="$current_port"
-			local body_json=$(envsubst < "$template_path" | jq '.value.spec.ports[0].nodePort |= tonumber')
-			if call_api_post_with_parsing "/namespaces/$NAMESPACE/services" "$body_json" "$step_name_local" "$service_label" "$service_name"; then
-				return 0
-			else
-				# 충돌/중복 포트로 추정되는 경우에만 포트 +1 재시도
-				local code="$LAST_FAILURE_HTTP_CODE"
-				local msg="$LAST_FAILURE_MESSAGE"
-				if { [[ "$code" == "400" || "$code" == "409" || "$code" == "422" ]] && [[ "$msg" == *"nodePort"* || "$msg" == *"in use"* || "$msg" == *"already allocated"* || "$msg" == *"already"* ]]; }; then
-					((current_port++))
-					((attempts++))
-					echo "    ↻ nodePort 충돌 감지, 다음 포트로 재시도: $current_port (시도: $attempts/$max_attempts)"
-					echo ""
-					continue
-				fi
-				return 1
-			fi
-		done
-		return 1
-	}
-
-	# =============================================================================
-	# 공통 변수 설정
-	# =============================================================================
-
-	export NAMESPACE="$NAMESPACE"
-
-	# 컨테이너/이미지/노드
-    export CONTAINER_NAME="$CONTAINER_NAME"
-    export IMAGE="$IMAGE_A"
-    export WORKER_NODE_NAME="$WorkerNodeName"
-
-	# 서비스 타입 및 포트
+	export CONTAINER_NAME="$CONTAINER_NAME"
+	export IMAGE="$IMAGE_A"
+	export WORKER_NODE_NAME="$WorkerNodeName"
 	export SERVICE_TYPE="NodePort"
 	export NODE_PORT_1="30095"
 	export NODE_PORT_2="30096"
 	export NODE_PORT_3="30097"
-
-	# 인그레스 관련
 	export INGRESS_HOST="qa-nginx.okestro.com"
-
-	# 리소스 이름
 	export DEPLOYMENT_1_NAME="$resource_prefix-deploy-1"
 	export DEPLOYMENT_2_NAME="$resource_prefix-deploy-2"
 	export DEPLOYMENT_3_NAME="$resource_prefix-deploy-3"
-
 	export SERVICE_1_NAME="$resource_prefix-svc-1"
 	export SERVICE_2_NAME="$resource_prefix-svc-2"
 	export SERVICE_3_NAME="$resource_prefix-svc-3"
-
 	export SECRET_NAME="$resource_prefix-tls-secret"
 	export INGRESS_NAME="$resource_prefix-ingress"
-
 	export NETWORK_POLICY_INGRESS_NAME="$resource_prefix-np-ingress"
 	export NETWORK_POLICY_EGRESS_NAME="$resource_prefix-np-egress"
 
-    # =============================================================================
-    # 1. Deployment 2개 생성
-    # =============================================================================
+	local post_deploy_ep="/namespaces/$NAMESPACE/deployments"
+	local post_secret_ep="/namespaces/$NAMESPACE/secrets"
+	local post_ingress_ep="/namespaces/$NAMESPACE/ingresses"
+	local post_np_ep="/namespaces/$NAMESPACE/networkpolicies"
 
-	# 1.x 그룹 로컬 성공 플래그 (Deployment)
-	local dep1_post_success=false
-	local dep2_post_success=false
-	local dep_list_get_success=false
-	local dep1_fail_code=""
-	local dep2_fail_code=""
+	local stage1_ok=false stage2_ok=false stage3_ok=false
+	local stage4_ok=false stage5_ok=false stage6_ok=false
+	local dep1_post=false dep2_post=false dep_list_get=false pods_pair=false
+	local svc1_post=false svc2_post=false svc_list_get=false
+	local secret_post=false secret_get=false
+	local ingress_post=false ingress_get=false
+	local dep3_post=false dep3_get=false pod3_ok=false svc3_post=false svc3_get=false
+	local np_ing_post=false np_egr_post=false np_list_get=false
+	local dep1_fail_code="" dep2_fail_code="" svc1_fail_code="" svc2_fail_code=""
+	local secret_fail_code="" ingress_fail_code=""
+	local dep3_fail_code="" svc3_fail_code=""
+	local np_ing_fail_code="" np_egr_fail_code=""
 
+	# -------------------------------------------------------------------------
+	# 1. Deployment 2개 생성 및 Pod 확인
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "1.(INT-VLA-031) nginx deployment 생성"
 
-	# -----------------------------------------------------------------------------
-	# 1-1. Deployment 생성 1 (post)
-	# -----------------------------------------------------------------------------
-	((step_count++))
-	local step_name="1-1. [AT-VLA-S03-001] Deployment 생성 1 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_deploy1=$(envsubst < "$TEMPLATE_DIR/deployment1.json")
-	local post_endpoint="/namespaces/$NAMESPACE/deployments"
-	if call_api_post_with_parsing "$post_endpoint" "$body_deploy1" "$step_name" "DEPLOYMENT_1" "$DEPLOYMENT_1_NAME"; then
-		dep1_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "1-1. [AT-VLA-S03-001] Deployment 생성 1 (post)" "$post_deploy_ep" \
+		"$TEMPLATE_DIR/deployment1.json" "DEPLOYMENT_1" "$DEPLOYMENT_1_NAME"; then
+		dep1_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		dep1_fail_code="$LAST_FAILURE_HTTP_CODE"
+		dep1_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 1-2. Deployment 생성 2 (post)
-	((step_count++))
-	step_name="1-2. [AT-VLA-S03-001] Deployment 생성 2 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_deploy2=$(envsubst < "$TEMPLATE_DIR/deployment2.json")
-	if call_api_post_with_parsing "$post_endpoint" "$body_deploy2" "$step_name" "DEPLOYMENT_2" "$DEPLOYMENT_2_NAME"; then
-		dep2_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "1-2. [AT-VLA-S03-001] Deployment 생성 2 (post)" "$post_deploy_ep" \
+		"$TEMPLATE_DIR/deployment2.json" "DEPLOYMENT_2" "$DEPLOYMENT_2_NAME"; then
+		dep2_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		dep2_fail_code="$LAST_FAILURE_HTTP_CODE"
+		dep2_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 1-3. Deployment 목록 확인 (get)
-	((step_count++))
-	step_name="1-3. [AT-VLA-S03-002] Deployment 목록 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-
-	# Deployment 1 상세 조회
-	local get_dep1=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_1_NAME" "$step_name - dep1")
-	parse_api_response "$get_dep1"
-	local dep1_code="$API_PARSE_HTTP_CODE"
-	local dep1_body="$API_PARSE_RESPONSE_BODY"
-	local dep1_ok=false
-	local dep1_success=$(echo "$dep1_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$dep1_success" == "true" ]]; then
-		dep1_ok=true
-		print_deployment_details_from_body "$dep1_body" "1"
-	else
-		record_failure "$step_name" "$dep1_code" "$dep1_body"
+	if _s3_verify_multi_deployments "1-3. [AT-VLA-S03-002] Deployment 목록 확인 (get)" \
+		"$DEPLOYMENT_1_NAME" "$DEPLOYMENT_2_NAME"; then
+		dep_list_get=true
 	fi
-
-	# Deployment 2 상세 조회
-	local get_dep2=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_2_NAME" "$step_name - dep2")
-	parse_api_response "$get_dep2"
-	local dep2_code="$API_PARSE_HTTP_CODE"
-	local dep2_body="$API_PARSE_RESPONSE_BODY"
-	local dep2_ok=false
-	local dep2_success=$(echo "$dep2_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$dep2_success" == "true" ]]; then
-		dep2_ok=true
-		print_deployment_details_from_body "$dep2_body" "2"
-	else
-		record_failure "$step_name" "$dep2_code" "$dep2_body"
-	fi
-
-	# 두 GET 모두 성공해야 성공 처리
-	if [[ "$dep1_ok" == true && "$dep2_ok" == true ]]; then
-		dep_list_get_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		# 실패 코드는 우선 dep2 > dep1 순서로 사용
-		local fail_code="$dep2_code"; [[ -z "$fail_code" ]] && fail_code="$dep1_code"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$fail_code" "Deployment GET 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$fail_code" "Deployment GET 실패"
-	fi
-
-	# Deployment 그룹 종합 판정 (POST2 + GET 모두 성공 시 PASS 1회)
-	if [[ "$dep1_post_success" == true && "$dep2_post_success" == true && "$dep_list_get_success" == true ]]; then
-		((success_count++))
-	fi
-
 	echo ""
 
-	# 1-4. Deployment 파드 확인 (get)
-	((step_count++))
-	step_name="1-4. [AT-VLA-S03-003] Deployment 파드 확인 (get)"
-	vl_log_step_open "$step_name"
-	vl_log_wait "pod running을 위해 10초 대기합니다.."
-	sleep 10
-	start_step_timer "$step_name"
-
-	local get_pods=$(api_get_with_status "/multi-cluster/pods" "$step_name")
-	parse_api_response "$get_pods"
-	local pods_http_code="$API_PARSE_HTTP_CODE"
-	local pods_body="$API_PARSE_RESPONSE_BODY"
-	local pods_success=$(echo "$pods_body" | jq -r '.success // empty' 2>/dev/null)
-
-	local pod1_ok=false
-	local pod2_ok=false
-
-	if [[ "$pods_success" == "true" ]]; then
-		local pods=$(echo "$pods_body" | jq -r '.data // empty' 2>/dev/null)
-		if [[ -n "$pods" && "$pods" != "null" ]]; then
-			# Deployment1 관련 Pod
-			local pod1_json=$(echo "$pods" | jq -c --arg n "$DEPLOYMENT_1_NAME" '.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n))' 2>/dev/null | head -1)
-			if [[ -n "$pod1_json" ]]; then
-				print_pod_details_with_enrichment "$pod1_json"
-				if [[ "$LAST_POD_STATUS" == "Running" ]]; then
-					pod1_ok=true
-				fi
-			fi
-
-			# Deployment2 관련 Pod
-			local pod2_json=$(echo "$pods" | jq -c --arg n "$DEPLOYMENT_2_NAME" '.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n))' 2>/dev/null | head -1)
-			if [[ -n "$pod2_json" ]]; then
-				print_pod_details_with_enrichment "$pod2_json"
-				if [[ "$LAST_POD_STATUS" == "Running" ]]; then
-					pod2_ok=true
-				fi
-			fi
-		fi
+	if _s3_do_get_verify_wait "1-4. [AT-VLA-S03-003] Deployment 파드 확인 (get)" \
+		"/multi-cluster/pods" "_s3_verify_dep12_pods" 10 "pod running을 위해 10초 대기합니다.." \
+		"Deployment 파드 확인 실패"; then
+		pods_pair=true
 	fi
-
-	local pods_pair_success=false
-	if [[ "$pod1_ok" == true && "$pod2_ok" == true ]]; then
-		pods_pair_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods_http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		record_failure "$step_name" "$pods_http_code" "Deployment 파드 확인 실패"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods_http_code" "Deployment 파드 확인 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$pods_http_code" "Deployment 파드 확인 실패"
-	fi
-
 	echo ""
 
-	# 1단계 그룹 최종 판정 및 요약 출력
-	local stage1_ok=false
-	if [[ "$dep1_post_success" == true && "$dep2_post_success" == true && "$dep_list_get_success" == true && "$pods_pair_success" == true ]]; then
+	if [[ "$dep1_post" == true && "$dep2_post" == true && "$dep_list_get" == true && "$pods_pair" == true ]]; then
 		stage1_ok=true
-		((success_count++))
-		vl_log_phase_pass "1" "Deployment 2개 생성 성공!"
-	else
-		((failure_count++))
-		# 실패 HTTP 코드 추출 우선순위: pods -> dep list get -> dep1/dep2 post
-		local failure_http_code=""
-		if [[ "$pods_pair_success" != true ]]; then
-			failure_http_code="$pods_http_code"
-		elif [[ "$dep_list_get_success" != true ]]; then
-			# dep1_code 또는 dep2_code 중 유효한 코드 사용
-			failure_http_code="$dep1_code"
-			[[ -z "$failure_http_code" ]] && failure_http_code="$dep2_code"
-		else
-			failure_http_code="$dep1_fail_code"
-			[[ -z "$failure_http_code" ]] && failure_http_code="$dep2_fail_code"
-		fi
-		record_failure "1단계: Deployment 2개 생성 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "1" "Deployment 2개 생성 중 하나 이상 실패"
 	fi
+	_s3_finish_stage stage1_ok "1" "Deployment 2개 생성 성공!" \
+		"1단계: Deployment 2개 생성 (POST/GET)" "Deployment 2개 생성 중 하나 이상 실패" \
+		"$S3_GET_HTTP" "$dep1_fail_code" "$dep2_fail_code"
 
-    vl_log_phase_sep
-	# -----------------------------------------------------------------------------
-	# 2.x 그룹 로컬 성공 플래그 (Service)
-	# -----------------------------------------------------------------------------
-	local svc1_post_success=false
-	local svc2_post_success=false
-	local svc_list_get_success=false
-	local svc1_fail_code=""
-	local svc2_fail_code=""
-
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	# 2. Service 2개 생성 및 목록 확인
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "2.(INT-VLA-032) nginx service type을 nodeport로 생성"
 
-	# 2-1. Service(NodePort) 생성 1 (post)
-	((step_count++))
-	step_name="2-1. [AT-VLA-S03-004] Service(NodePort) 생성 1 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-		echo ""
-	local post_svc_endpoint="/namespaces/$NAMESPACE/services"
-	if create_service_with_retry "$TEMPLATE_DIR/service1.json" "$step_name" "SERVICE_1" "$SERVICE_1_NAME" "NODE_PORT_1"; then
-		svc1_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_service_post "2-1. [AT-VLA-S03-004] Service(NodePort) 생성 1 (post)" \
+		"$TEMPLATE_DIR/service1.json" "SERVICE_1" "$SERVICE_1_NAME" "NODE_PORT_1"; then
+		svc1_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		svc1_fail_code="$LAST_FAILURE_HTTP_CODE"
+		svc1_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 2-2. Service(NodePort) 생성 2 (post)
-	((step_count++))
-	step_name="2-2. [AT-VLA-S03-004] Service(NodePort) 생성 2 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	echo ""
-	if create_service_with_retry "$TEMPLATE_DIR/service2.json" "$step_name" "SERVICE_2" "$SERVICE_2_NAME" "NODE_PORT_2"; then
-		svc2_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_service_post "2-2. [AT-VLA-S03-004] Service(NodePort) 생성 2 (post)" \
+		"$TEMPLATE_DIR/service2.json" "SERVICE_2" "$SERVICE_2_NAME" "NODE_PORT_2"; then
+		svc2_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		svc2_fail_code="$LAST_FAILURE_HTTP_CODE"
+		svc2_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 2-3. Service 목록 확인 (get)
-	((step_count++))
-	step_name="2-3. [AT-VLA-S03-005] Service 목록 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	# 상세 GET: 2-1, 2-2에서 생성한 두 서비스 각각 조회
-	local svc_get1_ok=false
-	local svc_get2_ok=false
-
-	# Service 1
-	local svc1_resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_1_NAME" "$step_name - svc1")
-	parse_api_response "$svc1_resp"
-	local svc1_code="$API_PARSE_HTTP_CODE"
-	local svc1_body="$API_PARSE_RESPONSE_BODY"
-	local svc1_success=$(echo "$svc1_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$svc1_success" == "true" ]]; then
-		svc_get1_ok=true
-		print_service_details_from_body "$svc1_body" "1"
-	else
-		record_failure "$step_name - $SERVICE_1_NAME" "$svc1_code" "$svc1_body"
+	if _s3_verify_multi_services "2-3. [AT-VLA-S03-005] Service 목록 확인 (get)" \
+		"$SERVICE_1_NAME" "$SERVICE_2_NAME"; then
+		svc_list_get=true
 	fi
-
-	# Service 2
-	local svc2_resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_2_NAME" "$step_name - svc2")
-	parse_api_response "$svc2_resp"
-	local svc2_code="$API_PARSE_HTTP_CODE"
-	local svc2_body="$API_PARSE_RESPONSE_BODY"
-	local svc2_success=$(echo "$svc2_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$svc2_success" == "true" ]]; then
-		svc_get2_ok=true
-		print_service_details_from_body "$svc2_body" "2"
-	else
-		record_failure "$step_name - $SERVICE_2_NAME" "$svc2_code" "$svc2_body"
-	fi
-
-	# 두 GET 모두 성공해야 2-3 성공
-	if [[ "$svc_get1_ok" == true && "$svc_get2_ok" == true ]]; then
-		svc_list_get_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		local svc_fail_code="$svc2_code"; [[ -z "$svc_fail_code" ]] && svc_fail_code="$svc1_code"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$svc_fail_code" "Service GET 실패" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$svc_fail_code" "Service GET 실패"
-	fi
-
 	echo ""
 
-	# Service 그룹 종합 판정 및 요약
-	local stage2_ok=false
-	if [[ "$svc1_post_success" == true && "$svc2_post_success" == true && "$svc_list_get_success" == true ]]; then
+	if [[ "$svc1_post" == true && "$svc2_post" == true && "$svc_list_get" == true ]]; then
 		stage2_ok=true
-		((success_count++))
-		vl_log_phase_pass "2" "Service 2개 생성 성공!"
-	else
-		((failure_count++))
-		local failure_http_code="$http_code_svc"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$svc1_fail_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$svc2_fail_code"
-		record_failure "2단계: Service 2개 생성 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "2" "Service 2개 생성 중 하나 이상 실패"
 	fi
+	_s3_finish_stage stage2_ok "2" "Service 2개 생성 성공!" \
+		"2단계: Service 2개 생성 (POST/GET)" "Service 2개 생성 중 하나 이상 실패" \
+		"$S3_GET_HTTP" "$svc1_fail_code" "$svc2_fail_code"
 
-    vl_log_phase_sep
-	# -----------------------------------------------------------------------------
-	# 3.x 그룹 로컬 성공 플래그 (Secret)
-	# -----------------------------------------------------------------------------
-	local secret_post_success=false
-	local secret_list_get_success=false
-	local secret_fail_code=""
-
-	# =============================================================================
-	# 3. TLS Secret 생성 및 목록 확인
-	# =============================================================================
+	# -------------------------------------------------------------------------
+	# 3. TLS Secret 생성 및 확인
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "3.(INT-VLA-035) ingress https 접근을 위한 secret tls 생성"
 
-	# 3-1. TLS Secret 생성 (post)
-	((step_count++))
-	step_name="3-1. [AT-VLA-S03-007] TLS Secret 생성 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_secret=$(envsubst < "$TEMPLATE_DIR/k8s_secret_tls.json")
-	local post_secret_endpoint="/namespaces/$NAMESPACE/secrets"
-	if call_api_post_with_parsing "$post_secret_endpoint" "$body_secret" "$step_name" "SECRET" "$SECRET_NAME"; then
-		secret_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "3-1. [AT-VLA-S03-007] TLS Secret 생성 (post)" "$post_secret_ep" \
+		"$TEMPLATE_DIR/k8s_secret_tls.json" "SECRET" "$SECRET_NAME"; then
+		secret_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		secret_fail_code="$LAST_FAILURE_HTTP_CODE"
+		secret_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 3-2. Secret 목록 확인 (get)
-	((step_count++))
-	step_name="3-2. [AT-VLA-S03-008] Secret 목록 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	# 상세 GET: 대상 Secret 단건 상세 조회 및 필드 파싱 출력
-	local sec_resp=$(api_get_with_status "/namespaces/$NAMESPACE/secrets/$SECRET_NAME" "$step_name")
-	parse_api_response "$sec_resp"
-	local http_code_sec="$API_PARSE_HTTP_CODE"
-	local body_sec="$API_PARSE_RESPONSE_BODY"
-	local success_field_sec=$(echo "$body_sec" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$success_field_sec" == "true" ]]; then
-		secret_list_get_success=true
-		# 이름/타입
-		local sec_name=$(echo "$body_sec" | jq -r '.data.data.metadata.name // .data.metadata.name // .result.data.metadata.name // .metadata.name // empty' 2>/dev/null)
-		local sec_type=$(echo "$body_sec" | jq -r '.data.data.type // .data.type // .result.data.type // .type // "N/A"' 2>/dev/null)
-		# 데이터 필드 (tls.crt, tls.key)
-		local tls_crt=$(echo "$body_sec" | jq -r '.data.data.data["tls.crt"] // .data.data["tls.crt"] // .data["tls.crt"] // .value.data["tls.crt"] // empty' 2>/dev/null)
-		local tls_key=$(echo "$body_sec" | jq -r '.data.data.data["tls.key"] // .data.data["tls.key"] // .data["tls.key"] // .value.data["tls.key"] // empty' 2>/dev/null)
-
-		echo "  * Secret #1: ${sec_name:-$SECRET_NAME}"
-		echo "    🧭 Type: ${sec_type}"
-		echo ""
-		if [[ -n "$tls_crt" ]]; then
-			echo "    🔐 tls.crt: $tls_crt"
-		fi
-		echo ""
-		if [[ -n "$tls_key" ]]; then
-			echo "    🔐 tls.key: $tls_key"
-		fi
-
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code_sec" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		record_failure "$step_name" "$http_code_sec" "$body_sec"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code_sec" "$body_sec" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$http_code_sec" "$body_sec"
+	if _s3_do_get_verify "3-2. [AT-VLA-S03-008] Secret 목록 확인 (get)" \
+		"/namespaces/$NAMESPACE/secrets/$SECRET_NAME" "_s3_verify_secret_tls"; then
+		secret_get=true
 	fi
-
-	# Secret 그룹 종합 판정 및 요약
 	echo ""
-	local stage3_ok=false
-	if [[ "$secret_post_success" == true && "$secret_list_get_success" == true ]]; then
+
+	if [[ "$secret_post" == true && "$secret_get" == true ]]; then
 		stage3_ok=true
-		((success_count++))
-		vl_log_phase_pass "3" "TLS Secret 생성 성공!"
-	else
-		((failure_count++))
-		local failure_http_code="$http_code_sec"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$secret_fail_code"
-		record_failure "3단계: TLS Secret 생성 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "3" "TLS Secret 생성 중 하나 이상 실패"
 	fi
+	_s3_finish_stage stage3_ok "3" "TLS Secret 생성 성공!" \
+		"3단계: TLS Secret 생성 (POST/GET)" "TLS Secret 생성 중 하나 이상 실패" \
+		"$S3_GET_HTTP" "$secret_fail_code"
 
-    vl_log_phase_sep
-	# -----------------------------------------------------------------------------
-	# 4.x 그룹 로컬 성공 플래그 (Ingress)
-	# -----------------------------------------------------------------------------
-	local ingress_post_success=false
-	local ingress_get_success=false
-	local ingress_fail_code=""
-
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	# 4. Ingress 생성 및 확인
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "4.(INT-VLA-036) ingress 리소스 에 secret 작성 및 생성"
 
-	# 4-1. Ingress 생성 (post)
-	((step_count++))
-	step_name="4-1. [AT-VLA-S03-009] Ingress 생성 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_ingress=$(envsubst < "$TEMPLATE_DIR/ingress.json")
-	local post_ingress_endpoint="/namespaces/$NAMESPACE/ingresses"
-	if call_api_post_with_parsing "$post_ingress_endpoint" "$body_ingress" "$step_name" "INGRESS" "$INGRESS_NAME"; then
-		ingress_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "4-1. [AT-VLA-S03-009] Ingress 생성 (post)" "$post_ingress_ep" \
+		"$TEMPLATE_DIR/ingress.json" "INGRESS" "$INGRESS_NAME"; then
+		ingress_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
-		ingress_fail_code="$LAST_FAILURE_HTTP_CODE"
+		ingress_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-
 	echo ""
 
-	# 4-2. Ingress 확인 (get)
-	((step_count++))
-	step_name="4-2. [AT-VLA-S03-010] Ingress 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	# 상세 GET: Ingress 상세 출력 (이름/네임스페이스/생성시간/클래스/TLS/Hosts/Path)
-	local get_response_ing=$(api_get_with_status "/namespaces/$NAMESPACE/ingresses/$INGRESS_NAME" "$step_name")
-	parse_api_response "$get_response_ing"
-	local http_code_ing="$API_PARSE_HTTP_CODE"
-	local body_ing="$API_PARSE_RESPONSE_BODY"
-	local success_field_ing=$(echo "$body_ing" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$success_field_ing" == "true" ]]; then
-		ingress_get_success=true
-		# 공통 필드
-		local name=$(echo "$body_ing" | jq -r '.data.data.metadata.name // .data.metadata.name // .result.data.metadata.name // .metadata.name // empty' 2>/dev/null)
-		local ns=$(echo "$body_ing" | jq -r '.data.data.metadata.namespace // .data.metadata.namespace // .result.data.metadata.namespace // .metadata.namespace // empty' 2>/dev/null)
-		local created=$(echo "$body_ing" | jq -r '.data.data.metadata.creationTimestamp // .data.metadata.creationTimestamp // .result.data.metadata.creationTimestamp // .metadata.creationTimestamp // empty' 2>/dev/null)
-		local iclass=$(echo "$body_ing" | jq -r '.data.data.spec.ingressClassName // .data.spec.ingressClassName // empty' 2>/dev/null)
-		local tls_secret=$(echo "$body_ing" | jq -r '(.data.data.spec.tls // .data.spec.tls // []) | if length>0 then .[0].secretName else empty end' 2>/dev/null)
-		local tls_hosts=$(echo "$body_ing" | jq -r '(.data.data.spec.tls // .data.spec.tls // []) | if length>0 then (.[0].hosts // []) | join(", ") else empty end' 2>/dev/null)
-		local host=$(echo "$body_ing" | jq -r '.data.data.spec.rules[0].host // .data.spec.rules[0].host // empty' 2>/dev/null)
-		# Path 세부
-		local path=$(echo "$body_ing" | jq -r '.data.data.spec.rules[0].http.paths[0].path // .data.spec.rules[0].http.paths[0].path // "/"' 2>/dev/null)
-		local path_type=$(echo "$body_ing" | jq -r '.data.data.spec.rules[0].http.paths[0].pathType // .data.spec.rules[0].http.paths[0].pathType // "Prefix"' 2>/dev/null)
-		local backend_svc=$(echo "$body_ing" | jq -r '.data.data.spec.rules[0].http.paths[0].backend.service.name // .data.spec.rules[0].http.paths[0].backend.service.name // empty' 2>/dev/null)
-		local backend_port=$(echo "$body_ing" | jq -r '.data.data.spec.rules[0].http.paths[0].backend.service.port.number // .data.spec.rules[0].http.paths[0].backend.service.port.number // .data.data.spec.rules[0].http.paths[0].backend.service.port.name // .data.spec.rules[0].http.paths[0].backend.service.port.name // empty' 2>/dev/null)
-
-		echo "  📒 Ingress 상세 정보:"
-		[[ -n "$name" ]] && echo "  - 이름: $name"
-		[[ -n "$ns" ]] && echo "  - 네임스페이스: $ns"
-		[[ -n "$created" ]] && echo "  - 생성 시간: $created"
-		[[ -n "$iclass" ]] && echo "  - Ingress Class: $iclass"
-		[[ -n "$tls_secret" ]] && echo "  - TLS Secret: $tls_secret"
-		[[ -n "$tls_hosts" ]] && echo "  - TLS Hosts: $tls_hosts"
-		[[ -n "$host" ]] && echo "  - Host: $host"
-		echo "   ┗━ Path #1"
-		echo "     • Path: ${path:-/}"
-		echo "     • Path Type: ${path_type:-Prefix}"
-		[[ -n "$backend_svc" ]] && echo "     • Service: $backend_svc"
-		[[ -n "$backend_port" ]] && echo "     • Port: $backend_port"
-
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code_ing" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		record_failure "$step_name" "$http_code_ing" "$body_ing"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code_ing" "$body_ing" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$http_code_ing" "$body_ing" "$http_code_ing" "$body_ing"
+	if _s3_do_get_verify "4-2. [AT-VLA-S03-010] Ingress 확인 (get)" \
+		"/namespaces/$NAMESPACE/ingresses/$INGRESS_NAME" "_s3_verify_ingress"; then
+		ingress_get=true
 	fi
-
-	# Ingress 그룹 종합 판정 및 요약
 	echo ""
-	local stage4_ok=false
-	if [[ "$ingress_post_success" == true && "$ingress_get_success" == true ]]; then
+
+	if [[ "$ingress_post" == true && "$ingress_get" == true ]]; then
 		stage4_ok=true
-		((success_count++))
-		vl_log_phase_pass "4" "Ingress 생성 성공!"
-	else
-		((failure_count++))
-		local failure_http_code="$http_code_ing"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$ingress_fail_code"
-		record_failure "4단계: Ingress 생성 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "4" "Ingress 생성 중 하나 이상 실패"
 	fi
+	_s3_finish_stage stage4_ok "4" "Ingress 생성 성공!" \
+		"4단계: Ingress 생성 (POST/GET)" "Ingress 생성 중 하나 이상 실패" \
+		"$S3_GET_HTTP" "$ingress_fail_code"
 
-    vl_log_phase_sep
-	# -----------------------------------------------------------------------------
-	# 5.x 그룹 로컬 성공 플래그 (추가 Deployment/Service + Pods)
-	# -----------------------------------------------------------------------------
-	local dep3_post_success=false
-	local dep3_get_success=false
-	local pod3_get_success=false
-	local svc3_post_success=false
-	local svc3_get_success=false
-	local dep3_fail_code=""
-	local svc3_fail_code=""
-
-	# =============================================================================
-	# 5. 추가 Deployment/Service 생성 및 Pod 목록 확인
-	# =============================================================================
+	# -------------------------------------------------------------------------
+	# 5. 추가 Deployment/Service 생성 및 Pod 확인
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "5.(INT-VLA-039) network policy test를 위한 deploy, network 추가 생성"
 
-	# 5-1. Deployment 생성 3 (post)
-	((step_count++))
-	step_name="5-1. [AT-VLA-S03-013] Deployment 생성 3 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_deploy3=$(envsubst < "$TEMPLATE_DIR/deployment3.json")
-	if call_api_post_with_parsing "$post_endpoint" "$body_deploy3" "$step_name" "DEPLOYMENT_3" "$DEPLOYMENT_3_NAME"; then
-		dep3_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "5-1. [AT-VLA-S03-013] Deployment 생성 3 (post)" "$post_deploy_ep" \
+		"$TEMPLATE_DIR/deployment3.json" "DEPLOYMENT_3" "$DEPLOYMENT_3_NAME"; then
+		dep3_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
+		dep3_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-		dep3_fail_code="$LAST_FAILURE_HTTP_CODE"
-
 	echo ""
 
-	# 5-2. Deployment 확인 (get)
-	((step_count++))
-	step_name="5-2. [AT-VLA-S03-014] Deployment 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local dep3_resp=$(api_get_with_status "/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_3_NAME" "$step_name")
-	parse_api_response "$dep3_resp"
-	local dep3_code="$API_PARSE_HTTP_CODE"
-	local dep3_body="$API_PARSE_RESPONSE_BODY"
-	local dep3_success=$(echo "$dep3_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$dep3_success" == "true" ]]; then
-		dep3_get_success=true
-		print_deployment_details_from_body "$dep3_body" "3"
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$dep3_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		record_failure "$step_name" "$dep3_code" "$dep3_body"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$dep3_code" "$dep3_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$dep3_code" "$dep3_body"
+	if _s3_do_get_verify "5-2. [AT-VLA-S03-014] Deployment 확인 (get)" \
+		"/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_3_NAME" \
+		'_s3_verify_deploy3_from_body'; then
+		dep3_get=true
 	fi
-
 	echo ""
 
-	# 5-3. Deployment 파드 확인 (get)
-	((step_count++))
-	step_name="5-3. [AT-VLA-S03-015] Deployment 파드 확인 (get)"
-	vl_log_step_open "$step_name"
-	vl_log_wait "pod running을 위해 10초 대기합니다.."
-	sleep 10
-	start_step_timer "$step_name"
-
-	local pods3_list=$(api_get_with_status "/multi-cluster/pods" "$step_name")
-	parse_api_response "$pods3_list"
-	local pods3_code="$API_PARSE_HTTP_CODE"
-	local pods3_body="$API_PARSE_RESPONSE_BODY"
-	local pods3_success=$(echo "$pods3_body" | jq -r '.success // empty' 2>/dev/null)
-
-	if [[ "$pods3_success" == "true" ]]; then
-		local pods_json=$(echo "$pods3_body" | jq -r '.data // empty' 2>/dev/null)
-		local pod_json=$(echo "$pods_json" | jq -c --arg n "$DEPLOYMENT_3_NAME" '.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n))' 2>/dev/null | head -1)
-		if [[ -n "$pod_json" ]]; then
-			print_pod_details_with_enrichment "$pod_json"
-			if [[ "$LAST_POD_STATUS" == "Running" ]]; then
-				pod3_get_success=true
-				record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pods3_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				vl_log_step_pass "$step_name"
-			else
-				((failure_count++))
-				record_failure "$step_name" "$pods3_code" "Deployment3 파드가 Running 아님"
-				record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods3_code" "Deployment3 파드가 Running 아님" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-				vl_log_step_fail "$step_name" "$pods3_code" "Deployment3 파드가 Running 아님"
-			fi
-		else
-			((failure_count++))
-			record_failure "$step_name" "$pods3_code" "Deployment3 파드 미발견"
-			record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods3_code" "Deployment3 파드 미발견" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			vl_log_step_fail "$step_name" "$pods3_code" "Deployment3 파드 미발견"
-		fi
-	else
-		((failure_count++))
-		# 실패 시 응답 앞부분을 남겨 디버깅에 도움
-		local pods3_head=$(echo "$pods3_body" | head -c 300)
-		record_failure "$step_name" "$pods3_code" "$pods3_head"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pods3_code" "$pods3_head" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$pods3_code" "$pods3_head"
+	if _s3_do_get_verify_wait "5-3. [AT-VLA-S03-015] Deployment 파드 확인 (get)" \
+		"/multi-cluster/pods" "_s3_verify_dep3_pod" 10 "pod running을 위해 10초 대기합니다.." \
+		"Deployment3 파드 확인 실패"; then
+		pod3_ok=true
 	fi
-
 	echo ""
 
-	# 5-4. Service(NodePort) 생성 3 (post)
-	((step_count++))
-	step_name="5-4. [AT-VLA-S03-016] Service(NodePort) 생성 3 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	if create_service_with_retry "$TEMPLATE_DIR/service3.json" "$step_name" "SERVICE_3" "$SERVICE_3_NAME" "NODE_PORT_3"; then
-		svc3_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_service_post "5-4. [AT-VLA-S03-016] Service(NodePort) 생성 3 (post)" \
+		"$TEMPLATE_DIR/service3.json" "SERVICE_3" "$SERVICE_3_NAME" "NODE_PORT_3"; then
+		svc3_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
+		svc3_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-		svc3_fail_code="$LAST_FAILURE_HTTP_CODE"
-
 	echo ""
 
-	# 5-5. Service 확인 (get)
-	((step_count++))
-	step_name="5-5. [AT-VLA-S03-017] Service 확인 (get)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local svc3_resp=$(api_get_with_status "/namespaces/$NAMESPACE/services/$SERVICE_3_NAME" "$step_name")
-	parse_api_response "$svc3_resp"
-	local svc3_code="$API_PARSE_HTTP_CODE"
-	local svc3_body="$API_PARSE_RESPONSE_BODY"
-	local svc3_success=$(echo "$svc3_body" | jq -r '.success // empty' 2>/dev/null)
-	if [[ "$svc3_success" == "true" ]]; then
-		svc3_get_success=true
-		print_service_details_from_body "$svc3_body" "3"
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$svc3_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
-	else
-		((failure_count++))
-		record_failure "$step_name" "$svc3_code" "$svc3_body"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$svc3_code" "$svc3_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$svc3_code" "$svc3_body"
+	if _s3_do_get_verify "5-5. [AT-VLA-S03-017] Service 확인 (get)" \
+		"/namespaces/$NAMESPACE/services/$SERVICE_3_NAME" '_s3_verify_service3_from_body'; then
+		svc3_get=true
 	fi
-
 	echo ""
 
-	# 5단계 그룹 종합 판정 및 요약
-	local stage5_ok=false
-	if [[ "$dep3_post_success" == true && "$dep3_get_success" == true && "$pod3_get_success" == true && "$svc3_post_success" == true && "$svc3_get_success" == true ]]; then
+	if [[ "$dep3_post" == true && "$dep3_get" == true && "$pod3_ok" == true \
+		&& "$svc3_post" == true && "$svc3_get" == true ]]; then
 		stage5_ok=true
-		((success_count++))
-		vl_log_phase_pass "5" "추가 Deployment/Service 생성 및 확인 성공!"
-	else
-		((failure_count++))
-		local failure_http_code="$svc3_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$pods3_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$dep3_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$dep3_fail_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$svc3_fail_code"
-		record_failure "5단계: 추가 Deployment/Service 생성 및 확인 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "5" "추가 Deployment/Service 생성 또는 확인 실패"
 	fi
+	_s3_finish_stage stage5_ok "5" "추가 Deployment/Service 생성 및 확인 성공!" \
+		"5단계: 추가 Deployment/Service 생성 및 확인 (POST/GET)" "추가 Deployment/Service 생성 또는 확인 실패" \
+		"$S3_GET_HTTP" "$dep3_fail_code" "$svc3_fail_code"
 
-    vl_log_phase_sep
-	# -----------------------------------------------------------------------------
-	# 6.x 그룹 로컬 성공 플래그 (NetworkPolicy)
-	# -----------------------------------------------------------------------------
-	local np_ing_post_success=false
-	local np_egr_post_success=false
-	local np_list_get_success=false
-	local np_ing_fail_code=""
-	local np_egr_fail_code=""
-
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	# 6. NetworkPolicy 생성 및 목록 확인
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	vl_log_phase_header "6.(INT-VLA-040, INT-VLA-041) networkpolicy 생성 - ingress, egress 생성"
 
-	# 6-1. NetworkPolicy(Ingress) 생성 (post)
-	((step_count++))
-	step_name="6-1. [AT-VLA-S03-018] NetworkPolicy(Ingress) 생성 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_np_ing=$(envsubst < "$TEMPLATE_DIR/networkpolicy_ingress.json")
-	local post_np_endpoint="/namespaces/$NAMESPACE/networkpolicies"
-	if call_api_post_with_parsing "$post_np_endpoint" "$body_np_ing" "$step_name" "NETWORK_POLICY_INGRESS" "$NETWORK_POLICY_INGRESS_NAME"; then
-		np_ing_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "6-1. [AT-VLA-S03-018] NetworkPolicy(Ingress) 생성 (post)" "$post_np_ep" \
+		"$TEMPLATE_DIR/networkpolicy_ingress.json" "NETWORK_POLICY_INGRESS" "$NETWORK_POLICY_INGRESS_NAME"; then
+		np_ing_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
+		np_ing_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-		np_ing_fail_code="$LAST_FAILURE_HTTP_CODE"
-
 	echo ""
 
-	# 6-2. NetworkPolicy(Egress) 생성 (post)
-	((step_count++))
-	step_name="6-2. [AT-VLA-S03-020] NetworkPolicy(Egress) 생성 (post)"
-	vl_log_step_open "$step_name"
-	start_step_timer "$step_name"
-	local body_np_egr=$(envsubst < "$TEMPLATE_DIR/networkpolicy_egress.json")
-	if call_api_post_with_parsing "$post_np_endpoint" "$body_np_egr" "$step_name" "NETWORK_POLICY_EGRESS" "$NETWORK_POLICY_EGRESS_NAME"; then
-		np_egr_post_success=true
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_pass "$step_name"
+	if _s3_do_post "6-2. [AT-VLA-S03-020] NetworkPolicy(Egress) 생성 (post)" "$post_np_ep" \
+		"$TEMPLATE_DIR/networkpolicy_egress.json" "NETWORK_POLICY_EGRESS" "$NETWORK_POLICY_EGRESS_NAME"; then
+		np_egr_post=true
 	else
-		((failure_count++))
-		record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name"
+		np_egr_fail_code="$S3_LAST_FAIL_CODE"
 	fi
-		np_egr_fail_code="$LAST_FAILURE_HTTP_CODE"
-
 	echo ""
 
-	# 6-3. NetworkPolicy 목록 확인 (get)
 	((step_count++))
-	step_name="6-3. [AT-VLA-S03-019] [AT-VLA-S03-021] NetworkPolicy 목록 확인 (get)"
-	vl_log_step_open "$step_name"
+	local step_np_get="6-3. [AT-VLA-S03-019] [AT-VLA-S03-021] NetworkPolicy 목록 확인 (get)"
+	vl_log_step_open "$step_np_get"
 	echo ""
-	start_step_timer "$step_name"
-	# 상세 GET: NetworkPolicy 목록과 우리가 만든 두 정책 존재 확인
-	local get_response_np=$(api_get_with_status "/namespaces/$NAMESPACE/networkpolicies" "$step_name")
-	parse_api_response "$get_response_np"
-	local http_code_np="$API_PARSE_HTTP_CODE"
-	local body_np="$API_PARSE_RESPONSE_BODY"
-	local success_field_np=$(echo "$body_np" | jq -r '.success // empty' 2>/dev/null)
-
-	if [[ "$success_field_np" == "true" ]]; then
-		np_list_get_success=true
-		# 응답 구조는 { data: { items: [...] } }
-		local np_items=$(echo "$body_np" | jq -r '.data.items // .data // empty' 2>/dev/null)
-		if [[ -n "$np_items" && "$np_items" != "null" ]]; then
-			# Ingress Policy 세부 파싱/출력
-			local ing=$(echo "$np_items" | jq -c '.[] | select(.metadata.name=="'$NETWORK_POLICY_INGRESS_NAME'")' 2>/dev/null)
-			if [[ -n "$ing" ]]; then
-				echo "  🔐 [Ingress Policy #1] ([AT-VLA-S03-019])"
-				local ing_name=$(echo "$ing" | jq -r '.metadata.name // empty' 2>/dev/null)
-				local ing_target=$(echo "$ing" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
-				echo "   💬 Name: ${ing_name:-$NETWORK_POLICY_INGRESS_NAME}"
-				echo "   🎯 Target Pod Selector:  ${ing_target}"
-				echo "    ..└─ Rule #1"
-				local ing_from=$(echo "$ing" | jq -c '(.spec.ingress[0].from // []) | (.[0].podSelector.matchLabels // .[0].namespaceSelector.matchLabels // .[0].podSelector // .[0].namespaceSelector // {})' 2>/dev/null)
-				[[ -z "$ing_from" || "$ing_from" == "null" ]] && ing_from="{}"
-				echo "    ✅ Allowed From Label #1:  ${ing_from}"
-				local ing_port=$(echo "$ing" | jq -r '(.spec.ingress[0].ports[0].port // "-")' 2>/dev/null)
-				local ing_proto=$(echo "$ing" | jq -r '(.spec.ingress[0].ports[0].protocol // "TCP")' 2>/dev/null)
-				echo "    🔧 Port #1: ${ing_port}/${ing_proto}"
-				vl_get_resource_detail_sep
-			fi
-
-			# Egress Policy 세부 파싱/출력
-			local egr=$(echo "$np_items" | jq -c '.[] | select(.metadata.name=="'$NETWORK_POLICY_EGRESS_NAME'")' 2>/dev/null)
-			if [[ -n "$egr" ]]; then
-				echo "   🎀 [Egress Policy #1] ([AT-VLA-S03-021])"
-				local egr_name=$(echo "$egr" | jq -r '.metadata.name // empty' 2>/dev/null)
-				local egr_source=$(echo "$egr" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
-				echo "   💬 Name: ${egr_name:-$NETWORK_POLICY_EGRESS_NAME}"
-				echo "   🎯 Source Pod Selector:  ${egr_source}"
-				echo "    ..└─ Rule #1"
-				local egr_to=$(echo "$egr" | jq -c '(.spec.egress[0].to // []) | (.[0].podSelector.matchLabels // .[0].namespaceSelector.matchLabels // .[0].podSelector // .[0].namespaceSelector // {})' 2>/dev/null)
-				[[ -z "$egr_to" || "$egr_to" == "null" ]] && egr_to="{}"
-				echo "    📍 Allowed To Label #1:  ${egr_to}"
-				local egr_port=$(echo "$egr" | jq -r '(.spec.egress[0].ports[0].port // "-")' 2>/dev/null)
-				local egr_proto=$(echo "$egr" | jq -r '(.spec.egress[0].ports[0].protocol // "TCP")' 2>/dev/null)
-				echo "    🔧 Port #1: ${egr_port}/${egr_proto}"
-				vl_get_resource_detail_sep
-			fi
-		fi
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code_np" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+	start_step_timer "$step_np_get"
+	_s3_api_get "/namespaces/$NAMESPACE/networkpolicies" "$step_np_get"
+	if api_response_body_success "$S3_GET_BODY" && _s3_verify_networkpolicies "$S3_GET_BODY"; then
+		np_list_get=true
+		_s3_finalize_step "$step_np_get" true "$S3_GET_HTTP" ""
 		echo ""
-		vl_log_step_pass "$step_name"
 	else
-		((failure_count++))
-		record_failure "$step_name" "$http_code_np" "$body_np"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code_np" "$body_np" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_step_fail "$step_name" "$http_code_np" "$body_np"
+		_s3_finalize_step "$step_np_get" false "$S3_GET_HTTP" "$S3_GET_BODY"
 	fi
-
-	# 6단계 그룹 종합 판정 및 요약
-	local stage6_ok=false
 	echo ""
-	if [[ "$np_ing_post_success" == true && "$np_egr_post_success" == true && "$np_list_get_success" == true ]]; then
+
+	if [[ "$np_ing_post" == true && "$np_egr_post" == true && "$np_list_get" == true ]]; then
 		stage6_ok=true
-		((success_count++))
-		vl_log_phase_pass "6" "NetworkPolicy 생성 성공!"
-	else
-		((failure_count++))
-		local failure_http_code="$http_code_np"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$np_ing_fail_code"
-		[[ -z "$failure_http_code" ]] && failure_http_code="$np_egr_fail_code"
-		record_failure "6단계: NetworkPolicy 생성 (POST/GET)" "${failure_http_code}" "단계 내 일부 실패"
-		vl_log_phase_fail "6" "NetworkPolicy 생성 중 하나 이상 실패"
 	fi
+	_s3_finish_stage stage6_ok "6" "NetworkPolicy 생성 성공!" \
+		"6단계: NetworkPolicy 생성 (POST/GET)" "NetworkPolicy 생성 중 하나 이상 실패" \
+		"$S3_GET_HTTP" "$np_ing_fail_code" "$np_egr_fail_code"
 
-    vl_log_phase_sep
-	# =============================================================================
+	# -------------------------------------------------------------------------
 	# 시나리오 종료 및 요약
-	# =============================================================================
-
-	# 단계 요약(스테이지 단위) 계산
-	local total_stages=6
-	local success_stages=0
+	# -------------------------------------------------------------------------
+	local total_stages=6 success_stages=0
 	[[ "$stage1_ok" == true ]] && ((success_stages++))
 	[[ "$stage2_ok" == true ]] && ((success_stages++))
 	[[ "$stage3_ok" == true ]] && ((success_stages++))
@@ -957,8 +574,8 @@ scenario_3_network_resources_create() {
 	[[ "$stage5_ok" == true ]] && ((success_stages++))
 	[[ "$stage6_ok" == true ]] && ((success_stages++))
 	local failure_stages=$((total_stages - success_stages))
-
-	local scenario_duration=$(end_scenario_timer "$scenario_name")
+	local scenario_duration
+	scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
 	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
