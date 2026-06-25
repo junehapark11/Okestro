@@ -31,7 +31,7 @@ if ! declare -f cb_step_log_init &>/dev/null; then
   # shellcheck source=/dev/null
   [[ -f "$SCRIPTS_COMMON/cb_step_common.sh" ]] && source "$SCRIPTS_COMMON/cb_step_common.sh"
 fi
-if ! declare -f cb_delete_skip_no_ids &>/dev/null; then
+if ! declare -f cb_delete_abort_no_ids &>/dev/null; then
   # shellcheck source=/dev/null
   [[ -f "$SCRIPTS_COMMON/cb_step_report.inc.sh" ]] && source "$SCRIPTS_COMMON/cb_step_report.inc.sh"
 fi
@@ -220,17 +220,40 @@ ceph_remove_ids_exports() {
 # ── 삭제 반영 확인 (list GET 폴링 · Contrabass cb_step_poll_* 출력) ─────────────
 # $1=리소스 표시명 $2=Name $3=list GET URL
 # $4=판정 함수 — 인자 resp name http [field] → 0=목록에 있음, 1=없음(삭제됨), 2=조회 불가
-# CEPH_DELETE_VERIFY_MAX / CEPH_DELETE_VERIFY_INTERVAL_SEC (구 CEPH_CLUSTER_* 폴백)
+# CEPH_DELETE_VERIFY_MAX / CEPH_DELETE_VERIFY_INTERVAL_SEC (cluster pool 기본 6×5s=30s)
+# CEPH_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL — 진행 로그 간격(기본 max 30s이면 10s, 그 외 30s)
 ceph_step_poll_until_absent() {
   local resource_title="$1" name="$2" list_url="$3"
   local check_fn="${4:?check_fn}"
   local resp http st="-"
-  local -i max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-12}}"
+  local -i max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-6}}"
   local -i interval="${CEPH_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_DELETE_VERIFY_INTERVAL_SEC:-5}}"
   local -i max_sec=$((max * interval))
   local -i i elapsed=0 _rem exists_rc
+  local _saved_poll_line_min_iv _had_poll_line_min_iv _poll_line_min
 
-  _cb_step_poll_print_header 0 "${resource_title} 삭제 반영 확인" "$max_sec" "$interval" "$name"
+  _saved_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL-}"
+  _had_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL+x}"
+  _poll_line_min="${CEPH_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}"
+  if [[ -z "$_poll_line_min" || ! "$_poll_line_min" =~ ^[0-9]+$ || $_poll_line_min -le 0 ]]; then
+    if (( max_sec <= 30 )); then
+      _poll_line_min=10
+    else
+      _poll_line_min=30
+    fi
+  fi
+  export CB_STEP_POLL_LINE_MIN_INTERVAL="$_poll_line_min"
+
+  _ceph_poll_until_absent_restore_poll_line_iv() {
+    if [[ "${_had_poll_line_min_iv}" == x ]]; then
+      export CB_STEP_POLL_LINE_MIN_INTERVAL="$_saved_poll_line_min_iv"
+    else
+      unset CB_STEP_POLL_LINE_MIN_INTERVAL
+    fi
+  }
+  trap '_ceph_poll_until_absent_restore_poll_line_iv' RETURN
+
+  _cb_step_poll_print_header 0 "${resource_title} 삭제 확인" "$max_sec" "$interval" "$name"
 
   cb_step_poll_progress_init
   for ((i = 1; i <= max; i++)); do
@@ -244,13 +267,12 @@ ceph_step_poll_until_absent() {
     exists_rc=$?
 
     if [[ $exists_rc -eq 1 ]]; then
-      _cb_step_emit_poll_target_reached "deleted" "$elapsed"
-      cb_step_pass_here
+      CB_STEP_POLL_TARGET_REACHED= _cb_step_emit_poll_target_reached "deleted" "$elapsed"
       return 0
     fi
 
     if [[ $exists_rc -eq 0 ]]; then
-      st="in list"
+      st="still exists"
     else
       st="list query pending (HTTP ${http})"
     fi
@@ -266,8 +288,83 @@ ceph_step_poll_until_absent() {
   done
 
   cb_step_fail_validate_here \
-    "목록에서 제거 확인 실패 (최종: ${st}, ${max_sec}초 타임아웃)" \
-    "Name" "$name"
+    "Message" "DELETE는 성공했지만 ${max_sec}초 내 목록에서 제거되지 않았습니다." \
+    "Hint" "Pool 사용 여부 및 클러스터 상태를 확인하세요."
+  return 1
+}
+
+# 생성 반영 확인 — list GET 폴링 (목록에 나타날 때까지)
+# $1=리소스 표시명 $2=Name $3=list GET URL $4=판정 함수 (0=있음, 1=없음, 2=조회 불가)
+# CEPH_CREATE_VERIFY_MAX / CEPH_CREATE_VERIFY_INTERVAL_SEC (cluster pool 기본 6×5s=30s)
+# CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL — 진행 로그 간격(기본 max 30s이면 10s, 그 외 30s)
+ceph_step_poll_until_present() {
+  local resource_title="$1" name="$2" list_url="$3"
+  local check_fn="${4:?check_fn}"
+  local resp http st="-"
+  local -i max="${CEPH_CREATE_VERIFY_MAX:-${CEPH_CLUSTER_CREATE_VERIFY_MAX:-6}}"
+  local -i interval="${CEPH_CREATE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_CREATE_VERIFY_INTERVAL_SEC:-5}}"
+  local -i max_sec=$((max * interval))
+  local -i i elapsed=0 _rem exists_rc
+  local _saved_poll_line_min_iv _had_poll_line_min_iv _poll_line_min
+
+  _saved_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL-}"
+  _had_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL+x}"
+  _poll_line_min="${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}"
+  if [[ -z "$_poll_line_min" || ! "$_poll_line_min" =~ ^[0-9]+$ || $_poll_line_min -le 0 ]]; then
+    if (( max_sec <= 30 )); then
+      _poll_line_min=10
+    else
+      _poll_line_min=30
+    fi
+  fi
+  export CB_STEP_POLL_LINE_MIN_INTERVAL="$_poll_line_min"
+
+  _ceph_poll_until_present_restore_poll_line_iv() {
+    if [[ "${_had_poll_line_min_iv}" == x ]]; then
+      export CB_STEP_POLL_LINE_MIN_INTERVAL="$_saved_poll_line_min_iv"
+    else
+      unset CB_STEP_POLL_LINE_MIN_INTERVAL
+    fi
+  }
+  trap '_ceph_poll_until_present_restore_poll_line_iv' RETURN
+
+  _cb_step_poll_print_header 0 "${resource_title} 생성 확인" "$max_sec" "$interval" "$name"
+
+  cb_step_poll_progress_init
+  for ((i = 1; i <= max; i++)); do
+    resp=""
+    export CB_STEP_SERVER_POLL_QUIET=1
+    cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$list_url" || true
+    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+    http="${SAFE_CURL_HTTP_CODE:-?}"
+
+    "$check_fn" "$resp" "$name" "$http"
+    exists_rc=$?
+
+    if [[ $exists_rc -eq 0 ]]; then
+      CB_STEP_POLL_TARGET_REACHED= _cb_step_emit_poll_target_reached "found in list" "$elapsed"
+      return 0
+    fi
+
+    if [[ $exists_rc -eq 1 ]]; then
+      st="not found"
+    else
+      st="list query pending (HTTP ${http})"
+    fi
+
+    _rem=$((max_sec - elapsed))
+    (( _rem < 0 )) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "$st" "$elapsed"
+
+    if (( i < max )); then
+      sleep "$interval"
+      elapsed=$((elapsed + interval))
+    fi
+  done
+
+  cb_step_fail_validate_here \
+    "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다." \
+    "Hint" "PG 한도 및 클러스터 상태를 확인하세요."
   return 1
 }
 

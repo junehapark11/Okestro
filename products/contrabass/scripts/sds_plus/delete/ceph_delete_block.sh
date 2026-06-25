@@ -31,11 +31,10 @@ delete_block_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  if ! cb_delete_guard_ids_section "-" "Block 리소스 삭제" \
-      "$CEPH_IDS_SECTION_MARKER_BLOCK" "Block 생성을 먼저 실행하세요."; then
-    cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_BLOCK" \
-      "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-    ceph_step_log_end
+  if ! cb_delete_guard_ids_section "Block 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_BLOCK" "Block 생성을 먼저 실행하세요." \
+      "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
@@ -235,7 +234,8 @@ delete_block_resources() {
   echo "▶ ${CEPH_DELETE_TITLE_BLOCK} — ceph_delete_block.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "Block 블록" "$CEPH_IDS_SECTION_MARKER_BLOCK"
+  cb_ids_print_delete_target_block "Block 블록" "$CEPH_IDS_SECTION_MARKER_BLOCK" \
+    "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
   try_step "INT-CEPH-003" "NVMe Subsystem 삭제" _ceph_block_delete_subsystem
   try_step "INT-CEPH-003" "RBD Image 삭제" _ceph_block_delete_rbd

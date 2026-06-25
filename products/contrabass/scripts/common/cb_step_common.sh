@@ -1,7 +1,10 @@
 #!/bin/bash
-# 생성·삭제 시나리오 공통 (로그 tee·요약·ids). 선행: cb_common.sh, lib/ui.sh
+# Contrabass·Ceph 시나리오 공통 — 로그 tee, try_step 요약, ids 섹션 read/write.
+# 선행: cb_common.sh, lib/ui.sh (ui_divider). 출력·FAIL/SKIP: cb_step_report.inc.sh.
 
-# 리소스 이름 Prefix (CB_RES_PREFIX 또는 bqa-)
+# ── 리소스 이름 ─────────────────────────────────────────────────────────────
+
+# CB_RES_PREFIX 기반 prefix (기본 bqa-)
 cb_res_prefix() {
   local p="${CB_RES_PREFIX:-bqa-}"
   [[ -z "$p" ]] && p="bqa-"
@@ -9,7 +12,12 @@ cb_res_prefix() {
   printf '%s' "$p"
 }
 
-# 로그 파일 [INIT]/[RUN] 헤더 기록
+# ── 로그 tee ─────────────────────────────────────────────────────────────────
+
+CB_STEP_LOG_TEE_ACTIVE=
+CB_STEP_LOG_FILE=
+
+# 로그 파일 [INIT]/[RUN] 헤더
 cb_step_log_init() {
   local log_file="$1" _log_ts
   _log_ts=$(date '+%Y-%m-%d %H:%M:%S')
@@ -23,11 +31,7 @@ cb_step_log_init() {
   ui_divider thin >> "$log_file"
 }
 
-# tee 로그 fd·활성 플래그
-CB_STEP_LOG_TEE_ACTIVE=
-CB_STEP_LOG_FILE=
-
-# 로그 파일 ANSI·CR 제거
+# 로그 파일에서 ANSI·CR 제거
 _cb_step_log_strip_ansi() {
   local log_file="${1:-}"
   [[ -n "$log_file" && -f "$log_file" ]] || return 0
@@ -46,7 +50,7 @@ _cb_step_log_strip_ansi() {
   fi
 }
 
-# stdout/stderr tee 시작 ($2=stderr 이면 stderr도 로그)
+# stdout/stderr → 로그 tee ($2=stderr 이면 stderr도 기록)
 cb_step_log_open() {
   local log_file="${1:?log file}"
   local _tee_stderr="${2:-}"
@@ -83,7 +87,9 @@ cb_step_log_restore_stdout() {
   fi
 }
 
-# stdin/tty 잔여 입력 비우기
+# ── 터미널 입출력 ───────────────────────────────────────────────────────────
+
+# tty/stdin 잔여 입력 비우기
 _cb_step_tty_drain_pending() {
   local _line
   if [[ -r /dev/tty ]]; then
@@ -92,7 +98,7 @@ _cb_step_tty_drain_pending() {
   while IFS= read -r -t 0.001 _line 2>/dev/null; do :; done
 }
 
-# 터미널 프롬프트 한 줄 입력
+# 프롬프트 한 줄 입력 (메뉴 Select 등)
 cb_step_read_prompt() {
   local prompt="$1" var="${2:-REPLY}"
   if [[ -r /dev/tty ]]; then
@@ -103,7 +109,7 @@ cb_step_read_prompt() {
   fi
 }
 
-# Enter 대기 (배치 중간 단계는 생략)
+# Enter 대기 (배치 중간 단계·CEPH_MENU_OWNS_ENTER 시 생략)
 _cb_step_pause_for_menu() {
   local prompt="${1:-Press Enter to continue... }"
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
@@ -121,19 +127,28 @@ _cb_step_pause_for_menu() {
   fi
 }
 
-# 조기 종료 후 Enter 대기
+# 조기 종료 후 Enter (create 스크립트 등)
 cb_step_read_enter_to_continue() {
   _cb_step_pause_for_menu "${1:-Press Enter to continue... }"
 }
 
-# 요약 출력·tee 복구·Enter
+# 요약 출력 후 tee 복구·Enter
 cb_step_log_finish_with_summary() {
   cb_step_emit_summary "$@"
   cb_step_log_restore_stdout
   _cb_step_pause_for_menu
 }
 
-# thick 구분선
+# guard·preflight 중단 — 요약 없이 tee 복구 (Enter는 메뉴 또는 _cb_step_pause_for_menu)
+cb_step_log_finish_on_abort() {
+  cb_step_log_restore_stdout
+  [[ "${CEPH_MENU_OWNS_ENTER:-}" == "1" ]] && return 0
+  _cb_step_pause_for_menu
+}
+
+# ── try_step 결과 요약 ──────────────────────────────────────────────────────
+
+# thick 구분선 (ui_divider 없을 때 fallback)
 _cb_step_divider_thick() {
   if declare -F ui_divider >/dev/null 2>&1; then
     ui_divider thick
@@ -142,7 +157,7 @@ _cb_step_divider_thick() {
   fi
 }
 
-# try_step 집계 결과 요약
+# PASS/FAIL/SKIP 집계 요약 블록
 cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"
   local total="$4" success="$5" fail="$6"
@@ -191,7 +206,8 @@ cb_step_emit_summary() {
   echo ""
 }
 
-# ids.contrabass.env 섹션 헤더 marker
+# ── ids.contrabass.env 섹션 marker ──────────────────────────────────────────
+
 CB_IDS_SECTION_MARKER_PRECONDITIONS='사전조건 리소스 (단계 성공 시 기록)'
 CB_IDS_SECTION_MARKER_NOVA='Nova 리소스 (단계 성공 시 기록)'
 CB_IDS_SECTION_MARKER_CINDER='Cinder 리소스 (단계 성공 시 기록)'
@@ -200,7 +216,7 @@ CB_IDS_SECTION_MARKER_SWIFT='Swift 리소스 (단계 성공 시 기록)'
 CB_IDS_SECTION_MARKER_OCTAVIA='Octavia 리소스 (단계 성공 시 기록)'
 CB_IDS_SECTION_MARKER_BARBICAN='Barbican 리소스 (단계 성공 시 기록)'
 
-# 최신 ids 섹션 awk (action: extract|rewrite|cleanup_if_empty)
+# ids 섹션 awk — action: extract|rewrite|cleanup_if_empty|all_var_names
 _cb_ids_section_awk() {
   local f="${1:?ids file}" marker="${2:?section marker}" action="${3:?action}"
   shift 3
@@ -326,7 +342,7 @@ _cb_ids_section_awk() {
   ' "$f"
 }
 
-# ids 임시 파일 반영 후 변수 unset
+# ids 임시 파일 반영 후 셸 변수 unset
 _cb_ids_apply_tmp_and_unset() {
   local ids_file="$1" _tmp="$2"
   shift 2
@@ -337,7 +353,7 @@ _cb_ids_apply_tmp_and_unset() {
   done
 }
 
-# 최신 섹션 export를 셸에 eval ($1=파일 $2=marker)
+# 최신 marker 섹션 export eval (create·일반 로드)
 cb_ids_source_latest_section() {
   local f="${1:?ids file}" marker="${2:?section marker}"
   [[ -f "$f" ]] || return 1
@@ -352,14 +368,14 @@ cb_ids_source_latest_section() {
   [[ $_n -gt 0 ]]
 }
 
-# marker 섹션(전체 run)에 등장한 export 변수명 — 삭제 로드 전 stale unset 용
+# marker가 등장한 모든 export 변수명 (delete 로드 전 stale unset)
 _cb_ids_all_marker_var_names() {
   local f="${1:?ids file}" marker="${2:?section marker}"
   [[ -f "$f" ]] || return 0
   _cb_ids_section_awk "$f" "$marker" all_var_names
 }
 
-# delete 전용 — marker 변수 stale unset 후 최신 블록만 eval (create는 cb_ids_source_latest_section)
+# delete — stale unset 후 최신 섹션만 eval
 _cb_ids_source_latest_section_for_delete() {
   local f="${1:?ids file}" marker="${2:?section marker}"
   local _v
@@ -369,6 +385,7 @@ _cb_ids_source_latest_section_for_delete() {
   cb_ids_source_latest_section "$f" "$marker"
 }
 
+# ids에 marker·구분선 블록 존재 여부
 _cb_ids_file_has_marker_sections() {
   local f="${1:?ids file}" marker="${2:?section marker}"
   [[ -f "$f" ]] || return 1
@@ -376,7 +393,14 @@ _cb_ids_file_has_marker_sections() {
   grep -Fq '# ----------------------------------------------------------------------' "$f" 2>/dev/null
 }
 
-# Contrabass·Ceph delete 공통 — 🎯 삭제 대상 블록 안내
+# ids가 섹션 블록 형식인지 (legacy flat과 구분)
+_cb_ids_file_uses_section_blocks() {
+  local f="${1:?ids file}"
+  [[ -f "$f" ]] || return 1
+  grep -Fq '# ----------------------------------------------------------------------' "$f" 2>/dev/null
+}
+
+# delete 시작 전 🎯 삭제 대상 블록·실행 시간 안내
 cb_ids_print_delete_target_block() {
   local block_label="$1" marker="$2"
   local f="${3:-${IDS_FILE:-}}"
@@ -402,34 +426,40 @@ cb_ids_print_delete_target_block() {
   echo ""
 }
 
-# delete 시작 — ids 파일·최신 섹션 로드 (없으면 SKIP, 1 반환)
-# $1=tc_id $2=title $3=marker $4=hint $5=ids_file(선택)
+# delete guard — ids 해당 섹션 없으면 중단 ($1=title $2=marker $3=hint $4=ids_file)
 cb_delete_guard_ids_section() {
-  local tc_id="$1" title="$2" marker="$3" hint="${4:-생성을 먼저 실행하세요.}"
-  local f="${5:-${IDS_FILE:-}}"
+  local title="$1" marker="$2" hint="${3:-생성을 먼저 실행하세요.}"
+  local f="${4:-${IDS_FILE:-}}"
+  local _cause="ids에 ${title%" 삭제"} 정보가 없어 삭제 대상을 확인할 수 없습니다."
 
   if [[ ! -f "$f" ]]; then
-    cb_delete_skip_no_ids "$tc_id" "$title" \
+    cb_delete_abort_no_ids "$title" \
       "$(basename "$f") 파일이 존재하지 않습니다." "$hint"
     return 1
   fi
 
   if _cb_ids_file_has_marker_sections "$f" "$marker"; then
-    if ! _cb_ids_source_latest_section_for_delete "$f" "$marker"; then
-      cb_delete_skip_no_ids "$tc_id" "$title" \
-        "ids에 해당 블록이 없습니다." "$hint"
-      return 1
+    if _cb_ids_source_latest_section_for_delete "$f" "$marker"; then
+      return 0
     fi
-    return 0
+    cb_delete_abort_no_ids "$title" "$_cause" "$hint"
+    return 1
   fi
 
-  # legacy flat ids
+  # 섹션 형식인데 해당 marker 없음 · 빈 템플릿(export 없음) → 중단
+  if _cb_ids_file_uses_section_blocks "$f" \
+    || ! grep -qE '^[[:space:]]*export[[:space:]]+' "$f" 2>/dev/null; then
+    cb_delete_abort_no_ids "$title" "$_cause" "$hint"
+    return 1
+  fi
+
+  # legacy flat — 구분선 없이 export만 있는 구형 ids
   # shellcheck source=/dev/null
   source "$f"
   return 0
 }
 
-# 최신 섹션에서 지정 export 제거
+# 최신 섹션에서 지정 export 줄 제거
 cb_ids_remove_from_latest_section() {
   local ids_file="${1:-}" marker="${2:-}"
   shift 2
@@ -442,7 +472,7 @@ cb_ids_remove_from_latest_section() {
   _cb_ids_apply_tmp_and_unset "$ids_file" "$_tmp" "${_vnames[@]}"
 }
 
-# 최신 섹션 export 없으면 헤더·구분선 제거
+# 최신 섹션 export가 비면 헤더·구분선 제거
 cb_ids_cleanup_latest_section_if_empty() {
   local f="${1:-}" marker="${2:-}"
   [[ -n "$f" && -f "$f" && -n "$marker" ]] || return 0
@@ -452,14 +482,16 @@ cb_ids_cleanup_latest_section_if_empty() {
   mv -f "$_tmp" "$f"
 }
 
-# 최신 사전조건 블록 셸 재적용 (다른 스크립트가 덮어쓴 변수 복구)
+# ── Contrabass create 보조 ──────────────────────────────────────────────────
+
+# 다른 스크립트가 덮어쓴 사전조건 ids 재적용
 cb_reload_precondition_shared_ids() {
   local f="${IDS_FILE:-}"
   [[ -f "$f" ]] || return 0
   if cb_ids_source_latest_section "$f" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"; then
     return 0
   fi
-  # 섹션 헤더 없는 ids: 변수별 마지막 export
+  # legacy flat: 변수별 마지막 export
   local -a _keys=(
     SG_ID SG_NAME FLAVOR_ID FLAVOR_NAME KEYPAIR_NAME
     DHCP_NETWORK_ID DHCP_NETWORK_NAME STATIC_NETWORK_ID STATIC_NETWORK_NAME
@@ -479,7 +511,7 @@ cb_reload_precondition_shared_ids() {
   done
 }
 
-# CUSTOMER 없으면 QA 사전조건으로 VOLUME_TYPE_* 설정
+# CUSTOMER 볼륨 타입 없으면 QA 사전조건 VOLUME_TYPE_* 로 대체
 cb_resolve_volume_type_from_precondition() {
   if [[ -z "${CUSTOMER_VOL_TYPE_ID:-}" || "$CUSTOMER_VOL_TYPE_ID" == "null" ]]; then
     if [[ -n "${VOLUME_TYPE_ID:-}" && "$VOLUME_TYPE_ID" != "null" ]]; then

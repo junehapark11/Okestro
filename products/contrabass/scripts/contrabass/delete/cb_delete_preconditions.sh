@@ -381,16 +381,16 @@ delete_preconditions_resources() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_PRECONDITIONS" \
-      "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" "사전조건 생성을 먼저 실행하세요."; then
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_PRECONDITIONS" "$total" "$success" "$fail" "$skip"
+  if ! cb_delete_guard_ids_section "$CB_DELETE_TITLE_PRECONDITIONS" \
+      "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" "사전조건 생성을 먼저 실행하세요." "$IDS_FILE"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }사전조건 리소스 삭제 실행 중 — cb_delete_preconditions.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "사전조건 블록" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}"
+  cb_ids_print_delete_target_block "사전조건 블록" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" "$IDS_FILE"
 
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin preconditions-delete || return $?

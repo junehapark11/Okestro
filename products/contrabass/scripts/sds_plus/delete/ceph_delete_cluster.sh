@@ -1,8 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Cluster 삭제 (3단계, 생성 역순)
-#   [1] Erasure Pool   — EC Profile 참조 해제 후 삭제 가능
-#   [2] EC Profile     — Erasure Pool 제거 후 삭제 (즉시 반영, 폴링 없음)
-#   [3] Replicated Pool — 독립 리소스 (마지막)
+# CEPH (SDS+) Cluster 삭제 — Erasure Pool → EC Profile → Replicated Pool (생성 역순)
+# Pool은 DELETE 200만으로 ids 제거하지 않음 · GET /cluster/pool 목록 absent 확인(max 30s) 후 PASS
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -20,6 +18,7 @@ fi
 
 CEPH_DELETE_TITLE_CLUSTER="${CEPH_DELETE_TITLE_CLUSTER:-Cluster 기본 리소스 삭제}"
 
+# Cluster 3단계 삭제 시나리오 (try_step·요약·로그)
 delete_cluster_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   script_start_time=$(date +%s)
@@ -32,17 +31,16 @@ delete_cluster_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  if ! cb_delete_guard_ids_section "-" "Cluster 리소스 삭제" \
-      "$CEPH_IDS_SECTION_MARKER_CLUSTER" "Cluster 생성을 먼저 실행하세요."; then
-    cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_CLUSTER" \
-      "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-    ceph_step_log_end
+  if ! cb_delete_guard_ids_section "Cluster 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_CLUSTER" "Cluster 생성을 먼저 실행하세요." \
+      "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
   ceph_step_source_try_step
 
-  # DELETE URL (pool|ec-profile, 단건)
+  # pool / ec-profile DELETE URL
   _ceph_cluster_delete_url() {
     local name="$1" url_kind="$2"
     if [[ "$url_kind" == "ec-profile" ]]; then
@@ -52,15 +50,14 @@ delete_cluster_resources() {
     fi
   }
 
-  # $1=export 변수명, $2=pool|ec-profile, $3=리소스 표시명(생략 시 try_step 제목에서 추출)
+  # 단건 DELETE — $1=ids 변수명 $2=pool|ec-profile
   _ceph_cluster_delete_one() {
     local var_name="${1:?var}" url_kind="${2:?kind}"
-    local resource_title="${3:-${CB_TRY_STEP_TITLE:-리소스}}"
-    local resp rc msg name http url
+    local resp rc msg name http url resource_title
     local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
-    local label="Name"
     local -i _w="${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
 
+    resource_title="${CB_TRY_STEP_TITLE:-리소스}"
     resource_title="${resource_title%" 삭제"}"
 
     _nf_restore() {
@@ -73,25 +70,11 @@ delete_cluster_resources() {
       printf -v "$var_name" ''
     }
 
+    # 404·이미 없음 — SKIP·ids 정리
     _skip_not_found() {
       _nf_restore
       _ids_clear_var
       return 0
-    }
-
-    _emit_delete_result() {
-      local _http="$1" _rc="$2"
-      _CB_DELETE_RESULT_PAIRS=("HTTP" "$_http" "returnCode" "$_rc")
-      cb_delete_result_pair "$label" "$name"
-      echo "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}"
-      local _k _v _i
-      for ((_i = 0; _i < ${#_CB_DELETE_RESULT_PAIRS[@]}; _i += 2)); do
-        _k="${_CB_DELETE_RESULT_PAIRS[_i]}"
-        _v="${_CB_DELETE_RESULT_PAIRS[_i + 1]}"
-        printf '   %-*s : %s\n' "$_w" "$_k" "$_v"
-      done
-      echo ""
-      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     }
 
     name="${!var_name:-}"
@@ -101,14 +84,10 @@ delete_cluster_resources() {
     fi
 
     url="$(_ceph_cluster_delete_url "$name" "$url_kind")"
-
     export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
-    CB_DELETE_RESOURCE_LINE_FN() {
-      cb_delete_result_pair "$label" "$name"
-    }
+    CB_DELETE_RESOURCE_LINE_FN() { cb_delete_result_pair "Name" "$name"; }
 
-    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" \
-      -X DELETE "$url"; then
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X DELETE "$url"; then
       if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
         _skip_not_found
         return 0
@@ -140,31 +119,29 @@ delete_cluster_resources() {
     fi
 
     _nf_restore
-    _emit_delete_result "$http" "$rc"
+    _cb_step_emit_kv_block "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}" \
+      "$_w" "HTTP" "$http" "returnCode" "$rc" "Name" "$name"
 
-    if [[ "$url_kind" == "ec-profile" ]]; then
-      cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-    elif ! ceph_step_poll_until_absent "$resource_title" "$name" \
-        "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
-        ceph_json_name_in_list_response; then
+    # Pool만 목록 absent 확인 · EC Profile은 DELETE 성공 즉시 PASS
+    if [[ "$url_kind" != "ec-profile" ]] && ! ceph_step_poll_until_absent "$resource_title" "$name" \
+        "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" ceph_json_pool_name_in_list_response; then
       return 1
     fi
 
     _ids_clear_var
+    cb_step_pass_here
     return 0
   }
 
   echo "▶ ${CEPH_DELETE_TITLE_CLUSTER} — ceph_delete_cluster.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "Cluster 블록" "$CEPH_IDS_SECTION_MARKER_CLUSTER"
+  cb_ids_print_delete_target_block "Cluster 블록" "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+    "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
-  try_step "INT-CEPH-002" "Erasure Pool 삭제" \
-    _ceph_cluster_delete_one CLUSTER_ERASURE_POOL_NAME pool
-  try_step "INT-CEPH-002" "EC Profile 삭제" \
-    _ceph_cluster_delete_one CLUSTER_EC_PROFILE_NAME ec-profile
-  try_step "INT-CEPH-002" "Replicated Pool 삭제" \
-    _ceph_cluster_delete_one CLUSTER_REPLICATED_POOL_NAME pool
+  try_step "INT-CEPH-025" "Erasure Pool 삭제" _ceph_cluster_delete_one CLUSTER_ERASURE_POOL_NAME pool
+  try_step "INT-CEPH-025" "EC Profile 삭제" _ceph_cluster_delete_one CLUSTER_EC_PROFILE_NAME ec-profile
+  try_step "INT-CEPH-025" "Replicated Pool 삭제" _ceph_cluster_delete_one CLUSTER_REPLICATED_POOL_NAME pool
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

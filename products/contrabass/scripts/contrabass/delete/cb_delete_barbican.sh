@@ -231,20 +231,19 @@ delete_barbican_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_BARBICAN" \
-      "${CB_IDS_SECTION_MARKER_BARBICAN}" "Barbican 생성을 먼저 실행하세요."; then
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_BARBICAN" "$total" "$success" "$fail" "$skip"
+  if ! cb_delete_guard_ids_section "$CB_DELETE_TITLE_BARBICAN" \
+      "${CB_IDS_SECTION_MARKER_BARBICAN}" "Barbican 생성을 먼저 실행하세요." "$IDS_FILE"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Barbican 리소스 삭제 실행 중 — cb_delete_barbican.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "Barbican 블록" "${CB_IDS_SECTION_MARKER_BARBICAN}"
+  cb_ids_print_delete_target_block "Barbican 블록" "${CB_IDS_SECTION_MARKER_BARBICAN}" "$IDS_FILE"
 
   if ! _cb_barbican_preflight_load_balancer_for_delete; then
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_BARBICAN" \
-      0 0 1 0 "로드밸런서 ACTIVE 미충족 — 삭제 시나리오 미실행"
+    cb_step_log_finish_on_abort
     return 1
   fi
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Contrabass 환경 메뉴에서 env.sh를 입력·확인·검증하는 스크립트
+# Contrabass/CEPH 환경 설정 — env.sh 입력·확인·검증
+# main.sh에서 source; input_env_values, show_current_env, validate_* 등 export
 
 ENV_SETUP_SCRIPT_DIR=""
 if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
@@ -7,7 +8,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
 fi
 [[ -z "$ENV_SETUP_SCRIPT_DIR" ]] && ENV_SETUP_SCRIPT_DIR="$(pwd)"
 
-# Bash 3.x: 연관 배열·mapfile 지원 여부 감지
+# Bash 3.x 호환: 연관 배열·mapfile 지원 여부
 if declare -A _test_assoc 2>/dev/null; then
   HAS_ASSOC_ARRAY=true
   unset _test_assoc
@@ -21,7 +22,7 @@ else
   HAS_MAPFILE=false
 fi
 
-# 입력 세션용 메모리 저장소(ENV_VARS) 초기화
+# 입력 세션 메모리(ENV_VARS) 초기화
 init_env_vars() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
     declare -gA ENV_VARS
@@ -33,7 +34,7 @@ init_env_vars() {
   fi
 }
 
-# set_env_var/get_env_var 호출 전 ENV_VARS 저장소 보장 (위저드 외 경로 대비)
+# ENV_VARS 미초기화 시 init_env_vars 호출
 _ensure_env_vars_initialized() {
   [[ "${_ENV_VARS_INITIALIZED:-}" == "1" ]] && return 0
   init_env_vars
@@ -167,30 +168,13 @@ normalize_contrabass_domain_input() {
   fi
 }
 
-# Contrabass DOMAIN URL 형식이 유효한지 검증
+# Contrabass DOMAIN URL 유효성 검사
 is_valid_contrabass_domain() {
   local d="$1"
   [[ -n "$(get_domain_base "$d")" ]]
-  return $?
 }
 
-# Ceph API DOMAIN URL 입력을 표준 형식으로 보정
-normalize_ceph_domain_input() {
-  local d="$1"
-  [[ -z "$d" ]] && { echo ""; return 1; }
-  [[ "$d" == *[[:space:]]* ]] && { echo ""; return 1; }
-  if [[ "$d" == *"/storage/ceph/api"* ]]; then
-    echo "${d%/}"
-    return 0
-  fi
-  local base
-  base=$(get_domain_base "$d")
-  [[ -z "$base" ]] && { echo ""; return 1; }
-  echo "${base}/storage/ceph/api"
-  return 0
-}
-
-# CMP OAuth 쿠키(_oauth2_proxy=) 형식 검증
+# CMP OAuth 쿠키(_oauth2_proxy=) 형식 검사
 is_valid_contrabass_auth_cookie() {
   local c="$1"
   [[ -z "$c" ]] && return 1
@@ -204,7 +188,7 @@ is_valid_contrabass_resource_id() {
   [[ -n "$id" ]] && [[ "$id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
 }
 
-# lib/token_cli.sh 실행 파일 경로 탐색
+# lib/token_cli.sh 경로 탐색
 _cb_contrabass_get_token_cli_path() {
   if [[ -n "${TOKEN_CLI:-}" && -f "${TOKEN_CLI}" ]]; then
     echo "$TOKEN_CLI"
@@ -225,44 +209,45 @@ _cb_contrabass_get_token_cli_path() {
   return 1
 }
 
-# Token 모드: PASSWORD_BASE64 입력 후 ACCESS/REFRESH 토큰 자동 발급
+# 메뉴 오입력 안내 후 1초 대기
+_env_setup_menu_invalid() {
+  echo "⚠️ $1 중에서 선택하세요."
+  sleep 1
+}
+
+# Token 모드: PASSWORD_BASE64 저장 후 ACCESS/REFRESH 토큰 발급
 _cb_contrabass_issue_tokens_after_password() {
   local domain user pass env_file token_cli
+  : "${YELLOW:=}" "${GREEN:=}" "${NC:=}"
   env_file=$(get_env_file_path)
   domain=$(get_env_var "DOMAIN")
   user=$(get_env_var "USER_ID")
   pass=$(get_env_var "PASSWORD_BASE64")
   if [[ -z "$domain" || -z "$user" || -z "$pass" ]]; then
-    echo ""
-    echo -e "${YELLOW}⚠️ DOMAIN, USER_ID, PASSWORD_BASE64가 모두 필요합니다.${NC}"
-    return 1
-  fi
-  if [[ -z "$(get_domain_base "$domain")" ]]; then
-    echo ""
-    echo -e "${YELLOW}⚠️ DOMAIN에서 /v1/ 베이스 URL을 찾을 수 없습니다.${NC}"
-    return 1
-  fi
-  token_cli=$(_cb_contrabass_get_token_cli_path)
-  if [[ -z "$token_cli" || ! -f "$token_cli" ]]; then
-    echo ""
-    echo -e "${RED}❌ lib/token_cli.sh를 찾을 수 없습니다.${NC}"
-    return 1
-  fi
-  echo ""
-  echo "🔑 Bootfactory 토큰 발급 중..."
-  if TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" bash "$token_cli" issue >/dev/null 2>&1; then
-    source "$env_file" 2>/dev/null || true
-    set_env_var "ACCESS_TOKEN" "${ACCESS_TOKEN:-}"
-    set_env_var "REFRESH_TOKEN" "${REFRESH_TOKEN:-}"
-    echo -e "${GREEN}✅ ACCESS_TOKEN · REFRESH_TOKEN이 config에 저장되었습니다.${NC}"
-    echo ""
-    sleep 1
-    return 0
+    :
+  elif [[ -z "$(get_domain_base "$domain")" ]]; then
+    :
+  else
+    token_cli=$(_cb_contrabass_get_token_cli_path)
+    if [[ -n "$token_cli" && -f "$token_cli" ]]; then
+      echo ""
+      echo "🔑 Bootfactory 토큰 발급 중..."
+      if TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" bash "$token_cli" issue >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "$env_file" 2>/dev/null || true
+        set_env_var "ACCESS_TOKEN" "${ACCESS_TOKEN:-}"
+        set_env_var "REFRESH_TOKEN" "${REFRESH_TOKEN:-}"
+        echo -e "${GREEN}✅ ACCESS_TOKEN · REFRESH_TOKEN이 config에 저장되었습니다.${NC}"
+        echo ""
+        sleep 1
+        return 0
+      fi
+    fi
   fi
   echo ""
-  echo -e "${RED}⚠️ 토큰 발급에 실패했습니다. USER_ID·PASSWORD_BASE64·네트워크를 확인하세요.${NC}"
+  echo -e "${YELLOW}⚠️ 토큰 발급에 실패했습니다. DOMAIN·USER_ID·PASSWORD_BASE64를 확인하세요.${NC}"
   echo ""
-  sleep 3
+  sleep 2
   return 1
 }
 
@@ -344,18 +329,21 @@ apply_domain_derived_to_env_file() {
   return 0
 }
 
-# DOMAIN 저장 직후 파생 도메인 저장 및 안내 메시지 출력
+# DOMAIN 저장 직후 BF/CEPH 파생 도메인 저장 및 2줄 안내
 _cb_after_contrabass_domain_saved() {
   local product="$1"
+  local auto_corrected="${2:-0}"
   [[ "$product" != "CONTRABASS" && "$product" != "CEPH (SDS+)" ]] && return 0
   if apply_domain_derived_to_env_file "$product"; then
-    local base
-    base=$(get_domain_base "$(get_env_var "DOMAIN")")
     echo ""
-    echo "   ℹ️  같은 베이스로 BF_DOMAIN, CEPH_DOMAIN 자동 저장됨 (config/env.sh)"
-    echo "      • BF_DOMAIN: ${base}/bootfactory"
-    echo "      • CEPH_DOMAIN: ${base}/storage/ceph/api"
+    if [[ "$auto_corrected" == "1" ]]; then
+      echo "✅ DOMAIN 자동 보정 후 저장되었습니다."
+    else
+      echo "✅ DOMAIN이 저장되었습니다."
+    fi
+    echo "✅ 관련 도메인(BF_DOMAIN, CEPH_DOMAIN)이 자동 저장되었습니다."
     echo ""
+    sleep 1.5
   fi
 }
 
@@ -399,7 +387,7 @@ _cb_contrabass_auth_kind() {
   esac
 }
 
-# env.sh·세션에서 유효한 인증 모드(cookie/token) 조회 (미설정 시 자격증명으로 추론)
+# ACCESS_TOKEN·AUTH_COOKIE 등으로 cookie/token 추론
 _cb_contrabass_infer_auth_mode_from_credentials() {
   if [[ -n "${ACCESS_TOKEN:-}" || -n "${PASSWORD_BASE64:-}" ]]; then
     echo "token"
@@ -412,6 +400,7 @@ _cb_contrabass_infer_auth_mode_from_credentials() {
   return 1
 }
 
+# env.sh·자격증명에서 cookie/token 인증 모드 해석
 _cb_contrabass_resolve_auth_mode() {
   local candidate="${1:-${CONTRABASS_AUTH_MODE:-}}"
   if [[ "$candidate" == "cookie" || "$candidate" == "token" ]]; then
@@ -441,7 +430,7 @@ _cb_contrabass_resolve_auth_mode() {
   return 1
 }
 
-# 환경 설정 화면 경로(breadcrumb) 한 줄 출력
+# 화면 breadcrumb 한 줄 (제품·인증·구역)
 _env_setup_breadcrumb_line() {
   local product="$1"
   local section="${2:-}"
@@ -468,12 +457,7 @@ _env_setup_breadcrumb_line() {
   echo -e "$line"
 }
 
-# CONTRABASS 환경 설정 breadcrumb (하위 호환)
-_cb_contrabass_env_breadcrumb_line() {
-  _env_setup_breadcrumb_line "CONTRABASS" "${1:-}" "${2:-}"
-}
-
-# 환경 설정 화면 상단 제품·구역 표시 줄
+# 위저드/입력 화면 상단 제품·구역 줄
 _env_setup_product_line() {
   local product="$1"
   local auth_mode="${2:-}"
@@ -591,7 +575,7 @@ print_env_var_guide() {
   esac
 }
 
-# [1] 연결/인증 — Cookie/Token 선택 ([0]=허브 복귀 return 99, Enter=현재 유지)
+# [1] 연결/인증 — Cookie/Token 선택 (0=허브 복귀 99)
 select_contrabass_auth_mode_menu() {
   local env_file current_mode resolved_label
   env_file=$(get_env_file_path)
@@ -652,16 +636,11 @@ select_contrabass_auth_mode_menu() {
         fi
         return 0
         ;;
-      "")
-        echo "⚠️ 잘못된 입력입니다. 인증 방식을 선택해주세요."
-        sleep 1
-        ;;
       0)
         return 99
         ;;
-      *)
-        echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
-        sleep 1
+      ""|*)
+        _env_setup_menu_invalid "0, 1, 2"
         ;;
     esac
   done
@@ -703,7 +682,7 @@ _cb_echo_resource_line() {
   fi
 }
 
-# cb_res_prefix() 와 동일 — env_setup 단독 로드 시에도 동일 기본값 (끝 - 없으면 보정)
+# CB_RES_PREFIX 유효값 반환 (기본 bqa-, 끝 - 보정)
 _cb_res_prefix_effective() {
   local p="${CB_RES_PREFIX:-bqa-}"
   [[ -z "$p" ]] && p="bqa-"
@@ -711,9 +690,35 @@ _cb_res_prefix_effective() {
   printf '%s' "$p"
 }
 
-# 테스트 환경 위저드 Prefix — CB_RES_PREFIX 입력 후 env.sh 저장
-# $1= [b] 뒤로가기 라벨  $2= 루프마다 clear+헤더+가이드 표시 함수명
-# return: 0=성공, 1=실패, 2=이전 단계, 5=환경 설정 메뉴
+# Prefix 위저드 — 가이드·메뉴 출력
+_cb_print_res_prefix_guides() {
+  echo "   ℹ️  Prefix 설정 가이드"
+  echo "      • 테스트 수행 시 생성되는 리소스 이름 앞에 붙는 값을 설정합니다."
+  echo "      • 테스트 리소스를 쉽게 식별할 수 있도록 고유한 값을 사용하는 것을 권장합니다."
+  echo "      • 예시: bqa, bqa305, oke306"
+  echo ""
+  if declare -F ui_divider &>/dev/null; then
+    ui_divider thin
+  fi
+  echo ""
+}
+
+# Prefix 입력 메뉴 (Enter/b/0)
+_cb_print_res_prefix_menu() {
+  local back_label="${1:-}"
+  : "${CYAN:=}" "${NC:=}"
+  echo -e "💡 ${CYAN}[Enter]${NC}: 현재값 유지"
+  echo -e "   ${CYAN}[입력]${NC}: 새값 변경"
+  if [[ -n "$back_label" ]]; then
+    echo -e "   ${CYAN}[b]${NC}: ${back_label}"
+  else
+    echo -e "   ${CYAN}[b]${NC}: 이전 항목으로"
+  fi
+  echo -e "   ${CYAN}[0]${NC}: 환경 설정으로 돌아가기"
+  echo ""
+}
+
+# Prefix 위저드 — CB_RES_PREFIX 입력·저장 (0=성공 2=이전 5=허브)
 _cb_prompt_res_prefix_to_env() {
   local back_label="${1:-}"
   local redraw_fn="${2:-}"
@@ -722,22 +727,15 @@ _cb_prompt_res_prefix_to_env() {
   # shellcheck source=/dev/null
   [[ -f "$env_file" ]] && source "$env_file"
   current="$(_cb_res_prefix_effective)"
-  : "${CYAN:=}" "${NC:=}"
+  : "${BLUE:=}" "${CYAN:=}" "${NC:=}"
 
   while true; do
     if [[ -n "$redraw_fn" ]] && declare -F "$redraw_fn" &>/dev/null; then
       "$redraw_fn"
     fi
 
-    echo "📌 현재 설정"
-    printf '   • %-6s : %s\n' "PREFIX" "${current}"
-    echo ""
-    if [[ -n "$back_label" ]]; then
-      echo -e "  ${CYAN}[b]${NC} ${back_label}"
-    fi
-    echo -e "  ${CYAN}[0]${NC} 환경 설정 메뉴로 돌아가기"
-    echo ""
-    echo -n "리소스 이름 Prefix (Enter=유지, 1~6자 영문·숫자) > "
+    _cb_print_res_prefix_menu "$back_label"
+    echo -e -n "✏️  ${BLUE}Prefix (1~6자 영문·숫자)${NC} > "
     IFS= read -r input || input=""
     input="${input//$'\r'/}"
     nav="${input//[[:space:]]/}"
@@ -853,7 +851,7 @@ _show_env_resource_name_line() {
   fi
 }
 
-# 연결/인증 변수 목록(인증 모드별, for_input=1이면 ACCESS_TOKEN 제외)
+# 연결/인증 변수 목록 (for_input=1이면 ACCESS_TOKEN 제외)
 _cb_contrabass_connection_vars() {
   local auth_mode="${1:-}"
   local for_input="${2:-0}"
@@ -875,12 +873,7 @@ _cb_contrabass_connection_vars() {
   printf '%s\n' "${_vars[@]}"
 }
 
-# 연결/인증 입력 위저드에서 묻는 변수 목록
-_cb_contrabass_connection_input_vars() {
-  _cb_contrabass_connection_vars "${1:-}" 1
-}
-
-# 확인·조회 화면에 표시할 연결/인증 변수 목록
+# 확인·조회 화면용 연결/인증 변수 목록
 _connection_confirm_vars() {
   local product="$1"
   local auth_mode="$2"
@@ -955,17 +948,18 @@ _cb_contrabass_clear_tier2_resources() {
   return 0
 }
 
-# [2] 위저드 완료 시 Tier-1·Tier-2 일치 마커 저장
-_cb_contrabass_mark_tier2_synced() {
+# Tier-2 동기화 마커 저장 (sync_key: CB_TIER2_SYNC_AUTH | CEPH_TIER2_SYNC_AUTH)
+_cb_mark_tier2_synced() {
+  local sync_key="$1"
   local env_file sync
   env_file=$(get_env_file_path)
   # shellcheck source=/dev/null
   source "$env_file" 2>/dev/null || true
   sync="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
-  _upsert_env_var_in_file "$env_file" "CB_TIER2_SYNC_AUTH" "$sync" "false" || return 1
+  _upsert_env_var_in_file "$env_file" "$sync_key" "$sync" "false" || return 1
 }
 
-# Tier-1 변경으로 Tier-2 재설정이 필요한지
+# Tier-1 변경 시 Tier-2 재설정 필요 여부
 _cb_contrabass_should_invalidate_tier2() {
   local auth_mode="$1" prev_auth_mode="$2" prev_domain="$3" new_domain="$4"
   local prev_access_token="$5" prev_auth_cookie="$6"
@@ -976,15 +970,29 @@ _cb_contrabass_should_invalidate_tier2() {
   return 1
 }
 
-# [3] 진행 전 Tier-2 불일치 경고 (0=계속, 1=취소)
-_cb_contrabass_prompt_tier2_resync_if_needed() {
-  local env_file current
+# Tier-1·Tier-2 불일치 시 경고 (contrabass|ceph, y/Y면 계속)
+_cb_prompt_tier2_resync_if_needed() {
+  local product_kind="${1:-contrabass}"
+  local env_file current sync_key stored_sync
   env_file=$(get_env_file_path)
   # shellcheck source=/dev/null
   source "$env_file" 2>/dev/null || true
-  [[ -n "${PROVIDER_ID:-}" ]] || return 0
+  case "$product_kind" in
+    ceph)
+      [[ -n "${CEPH_PROVIDER_ID:-}" ]] || return 0
+      sync_key="CEPH_TIER2_SYNC_AUTH"
+      ;;
+    *)
+      [[ -n "${PROVIDER_ID:-}" ]] || return 0
+      sync_key="CB_TIER2_SYNC_AUTH"
+      ;;
+  esac
   current="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
-  if [[ -n "${CB_TIER2_SYNC_AUTH:-}" && "${CB_TIER2_SYNC_AUTH}" == "$current" ]]; then
+  case "$sync_key" in
+    CEPH_TIER2_SYNC_AUTH) stored_sync="${CEPH_TIER2_SYNC_AUTH:-}" ;;
+    *) stored_sync="${CB_TIER2_SYNC_AUTH:-}" ;;
+  esac
+  if [[ -n "$stored_sync" && "$stored_sync" == "$current" ]]; then
     return 0
   fi
   : "${YELLOW:=}" "${NC:=}"
@@ -997,39 +1005,7 @@ _cb_contrabass_prompt_tier2_resync_if_needed() {
   [[ "$ans" == "y" || "$ans" == "Y" ]]
 }
 
-# [2] CEPH 위저드 완료 시 Tier-1·Tier-2 일치 마커 저장
-_cb_ceph_mark_tier2_synced() {
-  local env_file sync
-  env_file=$(get_env_file_path)
-  # shellcheck source=/dev/null
-  source "$env_file" 2>/dev/null || true
-  sync="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
-  _upsert_env_var_in_file "$env_file" "CEPH_TIER2_SYNC_AUTH" "$sync" "false" || return 1
-}
-
-# [3] CEPH 진행 전 Tier-2 불일치 경고 (0=계속, 1=취소)
-_cb_ceph_prompt_tier2_resync_if_needed() {
-  local env_file current
-  env_file=$(get_env_file_path)
-  # shellcheck source=/dev/null
-  source "$env_file" 2>/dev/null || true
-  [[ -n "${CEPH_PROVIDER_ID:-}" ]] || return 0
-  current="${CONTRABASS_AUTH_MODE:-}:${DOMAIN:-}"
-  if [[ -n "${CEPH_TIER2_SYNC_AUTH:-}" && "${CEPH_TIER2_SYNC_AUTH}" == "$current" ]]; then
-    return 0
-  fi
-  : "${YELLOW:=}" "${NC:=}"
-  echo ""
-  echo -e "${YELLOW}⚠️ 연결/인증(Tier-1)과 테스트 환경(Tier-2)이 일치하지 않을 수 있습니다.${NC}"
-  echo "   [2] 테스트 환경 설정을 다시 실행하는 것을 권장합니다."
-  echo ""
-  local ans
-  read -rp "그래도 계속하시겠습니까? (y/N) > " ans
-  [[ "$ans" == "y" || "$ans" == "Y" ]]
-}
-
-# 인증 모드 env.sh 반영 (인증 선택·[1] finalize 공통)
-# set_tier2_cleared=1 이면 Tier-2 초기화 시 CB_TIER2_CLEARED 설정 (확인 화면용)
+# 인증 모드 env.sh 반영 및 Tier-2 무효화 (set_tier2_cleared=1이면 CB_TIER2_CLEARED 설정)
 _cb_contrabass_apply_auth_mode_to_env() {
   local auth_mode="$1"
   local prev_auth_mode="${2:-}"
@@ -1081,7 +1057,7 @@ _cb_contrabass_apply_auth_mode_to_env() {
   return 0
 }
 
-# 인증 방식 메뉴 선택 직후 env.sh에 반영 (허브·show_current_env와 동기화)
+# 인증 방식 메뉴 선택 직후 env.sh 반영
 _cb_contrabass_persist_auth_mode_selection() {
   local auth_mode="$1"
   local env_file
@@ -1094,13 +1070,13 @@ _cb_contrabass_persist_auth_mode_selection() {
     "${ACCESS_TOKEN:-}" "${AUTH_COOKIE:-}" 0
 }
 
-# [1] 연결/인증 저장 후: auth mode 영구화·상대 변수 정리·Tier-2 무효화
+# [1] 연결/인증 finalize — auth mode·Tier-2 정리
 _cb_contrabass_finalize_connection_env() {
   _cb_contrabass_apply_auth_mode_to_env \
     "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" 1
 }
 
-# 연결/인증(Tier-1) 필수값 검증 — 누락 시 CB_VALIDATE_MISSING 채움
+# 연결/인증(Tier-1) 필수값 검증 — CB_VALIDATE_MISSING 채움
 validate_contrabass_connection_env() {
   CB_VALIDATE_MISSING=()
   local env_file
@@ -1154,7 +1130,7 @@ validate_ceph_resource_env() {
   ((${#CB_VALIDATE_MISSING[@]} == 0))
 }
 
-# validate_* 실패 시 env 메뉴 안내 (CB_VALIDATE_MISSING 배열 사용)
+# validate_* 실패 시 누락 항목 안내
 _cb_prompt_validate_missing() {
   local category="$1"
   local action_hint="$2"
@@ -1198,26 +1174,12 @@ _cb_prompt_token_unavailable() {
   read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
 }
 
-# CEPH 테스트 환경 HOSTS 요약 한 줄
-_cb_show_ceph_hosts_summary_line() {
-  local pad="${1:-  }"
-  local max_label_len="${2:-8}"
-  : "${PURPLE:=}" "${NC:=}"
-  if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
-    printf '%s• %-*s : ' "$pad" "$max_label_len" "HOSTS"
-    echo -e "${PURPLE}${CEPH_SELECTED_HOSTS}${NC}"
-  else
-    printf '%s• %-*s : (자동 배치 — 호스트 미지정)\n' "$pad" "$max_label_len" "HOSTS"
-  fi
-}
-
-# CEPH 테스트 환경(PROVIDER·HOSTS) 요약
+# CEPH 테스트 환경(PROVIDER·PREFIX) 요약
 _cb_show_ceph_resource_summary() {
   local pad="${1:-  }"
   local max_label_len=10
   # shellcheck source=/dev/null
   _cb_echo_resource_line "PROVIDER" "${CEPH_PROVIDER_NAME:-}" "${CEPH_PROVIDER_ID:-}" "$pad" "$max_label_len"
-  _cb_show_ceph_hosts_summary_line "$pad" "$max_label_len"
   : "${PURPLE:=}" "${NC:=}"
   printf '%s• %-*s : ' "$pad" "$max_label_len" "PREFIX"
   echo -e "${PURPLE}$(_cb_res_prefix_effective)${NC}"
@@ -1309,7 +1271,7 @@ _show_current_env_ceph_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER HOSTS PREFIX; do
+  for _lbl in PROVIDER PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1341,7 +1303,6 @@ _show_current_env_ceph_tiered() {
       printf '  • %-*s : ' "$max_var_len" "PROVIDER"
       echo -e "${YELLOW}(not set)${NC}"
     fi
-    _cb_show_ceph_hosts_summary_line "  " "$max_var_len"
     _show_env_resource_name_line "$max_var_len" "PREFIX" "$(_cb_res_prefix_effective)"
   )
 }
@@ -1452,7 +1413,19 @@ load_current_values_to_vars() {
   rm -f "$temp_env"
 }
 
-# [1] 연결/인증 입력 위저드: 인증 선택 → 변수 입력 → 확인
+# 변수 저장 후 DOMAIN 파생·Token 발급 처리 (실패 시 1)
+_input_env_after_var_saved() {
+  local var="$1" product="$2" auth_mode="$3" tier1="$4" domain_auto_corrected="$5"
+  if [[ "$var" == "DOMAIN" ]]; then
+    _cb_after_contrabass_domain_saved "$product" "$domain_auto_corrected"
+  fi
+  if [[ "$var" == "PASSWORD_BASE64" && "$tier1" -eq 1 && "${auth_mode:-}" == "token" ]]; then
+    _cb_contrabass_issue_tokens_after_password || return 1
+  fi
+  return 0
+}
+
+# [1] 연결/인증 입력 위저드
 input_env_values() {
   local product="$1"
 
@@ -1476,10 +1449,6 @@ input_env_values() {
     _prev_auth_cookie="${AUTH_COOKIE:-}"
     select_contrabass_auth_mode_menu || return $?
     auth_mode="${CONTRABASS_AUTH_MODE:-}"
-    if [[ "$auth_mode" != "cookie" && "$auth_mode" != "token" ]]; then
-      echo "❌ 인증 방식이 선택되지 않았습니다."
-      return 1
-    fi
   fi
 
   load_current_values_to_vars "$product"
@@ -1487,12 +1456,12 @@ input_env_values() {
   local vars=()
   if [[ $_tier1_product -eq 1 && -n "$auth_mode" ]]; then
     if [[ "$HAS_MAPFILE" == "true" ]]; then
-      mapfile -t vars < <(_cb_contrabass_connection_input_vars "$auth_mode")
+      mapfile -t vars < <(_cb_contrabass_connection_vars "$auth_mode" 1)
     else
       while IFS= read -r line || [[ -n "$line" ]]; do
         [[ -z "$line" ]] && continue
         vars+=("$line")
-      done < <(_cb_contrabass_connection_input_vars "$auth_mode")
+      done < <(_cb_contrabass_connection_vars "$auth_mode" 1)
     fi
   else
     if [[ "$HAS_MAPFILE" == "true" ]]; then
@@ -1588,7 +1557,9 @@ input_env_values() {
     read -r input
 
     if [[ "$input" == "q" || "$input" == "Q" ]]; then
-      echo "❌ 입력이 취소되었습니다."
+      echo ""
+      echo "ℹ️ 입력을 취소하고 환경 설정 메뉴로 돌아갑니다."
+      echo ""
       return 100
     elif [[ "$input" == "b" || "$input" == "B" ]]; then
       if [[ $i -eq 0 && $_tier1_product -eq 1 ]]; then
@@ -1597,41 +1568,33 @@ input_env_values() {
         ((i--))
       fi
     elif [[ -n "$input" ]]; then
+      local domain_auto_corrected=0
       if [[ "$var" == "DOMAIN" && $_tier1_product -eq 1 ]]; then
         local normalized_domain
         normalized_domain=$(normalize_contrabass_domain_input "$input")
         if ! is_valid_contrabass_domain "$normalized_domain"; then
           echo ""
-          echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다.${NC}"
-          echo "   • https:// 또는 http:// 로 시작해야 합니다."
-          echo "   • 예: https://tst.console.bf.okestro.cloud"
-          echo "   • DOMAIN 설정 가이드를 확인하세요."
+          echo -e "${YELLOW}⚠️ DOMAIN 형식이 올바르지 않습니다. (https:// 또는 http:// 로 시작)${NC}"
           echo ""
           sleep 2
           continue
         fi
         if [[ "$normalized_domain" != "$input" ]]; then
-          echo ""
-          echo "   ℹ️  ${var} 자동 보정: ${normalized_domain}"
-          echo ""
+          domain_auto_corrected=1
         fi
         input="$normalized_domain"
       fi
       if [[ "$var" == "AUTH_COOKIE" && $_tier1_product -eq 1 ]] && ! is_valid_contrabass_auth_cookie "$input"; then
         echo ""
-        echo -e "${YELLOW}⚠️ AUTH_COOKIE 형식이 올바르지 않습니다.${NC}"
-        echo "   • Cookie 문자열은 _oauth2_proxy= 로 시작해야 합니다."
+        echo -e "${YELLOW}⚠️ AUTH_COOKIE 형식이 올바르지 않습니다. (_oauth2_proxy= 로 시작)${NC}"
         echo ""
         sleep 2
         continue
       fi
       set_env_var "$var" "$input"
       write_single_var_to_env_file "$var"
-      [[ "$var" == "DOMAIN" ]] && _cb_after_contrabass_domain_saved "$product"
-      if [[ "$var" == "PASSWORD_BASE64" && $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
-        if ! _cb_contrabass_issue_tokens_after_password; then
-          continue
-        fi
+      if ! _input_env_after_var_saved "$var" "$product" "$auth_mode" "$_tier1_product" "$domain_auto_corrected"; then
+        continue
       fi
       ((i++))
     else
@@ -1648,11 +1611,8 @@ input_env_values() {
         set_env_var "$var" ""
       fi
       write_single_var_to_env_file "$var"
-      [[ "$var" == "DOMAIN" ]] && _cb_after_contrabass_domain_saved "$product"
-      if [[ "$var" == "PASSWORD_BASE64" && $_tier1_product -eq 1 && "${auth_mode:-}" == "token" ]]; then
-        if ! _cb_contrabass_issue_tokens_after_password; then
-          continue
-        fi
+      if ! _input_env_after_var_saved "$var" "$product" "$auth_mode" "$_tier1_product" 0; then
+        continue
       fi
       ((i++))
     fi
@@ -1710,7 +1670,7 @@ update_common_env() {
     echo "🔄 업데이트 중..."
   fi
 
-  local   vars_to_update=()
+  local vars_to_update=()
   if [[ -n "$vars_list" ]]; then
     for var_name in $vars_list; do
       vars_to_update+=("$var_name")
@@ -1753,7 +1713,7 @@ update_common_env() {
   return 0
 }
 
-# 연결/인증·테스트 환경 확인 화면 공통 루프 ([1] 확인, [2] 재시작 → 98)
+# 연결/인증·테스트 환경 확인 화면 ([1] 저장 [2] 재시작→98)
 _confirm_contrabass_env_screen_loop() {
   local body_mode="$1"
   local section="$2"
@@ -1838,23 +1798,22 @@ _confirm_contrabass_env_screen_loop() {
       unset CB_TIER2_CLEARED
       return 98
     else
-      echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
-      sleep 1
+      _env_setup_menu_invalid "1, 2"
     fi
   done
 }
 
-# 연결/인증 입력 완료 확인 화면 (return 98=전체 재입력)
+# 연결/인증 확인 화면
 confirm_env_values() {
   _confirm_contrabass_env_screen_loop connection "연결/인증" "${2:-}" "$1"
 }
 
-# 테스트 환경 위저드 완료 확인 화면 (return 98=전체 재선택)
+# CONTRABASS 테스트 환경 확인 화면
 confirm_contrabass_test_env_values() {
   _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" CONTRABASS
 }
 
-# CEPH 테스트 환경 위저드 완료 확인 화면 (return 98=전체 재선택)
+# CEPH 테스트 환경 확인 화면
 confirm_ceph_test_env_values() {
   _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" "CEPH (SDS+)"
 }

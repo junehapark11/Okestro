@@ -264,20 +264,19 @@ delete_octavia_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  if ! cb_delete_guard_ids_section "INT-CON-057" "$CB_DELETE_TITLE_OCTAVIA" \
-      "${CB_IDS_SECTION_MARKER_OCTAVIA}" "Octavia 생성을 먼저 실행하세요."; then
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_OCTAVIA" "$total" "$success" "$fail" "$skip"
+  if ! cb_delete_guard_ids_section "$CB_DELETE_TITLE_OCTAVIA" \
+      "${CB_IDS_SECTION_MARKER_OCTAVIA}" "Octavia 생성을 먼저 실행하세요." "$IDS_FILE"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Octavia 리소스 삭제 실행 중 — cb_delete_octavia.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "Octavia 블록" "${CB_IDS_SECTION_MARKER_OCTAVIA}"
+  cb_ids_print_delete_target_block "Octavia 블록" "${CB_IDS_SECTION_MARKER_OCTAVIA}" "$IDS_FILE"
 
   if ! _cb_octavia_preflight_load_balancers_for_delete; then
-    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_DELETE_TITLE_OCTAVIA" \
-      0 0 1 0 "로드밸런서 ACTIVE 미충족 — 삭제 시나리오 미실행"
+    cb_step_log_finish_on_abort
     return 1
   fi
 

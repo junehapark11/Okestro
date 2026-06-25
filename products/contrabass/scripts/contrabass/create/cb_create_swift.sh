@@ -149,7 +149,7 @@ create_swift_resources() {
     local status="" _i elapsed=0
     local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
-    echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 백업 available 대기} (max ${max_sec}s, every ${interval}s)"
+    echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 백업 available 대기} (max ${max_sec}s)"
     printf '   %-*s : %s\n' "$lw" "Backup Name" "${backup_name:-?}"
 
     cb_step_poll_progress_init
@@ -184,7 +184,7 @@ create_swift_resources() {
     local status="" _i elapsed=0
     local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
-    echo "⏳ ${CB_TRY_STEP_TITLE:-복원된 볼륨 available 대기} (max ${max_sec}s, every ${interval}s)"
+    echo "⏳ ${CB_TRY_STEP_TITLE:-복원된 볼륨 available 대기} (max ${max_sec}s)"
     printf '   %-*s : %s\n' "$lw" "Volume Name" "${volume_name:-?}"
 
     cb_step_poll_progress_init

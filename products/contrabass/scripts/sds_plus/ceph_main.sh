@@ -117,13 +117,7 @@ ceph_main() {
       case "$choice" in
         1|2|9|0|21|22|23|24) break ;;
         *)
-          if [[ -z "$choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~24 중에서 선택하세요."
-          else
-            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~24 중에서 선택하세요."
-          fi
-          sleep 1
-          _ceph_redraw_menu_prompt_after_invalid
+          _ceph_reject_menu_choice "0, 1, 2, 9, 21~24"
           ;;
       esac
     done

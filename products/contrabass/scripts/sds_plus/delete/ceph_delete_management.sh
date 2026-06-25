@@ -1,6 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) Management 삭제 — NFS, MDS (/cluster/service, 목록 폴링)
-# NVMe-oF는 Block Delete(ceph_delete_block.sh)에서 처리
+# CEPH (SDS+) Management 삭제 — NFS·MDS (DELETE, daemons 폴링)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -18,6 +17,143 @@ fi
 
 CEPH_DELETE_TITLE_SERVICE="${CEPH_DELETE_TITLE_SERVICE:-Management 리소스 삭제 (NFS, MDS)}"
 
+# GET /cluster/service/{name}/daemons
+_ceph_mgmt_delete_fetch_daemons() {
+  local service_name="$1"
+  local resp=""
+
+  ceph_http_prepare
+  if ! cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    -X GET "$DOMAIN/cluster/service/${service_name}/daemons?provider=$PROVIDER_ID"; then
+    return 1
+  fi
+  printf '%s' "$resp"
+}
+
+# daemons 배열에서 daemonName 개수 (jq 공통)
+_ceph_mgmt_delete_daemon_name_count() {
+  local resp="$1"
+  "$JQ_CMD" -r '
+    [(.data // empty)
+      | if type == "array" then .
+        elif type == "object" then (.daemons // .items // [])
+        else [] end
+      | .[]
+      | (.daemonName // empty)
+      | select(. != "" and . != null)
+    ] | length
+  ' <<< "$resp" 2>/dev/null
+}
+
+# daemons 응답 → 0=daemonName 없음(삭제 완료), 1=데몬 있음, 2=조회 불가
+_ceph_mgmt_delete_daemons_gone_check() {
+  local resp="$1" http="${2:-?}"
+  local count
+
+  if _cb_step_response_is_resource_not_found "$http" "$resp"; then
+    return 0
+  fi
+  [[ -n "$resp" && "$http" =~ ^2 ]] || return 2
+
+  count=$(_ceph_mgmt_delete_daemon_name_count "$resp")
+  [[ "${count:-0}" -eq 0 ]] && return 0
+  return 1
+}
+
+# 삭제 폴링 UI ($3=gone_check 결과 0|1|2, 생략 시 재판정)
+_ceph_mgmt_delete_daemon_poll_display() {
+  local resp="$1" http="${2:-?}" gone_rc="${3:-}"
+  local count st
+
+  if [[ -z "$gone_rc" ]]; then
+    _ceph_mgmt_delete_daemons_gone_check "$resp" "$http"
+    gone_rc=$?
+  fi
+  if [[ $gone_rc -eq 0 ]]; then
+    printf '%s' 'GONE'
+    return 0
+  fi
+  if [[ $gone_rc -eq 2 ]]; then
+    if [[ -z "$resp" ]]; then
+      if [[ "$http" == "?" || -z "$http" || "$http" == "0" ]]; then
+        printf '%s' 'daemons 조회 실패'
+      else
+        printf 'daemons 조회 실패 (HTTP %s)' "$http"
+      fi
+    else
+      printf '%s' 'unknown'
+    fi
+    return 0
+  fi
+
+  count=$(_ceph_mgmt_delete_daemon_name_count "$resp")
+  st=$("$JQ_CMD" -r '
+    (.data // empty)
+    | if type == "array" then .
+      elif type == "object" then (.daemons // .items // [])
+      else [] end
+    | .[]
+    | (.statusDesc // .status // .daemon_status // .state // empty)
+    | select(. != "" and . != null)
+    | ascii_downcase
+  ' <<< "$resp" 2>/dev/null | head -n1)
+  st=$(echo "${st:-unknown}" | tr '[:lower:]' '[:upper:]')
+  printf '%s (%s)' "$st" "${count:-?}"
+}
+
+# DELETE 후 daemons API 폴링 — daemonName 없을 때까지 (404·빈 data = 완료)
+_ceph_mgmt_poll_until_daemons_gone() {
+  local service_name="$1" resource_title="$2"
+  local -i max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-60}}"
+  local -i interval="${CEPH_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_DELETE_VERIFY_INTERVAL_SEC:-5}}"
+  local -i max_sec=$((max * interval))
+  local -i i elapsed=0 _rem gone_rc
+  local resp http display_st poll_title
+
+  poll_title="${resource_title} 삭제 반영 확인"
+  cb_step_poll_progress_init
+
+  for ((i = 1; i <= max; i++)); do
+    resp=""
+    http="?"
+    export CB_STEP_SERVER_POLL_QUIET=1
+    resp=$(_ceph_mgmt_delete_fetch_daemons "$service_name") || resp=""
+    http="${SAFE_CURL_HTTP_CODE:-?}"
+    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+
+    _ceph_mgmt_delete_daemons_gone_check "$resp" "$http"
+    gone_rc=$?
+    if [[ $gone_rc -eq 0 ]]; then
+      if (( i == 1 )); then
+        cb_step_pass_here
+        return 0
+      fi
+      _cb_step_emit_poll_target_reached "deleted" "$elapsed"
+      cb_step_pass_here
+      return 0
+    fi
+
+    if (( i == 1 )); then
+      _cb_step_poll_print_header 0 "$poll_title" "$max_sec" "$interval" "$service_name"
+    fi
+
+    display_st=$(_ceph_mgmt_delete_daemon_poll_display "$resp" "$http" "$gone_rc")
+    _rem=$((max_sec - elapsed))
+    (( _rem < 0 )) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "$display_st" "$elapsed"
+
+    if (( i < max )); then
+      sleep "$interval"
+      elapsed=$((elapsed + interval))
+    fi
+  done
+
+  cb_step_fail_validate_here \
+    "${resource_title} 데몬 제거 미확인 (최종: ${display_st:-?}, ${max_sec}초 타임아웃)"
+  return 1
+}
+
+# NFS·MDS 삭제 시나리오 (try_step 2단계, Create 역순 MDS→NFS)
 delete_service_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   script_start_time=$(date +%s)
@@ -30,16 +166,16 @@ delete_service_resources() {
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
 
-  if ! cb_delete_guard_ids_section "-" "Management 리소스 삭제" \
-      "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" "Management 생성을 먼저 실행하세요."; then
-    cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_SERVICE" \
-      "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-    ceph_step_log_end
+  if ! cb_delete_guard_ids_section "Management 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" "Management 생성을 먼저 실행하세요." \
+      "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 
   ceph_step_source_try_step
 
+  # DELETE 1건 + daemons 폴링 ($1=ids 변수명 MGMT_*_SERVICE_NAME)
   _ceph_svc_delete_one() {
     local var_name="${1:?var name}"
     local resp rc msg svc_name http
@@ -121,9 +257,7 @@ delete_service_resources() {
     _nf_restore
     _emit_delete_result
 
-    if ! ceph_step_poll_until_absent "$resource_title" "$svc_name" \
-        "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
-        ceph_json_service_name_in_list_response; then
+    if ! _ceph_mgmt_poll_until_daemons_gone "$svc_name" "$resource_title"; then
       return 1
     fi
 
@@ -134,9 +268,9 @@ delete_service_resources() {
   echo "▶ ${CEPH_DELETE_TITLE_SERVICE} — ceph_delete_management.sh"
   ui_divider thick
   echo ""
-  cb_ids_print_delete_target_block "Management 블록" "$CEPH_IDS_SECTION_MARKER_MANAGEMENT"
+  cb_ids_print_delete_target_block "Management 블록" "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" \
+    "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
-  # Create 역순: MDS → NFS
   try_step "INT-CEPH-001" "MDS 서비스 삭제" _ceph_svc_delete_one MGMT_MDS_SERVICE_NAME
   try_step "INT-CEPH-001" "NFS 서비스 삭제" _ceph_svc_delete_one MGMT_NFS_SERVICE_NAME
 

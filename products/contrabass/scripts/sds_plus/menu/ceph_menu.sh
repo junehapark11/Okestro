@@ -9,10 +9,6 @@ fi
 CEPH_MENU_DIR="${CEPH_MENU_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 export CEPH_MENU_DIR
 
-# create 서브메뉴 [A] RGW 포트 조회
-# shellcheck source=/dev/null
-[[ -f "$CEPH_SCRIPT_DIR/ceph_rgw_ports.sh" ]] && source "$CEPH_SCRIPT_DIR/ceph_rgw_ports.sh"
-
 # cb_main 과 동일: 📍 제품 … ｜ 환경 … ｜ 화면명
 _ceph_menu_title_line() {
   local screen="$1"
@@ -46,22 +42,15 @@ _ceph_redraw_menu_prompt_after_invalid() {
   _ceph_redraw_prompt_lines 3
 }
 
-_ceph_press_enter() {
-  read -rp "Press Enter to continue... " _
+# 빈 입력·잘못된 입력 공통 처리
+_ceph_reject_menu_choice() {
+  echo "⚠️ 잘못된 입력입니다. ${1} 중에서 선택하세요."
+  sleep 1
+  _ceph_redraw_menu_prompt_after_invalid
 }
 
-_ceph_fetch_solution_version() {
-  if ! declare -f fetch_installed_solution_version &>/dev/null; then
-    local _ver_lib
-    _ver_lib="${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"
-    # shellcheck source=/dev/null
-    [[ -f "$_ver_lib/solution_version.sh" ]] && source "$_ver_lib/solution_version.sh"
-  fi
-  declare -f fetch_installed_solution_version &>/dev/null || return 1
-  local sv=""
-  sv="$(fetch_installed_solution_version CEPH 2>/dev/null || true)"
-  [[ -z "$sv" ]] && sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
-  [[ -n "$sv" ]] && printf '%s' "$sv"
+_ceph_press_enter() {
+  read -rp "Enter를 누르면 메뉴로 돌아갑니다... " _
 }
 
 _ceph_print_current_env() {
@@ -96,12 +85,6 @@ _ceph_print_current_env() {
     echo -e "${PURPLE}${_prov_disp}${NC}"
   else
     echo -e "${YELLOW:-}(not set)${NC}"
-  fi
-  printf '  • %-10s : ' "HOSTS"
-  if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
-    echo -e "${PURPLE}${CEPH_SELECTED_HOSTS}${NC}"
-  else
-    echo "(자동 배치 — 호스트 미지정)"
   fi
   printf '  • %-10s : ' "PREFIX"
   echo -e "${PURPLE}$(cb_res_prefix)${NC}"
@@ -138,16 +121,17 @@ _ceph_submenu_admin_dispatch() {
 # 리소스 생성·삭제 서브메뉴 (Contrabass cb_create_menu / cb_delete_menu 톤)
 _ceph_resource_submenu() {
   local mode="${1:-create}"
+  export CEPH_MENU_OWNS_ENTER=1
+  trap 'unset CEPH_MENU_OWNS_ENTER' RETURN
   local screen_label invalid_hint test_section_label
   if [[ "$mode" == create ]]; then
     screen_label="리소스 생성"
-    invalid_hint="0, 1~5, 9, A, 21, 22~24"
     test_section_label="생성 테스트 실행"
   else
     screen_label="리소스 삭제"
-    invalid_hint="0, 1~5, 9, 21, 22~24"
     test_section_label="삭제 테스트 실행"
   fi
+  invalid_hint="0, 1~5, 9, 21, 22~24"
 
   while true; do
     clear
@@ -158,23 +142,18 @@ _ceph_resource_submenu() {
     echo " ▶  실행할 작업을 선택하세요."
     ui_divider thin
     echo ""
-    echo " 🛠️ 관리 메뉴"
-    echo -e "  ${CYAN}[21]${NC} 환경 설정"
-    echo -e "  ${CYAN}[22]${NC} 저장된 리소스 ID 보기"
-    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
-    echo -e "  ${CYAN}[24]${NC} 로그 확인"
-    echo ""
     echo " 📋 ${test_section_label}"
     echo -e "  ${CYAN}[1]${NC} Cluster    - Replicated Pool / EC Profile / Erasure Pool"
     echo -e "  ${CYAN}[2]${NC} Management - NFS / MDS Service"
     echo -e "  ${CYAN}[3]${NC} Block      - RBD / Snapshot / NVMe-oF"
     echo -e "  ${CYAN}[4]${NC} Object     - RGW User / Role / Bucket"
     echo -e "  ${CYAN}[5]${NC} File       - CephFS / Subvolume / Snapshot"
-    if [[ "$mode" == create ]]; then
-      echo ""
-      echo " 🔧 디버그"
-      echo -e "  ${CYAN}[A]${NC} Check Ports — RGW 포트 조회 (테스트)"
-    fi
+    echo ""
+    echo " 🛠️ 관리 메뉴"
+    echo -e "  ${CYAN}[21]${NC} 환경 설정"
+    echo -e "  ${CYAN}[22]${NC} 저장된 리소스 ID 보기"
+    echo -e "  ${CYAN}[23]${NC} 리소스 ID 초기화"
+    echo -e "  ${CYAN}[24]${NC} 로그 확인"
     echo ""
     echo " 🔙 이동"
     echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
@@ -186,34 +165,12 @@ _ceph_resource_submenu() {
       _ceph_read_prompt "Select > " choice
       choice="${choice//[[:space:]]/}"
       echo ""
-      if [[ "$mode" == create ]]; then
-        case "$choice" in
-          0|1|2|3|4|5|9|21|22|23|24) break ;;
-          A|a) break ;;
-          *)
-            if [[ -z "$choice" ]]; then
-              echo "⚠️ 입력이 비어 있습니다. $invalid_hint 중에서 선택하세요."
-            else
-              echo "⚠️ 잘못된 입력입니다. $invalid_hint 중에서 선택하세요."
-            fi
-            sleep 1
-            _ceph_redraw_menu_prompt_after_invalid
-            ;;
-        esac
-      else
-        case "$choice" in
-          0|1|2|3|4|5|9|21|22|23|24) break ;;
-          *)
-            if [[ -z "$choice" ]]; then
-              echo "⚠️ 입력이 비어 있습니다. $invalid_hint 중에서 선택하세요."
-            else
-              echo "⚠️ 잘못된 입력입니다. $invalid_hint 중에서 선택하세요."
-            fi
-            sleep 1
-            _ceph_redraw_menu_prompt_after_invalid
-            ;;
-        esac
-      fi
+      case "$choice" in
+        0|1|2|3|4|5|9|21|22|23|24) break ;;
+        *)
+          _ceph_reject_menu_choice "$invalid_hint"
+          ;;
+      esac
     done
 
     case "$choice" in
@@ -226,8 +183,13 @@ _ceph_resource_submenu() {
         _ceph_press_enter
         ;;
       3)
-        if [[ "$mode" == create ]]; then create_block_resources; else delete_block_resources; fi
-        _ceph_press_enter
+        local _ceph_block_rc=0
+        if [[ "$mode" == create ]]; then
+          create_block_resources; _ceph_block_rc=$?
+        else
+          delete_block_resources; _ceph_block_rc=$?
+        fi
+        [[ $_ceph_block_rc -eq 2 ]] || _ceph_press_enter
         ;;
       4)
         if [[ "$mode" == create ]]; then create_object_resources; else delete_object_resources; fi
@@ -235,11 +197,6 @@ _ceph_resource_submenu() {
         ;;
       5)
         if [[ "$mode" == create ]]; then create_file_resources; else delete_file_resources; fi
-        _ceph_press_enter
-        ;;
-      A|a)
-        [[ "$mode" != create ]] && continue
-        check_rgw_ports
         _ceph_press_enter
         ;;
       21|22|23|24)

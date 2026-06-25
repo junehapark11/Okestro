@@ -647,8 +647,9 @@ cb_step_emit_poll_wait_line() {
 _cb_step_emit_poll_target_reached() {
   local st="${1:-?}" el="${2:-0}"
   local -i _pad="${CB_STEP_POLL_PROGRESS_INDENT:-${CB_STEP_POLL_INDENT:-0}}"
+  local _reach="${CB_STEP_POLL_TARGET_REACHED- reached}"
 
-  printf '%*s✔  %s reached (%ds)\n' "$_pad" "" "$st" "$el"
+  printf '%*s✔  %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
   _CB_POLL_EMITTED_REACHED=1
 }
 
@@ -813,11 +814,11 @@ _cb_step_poll_resolve_title() {
   printf '%s' "$title"
 }
 
-# 폴링 시작 ⏳ 헤더·선택 Name 줄 출력.
+# 폴링 시작 ⏳ 헤더·선택 Name 줄 출력 ($4=interval — 호출 호환용, 헤더 미표시).
 _cb_step_poll_print_header() {
-  local indent="$1" title="$2" max_sec="$3" interval="$4" instance_name="$5"
+  local indent="$1" title="$2" max_sec="$3" interval="${4:-}" instance_name="$5"
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-  printf '%*s⏳ %s (max %ds, every %ds)\n' "$indent" "" "$title" "$max_sec" "$interval"
+  printf '%*s⏳ %s (max %ds)\n' "$indent" "" "$title" "$max_sec"
   if [[ "${CB_STEP_POLL_SUPPRESS_INSTANCE_NAME:-}" != "1" && -n "$instance_name" ]]; then
     printf '%*s   %-*s : %s\n' "$indent" "" "$lw" "Name" "$instance_name"
   fi
@@ -1100,7 +1101,9 @@ cb_step_skip_here() {
 # 필수 ID env 없음 SKIP ($1=변수명, $2=Action, $3=Note).
 cb_step_skip_missing_id_here() {
   local _var="$1" _action="${2:-삭제 생략}"
-  local _note="${3:-생성 단계 실패 또는 ids.contrabass.env 미저장 가능}"
+  local _ids_name _note
+  _ids_name="$(basename "${IDS_FILE:-${CEPH_IDS_FILE:-ids.env}}")"
+  _note="${3:-생성 단계 실패 또는 ${_ids_name} 미저장 가능}"
   cb_step_skip_here "Cause" "${_var} 없음" "Action" "$_action" "Note" "$_note"
 }
 
@@ -1117,22 +1120,28 @@ cb_step_skip_resource_not_found_here() {
 # legacy delete: total/skip 증가 후 SKIP (호출 스크립트에 total·skip 변수 필요).
 cb_delete_skip_missing_id() {
   local tc="${1:--}" title="$2" var="$3" action="${4:-삭제 생략}"
-  local note="${5:-생성 단계 실패 또는 ids.contrabass.env 미저장 가능}"
+  local _ids_name note
+  _ids_name="$(basename "${IDS_FILE:-${CEPH_IDS_FILE:-ids.env}}")"
+  note="${5:-생성 단계 실패 또는 ${_ids_name} 미저장 가능}"
   ((total++))
   ((skip++))
   cb_step_skip "$tc" "$title" "Cause" "${var} 없음" "Action" "$action" "Note" "$note"
   unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
 }
 
-# ids 파일/블록 없음 — 시나리오 SKIP (호출 스크립트에 total·skip 변수 필요).
-cb_delete_skip_no_ids() {
-  local tc="${1:--}" title="$2" cause="$3" hint="$4"
-  ((total++))
-  ((skip++))
-  cb_step_skip "$tc" "$title" \
-    "Cause" "$cause" "Action" "삭제 테스트 미실행" \
-    "File" "$(basename "${IDS_FILE:-ids.contrabass.env}")" "Hint" "$hint"
-  unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
+# ids 섹션 없음 등 — 삭제 시나리오 중단 UI (guard·Octavia LB preflight 동일 형식)
+cb_delete_abort_no_ids() {
+  local title="${1:?title}" cause="${2:?cause}" action="${3:-}"
+  : "${RED:=}" "${NC:=}"
+  echo ""
+  ui_divider double
+  echo -e "${RED}⛔ ${title}를 중단합니다.${NC}"
+  ui_divider double
+  echo ""
+  echo "   원인: ${cause}"
+  [[ -n "$action" ]] && echo "   조치: ${action}"
+  echo ""
+  return 1
 }
 
 # try_step 컨텍스트로 cb_step_fail_return_code.

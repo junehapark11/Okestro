@@ -78,6 +78,17 @@ _cb_ids_env_message_pause() {
   sleep "${CB_IDS_ENV_MESSAGE_PAUSE_SEC:-1.5}"
 }
 
+_cb_ids_env_redraw_prompt_lines() {
+  local n="${1:-2}"
+  printf '\033[%dA\r\033[0J' "$n"
+}
+
+_cb_ids_env_reject_clear_confirm() {
+  echo "⚠️ 잘못된 입력입니다. y 또는 n을 입력하세요."
+  sleep 0.9
+  _cb_ids_env_redraw_prompt_lines 2
+}
+
 _cb_ids_env_show_menu_hint() {
   case "${1:?filename}" in
     ids.ceph.env) printf '%s' '[22] 저장된 리소스 ID 보기' ;;
@@ -230,13 +241,11 @@ cb_ids_env_clear() {
       _clear_rc=1
       break
     else
-      echo "❌ 잘못된 입력입니다. y 또는 n을 입력하세요."
-      sleep 0.9
+      _cb_ids_env_reject_clear_confirm
     fi
   done
 
   echo ""
-  ui_divider thin
   _cb_ids_env_message_pause
   return $_clear_rc
 }

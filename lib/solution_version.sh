@@ -1,17 +1,14 @@
 #!/bin/bash
-# lib/solution_version.sh — BootFactory 설치 솔루션 API에서 버전 조회 (cb, vl 공용)
-# GET {BF_BASE}/api/solution/installed → data[] 중 solutionType 일치 항목의 .version
-# 의존: curl (CURL_PATH), jq (JQ_CMD / JQ_PATH / PATH)
-#
-# 환경: BF_DOMAIN(권장) 또는 DOMAIN(BF_DOMAIN 미설정 시 .../v1 → .../v1/bootfactory 파생),
-#       ACCESS_TOKEN 또는 AUTH_COOKIE, PROJECT_ID(선택)
+# BootFactory GET /api/solution/installed — 설치 솔루션 버전 조회 (cb·vl 공용)
+# 필요 env: BF_DOMAIN 또는 DOMAIN, ACCESS_TOKEN 또는 AUTH_COOKIE · 의존: curl, jq
 
+# 중복 source 방지
 if [[ "${LIB_SOLUTION_VERSION_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export LIB_SOLUTION_VERSION_LOADED="true"
 
-# DOMAIN에서 .../v1 베이스 추출 (products/contrabass/config/env_setup.sh get_domain_base 와 동일)
+# DOMAIN에서 /v1 베이스 URL 추출
 _sv_get_domain_base() {
   local domain="$1"
   if [[ -n "$domain" && "$domain" == *"/v1/"* ]]; then
@@ -21,7 +18,7 @@ _sv_get_domain_base() {
   fi
 }
 
-# BootFactory API 베이스 URL (끝 슬래시 없음)
+# BootFactory API 베이스 URL 반환 (끝 슬래시 없음)
 sv_resolve_bf_api_base() {
   local bf="${BF_DOMAIN:-}"
   if [[ -n "$bf" ]]; then
@@ -37,6 +34,7 @@ sv_resolve_bf_api_base() {
   return 1
 }
 
+# jq 실행 경로 반환
 _sv_jq_cmd() {
   if [[ -n "${JQ_CMD:-}" ]]; then
     echo "$JQ_CMD"
@@ -47,6 +45,7 @@ _sv_jq_cmd() {
   fi
 }
 
+# TOKEN_ENV_FILE·ENV_FILE에서 인증 변수 갱신
 _sv_sync_auth_env_from_file() {
   if declare -f reload_token_env &>/dev/null; then
     reload_token_env 2>/dev/null || true
@@ -62,9 +61,7 @@ _sv_sync_auth_env_from_file() {
   done
 }
 
-# 설치 솔루션 목록에서 지정 타입의 버전 문자열을 stdout에 출력
-# 인자: [solution_type] — 기본 CONTRABASS
-# 성공 시 0, 못 찾거나 호출 불가 시 1
+# solution_type(CONTRABASS|VIOLA|OKESTRO_CEPH)에 해당하는 version을 stdout 출력
 fetch_installed_solution_version() {
   local solution_type="${1:-CONTRABASS}"
   local bf_base
@@ -79,6 +76,7 @@ fetch_installed_solution_version() {
     return 1
   fi
 
+  # GET /api/solution/installed
   local url="${bf_base%/}/api/solution/installed"
   local curl_bin="${CURL_PATH:-curl}"
   local -a opts=(-ks)
@@ -91,15 +89,15 @@ fetch_installed_solution_version() {
   resp=$("$curl_bin" "${opts[@]}" -X GET "$url" 2>/dev/null) || return 1
   [[ -z "$resp" ]] && return 1
 
+  # 응답 returnCode 검증
   local jq_c
   jq_c=$(_sv_jq_cmd)
   local rc
-  # 일부 응답은 returnCode 대신 code/status, 숫자/문자 혼용
   rc=$(echo "$resp" | "$jq_c" -r '(.returnCode // .code // .status // empty) | if . == null then empty elif type == "number" then tostring else . end' 2>/dev/null)
-  [[ "$rc" != "200" && "$rc" != "201" ]] && return 1
+  [[ "$rc" != "200" && "$rc" != "201" && "$rc" != "OK" ]] && return 1
 
+  # data[]에서 solution_type 일치 항목의 version 추출
   local ver
-  # .data가 배열이 아니라 단일 객체인 경우(레거시/게이트웨이)도 처리, solutionType 대소문자 무시
   ver=$(echo "$resp" | "$jq_c" -r --arg st "$solution_type" '
     .data as $d |
     (
@@ -107,7 +105,7 @@ fetch_installed_solution_version() {
       elif ($d | type) == "object" and (($d | has("solutionType")) or ($d | has("type"))) then [$d]
       else [] end
     )[]
-    | select((.solutionType // .type // "") | test("^" + $st + "$"; "i"))
+    | select((.solutionType // .type // "") == $st)
     | .version // empty
   ' 2>/dev/null | head -1)
 

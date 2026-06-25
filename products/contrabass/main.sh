@@ -127,12 +127,24 @@ _cb_contrabass_resource_wizard_step_header() {
   local n="$1"
   local title="$2"
   shift 2
-  : "${BLUE:=}" "${YELLOW:=}" "${NC:=}"
-  local _guide="${BLUE}"
-  if [[ "${1:-}" == "--yellow-guides" ]]; then
-    shift
-    _guide="${YELLOW}"
-  fi
+  : "${BLUE:=}" "${PURPLE:=}" "${YELLOW:=}" "${NC:=}"
+  local _guide="${BLUE}" current_value=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --current-value)
+        current_value="$2"
+        shift 2
+        ;;
+      --yellow-guides)
+        _guide="${YELLOW}"
+        shift
+        break
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
   echo ""
   echo ""
   echo "❯❯❯❯ 테스트 수행에 사용할 환경 정보를 선택합니다."
@@ -145,6 +157,11 @@ _cb_contrabass_resource_wizard_step_header() {
     ui_divider thin
   fi
   echo "📝 ${title}"
+  if [[ -n "$current_value" ]]; then
+    echo ""
+    printf '   현재 값: '
+    echo -e "${PURPLE}${current_value}${NC}"
+  fi
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
   fi
@@ -158,26 +175,22 @@ _cb_contrabass_resource_wizard_step_header() {
   fi
 }
 
-# Prefix 위저드 [5/5]·[3/3] — clear + 헤더 + 가이드
-_cb_res_prefix_wizard_guides=(
-  "테스트 수행 시 생성되는 리소스 이름 앞에 붙는 값을 설정합니다."
-  "테스트 리소스 식별을 위해 고유한 값을 사용하는 것을 권장합니다."
-  "(예: bqa, bqa305, oke306)"
-)
-
+# Prefix 위저드 [5/5]·[2/2] — clear + 헤더 + 가이드
 _cb_contrabass_wizard_prefix_screen() {
   _cb_contrabass_select_screen
-  _cb_contrabass_env_breadcrumb_line "테스트 환경"
-  _cb_contrabass_resource_wizard_step_header "5" "리소스 이름 Prefix" --yellow-guides \
-    "${_cb_res_prefix_wizard_guides[@]}"
+  _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+  _cb_contrabass_resource_wizard_step_header "5" "리소스 이름 Prefix 설정" \
+    --current-value "$(_cb_res_prefix_effective)"
+  _cb_print_res_prefix_guides
 }
 
 _cb_ceph_wizard_prefix_screen() {
   clear
   print_header
   _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
-  _cb_ceph_resource_wizard_step_header "3" "리소스 이름 Prefix" --yellow-guides \
-    "${_cb_res_prefix_wizard_guides[@]}"
+  _cb_ceph_resource_wizard_step_header "2" "리소스 이름 Prefix 설정" \
+    --current-value "$(_cb_res_prefix_effective)"
+  _cb_print_res_prefix_guides
 }
 
 # Contrabass 선택 단계 공통 화면 초기화
@@ -207,7 +220,7 @@ _run_contrabass_select_wizard() {
   local pvr=0 prc=0 img_rc=0 vt_rc=0 prefix_rc=0
   while true; do
     _cb_contrabass_select_screen
-    _cb_contrabass_env_breadcrumb_line "테스트 환경"
+    _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
     _cb_contrabass_resource_wizard_step_header "1" "공급자 선택"
     select_contrabass_provider
     pvr=$?
@@ -236,7 +249,7 @@ _run_contrabass_select_wizard() {
     while true; do
       if [[ $_cb_wizard_skip_project -eq 0 ]]; then
         _cb_contrabass_select_screen
-        _cb_contrabass_env_breadcrumb_line "테스트 환경"
+        _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
         _cb_contrabass_resource_wizard_step_header "2" "프로젝트 선택"
         select_contrabass_project
         prc=$?
@@ -266,7 +279,7 @@ _run_contrabass_select_wizard() {
 
       if [[ $_cb_wizard_skip_to_vol_type -eq 0 ]]; then
       _cb_contrabass_select_screen
-      _cb_contrabass_env_breadcrumb_line "테스트 환경"
+      _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
       _cb_contrabass_resource_wizard_step_header "3" "이미지 선택"
       select_contrabass_image
       img_rc=$?
@@ -298,7 +311,7 @@ _run_contrabass_select_wizard() {
       : "${JQ_CMD:=jq}"
 
       _cb_contrabass_select_screen
-      _cb_contrabass_env_breadcrumb_line "테스트 환경"
+      _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
       _cb_contrabass_resource_wizard_step_header "4" "볼륨 타입 선택" --yellow-guides \
         "⚠️ 고객 지정 볼륨 타입을 사용해야 하는 경우에만 선택합니다." \
         "그렇지 않으면 [n] 또는 Enter로 미지정할 수 있습니다." \
@@ -393,7 +406,7 @@ _cb_run_contrabass_resource_wizard_from_env_menu() {
         continue
       fi
       if [[ $_confirm_rc -eq 0 ]]; then
-        _cb_contrabass_mark_tier2_synced || true
+        _cb_mark_tier2_synced "CB_TIER2_SYNC_AUTH" || true
       fi
       return 0
     elif [[ $_wiz_rc -eq 2 ]]; then
@@ -434,24 +447,41 @@ _cb_ceph_resource_wizard_step_header() {
   local n="$1"
   local title="$2"
   shift 2
-  : "${YELLOW:=}" "${NC:=}"
-  local _guide=""
-  if [[ "${1:-}" == "--yellow-guides" ]]; then
-    shift
-    _guide="${YELLOW}"
-  fi
+  : "${PURPLE:=}" "${YELLOW:=}" "${NC:=}"
+  local _guide="" current_value=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --current-value)
+        current_value="$2"
+        shift 2
+        ;;
+      --yellow-guides)
+        _guide="${YELLOW}"
+        shift
+        break
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
   echo ""
   echo ""
   echo "❯❯❯❯ 테스트 수행에 사용할 환경 정보를 선택합니다."
   echo ""
   _cb_ceph_print_wizard_api_lines
   echo ""
-  echo "📊 진행률: [${n}/3]"
+  echo "📊 진행률: [${n}/2]"
   echo ""
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
   fi
   echo "📝 ${title}"
+  if [[ -n "$current_value" ]]; then
+    echo ""
+    printf '   현재 값: '
+    echo -e "${PURPLE}${current_value}${NC}"
+  fi
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
   fi
@@ -465,7 +495,7 @@ _cb_ceph_resource_wizard_step_header() {
   fi
 }
 
-# CEPH 1/3~3/3 Provider·호스트·Prefix 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
+# CEPH 1/2~2/2 Provider·Prefix 위저드 (0=성공, 1=실패, 2=취소·허브, 3=API→허브)
 _run_ceph_select_wizard() {
   export CEPH_ROOT="$PROJECT_ROOT"
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -480,10 +510,8 @@ _run_ceph_select_wizard() {
   source "$CB_MENU_DIR/cb_select_http.inc.sh"
   # shellcheck source=/dev/null
   source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_provider.sh"
-  # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_host.sh"
 
-  local pvr=0 hsr=0 prefix_rc=0
+  local pvr=0 prefix_rc=0
   while true; do
     while true; do
       clear
@@ -523,56 +551,25 @@ _run_ceph_select_wizard() {
       break
     fi
 
-    while true; do
-      clear
-      print_header
-      _env_setup_breadcrumb_line "CEPH (SDS+)" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
-      _cb_ceph_resource_wizard_step_header "2" "호스트 선택"
-      select_ceph_hosts
-      hsr=$?
-      if [[ $hsr -eq 4 ]]; then
-        continue 2
-      fi
-      if [[ $hsr -eq 2 || $hsr -eq 3 ]]; then
-        break 2
-      fi
-      if [[ $hsr -ne 0 ]]; then
-        echo "❌ 호스트 선택이 필요합니다."
-        read -rp "Press Enter to continue..." _
-        _abort_contrabass_after_token_daemon
-        break 2
-      fi
-      if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
-        _write_env_vars_flush CEPH_SELECTED_HOSTS "$CEPH_SELECTED_HOSTS"
-      else
-        _upsert_env_var_in_file "$ENV_FILE" "CEPH_SELECTED_HOSTS" "" "false" || return 1
-        # shellcheck source=/dev/null
-        source "$ENV_FILE"
-        export CEPH_SELECTED_HOSTS=""
-      fi
-
-      _cb_prompt_res_prefix_to_env "호스트 선택으로 돌아가기" "_cb_ceph_wizard_prefix_screen"
-      prefix_rc=$?
-      if [[ $prefix_rc -eq 2 ]]; then
-        continue
-      fi
-      if [[ $prefix_rc -eq 5 ]]; then
-        break 2
-      fi
-      if [[ $prefix_rc -ne 0 ]]; then
-        _abort_contrabass_after_token_daemon
-        break 2
-      fi
+    _cb_prompt_res_prefix_to_env "공급자 선택으로 돌아가기" "_cb_ceph_wizard_prefix_screen"
+    prefix_rc=$?
+    if [[ $prefix_rc -eq 2 ]]; then
+      continue
+    fi
+    if [[ $prefix_rc -eq 5 ]]; then
       break
-    done
-
+    fi
+    if [[ $prefix_rc -ne 0 ]]; then
+      _abort_contrabass_after_token_daemon
+      break
+    fi
     break
   done
 
-  if [[ $pvr -eq 2 || $pvr -eq 3 || $hsr -eq 2 || $hsr -eq 3 || ${prefix_rc:-0} -eq 5 ]]; then
+  if [[ $pvr -eq 2 || $pvr -eq 3 || ${prefix_rc:-0} -eq 5 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 || $hsr -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
+  if [[ $pvr -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
     return 1
   fi
   return 0
@@ -599,7 +596,7 @@ _cb_run_ceph_resource_wizard_from_env_menu() {
         continue
       fi
       if [[ $_confirm_rc -eq 0 ]]; then
-        _cb_ceph_mark_tier2_synced || true
+        _cb_mark_tier2_synced "CEPH_TIER2_SYNC_AUTH" || true
       fi
       return 0
     elif [[ $_wiz_rc -eq 2 ]]; then
@@ -816,7 +813,7 @@ while true; do
               _cb_prompt_validate_missing "테스트 환경" "테스트 환경 설정을 완료한 후 다시 시도하세요."
               continue
             fi
-            if ! _cb_ceph_prompt_tier2_resync_if_needed; then
+            if ! _cb_prompt_tier2_resync_if_needed ceph; then
               continue
             fi
             break
@@ -830,7 +827,7 @@ while true; do
             _cb_prompt_validate_missing "테스트 환경" "테스트 환경 설정을 완료한 후 다시 시도하세요."
             continue
           fi
-          if ! _cb_contrabass_prompt_tier2_resync_if_needed; then
+          if ! _cb_prompt_tier2_resync_if_needed contrabass; then
             continue
           fi
           break

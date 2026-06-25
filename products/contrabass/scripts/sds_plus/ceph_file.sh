@@ -358,9 +358,10 @@ delete_file_resources() {
   ceph_step_log_begin "$LOG_FILE"
 
   local total=0 success=0 fail=0 skip=0
-  if ! cb_delete_guard_ids_section "-" "File 리소스 삭제" \
-      "$CEPH_IDS_SECTION_MARKER_FILE" "File 생성을 먼저 실행하세요."; then
-    ceph_step_log_end
+  if ! cb_delete_guard_ids_section "File 리소스 삭제" \
+      "$CEPH_IDS_SECTION_MARKER_FILE" "File 생성을 먼저 실행하세요." \
+      "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
+    cb_step_log_finish_on_abort
     return 0
   fi
 

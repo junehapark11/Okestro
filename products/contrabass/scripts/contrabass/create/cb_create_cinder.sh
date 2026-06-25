@@ -87,7 +87,7 @@ _cinder_poll_volume_until_status() {
   local status="" _i elapsed=0
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
-  echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 상태 대기} (max ${max_sec}s, every ${interval}s)"
+  echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 상태 대기} (max ${max_sec}s)"
   printf '   %-*s : %s\n' "$lw" "Volume ID" "$vid"
 
   cb_step_poll_progress_init
@@ -121,7 +121,7 @@ _cinder_poll_volume_in_use_after_attach() {
   max_sec=$((max_attempts * interval))
   local status="" _i elapsed=0
 
-  echo "⏳ 연결 수락 · in-use 대기 (max ${max_sec}s, every ${interval}s)"
+  echo "⏳ 연결 수락 · in-use 대기 (max ${max_sec}s)"
   cb_step_poll_progress_init
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
@@ -152,7 +152,7 @@ _cinder_poll_snapshot_until_available() {
   max_sec=$((max_attempts * interval))
   local status="" _i elapsed=0
 
-  echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기} (max ${max_sec}s, every ${interval}s)"
+  echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기} (max ${max_sec}s)"
   cb_step_poll_progress_init
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
