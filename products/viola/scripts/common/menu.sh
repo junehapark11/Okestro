@@ -131,6 +131,18 @@ _vl_fetch_solution_version_string() {
 	declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
 	if declare -f fetch_installed_solution_version &>/dev/null; then
 		v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
+		# 조회 실패 + 토큰 모드면 ensure_valid_token(갱신→실패 시 재발급) 후 1회 재조회 (콘트라베이스 cb_main 동일)
+		if [[ -z "$v" && -n "${ACCESS_TOKEN:-}" ]] \
+			&& ! { declare -f portal_cookie_auth_active &>/dev/null && portal_cookie_auth_active; }; then
+			local _vl_token_cli="${TOKEN_CLI:-${_lib}/token_cli.sh}"
+			if [[ -f "$_vl_token_cli" ]]; then
+				TOKEN_QUIET=1 TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${__MENU_ROOT}/config/env.sh}" \
+					TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" \
+					bash "$_vl_token_cli" ensure_valid_token >/dev/null 2>&1 || true
+				declare -f reload_token_env &>/dev/null && reload_token_env 2>/dev/null || true
+				v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
+			fi
+		fi
 	fi
 	[[ -z "$v" ]] && v="(조회 실패)"
 	printf '%s' "$v"
