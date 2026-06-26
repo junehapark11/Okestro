@@ -113,7 +113,7 @@ get_scenario_script_and_func() {
         6)  [[ "$mode" == "create" ]] && echo "scenario_6_create.sh scenario_6_service_mesh_create"       || echo "scenario_6_delete.sh scenario_6_service_mesh_delete" ;;
         9)  [[ "$mode" == "create" ]] && echo "scenario_9_create.sh scenario_9_mariadb_helm_create"     || echo "scenario_9_delete.sh scenario_9_mariadb_helm_delete" ;;
         10) [[ "$mode" == "create" ]] && echo "scenario_10_create.sh scenario_10_gpu_pod_load_create"    || echo "scenario_10_delete.sh scenario_10_gpu_pod_load_delete" ;;
-        11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_csi_mariadb_create"      || echo "scenario_11_delete.sh scenario_11_nfs_mariadb_delete" ;;
+        11) [[ "$mode" == "create" ]] && echo "scenario_11_create.sh scenario_11_csi_mariadb_create"      || echo "scenario_11_delete.sh scenario_11_csi_mariadb_delete" ;;
 		abn) [[ "$mode" == "create" ]] && echo "scenario_abn_create.sh scenario_90_abnormal_dataset_create" || echo "scenario_abn_delete.sh scenario_90_abnormal_dataset_delete" ;;
         *)  echo "" ;;
     esac

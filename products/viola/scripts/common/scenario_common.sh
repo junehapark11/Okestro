@@ -355,6 +355,144 @@ finish_scenario_with_logging() {
 # StorageClass / PVC 공통 (scen9·scen11·all delete)
 # =============================================================================
 
+_viola_api_http_ok() {
+    [[ "$1" =~ ^(200|201|202)$ ]]
+}
+
+_viola_api_response_ok() {
+    _viola_api_http_ok "$1" && [[ "$(echo "$2" | jq -r '.success // empty' 2>/dev/null)" == "true" ]]
+}
+
+# StorageClass 목록 조회 → 선택 (s9: simple+PV/PVC 옵션, s11: full 테이블)
+# 인자: display_mode(simple|full) allow_static_pvc(0|1) static_pvc_label sc_detail_level(brief|full)
+# 반환: 0=선택 완료(SC 설정 또는 s9 static PVC 경로), 1=실패/취소
+viola_interactive_select_storageclass() {
+    local display_mode="${1:-simple}"
+    local allow_static_pvc="${2:-0}"
+    local static_pvc_label="${3:-}"
+    local sc_detail_level="${4:-brief}"
+
+    if ! declare -f print_storageclass_details_from_body >/dev/null 2>&1; then
+        # shellcheck source=/dev/null
+        source "$PROJECT_ROOT/scripts/common/vl_get_resource_details.sh"
+    fi
+
+    local list_resp lcode lbody
+    list_resp=$(api_get_with_status "/multi-cluster/storage-class" "StorageClass 목록 조회")
+    parse_api_response "$list_resp"
+    lcode="$API_PARSE_HTTP_CODE"
+    lbody="$API_PARSE_RESPONSE_BODY"
+
+    local -a sc_names=()
+    local idx=0
+
+    if _viola_api_response_ok "$lcode" "$lbody"; then
+        local names_tsv
+        if [[ "$display_mode" == "full" ]]; then
+            names_tsv=$(echo "$lbody" | jq -r '
+                (.data // [])
+                | to_entries[]
+                | [(.key|tostring), (.value.name // "-"), (.value.provisioner // "-"), (.value.clusterName // "-"), (.value.reclaimPolicy // "-"), (.value.volumeBindingMode // "-")]
+                | @tsv' 2>/dev/null)
+            if [[ -n "$names_tsv" ]]; then
+                echo ""
+                echo "  📋 StorageClass 목록 (API 응답 전체):"
+                printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s\n" "#" "NAME" "PROVISIONER" "CLUSTER" "RECLAIM" "BINDING"
+                printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s\n" "---" "--------------------------------" "------------------------" "----------------" "----------" "------------"
+                while IFS=$'\t' read -r _i n p c r v; do
+                    sc_names+=("$n")
+                    printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s\n" "$((idx+1))" "$n" "$p" "$c" "$r" "$v"
+                    idx=$((idx + 1))
+                done <<< "$names_tsv"
+            fi
+        else
+            names_tsv=$(echo "$lbody" | jq -r '
+                (.data // [])
+                | to_entries[]
+                | [(.key|tostring), (.value.name // "-")]
+                | @tsv' 2>/dev/null)
+            if [[ -n "$names_tsv" ]]; then
+                echo ""
+                echo "  📋 StorageClass 목록:"
+                while IFS=$'\t' read -r _i n; do
+                    sc_names+=("$n")
+                    printf "     %-3s  %s\n" "$((idx+1))" "$n"
+                    idx=$((idx + 1))
+                done <<< "$names_tsv"
+            fi
+        fi
+    else
+        echo "  ⚠️  StorageClass 목록 조회 실패 (HTTP $lcode)"
+    fi
+
+    if [[ "$allow_static_pvc" == 1 ]]; then
+        echo ""
+        if (( idx > 0 )); then
+            echo "  ➜ 1: 기존 StorageClass 사용"
+        fi
+        echo "  ➜ 2: StorageClass 없이 PV/PVC 생성하여 사용 (${static_pvc_label})"
+        echo ""
+        local _choice=""
+        if (( idx > 0 )); then
+            read -r -p "  ➜ 선택 (1-2): " _choice
+        else
+            echo "  ℹ️  사용 가능한 StorageClass가 없습니다. PV/PVC 경로(2)만 선택할 수 있습니다."
+            _choice=2
+        fi
+        echo ""
+        if [[ "$_choice" == "2" ]]; then
+            return 0
+        fi
+        if [[ "$_choice" != "1" ]]; then
+            return 1
+        fi
+        if (( idx == 0 )); then
+            return 1
+        fi
+        if (( idx == 1 )); then
+            export STORAGE_CLASS_NAME="${sc_names[0]}"
+        else
+            read -r -p "  ➜ StorageClass 번호 선택 (1-$idx): " _sel
+            if [[ "$_sel" =~ ^[0-9]+$ ]] && (( _sel >= 1 && _sel <= idx )); then
+                export STORAGE_CLASS_NAME="${sc_names[$((_sel - 1))]}"
+            else
+                return 1
+            fi
+        fi
+    else
+        if (( idx == 0 )); then
+            echo "  ⚠️  StorageClass 목록이 비어 있습니다 (.data 없음)."
+            echo ""
+            return 1
+        fi
+        echo ""
+        read -r -p "  ➜ 참조할 StorageClass 번호 선택 (1-$idx): " _sel
+        echo ""
+        if [[ "$_sel" =~ ^[0-9]+$ ]] && (( _sel >= 1 && _sel <= idx )); then
+            export STORAGE_CLASS_NAME="${sc_names[$((_sel - 1))]}"
+        fi
+    fi
+
+    if [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
+        echo "  🔍 선택된 StorageClass '${STORAGE_CLASS_NAME}' 상세 조회..."
+        local detail dbody dcode
+        detail=$(api_get_with_status "/storage-class/$STORAGE_CLASS_NAME" "StorageClass 상세 조회")
+        parse_api_response "$detail"
+        dbody="$API_PARSE_RESPONSE_BODY"
+        dcode="$API_PARSE_HTTP_CODE"
+        if _viola_api_response_ok "$dcode" "$dbody"; then
+            print_storageclass_details_from_body "$dbody" "$sc_detail_level"
+        else
+            echo "    ⚠️  StorageClass 상세 GET 실패 (HTTP $dcode)"
+        fi
+        echo ""
+        return 0
+    fi
+
+    echo ""
+    return 1
+}
+
 storageclass_fetch_pvcs() {
     local storage_class_name="$1"
     local step_label="${2:-StorageClass PVC 목록 조회}"
@@ -456,5 +594,84 @@ storage_wait_pvc_released_from_storageclass() {
         ((attempt++))
     done
     echo "  ⚠️ PVC가 Bound 상태를 유지합니다(status=$last_status). PV 상태 확인 후, 수동 삭제 시도해주세요."
+    return 1
+}
+
+# Helm Catalog Deploy DELETE/GET 경로 (scen9 create·delete와 동일)
+viola_catalog_deploy_helm_endpoint() {
+    local deploy_name="$1"
+    echo "/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/${deploy_name}?deployType=helm"
+}
+
+# StorageClass PVC 목록 본문에서 s9/s11 소유 PVC(+s9는 Bound PV) 삭제 — process substitution (카운터 반영)
+# 설정: VIOLA_SC_PVC_MATCH_COUNT, VIOLA_SC_PVC_DELETE_SUCCESSES
+viola_delete_owned_pvcs_from_sc_body() {
+    local storage_class_name="$1"
+    local scenario="$2"
+    local pvc_body="$3"
+
+    VIOLA_SC_PVC_MATCH_COUNT=0
+    VIOLA_SC_PVC_STEP_SUCCESSES=0
+
+    while read -r item; do
+        [[ -z "$item" ]] && continue
+        local pvc_name pv_name pvc_display pv_display _b
+        pvc_name=$(echo "$item" | jq -r '.name')
+        pv_name=$(echo "$item" | jq -r '.persistentVolume')
+        storage_pvc_is_owned_from_ids "$pvc_name" "$scenario" || continue
+        VIOLA_SC_PVC_MATCH_COUNT=$((VIOLA_SC_PVC_MATCH_COUNT + 1))
+
+        case "$scenario" in
+            s9)
+                pvc_display="  4-2. [AT-VLA-S09-021] PVC 삭제 ($pvc_name)"
+                pv_display="  4-3. [AT-VLA-S09-022] PV 삭제 ($pv_name)"
+                ;;
+            s11)
+                pvc_display="8. PVC 삭제 ($pvc_name) (delete)"
+                ;;
+            *)
+                pvc_display="PVC 삭제 ($pvc_name)"
+                ;;
+        esac
+
+        echo "   · pvc=$pvc_name, pv=$pv_name"
+        _b=$success_count
+        viola_delete_step_tracked "$pvc_display" "PVC" "$pvc_name" \
+            "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "" "" "true" "true"
+        (( success_count > _b )) && VIOLA_SC_PVC_STEP_SUCCESSES=$((VIOLA_SC_PVC_STEP_SUCCESSES + 1))
+        echo ""
+        storage_wait_pvc_released_from_storageclass "$storage_class_name" "$pvc_name" \
+            "${S9_SC_PVC_WAIT_MAX:-5}" "${S9_SC_PVC_WAIT_SEC:-30}" || true
+
+        if [[ "$scenario" == "s9" ]] && storage_pvc_should_delete_bound_pv "s9" \
+            && [[ -n "$pv_name" && "$pv_name" != "null" ]]; then
+            viola_delete_step_tracked "$pv_display" "PV" "$pv_name" \
+                "/persistentvolumes/$pv_name" "" "" "true" "true"
+        fi
+    done < <(echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null)
+}
+
+# StorageClass PVC 목록 GET + step 기록. 성공 시 본문을 stdout
+viola_storageclass_pvc_list_get() {
+    local storage_class_name="$1"
+    local step_name="$2"
+    ((step_count++))
+    vl_log_step_begin "$step_name"
+    local pvc_list_resp
+    pvc_list_resp=$(storageclass_fetch_pvcs "$storage_class_name" "$step_name")
+    parse_api_response "$pvc_list_resp"
+    local pvc_http="$API_PARSE_HTTP_CODE"
+    local pvc_body="$API_PARSE_RESPONSE_BODY"
+    if _viola_api_response_ok "$pvc_http" "$pvc_body"; then
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pvc_http" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        vl_log_delete_step_pass "$step_name"
+        ((success_count++))
+        echo "$pvc_body"
+        return 0
+    fi
+    record_failure "$step_name" "$pvc_http" "$pvc_body"
+    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pvc_http" "$pvc_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    vl_log_delete_step_fail "$step_name" "$pvc_http" "$pvc_body"
+    ((failure_count++))
     return 1
 }

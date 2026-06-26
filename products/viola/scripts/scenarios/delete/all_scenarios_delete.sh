@@ -460,7 +460,7 @@ delete_pvc_pv_for_storage_class() {
         load_resource_ids >/dev/null 2>&1 || true
     fi
 
-    echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null | while read -r item; do
+    while read -r item; do
         [[ -z "$item" ]] && continue
         local pvc_name pv_name
         pvc_name=$(echo "$item" | jq -r '.name')
@@ -498,7 +498,7 @@ delete_pvc_pv_for_storage_class() {
                 echo "    ⚠️ PV 삭제 실패: $pv_name (HTTP $pv_code)"
             fi
         fi
-    done
+    done < <(echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null)
 }
 
 # StorageClass 삭제: 의존 PVC/PV 정리 후 delete_storage_class_resource 호출 (공유 SC는 SC DELETE 생략)
@@ -534,7 +534,8 @@ delete_service_catalog_by_id() {
 # CatalogDeploy 삭제 (helm deployType, 404는 이미 삭제로 간주)
 delete_catalog_deploy_by_name() {
     local resource_name="$1"
-    local endpoint="/service-catalogs/namespaces/$NAMESPACE/catalog-deploys/$resource_name/resources?deployType=helm"
+    local endpoint
+    endpoint=$(viola_catalog_deploy_helm_endpoint "$resource_name")
     echo "  >> API 호출: DELETE $endpoint"
     call_api_delete_with_parsing "$endpoint" "CatalogDeploy 삭제" "$resource_name" ""
 }

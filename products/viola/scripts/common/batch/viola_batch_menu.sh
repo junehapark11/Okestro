@@ -156,6 +156,43 @@ viola_batch_req_set_all() {
 	fi
 }
 
+# 1-4 번호 토큰(단일·쉼표·범위) 파싱 후 각 항목 토글
+viola_batch_parse_and_toggle_req_selection() {
+	local s="$1"
+	local max="${#VL_BATCH_REQ_KEYS[@]}"
+	local part a b i
+	declare -A seen=()
+
+	IFS=',' read -ra parts <<< "$s"
+	for part in "${parts[@]}"; do
+		[[ -z "$part" ]] && continue
+		if [[ "$part" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+			a="${BASH_REMATCH[1]}"
+			b="${BASH_REMATCH[2]}"
+			if ((a > b)); then
+				local t="$a"
+				a="$b"
+				b="$t"
+			fi
+			for ((i = a; i <= b; i++)); do
+				if ((i >= 1 && i <= max)) && [[ -z "${seen[$i]:-}" ]]; then
+					seen[$i]=1
+					viola_batch_req_toggle "${VL_BATCH_REQ_KEYS[$((i - 1))]}"
+				fi
+			done
+		elif [[ "$part" =~ ^[0-9]+$ ]]; then
+			i="$part"
+			if ((i >= 1 && i <= max)) && [[ -z "${seen[$i]:-}" ]]; then
+				seen[$i]=1
+				viola_batch_req_toggle "${VL_BATCH_REQ_KEYS[$((i - 1))]}"
+			fi
+		else
+			return 1
+		fi
+	done
+	[[ ${#seen[@]} -gt 0 ]]
+}
+
 viola_batch_req_print_row() {
 	local idx="$1" label="$2" on="$3" max_w="$4"
 	local pad _lw
@@ -203,16 +240,16 @@ viola_batch_apply_scope_from_requirements() {
 		order+=(9)
 		label_parts+=("S09")
 		key_parts+=(helm)
-	elif [[ "${_vl_batch_req_on[storageclass]:-0}" == "1" ]]; then
-		order+=(11)
-		label_parts+=("S11")
-		key_parts+=(storageclass)
 	fi
-
 	if [[ "${_vl_batch_req_on[gpu]:-0}" == "1" ]]; then
 		order+=(10)
 		label_parts+=("S10")
 		key_parts+=(gpu)
+	fi
+	if [[ "${_vl_batch_req_on[storageclass]:-0}" == "1" ]]; then
+		order+=(11)
+		label_parts+=("S11")
+		key_parts+=(storageclass)
 	fi
 
 	VL_BATCH_CREATE_ORDER=("${order[@]}")
@@ -250,6 +287,7 @@ viola_batch_print_requirements_menu() {
 	ui_divider thin 2>/dev/null || echo "──────────────────────────────────────────────────────────────────────"
 	echo ""
 	echo -e "  ${BOLD:-}🔧 일괄 설정${NC:-}"
+	echo -e "    ${LIGHT_GRAY:-}번호는 한 번에 하나씩 토글하거나, ${CYAN:-}2,3${NC:-} · ${CYAN:-}2-3${NC:-} 처럼 여러 개를 한 번에 선택할 수 있습니다.${NC:-}"
 	echo -e "    ${CYAN:-}[a]${NC}  전체 ON        ${CYAN:-}[x]${NC}  전체 OFF"
 	echo ""
 	echo -e "  ${BOLD:-}💾 다음 단계${NC:-}"
@@ -306,35 +344,39 @@ viola_batch_select_scope() {
 		if [[ "$phase" == "requirements" ]]; then
 			viola_batch_show_requirements_header
 			viola_batch_print_requirements_menu
-			read -rp "선택 (1-4 / a / x / s / q) > " choice
+			read -rp "선택 (1-4 / 2,3 / 2-3 / a / x / s / q) > " choice
 			echo ""
 			choice="${choice//$'\r'/}"
 			choice="${choice//[[:space:]]/}"
+			choice="${choice//，/,}"
+			choice="${choice//－/-}"
+			choice="${choice//—/-}"
 			[[ "$choice" == "１" ]] && choice="1"
 			[[ "$choice" == "２" ]] && choice="2"
 			[[ "$choice" == "３" ]] && choice="3"
 			[[ "$choice" == "４" ]] && choice="4"
 
 			case "${choice,,}" in
-				1|2|3|4)
-					viola_batch_req_toggle "${VL_BATCH_REQ_KEYS[$((choice - 1))]}"
-					;;
-				a|A)
+				a)
 					viola_batch_req_set_all 1
 					;;
-				x|X)
+				x)
 					viola_batch_req_set_all 0
 					;;
-				s|S)
+				s)
 					viola_batch_apply_scope_from_requirements
 					phase="confirm"
 					;;
-				q|Q)
+				q)
 					return 2
 					;;
 				*)
-					echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 1-4 / a / x / s / q 중에서 입력해 주세요.${NC:-}"
-					sleep 1
+					if viola_batch_parse_and_toggle_req_selection "$choice"; then
+						:
+					else
+						echo -e "${YELLOW:-}⚠️ 잘못된 입력입니다. 1-4 / 2,3 / 2-3 / a / x / s / q 중에서 입력해 주세요.${NC:-}"
+						sleep 1
+					fi
 					;;
 			esac
 			continue

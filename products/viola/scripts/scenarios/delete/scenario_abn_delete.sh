@@ -6,143 +6,116 @@
 # 삭제 단계 step_name 에는 해당 리소스 생성(create)과 동일 AT 를 넣어 TC 리포트와 맞춤.
 # =============================================================================
 
-# 스크립트·제품 루트 (create/delete 동일 패턴)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
-source "$PROJECT_ROOT/scripts/scenarios/create/abn_resource_names.sh"
+ABN_RESOURCE_NAMES_ONLY=1 source "$PROJECT_ROOT/scripts/scenarios/create/scenario_abn_create.sh"
+
+S4_TEMPLATE_DIR="${S4_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s4}"
 
 # =============================================================================
-# HPA 삭제 (scenario_4와 동일: DELETE /multi-cluster/horizontalpodautoscalers)
+# ABN delete 공통 헬퍼 (scenario_common / vl_log_delete 활용)
 # =============================================================================
-_delete_hpa() {
-    local name="$1"
-    local step_name="${2:-HPA 삭제}"
 
-    ((step_count++))
-    vl_log_step_begin "$step_name"
-    local ts; ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+# 일반 리소스 — 없으면 스킵(PASS), vl_log_delete_resource_step + missing_ok
+_abn_delete_step() {
+    local resource_type="$1" resource_name="$2" step_name="$3"
+    local endpoint
 
-    # 존재 확인
-    local check; check=$(api_get_with_status "/namespaces/$NAMESPACE/horizontalpodautoscalers/$name" "$step_name")
-    parse_api_response "$check"
-    local check_success; check_success=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.success // empty' 2>/dev/null)
-    if [[ "$check_success" != "true" ]]; then
-        echo -e "  ${YELLOW}⚠️  HPA '$name' 없음 (스킵)${NC}"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$ts"
-        vl_log_delete_step_pass "$step_name"
-        ((success_count++))
-        echo ""
-        return 0
-    fi
-
-    # scenario_4 방식: DELETE /multi-cluster/horizontalpodautoscalers + JSON body
-    local body_json
-    body_json=$(cat <<EOF
-[{"resourceType":"HorizontalPodAutoscaler","name":"$name","namespace":"$NAMESPACE","providerId":"$X_PROVIDER_ID"}]
-EOF
-)
-    local api_response; api_response=$(api_delete_with_status "/multi-cluster/horizontalpodautoscalers" "$step_name" "$body_json")
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-
-    export LAST_HTTP_CODE="$http_code"
-    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
-        vl_log_delete_step_pass "$step_name"
-        ((success_count++))
-    else
-        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
-        record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$ts"
-        vl_log_delete_step_fail "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
-        ((failure_count++))
-    fi
-    echo ""
-}
-
-# 리소스 존재 확인 후 삭제 (없으면 스킵)
-# $3 선택: record_step_result / TC 리포트용 step_name (예: "[AT-VLA-ABN-009] Pod 삭제 (DELETE)")
-_safe_delete() {
-    local resource_type="$1"
-    local resource_name="$2"
-    local step_name="${3:-}"
-
-    if [[ -z "$resource_name" ]]; then
-        return 0
-    fi
-
-    local api_endpoint ts
-    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-    [[ -z "$step_name" ]] && step_name="$resource_type 삭제"
-    ((step_count++))
-    vl_log_step_begin "$step_name"
-    ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-
-    if [[ -z "$api_endpoint" ]]; then
-        echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
+    [[ -z "$resource_name" ]] && return 0
+    endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    if [[ -z "$endpoint" ]]; then
+        ((step_count++))
+        vl_log_step_begin "$step_name"
         record_failure "$step_name" "422" "지원하지 않는 리소스 타입: $resource_type"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "지원하지 않는 리소스 타입: $resource_type" "$ts"
+        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" \
+            "지원하지 않는 리소스 타입: $resource_type" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         vl_log_delete_step_fail "$step_name" "422" "지원하지 않는 리소스 타입: $resource_type"
-        echo ""
+        ((failure_count++))
+        vl_log_phase_sep
         return 1
     fi
+    viola_delete_step_tracked "$step_name" "$resource_type" "$resource_name" "$endpoint" "" "" "" "" "true"
+}
 
-    # 존재 확인
-    local check_resp; check_resp=$(api_get_with_status "$api_endpoint" "$step_name")
+# PVC/PV — delete_single_resource (대기·Bound/Terminating 재시도)
+_abn_delete_pv_pvc_step() {
+    local resource_type="$1" resource_name="$2" step_name="$3"
+
+    [[ -z "$resource_name" ]] && return 0
+    ((step_count++))
+    vl_log_delete_delete_begin "$step_name"
+    if delete_single_resource "$resource_type" "$resource_name" "$step_name"; then
+        ((success_count++))
+        vl_log_delete_delete_ok "$step_name" "$resource_type" "$resource_name"
+    else
+        ((failure_count++))
+        vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
+    fi
+    vl_log_phase_sep
+}
+
+# HPA — multi-cluster DELETE (scenario_4 패턴), 없으면 스킵(PASS)
+_abn_delete_hpa_step() {
+    local hpa_name="$1" step_name="$2"
+    local check_resp check_code check_body body_json
+
+    [[ -z "$hpa_name" ]] && return 0
+    ((step_count++))
+    vl_log_delete_delete_begin "$step_name"
+
+    check_resp=$(api_get_with_status "/namespaces/$NAMESPACE/horizontalpodautoscalers/$hpa_name" "$step_name")
     parse_api_response "$check_resp"
-    local check_success; check_success=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.success // empty' 2>/dev/null)
+    check_code="$API_PARSE_HTTP_CODE"
+    check_body="$API_PARSE_RESPONSE_BODY"
 
-    if [[ "$check_success" != "true" ]]; then
-        echo -e "  ${YELLOW}⚠️  $resource_type '$resource_name' 없음 (스킵)${NC}"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$ts"
+    if ! _viola_api_response_ok "$check_code" "$check_body"; then
+        echo -e "  ${YELLOW}⚠️  HPA '$hpa_name' 없음 (스킵)${NC}"
+        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         vl_log_delete_step_pass "$step_name"
         ((success_count++))
-        echo ""
+        vl_log_phase_sep
         return 0
     fi
 
-    local api_response http_code response_body
-    api_response=$(api_delete_with_status "$api_endpoint" "$step_name")
-    parse_api_response "$api_response"
-    http_code="$API_PARSE_HTTP_CODE"
-    response_body="$API_PARSE_RESPONSE_BODY"
-    export LAST_HTTP_CODE="$http_code"
-
-    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
-        record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
-        vl_log_delete_step_pass "$step_name"
-        ((success_count++))
-    else
-        handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
-        record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
-        record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$ts"
-        vl_log_delete_step_fail "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
-        ((failure_count++))
+    if declare -f print_hpa_details_and_check >/dev/null 2>&1; then
+        print_hpa_details_and_check "$check_body" >/dev/null || true
     fi
-    echo ""
+
+    export HPA_NAME="$hpa_name"
+    export x_provider_id="$X_PROVIDER_ID"
+    body_json=$(envsubst < "$S4_TEMPLATE_DIR/hpa_delete.json")
+
+    if delete_multi_cluster_with_body \
+        "/multi-cluster/horizontalpodautoscalers" "$body_json" "$step_name" "$hpa_name" "HPA"; then
+        ((success_count++))
+        vl_log_delete_delete_ok "$step_name" "HPA" "$hpa_name"
+    else
+        ((failure_count++))
+        vl_log_delete_delete_fail "$step_name" "HPA" "$hpa_name"
+    fi
+    vl_log_phase_sep
 }
 
-# ids.env 한 파일만 사용 — source 로 ABN_RUN_SUFFIX 가 설정되면 abn_export_resource_names 로 이름 복원
+_abn_delete_tc_header() {
+    vl_log_phase_header "$1"
+}
+
+# =============================================================================
+# 메인 시나리오
+# =============================================================================
 
 scenario_90_abnormal_dataset_delete() {
     local scenario_name="비정상 dataset TC - 리소스 삭제"
     start_scenario_common "$scenario_name" "scenario_abn_delete" "delete"
 
-    local _ids_file="$PROJECT_ROOT/config/ids/ids.env"
-    if [[ ! -f "$_ids_file" ]]; then
-        echo -e "${RED}❌ $_ids_file 없음. 비정상 dataset TC 생성(create)을 먼저 실행하세요.${NC}"
-        echo ""
+    if ! load_resource_ids; then
         finish_scenario_with_logging "$scenario_name" 0 0
         return 1
     fi
-    source "$_ids_file"
     if [[ -z "${ABN_RUN_SUFFIX:-}" ]]; then
         echo -e "${RED}❌ ids.env 에 ABN_RUN_SUFFIX 가 없습니다. ABN create 를 먼저 실행하세요.${NC}"
         echo ""
@@ -151,105 +124,100 @@ scenario_90_abnormal_dataset_delete() {
     fi
     abn_export_resource_names "$ABN_RUN_SUFFIX"
 
+    viola_delete_tc_console_only_setup
     vl_log_delete_show_target "$scenario_name" "${RESOURCE_PREFIX_NAME:-abn-$ABN_RUN_SUFFIX}"
 
     echo -e "${CYAN}🗑️ 비정상 dataset TC 리소스 삭제 시작${NC}"
     echo ""
     echo "  삭제 대상 Namespace: $NAMESPACE"
     echo ""
-    echo "=================================================="
+    ui_divider thin
     echo ""
 
     # ── TC 1 (INT-VLA-ABN-001~003): readinessProbe httpGet 404
-    echo -e "${CYAN}[ TC 1 (INT-VLA-ABN-001~003) — readinessProbe httpGet 404 ]${NC}"
-    _safe_delete "Pod"        "$ABN_POD_PROBE"        "[AT-VLA-ABN-009] Pod 삭제 (DELETE)"
-    _safe_delete "Service"    "$ABN_SVC_PROBE"       "[AT-VLA-ABN-005] Service 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_HTTP" "[AT-VLA-ABN-003] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 1 (INT-VLA-ABN-001~003) — readinessProbe httpGet 404 ]"
+    _abn_delete_step "Pod"        "$ABN_POD_PROBE"         "[AT-VLA-ABN-009] Pod 삭제 (DELETE)"
+    _abn_delete_step "Service"    "$ABN_SVC_PROBE"         "[AT-VLA-ABN-005] Service 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_PROBE_HTTP" "[AT-VLA-ABN-003] Deployment 삭제 (DELETE)"
 
     # ── TC 2 (INT-VLA-ABN-004~006): readinessProbe tcpSocket 연결 거부
-    echo -e "${CYAN}[ TC 2 (INT-VLA-ABN-004~006) — readinessProbe tcpSocket 연결 거부 ]${NC}"
-    _safe_delete "Service"    "$ABN_SVC_PROBE_TCP"    "[AT-VLA-ABN-015] Service 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_TCP" "[AT-VLA-ABN-013] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 2 (INT-VLA-ABN-004~006) — readinessProbe tcpSocket 연결 거부 ]"
+    _abn_delete_step "Service"    "$ABN_SVC_PROBE_TCP"     "[AT-VLA-ABN-015] Service 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_PROBE_TCP"  "[AT-VLA-ABN-013] Deployment 삭제 (DELETE)"
 
     # ── TC 3 (INT-VLA-ABN-007~008): readinessProbe exec 파일 없음
-    echo -e "${CYAN}[ TC 3 (INT-VLA-ABN-007~008) — readinessProbe exec 파일 없음 ]${NC}"
-    _safe_delete "Service"    "$ABN_SVC_PROBE_EXEC"   "[AT-VLA-ABN-021] Service 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_EXEC" "[AT-VLA-ABN-024] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 3 (INT-VLA-ABN-007~008) — readinessProbe exec 파일 없음 ]"
+    _abn_delete_step "Service"    "$ABN_SVC_PROBE_EXEC"    "[AT-VLA-ABN-021] Service 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_PROBE_EXEC" "[AT-VLA-ABN-024] Deployment 삭제 (DELETE)"
 
     # ── TC 4 (INT-VLA-ABN-009~010): readinessProbe exec 권한 오류
-    echo -e "${CYAN}[ TC 4 (INT-VLA-ABN-009~010) — readinessProbe exec 권한 오류 ]${NC}"
-    _safe_delete "Service"    "$ABN_SVC_PROBE_EXEC2"  "[AT-VLA-ABN-029] Service 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_EXEC2" "[AT-VLA-ABN-032] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 4 (INT-VLA-ABN-009~010) — readinessProbe exec 권한 오류 ]"
+    _abn_delete_step "Service"    "$ABN_SVC_PROBE_EXEC2"   "[AT-VLA-ABN-029] Service 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_PROBE_EXEC2" "[AT-VLA-ABN-032] Deployment 삭제 (DELETE)"
 
     # ── TC 5 (INT-VLA-ABN-011~012): readinessProbe 외부 IP timeout
-    echo -e "${CYAN}[ TC 5 (INT-VLA-ABN-011~012) — readinessProbe 외부 IP timeout ]${NC}"
-    _safe_delete "Service"    "$ABN_SVC_PROBE_HOST"  "[AT-VLA-ABN-037] Service 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_PROBE_HOST" "[AT-VLA-ABN-040] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 5 (INT-VLA-ABN-011~012) — readinessProbe 외부 IP timeout ]"
+    _abn_delete_step "Service"    "$ABN_SVC_PROBE_HOST"    "[AT-VLA-ABN-037] Service 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_PROBE_HOST" "[AT-VLA-ABN-040] Deployment 삭제 (DELETE)"
 
     # ── TC 6 (INT-VLA-ABN-013~014): 존재하지 않는 StorageClass 참조
-    echo -e "${CYAN}[ TC 6 (INT-VLA-ABN-013~014) — 존재하지 않는 StorageClass ]${NC}"
-    _safe_delete "Pod" "$ABN_POD_PVC_MOUNT" "[AT-VLA-ABN-051] Pod 삭제 (DELETE)"
-    _safe_delete "PVC" "$ABN_PVC_INVALID_SC" "[AT-VLA-ABN-047] PVC 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 6 (INT-VLA-ABN-013~014) — 존재하지 않는 StorageClass ]"
+    _abn_delete_step "Pod" "$ABN_POD_PVC_MOUNT" "[AT-VLA-ABN-051] Pod 삭제 (DELETE)"
+    _abn_delete_pv_pvc_step "PVC" "$ABN_PVC_INVALID_SC" "[AT-VLA-ABN-047] PVC 삭제 (DELETE)"
 
     # ── TC 7 (INT-VLA-ABN-015~016): 파드/서비스 label mismatch
-    echo -e "${CYAN}[ TC 7 (INT-VLA-ABN-015~016) — label mismatch ]${NC}"
-    _safe_delete "Pod"     "$ABN_POD_MISMATCH" "[AT-VLA-ABN-054] Pod 삭제 (DELETE)"
-    _safe_delete "Service" "$ABN_SVC_MISMATCH" "[AT-VLA-ABN-057] Service 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 7 (INT-VLA-ABN-015~016) — label mismatch ]"
+    _abn_delete_step "Pod"     "$ABN_POD_MISMATCH" "[AT-VLA-ABN-054] Pod 삭제 (DELETE)"
+    _abn_delete_step "Service" "$ABN_SVC_MISMATCH" "[AT-VLA-ABN-057] Service 삭제 (DELETE)"
 
     # ── TC 8 (INT-VLA-ABN-017~018): 사이드카 컨테이너 이미지 오류
-    echo -e "${CYAN}[ TC 8 (INT-VLA-ABN-017~018) — 사이드카 이미지 오류 ]${NC}"
-    _safe_delete "Pod"     "$ABN_POD_SIDECAR" "[AT-VLA-ABN-064] Pod 삭제 (DELETE)"
-    _safe_delete "Service" "$ABN_SVC_SIDECAR" "[AT-VLA-ABN-060] Service 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 8 (INT-VLA-ABN-017~018) — 사이드카 이미지 오류 ]"
+    _abn_delete_step "Pod"     "$ABN_POD_SIDECAR" "[AT-VLA-ABN-064] Pod 삭제 (DELETE)"
+    _abn_delete_step "Service" "$ABN_SVC_SIDECAR" "[AT-VLA-ABN-060] Service 삭제 (DELETE)"
 
     # ── TC 9 (INT-VLA-ABN-019): 노드 물리 자원 초과
-    echo -e "${CYAN}[ TC 9 (INT-VLA-ABN-019) — 노드 자원 초과 ]${NC}"
-    _safe_delete "Pod" "$ABN_POD_OVERLOAD" "[AT-VLA-ABN-069] Pod 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 9 (INT-VLA-ABN-019) — 노드 자원 초과 ]"
+    _abn_delete_step "Pod" "$ABN_POD_OVERLOAD" "[AT-VLA-ABN-069] Pod 삭제 (DELETE)"
 
     # ── TC 10 (INT-VLA-ABN-020): ReadOnly 볼륨 쓰기 시도
-    echo -e "${CYAN}[ TC 10 (INT-VLA-ABN-020) — ReadOnly 볼륨 쓰기 ]${NC}"
-    _safe_delete "Pod" "$ABN_POD_READONLY" "[AT-VLA-ABN-073] Pod 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 10 (INT-VLA-ABN-020) — ReadOnly 볼륨 쓰기 ]"
+    _abn_delete_step "Pod" "$ABN_POD_READONLY" "[AT-VLA-ABN-073] Pod 삭제 (DELETE)"
 
     # ── TC 11 (INT-VLA-ABN-021~024): 존재하지 않는 ConfigMap/Secret 참조
-    echo -e "${CYAN}[ TC 11 (INT-VLA-ABN-021~024) — 존재하지 않는 ConfigMap/Secret ]${NC}"
-    _safe_delete "Pod"       "$ABN_POD_MISSING_CM" "[AT-VLA-ABN-078] Pod 삭제 (DELETE)"
-    _safe_delete "Pod"       "$ABN_POD_MISSING_SECRET" "[AT-VLA-ABN-085] Pod 삭제 (DELETE)"
-    _safe_delete "ConfigMap" "$ABN_CONFIGMAP_FIX" "[AT-VLA-ABN-081] ConfigMap 삭제 (DELETE)"
-    _safe_delete "Secret"    "$ABN_SECRET_FIX" "[AT-VLA-ABN-088] Secret 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 11 (INT-VLA-ABN-021~024) — 존재하지 않는 ConfigMap/Secret ]"
+    _abn_delete_step "Pod"       "$ABN_POD_MISSING_CM"     "[AT-VLA-ABN-078] Pod 삭제 (DELETE)"
+    _abn_delete_step "Pod"       "$ABN_POD_MISSING_SECRET" "[AT-VLA-ABN-085] Pod 삭제 (DELETE)"
+    _abn_delete_step "ConfigMap" "$ABN_CONFIGMAP_FIX"      "[AT-VLA-ABN-081] ConfigMap 삭제 (DELETE)"
+    _abn_delete_step "Secret"    "$ABN_SECRET_FIX"         "[AT-VLA-ABN-088] Secret 삭제 (DELETE)"
 
     # ── TC 12 (INT-VLA-ABN-025~027): 이미 Bound된 PV 재사용 요청
-    echo -e "${CYAN}[ TC 12 (INT-VLA-ABN-025~027) — Bound PV 재사용 ]${NC}"
-    _safe_delete "PVC" "$ABN_PVC_SECOND" "[AT-VLA-ABN-099] PVC 삭제 (DELETE)"
-    _safe_delete "PVC" "$ABN_PVC_FIRST" "[AT-VLA-ABN-095] PVC 삭제 (DELETE)"
-    _safe_delete "PV"  "$ABN_PV_BOUND" "[AT-VLA-ABN-091] PV 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 12 (INT-VLA-ABN-025~027) — Bound PV 재사용 ]"
+    _abn_delete_pv_pvc_step "PVC" "$ABN_PVC_SECOND" "[AT-VLA-ABN-099] PVC 삭제 (DELETE)"
+    _abn_delete_pv_pvc_step "PVC" "$ABN_PVC_FIRST"  "[AT-VLA-ABN-095] PVC 삭제 (DELETE)"
+    _abn_delete_pv_pvc_step "PV"  "$ABN_PV_BOUND"   "[AT-VLA-ABN-091] PV 삭제 (DELETE)"
 
     # ── TC 13 (INT-VLA-ABN-028~029): AccessMode 불일치 (RWO vs RWX)
-    echo -e "${CYAN}[ TC 13 (INT-VLA-ABN-028~029) — AccessMode 불일치 ]${NC}"
-    _safe_delete "PVC" "$ABN_PVC_RWX" "[AT-VLA-ABN-106] PVC 삭제 (DELETE)"
-    _safe_delete "PV"  "$ABN_PV_RWO" "[AT-VLA-ABN-102] PV 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 13 (INT-VLA-ABN-028~029) — AccessMode 불일치 ]"
+    _abn_delete_pv_pvc_step "PVC" "$ABN_PVC_RWX" "[AT-VLA-ABN-106] PVC 삭제 (DELETE)"
+    _abn_delete_pv_pvc_step "PV"  "$ABN_PV_RWO"  "[AT-VLA-ABN-102] PV 삭제 (DELETE)"
 
     # ── TC 14 (INT-VLA-ABN-030~031): PV/PVC 용량 불일치
-    echo -e "${CYAN}[ TC 14 (INT-VLA-ABN-030~031) — PV/PVC 용량 불일치 ]${NC}"
-    _safe_delete "PVC" "$ABN_PVC_LARGE" "[AT-VLA-ABN-113] PVC 삭제 (DELETE)"
-    _safe_delete "PV"  "$ABN_PV_SMALL" "[AT-VLA-ABN-109] PV 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 14 (INT-VLA-ABN-030~031) — PV/PVC 용량 불일치 ]"
+    _abn_delete_pv_pvc_step "PVC" "$ABN_PVC_LARGE" "[AT-VLA-ABN-113] PVC 삭제 (DELETE)"
+    _abn_delete_pv_pvc_step "PV"  "$ABN_PV_SMALL"  "[AT-VLA-ABN-109] PV 삭제 (DELETE)"
 
     # ── TC 15 (INT-VLA-ABN-032~033): resource limit 없는 Deployment HPA
-    echo -e "${CYAN}[ TC 15 (INT-VLA-ABN-032~033) — HPA 임계치 작동 ]${NC}"
-    _delete_hpa "$ABN_HPA_STARVING" "[AT-VLA-ABN-116] HPA 삭제 (DELETE)"
-    _safe_delete "Deployment" "$ABN_DEPLOY_NO_LIMIT" "[AT-VLA-ABN-119] Deployment 삭제 (DELETE)"
+    _abn_delete_tc_header "[ TC 15 (INT-VLA-ABN-032~033) — HPA 임계치 작동 ]"
+    _abn_delete_hpa_step "$ABN_HPA_STARVING" "[AT-VLA-ABN-116] HPA 삭제 (DELETE)"
+    _abn_delete_step "Deployment" "$ABN_DEPLOY_NO_LIMIT" "[AT-VLA-ABN-119] Deployment 삭제 (DELETE)"
 
-    # ── 결과 출력
-    local duration; duration=$(end_scenario_timer "$scenario_name")
-    local total_steps=$step_count
-    local fail_count=$failure_count
+    local duration _success
+    duration=$(end_scenario_timer "$scenario_name")
+    print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count"
 
-    print_scenario_result "$scenario_name" "$duration" "$total_steps" "$success_count" "$fail_count"
+    _success=0
+    [[ $failure_count -eq 0 ]] && _success=1
 
-    local _success=0
-    [[ $fail_count -eq 0 ]] && _success=1
-    if [[ "$_success" -ne 0 ]]; then
-        rm -f "$_ids_file"
-        echo -e "${BLUE}🗑️ ids.env 제거 (다음 ABN create 시 init_resource_ids 로 새 파일)${NC}"
-        echo ""
-    fi
-    finish_scenario_with_logging "$scenario_name" "$_success" 0
+    unset TC_REPORT_CONSOLE_ONLY
+    finish_scenario_with_logging "$scenario_name" "$_success" 1
 }

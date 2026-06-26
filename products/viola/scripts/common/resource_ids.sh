@@ -15,7 +15,7 @@ unset _RI_DIR
 # ids.env export 변수명 결정 (기본: TYPE → TYPE_NAME, 예외 키는 그대로)
 _resource_ids_var_name() {
     local resource_type="$1"
-    if [[ "$resource_type" == *"_NAME" || "$resource_type" == "S1_BACKUP_CYCLE_DONE" || "$resource_type" == "S9_USE_STATIC_PVC" ]]; then
+    if [[ "$resource_type" == *"_NAME" || "$resource_type" == "S1_BACKUP_CYCLE_DONE" || "$resource_type" == "S9_USE_STATIC_PVC" || "$resource_type" == "CATALOG_ID" ]]; then
         echo "$resource_type"
     elif [[ "$resource_type" == "RESOURCE_PREFIX" ]]; then
         echo "RESOURCE_PREFIX_NAME"

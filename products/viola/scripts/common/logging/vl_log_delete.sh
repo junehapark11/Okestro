@@ -142,3 +142,20 @@ vl_log_delete_resource_step() {
 		vl_log_phase_sep
 	fi
 }
+
+# 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 TC 줄 출력
+viola_delete_tc_console_only_setup() {
+	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
+		export TC_REPORT_CONSOLE_ONLY=1
+		unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+	else
+		unset TC_REPORT_CONSOLE_ONLY
+	fi
+}
+
+# vl_log_delete_resource_step 호출 후 success_count 증가 여부 반환 (0=성공)
+viola_delete_step_tracked() {
+	local _b=$success_count
+	vl_log_delete_resource_step "$@"
+	(( success_count > _b ))
+}

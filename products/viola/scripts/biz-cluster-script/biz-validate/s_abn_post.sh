@@ -77,7 +77,7 @@ _abn_post_tc_append() {
 
 # =============================================================================
 # kubectl로 네임스페이스 내 ABN 리소스 자동 탐색
-# 이름 패턴: scripts/scenarios/create/abn_resource_names.sh 기준 (bqa-probe-svc-*, bqa-sidecar-svc-* 등)
+# 이름 패턴: scripts/scenarios/create/scenario_abn_create.sh (abn_export_resource_names) 기준
 # 동일 패턴이 여러 개면 가장 최근 생성된 것(마지막 항목) 선택
 # =============================================================================
 
