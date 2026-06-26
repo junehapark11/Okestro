@@ -97,23 +97,32 @@ run_all_scenarios_delete() {
     
     local ids_env_path="config/ids/ids.env"
     local ids_context_path=""
+
     if [[ -f "$ids_env_path" ]]; then
         ids_context_path="$ids_env_path"
-        echo "📁 현재 ids.env 만 삭제 대상으로 사용합니다."
+        echo "📁 현재 ids.env 를 삭제 대상으로 사용합니다."
         collect_resources_from_file "$ids_env_path" "ids.env (현재 run)" "$log_file"
-    else
-        local latest_backup=""
-        latest_backup=$(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort | tail -n 1)
-        if [[ -n "$latest_backup" && -f "$latest_backup" ]]; then
-            ids_context_path="$latest_backup"
-            local backup_timestamp
-            backup_timestamp=$(basename "$latest_backup" | sed 's/ids.env.backup.//')
-            echo "📁 ids.env 없음 — 가장 최근 backup 만 사용합니다."
-            echo "   - $(basename "$latest_backup") (생성시간: $backup_timestamp)"
-            collect_resources_from_file "$latest_backup" "ids.env.backup.${backup_timestamp} (이전 run)" "$log_file"
-        else
-            echo "📁 ids.env 및 backup 파일이 없습니다."
-        fi
+    fi
+
+    local -a backup_files=()
+    while IFS= read -r _bk; do
+        [[ -n "$_bk" ]] && backup_files+=("$_bk")
+    done < <(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort)
+
+    if [[ ${#backup_files[@]} -gt 0 ]]; then
+        echo "📁 backup 파일 ${#backup_files[@]} 개도 삭제 대상으로 함께 사용합니다."
+        local backup_file backup_timestamp
+        for backup_file in "${backup_files[@]}"; do
+            backup_timestamp=$(basename "$backup_file" | sed 's/ids.env.backup.//')
+            echo "   - $(basename "$backup_file") (생성시간: $backup_timestamp)"
+            collect_resources_from_file "$backup_file" "ids.env.backup.${backup_timestamp} (이전 run)" "$log_file"
+        done
+        # ids.env 가 없으면 가장 최근 backup 을 context(namespace/prefix) 소스로 사용
+        [[ -z "$ids_context_path" ]] && ids_context_path="${backup_files[-1]}"
+    fi
+
+    if [[ -z "$ids_context_path" ]]; then
+        echo "📁 ids.env 및 backup 파일이 없습니다."
     fi
     
     if [[ ${#all_resources[@]} -eq 0 ]]; then
