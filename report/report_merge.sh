@@ -349,6 +349,7 @@ rm__screen_product() {
         echo ""
         echo -e "  ${CYAN:-}[1]${NC:-} CONTRABASS"
         echo -e "  ${CYAN:-}[2]${NC:-} VIOLA"
+        echo -e "  ${CYAN:-}[3]${NC:-} CONTRABASS SDS+ (CEPH)"
         echo ""
         echo -e "  ${CYAN:-}[0]${NC:-} 뒤로"
         echo ""
@@ -363,6 +364,10 @@ rm__screen_product() {
             2)
                 _RM_PRODUCT="viola"
                 _RM_PRODUCT_LABEL="VIOLA"
+                ;;
+            3)
+                _RM_PRODUCT="ceph"
+                _RM_PRODUCT_LABEL="CONTRABASS SDS+ (CEPH)"
                 ;;
             0) return 1 ;;
             *) rm__pause_invalid; continue ;;

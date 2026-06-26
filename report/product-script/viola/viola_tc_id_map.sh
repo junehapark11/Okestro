@@ -1,13 +1,6 @@
 #!/bin/bash
 # =============================================================================
 # Viola — automation_id(AT-VLA-Sxx-xxx) → tc_id, tc_name
-# 데이터 원본: report/tc_registry/viola/s*_auto_mat.tsv (시나리오별, 탭 구분 3열)
-# 디렉터리 덮어쓰기: export VIOLA_TC_REGISTRY_DIR=/path/to/viola
-# 단일 파일만 쓰기: export VIOLA_TC_MAP_TSV=/path/to/file.tsv
-#   (구명) VIOLA_S1_MAP_TSV — 레거시 호환 (단일 파일)
-# 출력: VIOLA_TC_LOOKUP_TC_ID, VIOLA_TC_LOOKUP_TC_NAME (성공 시 return 0)
-# $2 phase_hint(선택): POST|GET|SCRIPT|DELETE 또는 step_name — 동일 automation_id 가
-#     POST/GET 두 줄일 때 tc_name 접미사로 구분 (예: 014 POST·GET)
 # =============================================================================
 
 # step_name / tc_name 에서 (POST)|(GET)|(SCRIPT)|(DELETE) 추출

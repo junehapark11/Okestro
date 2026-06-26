@@ -139,9 +139,9 @@ delete_cluster_resources() {
   cb_ids_print_delete_target_block "Cluster 블록" "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
     "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
-  try_step "INT-CEPH-025" "Erasure Pool 삭제" _ceph_cluster_delete_one CLUSTER_ERASURE_POOL_NAME pool
-  try_step "INT-CEPH-025" "EC Profile 삭제" _ceph_cluster_delete_one CLUSTER_EC_PROFILE_NAME ec-profile
-  try_step "INT-CEPH-025" "Replicated Pool 삭제" _ceph_cluster_delete_one CLUSTER_REPLICATED_POOL_NAME pool
+  try_step "INT-CEPH-026" "생성된 항목 삭제 - Erasure Pool 삭제" _ceph_cluster_delete_one CLUSTER_ERASURE_POOL_NAME pool
+  try_step "INT-CEPH-026" "생성된 항목 삭제 - EC Profile 삭제" _ceph_cluster_delete_one CLUSTER_EC_PROFILE_NAME ec-profile
+  try_step "INT-CEPH-026" "생성된 항목 삭제 - Replicated Pool 삭제" _ceph_cluster_delete_one CLUSTER_REPLICATED_POOL_NAME pool
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

@@ -1,7 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Viola 전 시나리오 — tc_report 연동 (API: record_step_result / Post: 구간별 호출)
-# 선행: scenario_common.sh 가 report/tc_report.sh · viola_tc_id_map.sh 를 로드한 뒤 source
+# Viola 전 시나리오 — tc_report 연동 
 # =============================================================================
 
 # create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통

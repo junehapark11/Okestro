@@ -225,9 +225,9 @@ create_cluster_resources() {
   echo ""
 
   # 3단계 순차 실행 · 실패해도 후속 단계 계속 · 요약은 마지막 1회
-  try_step "INT-CEPH-002" "Replicated Pool 생성" _ceph_cluster_create_replicated_pool
-  try_step "INT-CEPH-005" "EC Profile 생성" _ceph_cluster_create_ec_profile
-  try_step "INT-CEPH-004" "Erasure Pool 생성" _ceph_cluster_create_erasure_pool
+  try_step "INT-CEPH-002" "[클러스터] 풀 생성 - Replicated Pool 생성" _ceph_cluster_create_replicated_pool
+  try_step "INT-CEPH-005" "[클러스터] 풀 생성(크러시 규칙) - EC Profile 생성" _ceph_cluster_create_ec_profile
+  try_step "INT-CEPH-004" "[클러스터] 크러시 규칙 생성 - Erasure Pool 생성" _ceph_cluster_create_erasure_pool
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

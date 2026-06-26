@@ -104,9 +104,9 @@ function is_header_row(line) {
     return (line ~ /^NO,product,/ || line ~ /^\xEF\xBB\xBFNO,product,/)
 }
 
-# contrabass: tc_id 토큰 (INT-CON-015 등)
+# contrabass/ceph: tc_id 토큰 (INT-CON-015 / INT-CEPH-002 등)
 function is_tc_id_token(s) {
-    return (s ~ /^INT-CON-[0-9]+$/)
+    return (s ~ /^INT-CON-[0-9]+$/ || s ~ /^INT-CEPH-[0-9]+$/)
 }
 
 # contrabass: "INT-CON-015 · INT-CON-018" → 개별 tc_id 배열 (tc_name 의 · 는 대상 아님)
@@ -202,7 +202,7 @@ BEGIN {
         mode = "merge"
         row_no = 0
         cb_key_order_n = 0
-        cb_contrabass = (product == "contrabass")
+        cb_contrabass = (product == "contrabass" || product == "ceph")
         if (!cb_contrabass)
             print "NO,product,tc_id,automation_id,tc_name,environment,result,Note,source_scenario,source_run_id"
     }

@@ -69,7 +69,8 @@ function csv_field(s) {
 }
 
 # [3] final: 표시용 — (POST)/(GET)/(PUT)/(SCRIPT)/(DELETE) 접미사 모두 제거
-function final_tc_name_strip_suffix(s, t) {
+# ceph 한정: 레지스트리 tc_name 이 "<TC명> - <스텝 제목>" 형태라 마지막 " - …" 구간을 제거(앞의 TC명만 표시)
+function final_tc_name_strip_suffix(s, prod, t) {
     t = s
     sub(/[[:space:]]*\(DELETE\)$/, "", t)
     sub(/[[:space:]]*\(SCRIPT_\)$/, "", t)
@@ -77,6 +78,8 @@ function final_tc_name_strip_suffix(s, t) {
     sub(/[[:space:]]*\(PUT\)$/, "", t)
     sub(/[[:space:]]*\(POST\)$/, "", t)
     sub(/[[:space:]]*\(GET\)$/, "", t)
+    if (prod == "ceph")
+        sub(/[[:space:]]+-[[:space:]]+[^-]*$/, "", t)
     gsub(/[[:space:]]+$/, "", t)
     return t
 }
@@ -112,9 +115,9 @@ END {
         tid = order[i]
         prod = tc_first_product[tid]
         if (tc_any_fail[tid] && tid in tc_fail_name && tc_fail_name[tid] != "")
-            tname = final_tc_name_strip_suffix(tc_fail_name[tid])
+            tname = final_tc_name_strip_suffix(tc_fail_name[tid], prod)
         else
-            tname = final_tc_name_strip_suffix(tc_first_name[tid])
+            tname = final_tc_name_strip_suffix(tc_first_name[tid], prod)
         env = tc_first_env[tid]
         if (tc_any_fail[tid]) {
             res = "FAIL"

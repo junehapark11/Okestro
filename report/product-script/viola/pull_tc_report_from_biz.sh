@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
-# =============================================================================
 # Deploy 서버에서 실행: Biz 에 쌓인 TC 리포트를 로컬 automation-unified 로 가져옴 (rsync)
-#
-#   report/product-script/viola/pull_tc_report_from_biz.sh
-#       → Biz 의 report/product-result/viola/ 전체를 로컬 동일 경로로 동기화
-#   .../pull_tc_report_from_biz.sh scenario_1/20260513_165625
-#       → 한 run 만 (경로: report/product-result/viola/<scenario_key>/<run_id>/)
-#
-# 필요: products/viola/config/env.sh — BIZ_SSH_HOST, BIZ_SSH_USER, BIZ_SSH_PORT, BIZ_TOOL_ROOT
-# 선택: BIZ_SSH_EXTRA_OPTS, TC_REPORT_PULL_LOCAL (기본: 레포 report/product-result/viola)
-# 통합 파이프라인(92) 2) API Post 검증 성공 시 자동 호출됨 — 끄기: TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST=1
-# =============================================================================
 
 set -euo pipefail
 

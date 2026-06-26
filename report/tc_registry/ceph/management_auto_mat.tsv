@@ -1,0 +1,5 @@
+automation_id	tc_id	tc_name
+AT-CEPH-MAN-001	INT-CEPH-001	[관리] 서비스 조회 및 관리 - NFS 서비스 생성 (POST)
+AT-CEPH-MAN-002	INT-CEPH-001	[관리] 서비스 조회 및 관리 - MDS 서비스 생성 (POST)
+AT-CEPH-MAN-003	INT-CEPH-001	[관리] 서비스 조회 및 관리 - MDS 서비스 삭제 (DELETE)
+AT-CEPH-MAN-004	INT-CEPH-001	[관리] 서비스 조회 및 관리 - NFS 서비스 삭제 (DELETE)
