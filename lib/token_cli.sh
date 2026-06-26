@@ -1,8 +1,5 @@
 #!/bin/bash
-# lib/token_cli.sh - 토큰 발급/갱신 CLI
-#
-# 사용: TOKEN_ENV_FILE=<env.sh> bash token_cli.sh {issue|refresh|ensure_valid_token|daemon}
-# 필수: TOKEN_ENV_FILE   선택: TOKEN_LOG_FILE, TOKEN_PID_FILE(daemon), TOKEN_REFRESH_INTERVAL(기본 480)
+# BootFactory 토큰 발급/갱신 CLI (필수: TOKEN_ENV_FILE)
 
 set +e
 set -u
@@ -11,7 +8,7 @@ _TOKEN_CLI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _TOKEN_CLI_SCRIPT="$_TOKEN_CLI_DIR/token_cli.sh"
 _LIB_ROOT="$(cd "$_TOKEN_CLI_DIR/.." && pwd)"
 
-# jq 경로 (시스템 → tools/jq → jq 순)
+# JQ_CMD 경로 탐색
 if [[ -z "${JQ_CMD:-}" && -z "${JQ_PATH:-}" ]]; then
   if command -v jq &>/dev/null; then
     JQ_CMD="jq"
@@ -25,7 +22,7 @@ if [[ -z "${JQ_CMD:-}" && -z "${JQ_PATH:-}" ]]; then
 fi
 export JQ_CMD
 
-# 필수: TOKEN_ENV_FILE, env.sh 존재, token.sh 존재
+# 선행 조건 검사
 if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
   echo "❌ TOKEN_ENV_FILE이 설정되어 있지 않습니다. 실행 전에 export 하세요." 1>&2
   exit 1
@@ -42,7 +39,7 @@ fi
 unset LIB_TOKEN_LOADED
 source "$_TOKEN_CLI_DIR/token.sh"
 
-# Cookie 인증 모드: ensure_valid_token은 불필요 — 시작 로그 없이 종료
+# Cookie 모드는 ensure_valid_token 생략
 if [[ "${1:-}" == "ensure_valid_token" ]]; then
   # shellcheck source=/dev/null
   source "$TOKEN_ENV_FILE" 2>/dev/null || true
@@ -51,21 +48,17 @@ if [[ "${1:-}" == "ensure_valid_token" ]]; then
   fi
 fi
 
-# 환경변수 기본값, 로그/PID 디렉터리 생성
+# 로그/PID 기본값
 TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}"
 TOKEN_PID_FILE="${TOKEN_PID_FILE:-}"
 TOKEN_DAEMON_LOG_FILE="${TOKEN_DAEMON_LOG_FILE:-$TOKEN_LOG_FILE}"
 TOKEN_REFRESH_INTERVAL="${TOKEN_REFRESH_INTERVAL:-480}"
 export TOKEN_LOG_FILE TOKEN_PID_FILE TOKEN_DAEMON_LOG_FILE TOKEN_REFRESH_INTERVAL
-if [[ "$TOKEN_LOG_FILE" != "/dev/null" && -n "$TOKEN_LOG_FILE" ]]; then
+[[ "$TOKEN_LOG_FILE" != "/dev/null" && -n "$TOKEN_LOG_FILE" ]] && \
   mkdir -p "$(dirname "$TOKEN_LOG_FILE")" 2>/dev/null || true
-  token_log "🚀 토큰 CLI를 시작합니다. (MODE=${1:-?})"
-fi
 [[ -n "$TOKEN_PID_FILE" ]] && mkdir -p "$(dirname "$TOKEN_PID_FILE")" 2>/dev/null || true
 
-# --- 함수 ---
-
-# base URL: TOKEN_BASE_URL → BF_DOMAIN → CEPH_DOMAIN → DOMAIN
+# env에서 BootFactory base URL 도출
 _get_token_base() {
   [[ -f "${TOKEN_ENV_FILE:-}" ]] && source "${TOKEN_ENV_FILE}" 2>/dev/null || true
   if [[ -n "${TOKEN_BASE_URL:-}" ]]; then
@@ -84,7 +77,6 @@ _get_token_base() {
     echo "${DOMAIN%%/v1/*}/v1"
     return
   fi
-  # 제품별 경로 제거 (contrabass, viola, maestro 등)
   if [[ -n "${DOMAIN:-}" ]]; then
     local _d="${DOMAIN%%/contrabass/admin*}"
     _d="${_d%%/v1/viola*}"
@@ -96,7 +88,7 @@ _get_token_base() {
   echo ""
 }
 
-# base URL 검사 (없으면 에러 로그 후 return 1)
+# base URL 없으면 실패
 _require_token_base() {
   local base
   base=$(_get_token_base)
@@ -117,7 +109,7 @@ _do_issue() {
   bootfactory_issue_token "$_base" "$USER_ID" "$PASSWORD_BASE64"
 }
 
-# 토큰 갱신 (실패 시 issue로 fallback)
+# 토큰 갱신 (실패 시 issue)
 _do_refresh() {
   source "$TOKEN_ENV_FILE" 2>/dev/null || true
   local _refresh="${REFRESH_TOKEN:-}"
@@ -132,7 +124,7 @@ _do_refresh() {
   return $?
 }
 
-# 만료 시간 기반 스마트 갱신
+# 만료 기반 갱신 (issue/refresh 위임)
 _do_ensure_valid_token() {
   run_ensure_valid_token \
     "bash '$_TOKEN_CLI_SCRIPT' issue" \
@@ -148,7 +140,6 @@ _do_daemon() {
     "source '$TOKEN_ENV_FILE'"
 }
 
-# --- 진입점 ---
 MODE="${1:-refresh}"
 
 case "$MODE" in
@@ -166,7 +157,6 @@ case "$MODE" in
     ;;
   daemon)
     _do_daemon
-    # run_token_daemon은 무한 루프이므로 exit 없음
     ;;
   *)
     echo "❌ 사용법: $0 {issue|refresh|ensure_valid_token|daemon}" 1>&2

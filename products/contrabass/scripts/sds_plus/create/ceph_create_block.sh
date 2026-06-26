@@ -1,5 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Block 생성 — NVMe-oF(선택) → Subsystem → RBD Image → Snapshot
+# CEPH (SDS+) Block 생성 — NVMe-oF(사전조건) → Subsystem · RBD Image · Snapshot
+# 생성 try_step·POST API는 이 파일. Version·Pool·NVMe 사전조건은 ceph_block_lib.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -19,14 +20,10 @@ fi
 source "$CEPH_SCRIPT_ROOT/ceph_block_lib.sh"
 
 CEPH_CREATE_TITLE_BLOCK="${CEPH_CREATE_TITLE_BLOCK:-Block 리소스 생성}"
+CEPH_BLOCK_NVME_PRECOND_TC="-"
+CEPH_BLOCK_NVME_PRECOND_TITLE="NVMe-oF 서비스 준비"
 
-_ceph_block_resolve_replicated_pool() {
-  local p="${CLUSTER_REPLICATED_POOL_NAME:-}"
-  p="${p//[[:space:]]/}"
-  [[ "$p" == "null" ]] && p=""
-  printf '%s' "$p"
-}
-
+# Replicated Pool 없을 때 Block 생성 중단 안내
 _ceph_block_abort_no_replicated_pool() {
   : "${RED:=}" "${NC:=}"
   echo ""
@@ -48,9 +45,11 @@ create_block_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
-  local TS prefix pool_name image_name snapshot_name placement_json
+  local TS prefix pool_name placement_json
+  local image_name nvme_group nvme_service_id nvme_gw_group nvme_service_name nvme_nqn
   local nvme_enabled=0 nvme_gw_ready=0 nvme_service_resp=""
-  local block_version=""
+  local version_rc=0
+  local _ceph_block_ids_header_done=0
 
   script_start_time=$(date +%s)
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
@@ -70,14 +69,12 @@ create_block_resources() {
   fi
 
   _ceph_block_resolve_create_version "$pool_name"
-  case $? in
-    2) ceph_step_log_end; return 2 ;;
-    1) ceph_step_log_end; return 1 ;;
-  esac
-  block_version="${CEPH_BLOCK_VERSION:-304}"
-  _ceph_block_version_has_nvme "$block_version" && nvme_enabled=1
-
-  ceph_step_source_try_step
+  version_rc=$?
+  if [[ $version_rc -ne 0 ]]; then
+    ceph_step_log_end
+    return "$version_rc"
+  fi
+  _ceph_block_version_has_nvme "${CEPH_BLOCK_VERSION:-304}" && nvme_enabled=1
 
   if _ceph_ids_file_has_sections "${IDS_FILE:-}"; then
     cb_ids_source_latest_section "$IDS_FILE" "$CEPH_IDS_SECTION_MARKER_BLOCK" 2>/dev/null || true
@@ -86,72 +83,57 @@ create_block_resources() {
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
 
-  local _ceph_block_ids_header_done=0
+  # 리소스명 (TS·prefix·pool — 사전조건·try_step 앞에서 일괄 정의)
+  image_name="${prefix}image-${TS}"
+  if [[ $nvme_enabled -eq 1 ]]; then
+    nvme_group="${prefix}${TS}"
+    nvme_service_id="${pool_name}.${nvme_group}"
+    nvme_gw_group="$nvme_group"
+    nvme_service_name="nvmeof.${nvme_service_id}"
+    nvme_nqn="nqn.$(date +%Y-%m).com.ceph:$(date +%s)000"
+  fi
 
-  _ceph_block_apply_gw_group() {
-    local rg="$1" current="$2"
-    [[ -z "$rg" || "$rg" == "$current" ]] && return 0
-    echo ""
-    echo "→ gwGroup 보정: ${current} → ${rg} (RBD Gateway Group 기준)"
-    BLOCK_NVME_GW_GROUP="$rg"
-  }
-
-  # SELECT_NVME_* → BLOCK_NVME_* + gwGroup 보정 + ids.env
-  # $3=own(스크립트 생성·소유) | reuse(기존 재사용) | switch(생성 후 다른 서비스 선택)
-  _ceph_block_commit_nvme_selection() {
-    local resp="$1" default_pool="$2" own_mode="$3"
-    local rg="" nvme_gw_group
-
-    BLOCK_NVME_POOL="${SELECT_NVME_SVC_POOL:-$default_pool}"
-    BLOCK_NVME_GROUP="$SELECT_NVME_SVC_GROUP"
-    nvme_gw_group="${SELECT_NVME_SVC_GW_GROUP:-$SELECT_NVME_SVC_GROUP}"
-    BLOCK_NVME_GW_GROUP="$nvme_gw_group"
-
-    case "$own_mode" in
-      own)
-        BLOCK_NVME_SERVICE_NAME="$SELECT_NVME_SVC_NAME"
-        BLOCK_NVME_OWNS_SERVICE="1"
-        BLOCK_NVME_REUSED=""
-        ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done \
-          BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE
-        ;;
-      reuse|switch)
-        BLOCK_NVME_SERVICE_NAME=""
-        BLOCK_NVME_OWNS_SERVICE=""
-        BLOCK_NVME_REUSED="1"
-        ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done \
-          BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
-        [[ "$own_mode" == "switch" ]] && ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
-          BLOCK_NVME_SERVICE_NAME BLOCK_NVME_OWNS_SERVICE 2>/dev/null || true
-        ;;
-    esac
-
-    rg=$(_ceph_block_resolve_gw_group "$resp" "$SELECT_NVME_SVC_NAME" "$nvme_gw_group" || true)
-    _ceph_block_apply_gw_group "$rg" "$nvme_gw_group"
-    [[ -n "$rg" ]] && ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_GW_GROUP
-  }
-
-  _ceph_block_prepare_nvme_reuse() {
-    _ceph_block_commit_nvme_selection "$nvme_service_resp" "$pool_name" reuse
-    _ceph_block_print_nvme_reuse_info "$SELECT_NVME_SVC_NAME" "${BLOCK_NVME_GW_GROUP:-}"
-    if _ceph_block_wait_nvme_running "$SELECT_NVME_SVC_NAME" 24; then
-      nvme_gw_ready=1
+  # POST returnCode 검증 (allow_common=1 이면 COMMON_OK/COMMON_CREATED 허용)
+  _ceph_block_require_create_rc() {
+    local tc="$1" title="$2" rc="$3" msg="$4" allow_common="${5:-0}"
+    [[ -z "$rc" || "$rc" == "null" ]] && return 0
+    cb_step_rc_ok "$rc" && return 0
+    if [[ "$allow_common" == "1" && ( "$msg" == "COMMON_OK" || "$msg" == "COMMON_CREATED" ) ]]; then
       return 0
     fi
-    echo "❌ NVMe-oF 서비스가 running 상태가 아닙니다: $SELECT_NVME_SVC_NAME"
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
     return 1
   }
 
-  _ceph_block_create_nvmeof() {
-    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local service_type="nvmeof" block_pool="$pool_name"
-    local nvme_group nvme_service_id nvme_gw_group nvme_service_name created_nvme_name
-    local resp rc msg payload
+  # NVMe-oF 생성 후 running/재선택 실패 (사전조건 — try_step 미포함)
+  _ceph_block_fail_nvme_wait_or_select() {
+    local svc_name="$1" wait_rc="$2"
+    case "$wait_rc" in
+      0) return 0 ;;
+      1)
+        ceph_fail_service_running_wait "$svc_name" "NVMe-oF" \
+          "$CEPH_BLOCK_NVME_PRECOND_TC" "$CEPH_BLOCK_NVME_PRECOND_TITLE"
+        ;;
+      3)
+        cb_step_fail_reason "$CEPH_BLOCK_NVME_PRECOND_TC" "$CEPH_BLOCK_NVME_PRECOND_TITLE" \
+          "NVMe-oF 서비스 선택 취소" "Service" "$svc_name"
+        ;;
+      *)
+        cb_step_fail_reason "$CEPH_BLOCK_NVME_PRECOND_TC" "$CEPH_BLOCK_NVME_PRECOND_TITLE" \
+          "NVMe-oF 목록 재조회/재선택 실패" "Service" "$svc_name"
+        ;;
+    esac
+    return 1
+  }
 
-    nvme_group="${prefix}${TS}"
-    nvme_service_id="${block_pool}.${nvme_group}"
-    nvme_gw_group="$nvme_group"
-    nvme_service_name="${service_type}.${nvme_service_id}"
+  # NVMe-oF 신규 생성 사전조건 (POST + running + 선택 확정)
+  _ceph_block_prepare_nvme_create() {
+    local tc="$CEPH_BLOCK_NVME_PRECOND_TC" title="$CEPH_BLOCK_NVME_PRECOND_TITLE"
+    local service_type="nvmeof" block_pool="$pool_name"
+    local created_nvme_name
+    local resp rc msg payload wait_rc
+
+    _ceph_block_print_nvme_create_header
 
     payload=$("$JQ_CMD" -n \
       --arg sn "$nvme_service_name" --arg st "$service_type" \
@@ -162,15 +144,12 @@ create_block_resources() {
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" -d "$payload"; then
-      cb_step_fail_after_safe_curl "$resp"
+      cb_step_fail_reason "$tc" "$title" "NVMe-oF 서비스 POST 실패"
       return 1
     fi
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
+    _ceph_block_require_create_rc "$tc" "$title" "$rc" "$msg" || return 1
 
     BLOCK_NVME_SERVICE_NAME="$nvme_service_name"
     BLOCK_NVME_POOL="$block_pool"
@@ -178,46 +157,36 @@ create_block_resources() {
     BLOCK_NVME_GW_GROUP="$nvme_gw_group"
     BLOCK_NVME_OWNS_SERVICE="1"
     BLOCK_NVME_REUSED=""
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP \
-      BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done \
+      BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE
 
     created_nvme_name="$nvme_service_name"
-    if ! ceph_block_wait_and_select_nvme_service "$created_nvme_name" 72; then
-      cb_step_fail_reason "$tc" "$title" "NVMe-oF running 대기/재선택 실패" "Service: $created_nvme_name"
-      return 1
-    fi
+    _ceph_block_confirm_nvme_create_running "$created_nvme_name" \
+      "${CEPH_BLOCK_CREATE_RUNNING_WAIT_MAX:-72}"
+    wait_rc=$?
+    _ceph_block_fail_nvme_wait_or_select "$created_nvme_name" "$wait_rc" || return 1
 
     [[ -n "${NVME_SERVICE_RESP_REFRESHED:-}" ]] && nvme_service_resp="$NVME_SERVICE_RESP_REFRESHED"
-    if [[ "$SELECT_NVME_SVC_NAME" == "$created_nvme_name" ]]; then
-      _ceph_block_commit_nvme_selection "$nvme_service_resp" "$pool_name" own
-    else
-      _ceph_block_commit_nvme_selection "$nvme_service_resp" "$pool_name" switch
-      _ceph_block_print_nvme_reuse_info "$SELECT_NVME_SVC_NAME" "${BLOCK_NVME_GW_GROUP:-}"
-    fi
-
-    nvme_gw_ready=1
-    cb_step_emit_create_result_pass "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Service Name" "$SELECT_NVME_SVC_NAME" "gwGroup" "$BLOCK_NVME_GW_GROUP" \
-      "Owns Service" "${BLOCK_NVME_OWNS_SERVICE:-}"
+    _ceph_block_commit_nvme_selection "$nvme_service_resp" "$pool_name" own _ceph_block_ids_header_done
     return 0
   }
 
+  # 1. INT-CEPH-013 — NVMe Subsystem 생성
   _ceph_block_create_subsystem() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg nqn gw nqn_ym nqn_ts
+    local resp rc msg gw nqn="$nvme_nqn"
 
-    if [[ $nvme_enabled -eq 0 || $nvme_gw_ready -eq 0 ]]; then
+    if [[ $nvme_enabled -eq 0 ]]; then
       cb_step_skip_here "Cause" "NVMe-oF 미사용" "Action" "Subsystem 생성 생략"
+      return 0
+    fi
+    if [[ $nvme_gw_ready -eq 0 ]]; then
+      cb_step_skip_here "Cause" "NVMe-oF 서비스 running 미확인" "Action" "Subsystem 생성 생략"
       return 0
     fi
 
     gw="${BLOCK_NVME_GW_GROUP:-}"
     [[ -z "$gw" ]] && { cb_step_skip_here "Cause" "gwGroup 없음" "Action" "생략"; return 0; }
-
-    nqn_ym=$(date +%Y-%m)
-    nqn_ts=$(date +%s)000
-    nqn="nqn.${nqn_ym}.com.ceph:${nqn_ts}"
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/rbd/nvme/subsystem?provider=$PROVIDER_ID" \
@@ -227,24 +196,19 @@ create_block_resources() {
     fi
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" && "$msg" != "COMMON_CREATED" ]]; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
+    _ceph_block_require_create_rc "$tc" "$title" "$rc" "$msg" 1 || return 1
 
     BLOCK_NVME_NQN="$nqn"
     ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_NVME_NQN
     cb_step_emit_create_result_pass "$tc" "$title" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "NQN" "$nqn" "gwGroup" "$gw"
-    return 0
   }
 
+  # 2. INT-CEPH-011 — RBD Image 생성
   _ceph_block_create_rbd() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
-
-    image_name="${prefix}image-${TS}"
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/rbd/image?provider=$PROVIDER_ID" \
@@ -266,31 +230,36 @@ create_block_resources() {
     fi
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" && "$msg" != "COMMON_CREATED" ]]; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+    _ceph_block_require_create_rc "$tc" "$title" "$rc" "$msg" 1 || return 1
+
+    cb_step_emit_create_result_kv "$tc" "$title" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Image Name" "$image_name" "Pool" "$pool_name"
+
+    if ! _ceph_block_verify_image_created "$pool_name" "$image_name"; then
       return 1
     fi
 
     BLOCK_IMAGE_NAME="$image_name"
     BLOCK_IMAGE_POOL="$pool_name"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL
-    cb_step_emit_create_result_pass "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Image Name" "$image_name" "Pool" "$pool_name"
-    return 0
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done \
+      BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL
+    cb_step_emit_verify_result_pass "$tc" "$title" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "200" \
+      "Result" "목록에서 Image 확인됨"
   }
 
+  # 3. INT-CEPH-012 — RBD Snapshot 생성
   _ceph_block_create_snapshot() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg
+    local resp rc msg snapshot_name verified_name
 
     if [[ -z "${BLOCK_IMAGE_NAME:-}" || -z "${BLOCK_IMAGE_POOL:-}" ]]; then
       cb_step_skip_here "Cause" "RBD Image 없음" "Action" "Snapshot 생성 생략"
       return 0
     fi
 
-    snapshot_name="${BLOCK_IMAGE_NAME}_$(date '+%Y-%m-%dT%H:%M:%S')+09:00"
-    cb_step_wait_async_done 3
+    snapshot_name="${image_name}_$(date '+%Y-%m-%dT%H:%M:%S')+09:00"
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/rbd/image/${BLOCK_IMAGE_POOL}/${BLOCK_IMAGE_NAME}/snapshot?provider=$PROVIDER_ID" \
@@ -300,19 +269,28 @@ create_block_resources() {
     fi
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" && "$msg" != "COMMON_CREATED" ]]; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+    _ceph_block_require_create_rc "$tc" "$title" "$rc" "$msg" 1 || return 1
+
+    cb_step_emit_create_result_kv "$tc" "$title" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Requested Name" "$snapshot_name"
+
+    if ! _ceph_block_verify_snapshot_created \
+        "$BLOCK_IMAGE_POOL" "$BLOCK_IMAGE_NAME" "$snapshot_name"; then
       return 1
     fi
 
-    BLOCK_SNAPSHOT_NAME="$snapshot_name"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done BLOCK_SNAPSHOT_NAME
-    cb_step_emit_create_result_pass "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Snapshot" "$snapshot_name"
-    return 0
+    verified_name="${CEPH_BLOCK_VERIFIED_SNAPSHOT_NAME:-$snapshot_name}"
+    BLOCK_SNAPSHOT_NAME="$verified_name"
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_BLOCK" _ceph_block_ids_header_done \
+      BLOCK_SNAPSHOT_NAME
+
+    cb_step_emit_verify_result_pass "$tc" "$title" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "200" \
+      "Result" "imageSnapshots에서 Snapshot 확인됨"
   }
 
+  # --- NVMe-oF 사전조건 (305/306 · try_step 제외) ---
   if [[ $nvme_enabled -eq 1 ]]; then
     [[ "${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}" != "true" ]] && export TOKEN_QUIET=1
     if ! CB_COMMON_QUIET=1 ceph_ensure_token_and_curl_opts ensure_valid_token; then
@@ -325,36 +303,45 @@ create_block_resources() {
     nvme_gw_ready=0
     placement_json=$(_ceph_block_nvme_placement_json)
 
+    _ceph_block_print_nvme_query_header
     nvme_service_resp=$(_ceph_block_fetch_service_list 2>/dev/null) || nvme_service_resp=""
     if [[ "$(_ceph_block_nvmeof_service_count "$nvme_service_resp")" -eq 0 ]]; then
       _ceph_block_print_nvme_empty_auto_create_notice
-      # TEMP: NVMe-oF 0건 시 Enter 확인 후 신규 생성
       cb_step_read_enter_to_continue "Enter를 누르면 NVMe-oF 서비스 생성을 진행합니다... "
       NVME_SVC_ACTION="create"
     else
       _ceph_block_select_nvme_for_subsystem "$nvme_service_resp"
     fi
 
-    if [[ "${NVME_SVC_ACTION:-}" == "cancel" ]]; then
-      echo ""
-      echo "ℹ️ Block 테스트를 취소하고 이전 메뉴로 돌아갑니다."
-      sleep 1.5
-      ceph_step_log_end
-      return 2
-    elif [[ "${NVME_SVC_ACTION:-}" == "reuse" ]]; then
-      ((total++))
-      if _ceph_block_prepare_nvme_reuse; then
-        ((success++))
-      else
-        ((fail++))
-        failed_steps+=("[INT-CEPH-013] NVMe-oF 서비스")
-      fi
-    else
-      try_step "INT-CEPH-013" "NVMe-oF 서비스 생성" _ceph_block_create_nvmeof
-    fi
-    try_step "INT-CEPH-013" "NVMe Subsystem 생성" _ceph_block_create_subsystem
+    case "${NVME_SVC_ACTION:-}" in
+      cancel)
+        echo ""
+        echo "ℹ️ Block 테스트를 취소하고 이전 메뉴로 돌아갑니다."
+        sleep 1.5
+        ceph_step_log_end
+        return 2
+        ;;
+      reuse)
+        _ceph_block_commit_nvme_selection "$nvme_service_resp" "$pool_name" reuse _ceph_block_ids_header_done
+        if _ceph_block_confirm_nvme_reuse_running "$SELECT_NVME_SVC_NAME"; then
+          nvme_gw_ready=1
+        else
+          ceph_fail_service_running_wait "$SELECT_NVME_SVC_NAME" "NVMe-oF" \
+            "$CEPH_BLOCK_NVME_PRECOND_TC" "NVMe-oF 서비스 확인"
+        fi
+        ;;
+      *)
+        _ceph_block_prepare_nvme_create && nvme_gw_ready=1
+        ;;
+    esac
   fi
 
+  # --- 테스트 항목: Subsystem · RBD Image · Snapshot ---
+  ceph_step_source_try_step
+
+  if [[ $nvme_enabled -eq 1 ]]; then
+    try_step "INT-CEPH-013" "NVMe Subsystem 생성" _ceph_block_create_subsystem
+  fi
   try_step "INT-CEPH-011" "RBD Image 생성" _ceph_block_create_rbd
   try_step "INT-CEPH-012" "RBD Snapshot 생성" _ceph_block_create_snapshot
 

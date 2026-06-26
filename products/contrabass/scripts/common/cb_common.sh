@@ -115,11 +115,8 @@ cb_ensure_token_and_curl_opts() {
   fi
 
   if [[ "$mode" == "refresh_or_issue" ]]; then
-    if bash "$CB_COMMON_DIR/cb_token_refresh.sh" refresh 2>/dev/null; then
-      [[ "$_quiet" -eq 0 ]] && echo "✅ 토큰 갱신 성공"
-    elif bash "$CB_COMMON_DIR/cb_token_refresh.sh" issue 2>/dev/null; then
-      [[ "$_quiet" -eq 0 ]] && echo "✅ 새로운 토큰 발급 성공"
-    else
+    if ! bash "$CB_COMMON_DIR/cb_token_refresh.sh" refresh 2>/dev/null && \
+       ! bash "$CB_COMMON_DIR/cb_token_refresh.sh" issue 2>/dev/null; then
       [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 갱신/발급 실패" >&2
       return 1
     fi
@@ -128,7 +125,6 @@ cb_ensure_token_and_curl_opts() {
       [[ "$_quiet" -eq 0 ]] && echo "❌ 토큰 확인 실패" >&2
       return 1
     fi
-    [[ "$_quiet" -eq 0 ]] && echo "✅ 토큰 상태 확인 완료"
   fi
 
   cb_reload_env_and_curl_opts

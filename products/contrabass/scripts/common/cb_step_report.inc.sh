@@ -37,6 +37,7 @@ _cb_step_format_fail_note_from_pairs() {
 }
 
 # stderr KV 블록(CB_STEP_ERROR_*) 출력 후 ❌ FAIL 한 줄 (resp=$(…) 실패에도 표시).
+# CB_STEP_ERROR_EMIT_STDOUT=1 — stdout 출력 (폴링 로그 직후 순서 유지용).
 _cb_step_emit_error_pairs_then_fail() {
   local tc="$1" title="$2"
   shift 2
@@ -44,17 +45,22 @@ _cb_step_emit_error_pairs_then_fail() {
   _cb_delete_prepend_resource_pairs_to_fail _fail_pairs
   local _hdr="${CB_STEP_ERROR_BLOCK_TITLE:-📄 오류 정보}"
   local -i _w="${CB_STEP_ERROR_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
+  local -i _fd=2
+  [[ "${CB_STEP_ERROR_EMIT_STDOUT:-}" == "1" ]] && _fd=1
+
   export CB_STEP_LAST_FAIL_NOTE="$(_cb_step_format_fail_note_from_pairs "${_fail_pairs[@]}")"
-  echo "" >&2
-  echo "$_hdr" >&2
+  if ((_fd == 2)); then
+    echo "" >&2
+  fi
+  echo "$_hdr" >&$_fd
   local k v
   for ((i = 0; i < ${#_fail_pairs[@]}; i += 2)); do
     k="${_fail_pairs[i]}"
     v="${_fail_pairs[i + 1]}"
-    printf '   %-*s : %s\n' "$_w" "$k" "$v" >&2
+    printf '   %-*s : %s\n' "$_w" "$k" "$v" >&$_fd
   done
-  echo "" >&2
-  echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc" "$title")" >&2
+  echo "" >&$_fd
+  echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc" "$title")" >&$_fd
 }
 
 # HTTP 상태 코드 → Cause 한글 (비2xx·연결 실패).
@@ -649,7 +655,11 @@ _cb_step_emit_poll_target_reached() {
   local -i _pad="${CB_STEP_POLL_PROGRESS_INDENT:-${CB_STEP_POLL_INDENT:-0}}"
   local _reach="${CB_STEP_POLL_TARGET_REACHED- reached}"
 
-  printf '%*s✔  %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
+  if [[ "${CB_STEP_POLL_COMPACT_OK:-}" == "1" ]]; then
+    printf '%*s✔ %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
+  else
+    printf '%*s✔  %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
+  fi
   _CB_POLL_EMITTED_REACHED=1
 }
 
@@ -818,9 +828,17 @@ _cb_step_poll_resolve_title() {
 _cb_step_poll_print_header() {
   local indent="$1" title="$2" max_sec="$3" interval="${4:-}" instance_name="$5"
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-  printf '%*s⏳ %s (max %ds)\n' "$indent" "" "$title" "$max_sec"
+  if [[ "${CB_STEP_POLL_SHOW_INTERVAL:-}" == "1" && -n "$interval" && "$interval" =~ ^[0-9]+$ ]]; then
+    printf '%*s⏳ %s (max %ds, every %ds)\n' "$indent" "" "$title" "$max_sec" "$interval"
+  else
+    printf '%*s⏳ %s (max %ds)\n' "$indent" "" "$title" "$max_sec"
+  fi
   if [[ "${CB_STEP_POLL_SUPPRESS_INSTANCE_NAME:-}" != "1" && -n "$instance_name" ]]; then
-    printf '%*s   %-*s : %s\n' "$indent" "" "$lw" "Name" "$instance_name"
+    if [[ -n "${CB_STEP_POLL_NAME_INDENT:-}" && "${CB_STEP_POLL_NAME_INDENT}" =~ ^[0-9]+$ ]]; then
+      printf '%*s%-*s : %s\n' "${CB_STEP_POLL_NAME_INDENT}" "" "$lw" "Name" "$instance_name"
+    else
+      printf '%*s   %-*s : %s\n' "$indent" "" "$lw" "Name" "$instance_name"
+    fi
   fi
 }
 
