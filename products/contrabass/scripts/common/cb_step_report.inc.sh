@@ -1448,3 +1448,217 @@ cb_delete_invoke_step_batch() {
   fi
   echo ""
 }
+
+# ── 다중·URL 리소스 settled 폴링 (legacy cb_runtime_helper.sh 이식) ─────────────
+
+# 폴링 루프마다 env·CURL_OPTS 갱신 (cb_common cb_reload_env_and_curl_opts 우선)
+_cb_step_poll_refresh_curl_opts() {
+  if declare -F cb_reload_env_and_curl_opts >/dev/null 2>&1; then
+    cb_reload_env_and_curl_opts
+  fi
+}
+
+# CSV success/failure 상태 목록과 status 일치 여부
+cb_status_matches() {
+  local status="$1"
+  local csv="$2"
+  local item
+  IFS=',' read -r -a _cb_status_items <<< "$csv"
+  for item in "${_cb_status_items[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    [[ -n "$item" && "$status" == "$item" ]] && return 0
+  done
+  return 1
+}
+
+# sleep 또는 터미널에서 Enter로 대기 건너뜀
+cb_sleep_or_skip() {
+  local seconds="${1:-5}"
+  if [[ -t 0 ]]; then
+    if read -t "$seconds" -r; then
+      echo " ⏭️ [사용자 대기 건너뜀]"
+      return 1
+    fi
+  else
+    sleep "$seconds"
+  fi
+  return 0
+}
+
+# 단일 URL GET 폴링 — success/failure CSV, CB_WAIT_LAST_STATUS 설정
+cb_wait_resource_status() {
+  local label="$1"
+  local url="$2"
+  local jq_filter="$3"
+  local success_statuses="$4"
+  local failure_statuses="$5"
+  local timeout="${6:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${7:-5}"
+  local attempts=$((timeout / interval))
+  local i resp http_code body return_code status
+
+  CB_WAIT_LAST_STATUS=""
+  [[ "$attempts" -lt 1 ]] && attempts=1
+  if [[ -t 0 ]]; then
+    echo -n "⏳ $label 상태 대기 (최대 ${timeout}초) [Skip: Enter]"
+  else
+    echo -n "⏳ $label 상태 대기 (최대 ${timeout}초)"
+  fi
+
+  for i in $(seq 1 "$attempts"); do
+    if ! cb_sleep_or_skip "$interval"; then
+      break
+    fi
+    _cb_step_poll_refresh_curl_opts
+    resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
+    http_code=$(tail -n1 <<<"$resp")
+    body=$(sed '$d' <<<"$resp")
+    return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
+    if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
+      status="DELETED"
+    else
+      status=$(echo "$body" | $JQ_CMD -r "$jq_filter // empty" 2>/dev/null || echo "")
+    fi
+    CB_WAIT_LAST_STATUS="$status"
+    echo -n "."
+    if cb_status_matches "$status" "$success_statuses"; then
+      echo " [$status]"
+      return 0
+    fi
+    if cb_status_matches "$status" "$failure_statuses"; then
+      echo " [$status]"
+      return 1
+    fi
+  done
+  echo " [${status:-TIMEOUT}]"
+  return 1
+}
+
+# DELETE 후 404까지 GET 폴링 (선택: 재시도 DELETE)
+cb_wait_resource_deleted() {
+  local label="$1"
+  local url="$2"
+  local timeout="${3:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${4:-5}"
+  local retry_url="${5:-}"
+  local retry_payload="${6:-}"
+  local attempts=$((timeout / interval))
+  local i resp http_code body return_code
+
+  [[ "$attempts" -lt 1 ]] && attempts=1
+  if [[ -t 0 ]]; then
+    echo -n "⏳ $label 실제 삭제 완료 대기 중 (최대 ${timeout}초) [Skip: Enter]"
+  else
+    echo -n "⏳ $label 실제 삭제 완료 대기 중 (최대 ${timeout}초)"
+  fi
+
+  for i in $(seq 1 "$attempts"); do
+    _cb_step_poll_refresh_curl_opts
+    resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
+    http_code=$(tail -n1 <<<"$resp")
+    body=$(sed '$d' <<<"$resp")
+    return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
+    if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
+      echo " [삭제 완료]"
+      return 0
+    fi
+    echo -n "."
+    if ! cb_sleep_or_skip "$interval"; then
+      break
+    fi
+  done
+
+  if [[ -n "$retry_url" && -n "$retry_payload" ]]; then
+    echo ""
+    echo "⚠️ 시간 초과 — DELETE 1회 재시도 후 30초 추가 폴링"
+    curl "${CURL_OPTS[@]}" -s -X DELETE "$retry_url" -d "$retry_payload" >/dev/null 2>&1
+    for i in $(seq 1 6); do
+      resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
+      http_code=$(tail -n1 <<<"$resp")
+      body=$(sed '$d' <<<"$resp")
+      return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
+      if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
+        echo " [재시도 후 삭제 완료]"
+        return 0
+      fi
+      echo -n "."
+      sleep 5
+    done
+  fi
+  echo " [시간 초과]"
+  return 1
+}
+
+# ID CSV 병렬 settled 폴링 — CB_WAIT_SUCCESS_COUNT / CB_WAIT_FAILURE_COUNT / CB_WAIT_FINAL_STATUSES
+cb_wait_resources_settled() {
+  local label="$1"
+  local ids_csv="$2"
+  local url_template="$3"
+  local jq_filter="$4"
+  local success_statuses="$5"
+  local failure_statuses="$6"
+  local timeout="${7:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${8:-5}"
+  local attempts=$((timeout / interval))
+  local ids=()
+  local settled=()
+  local statuses=()
+  local i k id url resp status all_settled
+
+  CB_WAIT_SUCCESS_COUNT=0
+  CB_WAIT_FAILURE_COUNT=0
+  CB_WAIT_FINAL_STATUSES=""
+
+  [[ "$attempts" -lt 1 ]] && attempts=1
+  IFS=',' read -r -a ids <<< "$ids_csv"
+  [[ ${#ids[@]} -eq 0 || -z "${ids[0]}" ]] && return 1
+
+  for ((k=0; k<${#ids[@]}; k++)); do
+    settled[$k]=0
+    statuses[$k]=""
+  done
+
+  if [[ -t 0 ]]; then
+    echo "⏳ $label 상태 settled 대기 중 (최대 ${timeout}초)... [Skip: Enter]"
+  else
+    echo "⏳ $label 상태 settled 대기 중 (최대 ${timeout}초)..."
+  fi
+  for i in $(seq 1 "$attempts"); do
+    _cb_step_poll_refresh_curl_opts
+    all_settled=1
+    for ((k=0; k<${#ids[@]}; k++)); do
+      [[ "${settled[$k]}" == "1" ]] && continue
+      id="${ids[$k]}"
+      url=$(printf "$url_template" "$id")
+      resp=$(curl "${CURL_OPTS[@]}" -s -X GET "$url" 2>/dev/null)
+      status=$(echo "$resp" | $JQ_CMD -r "$jq_filter // empty" 2>/dev/null || echo "")
+      statuses[$k]="$status"
+      if cb_status_matches "$status" "$success_statuses"; then
+        settled[$k]=1
+      elif cb_status_matches "$status" "$failure_statuses"; then
+        settled[$k]=1
+      else
+        all_settled=0
+      fi
+    done
+    [[ "$all_settled" -eq 1 ]] && break
+    echo -n "."
+    if ! cb_sleep_or_skip "$interval"; then
+      break
+    fi
+  done
+  echo ""
+
+  for ((k=0; k<${#ids[@]}; k++)); do
+    id="${ids[$k]}"
+    status="${statuses[$k]}"
+    echo "  - $id: $status"
+    CB_WAIT_FINAL_STATUSES="${CB_WAIT_FINAL_STATUSES}${id}:${status};"
+    if cb_status_matches "$status" "$success_statuses"; then
+      CB_WAIT_SUCCESS_COUNT=$((CB_WAIT_SUCCESS_COUNT + 1))
+    elif cb_status_matches "$status" "$failure_statuses"; then
+      CB_WAIT_FAILURE_COUNT=$((CB_WAIT_FAILURE_COUNT + 1))
+    fi
+  done
+}

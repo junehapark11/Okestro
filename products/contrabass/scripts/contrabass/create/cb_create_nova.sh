@@ -544,25 +544,127 @@ create_nova_resources() {
     return 1
   }
 
+  # 01b. INT-CON-014 · INT-CON-015·018 · INT-CON-021 — 일괄 생성 (POST만, TC별 try_step)
+  create_all_instances() {
+    try_step "INT-CON-014" "인스턴스 생성 (DHCP)" create_instance_dhcp || return 1
+    try_step "INT-CON-015 · INT-CON-018" "인스턴스 생성 (STATIC·백업 스케줄)" create_instance_static || return 1
+    try_step "INT-CON-021" "인스턴스 생성 (NONSTOP)" create_instance_nonstop || return 1
+  }
+
+  # CB_WAIT_FINAL_STATUSES(id:status;) 에서 인스턴스 status 추출
+  _cb_nova_status_from_wait_final() {
+    local want_id="$1" entry
+    [[ -z "${CB_WAIT_FINAL_STATUSES:-}" || -z "$want_id" ]] && return 1
+    local _saved_ifs="$IFS"
+    IFS=';'
+    for entry in $CB_WAIT_FINAL_STATUSES; do
+      [[ -z "$entry" ]] && continue
+      if [[ "$entry" == "$want_id:"* ]]; then
+        IFS="$_saved_ifs"
+        printf '%s' "${entry#*:}"
+        return 0
+      fi
+    done
+    IFS="$_saved_ifs"
+    return 1
+  }
+
+  # 일괄 ACTIVE 대기 후 인스턴스별 ACTIVE 대기 TC 리포트 (NOVA-002/005/017)
+  _cb_nova_report_batch_active_tc_hooks() {
+    declare -F cb_try_step_tc_report_hook >/dev/null 2>&1 || return 0
+    local -a _pairs=(
+      "INT-CON-014|인스턴스 1 ACTIVE 대기|${NOVA1_INSTANCE1_ID:-}"
+      "INT-CON-015|인스턴스 2 ACTIVE 대기|${NOVA1_INSTANCE2_ID:-}"
+      "INT-CON-021|인스턴스 3 ACTIVE 대기|${NOVA1_INSTANCE3_ID:-}"
+    )
+    local pair tc st hook_st note
+    for pair in "${_pairs[@]}"; do
+      IFS='|' read -r tc _title _id <<< "$pair"
+      st=$(_cb_nova_status_from_wait_final "$_id") || st=""
+      if [[ "$st" == "ACTIVE" ]]; then
+        hook_st=0
+        note=""
+      else
+        hook_st=1
+        note="status: ${st:-?}"
+        [[ -n "${CB_WAIT_FINAL_STATUSES:-}" ]] && note="${note}; ${CB_WAIT_FINAL_STATUSES}"
+      fi
+      cb_try_step_tc_report_hook "$tc" "$_title" "$hook_st" "$note"
+    done
+  }
+
+  # 02b. INT-CON-014/015/021 — 인스턴스 1·2·3 일괄 ACTIVE 대기 (cb_wait_resources_settled, TC hook: NOVA-002/005/017)
+  wait_all_instances_active() {
+    local _id batch_ids_csv batch_timeout interval
+    local active_count error_count expected=3
+
+    for _id in "$NOVA1_INSTANCE1_ID" "$NOVA1_INSTANCE2_ID" "$NOVA1_INSTANCE3_ID"; do
+      if [[ -z "$_id" || "$_id" == "null" ]]; then
+        cb_step_fail_validate_here "일괄 ACTIVE 대기: 인스턴스 ID 없음" \
+          "앞 단계(일괄 생성) 성공 여부를 확인하세요"
+        return 1
+      fi
+    done
+
+    if ! declare -F cb_wait_resources_settled >/dev/null 2>&1; then
+      cb_step_fail_validate_here "cb_wait_resources_settled 없음" \
+        "cb_step_report.inc.sh 로드 및 cb_common 선행 확인"
+      return 1
+    fi
+
+    batch_ids_csv="$NOVA1_INSTANCE1_ID,$NOVA1_INSTANCE2_ID,$NOVA1_INSTANCE3_ID"
+    batch_timeout="${TIMEOUT_VM_ACTIVE:-600}"
+    interval="${INSTANCE_WAIT_INTERVAL:-5}"
+
+    cb_wait_resources_settled \
+      "인스턴스 1·2·3" \
+      "$batch_ids_csv" \
+      "$DOMAIN/compute/servers/%s" \
+      ".data.server.status" \
+      "ACTIVE" \
+      "ERROR" \
+      "$batch_timeout" \
+      "$interval"
+
+    active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+    error_count="${CB_WAIT_FAILURE_COUNT:-0}"
+
+    _cb_nova_report_batch_active_tc_hooks
+
+    if [[ "$active_count" -eq "$expected" ]]; then
+      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+        "HTTP" "-" "returnCode" "-" \
+        "Instance 1" "${INSTANCE_NAME1:-?}" "Instance 2" "${INSTANCE_NAME2:-?}" \
+        "Instance 3" "${INSTANCE_NAME3:-?}" \
+        "ACTIVE" "${active_count}/${expected}" \
+        "Result" "3/3 ACTIVE"
+      return 0
+    fi
+
+    if (( error_count > 0 )); then
+      cb_step_fail_validate_here "일괄 ACTIVE 대기 중 ERROR 상태 인스턴스 발생" \
+        "ACTIVE" "${active_count}/${expected}" "ERROR" "${error_count}" \
+        "Details" "${CB_WAIT_FINAL_STATUSES:-}"
+      return 1
+    fi
+
+    cb_step_fail_validate_here "일괄 ACTIVE 대기 타임아웃" \
+      "ACTIVE" "${active_count}/${expected}" "Timeout" "${batch_timeout}s" \
+      "Details" "${CB_WAIT_FINAL_STATUSES:-}"
+    return 1
+  }
+
   # 17. INT-CON-021 — 인스턴스 3 ACTIVE 상태 대기 (ERROR 시 조기 종료 — 1·2와 출력 형식만 통일)
   wait_instance3_active() {
     _wait_nova_instance_active_simple "$NOVA1_INSTANCE3_ID" "$INSTANCE_NAME3" 1
   }
 
-  # 05. INT-CON-015 · INT-CON-018 — ACTIVE 대기 후 백업 스케줄 재설정 (PUT)
-  wait_instance2_active_and_enable_backup_schedule() {
-    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
-      CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
-    export CB_STEP_POLL_OUTCOME=result_line
-    export CB_STEP_POLL_INDENT=0
-    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
-    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    if ! cb_step_poll_server_until_status "$NOVA1_INSTANCE2_ID" ACTIVE "$INSTANCE_NAME2" \
-        "${INSTANCE_WAIT_TIMEOUT:-300}" "${INSTANCE_WAIT_INTERVAL:-5}" \
-        "인스턴스 ID가 없습니다. 앞 단계(생성) 성공 여부를 확인하세요. Name: ${INSTANCE_NAME2:-?}"; then
+  # Instance 2 백업 스케줄 PUT (ACTIVE 전제)
+  _cb_nova_enable_instance2_backup_schedule() {
+    if [[ -z "${NOVA1_INSTANCE2_ID:-}" || "$NOVA1_INSTANCE2_ID" == "null" ]]; then
+      cb_step_fail_validate_here "Instance 2 ID 없음" "백업 스케줄 API 호출 불가"
       return 1
     fi
-
     if [[ -z "${PROVIDER_ID:-}" || "$PROVIDER_ID" == "null" ]]; then
       cb_step_fail_validate_here "PROVIDER_ID 없음" "백업 스케줄 API에 providerId 쿼리 필요"
       return 1
@@ -594,9 +696,30 @@ create_nova_resources() {
       "Status" "ACTIVE" \
       "Backup schedule" "${backup_hour}시 ${backup_minute}분 (ACTIVE 확인 후 +4분, 재설정)" \
       "providerId" "${PROVIDER_ID:-?}" \
-      "Result" "ACTIVE reached and backup schedule re-applied via PUT"
+      "Result" "Backup schedule re-applied via PUT"
     export NOVA1_INSTANCE2_BACKUP_SCHEDULE_READY=1
     return 0
+  }
+
+  # 05. INT-CON-015 · INT-CON-018 — ACTIVE 후 백업 스케줄 재설정 (PUT, 생성 시 1차 설정 보완)
+  enable_instance2_backup_schedule() {
+    _cb_nova_enable_instance2_backup_schedule
+  }
+
+  # 05b. (보조) 인스턴스 2 단독 ACTIVE 대기 후 백업 스케줄 재설정
+  wait_instance2_active_and_enable_backup_schedule() {
+    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
+      CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
+    export CB_STEP_POLL_OUTCOME=result_line
+    export CB_STEP_POLL_INDENT=0
+    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
+    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
+    if ! cb_step_poll_server_until_status "$NOVA1_INSTANCE2_ID" ACTIVE "$INSTANCE_NAME2" \
+        "${INSTANCE_WAIT_TIMEOUT:-300}" "${INSTANCE_WAIT_INTERVAL:-5}" \
+        "인스턴스 ID가 없습니다. 앞 단계(생성) 성공 여부를 확인하세요. Name: ${INSTANCE_NAME2:-?}"; then
+      return 1
+    fi
+    _cb_nova_enable_instance2_backup_schedule
   }
 
   # 06. INT-CON-015 — 인스턴스2 상세 조회
@@ -1475,12 +1598,20 @@ create_nova_resources() {
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Nova 리소스 생성 실행 중 — cb_create_nova.sh"
   ui_divider thick
   echo ""
-  try_step "INT-CON-014" "인스턴스 생성 (DHCP)" create_instance_dhcp
-  try_step "INT-CON-014" "인스턴스 1 ACTIVE 대기" wait_instance1_active
+  # INT-CON-014 · INT-CON-015·018 · INT-CON-021 — 일괄 생성 (POST, TC별 try_step)
+  create_all_instances
+  # INT-CON-014/015/021 — 일괄 ACTIVE 대기 (실행 1회, TC별 hook: NOVA-002/005/017)
+  try_step "-" "인스턴스 1·2·3 일괄 ACTIVE 대기" wait_all_instances_active
+
+  # INT-CON-014 — 인스턴스 1 (DHCP): 생성 · ACTIVE 대기 · 상세 조회
   try_step "INT-CON-014" "인스턴스 1 상세 조회" get_instance1_details
-  try_step "INT-CON-015 · INT-CON-018" "인스턴스 생성 (STATIC·백업 스케줄)" create_instance_static
-  try_step "INT-CON-015 · INT-CON-018" "인스턴스 2 ACTIVE 대기 및 백업 스케줄 설정" wait_instance2_active_and_enable_backup_schedule
+
+  # INT-CON-015 · INT-CON-018 — 인스턴스 2 (STATIC·백업): 생성 · ACTIVE 대기 · 백업 스케줄 · 상세 조회
+  try_step "INT-CON-015 · INT-CON-018" "인스턴스 2 백업 스케줄 재설정" enable_instance2_backup_schedule
   try_step "INT-CON-015" "인스턴스 2 상세 조회" get_instance2_details
+
+  # INT-CON-021 — 인스턴스 3 (NONSTOP): 생성 · ACTIVE 대기 · 상세 조회
+  try_step "INT-CON-021" "인스턴스 3 상세 조회" get_instance3_details
   try_step "INT-CON-015" "인스턴스 목록 조회" get_instance_list
   try_step "INT-CON-019" "웹 콘솔 접근 생성" create_remote_console
   try_step "INT-CON-020" "인스턴스 1 사양 변경 (마이그레이션 flavor)" resize_instance1
@@ -1491,9 +1622,6 @@ create_nova_resources() {
   try_step "INT-CON-023" "인스턴스 1 스냅샷 생성" create_instance1_snapshot
   try_step "INT-CON-023" "인스턴스 스냅샷 AVAILABLE 대기" wait_snapshot_available
   try_step "INT-CON-023" "스냅샷으로부터 인스턴스 생성" create_instance_from_snapshot
-  try_step "INT-CON-021" "인스턴스 생성 (NONSTOP)" create_instance_nonstop
-  try_step "INT-CON-021" "인스턴스 3 ACTIVE 대기" wait_instance3_active
-  try_step "INT-CON-021" "인스턴스 3 상세 조회" get_instance3_details
   try_step "INT-CON-021" "무중단 인스턴스 설정 (ON)" enable_nonstop_instance
   try_step "INT-CON-021" "무중단 인스턴스 설정 안정화 대기 (60초)" wait_nonstop_instance_stabilization
   try_step "INT-CON-021" "무중단 인스턴스 변경 1차 (마이그레이션 flavor로 증가)" nonstop_resize_instance3_to_migration
@@ -1747,7 +1875,7 @@ find_backup_snapshot_for_instance2() {
     cb_step_fail_reason_here "Snapshot verification failed" \
       "Instance Snapshot: not found" \
       "Volume Snapshot: not found" \
-      "Note: 5번(ACTIVE 대기·백업 스케줄 PUT) 단계 미완료 — 6번 상세조회로 상태(ERROR 등) 확인"
+      "Note: 백업 스케줄 설정(enable_instance2_backup_schedule) 단계 미완료 — 인스턴스 2 상세조회로 상태(ERROR 등) 확인"
     return 1
   fi
 
