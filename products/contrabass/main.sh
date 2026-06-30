@@ -755,10 +755,17 @@ while true; do
       show_current_env "$PRODUCT"
       ui_divider thin
       echo ""
+      echo "📋 설정 항목"
       echo -e "  ${CYAN}[1]${NC} 연결/인증 설정"
       echo -e "  ${CYAN}[2]${NC} 테스트 환경 설정"
-      echo -e "  ${CYAN}[3]${NC} 현재 설정으로 계속"
       echo ""
+      echo "  (필요 시)"
+      echo -e "  ${CYAN}[3]${NC} 환경변수 수동 설정"
+      echo ""
+      echo "🚀 진행"
+      echo -e "  ${CYAN}[4]${NC} 현재 설정으로 계속"
+      echo ""
+      echo "🔙 이동"
       echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
       echo ""
       read -rp "Select> " env_setup_choice
@@ -768,6 +775,7 @@ while true; do
       [[ "$env_setup_choice" == "１" ]] && env_setup_choice="1"
       [[ "$env_setup_choice" == "２" ]] && env_setup_choice="2"
       [[ "$env_setup_choice" == "３" ]] && env_setup_choice="3"
+      [[ "$env_setup_choice" == "４" ]] && env_setup_choice="4"
       [[ "$env_setup_choice" == "０" ]] && env_setup_choice="0"
       case "$env_setup_choice" in
         1)
@@ -804,6 +812,10 @@ while true; do
           continue
           ;;
         3)
+          edit_env_file_manual "$PRODUCT"
+          continue
+          ;;
+        4)
           if ! validate_contrabass_connection_env; then
             _cb_prompt_validate_missing "연결/인증" "연결/인증 설정을 완료한 후 다시 시도하세요."
             continue
@@ -843,7 +855,7 @@ while true; do
     done
 
     # 환경 설정 완료 시 선택한 제품 실행
-    if [[ "$env_setup_choice" == "3" ]]; then
+    if [[ "$env_setup_choice" == "4" ]]; then
       case "$PRODUCT" in
         CONTRABASS)
           _run_contrabass_product

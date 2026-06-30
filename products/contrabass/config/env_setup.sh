@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Contrabass/CEPH 환경 설정 — env.sh 입력·확인·검증
-# main.sh에서 source; input_env_values, show_current_env, validate_* 등 export
+# Contrabass/CEPH 환경 설정 — main.sh에서 source하여 env.sh 입력·확인·검증 처리
 
 ENV_SETUP_SCRIPT_DIR=""
 if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
@@ -8,7 +7,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
 fi
 [[ -z "$ENV_SETUP_SCRIPT_DIR" ]] && ENV_SETUP_SCRIPT_DIR="$(pwd)"
 
-# Bash 3.x 호환: 연관 배열·mapfile 지원 여부
+# Bash 3.x에서 연관 배열·mapfile 사용 가능 여부 판별
 if declare -A _test_assoc 2>/dev/null; then
   HAS_ASSOC_ARRAY=true
   unset _test_assoc
@@ -22,7 +21,7 @@ else
   HAS_MAPFILE=false
 fi
 
-# 입력 세션 메모리(ENV_VARS) 초기화
+# 위저드 입력 세션용 ENV_VARS 메모리 초기화
 init_env_vars() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
     declare -gA ENV_VARS
@@ -40,7 +39,7 @@ _ensure_env_vars_initialized() {
   init_env_vars
 }
 
-# 메모리에 변수 값 저장
+# ENV_VARS 메모리에 키·값 저장
 set_env_var() {
   local key="$1"
   local value="$2"
@@ -68,7 +67,7 @@ set_env_var() {
   fi
 }
 
-# 메모리에서 변수 값 조회
+# ENV_VARS에서 변수 값 조회
 get_env_var() {
   local key="$1"
 
@@ -89,7 +88,7 @@ get_env_var() {
   fi
 }
 
-# 메모리에 변수 키가 있는지 확인
+# ENV_VARS에 변수 키 존재 여부 확인
 has_env_var() {
   local key="$1"
 
@@ -108,7 +107,7 @@ has_env_var() {
   fi
 }
 
-# 메모리에 저장된 모든 변수명 반환
+# ENV_VARS에 저장된 변수명 목록 반환
 get_all_env_var_keys() {
   if [[ "$HAS_ASSOC_ARRAY" == "true" ]]; then
     echo "${!ENV_VARS[@]}"
@@ -138,7 +137,7 @@ get_env_file_path() {
   fi
 }
 
-# DOMAIN URL에서 /v1 API 베이스 주소 추출
+# DOMAIN URL에서 API 베이스(/v1) 주소 추출
 get_domain_base() {
   local domain="$1"
   [[ -z "$domain" ]] && { echo ""; return; }
@@ -153,7 +152,7 @@ get_domain_base() {
   fi
 }
 
-# 포털 주소를 Contrabass API DOMAIN 형식으로 자동 보정
+# 포털 URL을 Contrabass DOMAIN 형식으로 보정
 normalize_contrabass_domain_input() {
   local d="$1"
   [[ -z "$d" ]] && { echo ""; return; }
@@ -168,13 +167,13 @@ normalize_contrabass_domain_input() {
   fi
 }
 
-# Contrabass DOMAIN URL 유효성 검사
+# DOMAIN이 유효한 http(s) URL인지 검사
 is_valid_contrabass_domain() {
   local d="$1"
   [[ -n "$(get_domain_base "$d")" ]]
 }
 
-# CMP OAuth 쿠키(_oauth2_proxy=) 형식 검사
+# AUTH_COOKIE가 _oauth2_proxy= 형식인지 검사
 is_valid_contrabass_auth_cookie() {
   local c="$1"
   [[ -z "$c" ]] && return 1
@@ -182,13 +181,13 @@ is_valid_contrabass_auth_cookie() {
   return 1
 }
 
-# 리소스 ID(PROVIDER_ID 등) UUID 형식 검증
+# 리소스 ID가 UUID 형식인지 검사
 is_valid_contrabass_resource_id() {
   local id="$1"
   [[ -n "$id" ]] && [[ "$id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
 }
 
-# lib/token_cli.sh 경로 탐색
+# lib/token_cli.sh 실행 파일 경로 탐색
 _cb_contrabass_get_token_cli_path() {
   if [[ -n "${TOKEN_CLI:-}" && -f "${TOKEN_CLI}" ]]; then
     echo "$TOKEN_CLI"
@@ -215,7 +214,7 @@ _env_setup_menu_invalid() {
   sleep 1
 }
 
-# Token 모드: PASSWORD_BASE64 저장 후 ACCESS/REFRESH 토큰 발급
+# Token 모드에서 PASSWORD_BASE64로 ACCESS/REFRESH 토큰 발급
 _cb_contrabass_issue_tokens_after_password() {
   local domain user pass env_file token_cli
   : "${YELLOW:=}" "${GREEN:=}" "${NC:=}"
@@ -251,7 +250,7 @@ _cb_contrabass_issue_tokens_after_password() {
   return 1
 }
 
-# env.sh에 export 한 줄 추가 또는 갱신
+# env.sh에 export 한 줄 추가 또는 기존 값 갱신
 _upsert_env_var_in_file() {
   local env_file="$1"
   local var_name="$2"
@@ -285,7 +284,7 @@ _upsert_env_var_in_file() {
   return 0
 }
 
-# 메모리 값을 env.sh 한 변수에 반영
+# ENV_VARS 값을 env.sh 해당 변수 한 줄에 반영
 write_single_var_to_env_file() {
   local var_name="$1"
   local env_file
@@ -300,7 +299,7 @@ write_single_var_to_env_file() {
   _upsert_env_var_in_file "$env_file" "$var_name" "$var_value" "$first_only"
 }
 
-# DOMAIN에서 BF_DOMAIN·CEPH_DOMAIN 계산 후 메모리에 저장
+# DOMAIN으로 BF_DOMAIN·CEPH_DOMAIN 계산 후 ENV_VARS에 저장
 apply_contrabass_domain_derived_vars() {
   local product="$1"
   [[ "$product" != "CONTRABASS" && "$product" != "CEPH (SDS+)" ]] && return 1
@@ -329,7 +328,7 @@ apply_domain_derived_to_env_file() {
   return 0
 }
 
-# DOMAIN 저장 직후 BF/CEPH 파생 도메인 저장 및 2줄 안내
+# DOMAIN 저장 후 파생 도메인 안내 출력
 _cb_after_contrabass_domain_saved() {
   local product="$1"
   local auto_corrected="${2:-0}"
@@ -347,7 +346,7 @@ _cb_after_contrabass_domain_saved() {
   fi
 }
 
-# 제품별 env.sh 변수 목록 반환(한 줄에 하나)
+# 제품별 필수 환경변수 이름 목록 반환
 get_required_vars_for_product() {
   local product="$1"
 
@@ -378,7 +377,7 @@ get_required_vars_for_product() {
   printf '%s\n' "${vars[@]}"
 }
 
-# cookie/token 내부값을 화면 표시명으로 변환
+# cookie/token 값을 화면 표시명으로 변환
 _cb_contrabass_auth_kind() {
   case "${1:-}" in
     cookie) echo "Cookie" ;;
@@ -387,7 +386,7 @@ _cb_contrabass_auth_kind() {
   esac
 }
 
-# ACCESS_TOKEN·AUTH_COOKIE 등으로 cookie/token 추론
+# 자격증명 값으로 cookie/token 인증 모드 추론
 _cb_contrabass_infer_auth_mode_from_credentials() {
   if [[ -n "${ACCESS_TOKEN:-}" || -n "${PASSWORD_BASE64:-}" ]]; then
     echo "token"
@@ -400,7 +399,7 @@ _cb_contrabass_infer_auth_mode_from_credentials() {
   return 1
 }
 
-# env.sh·자격증명에서 cookie/token 인증 모드 해석
+# env.sh·메모리·인자에서 cookie/token 인증 모드 해석
 _cb_contrabass_resolve_auth_mode() {
   local candidate="${1:-${CONTRABASS_AUTH_MODE:-}}"
   if [[ "$candidate" == "cookie" || "$candidate" == "token" ]]; then
@@ -430,7 +429,7 @@ _cb_contrabass_resolve_auth_mode() {
   return 1
 }
 
-# 화면 breadcrumb 한 줄 (제품·인증·구역)
+# 환경 설정 화면 breadcrumb 한 줄 출력
 _env_setup_breadcrumb_line() {
   local product="$1"
   local section="${2:-}"
@@ -457,7 +456,7 @@ _env_setup_breadcrumb_line() {
   echo -e "$line"
 }
 
-# 위저드/입력 화면 상단 제품·구역 줄
+# 제품·인증·구역 breadcrumb 출력
 _env_setup_product_line() {
   local product="$1"
   local auth_mode="${2:-}"
@@ -469,7 +468,7 @@ _env_setup_product_line() {
   fi
 }
 
-# 입력 위저드 진행/완료 화면 헤더 제목
+# 연결/인증 입력 위저드 화면 제목 반환
 _cb_contrabass_input_screen_title() {
   local phase="${1:-}"
   local am="${2:-}"
@@ -484,7 +483,7 @@ _cb_contrabass_input_screen_title() {
   [[ "$phase" == "complete" ]] && echo "환경변수 입력 완료" || echo "환경변수 입력"
 }
 
-# Enter로 값 유지 시 빈 값을 허용하지 않는 필수 변수 판별
+# Enter 유지 시 빈 값을 허용하지 않는 필수 변수 판별
 _env_var_required_when_kept_empty() {
   local product="$1"
   local auth_mode="$2"
@@ -517,7 +516,7 @@ _env_var_required_when_kept_empty() {
   return 1
 }
 
-# 연결/인증 변수별 입력 안내 문구 출력
+# 환경변수별 입력 가이드 문구 출력
 print_env_var_guide() {
   local var="$1"
   case "$var" in
@@ -575,7 +574,7 @@ print_env_var_guide() {
   esac
 }
 
-# [1] 연결/인증 — Cookie/Token 선택 (0=허브 복귀 99)
+# Cookie/Token 인증 방식 선택 메뉴
 select_contrabass_auth_mode_menu() {
   local env_file current_mode resolved_label
   env_file=$(get_env_file_path)
@@ -646,7 +645,7 @@ select_contrabass_auth_mode_menu() {
   done
 }
 
-# 화면 출력 시 값을 마스킹할 변수 여부
+# 화면 출력 시 마스킹 대상 변수 여부
 _cb_is_masked_env_var() {
   case "$1" in
     AUTH_COOKIE|ACCESS_TOKEN|REFRESH_TOKEN) return 0 ;;
@@ -654,7 +653,7 @@ _cb_is_masked_env_var() {
   return 1
 }
 
-# 화면용 변수 값(민감 정보 마스킹·긴 문자열 축약)
+# 화면용 변수 값 마스킹 및 긴 문자열 축약
 _cb_preview_env_var_value() {
   local var="$1" val="$2"
   if _cb_is_masked_env_var "$var"; then
@@ -666,7 +665,7 @@ _cb_preview_env_var_value() {
   fi
 }
 
-# 테스트 리소스 요약 한 줄 출력(이름·ID)
+# 테스트 리소스 이름·ID 요약 한 줄 출력
 _cb_echo_resource_line() {
   local label="$1" name="$2" id="$3"
   local pad="${4:-  }"
@@ -682,7 +681,7 @@ _cb_echo_resource_line() {
   fi
 }
 
-# CB_RES_PREFIX 유효값 반환 (기본 bqa-, 끝 - 보정)
+# CB_RES_PREFIX 유효값 반환 및 끝 하이픈 보정
 _cb_res_prefix_effective() {
   local p="${CB_RES_PREFIX:-bqa-}"
   [[ -z "$p" ]] && p="bqa-"
@@ -690,7 +689,7 @@ _cb_res_prefix_effective() {
   printf '%s' "$p"
 }
 
-# Prefix 위저드 — 가이드·메뉴 출력
+# Prefix 입력 위저드 가이드 출력
 _cb_print_res_prefix_guides() {
   echo "   ℹ️  Prefix 설정 가이드"
   echo "      • 테스트 수행 시 생성되는 리소스 이름 앞에 붙는 값을 설정합니다."
@@ -703,7 +702,7 @@ _cb_print_res_prefix_guides() {
   echo ""
 }
 
-# Prefix 입력 메뉴 (Enter/b/0)
+# Prefix 입력 메뉴 키 안내 출력
 _cb_print_res_prefix_menu() {
   local back_label="${1:-}"
   : "${CYAN:=}" "${NC:=}"
@@ -718,7 +717,7 @@ _cb_print_res_prefix_menu() {
   echo ""
 }
 
-# Prefix 위저드 — CB_RES_PREFIX 입력·저장 (0=성공 2=이전 5=허브)
+# Prefix 입력·검증 후 CB_RES_PREFIX를 env.sh에 저장
 _cb_prompt_res_prefix_to_env() {
   local back_label="${1:-}"
   local redraw_fn="${2:-}"
@@ -769,7 +768,7 @@ _cb_prompt_res_prefix_to_env() {
   done
 }
 
-# 테스트 환경 리소스(PROVIDER/PROJECT/IMAGE/볼륨 타입) 요약 블록 출력
+# CONTRABASS 테스트 리소스 요약 블록 출력
 _cb_show_contrabass_resource_summary() {
   local phase="${1:-volume}"
   local with_vol_type="${2:-0}"
@@ -824,7 +823,7 @@ _cb_show_contrabass_resource_summary() {
   fi
 }
 
-# env 변수 한 줄 출력(라벨 정렬·마스킹 적용)
+# 환경변수 한 줄 출력 (라벨 정렬·마스킹 적용)
 _show_env_var_line() {
   local max_var_len="$1"
   local var="$2"
@@ -838,7 +837,7 @@ _show_env_var_line() {
   fi
 }
 
-# 테스트 리소스 이름(NAME 변수) 한 줄 출력
+# 테스트 리소스 이름 한 줄 출력
 _show_env_resource_name_line() {
   local max_label_len="$1"
   local label="$2"
@@ -851,7 +850,7 @@ _show_env_resource_name_line() {
   fi
 }
 
-# 연결/인증 변수 목록 (for_input=1이면 ACCESS_TOKEN 제외)
+# 인증 모드별 연결/인증 변수 목록 반환
 _cb_contrabass_connection_vars() {
   local auth_mode="${1:-}"
   local for_input="${2:-0}"
@@ -873,7 +872,7 @@ _cb_contrabass_connection_vars() {
   printf '%s\n' "${_vars[@]}"
 }
 
-# 확인·조회 화면용 연결/인증 변수 목록
+# 확인 화면용 연결/인증 변수 목록 반환
 _connection_confirm_vars() {
   local product="$1"
   local auth_mode="$2"
@@ -884,7 +883,7 @@ _connection_confirm_vars() {
   fi
 }
 
-# 연결/인증 확인 화면: 고정 목록 변수를 env.sh에서 읽어 출력
+# 연결/인증 확인 화면 변수 요약 출력
 _show_connection_env_summary() {
   local product="$1"
   local auth_mode="$2"
@@ -910,7 +909,7 @@ _show_connection_env_summary() {
   done
 }
 
-# BF/CEPH 등 입력 변수 표시 순서 정렬
+# 환경변수 입력 표시 순서 정렬
 _order_env_input_vars() {
   local -a vars=("$@")
   local -a priority=(DOMAIN BF_DOMAIN CEPH_DOMAIN AUTH_COOKIE ACCESS_TOKEN REFRESH_TOKEN USER_ID PASSWORD_BASE64)
@@ -930,7 +929,7 @@ _order_env_input_vars() {
   printf '%s\n' "${order[@]}"
 }
 
-# Tier-2(공급자·프로젝트·이미지) env.sh 초기화
+# 테스트 환경(Tier-2) 관련 env.sh 변수 초기화
 _cb_contrabass_clear_tier2_resources() {
   local env_file
   env_file=$(get_env_file_path)
@@ -948,7 +947,7 @@ _cb_contrabass_clear_tier2_resources() {
   return 0
 }
 
-# Tier-2 동기화 마커 저장 (sync_key: CB_TIER2_SYNC_AUTH | CEPH_TIER2_SYNC_AUTH)
+# Tier-1 기준값을 Tier-2 동기화 마커에 저장
 _cb_mark_tier2_synced() {
   local sync_key="$1"
   local env_file sync
@@ -959,7 +958,7 @@ _cb_mark_tier2_synced() {
   _upsert_env_var_in_file "$env_file" "$sync_key" "$sync" "false" || return 1
 }
 
-# Tier-1 변경 시 Tier-2 재설정 필요 여부
+# 연결/인증 변경으로 Tier-2 재설정이 필요한지 판별
 _cb_contrabass_should_invalidate_tier2() {
   local auth_mode="$1" prev_auth_mode="$2" prev_domain="$3" new_domain="$4"
   local prev_access_token="$5" prev_auth_cookie="$6"
@@ -970,7 +969,7 @@ _cb_contrabass_should_invalidate_tier2() {
   return 1
 }
 
-# Tier-1·Tier-2 불일치 시 경고 (contrabass|ceph, y/Y면 계속)
+# Tier-1·Tier-2 불일치 시 경고 후 계속 여부 확인
 _cb_prompt_tier2_resync_if_needed() {
   local product_kind="${1:-contrabass}"
   local env_file current sync_key stored_sync
@@ -1005,7 +1004,7 @@ _cb_prompt_tier2_resync_if_needed() {
   [[ "$ans" == "y" || "$ans" == "Y" ]]
 }
 
-# 인증 모드 env.sh 반영 및 Tier-2 무효화 (set_tier2_cleared=1이면 CB_TIER2_CLEARED 설정)
+# 인증 모드 변경을 env.sh에 반영하고 Tier-2 무효화 처리
 _cb_contrabass_apply_auth_mode_to_env() {
   local auth_mode="$1"
   local prev_auth_mode="${2:-}"
@@ -1057,7 +1056,7 @@ _cb_contrabass_apply_auth_mode_to_env() {
   return 0
 }
 
-# 인증 방식 메뉴 선택 직후 env.sh 반영
+# 인증 방식 메뉴 선택 결과를 env.sh에 저장
 _cb_contrabass_persist_auth_mode_selection() {
   local auth_mode="$1"
   local env_file
@@ -1070,13 +1069,13 @@ _cb_contrabass_persist_auth_mode_selection() {
     "${ACCESS_TOKEN:-}" "${AUTH_COOKIE:-}" 0
 }
 
-# [1] 연결/인증 finalize — auth mode·Tier-2 정리
+# 연결/인증 위저드 완료 시 인증 모드 및 Tier-2 정리
 _cb_contrabass_finalize_connection_env() {
   _cb_contrabass_apply_auth_mode_to_env \
     "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" 1
 }
 
-# 연결/인증(Tier-1) 필수값 검증 — CB_VALIDATE_MISSING 채움
+# 연결/인증(Tier-1) 필수값 검증, 누락 항목은 CB_VALIDATE_MISSING
 validate_contrabass_connection_env() {
   CB_VALIDATE_MISSING=()
   local env_file
@@ -1103,7 +1102,7 @@ validate_contrabass_connection_env() {
   ((${#CB_VALIDATE_MISSING[@]} == 0))
 }
 
-# 테스트 환경(Tier-2) 필수값 검증 — 볼륨 타입은 선택
+# CONTRABASS 테스트 환경(Tier-2) 필수값 검증
 validate_contrabass_resource_env() {
   CB_VALIDATE_MISSING=()
   local env_file
@@ -1130,7 +1129,7 @@ validate_ceph_resource_env() {
   ((${#CB_VALIDATE_MISSING[@]} == 0))
 }
 
-# validate_* 실패 시 누락 항목 안내
+# 필수값 검증 실패 시 누락 항목 안내
 _cb_prompt_validate_missing() {
   local category="$1"
   local action_hint="$2"
@@ -1149,7 +1148,203 @@ _cb_prompt_validate_missing() {
   read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
 }
 
-# env.sh에 name/value 쌍 flush 후 source (위저드·main.sh 공용)
+# 수동 편집용 편집기 결정 ($EDITOR, nano, vi 순)
+_resolve_env_editor() {
+  if [[ -n "${EDITOR:-}" ]]; then
+    local _ed_base="${EDITOR%% *}"
+    if command -v "$_ed_base" &>/dev/null; then
+      echo "$EDITOR"
+      return 0
+    fi
+  fi
+  if command -v nano &>/dev/null; then
+    echo "nano"
+    return 0
+  fi
+  if command -v vi &>/dev/null; then
+    echo "vi"
+    return 0
+  fi
+  return 1
+}
+
+# env.sh 문법·export 형식·source 로드 검증
+_validate_env_sh_file() {
+  local env_file="$1"
+  local err_file="$2"
+  local line_num=0 line trimmed
+
+  : >"$err_file"
+
+  if ! bash -n "$env_file" 2>>"$err_file"; then
+    return 1
+  fi
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line_num=$((line_num + 1))
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+    [[ -z "$trimmed" ]] && continue
+    [[ "$trimmed" == \#* ]] && continue
+    if [[ "$line_num" -eq 1 && "$trimmed" == \#!* ]]; then
+      continue
+    fi
+    if [[ ! "$trimmed" =~ ^export[[:space:]]+[A-Za-z_][A-Za-z0-9_]*= ]]; then
+      printf '%s:%s: export VAR=\"값\" 형식이 아닙니다: %s\n' \
+        "$env_file" "$line_num" "$trimmed" >>"$err_file"
+      return 1
+    fi
+  done <"$env_file"
+
+  if ! ( set -a; # shellcheck source=/dev/null
+    source "$env_file" ) 2>>"$err_file"; then
+    return 1
+  fi
+
+  return 0
+}
+
+# 수동 편집 화면 헤더 clear 및 breadcrumb 출력
+_cb_env_manual_edit_screen() {
+  local product="$1"
+  clear
+  print_header "환경변수 설정"
+  _env_setup_product_line "$product" "${CONTRABASS_AUTH_MODE:-}" "환경변수 수동 설정"
+  echo ""
+}
+
+# 수동 편집 Enter/q 선택 프롬프트 출력
+_cb_env_manual_edit_prompt() {
+  echo -e "${CYAN}Enter${NC} — $1  |  ${CYAN}q${NC} — $2"
+}
+
+# Enter 입력 대기 후 환경 설정 메뉴로 복귀
+_cb_env_manual_wait_menu() {
+  read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
+}
+
+# 메뉴 [3] env.sh 수동 편집 위저드
+edit_env_file_manual() {
+  local product="${1:-CONTRABASS}"
+  local env_file editor backup_file intro_choice retry_choice syntax_err cancel_msg
+  : "${CYAN:=}" "${YELLOW:=}" "${RED:=}" "${GREEN:=}" "${NC:=}"
+
+  env_file="${ENV_FILE:-$(get_env_file_path)}"
+  backup_file="${env_file}.bak"
+
+  if [[ ! -f "$env_file" ]]; then
+    _cb_env_manual_edit_screen "$product"
+    echo -e "${RED}❌ env.sh 파일을 찾을 수 없습니다.${NC}"
+    echo "  $env_file"
+    echo ""
+    _cb_env_manual_wait_menu
+    return 1
+  fi
+
+  if ! editor=$(_resolve_env_editor); then
+    _cb_env_manual_edit_screen "$product"
+    echo -e "${RED}❌ 사용 가능한 편집기가 없습니다.${NC}"
+    echo "  EDITOR 환경변수를 설정하거나 nano/vi를 설치하세요."
+    echo ""
+    echo "  파일 경로: $env_file"
+    echo ""
+    _cb_env_manual_wait_menu
+    return 1
+  fi
+
+  while true; do
+    _cb_env_manual_edit_screen "$product"
+    echo ""
+    echo -e "${YELLOW}⚠️ 환경변수 수동 설정${NC}"
+    echo ""
+    echo "env.sh 파일을 직접 편집하여 환경변수를 수정합니다."
+    echo ""
+    echo "권장:"
+    echo " • DOMAIN, 인증 정보는 [1] 연결/인증 설정을 이용하세요."
+    echo " • PROVIDER, PROJECT, IMAGE, VOLUME TYPE은 [2] 테스트 환경 설정을 이용하세요."
+    echo " • PREFIX, JQ_PATH 등 그 외 환경변수만 이 화면에서 수정하세요."
+    echo ""
+    echo "  편집기 : $editor"
+    echo "  파일   : $env_file"
+    echo ""
+    _cb_env_manual_edit_prompt "편집기 실행" "취소"
+    echo ""
+    read -r intro_choice
+    intro_choice="${intro_choice//$'\r'/}"
+    case "$intro_choice" in
+      q|Q) return 0 ;;
+      "") break ;;
+      *)
+        echo ""
+        echo "⚠️ Enter 또는 q를 입력하세요."
+        sleep 1
+        ;;
+    esac
+  done
+
+  [[ -f "$env_file" ]] && cp "$env_file" "$backup_file"
+
+  while true; do
+    if [[ "$editor" == *" "* ]]; then
+      # shellcheck disable=SC2086
+      eval "$editor \"$env_file\""
+    else
+      "$editor" "$env_file"
+    fi
+
+    syntax_err="$(mktemp)"
+    if _validate_env_sh_file "$env_file" "$syntax_err"; then
+      rm -f "$syntax_err"
+      apply_domain_derived_to_env_file "$product" || true
+      # shellcheck source=/dev/null
+      source "$env_file"
+      _cb_env_manual_edit_screen "$product"
+      echo -e "${GREEN}✅ env.sh 저장 및 문법 검사를 통과했습니다.${NC}"
+      echo ""
+      echo "  [4] 현재 설정으로 계속하기 전에 연결/인증 및 테스트 환경을 한 번 더 확인하세요."
+      echo ""
+      _cb_env_manual_wait_menu
+      return 0
+    fi
+
+    _cb_env_manual_edit_screen "$product"
+    echo -e "${RED}❌ env.sh 문법 오류${NC}"
+    echo ""
+    sed 's/^/  /' "$syntax_err"
+    rm -f "$syntax_err"
+    echo ""
+    while true; do
+      _cb_env_manual_edit_prompt "다시 편집" "취소 (백업에서 복원)"
+      echo ""
+      read -r retry_choice
+      retry_choice="${retry_choice//$'\r'/}"
+      case "$retry_choice" in
+        q|Q)
+          cancel_msg="⚠️ 편집을 취소했습니다. env.sh는 문법 오류 상태일 수 있습니다."
+          if [[ -f "$backup_file" ]]; then
+            cp "$backup_file" "$env_file"
+            # shellcheck source=/dev/null
+            source "$env_file" 2>/dev/null || true
+            cancel_msg="⚠️ 편집을 취소하고 백업(env.sh.bak)에서 복원했습니다."
+          fi
+          _cb_env_manual_edit_screen "$product"
+          echo -e "${YELLOW}${cancel_msg}${NC}"
+          echo ""
+          _cb_env_manual_wait_menu
+          return 0
+          ;;
+        "") break ;;
+        *)
+          echo ""
+          echo "⚠️ Enter 또는 q를 입력하세요."
+          sleep 1
+          ;;
+      esac
+    done
+  done
+}
+
+# 인자로 받은 변수들을 env.sh에 저장 후 source
 _write_env_vars_flush() {
   local env_file="${ENV_FILE:-$(get_env_file_path)}"
   local name val
@@ -1164,7 +1359,7 @@ _write_env_vars_flush() {
   source "$env_file"
 }
 
-# 토큰 데몬 기동 실패 시 env 메뉴·제품 진입 공용 안내
+# 토큰 사용 불가 시 안내 메시지 출력
 _cb_prompt_token_unavailable() {
   echo ""
   echo "❌ 토큰을 사용할 수 없습니다."
@@ -1174,7 +1369,7 @@ _cb_prompt_token_unavailable() {
   read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
 }
 
-# CEPH 테스트 환경(PROVIDER·PREFIX) 요약
+# CEPH 테스트 환경 PROVIDER·PREFIX 요약 출력
 _cb_show_ceph_resource_summary() {
   local pad="${1:-  }"
   local max_label_len=10
@@ -1185,7 +1380,7 @@ _cb_show_ceph_resource_summary() {
   echo -e "${PURPLE}$(_cb_res_prefix_effective)${NC}"
 }
 
-# CONTRABASS 현재 설정 조회: 연결/인증 + 테스트 환경 구역 출력
+# CONTRABASS 환경 설정 메뉴용 현재값 출력
 _show_current_env_contrabass_tiered() {
   local env_file auth_mode=""
   env_file=$(get_env_file_path)
@@ -1244,7 +1439,7 @@ _show_current_env_contrabass_tiered() {
   )
 }
 
-# CEPH (SDS+) 현재 설정 — Contrabass 공유 env + PROVIDER 요약
+# CEPH 환경 설정 메뉴용 현재값 출력
 _show_current_env_ceph_tiered() {
   local env_file auth_mode=""
   env_file=$(get_env_file_path)
@@ -1307,7 +1502,7 @@ _show_current_env_ceph_tiered() {
   )
 }
 
-# [기존 설정 유지] 메뉴용 — env.sh 현재 값 출력
+# 제품별 env.sh 현재 설정 요약 출력
 show_current_env() {
   local product="$1"
 
@@ -1356,7 +1551,7 @@ show_current_env() {
   )
 }
 
-# env.sh 값을 입력 세션 메모리(ENV_VARS)로 로드
+# env.sh 값을 위저드 입력 세션 ENV_VARS로 로드
 load_current_values_to_vars() {
   local product="$1"
 
@@ -1413,7 +1608,7 @@ load_current_values_to_vars() {
   rm -f "$temp_env"
 }
 
-# 변수 저장 후 DOMAIN 파생·Token 발급 처리 (실패 시 1)
+# 변수 저장 후 DOMAIN 파생·토큰 발급 처리
 _input_env_after_var_saved() {
   local var="$1" product="$2" auth_mode="$3" tier1="$4" domain_auto_corrected="$5"
   if [[ "$var" == "DOMAIN" ]]; then
@@ -1425,7 +1620,7 @@ _input_env_after_var_saved() {
   return 0
 }
 
-# [1] 연결/인증 입력 위저드
+# 메뉴 [1] 연결/인증 입력 위저드 (인증 재선택·[b] 복귀 시 루프 재시작)
 input_env_values() {
   local product="$1"
 
@@ -1433,7 +1628,6 @@ input_env_values() {
   local env_file
   env_file=$(get_env_file_path)
 
-  # CONTRABASS: 인증 모드 재선택·[b]로 첫 항목 복귀 시 루프 재시작
   while true; do
   local auth_mode=""
   local _prev_auth_mode="" _prev_domain="" _prev_access_token="" _prev_auth_cookie=""
@@ -1713,7 +1907,7 @@ update_common_env() {
   return 0
 }
 
-# 연결/인증·테스트 환경 확인 화면 ([1] 저장 [2] 재시작→98)
+# 연결/인증·테스트 환경 저장 확인 화면 루프
 _confirm_contrabass_env_screen_loop() {
   local body_mode="$1"
   local section="$2"
@@ -1803,17 +1997,17 @@ _confirm_contrabass_env_screen_loop() {
   done
 }
 
-# 연결/인증 확인 화면
+# 연결/인증 입력 완료 확인 화면
 confirm_env_values() {
   _confirm_contrabass_env_screen_loop connection "연결/인증" "${2:-}" "$1"
 }
 
-# CONTRABASS 테스트 환경 확인 화면
+# CONTRABASS 테스트 환경 선택 완료 확인 화면
 confirm_contrabass_test_env_values() {
   _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" CONTRABASS
 }
 
-# CEPH 테스트 환경 확인 화면
+# CEPH 테스트 환경 선택 완료 확인 화면
 confirm_ceph_test_env_values() {
   _confirm_contrabass_env_screen_loop test_env "테스트 환경" "${1:-${CONTRABASS_AUTH_MODE:-}}" "CEPH (SDS+)"
 }

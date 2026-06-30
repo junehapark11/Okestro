@@ -47,7 +47,7 @@ _ceph_require_provider() {
   echo "❌ CEPH_PROVIDER_ID가 설정되어 있지 않습니다."
   echo ""
   echo "   환경 설정에서 연결/인증·테스트 환경(Provider)을 완료해 주세요."
-  echo "   → 상위 메뉴: CEPH (SDS+) ｜ [1] 연결/인증 ｜ [2] 테스트 환경 ｜ [3] 현재 설정으로 계속"
+  echo "   → 상위 메뉴: CEPH (SDS+) ｜ [1] 연결/인증 ｜ [2] 테스트 환경 ｜ [4] 현재 설정으로 계속"
   echo ""
   _ceph_press_enter
   return 1
@@ -64,7 +64,8 @@ _ceph_load_scenarios() {
     "$CEPH_DELETE_DIR/ceph_delete_cluster.sh" \
     "$CEPH_CREATE_DIR/ceph_create_block.sh" \
     "$CEPH_DELETE_DIR/ceph_delete_block.sh" \
-    "$CEPH_SCRIPT_DIR/ceph_object.sh" \
+    "$CEPH_CREATE_DIR/ceph_create_object.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_object.sh" \
     "$CEPH_SCRIPT_DIR/ceph_file.sh"
   do
     # shellcheck source=/dev/null

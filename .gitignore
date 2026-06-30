@@ -10,6 +10,7 @@ lib/README.md
 
 # 각 제품 env.sh (민감 정보)
 products/*/config/env.sh
+products/*/config/env.sh.bak
 env.sh
 
 # Contrabass/Viola 서비스 구성 
