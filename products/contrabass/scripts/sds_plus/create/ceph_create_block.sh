@@ -16,6 +16,12 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
+
+# TC 리포트 훅 (report/product-script/ceph) — 미존재 시 조용히 생략
+CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
+# shellcheck source=/dev/null
+[[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
+
 # shellcheck source=/dev/null
 source "$CEPH_SCRIPT_ROOT/ceph_block_lib.sh"
 
@@ -338,6 +344,9 @@ create_block_resources() {
 
   # --- 테스트 항목: Subsystem · RBD Image · Snapshot ---
   ceph_step_source_try_step
+  if declare -F ceph_tc_report_begin >/dev/null 2>&1; then
+    ceph_tc_report_begin block || return $?
+  fi
 
   if [[ $nvme_enabled -eq 1 ]]; then
     try_step "INT-CEPH-013" "NVMe Subsystem 생성" _ceph_block_create_subsystem
@@ -347,6 +356,9 @@ create_block_resources() {
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_BLOCK" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
+  if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
+    ceph_tc_report_finish
+  fi
   ceph_step_log_end
 
   [[ $fail -eq 0 ]]
