@@ -1,6 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Block 삭제 — Snapshot → RBD Image → Subsystem → NVMe-oF(신규 생성분)
-# 삭제 try_step·DELETE API는 이 파일. NVMe 목록 조회만 ceph_block_lib 공용 HTTP 사용.
+# CEPH (SDS+) Block 삭제 — Snapshot → Image → Subsystem → NVMe-oF
+# DELETE 후 목록 absent 폴링으로 PASS/FAIL 판정
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -26,7 +26,7 @@ source "$CEPH_SCRIPT_ROOT/ceph_block_lib.sh"
 
 CEPH_DELETE_TITLE_BLOCK="${CEPH_DELETE_TITLE_BLOCK:-Block 리소스 삭제}"
 
-# ids에 serviceName 없을 때 pool/group/gwGroup·서비스 목록으로 복구 (delete 전용)
+# ids·메타데이터에서 NVMe-oF serviceName 복구
 _ceph_delete_block_resolve_nvme_service_name() {
   local pool="${1:-}" group="${2:-}" gw_group="${3:-}" sid="" resp match=""
   if [[ -n "$gw_group" && "$gw_group" == *.nvme ]]; then
@@ -52,79 +52,175 @@ _ceph_delete_block_resolve_nvme_service_name() {
   return 1
 }
 
-# 스크립트가 신규 생성한 NVMe-oF만 삭제 대상
+# 스크립트가 생성한 NVMe-oF만 삭제 대상
 _ceph_delete_block_should_delete_nvmeof() {
   [[ "${BLOCK_NVME_REUSED:-}" == "1" ]] && return 1
   [[ "${BLOCK_NVME_OWNS_SERVICE:-}" == "1" ]] && return 0
   return 1
 }
 
-# DELETE 공통 ($2=1: returnCode 오류 시 FAIL 대신 SKIP+ids 정리 — Subsystem용)
-# 호출 전 CB_DELETE_RESOURCE_LINE_FN 설정 · $3=ids 정리 함수명
-_ceph_delete_block_via_delete() {
-  local url="$1" soft_fail="${2:-0}" ids_clear_fn="${3:?}"
-  shift 3
-  local -a pass_extra=("$@")
-  local resp rc msg http _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
+# try_step title에서 poll용 resource_title 추출
+_ceph_delete_block_resource_title() {
+  local t="${CB_TRY_STEP_TITLE:-리소스}"
+  echo "${t%" 삭제"}"
+}
 
-  _nf_restore() {
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" \
-      || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  }
+# CB_DELETE_TREAT_NOT_FOUND_AS_SKIP 복원
+_ceph_delete_block_nf_restore() {
+  local prev="${1:-}"
+  [[ -n "$prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$prev" \
+    || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+}
+
+# DELETE API — 0=폴링 진행 1=FAIL 2=SKIP(ids 정리)
+_ceph_delete_block_invoke_delete() {
+  local url="$1" ids_clear_fn="$2" soft_fail="${3:-0}"
+  local resp rc msg http _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
 
   export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
 
   if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X DELETE "$url"; then
     if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
-      _nf_restore; "$ids_clear_fn"; return 0
+      _ceph_delete_block_nf_restore "$_nf_prev"
+      "$ids_clear_fn"
+      return 2
     fi
-    _nf_restore; cb_step_fail_after_safe_curl "$resp"; return 1
+    _ceph_delete_block_nf_restore "$_nf_prev"
+    cb_step_fail_after_safe_curl "$resp"
+    return 1
   fi
 
   http="${SAFE_CURL_HTTP_CODE:-?}"
   if _cb_step_response_is_resource_not_found "$http" "$resp" \
     && _cb_delete_skip_if_resource_not_found "$http" "$resp"; then
-    _nf_restore; "$ids_clear_fn"; return 0
+    _ceph_delete_block_nf_restore "$_nf_prev"
+    "$ids_clear_fn"
+    return 2
   fi
 
   rc=$(safe_jq '.returnCode // .status // empty' "$resp")
   msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
 
   if [[ "$soft_fail" == "1" ]]; then
-    _nf_restore
-    if [[ "$http" =~ ^(200|204)$ ]] || cb_step_rc_ok "$rc" || [[ "$msg" == "COMMON_OK" ]]; then
-      _cb_delete_invoke_resource_line_then_pass_and_wait \
-        "HTTP: $http" "returnCode: ${rc:-200}" "${pass_extra[@]}"
+    if [[ ! "$http" =~ ^(200|204)$ ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" ]]; then
+      _ceph_delete_block_nf_restore "$_nf_prev"
+      echo "⚠️ Subsystem 삭제 실패 — ids에서 NQN 제거 (콘솔 수동 삭제 필요할 수 있음)"
       "$ids_clear_fn"
-      return 0
+      cb_step_skip_here \
+        "HTTP" "$http" "returnCode" "${rc:-?}" \
+        "Note" "API 삭제 실패 — NQN ids 정리 완료"
+      return 2
     fi
-    echo "⚠️ Subsystem 삭제 실패 — ids에서 NQN 제거 (콘솔 수동 삭제 필요할 수 있음)"
-    "$ids_clear_fn"
-    cb_step_skip_here \
-      "HTTP" "$http" "returnCode" "${rc:-?}" \
-      "Note" "API 삭제 실패 — NQN ids 정리 완료"
-    return 0
-  fi
-
-  if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" ]]; then
-    _nf_restore
+  elif [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc" && [[ "$msg" != "COMMON_OK" ]]; then
+    _ceph_delete_block_nf_restore "$_nf_prev"
     cb_step_fail_return_code "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "$http" "$rc" "$msg"
     return 1
   fi
   [[ -z "$rc" ]] && rc=200
-  _nf_restore
-  _cb_delete_invoke_resource_line_then_pass_and_wait \
-    "HTTP: $http" "returnCode: $rc" "${pass_extra[@]}"
-  "$ids_clear_fn"
+
+  _ceph_delete_block_nf_restore "$_nf_prev"
+  _CB_DEL_HTTP="$http"
+  _CB_DEL_RC="$rc"
   return 0
 }
 
+# 📄 삭제 결과 KV 블록 출력
+_ceph_delete_block_emit_delete_result() {
+  local -i _w="${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
+  _cb_step_emit_kv_block "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}" \
+    "$_w" "HTTP" "$_CB_DEL_HTTP" "returnCode" "$_CB_DEL_RC" "$@"
+  echo ""
+}
+
+# CEPH_DELETE_VERIFY_* env 저장
+_ceph_delete_block_verify_env_save() {
+  _CB_DEL_SAVED_VERIFY_MAX="${CEPH_DELETE_VERIFY_MAX-}"
+  _CB_DEL_HAD_VERIFY_MAX="${CEPH_DELETE_VERIFY_MAX+x}"
+  _CB_DEL_SAVED_VERIFY_IV="${CEPH_DELETE_VERIFY_INTERVAL_SEC-}"
+  _CB_DEL_HAD_VERIFY_IV="${CEPH_DELETE_VERIFY_INTERVAL_SEC+x}"
+}
+
+# CEPH_DELETE_VERIFY_* env 복원
+_ceph_delete_block_verify_env_restore() {
+  [[ "${_CB_DEL_HAD_VERIFY_MAX:-}" == x ]] && export CEPH_DELETE_VERIFY_MAX="$_CB_DEL_SAVED_VERIFY_MAX" \
+    || unset CEPH_DELETE_VERIFY_MAX
+  [[ "${_CB_DEL_HAD_VERIFY_IV:-}" == x ]] && export CEPH_DELETE_VERIFY_INTERVAL_SEC="$_CB_DEL_SAVED_VERIFY_IV" \
+    || unset CEPH_DELETE_VERIFY_INTERVAL_SEC
+}
+
+# 목록 absent 폴링 (실패 시 1)
+_ceph_delete_block_poll_absent() {
+  local title="$1" name="$2" list_url="$3" check_fn="$4" max="$5" interval="$6"
+
+  _ceph_delete_block_verify_env_save
+  export CEPH_DELETE_VERIFY_MAX="$max"
+  export CEPH_DELETE_VERIFY_INTERVAL_SEC="$interval"
+  if ! ceph_step_poll_delete_list_verify "$title" "$name" "$list_url" "$check_fn"; then
+    _ceph_delete_block_verify_env_restore
+    return 1
+  fi
+  _ceph_delete_block_verify_env_restore
+  return 0
+}
+
+# DELETE → 결과 → poll → ids clear → PASS
+_ceph_delete_block_delete_and_verify() {
+  local url="$1" ids_clear_fn="$2" verify_name="$3" list_url="$4" check_fn="$5"
+  local verify_max="$6" verify_iv="$7" soft_fail="${8:-0}"
+  local resource_title
+
+  resource_title=$(_ceph_delete_block_resource_title)
+  case "$(_ceph_delete_block_invoke_delete "$url" "$ids_clear_fn" "$soft_fail")" in
+    1) return 1 ;;
+    2) return 0 ;;
+  esac
+  shift 8
+  _ceph_delete_block_emit_delete_result "$@"
+  if ! _ceph_delete_block_poll_absent "$resource_title" "$verify_name" "$list_url" "$check_fn" \
+      "$verify_max" "$verify_iv"; then
+    return 1
+  fi
+  "$ids_clear_fn"
+  cb_step_pass_here
+  return 0
+}
+
+# BLOCK_SNAPSHOT_NAME ids·env 정리
 _ceph_delete_block_snapshot_ids_clear() {
   ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" BLOCK_SNAPSHOT_NAME
   BLOCK_SNAPSHOT_NAME=""
 }
 
+# RBD Image·Snapshot ids·env 정리
+_ceph_delete_block_rbd_ids_clear() {
+  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
+    BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL BLOCK_SNAPSHOT_NAME
+  BLOCK_IMAGE_NAME="" BLOCK_IMAGE_POOL="" BLOCK_SNAPSHOT_NAME=""
+}
+
+# BLOCK_NVME_NQN ids·env 정리 (reuse 시 NVMe 메타 포함)
+_ceph_delete_block_subsystem_ids_clear() {
+  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" BLOCK_NVME_NQN
+  BLOCK_NVME_NQN=""
+  if [[ "${BLOCK_NVME_REUSED:-}" == "1" ]]; then
+    ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
+      BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
+    BLOCK_NVME_POOL="" BLOCK_NVME_GROUP="" BLOCK_NVME_GW_GROUP="" BLOCK_NVME_REUSED=""
+  fi
+}
+
+# NVMe-oF 관련 ids·env 일괄 정리
+_ceph_delete_block_nvmeof_ids_clear() {
+  local -a _vars=(
+    BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP
+    BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE BLOCK_NVME_REUSED
+  )
+  local v
+  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" "${_vars[@]}"
+  for v in "${_vars[@]}"; do printf -v "$v" ''; done
+}
+
+# INT-CEPH-025 RBD Snapshot DELETE + tab absent 확인
 _ceph_delete_block_snapshot() {
   local pool name snap snap_enc url
 
@@ -143,21 +239,20 @@ _ceph_delete_block_snapshot() {
 
   snap_enc=$(printf '%s' "$snap" | "$JQ_CMD" -sRr @uri 2>/dev/null) || snap_enc="$snap"
   url="$DOMAIN/rbd/image/${pool}/${name}/snapshot/${snap_enc}?provider=$PROVIDER_ID"
-  CB_DELETE_RESOURCE_LINE_FN() {
-    cb_delete_result_pair "Snapshot" "${pool}/${name}@${snap}"
-  }
-  _ceph_delete_block_via_delete "$url" 0 _ceph_delete_block_snapshot_ids_clear \
-    "Snapshot: ${pool}/${name}@${snap}"
+
+  _ceph_delete_block_delete_and_verify \
+    "$url" _ceph_delete_block_snapshot_ids_clear "$snap" \
+    "$DOMAIN/rbd/image/tab/image/${pool}/${name}?provider=$PROVIDER_ID" \
+    _ceph_block_snapshot_in_image_tab_response \
+    "${CEPH_BLOCK_SNAPSHOT_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-6}}" \
+    "${CEPH_BLOCK_SNAPSHOT_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
+    0 "Snapshot" "${pool}/${name}@${snap}"
 }
 
-_ceph_delete_block_rbd_ids_clear() {
-  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
-    BLOCK_IMAGE_NAME BLOCK_IMAGE_POOL BLOCK_SNAPSHOT_NAME
-  BLOCK_IMAGE_NAME="" BLOCK_IMAGE_POOL="" BLOCK_SNAPSHOT_NAME=""
-}
-
+# INT-CEPH-025 RBD Image DELETE + 목록 absent 확인
 _ceph_delete_block_rbd() {
-  local name pool url
+  local name pool url search_enc list_url
+  local _saved_image_pool _had_image_pool
 
   name="${BLOCK_IMAGE_NAME:-}"
   pool="${BLOCK_IMAGE_POOL:-images}"
@@ -167,54 +262,61 @@ _ceph_delete_block_rbd() {
   }
 
   url="$DOMAIN/rbd/image/${pool}/${name}?provider=$PROVIDER_ID"
-  CB_DELETE_RESOURCE_LINE_FN() { cb_delete_result_pair "Image" "${pool}/${name}"; }
-  _ceph_delete_block_via_delete "$url" 0 _ceph_delete_block_rbd_ids_clear \
-    "Image: ${pool}/${name}"
-}
+  search_enc=$(printf '%s' "$name" | "$JQ_CMD" -sRr @uri 2>/dev/null) || search_enc="$name"
+  list_url="$DOMAIN/rbd/image/tab/image?offset=0&limit=5&search=${search_enc}&provider=$PROVIDER_ID"
 
-_ceph_delete_block_subsystem_ids_clear() {
-  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" BLOCK_NVME_NQN
-  BLOCK_NVME_NQN=""
-  if [[ "${BLOCK_NVME_REUSED:-}" == "1" ]]; then
-    ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" \
-      BLOCK_NVME_POOL BLOCK_NVME_GROUP BLOCK_NVME_GW_GROUP BLOCK_NVME_REUSED
-    BLOCK_NVME_POOL="" BLOCK_NVME_GROUP="" BLOCK_NVME_GW_GROUP="" BLOCK_NVME_REUSED=""
+  _saved_image_pool="${CEPH_BLOCK_VERIFY_IMAGE_POOL-}"
+  _had_image_pool="${CEPH_BLOCK_VERIFY_IMAGE_POOL+x}"
+  export CEPH_BLOCK_VERIFY_IMAGE_POOL="$pool"
+
+  if ! _ceph_delete_block_delete_and_verify \
+      "$url" _ceph_delete_block_rbd_ids_clear "$name" "$list_url" \
+      _ceph_block_image_in_list_response \
+      "${CEPH_BLOCK_IMAGE_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-6}}" \
+      "${CEPH_BLOCK_IMAGE_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
+      0 "Image" "${pool}/${name}"; then
+    [[ "${_had_image_pool}" == x ]] && export CEPH_BLOCK_VERIFY_IMAGE_POOL="$_saved_image_pool" \
+      || unset CEPH_BLOCK_VERIFY_IMAGE_POOL
+    return 1
   fi
+
+  [[ "${_had_image_pool}" == x ]] && export CEPH_BLOCK_VERIFY_IMAGE_POOL="$_saved_image_pool" \
+    || unset CEPH_BLOCK_VERIFY_IMAGE_POOL
+  return 0
 }
 
+# INT-CEPH-025 NVMe Subsystem DELETE + 목록 absent 확인 (API 실패 시 soft SKIP)
 _ceph_delete_block_subsystem() {
-  local nqn_enc gw url
+  local nqn nqn_enc gw url list_url
 
-  if [[ -z "${BLOCK_NVME_NQN:-}" ]]; then
+  nqn="${BLOCK_NVME_NQN:-}"
+  if [[ -z "$nqn" ]]; then
     cb_step_skip_here "Cause" "BLOCK_NVME_NQN 없음" "Action" "Subsystem 삭제 생략"
     return 0
   fi
 
-  nqn_enc=$(printf '%s' "$BLOCK_NVME_NQN" | sed 's/:/%3A/g; s/;/%3B/g')
+  nqn_enc=$(printf '%s' "$nqn" | sed 's/:/%3A/g; s/;/%3B/g')
   gw="${BLOCK_NVME_GW_GROUP:-default}"
   url="$DOMAIN/rbd/nvme/subsystem/${nqn_enc}?gatewayGroup=${gw}"
-  CB_DELETE_RESOURCE_LINE_FN() { cb_delete_result_pair "NQN" "$BLOCK_NVME_NQN"; }
-  _ceph_delete_block_via_delete "$url" 1 _ceph_delete_block_subsystem_ids_clear \
-    "NQN: $BLOCK_NVME_NQN"
+  list_url=$(_ceph_block_subsystem_list_url "$gw")
+
+  _ceph_delete_block_delete_and_verify \
+    "$url" _ceph_delete_block_subsystem_ids_clear "$nqn" "$list_url" \
+    _ceph_block_nvme_subsystem_in_list_response \
+    "${CEPH_BLOCK_SUBSYSTEM_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-12}}" \
+    "${CEPH_BLOCK_SUBSYSTEM_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
+    1 "NQN" "$nqn" "gwGroup" "$gw"
 }
 
-_ceph_delete_block_nvmeof_ids_clear() {
-  local -a _vars=(
-    BLOCK_NVME_SERVICE_NAME BLOCK_NVME_POOL BLOCK_NVME_GROUP
-    BLOCK_NVME_GW_GROUP BLOCK_NVME_OWNS_SERVICE BLOCK_NVME_REUSED
-  )
-  local v
-  ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_BLOCK" "${_vars[@]}"
-  for v in "${_vars[@]}"; do printf -v "$v" ''; done
-}
-
+# INT-CEPH-025 NVMe-oF DELETE + cluster/service absent 확인
 _ceph_delete_block_nvmeof() {
-  local svc_name src url
+  local svc_name src url resource_title
+  local -i _w="${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
 
   if ! _ceph_delete_block_should_delete_nvmeof; then
     cb_step_skip_here \
       "Cause" "삭제 대상 NVMe-oF 없음" \
-      "Note" "재사용 서비스이거나 스크립트가 생성하지 않음"
+      "Note" "서비스 재사용 또는 저장된 ID가 없어 삭제 대상이 없음"
     return 0
   fi
 
@@ -231,14 +333,30 @@ _ceph_delete_block_nvmeof() {
   }
 
   url="$DOMAIN/cluster/service/${svc_name}?provider=$PROVIDER_ID"
-  CB_DELETE_RESOURCE_LINE_FN() {
-    cb_delete_result_pair "Service Name" "$svc_name"
-    [[ "$src" != "ids" ]] && cb_delete_result_pair "Note" "$src"
-  }
-  _ceph_delete_block_via_delete "$url" 0 _ceph_delete_block_nvmeof_ids_clear \
-    "Service Name: $svc_name"
+  resource_title=$(_ceph_delete_block_resource_title)
+
+  case "$(_ceph_delete_block_invoke_delete "$url" _ceph_delete_block_nvmeof_ids_clear 0)" in
+    1) return 1 ;;
+    2) return 0 ;;
+  esac
+
+  _ceph_delete_block_emit_delete_result "Service Name" "$svc_name"
+  [[ "$src" != "ids" ]] && printf '   %-*s : %s\n' "$_w" "Note" "$src"
+  echo ""
+
+  if ! _ceph_delete_block_poll_absent "$resource_title" "$svc_name" \
+      "$DOMAIN/cluster/service?provider=$PROVIDER_ID" ceph_json_service_name_in_list_response \
+      "${CEPH_BLOCK_NVMEOF_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-36}}" \
+      "${CEPH_BLOCK_NVMEOF_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}"; then
+    return 1
+  fi
+
+  _ceph_delete_block_nvmeof_ids_clear
+  cb_step_pass_here
+  return 0
 }
 
+# Block 삭제 시나리오 진입점
 delete_block_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
@@ -252,6 +370,7 @@ delete_block_resources() {
 
   ceph_step_log_begin "$LOG_FILE"
 
+  # Block ids 섹션 없으면 중단
   if ! cb_delete_guard_ids_section "Block 리소스 삭제" \
       "$CEPH_IDS_SECTION_MARKER_BLOCK" "Block 생성을 먼저 실행하세요." \
       "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
@@ -272,6 +391,7 @@ delete_block_resources() {
 
   _ceph_block_delete_includes_nvme_steps && nvme_enabled=1
 
+  # Snapshot → Image → (NVMe) Subsystem → NVMe-oF
   try_step "INT-CEPH-025" "RBD Snapshot 삭제" _ceph_delete_block_snapshot
   try_step "INT-CEPH-025" "RBD Image 삭제" _ceph_delete_block_rbd
   if [[ $nvme_enabled -eq 1 ]]; then

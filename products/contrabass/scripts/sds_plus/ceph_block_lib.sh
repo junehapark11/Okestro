@@ -518,7 +518,7 @@ _ceph_block_confirm_nvme_create_running() {
   unset CEPH_SERVICE_POLL_TARGET_MSG 2>/dev/null || true
 
   if ! ceph_wait_service_daemons_running "$svc_name" "$max" \
-      "${CEPH_BLOCK_NVME_POST_READY_WAIT_SEC:-60}" "NVMe-oF"; then
+      "${CEPH_BLOCK_NVME_POST_READY_WAIT_SEC:-20}" "NVMe-oF"; then
     unset CEPH_SERVICE_POLL_TITLE CEPH_SERVICE_POLL_TARGET_STATUS 2>/dev/null || true
     return 1
   fi
@@ -639,19 +639,9 @@ _ceph_block_resolve_gw_group() {
   [[ -n "$resolved" ]] && echo "$resolved"
 }
 
-# Block 생성 GET 확인 — ceph_step_poll_until_present + 리소스별 jq 판정 함수
+# Block 생성 GET 확인 — ceph_step_poll_create_list_verify + 리소스별 jq 판정 함수
 _ceph_block_poll_create_verify() {
-  local resource_title="$1" name="$2" url="$3" check_fn="$4"
-  local rc=0
-
-  export CEPH_CREATE_VERIFY_FAIL_NO_HINT=1
-  export CEPH_CREATE_VERIFY_BLANK_AFTER_OK=1
-  export CEPH_CREATE_VERIFY_FAIL_ON_STDOUT=1
-  ceph_step_poll_until_present "$resource_title" "$name" "$url" "$check_fn"
-  rc=$?
-  unset CEPH_CREATE_VERIFY_FAIL_NO_HINT CEPH_CREATE_VERIFY_BLANK_AFTER_OK \
-    CEPH_CREATE_VERIFY_FAIL_ON_STDOUT 2>/dev/null || true
-  return $rc
+  ceph_step_poll_create_list_verify "$@"
 }
 
 # --- 7. RBD Snapshot GET 검증 (image/tab · imageSnapshots) ---
@@ -741,4 +731,39 @@ _ceph_block_verify_image_created() {
   unset CEPH_BLOCK_VERIFY_IMAGE_POOL CEPH_VERIFY_POLL_MAX CEPH_VERIFY_POLL_INTERVAL_SEC \
     CEPH_VERIFY_POLL_LINE_MIN_INTERVAL 2>/dev/null || true
   return $rc
+}
+
+# --- 9. NVMe Subsystem GET 검증 (GET /rbd/nvme/subsystem?gatewayGroup=) ---
+
+# gatewayGroup 기준 subsystem 목록 GET URL (확정 API 우선, /list는 fallback)
+_ceph_block_subsystem_list_url() {
+  local gw="$1" api_path extra resp gw_enc url
+  [[ -n "$gw" ]] || return 1
+  gw_enc=$(printf '%s' "$gw" | "$JQ_CMD" -sRr @uri 2>/dev/null) || gw_enc="$gw"
+  for api_path in "/rbd/nvme/subsystem" "/rbd/nvme/subsystem/list"; do
+    extra="gatewayGroup=${gw_enc}"
+    resp=$(_ceph_block_curl_get "$api_path" "$extra") || continue
+    if echo "$resp" | "$JQ_CMD" -e '(.data | type) == "array"' >/dev/null 2>&1; then
+      url="${DOMAIN}${api_path}?provider=${PROVIDER_ID}&${extra}"
+      echo "$url"
+      return 0
+    fi
+  done
+  echo "${DOMAIN}/rbd/nvme/subsystem?provider=${PROVIDER_ID}&gatewayGroup=${gw_enc}"
+  return 0
+}
+
+# GET 목록 응답에서 NQN 일치 (0=있음 1=없음 2=조회불가)
+_ceph_block_nvme_subsystem_in_list_response() {
+  local resp="$1" nqn="$2" http="${3:-}"
+
+  [[ -n "$resp" && "$http" =~ ^2 && -n "$nqn" ]] || return 2
+
+  if echo "$resp" | "$JQ_CMD" -e --arg nqn "$nqn" '
+    (.data // [] | if type == "array" then . else [] end)
+    | any((.nqn // .subsystemNqn // .subsystem_nqn // .name // "") == $nqn)
+  ' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
 }

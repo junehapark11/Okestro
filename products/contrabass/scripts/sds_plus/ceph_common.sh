@@ -261,6 +261,23 @@ ceph_json_name_in_list_response() {
   esac
 }
 
+# ui-info(crush-rule·erasure-code-profile 등) data.names에 이름 존재 여부
+ceph_json_ui_info_name_in_list_response() {
+  local resp="$1" value="$2" http="${3:-}" rc=""
+
+  [[ -n "$resp" && "$http" =~ ^2 ]] || return 2
+
+  rc=$("$JQ_CMD" -r --arg v "$value" '
+    (.data.names // []) | any(. == $v)
+  ' <<< "$resp" 2>/dev/null) || rc=""
+
+  case "$rc" in
+    true) return 0 ;;
+    false) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
 # cluster/pool 목록에 name·pool·poolName 일치 항목 존재 여부
 ceph_json_pool_name_in_list_response() {
   local resp="$1" value="$2" http="${3:-}"
@@ -284,9 +301,26 @@ ceph_json_pool_name_in_list_response() {
   esac
 }
 
-# cluster/service 목록에 serviceName 존재 여부 (삭제 반영 폴링용)
+# cluster/service 목록에 name·serviceName 존재 여부 (삭제 반영 폴링용)
 ceph_json_service_name_in_list_response() {
-  ceph_json_name_in_list_response "$1" "$2" "$3" "serviceName"
+  local resp="$1" value="$2" http="${3:-}" rc
+
+  [[ -n "$resp" && "$http" =~ ^2 ]] || return 2
+
+  rc=$("$JQ_CMD" -r --arg v "$value" '
+    (if type == "array" then .
+     elif (.data | type) == "array" then .data
+     elif (.data.content | type) == "array" then .data.content
+     elif (.content | type) == "array" then .content
+     else [] end)
+    | any((.name // .serviceName // .service_name // .id // "") == $v)
+  ' <<< "$resp" 2>/dev/null) || rc=""
+
+  case "$rc" in
+    true) return 0 ;;
+    false) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 # placement JSON → stdout (• Placement Hosts / Count)

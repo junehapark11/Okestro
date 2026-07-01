@@ -1,10 +1,10 @@
 #!/bin/bash
-# CEPH (SDS+) File Storage 관리 스크립트
+# Ceph SDS+ File Storage 관리 스크립트
 # - CephFS 파일시스템 생성/삭제
 
 # CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산
 SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-IDS_FILE="${CEPH_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}/config/ids/ids.ceph.env"
+IDS_FILE="$SCRIPT_DIR/ids.env"
 
 # 공통 함수 로드
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
@@ -17,29 +17,26 @@ fi
 create_file_resources() {
   # 함수 안에서 SCRIPT_DIR 재설정 (스코프 문제 해결)
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-  
-  local script_start_time=$(date +%s)
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/create/ceph_file_create_${TIMESTAMP}.log"
-  
-  ceph_step_log_begin "$LOG_FILE"
-  
-  local total=0 success=0 fail=0
-  local -a failed_steps=()
-  
-  # 타임스탬프 생성 (중복 방지용)
-  local TS=$(date +%Y%m%d%H%M)
-  
-  echo "🚀 File 리소스 생성 시작"
-  echo "======================================================================"
-  
-  if ! ceph_prepare_api_env; then
-    ceph_step_log_end
+
+  if ! ceph_require_ids_env_for_create "$IDS_FILE"; then
     return 1
   fi
-  
+
+  ceph_begin_tee_log "ceph_file_create"
+
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  # 타임스탬프 생성 (중복 방지용)
+  local TS=$(date +%Y%m%d%H%M)
+
+  echo "🚀 File 리소스 생성 시작"
+  echo "======================================================================"
+
+  ceph_issue_token_and_reload_env || { ceph_end_tee_log; return 1; }
+
   local session_id
-  session_id=$(get_jwt_claim "$ACCESS_TOKEN" sessionId)
+  session_id=$(ceph_service_session_id)
 
   # ─────────────────────────────────────────────────────────────
   # 1. CephFS 파일시스템 생성
@@ -49,40 +46,14 @@ create_file_resources() {
   echo "📦 [1] CephFS 파일시스템 생성"
   echo "──────────────────────────────────────────────────────────"
   ((total++))
-  
-  local fs_name="bqa-fs-${TS}"
-  local placement_json placement_label
 
-  if [[ -n "${CEPH_SELECTED_HOSTS:-}" ]]; then
-    local -a hostnames=()
-    local _part _csv="${CEPH_SELECTED_HOSTS// /,}"
-    IFS=',' read -ra _parts <<< "$_csv"
-    for _part in "${_parts[@]}"; do
-      _part="${_part// /}"
-      [[ -n "$_part" ]] && hostnames+=("$_part")
-    done
-    if [[ ${#hostnames[@]} -eq 0 ]]; then
-      placement_json='"count": "1"'
-      placement_label="자동 배치 (count: 1)"
-    else
-      local hosts_json="["
-      local i
-      for ((i=0; i<${#hostnames[@]}; i++)); do
-        [[ $i -gt 0 ]] && hosts_json+=", "
-        hosts_json+="\"${hostnames[$i]}\""
-      done
-      hosts_json+="]"
-      placement_json='"hosts": '"$hosts_json"
-      placement_label="지정 호스트 (${#hostnames[@]}개)"
-    fi
-  else
-    placement_json='"count": "1"'
-    placement_label="자동 배치 (count: 1)"
-  fi
+  local fs_name="bqa-fs-${TS}"
+  local placement_json
+  placement_json=$(ceph_default_placement_json)
 
   echo "→ FileSystem Name: $fs_name"
-  echo "→ Placement: $placement_label"
-  
+  echo "→ placement: $placement_json (count 자동 배치)"
+
   local resp
   resp=$(curl -ks -X POST "$DOMAIN/file/fs?provider=$PROVIDER_ID" \
     -H "Content-Type: application/json" \
@@ -90,23 +61,25 @@ create_file_resources() {
     -H "X-User-Id: $USER_ID" \
     -H "X-Session-Id: $session_id" \
     -H "Authorization: Bearer $ACCESS_TOKEN" \
-    -d '{
-    "name": "'"$fs_name"'",
-    "serviceSpec": {
-      "placement": {
-        '"$placement_json"'
-      }
-    },
-    "unmanaged": false
-  }')
-  
+    -d "$( $JQ_CMD -n \
+      --arg name "$fs_name" \
+      --argjson placement "$placement_json" \
+      '{
+        name: $name,
+        serviceSpec: {
+          placement: $placement,
+          unmanaged: false
+        },
+        unmanaged: false
+      }' )")
+
   local return_code return_message
   return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // .status // empty' 2>/dev/null)
   return_message=$(echo "$resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
-  
+
   echo "→ Return Code: $return_code"
   echo "→ Return Message: $return_message"
-  
+
   if [[ "$return_code" == "200" || "$return_code" == "201" || "$return_message" == "COMMON_OK" || "$return_message" == "COMMON_CREATED" ]]; then
     ((success++))
     echo "✅ CephFS 파일시스템 생성 성공: $fs_name"
@@ -117,7 +90,7 @@ create_file_resources() {
     echo "❌ CephFS 파일시스템 생성 실패"
     echo "$resp" | $JQ_CMD '.' 2>/dev/null || echo "$resp"
   fi
-  
+
   # ─────────────────────────────────────────────────────────────
   # 2. CephFS 스냅샷 생성
   # ─────────────────────────────────────────────────────────────
@@ -125,7 +98,7 @@ create_file_resources() {
     echo ""
     echo "⏳ 파일시스템 생성 완료 대기 중... (5초)"
     sleep 5
-    
+
     # 파일시스템 ID 조회
     echo ""
     echo "🔍 파일시스템 ID 조회 중..."
@@ -136,20 +109,20 @@ create_file_resources() {
       -H "X-User-Id: $USER_ID" \
       -H "X-Session-Id: $session_id" \
       -H "Authorization: Bearer $ACCESS_TOKEN")
-    
+
     echo "→ 찾는 파일시스템: $FILE_FS_NAME"
-    
+
     local fs_id
     # fsName 필드로 검색해서 id 가져오기
     fs_id=$(echo "$fs_list_resp" | $JQ_CMD -r ".data[]? | select(.fsName == \"$FILE_FS_NAME\") | .id" 2>/dev/null)
-    
+
     if [[ -z "$fs_id" || "$fs_id" == "null" ]]; then
       echo "⚠️ 파일시스템 ID를 찾을 수 없습니다."
     else
       echo "→ FileSystem ID: $fs_id"
       FILE_FS_ID="$fs_id"
     fi
-    
+
     # ─────────────────────────────────────────────────────────────
     # 2. CephFS 볼륨그룹 생성 (서브볼륨 생성 전 선행)
     # ─────────────────────────────────────────────────────────────
@@ -158,14 +131,14 @@ create_file_resources() {
     echo "📦 [2] CephFS 볼륨그룹 생성"
     echo "──────────────────────────────────────────────────────────"
     ((total++))
-    
+
     local volgroup_name="bqa-volgrp-${TS}"
     local pool_layout="cephfs.${FILE_FS_NAME}.data"
-    
+
     echo "→ Volume Group Name: $volgroup_name"
     echo "→ Volume Name: $FILE_FS_NAME"
     echo "→ Pool Layout: $pool_layout"
-    
+
     local volgrp_resp
     volgrp_resp=$(curl -ks -X POST "$DOMAIN/file/fs/subvolume/group?provider=$PROVIDER_ID" \
       -H "Content-Type: application/json" \
@@ -182,14 +155,14 @@ create_file_resources() {
       "size": 0,
       "uid": ""
     }')
-    
+
     local volgrp_return_code volgrp_return_message
     volgrp_return_code=$(echo "$volgrp_resp" | $JQ_CMD -r '.returnCode // .status // empty' 2>/dev/null)
     volgrp_return_message=$(echo "$volgrp_resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
-    
+
     echo "→ Return Code: $volgrp_return_code"
     echo "→ Return Message: $volgrp_return_message"
-    
+
     if [[ "$volgrp_return_code" == "200" || "$volgrp_return_code" == "201" || "$volgrp_return_message" == "COMMON_OK" || "$volgrp_return_message" == "COMMON_CREATED" ]]; then
       ((success++))
       echo "✅ CephFS 볼륨그룹 생성 성공: $volgroup_name"
@@ -200,11 +173,11 @@ create_file_resources() {
       echo "❌ CephFS 볼륨그룹 생성 실패"
       echo "$volgrp_resp" | $JQ_CMD '.' 2>/dev/null || echo "$volgrp_resp"
     fi
-    
+
     echo ""
     echo "⏳ 볼륨그룹 생성 완료 대기 중... (3초)"
     sleep 3
-    
+
     # ─────────────────────────────────────────────────────────────
     # 3. CephFS 서브볼륨 생성 (볼륨그룹 사용)
     # ─────────────────────────────────────────────────────────────
@@ -213,15 +186,15 @@ create_file_resources() {
     echo "📦 [3] CephFS 서브볼륨 생성"
     echo "──────────────────────────────────────────────────────────"
     ((total++))
-    
+
     local subvol_name="bqa-vol-${TS}"
     local group_to_use="${FILE_VOLGROUP_NAME:-}"
-    
+
     echo "→ Subvolume Name: $subvol_name"
     echo "→ Volume Name: $FILE_FS_NAME"
     echo "→ Group Name: $group_to_use"
     echo "→ Pool Layout: $pool_layout"
-    
+
     local subvol_resp
     subvol_resp=$(curl -ks -X POST "$DOMAIN/file/fs/subvolume?provider=$PROVIDER_ID" \
       -H "Content-Type: application/json" \
@@ -240,14 +213,14 @@ create_file_resources() {
       "poolLayout": "'"$pool_layout"'",
       "namespaceIsolated": false
     }')
-    
+
     local subvol_return_code subvol_return_message
     subvol_return_code=$(echo "$subvol_resp" | $JQ_CMD -r '.returnCode // .status // empty' 2>/dev/null)
     subvol_return_message=$(echo "$subvol_resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
-    
+
     echo "→ Return Code: $subvol_return_code"
     echo "→ Return Message: $subvol_return_message"
-    
+
     if [[ "$subvol_return_code" == "200" || "$subvol_return_code" == "201" || "$subvol_return_message" == "COMMON_OK" || "$subvol_return_message" == "COMMON_CREATED" ]]; then
       ((success++))
       echo "✅ CephFS 서브볼륨 생성 성공: $subvol_name"
@@ -258,11 +231,11 @@ create_file_resources() {
       echo "❌ CephFS 서브볼륨 생성 실패"
       echo "$subvol_resp" | $JQ_CMD '.' 2>/dev/null || echo "$subvol_resp"
     fi
-    
+
     echo ""
     echo "⏳ 서브볼륨 생성 완료 대기 중... (3초)"
     sleep 3
-    
+
     # ─────────────────────────────────────────────────────────────
     # 4. CephFS 스냅샷 생성
     # ─────────────────────────────────────────────────────────────
@@ -271,11 +244,11 @@ create_file_resources() {
     echo "📦 [4] CephFS 스냅샷 생성"
     echo "──────────────────────────────────────────────────────────"
     ((total++))
-    
+
     local snapshot_name="snap-${TS}"
     echo "→ Snapshot Name: $snapshot_name"
     echo "→ FileSystem: $FILE_FS_NAME (ID: $fs_id)"
-    
+
     local snap_resp
     snap_resp=$(curl -ks -X POST "$DOMAIN/file/fs/$fs_id/snapshot?provider=$PROVIDER_ID" \
       -H "Content-Type: application/json" \
@@ -287,14 +260,14 @@ create_file_resources() {
       "name": "'"$snapshot_name"'",
       "path": "/"
     }')
-    
+
     local snap_return_code snap_return_message
     snap_return_code=$(echo "$snap_resp" | $JQ_CMD -r '.returnCode // .status // empty' 2>/dev/null)
     snap_return_message=$(echo "$snap_resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
-    
+
     echo "→ Return Code: $snap_return_code"
     echo "→ Return Message: $snap_return_message"
-    
+
     if [[ "$snap_return_code" == "200" || "$snap_return_code" == "201" || "$snap_return_message" == "COMMON_OK" || "$snap_return_message" == "COMMON_CREATED" ]]; then
       ((success++))
       echo "✅ CephFS 스냅샷 생성 성공: $snapshot_name"
@@ -306,42 +279,44 @@ create_file_resources() {
       echo "$snap_resp" | $JQ_CMD '.' 2>/dev/null || echo "$snap_resp"
     fi
   fi
-  
+
   # ─────────────────────────────────────────────────────────────
-  # ids.ceph.env에 저장 (섹션 append)
+  # ids.env에 저장
   # ─────────────────────────────────────────────────────────────
   echo ""
   echo "──────────────────────────────────────────────────────────"
-  echo "💾 ids.ceph.env에 저장"
+  echo "💾 ids.env에 저장"
   echo "──────────────────────────────────────────────────────────"
 
-  ceph_append_ids_section "$CEPH_IDS_SECTION_MARKER_FILE" \
-    FILE_FS_NAME FILE_FS_ID FILE_VOLGROUP_NAME FILE_SUBVOL_NAME FILE_SNAPSHOT_NAME
+  # 새로 생성된 값 임시 저장
+  local new_fs_name="$FILE_FS_NAME"
+  local new_fs_id="$FILE_FS_ID"
+  local new_volgroup_name="$FILE_VOLGROUP_NAME"
+  local new_subvol_name="$FILE_SUBVOL_NAME"
+  local new_snapshot_name="$FILE_SNAPSHOT_NAME"
 
-  echo "→ FILE_FS_NAME=${FILE_FS_NAME:-}"
-  echo "→ FILE_FS_ID=${FILE_FS_ID:-}"
-  echo "→ FILE_VOLGROUP_NAME=${FILE_VOLGROUP_NAME:-}"
-  echo "→ FILE_SUBVOL_NAME=${FILE_SUBVOL_NAME:-}"
-  echo "→ FILE_SNAPSHOT_NAME=${FILE_SNAPSHOT_NAME:-}"
-  echo "✅ ids.ceph.env 저장 완료"
-  
-  # 결과 출력
-  ceph_step_log_end
-  
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  
-  echo ""
-  echo "======================================================================"
-  echo "🛠️ File Create Summary"
-  echo "======================================================================"
-  echo "Total: $total | Passed: $success | Failed: $fail"
-  if (( fail > 0 )); then
-    echo "❌ Failed: ${failed_steps[*]}"
+  # 기존 ids.env 로드 (다른 카테고리 데이터 유지)
+  if [[ -f "$IDS_FILE" ]]; then
+    source "$IDS_FILE"
   fi
-  echo "======================================================================"
-  
-  [[ $fail -eq 0 ]]
+
+  # 새로 생성된 File 값으로 덮어쓰기
+  FILE_FS_NAME="$new_fs_name"
+  FILE_FS_ID="$new_fs_id"
+  FILE_VOLGROUP_NAME="$new_volgroup_name"
+  FILE_SUBVOL_NAME="$new_subvol_name"
+  FILE_SNAPSHOT_NAME="$new_snapshot_name"
+
+  ceph_save_ids_env_or_fail "$IDS_FILE"
+
+  echo "→ FILE_FS_NAME=$FILE_FS_NAME"
+  echo "→ FILE_FS_ID=$FILE_FS_ID"
+  echo "→ FILE_VOLGROUP_NAME=$FILE_VOLGROUP_NAME"
+  echo "→ FILE_SUBVOL_NAME=$FILE_SUBVOL_NAME"
+  echo "→ FILE_SNAPSHOT_NAME=$FILE_SNAPSHOT_NAME"
+
+  ceph_end_tee_log
+  ceph_print_run_summary "🛠️ File Create Summary" "$total" "$success" "$fail" "${failed_steps[@]}"
 }
 
 # =============================================================================
@@ -350,34 +325,27 @@ create_file_resources() {
 delete_file_resources() {
   # 함수 안에서 SCRIPT_DIR 재설정 (스코프 문제 해결)
   local SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-  
-  local script_start_time=$(date +%s)
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-  local LOG_FILE="${LOG_ROOT}/ceph/delete/ceph_file_delete_${TIMESTAMP}.log"
-  
-  ceph_step_log_begin "$LOG_FILE"
 
-  local total=0 success=0 fail=0 skip=0
-  if ! cb_delete_guard_ids_section "File 리소스 삭제" \
-      "$CEPH_IDS_SECTION_MARKER_FILE" "File 생성을 먼저 실행하세요." \
-      "${CEPH_IDS_FILE:-${IDS_FILE:-}}"; then
-    cb_step_log_finish_on_abort
-    return 0
-  fi
+  ceph_begin_tee_log "ceph_file_delete"
 
-  local -a failed_steps=()
-  local -a _file_ids_removed=()
-  
-  echo "🗑️ File 리소스 삭제 시작"
-  echo "======================================================================"
-  
-  if ! ceph_prepare_api_env; then
-    ceph_step_log_end
+  if [[ ! -f "$IDS_FILE" ]]; then
+    echo "❌ ids.env 파일이 없습니다."
+    ceph_end_tee_log
     return 1
   fi
-  
+
+  source "$IDS_FILE"
+
+  local total=0 success=0 fail=0
+  local -a failed_steps=()
+
+  echo "🗑️ File 리소스 삭제 시작"
+  echo "======================================================================"
+
+  ceph_issue_token_and_reload_env || { ceph_end_tee_log; return 1; }
+
   local session_id
-  session_id=$(get_jwt_claim "$ACCESS_TOKEN" sessionId)
+  session_id=$(ceph_service_session_id)
 
   # ─────────────────────────────────────────────────────────────
   # 1. CephFS 파일시스템 삭제 (하위 스냅샷, 서브볼륨 자동 삭제됨)
@@ -389,8 +357,8 @@ delete_file_resources() {
     echo "    (하위 스냅샷, 서브볼륨도 함께 삭제됨)"
     echo "──────────────────────────────────────────────────────────"
     ((total++))
-    
-    local resp http_code
+
+    local resp
     resp=$(curl -ks -w "\n%{http_code}" -X DELETE "$DOMAIN/file/fs/$FILE_FS_NAME?provider=$PROVIDER_ID" \
       -H "Content-Type: application/json" \
       -H "Content-Length: 0" \
@@ -398,17 +366,12 @@ delete_file_resources() {
       -H "X-User-Id: $USER_ID" \
       -H "X-Session-Id: $session_id" \
       -H "Authorization: Bearer $ACCESS_TOKEN")
-    
-    http_code=$(echo "$resp" | tail -n1)
-    resp=$(echo "$resp" | sed '$d')
-    
-    local return_code return_message
-    return_code=$(echo "$resp" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null)
-    return_message=$(echo "$resp" | $JQ_CMD -r '.returnMessage // empty' 2>/dev/null)
-    
-    echo "→ Return Code: $return_code"
-    
-    if [[ "$return_code" == "200" || "$return_code" == "COMMON_OK" || "$return_message" == "COMMON_OK" ]]; then
+
+    ceph_split_http_response "$resp"
+    ceph_print_delete_api_result 0 || true
+
+    local _del_fs="$FILE_FS_NAME"
+    if wait_ceph_resource_deleted "CephFS" 72 ceph_file_fs_exists "$_del_fs"; then
       ((success++))
       echo "✅ CephFS 파일시스템 삭제 성공 (볼륨그룹, 서브볼륨, 스냅샷 포함)"
       FILE_FS_NAME=""
@@ -416,39 +379,23 @@ delete_file_resources() {
       FILE_VOLGROUP_NAME=""
       FILE_SUBVOL_NAME=""
       FILE_SNAPSHOT_NAME=""
-      _file_ids_removed+=(FILE_FS_NAME FILE_FS_ID FILE_VOLGROUP_NAME FILE_SUBVOL_NAME FILE_SNAPSHOT_NAME)
     else
       ((fail++))
       failed_steps+=("CephFS 삭제")
-      echo "❌ CephFS 파일시스템 삭제 실패"
-      if [[ -n "$return_message" ]]; then
-        echo "→ 사유: $return_message"
-      fi
+      echo "❌ CephFS 파일시스템 삭제 실패 (아직 존재)"
     fi
   else
     echo "⚠️ 삭제할 CephFS 파일시스템이 없습니다."
   fi
-  
-  # ids.ceph.env 업데이트 (삭제 성공 export만 제거; re-source 금지)
-  if [[ ${#_file_ids_removed[@]} -gt 0 ]]; then
-    ceph_remove_ids_exports "$CEPH_IDS_SECTION_MARKER_FILE" "${_file_ids_removed[@]}"
-    echo "✅ ids.ceph.env 업데이트 완료 (삭제된 File 리소스 제거됨)"
+
+  # ids.env 업데이트 (삭제된 리소스 제거)
+  if [[ -f "$IDS_FILE" ]]; then
+    ceph_write_ids_env "$IDS_FILE"
+    echo "✅ ids.env 업데이트 완료 (삭제된 File 리소스 제거됨)"
   fi
-  
-  # 결과 출력
-  ceph_step_log_end
-  
-  echo ""
-  echo "======================================================================"
-  echo "🗑️ File Delete Summary"
-  echo "======================================================================"
-  echo "Total: $total | Passed: $success | Failed: $fail"
-  if (( fail > 0 )); then
-    echo "❌ Failed: ${failed_steps[*]}"
-  fi
-  echo "======================================================================"
-  
-  [[ $fail -eq 0 ]]
+
+  ceph_end_tee_log
+  ceph_print_run_summary "🗑️ File Delete Summary" "$total" "$success" "$fail" "${failed_steps[@]}"
 }
 
 # 스크립트가 직접 실행된 경우

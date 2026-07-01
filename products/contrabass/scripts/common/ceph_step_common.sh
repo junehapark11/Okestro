@@ -1,11 +1,12 @@
 #!/bin/bash
-# Ceph (SDS+) 생성·삭제 시나리오 공통 — Contrabass cb_step_* / try_step 연동
-# 선행: ceph_common.sh (ceph_http_prepare, ENV_FILE, _ROOT)
+# Ceph (SDS+) 시나리오 공통 — 토큰·로그·ids·목록 폴링·서비스 running 대기 (cb_step_* 연동)
 
+# 중복 source 방지
 if [[ "${CEPH_STEP_COMMON_LOADED:-}" == "true" ]] && declare -f ceph_step_log_begin &>/dev/null; then
   return 0 2>/dev/null || exit 0
 fi
 
+# 경로·env 기본값
 _CEPH_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _CEPH_STEP_ROOT="${CEPH_ROOT:-${PROJECT_ROOT:-${CB_ROOT:-$(dirname "$(dirname "$_CEPH_STEP_DIR")")}}}"
 CEPH_ROOT="${CEPH_ROOT:-$_CEPH_STEP_ROOT}"
@@ -17,9 +18,9 @@ export CEPH_ROOT CB_ROOT SCRIPTS_COMMON CB_COMMON_DIR ENV_FILE
 export CB_STEP_PRODUCT_LABEL="${CB_STEP_PRODUCT_LABEL:-CEPH (SDS+)}"
 export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$ENV_FILE}"
 
-# cb_try_step.inc.sh 가 cb_token_refresh.sh 를 찾을 경로
 _CB_TRY_COMMON_DIR="$CB_COMMON_DIR"
 
+# ui · cb_step_common · cb_step_report 의존성 로드
 if ! declare -f ui_divider &>/dev/null; then
   _CEPH_STEP_LIB="${LIB_ROOT:-$(cd "$_CEPH_STEP_ROOT/../../lib" 2>/dev/null && pwd)}"
   # shellcheck source=/dev/null
@@ -36,14 +37,14 @@ if ! declare -f cb_delete_abort_no_ids &>/dev/null; then
   [[ -f "$SCRIPTS_COMMON/cb_step_report.inc.sh" ]] && source "$SCRIPTS_COMMON/cb_step_report.inc.sh"
 fi
 
-# Ceph API 호출용 PROVIDER_ID 런타임 별칭 (env.sh PROVIDER_ID는 Contrabass 전용)
+# CEPH_PROVIDER_ID → PROVIDER_ID 런타임 매핑
 ceph_apply_runtime_provider_alias() {
   if [[ -n "${CEPH_PROVIDER_ID:-}" ]]; then
     export PROVIDER_ID="$CEPH_PROVIDER_ID"
   fi
 }
 
-# env 재로드 + Ceph CURL_OPTS (X-Project-Id 없음, ceph_http_prepare 위임)
+# env.sh 재로드 후 Ceph용 CURL_OPTS 구성
 ceph_reload_env_and_curl_opts() {
   if [[ -f "$ENV_FILE" ]]; then
     # shellcheck source=/dev/null
@@ -59,8 +60,7 @@ ceph_reload_env_and_curl_opts() {
   fi
 }
 
-# Contrabass cb_ensure_token_and_curl_opts 위임 + Ceph CURL_OPTS (X-Project-Id 없음)
-# mode: ensure_valid_token (기본) | refresh_or_issue | issue(→refresh_or_issue)
+# Contrabass 토큰 확보 후 Ceph CURL_OPTS 갱신
 ceph_ensure_token_and_curl_opts() {
   local mode="${1:-ensure_valid_token}"
   local _cb_mode="$mode"
@@ -79,7 +79,7 @@ ceph_ensure_token_and_curl_opts() {
   return 0
 }
 
-# API 호출 전 env·토큰·CURL 1회 준비 (create/delete 시작부)
+# 시나리오 시작 시 토큰·env 일괄 준비 (object/file 등)
 ceph_prepare_api_env() {
   local mode="${1:-refresh_or_issue}"
   echo ""
@@ -87,7 +87,7 @@ ceph_prepare_api_env() {
   ceph_ensure_token_and_curl_opts "$mode"
 }
 
-# 로그 tee 시작 (PR4-B)
+# stdout/stderr를 로그 파일에 tee 시작
 ceph_step_log_begin() {
   local log_file="${1:?log file}"
   mkdir -p "$(dirname "$log_file")"
@@ -95,25 +95,26 @@ ceph_step_log_begin() {
   cb_step_log_open "$log_file" stderr
 }
 
-# 로그 tee 종료
+# tee 종료·stdout 복원
 ceph_step_log_end() {
   cb_step_log_restore_stdout
 }
 
-# 대화형 입력 등으로 tee 일시 중지 후 동일 로그 파일에 재개 (cb_step_log_init 생략)
+# 대화형 입력 구간 후 동일 로그 파일 tee 재개
 ceph_step_log_resume() {
   local log_file="${1:?log file}"
   cb_step_log_open "$log_file" stderr
 }
 
-# try_step 소스 (*resources 함수 내부, total/success/fail/failed_steps 스코프 필요)
+# try_step.inc 로드 (*resources 내부에서 호출)
 ceph_step_source_try_step() {
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 }
 
-# ── ids.ceph.env (Contrabass cb_ids_* 직접 사용, ceph_ids.sh 없음) ─────────────
+# ── ids.ceph.env ─────────────────────────────────────────────────────────────
 
+# ids 파일에 섹션 마커가 있는지 확인
 _ceph_ids_file_has_sections() {
   local f="${1:-${CEPH_IDS_FILE:-${IDS_FILE:-}}}"
   [[ -f "$f" ]] || return 1
@@ -124,6 +125,7 @@ _ceph_ids_file_has_sections() {
   return 1
 }
 
+# 레거시 flat ids에서 지정 export 줄 제거
 _ceph_ids_flat_drop_exports() {
   local f="${1:?ids file}"
   shift
@@ -148,22 +150,7 @@ _ceph_ids_flat_drop_exports() {
   done
 }
 
-# Block 등 교차 의존: 카테고리별 최신 섹션 merge (레거시 flat이면 전체 source)
-ceph_reload_ids_merged() {
-  local f="${CEPH_IDS_FILE:-${IDS_FILE:-}}"
-  [[ -f "$f" ]] || return 0
-  if ! _ceph_ids_file_has_sections "$f"; then
-    # shellcheck source=/dev/null
-    source "$f"
-    return 0
-  fi
-  local _m
-  for _m in "${CEPH_IDS_ALL_MARKERS[@]}"; do
-    cb_ids_source_latest_section "$f" "$_m" 2>/dev/null || true
-  done
-}
-
-# 생성 run 종료 시 섹션 append (레거시 cluster/block 등; 값 있는 변수만)
+# 생성 run 종료 시 섹션·export 일괄 append
 ceph_append_ids_section() {
   local marker="${1:?section marker}"
   shift
@@ -181,7 +168,7 @@ ceph_append_ids_section() {
   done
 }
 
-# 생성 run 중 섹션 헤더 1회 + 변수 export append ($2=헤더 완료 플래그 변수명)
+# 생성 run 중 섹션 헤더 1회 + export 점진 append
 ceph_append_ids_exports_incremental() {
   local marker="${1:?section marker}"
   local header_flag_name="${2:?header flag var name}"
@@ -203,7 +190,7 @@ ceph_append_ids_exports_incremental() {
   done
 }
 
-# 삭제 성공 export 제거 + 빈 섹션 정리
+# 삭제 성공 시 export 제거·빈 섹션 정리
 ceph_remove_ids_exports() {
   local marker="${1:?section marker}"
   shift
@@ -217,24 +204,45 @@ ceph_remove_ids_exports() {
   cb_ids_cleanup_latest_section_if_empty "$ids_file" "$marker"
 }
 
-# ── 삭제 반영 확인 (list GET 폴링 · Contrabass cb_step_poll_* 출력) ─────────────
-# $1=리소스 표시명 $2=Name $3=list GET URL
-# $4=판정 함수 — 인자 resp name http [field] → 0=목록에 있음, 1=없음(삭제됨), 2=조회 불가
-# CEPH_DELETE_VERIFY_MAX / CEPH_DELETE_VERIFY_INTERVAL_SEC (cluster pool 기본 6×5s=30s)
-# CEPH_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL — 진행 로그 간격(기본 max 30s이면 10s, 그 외 30s)
-ceph_step_poll_until_absent() {
-  local resource_title="$1" name="$2" list_url="$3"
-  local check_fn="${4:?check_fn}"
+# ── list GET 폴링 (생성 present / 삭제 absent) ────────────────────────────────
+
+# 목록 GET 폴링 공통 ($1=absent|present, check_fn: 0=있음 1=없음 2=조회불가)
+_ceph_step_poll_list_until() {
+  local mode="$1" resource_title="$2" name="$3" list_url="$4"
+  local check_fn="${5:?check_fn}"
   local resp http st="-"
-  local -i max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-6}}"
-  local -i interval="${CEPH_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_DELETE_VERIFY_INTERVAL_SEC:-5}}"
-  local -i max_sec=$((max * interval))
-  local -i i elapsed=0 _rem exists_rc
+  local -i max interval max_sec i elapsed=0 _rem exists_rc
   local _saved_poll_line_min_iv _had_poll_line_min_iv _poll_line_min
+  local header_indent=0 header_suffix="" ok_label="" ok_rc=-1
+
+  case "$mode" in
+    absent)
+      max="${CEPH_DELETE_VERIFY_MAX:-${CEPH_CLUSTER_DELETE_VERIFY_MAX:-6}}"
+      interval="${CEPH_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_DELETE_VERIFY_INTERVAL_SEC:-5}}"
+      _poll_line_min="${CEPH_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}"
+      header_suffix="삭제 확인"
+      ok_label="not found in list"
+      ok_rc=1
+      ;;
+    present)
+      max="${CEPH_VERIFY_POLL_MAX:-${CEPH_CREATE_VERIFY_MAX:-${CEPH_CLUSTER_CREATE_VERIFY_MAX:-6}}}"
+      interval="${CEPH_VERIFY_POLL_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_CREATE_VERIFY_INTERVAL_SEC:-5}}}"
+      _poll_line_min="${CEPH_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}}"
+      header_indent="${CB_STEP_POLL_INDENT:-0}"
+      header_suffix="생성 확인"
+      ok_label="${CEPH_VERIFY_POLL_PRESENT_OK_LABEL:-found in list}"
+      ok_rc=0
+      ;;
+    *)
+      echo "❌ _ceph_step_poll_list_until: unknown mode '$mode'" >&2
+      return 1
+      ;;
+  esac
+
+  max_sec=$((max * interval))
 
   _saved_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL-}"
   _had_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL+x}"
-  _poll_line_min="${CEPH_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_DELETE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}"
   if [[ -z "$_poll_line_min" || ! "$_poll_line_min" =~ ^[0-9]+$ || $_poll_line_min -le 0 ]]; then
     if (( max_sec <= 30 )); then
       _poll_line_min=10
@@ -244,16 +252,16 @@ ceph_step_poll_until_absent() {
   fi
   export CB_STEP_POLL_LINE_MIN_INTERVAL="$_poll_line_min"
 
-  _ceph_poll_until_absent_restore_poll_line_iv() {
+  _ceph_step_poll_restore_line_min() {
     if [[ "${_had_poll_line_min_iv}" == x ]]; then
       export CB_STEP_POLL_LINE_MIN_INTERVAL="$_saved_poll_line_min_iv"
     else
       unset CB_STEP_POLL_LINE_MIN_INTERVAL
     fi
   }
-  trap '_ceph_poll_until_absent_restore_poll_line_iv' RETURN
+  trap '_ceph_step_poll_restore_line_min' RETURN
 
-  _cb_step_poll_print_header 0 "${resource_title} 삭제 확인" "$max_sec" "$interval" "$name"
+  _cb_step_poll_print_header "$header_indent" "${resource_title} ${header_suffix}" "$max_sec" "$interval" "$name"
 
   cb_step_poll_progress_init
   for ((i = 1; i <= max; i++)); do
@@ -266,90 +274,22 @@ ceph_step_poll_until_absent() {
     "$check_fn" "$resp" "$name" "$http"
     exists_rc=$?
 
-    if [[ $exists_rc -eq 1 ]]; then
-      CB_STEP_POLL_TARGET_REACHED= _cb_step_emit_poll_target_reached "deleted" "$elapsed"
+    if [[ $exists_rc -eq $ok_rc ]]; then
+      _rem=$((max_sec - elapsed))
+      (( _rem < 0 )) && _rem=0
+      if [[ "$mode" == "present" && "${CEPH_VERIFY_POLL_PRESENT_OK_AS_PROGRESS:-}" == "1" ]]; then
+        cb_step_emit_poll_wait_line "$_rem" "$ok_label" "$elapsed"
+      else
+        CB_STEP_POLL_TARGET_REACHED= _cb_step_emit_poll_target_reached "$ok_label" "$elapsed"
+      fi
+      [[ "$mode" == "present" && "${CEPH_CREATE_VERIFY_BLANK_AFTER_OK:-}" == "1" ]] && echo ""
+      [[ "$mode" == "absent" && "${CEPH_DELETE_VERIFY_BLANK_AFTER_OK:-}" == "1" ]] && echo ""
       return 0
     fi
 
     if [[ $exists_rc -eq 0 ]]; then
       st="still exists"
-    else
-      st="list query pending (HTTP ${http})"
-    fi
-
-    _rem=$((max_sec - elapsed))
-    (( _rem < 0 )) && _rem=0
-    cb_step_poll_progress_maybe_emit "$_rem" "$st" "$elapsed"
-
-    if (( i < max )); then
-      sleep "$interval"
-      elapsed=$((elapsed + interval))
-    fi
-  done
-
-  cb_step_fail_validate_here \
-    "Message" "DELETE는 성공했지만 ${max_sec}초 내 목록에서 제거되지 않았습니다." \
-    "Hint" "Pool 사용 여부 및 클러스터 상태를 확인하세요."
-  return 1
-}
-
-# 생성 반영 확인 — list GET 폴링 (목록에 나타날 때까지)
-# $1=리소스 표시명 $2=Name $3=list GET URL $4=판정 함수 (0=있음, 1=없음, 2=조회 불가)
-# CEPH_VERIFY_POLL_MAX / CEPH_VERIFY_POLL_INTERVAL_SEC — 호출별 override (없으면 CREATE/CLUSTER 기본)
-# CEPH_CREATE_VERIFY_FAIL_NO_HINT=1 — FAIL 시 Hint 생략
-# CEPH_CREATE_VERIFY_BLANK_AFTER_OK=1 — 성공 후 빈 줄
-# CEPH_CREATE_VERIFY_FAIL_ON_STDOUT=1 — 폴링 직후 오류 블록·FAIL을 stdout에 출력
-ceph_step_poll_until_present() {
-  local resource_title="$1" name="$2" list_url="$3"
-  local check_fn="${4:?check_fn}"
-  local resp http st="-"
-  local -i max="${CEPH_VERIFY_POLL_MAX:-${CEPH_CREATE_VERIFY_MAX:-${CEPH_CLUSTER_CREATE_VERIFY_MAX:-6}}}"
-  local -i interval="${CEPH_VERIFY_POLL_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-${CEPH_CLUSTER_CREATE_VERIFY_INTERVAL_SEC:-5}}}"
-  local -i max_sec=$((max * interval))
-  local -i i elapsed=0 _rem exists_rc
-  local _saved_poll_line_min_iv _had_poll_line_min_iv _poll_line_min
-
-  _saved_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL-}"
-  _had_poll_line_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL+x}"
-  _poll_line_min="${CEPH_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}}"
-  if [[ -z "$_poll_line_min" || ! "$_poll_line_min" =~ ^[0-9]+$ || $_poll_line_min -le 0 ]]; then
-    if (( max_sec <= 30 )); then
-      _poll_line_min=10
-    else
-      _poll_line_min=30
-    fi
-  fi
-  export CB_STEP_POLL_LINE_MIN_INTERVAL="$_poll_line_min"
-
-  _ceph_poll_until_present_restore_poll_line_iv() {
-    if [[ "${_had_poll_line_min_iv}" == x ]]; then
-      export CB_STEP_POLL_LINE_MIN_INTERVAL="$_saved_poll_line_min_iv"
-    else
-      unset CB_STEP_POLL_LINE_MIN_INTERVAL
-    fi
-  }
-  trap '_ceph_poll_until_present_restore_poll_line_iv' RETURN
-
-  _cb_step_poll_print_header "${CB_STEP_POLL_INDENT:-0}" "${resource_title} 생성 확인" "$max_sec" "$interval" "$name"
-
-  cb_step_poll_progress_init
-  for ((i = 1; i <= max; i++)); do
-    resp=""
-    export CB_STEP_SERVER_POLL_QUIET=1
-    cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$list_url" || true
-    unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
-    http="${SAFE_CURL_HTTP_CODE:-?}"
-
-    "$check_fn" "$resp" "$name" "$http"
-    exists_rc=$?
-
-    if [[ $exists_rc -eq 0 ]]; then
-      CB_STEP_POLL_TARGET_REACHED= _cb_step_emit_poll_target_reached "found in list" "$elapsed"
-      [[ "${CEPH_CREATE_VERIFY_BLANK_AFTER_OK:-}" == "1" ]] && echo ""
-      return 0
-    fi
-
-    if [[ $exists_rc -eq 1 ]]; then
+    elif [[ $exists_rc -eq 1 ]]; then
       st="not found"
     else
       st="list query pending (HTTP ${http})"
@@ -365,22 +305,90 @@ ceph_step_poll_until_present() {
     fi
   done
 
-  echo ""
-  [[ "${CEPH_CREATE_VERIFY_FAIL_ON_STDOUT:-}" == "1" ]] && export CB_STEP_ERROR_EMIT_STDOUT=1
-  if [[ "${CEPH_CREATE_VERIFY_FAIL_NO_HINT:-}" == "1" ]]; then
-    cb_step_fail_validate_here \
-      "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다."
+  if [[ "$mode" == "present" ]]; then
+    echo ""
+    [[ "${CEPH_CREATE_VERIFY_FAIL_ON_STDOUT:-}" == "1" ]] && export CB_STEP_ERROR_EMIT_STDOUT=1
+    if [[ -n "${CEPH_CREATE_VERIFY_FAIL_HINT:-}" ]]; then
+      cb_step_fail_validate_here \
+        "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다." \
+        "Hint" "$CEPH_CREATE_VERIFY_FAIL_HINT"
+    elif [[ "${CEPH_CREATE_VERIFY_FAIL_NO_HINT:-}" == "1" ]]; then
+      cb_step_fail_validate_here \
+        "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다."
+    else
+      cb_step_fail_validate_here \
+        "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다." \
+        "Hint" "PG 한도 및 클러스터 상태를 확인하세요."
+    fi
+    unset CB_STEP_ERROR_EMIT_STDOUT 2>/dev/null || true
   else
     cb_step_fail_validate_here \
-      "Message" "POST는 성공했지만 ${max_sec}초 내 목록에서 확인되지 않았습니다." \
-      "Hint" "PG 한도 및 클러스터 상태를 확인하세요."
+      "Message" "DELETE는 성공했지만 ${max_sec}초 내 목록에서 제거되지 않았습니다." \
+      "Hint" "${CEPH_DELETE_VERIFY_FAIL_HINT:-Pool 사용 여부 및 클러스터 상태를 확인하세요.}"
   fi
-  unset CB_STEP_ERROR_EMIT_STDOUT 2>/dev/null || true
   return 1
 }
 
-# ── cluster/service daemons · events · running 폴링 (NFS/MDS/NVMe-oF 공통) ─────
+# DELETE 후 목록에서 사라질 때까지 폴링
+ceph_step_poll_until_absent() {
+  _ceph_step_poll_list_until absent "$@"
+}
 
+# POST 후 목록에 나타날 때까지 폴링
+ceph_step_poll_until_present() {
+  _ceph_step_poll_list_until present "$@"
+}
+
+# 생성 POST 후 목록 present 폴링 (CEPH_CREATE_VERIFY_* env 적용)
+# $1=리소스 제목 $2=이름 $3=list GET URL $4=check_fn (0=있음 1=없음 2=불가)
+ceph_step_poll_create_list_verify() {
+  export CEPH_CREATE_VERIFY_BLANK_AFTER_OK=1
+  export CEPH_CREATE_VERIFY_FAIL_ON_STDOUT=1
+  [[ -z "${CEPH_CREATE_VERIFY_FAIL_HINT:-}" ]] && export CEPH_CREATE_VERIFY_FAIL_NO_HINT=1
+  ceph_step_poll_until_present "$@"
+  local rc=$?
+  unset CEPH_CREATE_VERIFY_FAIL_NO_HINT CEPH_CREATE_VERIFY_BLANK_AFTER_OK \
+    CEPH_CREATE_VERIFY_FAIL_ON_STDOUT 2>/dev/null || true
+  return $rc
+}
+
+# Pool POST 후 목록 미확인 FAIL Hint (Replicated/Erasure Pool 공통)
+ceph_cluster_pool_create_verify_fail_hint() {
+  printf '%s' 'Pool 생성 조건(CRUSH Rule, EC Profile, PG 한도 등) 및 클러스터 상태를 확인하세요.'
+}
+
+# EC Profile POST 후 목록 미확인 FAIL Hint
+ceph_cluster_ec_profile_create_verify_fail_hint() {
+  printf '%s' 'EC Profile 설정값 및 클러스터 상태를 확인하세요.'
+}
+
+# DELETE 후 목록 absent 폴링 (CEPH_DELETE_VERIFY_BLANK_AFTER_OK 적용)
+# $1=리소스 제목 $2=이름 $3=list GET URL $4=check_fn
+ceph_step_poll_delete_list_verify() {
+  export CEPH_DELETE_VERIFY_BLANK_AFTER_OK=1
+  ceph_step_poll_until_absent "$@"
+  local rc=$?
+  unset CEPH_DELETE_VERIFY_BLANK_AFTER_OK 2>/dev/null || true
+  return $rc
+}
+
+# 목록 확인 후 📄 확인 결과 + ✅ PASS
+# $1=Result 문구  [$2=tc_id]  [$3=step_title] — 생략 시 try_step 컨텍스트(CB_TRY_STEP_*)
+ceph_step_emit_list_verify_pass() {
+  local result_msg="$1"
+  local tc="${2:-${CB_TRY_STEP_TC_ID:--}}"
+  local title="${3:-${CB_TRY_STEP_TITLE:--}}"
+  if ! declare -f cb_step_emit_verify_result_pass &>/dev/null; then
+    echo "❌ ceph_step_emit_list_verify_pass: cb_step_report.inc.sh 가 필요합니다." >&2
+    return 1
+  fi
+  cb_step_emit_verify_result_pass "$tc" "$title" \
+    "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "200" "Result" "$result_msg"
+}
+
+# ── cluster/service daemons · events · running ───────────────────────────────
+
+# cluster/service API 호출 전 ceph_http_prepare
 _ceph_service_http_prepare() {
   declare -f ceph_http_prepare &>/dev/null && ceph_http_prepare
 }
@@ -398,7 +406,7 @@ ceph_fetch_service_daemons() {
   printf '%s' "$resp"
 }
 
-# daemons 응답 → running | 첫 daemon 상태 | unknown
+# daemons 응답에서 running·첫 daemon 상태·unknown 도출
 ceph_daemon_status_from_resp() {
   local resp="$1"
   local statuses=""
@@ -425,7 +433,7 @@ ceph_daemon_status_from_resp() {
   fi
 }
 
-# 폴링 UI용 daemons 상태 (대문자, 실패 시 daemons 조회 실패)
+# 폴링 UI용 daemon 상태 문자열 (대문자)
 ceph_daemon_poll_display_status() {
   local resp="$1" http="${2:-?}"
   local status
@@ -460,7 +468,7 @@ ceph_fetch_service_events() {
   printf '%s' "$resp"
 }
 
-# 긴 이벤트 message → FAIL Detail용 한 줄 요약
+# events message를 FAIL Detail용 한 줄로 축약
 ceph_summarize_event_message() {
   local msg="${1:-}"
   local line summary="" _last=""
@@ -485,7 +493,7 @@ ceph_summarize_event_message() {
   printf '%s' "$summary"
 }
 
-# events 응답에서 해당 서비스 최신 ERROR message 추출
+# events 응답에서 최신 ERROR message 추출
 ceph_events_latest_fatal_message() {
   local resp="$1" service_name="${2:-}"
   local msg
@@ -505,7 +513,7 @@ ceph_events_latest_fatal_message() {
   ceph_summarize_event_message "$msg"
 }
 
-# ERROR 이벤트 있으면 요약 stdout (0=치명 오류)
+# ERROR events 존재 시 요약 메시지 반환
 ceph_service_events_check_fatal() {
   local service_name="$1"
   local resp="" fatal_msg=""
@@ -515,7 +523,7 @@ ceph_service_events_check_fatal() {
   printf '%s' "$fatal_msg"
 }
 
-# FAIL Detail용 — ERROR: 접두어 제거
+# FAIL Detail 출력용 ERROR: 접두어 제거
 ceph_event_fail_detail() {
   local msg="${1:-}"
   msg="${msg#ERROR: }"
@@ -523,6 +531,7 @@ ceph_event_fail_detail() {
   printf '%s' "$msg"
 }
 
+# running 폴링 실패 시 FAIL 출력용 상태 export
 _ceph_service_poll_export_status() {
   local last_status="$1" max_sec="$2" fatal_msg="${3:-}"
   export CEPH_SERVICE_LAST_DAEMON_POLL_STATUS="$last_status"
@@ -532,12 +541,13 @@ _ceph_service_poll_export_status() {
   fi
 }
 
+# running 폴링 상태 export 초기화
 _ceph_service_poll_clear_status() {
   unset CEPH_SERVICE_LAST_DAEMON_POLL_STATUS CEPH_SERVICE_RUNNING_POLL_MAX_SEC \
     CEPH_SERVICE_EVENT_FATAL_MSG 2>/dev/null || true
 }
 
-# running 대기 실패 시 try_step FAIL (events Detail / 타임아웃)
+# running 대기 실패 시 try_step FAIL (events·타임아웃)
 ceph_fail_service_running_wait() {
   local service_name="$1" wait_label="${2:-서비스}"
   local tc="${3:-${CB_TRY_STEP_TC_ID:--}}"
@@ -557,15 +567,14 @@ ceph_fail_service_running_wait() {
   return 1
 }
 
-# running 대기 실패 시 summary 하단 안내
+# 데몬 기동 실패 시 summary 하단 안내 문구
 ceph_print_service_daemon_fail_hint() {
   echo ""
   echo "   ⚠️ 서비스 생성은 완료되었으나 데몬 기동에 실패했습니다."
   echo "   위의 오류 정보(Detail)를 확인하고, 배치 호스트 상태 및 서비스 구성을 점검해 주세요."
 }
 
-# daemons running 폴링 + N회차부터 events ERROR fast-fail
-# $1=serviceName $2=max_attempts $3=post_ready_wait_sec $4=label(NFS|MDS|NVMe-oF)
+# daemons running 폴링 + events ERROR fast-fail (NFS/MDS/NVMe-oF)
 ceph_wait_service_daemons_running() {
   local service_name="$1"
   local max_attempts="${2:-72}"
@@ -635,7 +644,6 @@ ceph_wait_service_daemons_running() {
   return 1
 }
 
-# ceph_create_management_new.sh / ceph_block_new.sh 호환 alias
 wait_cluster_service_daemons_running() {
   ceph_wait_service_daemons_running "$@"
 }

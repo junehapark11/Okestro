@@ -1,6 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) Cluster 생성 — Replicated Pool → EC Profile → Erasure Pool (3단계)
-# Pool은 POST 200만으로 ids 저장하지 않음 · GET /cluster/pool 목록 확인(max 30s) 후 PASS
+# CEPH (SDS+) Cluster 생성 — Replicated Pool → EC Profile → Erasure Pool (순차 3단계, ids는 목록 확인 PASS 후 저장)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -22,8 +21,9 @@ CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 
 CEPH_CREATE_TITLE_CLUSTER="${CEPH_CREATE_TITLE_CLUSTER:-Cluster 기본 리소스 생성}"
+CEPH_CLUSTER_REPLICATED_CRUSH_RULE="${CEPH_CLUSTER_REPLICATED_CRUSH_RULE:-replicated_rule}"
 
-# Cluster 3단계 생성 시나리오 (try_step·요약·로그)
+# try_step 3단계 실행·요약·로그 (실패해도 후속 단계 계속)
 create_cluster_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   script_start_time=$(date +%s)
@@ -38,7 +38,6 @@ create_cluster_resources() {
   local TS prefix REPLICATED_POOL_NAME EC_PROFILE_NAME ERASURE_POOL_NAME
   local _ceph_cluster_ids_header_done=0
 
-  # 접두사·타임스탬프 기반 리소스 이름
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
   REPLICATED_POOL_NAME="${prefix}rp-${TS}"
@@ -50,6 +49,35 @@ create_cluster_resources() {
     ceph_tc_report_begin cluster || return $?
   fi
 
+  # 목록 확인 폴링: max 90s(18×5s), found 표시·Pool/Erasure 공통 FAIL Hint
+  export CEPH_CLUSTER_CREATE_VERIFY_MAX="${CEPH_CLUSTER_CREATE_VERIFY_MAX:-18}"
+  export CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL="${CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-5}"
+  export CEPH_VERIFY_POLL_PRESENT_OK_LABEL="${CEPH_VERIFY_POLL_PRESENT_OK_LABEL:-found}"
+  export CEPH_VERIFY_POLL_PRESENT_OK_AS_PROGRESS="${CEPH_VERIFY_POLL_PRESENT_OK_AS_PROGRESS:-1}"
+  export CEPH_CREATE_VERIFY_FAIL_HINT="${CEPH_CREATE_VERIFY_FAIL_HINT:-$(ceph_cluster_pool_create_verify_fail_hint)}"
+
+  # 생성 결과 출력 → 목록 폴링 → ids.env → 확인 PASS (Pool·EC Profile 공통)
+  _ceph_cluster_finish_create_verify() {
+    local resource_title="$1" name="$2" ids_var="$3" resp_rc="${4:-200}"
+    local list_url="$5" check_fn="$6" pass_msg="$7" verify_hint="${8:-}"
+    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
+    local _poll_rc _saved_hint="${CEPH_CREATE_VERIFY_FAIL_HINT-}"
+
+    cb_step_emit_create_result_kv "$tc" "$title" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$resp_rc" "Name" "$name"
+
+    [[ -n "$verify_hint" ]] && export CEPH_CREATE_VERIFY_FAIL_HINT="$verify_hint"
+    ceph_step_poll_create_list_verify "$resource_title" "$name" "$list_url" "$check_fn"
+    _poll_rc=$?
+    export CEPH_CREATE_VERIFY_FAIL_HINT="$_saved_hint"
+    [[ $_poll_rc -ne 0 ]] && return 1
+
+    printf -v "$ids_var" '%s' "$name"
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
+      _ceph_cluster_ids_header_done "$ids_var"
+    ceph_step_emit_list_verify_pass "$pass_msg"
+  }
+
   # Pool POST returnCode 검증 — PG 한도(CPH-400-2) 전용 FAIL
   _ceph_cluster_check_pool_create_rc() {
     local tc="$1" title="$2" rc="$3" msg="$4" pool_kind="$5"
@@ -60,9 +88,7 @@ create_cluster_resources() {
     [[ -n "$rc" ]] && _extra+=("returnCode" "$rc")
 
     if [[ "$rc" == "CPH-400-2" || "$msg" == *"creatable PGs"* ]]; then
-      if [[ -n "$msg" && "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" != "1" ]]; then
-        _extra+=("Message" "$msg")
-      fi
+      [[ -n "$msg" && "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" != "1" ]] && _extra+=("Message" "$msg")
       cb_step_fail_reason "$tc" "$title" \
         "PG 생성 가능 수 초과 - 현재 클러스터 정책/PG 한도상 ${pool_kind} 생성 불가" \
         "${_extra[@]}"
@@ -73,7 +99,7 @@ create_cluster_resources() {
     return 1
   }
 
-  # Pool POST curl FAIL — PG 한도면 전용 Cause, 아니면 HTTP FAIL
+  # Pool POST curl FAIL — 본문 returnCode 우선, 없으면 HTTP FAIL
   _ceph_cluster_fail_pool_create_curl() {
     local tc="$1" title="$2" resp="$3" pool_kind="$4"
     local rc msg
@@ -88,75 +114,107 @@ create_cluster_resources() {
     return 1
   }
 
-  # GET /cluster/pool 목록에 이름 나타날 때까지 폴링 (max 30s)
-  _ceph_cluster_verify_pool_created() {
-    local pool_name="$1" pool_kind="$2"
-    ceph_step_poll_until_present "$pool_kind" "$pool_name" \
-      "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
-      ceph_json_pool_name_in_list_response
-  }
-
-  # Pool POST 성공 후: 생성 결과 → 목록 확인 → ids.env·PASS
-  _ceph_cluster_finish_pool_create() {
-    local pool_name="$1" pool_kind="$2" cluster_var="$3"
+  # POST /cluster/pool → 목록 확인 후 ids 저장 (Replicated·Erasure)
+  _ceph_cluster_create_pool() {
+    local pool_name="$1" pool_kind="$2" cluster_var="$3" payload="$4"
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp_rc="${4:-200}"
-
-    cb_step_emit_create_result_kv "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$resp_rc" \
-      "Name" "$pool_name"
-
-    if ! _ceph_cluster_verify_pool_created "$pool_name" "$pool_kind"; then
-      return 1
-    fi
-
-    printf -v "$cluster_var" '%s' "$pool_name"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
-      _ceph_cluster_ids_header_done "$cluster_var"
-    cb_step_pass_here
-    return 0
-  }
-
-  # INT-CEPH-002 — Replicated Pool (RBD·Block/NVMe-oF용)
-  _ceph_cluster_create_replicated_pool() {
-    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg payload=""
-
-    ceph_http_prepare
-    payload=$("$JQ_CMD" -nc \
-      --arg pool "$REPLICATED_POOL_NAME" \
-      '{
-        pool: $pool,
-        poolType: "replicated",
-        pgNum: 32,
-        pgAutoscaleMode: "on",
-        applicationMetadata: ["rbd"],
-        configuration: {},
-        size: 3,
-        compressionMode: "none",
-        flags: [],
-        ruleName: "replicated_rule"
-      }')
+    local resp rc msg
 
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
-      -X POST "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
-      -d "$payload"; then
-      _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "Replicated Pool"
+      -X POST "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" -d "$payload"; then
+      _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "$pool_kind"
       return 1
     fi
 
     rc=$(safe_jq '.returnCode // .status // empty' "$resp")
     msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
     if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "Replicated Pool"
+      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "$pool_kind"
       return 1
     fi
 
-    _ceph_cluster_finish_pool_create "$REPLICATED_POOL_NAME" "Replicated Pool" \
-      CLUSTER_REPLICATED_POOL_NAME "${rc:-200}"
+    _ceph_cluster_finish_create_verify "$pool_kind" "$pool_name" "$cluster_var" "${rc:-200}" \
+      "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
+      ceph_json_pool_name_in_list_response \
+      "Pool이 목록에서 확인되었습니다."
   }
 
-  # INT-CEPH-005 — EC Profile (Erasure Pool 선행·목록 확인 없음)
+  # Replicated Pool 사전 조건 — CRUSH Rule 확인 블록 출력
+  _ceph_cluster_crush_precond() {
+    local rule="$1" result="$2"
+    shift 2
+    _cb_step_emit_kv_block "🔎 사전 조건 확인" 20 \
+      "CRUSH Rule" "$rule" "Result" "$result" "$@"
+  }
+
+  # GET ui-info/crush-rule — found·not found·확인 불가(Note 후 POST)
+  _ceph_cluster_verify_replicated_crush_rule() {
+    local tc="$1" title="$2"
+    local rule_name="$CEPH_CLUSTER_REPLICATED_CRUSH_RULE"
+    local resp rc check_rc
+
+    ceph_http_prepare
+    export CB_STEP_SERVER_POLL_QUIET=1
+    if cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+      -X GET "$DOMAIN/cluster/pool/ui-info/crush-rule?provider=$PROVIDER_ID"; then
+      rc=$(safe_jq '.returnCode // .status // empty' "$resp")
+      if [[ -z "$rc" || "$rc" == "null" ]] || cb_step_rc_ok "$rc"; then
+        ceph_json_ui_info_name_in_list_response "$resp" "$rule_name" "${SAFE_CURL_HTTP_CODE:-}"
+        check_rc=$?
+        case "$check_rc" in
+          0)
+            _ceph_cluster_crush_precond "$rule_name" "found"
+            unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+            return 0
+            ;;
+          1)
+            _ceph_cluster_crush_precond "$rule_name" "not found"
+            cb_step_fail_reason "$tc" "$title" "선행 조건 미충족" \
+              "Message" "Pool 생성에 사용할 CRUSH Rule이 조회되지 않았습니다." \
+              "Hint" "Cluster에 ${rule_name}을 구성한 후 다시 실행하세요."
+            unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+            return 1
+            ;;
+        esac
+      fi
+    fi
+    unset CB_STEP_SERVER_POLL_QUIET CB_STEP_HTTP_JSON_STDERR_DUMPED \
+      CB_STEP_HTTP_RESPONSE_STDERR_DUMPED 2>/dev/null || true
+
+    _ceph_cluster_crush_precond "$rule_name" "확인 불가" \
+      "Note" "CRUSH Rule 목록을 조회할 수 없어 생성 요청 후 목록 조회로 검증합니다."
+    return 0
+  }
+
+  # INT-CEPH-002 — Replicated Pool (RBD·Block/NVMe-oF용)
+  _ceph_cluster_create_replicated_pool() {
+    local payload
+
+    _ceph_cluster_verify_replicated_crush_rule \
+      "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" || return 1
+
+    ceph_http_prepare
+    payload=$("$JQ_CMD" -nc \
+      --arg pool "$REPLICATED_POOL_NAME" \
+      --arg rule "$CEPH_CLUSTER_REPLICATED_CRUSH_RULE" \
+      '{
+        pool: $pool,
+        poolType: "replicated",
+        pgAutoscaleMode: "on",
+        pgNum: 32,
+        size: 3,
+        flags: [],
+        applicationMetadata: ["rbd"],
+        ruleName: $rule,
+        compressionMode: "none",
+        quotaMaxBytes: 0
+      }')
+
+    _ceph_cluster_create_pool "$REPLICATED_POOL_NAME" "Replicated Pool" \
+      CLUSTER_REPLICATED_POOL_NAME "$payload"
+  }
+
+  # INT-CEPH-005 — EC Profile (Erasure Pool 선행)
   _ceph_cluster_create_ec_profile() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
@@ -185,23 +243,28 @@ create_cluster_resources() {
       return 1
     fi
 
-    CLUSTER_EC_PROFILE_NAME="$EC_PROFILE_NAME"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
-      _ceph_cluster_ids_header_done CLUSTER_EC_PROFILE_NAME
-    cb_step_emit_create_result_pass "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$EC_PROFILE_NAME"
-    return 0
+    _ceph_cluster_finish_create_verify "EC Profile" "$EC_PROFILE_NAME" CLUSTER_EC_PROFILE_NAME "${rc:-200}" \
+      "$DOMAIN/cluster/pool/ui-info/erasure-code-profile?provider=$PROVIDER_ID" \
+      ceph_json_ui_info_name_in_list_response \
+      "EC Profile이 목록에서 확인되었습니다." \
+      "${CEPH_EC_PROFILE_CREATE_VERIFY_FAIL_HINT:-$(ceph_cluster_ec_profile_create_verify_fail_hint)}"
   }
 
-  # INT-CEPH-004 — Erasure Pool (EC Profile 참조)
+  # INT-CEPH-004 — Erasure Pool (EC Profile 없으면 SKIP)
   _ceph_cluster_create_erasure_pool() {
-    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg
+    local p="${CLUSTER_EC_PROFILE_NAME:-}"
+    p="${p//[[:space:]]/}"
 
-    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
-      -X POST "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" \
-      -d '{
+    if [[ -z "$p" || "$p" == "null" ]]; then
+      cb_step_skip_here \
+        "Cause" "선행 단계 실패" \
+        "Message" "EC Profile 생성에 실패하여 Erasure Pool 생성을 진행하지 않았습니다." \
+        "Hint" "EC Profile 생성 결과를 먼저 확인하세요."
+      return 0
+    fi
+
+    _ceph_cluster_create_pool "$ERASURE_POOL_NAME" "Erasure Pool" CLUSTER_ERASURE_POOL_NAME \
+      '{
       "pool": "'"$ERASURE_POOL_NAME"'",
       "poolType": "erasure",
       "pgNum": 1,
@@ -211,31 +274,17 @@ create_cluster_resources() {
       "size": 3,
       "compressionMode": "none",
       "flags": [],
-      "erasureCodeProfile": "'"$EC_PROFILE_NAME"'"
-    }'; then
-      _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "Erasure Pool"
-      return 1
-    fi
-
-    rc=$(safe_jq '.returnCode // .status // empty' "$resp")
-    msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      _ceph_cluster_check_pool_create_rc "$tc" "$title" "$rc" "$msg" "Erasure Pool"
-      return 1
-    fi
-
-    _ceph_cluster_finish_pool_create "$ERASURE_POOL_NAME" "Erasure Pool" \
-      CLUSTER_ERASURE_POOL_NAME "${rc:-200}"
+      "erasureCodeProfile": "'"$p"'"
+    }'
   }
 
   echo "▶ ${CEPH_CREATE_TITLE_CLUSTER} — ceph_create_cluster.sh"
   ui_divider thick
   echo ""
 
-  # 3단계 순차 실행 · 실패해도 후속 단계 계속 · 요약은 마지막 1회
-  try_step "INT-CEPH-002" "[클러스터] 풀 생성 - Replicated Pool 생성" _ceph_cluster_create_replicated_pool
-  try_step "INT-CEPH-005" "[클러스터] 풀 생성(크러시 규칙) - EC Profile 생성" _ceph_cluster_create_ec_profile
-  try_step "INT-CEPH-004" "[클러스터] 크러시 규칙 생성 - Erasure Pool 생성" _ceph_cluster_create_erasure_pool
+  try_step "INT-CEPH-002" "[클러스터] 풀 생성 (Replicated)" _ceph_cluster_create_replicated_pool
+  try_step "INT-CEPH-005" "[클러스터] EC Profile 생성" _ceph_cluster_create_ec_profile
+  try_step "INT-CEPH-004" "[클러스터] 풀 생성 (Erasure)" _ceph_cluster_create_erasure_pool
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_CLUSTER" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"

@@ -1,6 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Block 생성 — NVMe-oF(사전조건) → Subsystem · RBD Image · Snapshot
-# 생성 try_step·POST API는 이 파일. Version·Pool·NVMe 사전조건은 ceph_block_lib.
+# CEPH (SDS+) Block 생성 — NVMe-oF 준비 → Subsystem · RBD Image · Snapshot
+# try_step·POST는 이 파일, Pool·Version·NVMe UI는 ceph_block_lib
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -29,7 +29,7 @@ CEPH_CREATE_TITLE_BLOCK="${CEPH_CREATE_TITLE_BLOCK:-Block 리소스 생성}"
 CEPH_BLOCK_NVME_PRECOND_TC="-"
 CEPH_BLOCK_NVME_PRECOND_TITLE="NVMe-oF 서비스 준비"
 
-# Replicated Pool 없을 때 Block 생성 중단 안내
+# Replicated Pool 없으면 중단 안내 후 종료
 _ceph_block_abort_no_replicated_pool() {
   : "${RED:=}" "${NC:=}"
   echo ""
@@ -47,6 +47,7 @@ _ceph_block_abort_no_replicated_pool() {
   return 1
 }
 
+# Block 생성 시나리오 진입점
 create_block_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
@@ -64,6 +65,7 @@ create_block_resources() {
 
   ceph_step_log_begin "$LOG_FILE"
 
+  # Cluster ids에서 Replicated Pool 확보
   if _ceph_ids_file_has_sections "${IDS_FILE:-}"; then
     cb_ids_source_latest_section "$IDS_FILE" "$CEPH_IDS_SECTION_MARKER_CLUSTER" 2>/dev/null || true
   fi
@@ -74,6 +76,7 @@ create_block_resources() {
     return 1
   fi
 
+  # Ceph 버전·NVMe-oF 사용 여부 결정
   _ceph_block_resolve_create_version "$pool_name"
   version_rc=$?
   if [[ $version_rc -ne 0 ]]; then
@@ -82,6 +85,7 @@ create_block_resources() {
   fi
   _ceph_block_version_has_nvme "${CEPH_BLOCK_VERSION:-304}" && nvme_enabled=1
 
+  # 기존 Block ids 복원 (재실행 시)
   if _ceph_ids_file_has_sections "${IDS_FILE:-}"; then
     cb_ids_source_latest_section "$IDS_FILE" "$CEPH_IDS_SECTION_MARKER_BLOCK" 2>/dev/null || true
   fi
@@ -89,7 +93,7 @@ create_block_resources() {
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
 
-  # 리소스명 (TS·prefix·pool — 사전조건·try_step 앞에서 일괄 정의)
+  # 생성할 image·NVMe 리소스명 일괄 정의
   image_name="${prefix}image-${TS}"
   if [[ $nvme_enabled -eq 1 ]]; then
     nvme_group="${prefix}${TS}"
@@ -99,7 +103,7 @@ create_block_resources() {
     nvme_nqn="nqn.$(date +%Y-%m).com.ceph:$(date +%s)000"
   fi
 
-  # POST returnCode 검증 (allow_common=1 이면 COMMON_OK/COMMON_CREATED 허용)
+  # POST returnCode 검증 ($5=1이면 COMMON_OK/COMMON_CREATED 허용)
   _ceph_block_require_create_rc() {
     local tc="$1" title="$2" rc="$3" msg="$4" allow_common="${5:-0}"
     [[ -z "$rc" || "$rc" == "null" ]] && return 0
@@ -111,7 +115,7 @@ create_block_resources() {
     return 1
   }
 
-  # NVMe-oF 생성 후 running/재선택 실패 (사전조건 — try_step 미포함)
+  # NVMe-oF running 대기·재선택 실패 처리 (사전조건)
   _ceph_block_fail_nvme_wait_or_select() {
     local svc_name="$1" wait_rc="$2"
     case "$wait_rc" in
@@ -132,7 +136,7 @@ create_block_resources() {
     return 1
   }
 
-  # NVMe-oF 신규 생성 사전조건 (POST + running + 선택 확정)
+  # NVMe-oF 신규 POST → running 확인 → ids·gwGroup 확정
   _ceph_block_prepare_nvme_create() {
     local tc="$CEPH_BLOCK_NVME_PRECOND_TC" title="$CEPH_BLOCK_NVME_PRECOND_TITLE"
     local service_type="nvmeof" block_pool="$pool_name"
@@ -177,7 +181,7 @@ create_block_resources() {
     return 0
   }
 
-  # 1. INT-CEPH-013 — NVMe Subsystem 생성
+  # INT-CEPH-013 NVMe Subsystem POST
   _ceph_block_create_subsystem() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg gw nqn="$nvme_nqn"
@@ -211,7 +215,7 @@ create_block_resources() {
       "NQN" "$nqn" "gwGroup" "$gw"
   }
 
-  # 2. INT-CEPH-011 — RBD Image 생성
+  # INT-CEPH-011 RBD Image POST + 목록 확인
   _ceph_block_create_rbd() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
@@ -255,7 +259,7 @@ create_block_resources() {
       "Result" "목록에서 Image 확인됨"
   }
 
-  # 3. INT-CEPH-012 — RBD Snapshot 생성
+  # INT-CEPH-012 RBD Snapshot POST + tab 확인
   _ceph_block_create_snapshot() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg snapshot_name verified_name
@@ -296,7 +300,7 @@ create_block_resources() {
       "Result" "imageSnapshots에서 Snapshot 확인됨"
   }
 
-  # --- NVMe-oF 사전조건 (305/306 · try_step 제외) ---
+  # NVMe-oF 조회·선택·신규 생성 (305/306, try_step 제외)
   if [[ $nvme_enabled -eq 1 ]]; then
     [[ "${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}" != "true" ]] && export TOKEN_QUIET=1
     if ! CB_COMMON_QUIET=1 ceph_ensure_token_and_curl_opts ensure_valid_token; then
@@ -342,7 +346,7 @@ create_block_resources() {
     esac
   fi
 
-  # --- 테스트 항목: Subsystem · RBD Image · Snapshot ---
+  # try_step: Subsystem · RBD Image · Snapshot
   ceph_step_source_try_step
   if declare -F ceph_tc_report_begin >/dev/null 2>&1; then
     ceph_tc_report_begin block || return $?
