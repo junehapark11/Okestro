@@ -101,6 +101,8 @@ _cb_step_cause_from_return_code() {
   local rc="${1:-}"
   local n=""
 
+  rc="$(cb_step_normalize_return_code "$rc")"
+
   if [[ "$rc" =~ ^[0-9]+$ ]]; then
     n="$rc"
 
@@ -169,6 +171,20 @@ _cb_step_cause_from_api_error() {
   fi
 
   _cb_step_cause_from_http "$http"
+}
+
+# 플랫폼 returnCode 표시/판정용 — user:uuid::500 → 500 (순수 숫자·COMMON_* 등은 유지)
+cb_step_normalize_return_code() {
+  local rc="${1:-}"
+
+  [[ -z "$rc" || "$rc" == "null" ]] && return 0
+
+  if [[ "$rc" =~ ::([0-9]+)$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+
+  printf '%s' "$rc"
 }
 
 # 배치/일반 JSON 응답에서 오류 메시지 한 줄 추출.
@@ -412,14 +428,18 @@ cb_step_fail_http() {
 # HTTP 2xx이나 returnCode/비즈니스 오류 FAIL.
 cb_step_fail_return_code() {
   local tc="$1" title="$2" http="$3" rc="$4" msg="$5"
-  local body="${msg:-}" _cause _pairs
+  local body="${msg:-}" _cause _pairs _rc_disp
   [[ -z "$body" || "$body" == "null" ]] && body="—"
+  _rc_disp="$(cb_step_normalize_return_code "$rc")"
   _cause=$(_cb_step_cause_from_api_error "${http:-?}" "$rc" "$body")
   if _cb_step_http_response_stderr_dumped; then
     _pairs=( "Cause" "$_cause" )
+    [[ -n "$_rc_disp" && "$_rc_disp" != "?" && "$_rc_disp" != "null" ]] && \
+      _pairs+=( "returnCode" "$_rc_disp" )
   else
     _pairs=( "Cause" "$_cause" "HTTP" "${http:-?}" )
-    [[ -n "$rc" && "$rc" != "?" && "$rc" != "null" ]] && _pairs+=( "returnCode" "$rc" )
+    [[ -n "$_rc_disp" && "$_rc_disp" != "?" && "$_rc_disp" != "null" ]] && \
+      _pairs+=( "returnCode" "$_rc_disp" )
     if [[ -n "$body" && "$body" != "—" ]]; then
       _pairs+=( "response" "$body" )
     fi
@@ -610,6 +630,8 @@ cb_step_rc_ok() {
   local rc="${1:-}"
 
   [[ -z "$rc" ]] && return 1
+
+  rc="$(cb_step_normalize_return_code "$rc")"
 
   case "$rc" in
     0|200|201|202|204|COMMON_OK|OK|SUCCESS)

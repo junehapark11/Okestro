@@ -567,13 +567,6 @@ ceph_fail_service_running_wait() {
   return 1
 }
 
-# 데몬 기동 실패 시 summary 하단 안내 문구
-ceph_print_service_daemon_fail_hint() {
-  echo ""
-  echo "   ⚠️ 서비스 생성은 완료되었으나 데몬 기동에 실패했습니다."
-  echo "   위의 오류 정보(Detail)를 확인하고, 배치 호스트 상태 및 서비스 구성을 점검해 주세요."
-}
-
 # daemons running 폴링 + events ERROR fast-fail (NFS/MDS/NVMe-oF)
 ceph_wait_service_daemons_running() {
   local service_name="$1"

@@ -535,10 +535,8 @@ _run_ceph_select_wizard() {
       _write_env_vars_flush \
         CEPH_PROVIDER_ID "$CEPH_PROVIDER_ID" \
         CEPH_PROVIDER_NAME "${CEPH_PROVIDER_NAME:-$CEPH_PROVIDER_ID}"
-      _upsert_env_var_in_file "$ENV_FILE" "CEPH_SELECTED_HOSTS" "" "false" || return 1
       # shellcheck source=/dev/null
       source "$ENV_FILE"
-      export CEPH_SELECTED_HOSTS=""
       echo "→ env.sh에 CEPH_PROVIDER_ID, CEPH_PROVIDER_NAME 반영됨"
       echo ""
       break

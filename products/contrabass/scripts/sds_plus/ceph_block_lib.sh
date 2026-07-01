@@ -266,15 +266,6 @@ _ceph_block_nvme_gw_group() {
   return 1
 }
 
-# NVMe-oF 서비스 POST placement JSON
-_ceph_block_nvme_placement_json() {
-  "$JQ_CMD" -c -n --arg csv "${CEPH_SELECTED_HOSTS:-}" \
-    'if $csv == "" then {}
-     else ($csv | split(",") | map(select(length > 0))) as $h
-     | if ($h | length) > 0 then {count: (($h | length | tostring)), hosts: $h} else {} end
-     end'
-}
-
 # TSV → nameref 배열 (names, ids, pools, groups, status)
 _ceph_block_nvmeof_load_arrays() {
   local service_resp="$1"

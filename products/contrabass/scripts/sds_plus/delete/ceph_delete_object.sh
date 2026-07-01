@@ -118,9 +118,10 @@ _ceph_object_delete_one() {
 }
 
 _ceph_object_delete_bucket() {
-  local daemon="${OBJECT_DAEMON_NAME:-}"
-  [[ -n "$daemon" ]] || {
-    cb_step_fail_validate_here "Message" "OBJECT_DAEMON_NAME이 없어 Bucket을 삭제할 수 없습니다."
+  local daemon
+  daemon=$(ceph_object_resolve_daemon) || {
+    cb_step_fail_validate_here "Message" \
+      "OBJECT_DAEMON_NAME이 없고 RGW Gateway를 조회할 수 없어 Bucket을 삭제할 수 없습니다."
     return 1
   }
   _ceph_object_delete_one OBJECT_BUCKET_NAME \
@@ -138,9 +139,10 @@ _ceph_object_delete_role() {
 }
 
 _ceph_object_delete_user() {
-  local daemon="${OBJECT_DAEMON_NAME:-}"
-  [[ -n "$daemon" ]] || {
-    cb_step_fail_validate_here "Message" "OBJECT_DAEMON_NAME이 없어 User를 삭제할 수 없습니다."
+  local daemon
+  daemon=$(ceph_object_resolve_daemon) || {
+    cb_step_fail_validate_here "Message" \
+      "OBJECT_DAEMON_NAME이 없고 RGW Gateway를 조회할 수 없어 User를 삭제할 수 없습니다."
     return 1
   }
   _ceph_object_delete_one OBJECT_USER_UID \

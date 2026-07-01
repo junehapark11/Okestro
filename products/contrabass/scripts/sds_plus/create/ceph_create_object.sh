@@ -112,7 +112,7 @@ _ceph_object_post_rc_display() {
   local r
   r=$(safe_jq '.returnCode // .status // empty' "$1")
   [[ -z "$r" || "$r" == "null" ]] && r=200
-  printf '%s' "$r"
+  cb_step_normalize_return_code "$r"
 }
 
 _ceph_object_bucket_id_from_resp() {
@@ -136,8 +136,7 @@ _ceph_object_fetch_bucket_id() {
 
 # GET /rgw/gateway/list → 첫 항목 자동 선택 (0=성공 1=API실패 2=Gateway없음)
 _ceph_object_print_rgw_gateway_header() {
-  echo ""
-  echo "📋 사전조건 확인"
+  echo "🚦 실행 전 확인"
   echo "🔎 RGW Gateway 조회"
   ui_divider thin
   echo ""
@@ -191,6 +190,39 @@ ceph_select_rgw_daemon() {
   return 0
 }
 
+# RGW Gateway 목록에서 첫 daemon (삭제 시 OBJECT_DAEMON_NAME 복구용)
+_ceph_object_fetch_first_gateway_daemon() {
+  local resp="" daemon
+
+  ceph_http_prepare
+  if ! cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET \
+    "$DOMAIN/rgw/gateway/list?provider=$PROVIDER_ID"; then
+    return 1
+  fi
+
+  daemon=$("$JQ_CMD" -r '
+    (.data // [])[]
+    | .id // empty
+    | select(. != "" and . != null)
+  ' <<< "$resp" 2>/dev/null | head -n1)
+  [[ -n "$daemon" ]] || return 1
+  printf '%s' "$daemon"
+}
+
+# ids·env의 OBJECT_DAEMON_NAME 없으면 Gateway 목록에서 복구
+ceph_object_resolve_daemon() {
+  local daemon="${OBJECT_DAEMON_NAME:-}"
+
+  [[ -n "$daemon" ]] && {
+    printf '%s' "$daemon"
+    return 0
+  }
+
+  daemon=$(_ceph_object_fetch_first_gateway_daemon) || return 1
+  export OBJECT_DAEMON_NAME="$daemon"
+  printf '%s' "$daemon"
+}
+
 _ceph_object_abort_create() {
   local cause="$1" action="$2"
   : "${RED:=}" "${NC:=}"
@@ -212,7 +244,7 @@ create_object_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
-  local TS prefix daemon zonegroup _sel_rc=0
+  local TS prefix daemon zonegroup _sel_rc=0 _ceph_object_bucket_created=0
   local user_uid display_name email role_name bucket_name bucket_id
   local _ceph_object_ids_header_done=0
 
@@ -255,6 +287,7 @@ create_object_resources() {
 
   daemon="$OBJECT_DAEMON_NAME"
   zonegroup="${OBJECT_ZONEGROUP_NAME:-default}"
+  unset OBJECT_BUCKET_NAME OBJECT_BUCKET_ID
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
   user_uid="${prefix}object-user-${TS}"
@@ -395,17 +428,21 @@ create_object_resources() {
     bucket_id=$(_ceph_object_resolve_bucket_id "$bucket_name" "$bucket_id")
     [[ -n "$bucket_id" ]] && OBJECT_BUCKET_ID="$bucket_id"
     ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_OBJECT" \
-      _ceph_object_ids_header_done OBJECT_BUCKET_NAME OBJECT_BUCKET_ID
+      _ceph_object_ids_header_done OBJECT_BUCKET_NAME OBJECT_BUCKET_ID OBJECT_DAEMON_NAME
+    _ceph_object_bucket_created=1
     ceph_step_emit_list_verify_pass "목록에서 Bucket 확인됨"
   }
 
   _ceph_object_create_lifecycle() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}" resp http rc msg body
+    local _bucket_id_saved=0
 
-    if [[ -z "$OBJECT_BUCKET_NAME" ]]; then
-      cb_step_skip_here "Cause" "Bucket 미생성" "Action" "Lifecycle 설정 생략"
+    if [[ "${_ceph_object_bucket_created:-0}" -ne 1 ]]; then
+      cb_step_skip_here "Cause" "Bucket 생성 실패" "Action" "Lifecycle 설정 생략"
       return 0
     fi
+
+    [[ -n "${OBJECT_BUCKET_ID:-}" ]] && _bucket_id_saved=1
 
     bucket_id=$(_ceph_object_resolve_bucket_id "$OBJECT_BUCKET_NAME" "${OBJECT_BUCKET_ID:-}")
     if [[ -z "$bucket_id" ]]; then
@@ -460,9 +497,12 @@ create_object_resources() {
     [[ -z "$rc" || "$rc" == "null" ]] && rc="$http"
 
     cb_step_emit_create_result_kv "$tc" "$title" \
-      "HTTP" "$http" "returnCode" "$rc" "Bucket" "$OBJECT_BUCKET_NAME"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_OBJECT" \
-      _ceph_object_ids_header_done OBJECT_BUCKET_ID
+      "HTTP" "$http" "returnCode" "$(cb_step_normalize_return_code "$rc")" \
+      "Bucket" "$OBJECT_BUCKET_NAME"
+    if [[ "$_bucket_id_saved" -eq 0 ]]; then
+      ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_OBJECT" \
+        _ceph_object_ids_header_done OBJECT_BUCKET_ID
+    fi
     cb_step_pass_here
   }
 

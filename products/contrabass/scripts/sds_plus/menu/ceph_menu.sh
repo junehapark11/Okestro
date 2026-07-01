@@ -50,7 +50,7 @@ _ceph_reject_menu_choice() {
 }
 
 _ceph_press_enter() {
-  read -rp "Enter를 누르면 메뉴로 돌아갑니다... " _
+  read -rp "Press Enter to continue..." _
 }
 
 _ceph_print_current_env() {

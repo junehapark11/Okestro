@@ -311,7 +311,7 @@ create_block_resources() {
     fi
 
     nvme_gw_ready=0
-    placement_json=$(_ceph_block_nvme_placement_json)
+    placement_json='{}'
 
     _ceph_block_print_nvme_query_header
     nvme_service_resp=$(_ceph_block_fetch_service_list 2>/dev/null) || nvme_service_resp=""

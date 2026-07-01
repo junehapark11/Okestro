@@ -323,26 +323,6 @@ ceph_json_service_name_in_list_response() {
   esac
 }
 
-# placement JSON → stdout (• Placement Hosts / Count)
-# $2=빈 JSON·count 필드 없을 때 기본 표시 (management 기본 "1", block NVMe "(자동)")
-ceph_print_placement_json() {
-  local json="$1" default_count="${2:-1}"
-  local hosts count _lw=0
-  local _lh="• Placement Hosts" _lc="• Placement Count"
-  if [[ -z "$json" || "$json" == "{}" ]]; then
-    hosts="-"
-    count="$default_count"
-  else
-    hosts=$("$JQ_CMD" -n -r --argjson p "$json" \
-      'if ($p.hosts? | length) > 0 then $p.hosts | join(", ") else "-" end')
-    count=$("$JQ_CMD" -n -r --argjson p "$json" --arg dc "$default_count" '$p.count // $dc')
-  fi
-  [[ ${#_lh} -gt _lw ]] && _lw=${#_lh}
-  [[ ${#_lc} -gt _lw ]] && _lw=${#_lc}
-  printf '%-*s : %s\n' "$_lw" "$_lh" "$hosts"
-  printf '%-*s : %s\n' "$_lw" "$_lc" "$count"
-}
-
 # BootFactory installed solution API (메뉴 VERSION · Block 사전조건 공통)
 _ceph_fetch_solution_version() {
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
