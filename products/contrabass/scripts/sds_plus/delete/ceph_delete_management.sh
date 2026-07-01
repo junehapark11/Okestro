@@ -282,11 +282,11 @@ delete_service_resources() {
   try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - MDS 서비스 삭제" _ceph_svc_delete_one MGMT_MDS_SERVICE_NAME
   try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - NFS 서비스 삭제" _ceph_svc_delete_one MGMT_NFS_SERVICE_NAME
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_SERVICE" \
-    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
     ceph_tc_report_finish
   fi
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_SERVICE" \
+    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   ceph_step_log_end
 
   [[ $fail -eq 0 ]]

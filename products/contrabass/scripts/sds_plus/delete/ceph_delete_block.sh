@@ -399,11 +399,11 @@ delete_block_resources() {
     try_step "INT-CEPH-025" "NVMe-oF 서비스 삭제" _ceph_delete_block_nvmeof
   fi
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_BLOCK" \
-    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
     ceph_tc_report_finish
   fi
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_BLOCK" \
+    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   ceph_step_log_end
 
   [[ $fail -eq 0 ]]

@@ -193,7 +193,8 @@ create_nova_resources() {
   # 인스턴스 생성 직후 ids.env 기록
   _cb_nova_persist_instance_create_ids() {
     local _id_var="$1" _name_var="$2" _vol_var="${3:-}" _vol_name_var="${4:-}" _resp="$5"
-    local _vol_id="" _vol_name="" -a _export_vars=()
+    local _vol_id="" _vol_name=""
+    local -a _export_vars=()
     _export_vars+=("$_id_var" "$_name_var")
     if [[ -n "$_vol_var" ]]; then
       _vol_id=$(_cb_nova_resolve_boot_volume_id "${!_id_var}" "$_resp")

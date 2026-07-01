@@ -158,13 +158,13 @@ create_service_resources() {
   try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - MDS 서비스 생성" _ceph_svc_create_one \
     mds "$MDS_SERVICE_ID" "$MDS_SERVICE_NAME" MGMT_MDS_SERVICE_NAME MDS
 
+  if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
+    ceph_tc_report_finish
+  fi
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_SERVICE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   if [[ "$mgmt_running_wait_failed" -eq 1 ]]; then
     ceph_print_service_daemon_fail_hint
-  fi
-  if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
-    ceph_tc_report_finish
   fi
   ceph_step_log_end
 

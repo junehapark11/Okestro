@@ -286,11 +286,11 @@ create_cluster_resources() {
   try_step "INT-CEPH-005" "[클러스터] EC Profile 생성" _ceph_cluster_create_ec_profile
   try_step "INT-CEPH-004" "[클러스터] 풀 생성 (Erasure)" _ceph_cluster_create_erasure_pool
 
-  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_CLUSTER" \
-    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
     ceph_tc_report_finish
   fi
+  cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_CLUSTER" \
+    "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
   ceph_step_log_end
 
   [[ $fail -eq 0 ]]
