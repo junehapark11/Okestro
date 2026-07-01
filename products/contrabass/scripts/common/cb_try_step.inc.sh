@@ -16,6 +16,7 @@ _cb_try_step_source_report_once() {
 }
 
 _cb_try_step_invoke_tc_report_hook() {
+  [[ "${CB_TRY_STEP_SKIP_TC_REPORT:-}" == "1" ]] && return 0
   declare -F cb_try_step_tc_report_hook >/dev/null 2>&1 || return 0
   cb_try_step_tc_report_hook "$@"
 }
@@ -71,7 +72,11 @@ try_step() {
   fi
   local _cb_try_step_lbl
   _cb_try_step_lbl="$(_cb_try_step_header_label "$tc_id" "$step_title")"
-  ui_divider thin
+  if [[ "${CB_STEP_SKIP_LEADING_DIVIDER:-}" == "1" ]]; then
+    unset CB_STEP_SKIP_LEADING_DIVIDER
+  else
+    ui_divider thin
+  fi
   echo "📦 [$_cb_try_step_lbl] $step_title"
   ui_divider thin
   ((total++))

@@ -1643,7 +1643,6 @@ cb_wait_resources_settled() {
       fi
     done
     [[ "$all_settled" -eq 1 ]] && break
-    echo -n "."
     if ! cb_sleep_or_skip "$interval"; then
       break
     fi
@@ -1653,7 +1652,6 @@ cb_wait_resources_settled() {
   for ((k=0; k<${#ids[@]}; k++)); do
     id="${ids[$k]}"
     status="${statuses[$k]}"
-    echo "  - $id: $status"
     CB_WAIT_FINAL_STATUSES="${CB_WAIT_FINAL_STATUSES}${id}:${status};"
     if cb_status_matches "$status" "$success_statuses"; then
       CB_WAIT_SUCCESS_COUNT=$((CB_WAIT_SUCCESS_COUNT + 1))
