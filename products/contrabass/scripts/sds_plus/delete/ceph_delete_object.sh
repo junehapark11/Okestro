@@ -1,5 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Object 삭제 — Bucket → Role → User (생성 역순)
+# CEPH (SDS+) Object 리소스 삭제 — Bucket → Role → User 순서로 try_step 실행 (생성 역순)
+# ceph_create_object.sh를 source하여 목록 검증용 URL·판별 함수를 공유 사용
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -21,13 +22,13 @@ fi
 
 CEPH_DELETE_TITLE_OBJECT="${CEPH_DELETE_TITLE_OBJECT:-Object 리소스 삭제 (RGW User, Role, Bucket)}"
 
-# DELETE /rgw/user/role/{roleName} (콘솔 Role 삭제 API — provider 쿼리 없음)
+# Role 삭제 URL (/rgw/user/role/{roleName}) — provider 쿼리 없음
 ceph_object_rgw_role_delete_url() {
   local role_name="$1"
   printf '%s/rgw/user/role/%s' "$DOMAIN" "$role_name"
 }
 
-# DELETE 1건 + 목록 absent ($1=ids변수 $2=delete_url $3=list_url $4=check_fn …추가 ids변수)
+# DELETE 1건 공통 처리 — ids 없으면 SKIP, 삭제 후 목록 absent 확인, 성공 시 ids.env 정리
 _ceph_object_delete_one() {
   local var_name="${1:?var}" delete_url="$2" list_url="$3" check_fn="$4"
   shift 4
@@ -117,6 +118,7 @@ _ceph_object_delete_one() {
   _ids_clear
 }
 
+# INT-CEPH-026 — RGW Bucket DELETE 후 목록 확인(max 60s), purgeObjects=true
 _ceph_object_delete_bucket() {
   local daemon
   daemon=$(ceph_object_resolve_daemon) || {
@@ -124,20 +126,28 @@ _ceph_object_delete_bucket() {
       "OBJECT_DAEMON_NAME이 없고 RGW Gateway를 조회할 수 없어 Bucket을 삭제할 수 없습니다."
     return 1
   }
-  _ceph_object_delete_one OBJECT_BUCKET_NAME \
+  CEPH_DELETE_VERIFY_MAX=12 CEPH_DELETE_VERIFY_INTERVAL_SEC=5 \
+    _ceph_object_delete_one OBJECT_BUCKET_NAME \
     "$DOMAIN/rgw/bucket/${OBJECT_BUCKET_NAME}?daemonName=${daemon}&purgeObjects=true&provider=${PROVIDER_ID}" \
     "$(ceph_object_rgw_bucket_list_url "$daemon")" \
     ceph_object_json_bucket_in_list_response OBJECT_BUCKET_ID
+  local rc=$?
+  unset CEPH_DELETE_VERIFY_MAX CEPH_DELETE_VERIFY_INTERVAL_SEC
+  return $rc
 }
 
+# INT-CEPH-026 — RGW User Role DELETE 후 /rgw/user/roles 목록에서 제거 확인
 _ceph_object_delete_role() {
   _ceph_object_delete_verify_result="목록(/rgw/user/roles)에서 Role 제거 확인됨"
   _ceph_object_delete_one OBJECT_ROLE_NAME \
     "$(ceph_object_rgw_role_delete_url "${OBJECT_ROLE_NAME}")" \
     "$(ceph_object_rgw_role_list_url)" ceph_object_json_role_in_list_response
+  local rc=$?
   unset _ceph_object_delete_verify_result
+  return $rc
 }
 
+# INT-CEPH-026 — RGW User DELETE 후 목록 확인(max 60s), 성공 시 ids에서 daemon 제거
 _ceph_object_delete_user() {
   local daemon
   daemon=$(ceph_object_resolve_daemon) || {
@@ -145,12 +155,18 @@ _ceph_object_delete_user() {
       "OBJECT_DAEMON_NAME이 없고 RGW Gateway를 조회할 수 없어 User를 삭제할 수 없습니다."
     return 1
   }
-  _ceph_object_delete_one OBJECT_USER_UID \
+  CEPH_DELETE_VERIFY_MAX=12 CEPH_DELETE_VERIFY_INTERVAL_SEC=5 \
+    CEPH_DELETE_VERIFY_FAIL_HINT="사용자가 소유한 버킷이 남아 있으면 삭제가 완료되지 않을 수 있습니다." \
+    _ceph_object_delete_one OBJECT_USER_UID \
     "$DOMAIN/rgw/user/${OBJECT_USER_UID}?daemonName=${daemon}&provider=${PROVIDER_ID}" \
     "$(ceph_object_rgw_user_list_url "$daemon")" \
     ceph_object_json_user_in_list_response OBJECT_DAEMON_NAME
+  local rc=$?
+  unset CEPH_DELETE_VERIFY_MAX CEPH_DELETE_VERIFY_INTERVAL_SEC
+  return $rc
 }
 
+# Object 삭제 진입점 — ids.env 확인 후 Bucket·Role·User를 try_step으로 실행
 delete_object_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
@@ -171,7 +187,8 @@ delete_object_resources() {
   fi
 
   ceph_step_source_try_step
-  export CEPH_DELETE_VERIFY_FAIL_HINT="RGW Gateway·목록 API 상태 및 삭제 반영 지연 여부를 확인하세요."
+  # Bucket·Role 목록 확인 실패 시 공통 Hint (User는 단계 내부에서 별도 Hint 적용)
+  export CEPH_DELETE_VERIFY_FAIL_HINT="삭제 반영이 지연될 수 있습니다. 포털에서 리소스 상태를 확인하세요."
 
   echo "▶ ${CEPH_DELETE_TITLE_OBJECT} — ceph_delete_object.sh"
   ui_divider thick
@@ -179,9 +196,9 @@ delete_object_resources() {
   cb_ids_print_delete_target_block "Object 블록" "$CEPH_IDS_SECTION_MARKER_OBJECT" \
     "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
-  try_step "INT-CEPH-026" "RGW Bucket 삭제" _ceph_object_delete_bucket
-  try_step "INT-CEPH-026" "RGW User Role 삭제" _ceph_object_delete_role
-  try_step "INT-CEPH-026" "RGW User 삭제" _ceph_object_delete_user
+  try_step "INT-CEPH-026" "RGW 버킷 삭제" _ceph_object_delete_bucket
+  try_step "INT-CEPH-026" "RGW 역할 삭제" _ceph_object_delete_role
+  try_step "INT-CEPH-026" "RGW 사용자 삭제" _ceph_object_delete_user
 
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_DELETE_TITLE_OBJECT" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
