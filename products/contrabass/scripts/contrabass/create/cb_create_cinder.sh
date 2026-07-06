@@ -360,7 +360,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": '"$config_drive"',
         "tags": []
@@ -766,7 +766,7 @@ create_cinder_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []

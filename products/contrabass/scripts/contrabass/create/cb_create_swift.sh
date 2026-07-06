@@ -239,7 +239,7 @@ create_swift_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
@@ -514,7 +514,7 @@ create_swift_resources() {
             "bootIndex": 0
           }
         ],
-        "userData": "#!/bin/bash\necho \"root:cloud1234\" | chpasswd",
+        "userData": "",
         "osDcfDiskConfig": "AUTO",
         "configDrive": true,
         "tags": []
