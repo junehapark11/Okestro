@@ -800,6 +800,61 @@ _cb_step_fetch_server_status() {
   printf '%s' "$st"
 }
 
+# GET /compute/images/{id} 본문에서 폴링용 status 문자열 추출 (없으면 returnCode 힌트).
+_cb_step_parse_poll_image_status() {
+  local resp="${1:-}" st rc msg
+
+  [[ -n "$resp" ]] || return 0
+  st=$(safe_jq '.data.image.status // .data.status // empty' "$resp")
+  [[ -n "$st" && "$st" != "null" ]] && {
+    printf '%s' "$st"
+    return 0
+  }
+
+  rc=$(safe_jq '.returnCode // empty' "$resp")
+  msg=$(safe_jq '.message // .returnMessage // .data.message // empty' "$resp")
+  [[ "$msg" == "null" ]] && msg=""
+  if [[ -n "$rc" && "$rc" != "null" ]] && declare -f cb_step_rc_ok >/dev/null 2>&1 && ! cb_step_rc_ok "$rc"; then
+    if [[ -n "$msg" ]]; then
+      printf 'RC:%s %s' "$rc" "$msg"
+    else
+      printf 'RC:%s' "$rc"
+    fi
+    return 0
+  fi
+  return 0
+}
+
+# GET /compute/images/{id} 한 회 (폴링 전용, 단계 FAIL 없음).
+_cb_step_poll_curl_image_status() {
+  local image_id="$1" resp=""
+  local -i _cto="${CB_IMAGE_POLL_CONNECT_TIMEOUT:-${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}}"
+  local -i _mto="${CB_IMAGE_POLL_MAX_TIME:-${CINDER_STATUS_POLL_MAX_TIME:-45}}"
+
+  [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
+  export CB_STEP_SERVER_POLL_QUIET=1
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    --connect-timeout "$_cto" --max-time "$_mto" \
+    -X GET "$DOMAIN/compute/images/$image_id" || true
+  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+  [[ -z "$resp" ]] && return 0
+  _cb_step_parse_poll_image_status "$resp"
+}
+
+# GET + status 파싱 (주기·인증 실패 시 토큰 sync 후 재시도).
+_cb_step_fetch_image_status() {
+  local image_id="$1" st=""
+
+  _cb_step_poll_maybe_sync_curl_auth 0 || true
+  st=$(_cb_step_poll_curl_image_status "$image_id")
+  if _cb_step_poll_status_needs_auth_retry "$st"; then
+    if _cb_step_poll_maybe_sync_curl_auth 1; then
+      st=$(_cb_step_poll_curl_image_status "$image_id")
+    fi
+  fi
+  printf '%s' "$st"
+}
+
 # 레거시 CB_STEP_SERVER_POLL_UI → CB_STEP_POLL_OUTCOME·INDENT 매핑.
 _cb_step_poll_apply_legacy_ui() {
   local ui="${CB_STEP_SERVER_POLL_UI:-standard}"
@@ -1506,55 +1561,6 @@ cb_sleep_or_skip() {
     sleep "$seconds"
   fi
   return 0
-}
-
-# 단일 URL GET 폴링 — success/failure CSV, CB_WAIT_LAST_STATUS 설정
-cb_wait_resource_status() {
-  local label="$1"
-  local url="$2"
-  local jq_filter="$3"
-  local success_statuses="$4"
-  local failure_statuses="$5"
-  local timeout="${6:-${TIMEOUT_DEFAULT:-300}}"
-  local interval="${7:-5}"
-  local attempts=$((timeout / interval))
-  local i resp http_code body return_code status
-
-  CB_WAIT_LAST_STATUS=""
-  [[ "$attempts" -lt 1 ]] && attempts=1
-  if [[ -t 0 ]]; then
-    echo -n "⏳ $label 상태 대기 (최대 ${timeout}초) [Skip: Enter]"
-  else
-    echo -n "⏳ $label 상태 대기 (최대 ${timeout}초)"
-  fi
-
-  for i in $(seq 1 "$attempts"); do
-    if ! cb_sleep_or_skip "$interval"; then
-      break
-    fi
-    _cb_step_poll_refresh_curl_opts
-    resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
-    http_code=$(tail -n1 <<<"$resp")
-    body=$(sed '$d' <<<"$resp")
-    return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
-    if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
-      status="DELETED"
-    else
-      status=$(echo "$body" | $JQ_CMD -r "$jq_filter // empty" 2>/dev/null || echo "")
-    fi
-    CB_WAIT_LAST_STATUS="$status"
-    echo -n "."
-    if cb_status_matches "$status" "$success_statuses"; then
-      echo " [$status]"
-      return 0
-    fi
-    if cb_status_matches "$status" "$failure_statuses"; then
-      echo " [$status]"
-      return 1
-    fi
-  done
-  echo " [${status:-TIMEOUT}]"
-  return 1
 }
 
 # DELETE 후 404까지 GET 폴링 (선택: 재시도 DELETE)
