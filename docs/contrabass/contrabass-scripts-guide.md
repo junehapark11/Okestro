@@ -273,17 +273,11 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 ### 6. Octavia ✅
 
 **생성 리소스:**
-- **Octavia 인스턴스 1 생성 (DHCP)**: 로드밸런서 백엔드용 인스턴스 1
-- **Octavia 인스턴스 1 ACTIVE 대기**: 인스턴스 1이 준비될 때까지 대기
-- **Octavia 인스턴스 2 생성 (DHCP)**: 로드밸런서 백엔드용 인스턴스 2
-- **Octavia 인스턴스 2 ACTIVE 대기**: 인스턴스 2가 준비될 때까지 대기
-- **인스턴스 IP 주소 조회**: 두 인스턴스의 IP 주소 확인
-- **로드밸런서 생성**: 
-  - 리스너 생성 (HTTP, 포트 80)
-  - 풀 생성 (ROUND_ROBIN 알고리즘)
-  - 풀 멤버 생성 (두 인스턴스 연결)
-  - 헬스 모니터 생성 (HTTP 타입)
-  - 스케일 정책 설정
+- **Octavia 인스턴스 3대 일괄 생성 (DHCP)**: LB 백엔드 1·2 + 임계치/스케일용 인스턴스 3
+- **Octavia 인스턴스 3대 ACTIVE 확인**: 일괄 settled poll 후 inst별 Status/Name/ID 확인 (Cinder 패턴)
+- **LB 생성 전 IP/AZ/HV resolve**: 3대 IP + inst3 AZ/Hypervisor 내부 조회 (env fallback, try_step 없음)
+- **분산처리 로드밸런서 (staged)**: LB shell → ACTIVE → listener → ACTIVE → pool/members/HM → ACTIVE
+- **임계치/스케일 로드밸런서 (staged)**: 동일 staged 흐름 + scalePolicy·createPoolMemberInstance
 
 ---
 
@@ -383,9 +377,12 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 
 #### Octavia 리소스 삭제 순서
 ```bash
-1. Octavia 인스턴스 1 삭제
-2. Octavia 인스턴스 2 삭제
-3. 로드밸런서 삭제
+# 삭제 전: 대상 LB 2개 ACTIVE preflight 확인
+1. Octavia 인스턴스 1 삭제 (LB 백엔드 1)
+2. Octavia 인스턴스 2 삭제 (LB 백엔드 2)
+3. 임계치용 로드밸런서 삭제 (LB 2)
+4. 분산처리 로드밸런서 삭제
+5. Octavia 인스턴스 3 삭제 (임계치/스케일용)
 ```
 
 #### Barbican 리소스 삭제 순서

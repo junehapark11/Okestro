@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass Octavia 리소스 삭제 (LB ACTIVE 확인 → VM 1→2→3 → 임계치 LB → 분산 LB)
+# Contrabass Octavia 리소스 삭제 (LB ACTIVE preflight → inst1·2 → LB 2개 → inst3)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -286,12 +286,12 @@ delete_octavia_resources() {
     cb_tc_report_begin octavia-delete || return $?
   fi
 
-  # INT-CON-057 — VM 선삭제 후 LB 삭제 (순서 고정; preflight 통과 후에만 실행)
+  # INT-CON-057 — inst1·2 선삭제 → LB 삭제 → inst3 (3.0.4 의존성 순서; preflight 통과 후에만 실행)
   try_step "INT-CON-057" "Octavia 인스턴스 1 삭제 (LB 백엔드 1)" delete_octavia_instance1
   try_step "INT-CON-057" "Octavia 인스턴스 2 삭제 (LB 백엔드 2)" delete_octavia_instance2
-  try_step "INT-CON-057" "Octavia 인스턴스 3 삭제 (임계치/스케일용)" delete_octavia_instance3
   try_step "INT-CON-057" "임계치용 로드밸런서 삭제 (LB 2)" delete_octavia_threshold_load_balancer
   try_step "INT-CON-057" "로드밸런서 삭제 (분산처리 LB)" delete_octavia_dist_load_balancer
+  try_step "INT-CON-057" "Octavia 인스턴스 3 삭제 (임계치/스케일용)" delete_octavia_instance3
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}"
 
