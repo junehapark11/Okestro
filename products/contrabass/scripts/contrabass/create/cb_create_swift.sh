@@ -122,21 +122,86 @@ create_swift_resources() {
     done
   }
 
-  # cb_step_poll_server_until_status 로 ACTIVE까지 대기
-  _swift_poll_instance_until_active() {
-    local id="$1" name="$2" err_label="$3"
-    [[ -z "$id" || "$id" == "null" ]] && { cb_step_fail_validate_here "${err_label} 없음"; return 1; }
-    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
-      CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
-    export CB_STEP_POLL_OUTCOME=pass
-    export CB_STEP_POLL_INDENT=0
-    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
-    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    local attempts interval
+  # common poll 프리미티브로 ACTIVE poll 후 Status/Name/ID 확인 (1대용)
+  _swift_confirm_instance_active() {
+    local id="$1" name="$2" err_label="$3" stage_label="${4:-인스턴스 ACTIVE 상태 확인}"
+    local attempts interval max_sec i elapsed=0 st st_lower
+
+    [[ -z "$id" || "$id" == "null" ]] && {
+      cb_step_fail_validate_here "${err_label} 없음"
+      return 1
+    }
+
     attempts="$(_swift_poll_positive_int "${SWIFT_INSTANCE_ACTIVE_POLL_ATTEMPTS}" 60)"
     interval="$(_swift_poll_positive_int "$SWIFT_POLL_INTERVAL" 5)"
-    cb_step_poll_server_until_status "$id" ACTIVE "${name:-?}" $(( attempts * interval )) "$interval" \
-      "${err_label} — 앞 단계(생성) 성공 여부를 확인하세요."
+    max_sec=$(( attempts * interval ))
+
+    _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
+    cb_step_poll_progress_init
+    for ((i = 1; i <= attempts; i++)); do
+      sleep "$interval"
+      elapsed=$((i * interval))
+      st=$(_cb_step_fetch_server_status "$id")
+      cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
+      st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
+      if [[ "$st_lower" == "active" ]]; then
+        _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+        cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
+          "Status" "ACTIVE" \
+          "Name" "${name:-?}" \
+          "ID" "${id:-?}"
+        return 0
+      fi
+      if [[ "$st_lower" == "error" ]]; then
+        cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
+        return 1
+      fi
+    done
+
+    cb_step_fail_validate_here "${stage_label} ACTIVE 확인 시간 초과" \
+      "Last status: ${st:-TIMEOUT}" \
+      "Hint" "${err_label} — 앞 단계(생성) 성공 여부를 확인하세요."
+    return 1
+  }
+
+  _swift_get_server() {
+    local -n _out_resp=$1
+    local _instance_id="$2" _curl_label="${3:-}"
+    local _resp _rc _msg
+
+    cb_step_safe_curl_into _resp "$_curl_label" "${CURL_OPTS[@]}" \
+      -X GET "$DOMAIN/compute/servers/$_instance_id" \
+      || { cb_step_fail_after_safe_curl "$_resp"; return 1; }
+
+    _rc=$(safe_jq '.returnCode // empty' "$_resp")
+    _msg=$(safe_jq '.message // .data.message // empty' "$_resp")
+    if [[ -n "$_rc" ]] && ! cb_step_rc_ok "$_rc"; then
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$_rc" "$_msg"
+      return 1
+    fi
+    _out_resp="$_resp"
+    return 0
+  }
+
+  # 백업 스케줄 직전 볼륨 ID resolve (try_step 없음)
+  _swift_resolve_instance_volume_id() {
+    if [[ -z "$SWIFT_INSTANCE_ID" || "$SWIFT_INSTANCE_ID" == "null" ]]; then
+      cb_step_fail_validate_here "SWIFT_INSTANCE_ID 없음"
+      return 1
+    fi
+
+    local resp volume_id
+    _swift_get_server resp "$SWIFT_INSTANCE_ID" "" || return 1
+    volume_id=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
+
+    if [[ -n "$volume_id" && "$volume_id" != "null" ]]; then
+      SWIFT_VOLUME_ID="$volume_id"
+      _cb_swift_append_ids_exports SWIFT_VOLUME_ID
+      return 0
+    fi
+    cb_step_fail_validate_here "인스턴스 볼륨 ID 추출 실패" \
+      "Instance ID: ${SWIFT_INSTANCE_ID:-?}"
+    return 1
   }
 
   # 백업 status가 available 될 때까지 폴링
@@ -268,58 +333,16 @@ create_swift_resources() {
     return 1
   }
 
-  # 02. INT-CON-043 — Swift 백업용 인스턴스 ACTIVE 대기
+  # 02. INT-CON-043 — Swift 백업용 인스턴스 ACTIVE 확인
   wait_swift_instance_active() {
-    _swift_poll_instance_until_active "$SWIFT_INSTANCE_ID" "$SWIFT_INSTANCE_NAME" "SWIFT_INSTANCE_ID"
+    _swift_confirm_instance_active "$SWIFT_INSTANCE_ID" "$SWIFT_INSTANCE_NAME" "SWIFT_INSTANCE_ID" \
+      "Swift 백업용 인스턴스 ACTIVE 상태 확인"
   }
 
-  # 03. INT-CON-043 — 인스턴스 볼륨 ID 조회
-  get_instance_volume_id() {
-    if [[ -z "$SWIFT_INSTANCE_ID" || "$SWIFT_INSTANCE_ID" == "null" ]]; then
-      cb_step_fail_validate_here "SWIFT_INSTANCE_ID 없음"
-      return 1
-    fi
-
-    local resp rc msg instance_name status flavor_id volume_id
-    cb_step_safe_curl_into resp "인스턴스 볼륨 ID 조회" "${CURL_OPTS[@]}" \
-      -X GET "$DOMAIN/compute/servers/$SWIFT_INSTANCE_ID" \
-      || { cb_step_fail_after_safe_curl "$resp"; return 1; }
-
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    instance_name=$(safe_jq '.data.server.name' "$resp")
-    status=$(safe_jq '.data.server.status' "$resp")
-    flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
-    volume_id=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
-
-    local _d_name="$instance_name" _d_status="$status" _d_flavor="$flavor_id" _d_vol="$volume_id"
-    [[ -z "$_d_name" || "$_d_name" == "null" ]] && _d_name="-"
-    [[ -z "$_d_status" || "$_d_status" == "null" ]] && _d_status="-"
-    [[ -z "$_d_flavor" || "$_d_flavor" == "null" ]] && _d_flavor="-"
-    [[ -z "$_d_vol" || "$_d_vol" == "null" ]] && _d_vol="-"
-
-    if [[ -n "$volume_id" && "$volume_id" != "null" ]]; then
-      SWIFT_VOLUME_ID="$volume_id"
-      _cb_swift_append_ids_exports SWIFT_VOLUME_ID
-      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-        "Name" "$_d_name" "ID" "$SWIFT_INSTANCE_ID" "Status" "$_d_status" \
-        "Flavor ID" "$_d_flavor" "Volume ID" "$_d_vol"
-      return 0
-    fi
-    cb_step_fail_validate_here "인스턴스 볼륨 ID 추출 실패" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
-    return 1
-  }
-
-  # 04. INT-CON-044 — 볼륨 증분백업 스케줄링 생성
+  # 03. INT-CON-044 — 볼륨 증분백업 스케줄링 생성
   create_volume_backup_schedule() {
     if [[ -z "$SWIFT_VOLUME_ID" || "$SWIFT_VOLUME_ID" == "null" ]]; then
-      cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음"
+      cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음 — 볼륨 ID resolve를 확인하세요."
       return 1
     fi
 
@@ -389,7 +412,7 @@ create_swift_resources() {
   # 05. INT-CON-044 — 볼륨 백업 생성
   create_volume_backup() {
     if [[ -z "$SWIFT_VOLUME_ID" || "$SWIFT_VOLUME_ID" == "null" ]]; then
-      cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음"
+      cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음 — 볼륨 ID resolve를 확인하세요."
       return 1
     fi
 
@@ -543,10 +566,10 @@ create_swift_resources() {
     return 1
   }
 
-  # 10. INT-CON-043 — 복원된 인스턴스 ACTIVE 대기
+  # 09. INT-CON-043 — 복원된 인스턴스 ACTIVE 확인
   wait_restored_instance_active() {
-    _swift_poll_instance_until_active "$SWIFT_RESTORED_INSTANCE_ID" "$SWIFT_RESTORED_INSTANCE_NAME" \
-      "SWIFT_RESTORED_INSTANCE_ID"
+    _swift_confirm_instance_active "$SWIFT_RESTORED_INSTANCE_ID" "$SWIFT_RESTORED_INSTANCE_NAME" \
+      "SWIFT_RESTORED_INSTANCE_ID" "복원된 인스턴스 ACTIVE 상태 확인"
   }
 
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Swift 리소스 생성 실행 중 — cb_create_swift.sh"
@@ -555,15 +578,15 @@ create_swift_resources() {
 
   # INT-CON-043/044 — try_step 실행 (순서·의존성 고정)
   try_step "INT-CON-043" "Swift 백업용 인스턴스 생성" create_swift_instance
-  try_step "INT-CON-043" "Swift 백업용 인스턴스 ACTIVE 대기" wait_swift_instance_active
-  try_step "INT-CON-043" "인스턴스 볼륨 ID 조회" get_instance_volume_id
+  try_step "INT-CON-043" "Swift 백업용 인스턴스 ACTIVE 확인" wait_swift_instance_active
+  _swift_resolve_instance_volume_id || return 1
   try_step "INT-CON-044" "볼륨 증분백업 스케줄링 생성" create_volume_backup_schedule
   try_step "INT-CON-044" "볼륨 백업 생성" create_volume_backup
   try_step "INT-CON-044" "볼륨 백업 AVAILABLE 대기" wait_backup_available
   try_step "INT-CON-043" "볼륨 백업 복원" restore_volume_backup
   try_step "INT-CON-043" "복원된 볼륨 AVAILABLE 대기" wait_restored_volume_available
   try_step "INT-CON-043" "복원된 볼륨으로 인스턴스 생성" create_instance_from_restored_volume
-  try_step "INT-CON-043" "복원된 인스턴스 ACTIVE 대기" wait_restored_instance_active
+  try_step "INT-CON-043" "복원된 인스턴스 ACTIVE 확인" wait_restored_instance_active
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish
