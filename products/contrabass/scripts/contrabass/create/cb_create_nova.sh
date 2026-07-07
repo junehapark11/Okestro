@@ -32,6 +32,49 @@ _nova_get_instance_status() {
   _cb_step_fetch_server_status "$1"
 }
 
+# common poll 프리미티브로 ACTIVE poll 후 Status/Name/ID 확인 (단독 inst 1대용)
+_nova_confirm_instance_active() {
+  local id="$1" name="$2" err_label="$3" stage_label="${4:-인스턴스 ACTIVE 상태 확인}"
+  local max_sec="${5:-${INSTANCE_WAIT_TIMEOUT:-300}}"
+  local interval="${INSTANCE_WAIT_INTERVAL:-5}"
+  local attempts i elapsed=0 st st_lower
+
+  [[ -z "$id" || "$id" == "null" ]] && {
+    cb_step_fail_validate_here "${err_label} 없음"
+    return 1
+  }
+
+  [[ "$interval" -gt 0 ]] || interval=5
+  attempts=$(( (max_sec + interval - 1) / interval ))
+
+  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
+  cb_step_poll_progress_init
+  for ((i = 1; i <= attempts; i++)); do
+    sleep "$interval"
+    elapsed=$((i * interval))
+    st=$(_cb_step_fetch_server_status "$id")
+    cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
+    st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
+    if [[ "$st_lower" == "active" ]]; then
+      _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
+        "Status" "ACTIVE" \
+        "Name" "${name:-?}" \
+        "ID" "${id:-?}"
+      return 0
+    fi
+    if [[ "$st_lower" == "error" ]]; then
+      cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
+      return 1
+    fi
+  done
+
+  cb_step_fail_validate_here "${stage_label} ACTIVE 확인 시간 초과" \
+    "Last status: ${st:-TIMEOUT}" \
+    "Hint" "${err_label} — 앞 단계(생성) 성공 여부를 확인하세요."
+  return 1
+}
+
 # 서버 GET (quiet, 단계 FAIL 없음)
 _nova_quiet_get_server() {
   local instance_id="$1"
@@ -72,22 +115,6 @@ _cb_nova_pick_latest_volume_snapshot() {
     | reverse
     | .[0]
   ' 2>/dev/null
-}
-
-# RESIZE confirmResize 필요 여부
-_nova_resize_needs_confirm() {
-  local st="${1:-}" vmst="${2:-}"
-  [[ "$st" == "VERIFY_RESIZE" ]] && return 0
-  [[ "$vmst" == "resized" || "$vmst" == "verify_resize" ]] && return 0
-  return 1
-}
-
-# RESIZE 확정 완료 여부
-_nova_resize_confirm_done() {
-  local st="${1:-}" vmst="${2:-}"
-  [[ "$st" == "ACTIVE" || "$st" == "active" ]] || return 1
-  [[ -z "$vmst" || "$vmst" == "active" ]] && return 0
-  return 1
 }
 
 # 스냅샷 조회 결과 출력
@@ -701,22 +728,6 @@ create_nova_resources() {
     _cb_nova_enable_instance2_backup_schedule
   }
 
-  # 05b. (보조) 인스턴스 2 단독 ACTIVE 대기 후 백업 스케줄 재설정
-  wait_instance2_active_and_enable_backup_schedule() {
-    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
-      CB_STEP_SERVER_POLL_FAIL_MSG 2>/dev/null || true
-    export CB_STEP_POLL_OUTCOME=result_line
-    export CB_STEP_POLL_INDENT=0
-    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
-    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    if ! cb_step_poll_server_until_status "$NOVA1_INSTANCE2_ID" ACTIVE "$INSTANCE_NAME2" \
-        "${INSTANCE_WAIT_TIMEOUT:-300}" "${INSTANCE_WAIT_INTERVAL:-5}" \
-        "인스턴스 ID가 없습니다. 앞 단계(생성) 성공 여부를 확인하세요. Name: ${INSTANCE_NAME2:-?}"; then
-      return 1
-    fi
-    _cb_nova_enable_instance2_backup_schedule
-  }
-
   # 06. INT-CON-015 · INT-CON-018 — 인스턴스 2 상세 조회
   get_instance2_details() {
     _cb_nova_get_instance_details "Instance 2 상세조회" "$NOVA1_INSTANCE2_ID" inst2
@@ -903,16 +914,10 @@ create_nova_resources() {
       "인스턴스 ID 없음"
   }
 
-  # 11. INT-CON-020 — RESIZE 후 ACTIVE 대기 (표준 ACTIVE 폴링과 동일 출력)
+  # 11. INT-CON-020 — RESIZE 후 ACTIVE 확인
   wait_instance1_resize_to_active() {
-    unset CB_STEP_SERVER_POLL_UI CB_STEP_SERVER_POLL_TITLE CB_STEP_SERVER_POLL_PASS_NOTE \
-      CB_STEP_SERVER_POLL_FAIL_MSG CB_STEP_POLL_BREAK_STATUSES CB_STEP_POLL_PASS_STATUSES 2>/dev/null || true
-    export CB_STEP_POLL_OUTCOME=pass
-    export CB_STEP_POLL_INDENT=0
-    export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
-    unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    cb_step_poll_server_until_status "$NOVA1_INSTANCE1_ID" ACTIVE "${INSTANCE_NAME1:-}" 600 5 \
-      "인스턴스 ID 없음"
+    _nova_confirm_instance_active "$NOVA1_INSTANCE1_ID" "${INSTANCE_NAME1:-}" \
+      "NOVA1_INSTANCE1_ID" "인스턴스 1 RESIZE 후 ACTIVE 상태 확인" 600
   }
 
   # 12. INT-CON-022 — 인스턴스 1에 네트워크 추가 (추가 STATIC 포트 연결)
@@ -1551,7 +1556,7 @@ create_nova_resources() {
   try_step "INT-CON-019" "웹 콘솔 접근 생성" create_remote_console
   try_step "INT-CON-020" "인스턴스 1 사양 변경 (마이그레이션 flavor)" resize_instance1
   try_step "INT-CON-020" "인스턴스 1 사양 변경 상태 확인" check_instance1_resize_status
-  try_step "INT-CON-020" "인스턴스 1 RESIZE 후 ACTIVE 대기" wait_instance1_resize_to_active
+  try_step "INT-CON-020" "인스턴스 1 RESIZE 후 ACTIVE 확인" wait_instance1_resize_to_active
   try_step "INT-CON-022" "인스턴스 1에 네트워크 추가" attach_network_to_instance1
   try_step "INT-CON-023" "인스턴스 1 스냅샷 생성" create_instance1_snapshot
   try_step "INT-CON-023" "인스턴스 스냅샷 AVAILABLE 대기" wait_snapshot_available

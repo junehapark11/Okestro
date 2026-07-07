@@ -203,7 +203,7 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
 - **Instance 상세조회**: 각 인스턴스의 상태 및 정보 확인
 - **Instance 목록 조회**: 최근 10개 인스턴스 목록 확인
 - **웹콘솔 생성**: VNC 프로토콜을 사용한 원격 접근
-- **Instance 사양 변경**: 마이그레이션 플레이버로 리사이즈
+- **Instance 사양 변경**: 마이그레이션 플레이버로 리사이즈 (RESIZE 후 inst ACTIVE 확인: poll + Status/Name/ID)
 - **네트워크 추가**: 인스턴스에 추가 네트워크 연결
 - **Instance 스냅샷**: 인스턴스 스냅샷 생성 및 스냅샷으로부터 인스턴스 생성
 - **Instance 3 (NONSTOP)**: 무중단 인스턴스 생성 및 무중단 리사이즈 테스트
@@ -214,7 +214,8 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
   - 배치 인스턴스 생성: 호스트 개수+1 개의 인스턴스를 배치 그룹에 생성
   - Anti-affinity 정책 검증: 마지막 인스턴스가 ERROR 상태가 되는지 확인
 - **인스턴스 제어 테스트**: Soft Reboot, Hard Reboot, Shutdown 기능 테스트
-- **ACTIVE 상태 대기**: 모든 인스턴스가 완전히 준비될 때까지 대기
+- **inst ACTIVE 확인**: 초반 3대 일괄 settled poll 후 inst별 Status/Name/ID 확인
+- **상태 대기**: 스냅샷 이미지 AVAILABLE 등 (inst ACTIVE 확인과 별도)
 
 ---
 
