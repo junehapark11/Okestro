@@ -164,9 +164,10 @@ delete_all_resources() {
 
       # 딜레이가 필요한 리소스이고 삭제가 성공했을 때만 딜레이 적용
       if [[ "$should_delay" == "true" && "$deletion_success" == "true" ]]; then
-        local delay_time=5
-        [[ "$name" == "Instance" ]] && delay_time=10
-        [[ "$name" == "Volume Snapshot" || "$name" == "Snapshot for Snapshot Volume" ]] && delay_time=8
+        local delay_time="${TIMEOUT_DELETE_SETTLE:-5}"
+        [[ "$name" == "Instance" ]] && delay_time="${TIMEOUT_DELETE_SETTLE_VM:-10}"
+        [[ "$name" == "Volume Snapshot" || "$name" == "Snapshot for Snapshot Volume" ]] && \
+          delay_time="${TIMEOUT_DELETE_SETTLE_SNAP:-8}"
         echo -n "⏳ ${name} 삭제 대기 중..."; sleep $delay_time; echo
       fi
 

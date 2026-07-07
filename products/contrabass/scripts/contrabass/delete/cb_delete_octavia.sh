@@ -189,8 +189,8 @@ _cb_octavia_del_batch() {
     fi
     if [[ "$instance_wait" == 1 ]]; then
       echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
-      sleep 10
-      echo " (10초 대기 완료)"
+      sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+      echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     fi
     _rc=0
   fi

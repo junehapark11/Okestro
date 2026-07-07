@@ -26,14 +26,6 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-_barbican_poll_positive_int() {
-  local val="${1:-}" default="${2:-1}"
-  [[ "$val" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$val" || printf '%s' "$default"
-}
-
-BARBICAN_POLL_INTERVAL="$(_barbican_poll_positive_int "${BARBICAN_POLL_INTERVAL:-}" 5)"
-BARBICAN_LB_ACTIVE_POLL_ATTEMPTS="$(_barbican_poll_positive_int "${BARBICAN_LB_ACTIVE_POLL_ATTEMPTS:-}" 60)"
-
 # Barbican 시나리오: try_step·tee 로그·ids.contrabass.env(단계 성공 시 append)
 create_barbican_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -260,9 +252,9 @@ create_barbican_resources() {
       return 1
     }
 
-    attempts="$(_barbican_poll_positive_int "${BARBICAN_LB_ACTIVE_POLL_ATTEMPTS}" 60)"
-    interval="$(_barbican_poll_positive_int "$BARBICAN_POLL_INTERVAL" 5)"
-    max_sec=$(( attempts * interval ))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_LB_ACTIVE:-300}"
+    attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
     if [[ "$visible" != "1" ]]; then
       st=$(_barbican_fetch_lb_status "$lb_id")
@@ -467,8 +459,8 @@ create_barbican_resources() {
     fi
 
     batch_ids_csv="$BARBICAN_INSTANCE1_ID,$BARBICAN_INSTANCE2_ID"
-    batch_timeout="${TIMEOUT_VM_ACTIVE:-600}"
-    interval="$(_barbican_poll_positive_int "$BARBICAN_POLL_INTERVAL" 5)"
+    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
 
     cb_wait_resources_settled \
       "Barbican 인스턴스 2대" \

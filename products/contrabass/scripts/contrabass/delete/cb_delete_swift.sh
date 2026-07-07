@@ -59,8 +59,8 @@ _cb_swift_del_compute_server() {
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
     echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -154,7 +154,7 @@ delete_swift_instance() {
 delete_swift_restored_volume() {
   _cb_swift_del_volume_batch \
     "${SWIFT_RESTORED_VOLUME_ID:-}" "${SWIFT_RESTORED_VOLUME_NAME:-}" \
-    "SWIFT_RESTORED_VOLUME_ID" 5 \
+    "SWIFT_RESTORED_VOLUME_ID" "${TIMEOUT_DELETE_SETTLE:-5}" \
     SWIFT_RESTORED_VOLUME_ID SWIFT_RESTORED_VOLUME_NAME
 }
 
@@ -164,7 +164,7 @@ delete_swift_manual_backup() {
     "$DOMAIN/block-storage/volumes/backups" \
     "{\"backupIds\":[\"${SWIFT_BACKUP_ID:-}\"]}" \
     "${SWIFT_BACKUP_NAME:-}" "${SWIFT_BACKUP_ID:-}" \
-    "SWIFT_BACKUP_ID" 10 \
+    "SWIFT_BACKUP_ID" "${TIMEOUT_DELETE_SETTLE_VM:-10}" \
     SWIFT_BACKUP_ID SWIFT_BACKUP_NAME
 }
 

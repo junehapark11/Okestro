@@ -42,10 +42,13 @@ _cb_cinder_deleted_resource_line() {
 # DELETE 요청 후 GET 으로 볼륨 소멸(deleting 종료·404) 확인
 wait_volume_gone() {
   local volume_id="$1"
-  local max_attempts=60
-  local interval=5
+  local max_sec interval max_attempts
 
-  echo "⏳ 볼륨 삭제 완료 확인 중... (최대 5분)"
+  max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
+  interval="$(_cb_poll_interval_sec)"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+
+  echo "⏳ 볼륨 삭제 완료 확인 중... (최대 ${max_sec}초)"
   local i resp http status vid rc
   for ((i = 1; i <= max_attempts; i++)); do
     sleep "$interval"
@@ -85,9 +88,13 @@ wait_volume_gone() {
 # DELETE 요청 후 스냅샷이 목록에서 사라질 때까지 폴링
 wait_snapshot_gone() {
   local snap_id="$1" resp status confirm
-  local max_attempts=60 interval=5 i _gone=0
+  local max_sec interval max_attempts i _gone=0
 
-  echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 5분)"
+  max_sec="${TIMEOUT_SNAP_ACTIVE:-600}"
+  interval="$(_cb_poll_interval_sec)"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+
+  echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 ${max_sec}초)"
   for ((i = 1; i <= max_attempts; i++)); do
     sleep "$interval"
     resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
@@ -151,8 +158,8 @@ _cinder_del_compute_server() {
     fi
     if [[ "${CB_TRY_STEP_IS_SKIP:-}" != "1" ]]; then
       echo -n "⏳ 인스턴스 삭제 대기 중..."
-      sleep 10
-      echo " (10초 대기 완료)"
+      sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+      echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     fi
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0

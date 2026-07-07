@@ -713,6 +713,7 @@ while true; do
       source "$PROJECT_ROOT/config/env_setup.sh"
     fi
     ENV_FILE="$PROJECT_ROOT/config/env.sh"
+    source "$ENV_FILE" 2>/dev/null || true
     # env.sh 변수 쓰기/갱신 — _write_env_vars_flush 는 env_setup.sh
     # env.sh가 없으면 template 기반으로 생성
     if [[ ! -f "$ENV_FILE" ]]; then

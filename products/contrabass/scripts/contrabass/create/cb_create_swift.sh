@@ -26,23 +26,11 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 양의 정수면 그대로, 아니면 기본값 반환
-_swift_poll_positive_int() {
-  local val="${1:-}" default="${2:-1}"
-  [[ "$val" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$val" || printf '%s' "$default"
-}
-
-# 폴링 간격·최대 시도 횟수 (환경변수로 덮어쓸 수 있음)
-SWIFT_POLL_INTERVAL="$(_swift_poll_positive_int "${SWIFT_POLL_INTERVAL:-}" 5)"
-SWIFT_INSTANCE_ACTIVE_POLL_ATTEMPTS="$(_swift_poll_positive_int "${SWIFT_INSTANCE_ACTIVE_POLL_ATTEMPTS:-}" 60)"
-SWIFT_BACKUP_POLL_ATTEMPTS="$(_swift_poll_positive_int "${SWIFT_BACKUP_POLL_ATTEMPTS:-}" 120)"
-SWIFT_VOLUME_POLL_ATTEMPTS="$(_swift_poll_positive_int "${SWIFT_VOLUME_POLL_ATTEMPTS:-}" 120)"
-
 # 백업 목록 GET에서 backup_id의 status 조회
 _swift_get_backup_status() {
   local backup_id="$1" resp status
-  local _cto="${SWIFT_STATUS_POLL_CONNECT_TIMEOUT:-15}"
-  local _mto="${SWIFT_STATUS_POLL_MAX_TIME:-45}"
+  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
+  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
   resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
     -X GET "$DOMAIN/block-storage/volumes/backups" 2>/dev/null)
   status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$backup_id\") | .status" 2>/dev/null || echo "")
@@ -55,8 +43,8 @@ _swift_get_backup_status() {
 # 볼륨 단건 GET에서 status 조회
 _swift_get_volume_status() {
   local volume_id="$1" resp
-  local _cto="${SWIFT_STATUS_POLL_CONNECT_TIMEOUT:-15}"
-  local _mto="${SWIFT_STATUS_POLL_MAX_TIME:-45}"
+  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
+  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
   resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
     -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
   echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo ""
@@ -132,9 +120,9 @@ create_swift_resources() {
       return 1
     }
 
-    attempts="$(_swift_poll_positive_int "${SWIFT_INSTANCE_ACTIVE_POLL_ATTEMPTS}" 60)"
-    interval="$(_swift_poll_positive_int "$SWIFT_POLL_INTERVAL" 5)"
-    max_sec=$(( attempts * interval ))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_VM_ACTIVE:-300}"
+    attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
     _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
     cb_step_poll_progress_init
@@ -208,9 +196,9 @@ create_swift_resources() {
   _swift_poll_backup_until_available() {
     local backup_id="$1" backup_name="${2:-${SWIFT_BACKUP_NAME:-}}"
     local max_attempts interval max_sec
-    max_attempts="$(_swift_poll_positive_int "${SWIFT_BACKUP_POLL_ATTEMPTS}" 120)"
-    interval="$(_swift_poll_positive_int "$SWIFT_POLL_INTERVAL" 5)"
-    max_sec=$((max_attempts * interval))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
+    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
     local status="" _i elapsed=0
     local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
@@ -243,9 +231,9 @@ create_swift_resources() {
   _swift_poll_volume_until_available() {
     local volume_id="$1" volume_name="${2:-${SWIFT_RESTORED_VOLUME_NAME:-}}"
     local max_attempts interval max_sec
-    max_attempts="$(_swift_poll_positive_int "${SWIFT_VOLUME_POLL_ATTEMPTS}" 120)"
-    interval="$(_swift_poll_positive_int "$SWIFT_POLL_INTERVAL" 5)"
-    max_sec=$((max_attempts * interval))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
+    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
     local status="" _i elapsed=0
     local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 

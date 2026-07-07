@@ -35,8 +35,8 @@ _nova_get_instance_status() {
 # common poll 프리미티브로 ACTIVE poll 후 Status/Name/ID 확인 (단독 inst 1대용)
 _nova_confirm_instance_active() {
   local id="$1" name="$2" err_label="$3" stage_label="${4:-인스턴스 ACTIVE 상태 확인}"
-  local max_sec="${5:-${INSTANCE_WAIT_TIMEOUT:-300}}"
-  local interval="${INSTANCE_WAIT_INTERVAL:-5}"
+  local max_sec="${5:-${TIMEOUT_VM_ACTIVE:-300}}"
+  local interval="$(_cb_poll_interval_sec)"
   local attempts i elapsed=0 st st_lower
 
   [[ -z "$id" || "$id" == "null" ]] && {
@@ -165,9 +165,6 @@ create_nova_resources() {
   NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX="snapshot for ${SNAPSHOT_IMAGE_NAME}"
   NOVA_JQ_STATIC_NAME_PREFIX="${prefix}static-"
   NOVA_JQ_VOL_SNAP_STATIC_PREFIX="snapshot for ${INSTANCE_NAME2}"
-
-  INSTANCE_WAIT_TIMEOUT=300
-  INSTANCE_WAIT_INTERVAL=5
 
   cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
@@ -598,8 +595,8 @@ create_nova_resources() {
     fi
 
     batch_ids_csv="$NOVA1_INSTANCE1_ID,$NOVA1_INSTANCE2_ID,$NOVA1_INSTANCE3_ID"
-    batch_timeout="${TIMEOUT_VM_ACTIVE:-600}"
-    interval="${INSTANCE_WAIT_INTERVAL:-5}"
+    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
 
     cb_wait_resources_settled \
       "인스턴스 1·2·3" \
@@ -910,14 +907,14 @@ create_nova_resources() {
     export CB_STEP_POLL_PASS_STATUSES="ACTIVE VERIFY_RESIZE"
     export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=0
     unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    cb_step_poll_server_until_status "$NOVA1_INSTANCE1_ID" ACTIVE "${INSTANCE_NAME1:-}" "${TIMEOUT_VM_RESIZE:-2000}" 5 \
+    cb_step_poll_server_until_status "$NOVA1_INSTANCE1_ID" ACTIVE "${INSTANCE_NAME1:-}" "${TIMEOUT_VM_RESIZE:-2000}" "$(_cb_poll_interval_sec)" \
       "인스턴스 ID 없음"
   }
 
   # 11. INT-CON-020 — RESIZE 후 ACTIVE 확인
   wait_instance1_resize_to_active() {
     _nova_confirm_instance_active "$NOVA1_INSTANCE1_ID" "${INSTANCE_NAME1:-}" \
-      "NOVA1_INSTANCE1_ID" "인스턴스 1 RESIZE 후 ACTIVE 상태 확인" 600
+      "NOVA1_INSTANCE1_ID" "인스턴스 1 RESIZE 후 ACTIVE 상태 확인" "${TIMEOUT_VM_RESIZE:-2000}"
   }
 
   # 12. INT-CON-022 — 인스턴스 1에 네트워크 추가 (추가 STATIC 포트 연결)
@@ -989,17 +986,21 @@ create_nova_resources() {
       return 1
     fi
 
-    local max_attempts=120
-    echo "⏳ 인스턴스 스냅샷 AVAILABLE 상태 대기 (최대 600초)"
+    local max_sec interval max_attempts i resp status _rem
+    max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
+    interval="$(_cb_poll_interval_sec)"
+    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+    echo "⏳ 인스턴스 스냅샷 AVAILABLE 상태 대기 (최대 ${max_sec}초)"
 
     cb_step_poll_progress_init
-    for i in $(seq 1 $max_attempts); do
-      sleep 5
-      local resp status
+    for i in $(seq 1 "$max_attempts"); do
+      sleep "$interval"
       resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images/$SNAPSHOT_ID" 2>/dev/null)
       status=$(echo "$resp" | $JQ_CMD -r '.data.image.status // .data.status // empty' 2>/dev/null || echo "")
 
-      cb_step_poll_progress_maybe_emit "$((600 - i * 5))" "${status:-}" "$((i * 5))"
+      _rem=$((max_sec - i * interval))
+      [[ "$_rem" -lt 0 ]] && _rem=0
+      cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$((i * interval))"
 
       if [[ "$status" == "active" || "$status" == "ACTIVE" ]]; then
         cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
@@ -1015,7 +1016,7 @@ create_nova_resources() {
     done
 
     echo "   [TIMEOUT] 최종 상태: ${status:-?}"
-    cb_step_fail_validate_here "인스턴스 스냅샷 AVAILABLE 상태 대기 실패 (상태: $status, 600초 타임아웃)"
+    cb_step_fail_validate_here "인스턴스 스냅샷 AVAILABLE 상태 대기 실패 (상태: $status, ${max_sec}초 타임아웃)"
     return 1
   }
 
@@ -1467,8 +1468,8 @@ create_nova_resources() {
         ".data.server.status" \
         "ACTIVE" \
         "ERROR" \
-        "${TIMEOUT_VM_ACTIVE:-600}" \
-        5
+        "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
+        "$(_cb_poll_interval_sec)"
       active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
       error_count="${CB_WAIT_FAILURE_COUNT:-0}"
     fi
@@ -1507,7 +1508,7 @@ create_nova_resources() {
     export CB_STEP_POLL_SUPPRESS_INSTANCE_NAME=1
     export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
     unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    cb_step_poll_server_until_status "$1" ACTIVE "$2" 300 5 \
+    cb_step_poll_server_until_status "$1" ACTIVE "$2" "${TIMEOUT_VM_ACTIVE:-300}" "$(_cb_poll_interval_sec)" \
       "ACTIVE 대기: 인스턴스 ID가 비어 있습니다."
   }
 
@@ -1523,7 +1524,7 @@ create_nova_resources() {
     export CB_STEP_POLL_ERROR_OK_KO=1
     export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=0
     unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
-    cb_step_poll_server_until_status "$1" ERROR "$2" 300 5 \
+    cb_step_poll_server_until_status "$1" ERROR "$2" "${TIMEOUT_VM_ACTIVE:-300}" "$(_cb_poll_interval_sec)" \
       "ERROR 전이 확인: 인스턴스 ID가 비어 있습니다."
   }
 
@@ -1591,9 +1592,10 @@ check_instance_status() {
   local server_id="$1"
   local target_mode="${2:-active}"
   local wait_label="${3:-ACTIVE 복구 대기}"
-  local max_attempts=60
-  local interval=5
-  local _max_sec=$((max_attempts * interval))
+  local max_attempts interval _max_sec
+  interval="$(_cb_poll_interval_sec)"
+  _max_sec="${TIMEOUT_VM_ACTIVE:-300}"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$_max_sec" "$interval")"
   local status="" i _rem
 
   _cb_step_poll_print_header 0 "$wait_label" "$_max_sec" "$interval" ""

@@ -1,6 +1,22 @@
 # Contrabass 단계 리포트 공통 — PASS/FAIL/SKIP, curl·폴링, 삭제 배치(DELETE/PUT).
 # 선행: cb_step_common.sh(safe_jq), lib/http.sh(safe_curl), cb_try_step.inc.sh(try_step).
 
+# Poll interval (seconds) — fixed; max wait tuned via TIMEOUT_* in config/env.sh
+CB_POLL_INTERVAL_SEC=5
+CB_STATUS_POLL_CONNECT_TIMEOUT_SEC=15
+CB_STATUS_POLL_MAX_TIME_SEC=45
+
+_cb_poll_interval_sec() {
+  printf '%s' "${CB_POLL_INTERVAL_SEC:-5}"
+}
+
+_cb_timeout_to_poll_attempts() {
+  local timeout_sec="${1:-300}"
+  local interval_sec="${2:-$(_cb_poll_interval_sec)}"
+  [[ "$interval_sec" -gt 0 ]] || interval_sec=5
+  printf '%s' $(( (timeout_sec + interval_sec - 1) / interval_sec ))
+}
+
 # tc_id·title → "tc | automation_id | title" (레지스트리 조회 불가 시 automation_id=-)
 _cb_step_status_line_suffix() {
   local tc="$1" title="$2"
@@ -828,8 +844,8 @@ _cb_step_parse_poll_image_status() {
 # GET /compute/images/{id} 한 회 (폴링 전용, 단계 FAIL 없음).
 _cb_step_poll_curl_image_status() {
   local image_id="$1" resp=""
-  local -i _cto="${CB_IMAGE_POLL_CONNECT_TIMEOUT:-${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}}"
-  local -i _mto="${CB_IMAGE_POLL_MAX_TIME:-${CINDER_STATUS_POLL_MAX_TIME:-45}}"
+  local -i _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
+  local -i _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
 
   [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
   export CB_STEP_SERVER_POLL_QUIET=1
@@ -962,8 +978,8 @@ cb_step_poll_server_until_status() {
   local instance_id="$1"
   local want="${2:-ACTIVE}"
   local instance_name="${3:-}"
-  local max_sec="${4:-${INSTANCE_WAIT_TIMEOUT:-300}}"
-  local interval="${5:-${INSTANCE_WAIT_INTERVAL:-5}}"
+  local max_sec="${4:-${TIMEOUT_VM_ACTIVE:-300}}"
+  local interval="${5:-$(_cb_poll_interval_sec)}"
   local empty_msg="${6:-인스턴스 ID가 없습니다.}"
   local fail_on_error="${CB_STEP_SERVER_POLL_FAIL_ON_ERROR:-1}"
   local break_on_error="${CB_STEP_SERVER_POLL_BREAK_ON_ERROR:-0}"
@@ -1065,8 +1081,8 @@ cb_step_poll_server_until_status() {
 _cb_step_fetch_volume_status() {
   local volume_id="$1"
   local resp="" st=""
-  local -i _cto="${CB_VOLUME_POLL_CONNECT_TIMEOUT:-${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}}"
-  local -i _mto="${CB_VOLUME_POLL_MAX_TIME:-${CINDER_STATUS_POLL_MAX_TIME:-45}}"
+  local -i _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
+  local -i _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
 
   if declare -f cb_step_safe_curl_into &>/dev/null; then
     export CB_STEP_SERVER_POLL_QUIET=1
@@ -1094,8 +1110,8 @@ _cb_step_fetch_volume_status() {
 cb_step_poll_volume_until_status() {
   local volume_id="$1"
   local want="${2:-available}"
-  local -i max_sec="${3:-300}"
-  local -i interval="${4:-5}"
+  local -i max_sec="${3:-${TIMEOUT_VOLUME_ACTIVE:-600}}"
+  local -i interval="${4:-$(_cb_poll_interval_sec)}"
   local -i max_attempts elapsed=0 _rem _i
   local status="" want_lower title
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
@@ -1151,7 +1167,7 @@ cb_step_wait_volume_for_delete() {
   local -a id_vars=("$@") rc
 
   export CB_STEP_VOLUME_POLL_TITLE="볼륨 AVAILABLE 상태 대기"
-  cb_step_poll_volume_until_status "$vid" "available" 300 5
+  cb_step_poll_volume_until_status "$vid" "available"
   rc=$?
   unset CB_STEP_VOLUME_POLL_TITLE 2>/dev/null || true
 

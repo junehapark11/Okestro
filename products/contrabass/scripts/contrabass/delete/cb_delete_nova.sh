@@ -53,9 +53,13 @@ _cb_nova_fetch_volume_name() {
 # DELETE 요청 후 스냅샷이 목록에서 사라질 때까지 폴링
 wait_snapshot_gone() {
   local snap_id="$1" resp status confirm
-  local max_attempts=60 interval=5 i _gone=0
+  local max_sec interval max_attempts i _gone=0
 
-  echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 5분)"
+  max_sec="${TIMEOUT_SNAP_ACTIVE:-600}"
+  interval="$(_cb_poll_interval_sec)"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+
+  echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 ${max_sec}초)"
   for ((i = 1; i <= max_attempts; i++)); do
     sleep "$interval"
     resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
@@ -102,7 +106,7 @@ wait_snapshot_gone() {
 # _cb_delete_batch_delete 성공 후 볼륨 스냅샷 단계용 추가 대기(내부 3초 + 5초 ≈ 기존 8초)
 _cb_delete_batch_delete_snapshot_extra_wait() {
   if _cb_delete_batch_delete "$1" "$2"; then
-    sleep 5
+    sleep "${TIMEOUT_DELETE_SETTLE:-5}"
     return 0
   fi
   return 1
@@ -121,8 +125,8 @@ del_nova_instance1() {
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE1_ID INSTANCE_NAME1 INSTANCE1_VOLUME_ID
     echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -143,8 +147,8 @@ del_nova_instance2() {
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE2_ID INSTANCE_NAME2
     echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -165,8 +169,8 @@ del_nova_instance3() {
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE3_ID INSTANCE_NAME3
     echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -187,8 +191,8 @@ del_nova_snap_instance() {
   if _cb_delete_batch_delete "$url" "$data"; then
     cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_SNAP_INSTANCE_ID SNAP_INSTANCE_NAME
     echo -n "⏳ 인스턴스 삭제 대기 중..."
-    sleep 10
-    echo " (10초 대기 완료)"
+    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -349,8 +353,8 @@ del_nova_batch_instances() {
   cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" BATCH_ALL_INSTANCE_IDS
   export CB_NOVA_BATCH_INSTANCE_DELETE_DONE=1
   echo -n "⏳ 인스턴스 삭제 대기 중..."
-  sleep 10
-  echo " (10초 대기 완료)"
+  sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
+  echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
   return 0
 }
 

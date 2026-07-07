@@ -26,23 +26,11 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 폴링 간격·시도 횟수 (env 로 덮어쓰기 가능; 0 이하는 기본값)
-_cinder_poll_positive_int() {
-  local val="${1:-}" default="${2:-1}"
-  [[ "$val" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$val" || printf '%s' "$default"
-}
-
-CINDER_POLL_INTERVAL="$(_cinder_poll_positive_int "${CINDER_POLL_INTERVAL:-}" 5)"
-CINDER_INSTANCE_ACTIVE_POLL_ATTEMPTS="$(_cinder_poll_positive_int "${CINDER_INSTANCE_ACTIVE_POLL_ATTEMPTS:-}" 60)"
-CINDER_VOLUME_POLL_ATTEMPTS="$(_cinder_poll_positive_int "${CINDER_VOLUME_POLL_ATTEMPTS:-}" 24)"
-CINDER_VOLUME_ATTACH_IN_USE_POLL_ATTEMPTS="$(_cinder_poll_positive_int "${CINDER_VOLUME_ATTACH_IN_USE_POLL_ATTEMPTS:-}" 24)"
-CINDER_SNAPSHOT_POLL_ATTEMPTS="$(_cinder_poll_positive_int "${CINDER_SNAPSHOT_POLL_ATTEMPTS:-}" 120)"
-
 # 스냅샷 목록 GET 에서 id 로 status 추출
 _cinder_get_snapshot_status() {
   local snap_id="$1" resp status
-  local _cto="${CINDER_STATUS_POLL_CONNECT_TIMEOUT:-15}"
-  local _mto="${CINDER_STATUS_POLL_MAX_TIME:-45}"
+  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
+  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
   resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
     -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null)
   status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
@@ -59,9 +47,9 @@ _cinder_poll_image_until_active() {
   local status="" status_lc="" _i elapsed=0
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
-  interval="$(_cinder_poll_positive_int "$CINDER_POLL_INTERVAL" 5)"
-  max_sec="${TIMEOUT_SNAP_ACTIVE:-1800}"
-  max_attempts=$(( (max_sec + interval - 1) / interval ))
+  interval="$(_cb_poll_interval_sec)"
+  max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
   _cb_step_poll_print_header 0 "볼륨 업로드 이미지 ACTIVE 대기" "$max_sec" "$interval" ""
   printf '   %-*s : %s\n' "$lw" "Image ID" "$image_id"
@@ -100,9 +88,9 @@ _cinder_confirm_instance_active() {
     return 1
   }
 
-  attempts="$(_cinder_poll_positive_int "${CINDER_INSTANCE_ACTIVE_POLL_ATTEMPTS}" 60)"
-  interval="$(_cinder_poll_positive_int "$CINDER_POLL_INTERVAL" 5)"
-  max_sec=$(( attempts * interval ))
+  interval="$(_cb_poll_interval_sec)"
+  max_sec="${TIMEOUT_VM_ACTIVE:-300}"
+  attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
   _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
   cb_step_poll_progress_init
@@ -135,10 +123,10 @@ _cinder_confirm_instance_active() {
 # 스냅샷 available 폴링
 _cinder_poll_snapshot_until_available() {
   local snap_id="$1"
-  local max_attempts interval max_sec
-  max_attempts="$(_cinder_poll_positive_int "$CINDER_SNAPSHOT_POLL_ATTEMPTS" 120)"
-  interval="$(_cinder_poll_positive_int "$CINDER_POLL_INTERVAL" 5)"
-  max_sec=$((max_attempts * interval))
+  local interval max_sec max_attempts
+  interval="$(_cb_poll_interval_sec)"
+  max_sec="${TIMEOUT_SNAP_ACTIVE:-600}"
+  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
   local status="" _i elapsed=0
 
   echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기} (max ${max_sec}s)"
@@ -247,13 +235,12 @@ create_cinder_resources() {
 
   # 볼륨 ID 검증 후 available 폴링 (cb_step_poll_volume_until_status)
   _cinder_require_volume_available() {
-    local vid="$1" err_label="$2" attempts="${3:-}"
+    local vid="$1" err_label="$2"
     local interval max_sec rc
     [[ -z "$vid" || "$vid" == "null" ]] && { cb_step_fail_validate_here "${err_label} 없음"; return 1; }
 
-    attempts="$(_cinder_poll_positive_int "${attempts:-$CINDER_VOLUME_POLL_ATTEMPTS}" 24)"
-    interval="$(_cinder_poll_positive_int "$CINDER_POLL_INTERVAL" 5)"
-    max_sec=$((attempts * interval))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
 
     rc=0
     cb_step_poll_volume_until_status "$vid" "available" "$max_sec" "$interval" || rc=$?
@@ -280,7 +267,7 @@ create_cinder_resources() {
   # 이미지 ID 검증 후 active 폴링 (_cinder_poll_image_until_active + common 출력)
   _cinder_require_image_active() {
     local image_id="$1" err_label="$2"
-    local timeout="${TIMEOUT_SNAP_ACTIVE:-1800}"
+    local timeout="${TIMEOUT_IMAGE_ACTIVE:-1800}"
     [[ -z "$image_id" || "$image_id" == "null" ]] && { cb_step_fail_validate_here "${err_label} 없음"; return 1; }
 
     if _cinder_poll_image_until_active "$image_id"; then
@@ -312,9 +299,8 @@ create_cinder_resources() {
       return 1
     fi
 
-    max_attempts="$(_cinder_poll_positive_int "$CINDER_VOLUME_ATTACH_IN_USE_POLL_ATTEMPTS" 24)"
-    interval="$(_cinder_poll_positive_int "$CINDER_POLL_INTERVAL" 5)"
-    max_sec=$((max_attempts * interval))
+    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
 
     export CB_STEP_VOLUME_POLL_TITLE="연결 수락 · in-use 대기"
     cb_step_poll_volume_until_status "$vol_id" "in-use" "$max_sec" "$interval" || rc_poll=$?
@@ -581,7 +567,7 @@ create_cinder_resources() {
     fi
 
     # 멀티어태치 2차 연결: in-use 폴링 대신 1회 간격 후 상태만 확인
-    sleep "${CINDER_POLL_INTERVAL}"
+    sleep "$(_cb_poll_interval_sec)"
     local final_st
     final_st=$(_cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID")
     if [[ "$final_st" == "__NOT_FOUND__" ]]; then
@@ -1002,7 +988,7 @@ create_cinder_resources() {
 
   # 28. INT-CON-041 — QoS 볼륨 available 대기
   wait_qos_volume_available() {
-    _cinder_require_volume_available "$QOS_VOLUME_ID" "QOS_VOLUME_ID" 120
+    _cinder_require_volume_available "$QOS_VOLUME_ID" "QOS_VOLUME_ID"
   }
 
   # 29. INT-CON-041 — QoS용 DHCP 인스턴스 생성
@@ -1057,8 +1043,8 @@ create_cinder_resources() {
     fi
 
     batch_ids_csv="$CINDER_INSTANCE_ID1,$CINDER_INSTANCE_ID2,$CINDER_INSTANCE_ID,$QOS_INSTANCE_ID"
-    batch_timeout="${TIMEOUT_VM_ACTIVE:-600}"
-    interval="${CINDER_POLL_INTERVAL:-5}"
+    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
 
     cb_wait_resources_settled \
       "Cinder 인스턴스 4대" \
@@ -1335,7 +1321,7 @@ create_cinder_resources() {
 
   # 39. INT-CON-059 — OS 이미지 기반 볼륨 AVAILABLE 대기
   wait_cinder_os_image_volume_available() {
-    _cinder_require_volume_available "$CINDER_OS_IMAGE_VOLUME_ID" "CINDER_OS_IMAGE_VOLUME_ID" 120
+    _cinder_require_volume_available "$CINDER_OS_IMAGE_VOLUME_ID" "CINDER_OS_IMAGE_VOLUME_ID"
   }
 
   # 40. INT-CON-059 — 볼륨을 이미지로 업로드

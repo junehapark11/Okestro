@@ -27,16 +27,6 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 폴링 간격·시도 횟수 (환경변수로 덮어쓰기 가능; 0 이하는 기본값)
-_octavia_poll_positive_int() {
-  local val="${1:-}" default="${2:-1}"
-  [[ "$val" =~ ^[1-9][0-9]*$ ]] && printf '%s' "$val" || printf '%s' "$default"
-}
-
-OCTAVIA_POLL_INTERVAL="$(_octavia_poll_positive_int "${OCTAVIA_POLL_INTERVAL:-}" 5)"
-OCTAVIA_INSTANCE_ACTIVE_POLL_ATTEMPTS="$(_octavia_poll_positive_int "${OCTAVIA_INSTANCE_ACTIVE_POLL_ATTEMPTS:-}" 60)"
-OCTAVIA_LB_ACTIVE_POLL_ATTEMPTS="$(_octavia_poll_positive_int "${OCTAVIA_LB_ACTIVE_POLL_ATTEMPTS:-}" 60)"
-
 # Octavia 시나리오: try_step·tee 로그·ids.contrabass.env(단계 성공 시 append)
 create_octavia_resources() {
   local script_start_time="${1:-$(date +%s)}"
@@ -242,8 +232,8 @@ create_octavia_resources() {
     fi
 
     batch_ids_csv="$OCTAVIA_INSTANCE1_ID,$OCTAVIA_INSTANCE2_ID,$OCTAVIA_INSTANCE3_ID"
-    batch_timeout="${TIMEOUT_VM_ACTIVE:-600}"
-    interval="$(_octavia_poll_positive_int "$OCTAVIA_POLL_INTERVAL" 5)"
+    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
 
     cb_wait_resources_settled \
       "Octavia 인스턴스 3대" \
@@ -431,9 +421,9 @@ create_octavia_resources() {
       return 1
     }
 
-    attempts="$(_octavia_poll_positive_int "${OCTAVIA_LB_ACTIVE_POLL_ATTEMPTS}" 60)"
-    interval="$(_octavia_poll_positive_int "$OCTAVIA_POLL_INTERVAL" 5)"
-    max_sec=$(( attempts * interval ))
+    interval="$(_cb_poll_interval_sec)"
+    max_sec="${TIMEOUT_LB_ACTIVE:-300}"
+    attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
     if [[ "$visible" != "1" ]]; then
       st=$(_octavia_fetch_lb_status "$lb_id")
