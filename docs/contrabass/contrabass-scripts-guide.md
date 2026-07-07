@@ -289,12 +289,11 @@ CONTRABASS 3.0.4 AUTOMATION MENU >
   - 로컬 `config/certs/server.pfx` 파일을 Barbican에 업로드
   - Secret 생성 및 Secret ID/Ref 저장
   - 만료일 설정 (현재 시간 + 1년)
-- **Barbican 인스턴스 1 생성 (DHCP)**: SSL 로드밸런서 백엔드용 인스턴스 1
-- **Barbican 인스턴스 1 ACTIVE 대기**: 인스턴스 1이 준비될 때까지 대기
-- **Barbican 인스턴스 2 생성 (DHCP)**: SSL 로드밸런서 백엔드용 인스턴스 2
-- **Barbican 인스턴스 2 ACTIVE 대기**: 인스턴스 2가 준비될 때까지 대기
-- **인스턴스 IP 주소 조회**: 두 인스턴스의 IP 주소 확인
+- **Barbican 인스턴스 2대 일괄 생성 (DHCP)**: SSL LB 백엔드용 인스턴스 1·2
+- **Barbican 인스턴스 2대 ACTIVE 확인**: 일괄 settled poll 후 inst별 Status/Name/ID 확인 (Cinder 패턴)
+- **LB 생성 전 IP resolve**: 2대 IP 내부 조회 (try_step 없음)
 - **SSL 로드밸런서 생성 (TERMINATED_HTTPS)**: 
+  - monolithic POST 후 **ACTIVE poll 대기** (Octavia 임계치 LB와 동일 로그 형식)
   - 리스너 생성 (TERMINATED_HTTPS, 포트 443)
   - SSL 인증서 연결 (`defaultTlsContainerRef` 사용)
   - 풀 생성 (ROUND_ROBIN 알고리즘, HTTP 프로토콜)
