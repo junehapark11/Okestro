@@ -4,12 +4,13 @@
 export CEPH_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_ROOT="$(cd "$(dirname "$CEPH_SCRIPT_DIR")/.." && pwd)"
 CEPH_MENU_DIR="${CEPH_MENU_DIR:-$CEPH_SCRIPT_DIR/menu}"
+CEPH_SDS_CORE_DIR="${CEPH_SDS_CORE_DIR:-$CEPH_SCRIPT_DIR/core}"
 CEPH_CREATE_DIR="${CEPH_CREATE_DIR:-$CEPH_SCRIPT_DIR/create}"
 CEPH_DELETE_DIR="${CEPH_DELETE_DIR:-$CEPH_SCRIPT_DIR/delete}"
 LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
 CEPH_LIB="${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"
 
-export CEPH_ROOT PROJECT_ROOT="$CEPH_ROOT" CEPH_MENU_DIR CEPH_CREATE_DIR CEPH_DELETE_DIR
+export CEPH_ROOT PROJECT_ROOT="$CEPH_ROOT" CEPH_MENU_DIR CEPH_SDS_CORE_DIR CEPH_CREATE_DIR CEPH_DELETE_DIR
 CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 export CEPH_COMMON_DIR
 export TOKEN_ENV_FILE="$CEPH_ROOT/config/env.sh" ENV_FILE="$CEPH_ROOT/config/env.sh"
@@ -57,7 +58,7 @@ _ceph_require_provider() {
 _ceph_load_scenarios() {
   local f
   for f in \
-    "$CEPH_SCRIPT_DIR/ceph_common.sh" \
+    "$CEPH_SDS_CORE_DIR/ceph_common.sh" \
     "$CEPH_CREATE_DIR/ceph_create_management.sh" \
     "$CEPH_CREATE_DIR/ceph_create_cluster.sh" \
     "$CEPH_DELETE_DIR/ceph_delete_management.sh" \
@@ -66,7 +67,8 @@ _ceph_load_scenarios() {
     "$CEPH_DELETE_DIR/ceph_delete_block.sh" \
     "$CEPH_CREATE_DIR/ceph_create_object.sh" \
     "$CEPH_DELETE_DIR/ceph_delete_object.sh" \
-    "$CEPH_SCRIPT_DIR/ceph_file.sh"
+    "$CEPH_CREATE_DIR/ceph_create_file.sh" \
+    "$CEPH_DELETE_DIR/ceph_delete_file.sh"
   do
     # shellcheck source=/dev/null
     [[ -f "$f" ]] && source "$f" || true

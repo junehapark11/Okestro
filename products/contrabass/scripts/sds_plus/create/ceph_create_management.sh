@@ -1,5 +1,6 @@
 #!/bin/bash
-# CEPH (SDS+) Management 생성 — NFS·MDS (running·events fast-fail)
+# CEPH (SDS+) Management 생성 — NFS · MDS
+# POST 실패→ids 미저장 · POST 성공+running 실패→FAIL+ids 저장 · running PASS→PASS+ids 저장
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -8,29 +9,80 @@ CB_COMMON_DIR="${CB_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null
-  source "$CEPH_SCRIPT_ROOT/ceph_common.sh"
+  source "$CEPH_SCRIPT_ROOT/core/ceph_common.sh"
 fi
 if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-# TC 리포트 훅 (report/product-script/ceph) — 미존재 시 조용히 생략
 CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 
-CEPH_CREATE_TITLE_SERVICE="${CEPH_CREATE_TITLE_SERVICE:-Management 리소스 생성 (NFS, MDS)}"
+CEPH_CREATE_TITLE_SERVICE="${CEPH_CREATE_TITLE_SERVICE:-Management 리소스 생성}"
+CEPH_MGMT_RUNNING_FAIL_IDS_NOTE="${CEPH_MGMT_RUNNING_FAIL_IDS_NOTE:-서비스 객체는 생성되어 삭제 대상에 저장됨}"
 
-# NFS·MDS 생성 시나리오 (try_step 2단계)
+# cluster/service POST → running 대기 → PASS 시 ids 저장, running 실패 시에도 ids 저장
+_ceph_svc_create_one() {
+  local svc_type="$1" svc_id="$2" svc_name="$3" ids_var="$4" wait_label="$5"
+  local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
+  local resp rc msg
+
+  if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
+    -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
+    -d '{
+      "serviceSpec": {
+        "serviceType": "'"$svc_type"'",
+        "unmanaged": false,
+        "placement": {"count":"1"},
+        "serviceId": "'"$svc_id"'"
+      },
+      "serviceName": "'"$svc_name"'"
+    }'; then
+    cb_step_fail_after_safe_curl "$resp"
+    return 1
+  fi
+
+  rc=$(safe_jq '.returnCode // .status // empty' "$resp")
+  msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
+  if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+    return 1
+  fi
+
+  printf -v "$ids_var" '%s' "$svc_name"
+  cb_step_emit_create_result_kv "$tc" "$title" \
+    "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+    "ID" "$svc_id" "Name" "$svc_name"
+  echo ""
+
+  if ! ceph_wait_service_daemons_running "$svc_name" \
+      "${CEPH_SERVICE_RUNNING_WAIT_MAX:-${CEPH_MGMT_RUNNING_WAIT_MAX:-72}}" \
+      "${CEPH_MGMT_POST_READY_WAIT_SEC:-0}" \
+      "$wait_label"; then
+    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" \
+      _ceph_mgmt_ids_header_done "$ids_var"
+    export CEPH_SERVICE_RUNNING_FAIL_NOTE="$CEPH_MGMT_RUNNING_FAIL_IDS_NOTE"
+    ceph_fail_service_running_wait "$svc_name" "$wait_label"
+    unset CEPH_SERVICE_RUNNING_FAIL_NOTE
+    return 1
+  fi
+
+  ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" \
+    _ceph_mgmt_ids_header_done "$ids_var"
+  cb_step_pass_here
+}
+
+# Management 생성 시나리오 (try_step·요약·로그)
 create_service_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
   local TS prefix
-  local placement_json='{"count":"1"}'
   local NFS_SERVICE_ID NFS_SERVICE_NAME MDS_SERVICE_ID MDS_SERVICE_NAME
-  local _ceph_mgmt_ids_header_done=0
+
+  _ceph_mgmt_ids_header_done=0
 
   script_start_time=$(date +%s)
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
@@ -51,59 +103,17 @@ create_service_resources() {
     ceph_tc_report_begin management || return $?
   fi
 
-  # POST 1건 + running 대기 ($1=type $2=id $3=name $4=ids변수 $5=NFS|MDS)
-  _ceph_svc_create_one() {
-    local svc_type="$1" svc_id="$2" svc_name="$3" ids_var="$4" wait_label="$5"
-    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local resp rc msg
-
-    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
-      -X POST "$DOMAIN/cluster/service?provider=$PROVIDER_ID" \
-      -d '{
-      "serviceSpec": {
-        "serviceType": "'"$svc_type"'",
-        "unmanaged": false,
-        "placement": '"$placement_json"',
-        "serviceId": "'"$svc_id"'"
-      },
-      "serviceName": "'"$svc_name"'"
-    }'; then
-      cb_step_fail_after_safe_curl "$resp"
-      return 1
-    fi
-
-    rc=$(safe_jq '.returnCode // .status // empty' "$resp")
-    msg=$(safe_jq '.returnMessage // .message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    printf -v "$ids_var" '%s' "$svc_name"
-    cb_step_emit_create_result_kv "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "ID" "$svc_id" "Name" "$svc_name"
-
-    if ! ceph_wait_service_daemons_running "$svc_name" \
-        "${CEPH_SERVICE_RUNNING_WAIT_MAX:-${CEPH_MGMT_RUNNING_WAIT_MAX:-72}}" \
-        "${CEPH_MGMT_POST_READY_WAIT_SEC:-0}" \
-        "$wait_label"; then
-      ceph_fail_service_running_wait "$svc_name" "$wait_label"
-      return 1
-    fi
-
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" \
-      _ceph_mgmt_ids_header_done "$ids_var"
-    cb_step_pass_here
-  }
+  export CEPH_SERVICE_POLL_LINE_MIN_INTERVAL="${CEPH_SERVICE_POLL_LINE_MIN_INTERVAL:-30}"
+  export CEPH_MGMT_POLL_LINE_MIN_INTERVAL="${CEPH_MGMT_POLL_LINE_MIN_INTERVAL:-30}"
+  export CEPH_SERVICE_RUNNING_FAIL_HINT="${CEPH_SERVICE_RUNNING_FAIL_HINT:-$(ceph_management_create_verify_fail_hint)}"
 
   echo "▶ ${CEPH_CREATE_TITLE_SERVICE} — ceph_create_management.sh"
   ui_divider thick
   echo ""
 
-  try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - NFS 서비스 생성" _ceph_svc_create_one \
+  try_step "INT-CEPH-023" "서비스 조회 및 관리 - NFS 서비스 생성" _ceph_svc_create_one \
     nfs "$NFS_SERVICE_ID" "$NFS_SERVICE_NAME" MGMT_NFS_SERVICE_NAME NFS
-  try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - MDS 서비스 생성" _ceph_svc_create_one \
+  try_step "INT-CEPH-023" "서비스 조회 및 관리 - MDS 서비스 생성" _ceph_svc_create_one \
     mds "$MDS_SERVICE_ID" "$MDS_SERVICE_NAME" MGMT_MDS_SERVICE_NAME MDS
 
   if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
@@ -111,9 +121,6 @@ create_service_resources() {
   fi
   cb_step_emit_summary "$script_start_time" "$run_started_compact" "$CEPH_CREATE_TITLE_SERVICE" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
-  if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
-    ceph_tc_report_finish
-  fi
   ceph_step_log_end
 
   [[ $fail -eq 0 ]]

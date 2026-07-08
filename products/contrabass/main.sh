@@ -509,7 +509,7 @@ _run_ceph_select_wizard() {
   # shellcheck source=/dev/null
   source "$CB_MENU_DIR/cb_select_http.inc.sh"
   # shellcheck source=/dev/null
-  source "$PROJECT_ROOT/scripts/sds_plus/ceph_select_provider.sh"
+  source "$PROJECT_ROOT/scripts/sds_plus/menu/ceph_select_provider.sh"
 
   local pvr=0 prefix_rc=0
   while true; do
@@ -755,10 +755,10 @@ while true; do
       ui_divider thin
       echo ""
       echo "📋 설정 항목"
+      echo "   ※ 권장: [1] → [2] 순서로 설정"
+      echo ""
       echo -e "  ${CYAN}[1]${NC} 연결/인증 설정"
       echo -e "  ${CYAN}[2]${NC} 테스트 환경 설정"
-      echo ""
-      echo "  (필요 시)"
       echo -e "  ${CYAN}[3]${NC} 환경변수 수동 설정"
       echo ""
       echo "🚀 진행"

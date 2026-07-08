@@ -1,0 +1,6 @@
+automation_id	tc_id	tc_name
+AT-CEPH-FIL-006	INT-CEPH-025	CephFS 스냅샷 복제 삭제 (DELETE)
+AT-CEPH-FIL-007	INT-CEPH-025	CephFS 스냅샷 삭제 (DELETE)
+AT-CEPH-FIL-008	INT-CEPH-025	CephFS 서브볼륨 삭제 (DELETE)
+AT-CEPH-FIL-009	INT-CEPH-025	CephFS 서브볼륨 그룹 삭제 (DELETE)
+AT-CEPH-FIL-010	INT-CEPH-025	CephFS 파일시스템 삭제 (DELETE)

@@ -1,7 +1,7 @@
 # Contrabass 3.0.4 Automation Script
 
 > **통합 API 자동화 테스트 도구**  
-> Contrabass 3.0.4, BF 3.0.4, CEPH (SDS+) 서비스 자동화 테스트를 지원합니다.
+> Contrabass 3.0.4, CEPH (SDS+) 서비스 자동화 테스트를 지원합니다.
 
 ## 📋 목차
 
@@ -18,13 +18,12 @@
 
 ## 🎯 개요
 
-이 프로젝트는 **Contrabass 3.0.4**, **BF 3.0.4**, **CEPH (SDS+)** 서비스의 API 자동화 테스트를 위한 통합 스크립트입니다.
+이 프로젝트는 **Contrabass 3.0.4**, **CEPH (SDS+)** 서비스의 API 자동화 테스트를 위한 통합 스크립트입니다.
 
 ### 지원 모듈
 
 1. **Contrabass 3.0.4** - OpenStack 서비스 자동화 테스트
-2. **BF 3.0.4** - BootFactory 기능 테스트
-3. **CEPH (SDS+)** - Ceph 스토리지 서비스 테스트
+2. **CEPH (SDS+)** - Ceph 스토리지 서비스 테스트
 
 ### 주요 특징
 
@@ -43,8 +42,7 @@
 ```bash
 API AUTOMATION MENU >
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
- 2) BF 3.0.4 (기능 테스트)
- 3) CEPH (SDS+) (스토리지 테스트)
+ 2) CEPH (SDS+) (스토리지 테스트)
  0) Exit TEST
 ```
 
@@ -85,9 +83,6 @@ contrabass-3.0.4-automation/
 │   │   └── ...
 │   ├── cb_token_refresh.sh           # 토큰 관리
 │   └── cb_common.sh                  # 공통 함수
-├── scripts/bf_3.0.4.23/                     # BF 3.0.4 스크립트
-│   ├── bf_main.sh                    # BF 메인 스크립트
-│   └── ...                           # BF 관련 스크립트
 ├── scripts/sds_plus/                    # CEPH (SDS+) 스크립트
 │   ├── ceph_main.sh                  # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh               # Cluster/Pool 관리
@@ -242,56 +237,7 @@ CONTRABASS 3.0.4 TEST MENU >
 
 ---
 
-### 2. BF 3.0.4
-
-BootFactory 기능 테스트 모듈입니다.
-
-#### 주요 기능
-
-**Create Resources 실행 시 포함되는 테스트 (총 22단계):**
-
-1. **인증 및 기본 정보**
-   - 관리자 로그인 확인
-   - 마이페이지 조회
-   - 시작 화면 설정 저장 및 반영 확인
-
-2. **솔루션 및 연결 관리**
-   - CONTRABASS 연결 관리 확인
-   - 설치된 솔루션 정보 조회
-
-3. **계정 관리**
-   - 계정 목록 조회
-   - 계정 상세 조회
-
-4. **역할(Role) 관리**
-   - 역할 목록 조회
-   - 역할 상세 조회
-   - 역할명 중복 확인
-   - 역할 생성 (admin, user)
-   - 역할 수정
-   - 역할 부여 및 회수
-   - 해당 역할을 가진 계정 목록 조회
-
-5. **로그 및 알림**
-   - 감사로그 조회 (info 키워드, 10개)
-   - 최근 접속 로그 조회 (최근 10개)
-   - 최근 알림 조회 (최근 10개)
-   - 실시간 알림 끄기
-
-#### 메뉴 구조
-
-```bash
-▶ MAIN MENU > BF 3.0.4.23 TEST
- 1) Create Resources (기능 테스트 실행)
- 2) Back
- 0) Exit Test
-```
-
-**Create Resources 선택 시** 22단계의 자동화 테스트가 실행됩니다.
-
----
-
-### 3. CEPH (SDS+)
+### 2. CEPH (SDS+)
 
 Ceph 스토리지 서비스 테스트 모듈입니다.
 

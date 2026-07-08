@@ -4,7 +4,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/../contrabass/menu/cb_select_http.inc.sh"
+source "$SCRIPT_DIR/../../contrabass/menu/cb_select_http.inc.sh"
 
 # 공급자 목록 표시·선택, CEPH_PROVIDER_ID·CEPH_PROVIDER_NAME export (선행: cb_common → JQ_CMD·env)
 select_ceph_provider() {

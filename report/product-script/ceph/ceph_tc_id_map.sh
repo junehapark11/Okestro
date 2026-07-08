@@ -56,7 +56,7 @@ _ceph_tc_lookup_scan_file() {
   return 1
 }
 
-# $1=tc_id $2=step_title — ceph 레지스트리 TSV(management·cluster·block) 순서대로 조회
+# $1=tc_id $2=step_title — ceph 레지스트리 TSV(도메인 create → delete) 순서대로 조회
 cb_tc_lookup_step() {
   CB_TC_LOOKUP_AT=""
   CB_TC_LOOKUP_TC_ID=""
@@ -75,7 +75,18 @@ cb_tc_lookup_step() {
   else
     local regdir
     regdir="$(_ceph_tc_registry_dir)" || return 1
-    maps=("$regdir/management_auto_mat.tsv" "$regdir/cluster_auto_mat.tsv" "$regdir/block_auto_mat.tsv")
+    maps=(
+      "$regdir/management_auto_mat.tsv"
+      "$regdir/cluster_auto_mat.tsv"
+      "$regdir/block_auto_mat.tsv"
+      "$regdir/file_auto_mat.tsv"
+      "$regdir/object_auto_mat.tsv"
+      "$regdir/management_delete_auto_mat.tsv"
+      "$regdir/cluster_delete_auto_mat.tsv"
+      "$regdir/block_delete_auto_mat.tsv"
+      "$regdir/file_delete_auto_mat.tsv"
+      "$regdir/object_delete_auto_mat.tsv"
+    )
   fi
 
   local map

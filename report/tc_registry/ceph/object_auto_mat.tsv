@@ -1,0 +1,5 @@
+automation_id	tc_id	tc_name
+AT-CEPH-OBJ-001	INT-CEPH-013	RGW 사용자 생성 (POST)
+AT-CEPH-OBJ-002	INT-CEPH-013	RGW 역할 생성 (POST)
+AT-CEPH-OBJ-003	INT-CEPH-014	RGW 버킷 생성 (POST)
+AT-CEPH-OBJ-004	INT-CEPH-014	RGW 버킷 Lifecycle 설정 (POST)

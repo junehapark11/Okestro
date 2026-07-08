@@ -8,7 +8,7 @@ CB_COMMON_DIR="${CB_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null
-  source "$CEPH_SCRIPT_ROOT/ceph_common.sh"
+  source "$CEPH_SCRIPT_ROOT/core/ceph_common.sh"
 fi
 if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   # shellcheck source=/dev/null
@@ -279,8 +279,8 @@ delete_service_resources() {
   cb_ids_print_delete_target_block "Management 블록" "$CEPH_IDS_SECTION_MARKER_MANAGEMENT" \
     "${CEPH_IDS_FILE:-${IDS_FILE:-}}"
 
-  try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - MDS 서비스 삭제" _ceph_svc_delete_one MGMT_MDS_SERVICE_NAME
-  try_step "INT-CEPH-001" "[관리] 서비스 조회 및 관리 - NFS 서비스 삭제" _ceph_svc_delete_one MGMT_NFS_SERVICE_NAME
+  try_step "INT-CEPH-025" "[관리] 서비스 조회 및 관리 - MDS 서비스 삭제" _ceph_svc_delete_one MGMT_MDS_SERVICE_NAME
+  try_step "INT-CEPH-025" "[관리] 서비스 조회 및 관리 - NFS 서비스 삭제" _ceph_svc_delete_one MGMT_NFS_SERVICE_NAME
 
   if declare -F ceph_tc_report_finish >/dev/null 2>&1; then
     ceph_tc_report_finish

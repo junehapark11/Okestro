@@ -3,20 +3,18 @@
 ## 📋 프로젝트 개요
 
 **프로젝트명**: API 자동화 테스트 통합 스크립트  
-**목적**: Contrabass 3.0.4, BF 3.0.4.23, CEPH (SDS+) 서비스의 API 자동화 테스트  
+**목적**: Contrabass 3.0.4, CEPH (SDS+) 서비스의 API 자동화 테스트  
 **최종 업데이트**: 2026년 2월 4일
 
 ### 지원 모듈
 
 1. **Contrabass 3.0.4** – OpenStack 서비스 자동화 테스트 (Nova, Cinder, Keystone, Swift, Octavia, Barbican 등)
-2. **BF 3.0.4.23** – BootFactory 기능 테스트
-3. **CEPH (SDS+)** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Service)
+2. **CEPH (SDS+)** – Ceph 스토리지 서비스 테스트 (Cluster, RBD, RGW, CephFS, Service)
 
 ### 최근 변경 사항 (2026-02)
 
 - 스크립트 이름 통일: `cb_1_create.sh` → `cb_create_menu.sh`, `cb_3_delete_all.sh` → `cb_delete_all.sh`
-- 미사용 스크립트 제거: `cb_2_delete.sh` 삭제
-- BF 모듈 버전: `BF_3.0.4.33` → `scripts/bf_3.0.4.23` (디렉터리·문서 반영)
+- 미사용 스크립트 제거: `cb_2_delete.sh` 삭제, `scripts/bf_3.0.4.23/` (BF 테스트 모듈) 삭제
 - 공통 환경 설정: `config/env.sh`, `config/env.sh.template` 기준으로 통합
 
 ---
@@ -62,8 +60,6 @@ contrabass-3.0.4-automation/
 │   ├── cb_select_image.sh            # 이미지 선택
 │   └── docs/
 │       └── contrabass-scripts-guide.md   # Contrabass 모듈 문서
-├── scripts/bf_3.0.4.23/                     # BF 3.0.4.23 스크립트
-│   └── bf_main.sh                   # BF 메인 스크립트
 ├── scripts/sds_plus/                   # CEPH (SDS+) 스크립트
 │   ├── ceph_main.sh                 # Ceph 메인 메뉴
 │   ├── ceph_cluster.sh              # Cluster/Pool 관리
@@ -87,8 +83,7 @@ contrabass-3.0.4-automation/
 ```text
 API AUTOMATION MENU >
  1) CONTRABASS 3.0.4 (자동 토큰 관리)
- 2) BF 3.0.4 (기능 테스트)
- 3) CEPH (SDS+) (스토리지 테스트)
+ 2) CEPH (SDS+) (스토리지 테스트)
  0) Exit TEST
 ```
 

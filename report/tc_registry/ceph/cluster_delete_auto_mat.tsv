@@ -1,0 +1,4 @@
+automation_id	tc_id	tc_name
+AT-CEPH-CLU-004	INT-CEPH-025	Erasure Pool 삭제 (DELETE)
+AT-CEPH-CLU-005	INT-CEPH-025	EC Profile 삭제 (DELETE)
+AT-CEPH-CLU-006	INT-CEPH-025	Replicated Pool 삭제 (DELETE)

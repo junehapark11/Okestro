@@ -1,8 +1,9 @@
 #!/bin/bash
 # CEPH (SDS+) 공통 함수/설정
 
-SCRIPT_DIR="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+_SDS_PLUS_ROOT="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SCRIPT_DIR="$_SDS_PLUS_ROOT"
+CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$(cd "$_SDS_PLUS_ROOT/../common" 2>/dev/null && pwd)}"
 export CEPH_COMMON_DIR
 
 if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
@@ -11,8 +12,8 @@ if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
 fi
 export CEPH_COMMON_LOADED="true"
 
-# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 계산 (scripts/sds_plus 하위이므로 프로젝트 루트는 두 단계 상위)
-_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$SCRIPT_DIR")")}"
+# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 sds_plus/core 기준으로 sds_plus 루트 계산
+_ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$_SDS_PLUS_ROOT")")}"
 # automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
 ENV_FILE="$_ROOT/config/env.sh"
@@ -46,21 +47,19 @@ IDS_FILE="$CEPH_IDS_FILE"
 export CEPH_IDS_FILE IDS_FILE
 
 # ids.ceph.env 섹션 마커 (cb_step_common awk: 구분선 + "# {marker} {timestamp}")
-CEPH_IDS_SECTION_MARKER_PROVIDER='Provider 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_MANAGEMENT='Management 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_CLUSTER='Cluster 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_BLOCK='Block 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_OBJECT='Object 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_FILE='File 리소스 (단계 성공 시 기록)'
 CEPH_IDS_ALL_MARKERS=(
-  "$CEPH_IDS_SECTION_MARKER_PROVIDER"
   "$CEPH_IDS_SECTION_MARKER_MANAGEMENT"
   "$CEPH_IDS_SECTION_MARKER_CLUSTER"
   "$CEPH_IDS_SECTION_MARKER_BLOCK"
   "$CEPH_IDS_SECTION_MARKER_OBJECT"
   "$CEPH_IDS_SECTION_MARKER_FILE"
 )
-export CEPH_IDS_SECTION_MARKER_PROVIDER CEPH_IDS_SECTION_MARKER_MANAGEMENT
+export CEPH_IDS_SECTION_MARKER_MANAGEMENT
 export CEPH_IDS_SECTION_MARKER_CLUSTER CEPH_IDS_SECTION_MARKER_BLOCK
 export CEPH_IDS_SECTION_MARKER_OBJECT CEPH_IDS_SECTION_MARKER_FILE
 
@@ -143,15 +142,27 @@ else
   safe_jq() { echo "$2" | $JQ_CMD -r "$1" 2>/dev/null || echo ""; }
 fi
 
-_SCRIPTS_COMMON="${CEPH_COMMON_DIR:-$(cd "$SCRIPT_DIR/../common" 2>/dev/null && pwd)}"
+_SCRIPTS_COMMON="${CEPH_COMMON_DIR:-$(cd "$_SDS_PLUS_ROOT/../common" 2>/dev/null && pwd)}"
 if ! declare -f cb_ids_source_latest_section &>/dev/null; then
   # shellcheck source=/dev/null
   [[ -f "$_SCRIPTS_COMMON/cb_step_common.sh" ]] && source "$_SCRIPTS_COMMON/cb_step_common.sh"
 fi
 unset _SCRIPTS_COMMON
 
+# CURL_OPTS에 connect/max-time 적용 (미설정 시 API 무응답 hang 방지)
+_ceph_curl_apply_timeouts() {
+  local opt conn max
+  for opt in "${CURL_OPTS[@]}"; do
+    [[ "$opt" == --max-time || "$opt" == --max-time=* ]] && return 0
+  done
+  conn="${CEPH_CURL_CONNECT_TIMEOUT:-10}"
+  max="${CEPH_CURL_MAX_TIME:-60}"
+  CURL_OPTS=(--connect-timeout "$conn" --max-time "$max" "${CURL_OPTS[@]}")
+}
+
 # build_curl_opts 후 CMP 세션 헤더까지 갱신. 토큰 갱신 직후에도 호출 권장.
 ceph_http_prepare() {
+  declare -f ceph_apply_runtime_provider_alias &>/dev/null && ceph_apply_runtime_provider_alias
   if declare -f build_curl_opts &>/dev/null; then
     build_curl_opts
     declare -f http_append_cmp_session_headers &>/dev/null && http_append_cmp_session_headers
@@ -173,6 +184,7 @@ ceph_http_prepare() {
       [[ -n "$session_id" ]] && CURL_OPTS+=(-H "X-Session-Id: $session_id")
     fi
   fi
+  _ceph_curl_apply_timeouts
 }
 
 # GET …/cluster/host?provider=… (전체). Bearer 또는 Cookie (build_curl_opts + 세션 헤더 정책)

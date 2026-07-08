@@ -1,15 +1,16 @@
-# Contrabass 단계 리포트 공통 — PASS/FAIL/SKIP, curl·폴링, 삭제 배치(DELETE/PUT).
-# 선행: cb_step_common.sh(safe_jq), lib/http.sh(safe_curl), cb_try_step.inc.sh(try_step).
+# Contrabass 시나리오 단계 리포트 — PASS/FAIL/SKIP, safe_curl, 폴링, 삭제 배치.
 
-# Poll interval (seconds) — fixed; max wait tuned via TIMEOUT_* in config/env.sh
+# 폴링 기본 간격·연결 타임아웃(초)
 CB_POLL_INTERVAL_SEC=5
 CB_STATUS_POLL_CONNECT_TIMEOUT_SEC=15
 CB_STATUS_POLL_MAX_TIME_SEC=45
 
+# CB_POLL_INTERVAL_SEC 값 반환
 _cb_poll_interval_sec() {
   printf '%s' "${CB_POLL_INTERVAL_SEC:-5}"
 }
 
+# 총 대기 시간(초)을 폴링 시도 횟수로 변환
 _cb_timeout_to_poll_attempts() {
   local timeout_sec="${1:-300}"
   local interval_sec="${2:-$(_cb_poll_interval_sec)}"
@@ -17,7 +18,7 @@ _cb_timeout_to_poll_attempts() {
   printf '%s' $(( (timeout_sec + interval_sec - 1) / interval_sec ))
 }
 
-# tc_id·title → "tc | automation_id | title" (레지스트리 조회 불가 시 automation_id=-)
+# PASS/FAIL/SKIP 라벨용 "tc | automation_id | title" 문자열 생성
 _cb_step_status_line_suffix() {
   local tc="$1" title="$2"
   local at="-"
@@ -27,7 +28,7 @@ _cb_step_status_line_suffix() {
   printf '%s | %s | %s' "$tc" "$at" "$title"
 }
 
-# 오류 KV → TC 리포트 note 한 줄 (tc_report_append_raw · CSV Note 컬럼용).
+# 오류 KV 쌍을 TC 리포트 note 한 줄로 변환
 _cb_step_format_fail_note_from_pairs() {
   local note="" k v val
   while (($# >= 2)); do
@@ -52,8 +53,7 @@ _cb_step_format_fail_note_from_pairs() {
   printf '%s' "$note"
 }
 
-# stderr KV 블록(CB_STEP_ERROR_*) 출력 후 ❌ FAIL 한 줄 (resp=$(…) 실패에도 표시).
-# CB_STEP_ERROR_EMIT_STDOUT=1 — stdout 출력 (폴링 로그 직후 순서 유지용).
+# 오류 KV 블록 출력 후 FAIL 라인 표시 (CB_STEP_ERROR_EMIT_STDOUT=1 시 stdout)
 _cb_step_emit_error_pairs_then_fail() {
   local tc="$1" title="$2"
   shift 2
@@ -79,7 +79,7 @@ _cb_step_emit_error_pairs_then_fail() {
   echo "❌ FAIL | $(_cb_step_status_line_suffix "$tc" "$title")" >&$_fd
 }
 
-# HTTP 상태 코드 → Cause 한글 (비2xx·연결 실패).
+# HTTP 상태 코드를 한글 Cause 문구로 변환
 _cb_step_cause_from_http() {
   local http="${1:-}"
 
@@ -112,7 +112,7 @@ _cb_step_cause_from_http() {
   esac
 }
 
-# returnCode·플랫폼 코드 → Cause 한글 (2xx 본문 오류).
+# returnCode·플랫폼 코드를 한글 Cause 문구로 변환
 _cb_step_cause_from_return_code() {
   local rc="${1:-}"
   local n=""
@@ -161,7 +161,7 @@ _cb_step_cause_from_return_code() {
   printf '%s' 'API 응답 오류'
 }
 
-# HTTP·returnCode·returnMessage 종합 Cause (메시지가 더 구체적이면 우선).
+# HTTP·returnCode·message를 종합해 Cause 문구 결정
 _cb_step_cause_from_api_error() {
   local http="${1:-?}" rc="${2:-}" msg="${3:-}"
   local msg_lc=""
@@ -186,10 +186,15 @@ _cb_step_cause_from_api_error() {
     return 0
   fi
 
+  if [[ "$http" =~ ^5[0-9]{2}$ ]]; then
+    printf '%s' 'API 응답 오류'
+    return 0
+  fi
+
   _cb_step_cause_from_http "$http"
 }
 
-# 플랫폼 returnCode 표시/판정용 — user:uuid::500 → 500 (순수 숫자·COMMON_* 등은 유지)
+# returnCode 정규화 (user:uuid::500 → 500, COMMON_* 등은 유지)
 cb_step_normalize_return_code() {
   local rc="${1:-}"
 
@@ -203,7 +208,7 @@ cb_step_normalize_return_code() {
   printf '%s' "$rc"
 }
 
-# 배치/일반 JSON 응답에서 오류 메시지 한 줄 추출.
+# API JSON 응답에서 오류 메시지 한 줄 추출
 _cb_step_batch_message() {
   local _m
   _m=$(safe_jq '.data.errorMessageList[0] // .data.message // .returnMessage // .message // empty' "${1:-}")
@@ -211,7 +216,7 @@ _cb_step_batch_message() {
   printf '%s' "$_m"
 }
 
-# 삭제 응답이 «대상 없음»(404·COMMON_NOT_FOUND 등)이면 0.
+# 삭제 응답이 대상 없음(404·COMMON_NOT_FOUND 등)이면 0
 _cb_step_response_is_resource_not_found() {
   local http="${1:-}" resp="${2:-}"
   local code biz_status data_msg ret_msg combined
@@ -246,7 +251,7 @@ _cb_step_response_is_resource_not_found() {
   return 1
 }
 
-# not-found Note용 — «id : Type id …» 등 플랫폼 메시지 중복 식별자 정리.
+# not-found SKIP Note용 메시지 중복·식별자 정리
 _cb_step_simplify_not_found_note() {
   local msg="${1:-}"
   local prefix rest
@@ -254,7 +259,6 @@ _cb_step_simplify_not_found_note() {
   msg=$(printf '%s' "$msg" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
   [[ -z "$msg" ]] && return 0
 
-  # 배치 errorMessageList: «실패 ID : 상세» — 상세에 동일 ID·이름이 있으면 상세만 사용.
   if [[ "$msg" =~ ^([^:]+)[[:space:]]*:[[:space:]]*(.+)$ ]]; then
     prefix="${BASH_REMATCH[1]}"
     prefix="${prefix#"${prefix%%[![:space:]]*}"}"
@@ -266,7 +270,6 @@ _cb_step_simplify_not_found_note() {
     fi
   fi
 
-  # «Type UUID …»·«Keypair name not found» — 유형만 남기고 식별자 제거.
   msg=$(printf '%s' "$msg" | sed -E \
     -e 's/(Group type|Volume type|Security group|Group|Flavor|Port|Subnet|Network|Router) [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\1/g' \
     -e 's/Keypair[[:space:]]+[^[:space:]]+[[:space:]]+not[[:space:]]+found/Keypair not found/g' \
@@ -275,7 +278,7 @@ _cb_step_simplify_not_found_note() {
   printf '%s' "$msg"
 }
 
-# 삭제 단계: 대상 없음이면 SKIP 출력 후 0 (ids 정리 등 호출부 후속 처리용).
+# 삭제 대상 없음이면 SKIP 출력 후 0 (호출부에서 ids 정리 등 후속 처리)
 _cb_delete_skip_if_resource_not_found() {
   local http="${1:-}" resp="${2:-}"
   local _msg="" _i=0
@@ -307,18 +310,13 @@ _cb_delete_skip_if_resource_not_found() {
   return 0
 }
 
-# stderr에 HTTP 응답 본문을 이미 덤프했는지 (오류 정보 KV 중복 방지).
+# stderr에 HTTP/JSON 응답을 이미 덤프했는지 확인 (오류 KV 중복 방지)
 _cb_step_http_response_stderr_dumped() {
   [[ "${CB_STEP_HTTP_RESPONSE_STDERR_DUMPED:-}" == "1" ]] || \
     [[ "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" == "1" ]]
 }
 
-# stderr에 JSON 응답을 이미 덤프했는지 (FAIL의 response 중복 방지).
-_cb_step_http_json_stderr_dumped() {
-  [[ "${CB_STEP_HTTP_JSON_STDERR_DUMPED:-}" == "1" ]]
-}
-
-# 배치 본문(failedCount·returnCode)으로 FAIL을 출력했으면 0.
+# 배치 응답 본문에서 FAIL을 출력했으면 0
 _cb_step_fail_from_batch_body_if_any() {
   local http="${1:-?}" resp="${2:-}"
   [[ -n "$resp" ]] || return 1
@@ -345,7 +343,7 @@ _cb_step_fail_from_batch_body_if_any() {
   return 1
 }
 
-# 비2xx 시 stderr에 응답 일부·curl stderr 출력 (JSON이면 CB_STEP_HTTP_JSON_STDERR_DUMPED=1).
+# 비2xx 시 stderr에 응답 본문·curl 오류 출력
 _cb_step_http_stderr_dump_failure() {
   [[ "${CB_STEP_SERVER_POLL_QUIET:-}" == "1" ]] && return 0
   local desc="$1" http_code="$2" http_body="$3" curl_stderr="${4:-}"
@@ -373,7 +371,7 @@ _cb_step_http_stderr_dump_failure() {
   fi
 }
 
-# 마지막 curl HTTP 코드를 SAFE_CURL_HTTP_CODE·파일·PPID 캐시에 저장.
+# SAFE_CURL_HTTP_CODE를 변수·파일·PPID 캐시에 저장
 _cb_step_persist_http_code() {
   local code="${1:-}"
   if [[ -n "${SAFE_CURL_HTTP_CODE_FILE:-}" ]]; then
@@ -383,7 +381,7 @@ _cb_step_persist_http_code() {
   printf '%s' "$code" >"${SAFE_CURL_HTTP_CODE_CACHE:-${TMPDIR:-/tmp}/.safe_curl_http_${PPID}}" 2>/dev/null || true
 }
 
-# 비2xx: 배치 본문 FAIL 우선, 없으면 HTTP Cause FAIL.
+# 비2xx 응답 FAIL — 배치 본문 우선, 없으면 HTTP Cause
 _cb_step_http_curl_non2xx_fail() {
   local http="${1:-?}" resp="${2:-}"
   if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
@@ -397,7 +395,7 @@ _cb_step_http_curl_non2xx_fail() {
   return 1
 }
 
-# safe_curl / cb_step_safe_curl_into 실패 직후 통합 FAIL 처리.
+# cb_step_safe_curl_into 실패 직후 통합 FAIL 처리
 cb_step_fail_after_safe_curl() {
   local resp="${1:-}"
   local _http="${SAFE_CURL_HTTP_CODE:-}"
@@ -408,29 +406,11 @@ cb_step_fail_after_safe_curl() {
   _cb_step_http_curl_non2xx_fail "${_http:-?}" "$resp"
 }
 
-# cb_step_fail_after_safe_curl 별칭 (선택: 응답 본문).
-cb_step_fail_http_after_safe_curl() {
-  cb_step_fail_after_safe_curl "${1:-}"
-}
-
-# try_step용 safe_curl — 실패는 stderr FAIL, 성공 본문만 stdout.
-cb_step_safe_curl() {
-  local desc="$1"
-  shift
-  local resp
-  resp=$(safe_curl "$desc" "$@") || {
-    cb_step_fail_after_safe_curl "$resp"
-    return 1
-  }
-  printf '%s' "$resp"
-  return 0
-}
-
-# HTTP transport 실패 FAIL (stderr 응답 덤프 시 HTTP·response 필드 생략).
+# HTTP 전송 실패 FAIL (stderr 덤프 시 response 필드 생략)
 cb_step_fail_http() {
   local tc="$1" title="$2" http="${3:-?}" note="${4:-}"
   local _cause _pairs
-  _cause=$(_cb_step_cause_from_http "$http")
+  _cause=$(_cb_step_cause_from_api_error "$http" "" "$note")
   if _cb_step_http_response_stderr_dumped; then
     _pairs=( "Cause" "$_cause" )
   else
@@ -441,7 +421,7 @@ cb_step_fail_http() {
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${_pairs[@]}"
 }
 
-# HTTP 2xx이나 returnCode/비즈니스 오류 FAIL.
+# HTTP 2xx이나 returnCode·비즈니스 오류 FAIL
 cb_step_fail_return_code() {
   local tc="$1" title="$2" http="$3" rc="$4" msg="$5"
   local body="${msg:-}" _cause _pairs _rc_disp
@@ -463,7 +443,7 @@ cb_step_fail_return_code() {
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${_pairs[@]}"
 }
 
-# «키: 값»·무콜론 인자를 stderr 오류 KV 블록으로 변환 (내부).
+# FAIL 인자를 오류 KV 블록으로 변환해 출력
 _cb_step_fail_split_kv_lines() {
   local tc="$1" title="$2" first_reason="$3"
   shift 3
@@ -474,7 +454,6 @@ _cb_step_fail_split_kv_lines() {
     if [[ "$line" == *:* ]]; then
       k=$(printf '%s' "${line%%:*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
       v=$(printf '%s' "${line#*:}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-      # «Label: value» 한 줄만 분리 (0.0.0.0:2049 등 값 내 콜론은 plain KV 쌍으로 유지)
       if [[ "$k" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
         ck+=("$k")
         cv+=("$v")
@@ -503,21 +482,21 @@ _cb_step_fail_split_kv_lines() {
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${pairs[@]}"
 }
 
-# 사전/결과 검증 실패 FAIL.
+# 검증 실패 FAIL 출력
 cb_step_fail_validate() {
   local tc="$1" title="$2"
   shift 2
   _cb_step_fail_split_kv_lines "$tc" "$title" "검증 실패" "$@"
 }
 
-# 지정 사유(Cause)와 추가 KV로 FAIL.
+# 지정 Cause와 KV로 FAIL 출력
 cb_step_fail_reason() {
   local tc="$1" title="$2" reason="$3"
   shift 3
   _cb_step_fail_split_kv_lines "$tc" "$title" "$reason" "$@"
 }
 
-# 단계 ✅ PASS(stdout) 및 선택 상세 줄.
+# 단계 PASS 출력 (선택 상세 줄 포함)
 cb_step_pass() {
   local tc="$1" title="$2"
   shift 2
@@ -537,7 +516,7 @@ cb_step_pass() {
   done
 }
 
-# 리소스 없음 등 단계 SKIP — try_step이 CB_TRY_STEP_IS_SKIP 설정·skip++ (stdout, tee 로그 포함).
+# 단계 SKIP 출력 (try_step skip 카운트 연동)
 cb_step_skip() {
   local tc="$1" title="$2"
   shift 2
@@ -557,7 +536,7 @@ cb_step_skip() {
   echo "⚠️ SKIP | $(_cb_step_status_line_suffix "$tc" "$title")"
 }
 
-# stdout KV 블록만 출력 (PASS/FAIL 없음).
+# stdout에 KV 블록만 출력 (PASS/FAIL 없음)
 _cb_step_emit_kv_block() {
   local hdr="$1"
   local -i _w="$2"
@@ -567,10 +546,10 @@ _cb_step_emit_kv_block() {
     printf '   %-*s : %s\n' "$_w" "$1" "$2"
     shift 2
   done
-  echo ""
+  [[ "${CB_STEP_KV_NO_TRAILING_BLANK:-}" != "1" ]] && echo ""
 }
 
-# stdout KV 블록 출력 후 PASS (생성/삭제/확인 공통 내부).
+# KV 블록 출력 후 PASS
 _cb_step_emit_kv_block_then_pass() {
   local tc="$1" title="$2" hdr="$3"
   local -i _w="$4"
@@ -581,24 +560,26 @@ _cb_step_emit_kv_block_then_pass() {
   unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
 }
 
-# _cb_step_emit_kv_block_then_pass public 별칭.
+# _cb_step_emit_kv_block_then_pass 공개 래퍼
 cb_step_emit_kv_block_then_pass() {
   _cb_step_emit_kv_block_then_pass "$@"
 }
 
-# 📄 생성 결과 KV만 (PASS 없음 — 대기·검증 후 cb_step_pass_here).
+# 생성 결과 KV 블록만 출력 (PASS 없음)
 cb_step_emit_create_result_kv() {
+  CB_STEP_KV_NO_TRAILING_BLANK=1
   _cb_step_emit_kv_block "${CB_STEP_RESULT_BLOCK_TITLE:-📄 생성 결과}" \
     "${CB_STEP_RESULT_LABEL_WIDTH:-20}" "${@:3}"
+  unset CB_STEP_KV_NO_TRAILING_BLANK
 }
 
-# 📄 생성 결과 KV 후 PASS (CB_STEP_RESULT_BLOCK_TITLE·LABEL_WIDTH).
+# 생성 결과 KV 블록 출력 후 PASS
 cb_step_emit_create_result_pass() {
   _cb_step_emit_kv_block_then_pass "$1" "$2" "${CB_STEP_RESULT_BLOCK_TITLE:-📄 생성 결과}" \
     "${CB_STEP_RESULT_LABEL_WIDTH:-20}" "${@:3}"
 }
 
-# 📄 확인 결과 KV 후 PASS — CB_STEP_VERIFY_RESULT_TITLE로 블록 제목 지정.
+# 확인 결과 KV 블록 출력 후 PASS
 cb_step_emit_verify_result_pass() {
   local _had="${CB_STEP_RESULT_BLOCK_TITLE+x}" _val="${CB_STEP_RESULT_BLOCK_TITLE-}"
   export CB_STEP_RESULT_BLOCK_TITLE="${CB_STEP_VERIFY_RESULT_TITLE:-📄 확인 결과}"
@@ -610,20 +591,20 @@ cb_step_emit_verify_result_pass() {
   fi
 }
 
-# 📄 삭제 결과 KV 후 PASS (CB_STEP_DELETE_RESULT_BLOCK_TITLE·LABEL_WIDTH).
+# 삭제 결과 KV 블록 출력 후 PASS
 cb_step_emit_delete_result_pass() {
   _cb_step_emit_kv_block_then_pass "$1" "$2" "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}" \
     "${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}" "${@:3}"
 }
 
-# 삭제 결과 KV(_CB_DELETE_RESULT_PAIRS)에 key/value 한 쌍 추가.
+# 삭제 결과 KV(_CB_DELETE_RESULT_PAIRS)에 key/value 쌍 추가
 cb_delete_result_pair() {
   local _k="${1:?}" _v="${2:-}"
   [[ -z "$_v" || "$_v" == "null" ]] && return 0
   _CB_DELETE_RESULT_PAIRS+=("$_k" "$_v")
 }
 
-# DELETE FAIL 시 CB_DELETE_RESOURCE_LINE_FN → 오류 정보 블록 앞에 Name·ID 등 삽입.
+# DELETE FAIL 오류 블록 앞에 리소스 Name·ID 등 삽입
 _cb_delete_prepend_resource_pairs_to_fail() {
   local -n _out="${1:?}"
   local _i=0
@@ -641,7 +622,7 @@ _cb_delete_prepend_resource_pairs_to_fail() {
   _out=("${_prefixed[@]}" "${_out[@]}")
 }
 
-# returnCode/status가 성공 코드(200·COMMON_OK 등)이면 0.
+# returnCode가 성공 코드(200·COMMON_OK 등)이면 0
 cb_step_rc_ok() {
   local rc="${1:-}"
 
@@ -659,7 +640,7 @@ cb_step_rc_ok() {
   esac
 }
 
-# 삭제·변경 후 플랫폼 비동기 반영 대기 ($1=초, 기본 3).
+# 삭제·변경 후 플랫폼 비동기 반영 대기 (초)
 cb_step_wait_async_done() {
   local sec="${1:-3}"
 
@@ -668,7 +649,7 @@ cb_step_wait_async_done() {
   sleep "$sec"
 }
 
-# 폴링 경과 1줄 ($1=남은초 $2=상태 $3=경과초; CB_STEP_POLL_LEFT_WIDTH·INDENT).
+# 폴링 진행 경과 1줄 출력
 cb_step_emit_poll_wait_line() {
   local rem="${1:-0}"
   local st="${2:--}"
@@ -687,10 +668,10 @@ cb_step_emit_poll_wait_line() {
   fi
 }
 
-# 폴링 목표 상태 도달 1줄 ($1=상태 $2=경과초; ✔는 PASS와 별도).
+# 폴링 목표 상태 도달 확인(✔) 1줄 출력
 _cb_step_emit_poll_target_reached() {
   local st="${1:-?}" el="${2:-0}"
-  local -i _pad="${CB_STEP_POLL_PROGRESS_INDENT:-${CB_STEP_POLL_INDENT:-0}}"
+  local -i _pad="${CB_STEP_POLL_INDENT:-0}"
   local _reach="${CB_STEP_POLL_TARGET_REACHED- reached}"
 
   if [[ "${CB_STEP_POLL_COMPACT_OK:-}" == "1" ]]; then
@@ -701,7 +682,7 @@ _cb_step_emit_poll_target_reached() {
   _CB_POLL_EMITTED_REACHED=1
 }
 
-# 폴링 진행 로그 throttling 상태 초기화 (poll_progress_maybe_emit 전 1회).
+# 폴링 진행 로그 스로틀 상태 초기화
 cb_step_poll_progress_init() {
   _CB_POLL_PROG_LAST_EMIT_TS=0
   _CB_POLL_PROG_LAST_STATUS=""
@@ -709,7 +690,7 @@ cb_step_poll_progress_init() {
   unset _CB_POLL_EMITTED_REACHED
 }
 
-# 첫 줄·상태 변경·CB_STEP_POLL_LINE_MIN_INTERVAL(기본 30초)마다 경과 줄만 출력.
+# 간격·상태 변경 시에만 폴링 경과 줄 출력
 cb_step_poll_progress_maybe_emit() {
   local rem="${1:-0}" st="${2:-}" el="${3:-}"
   [[ -z "$st" ]] && st="-"
@@ -729,12 +710,13 @@ cb_step_poll_progress_maybe_emit() {
   fi
 }
 
-# GET /compute/servers/{id} 본문에서 폴링용 status 문자열 추출 (없으면 returnCode 힌트).
-_cb_step_parse_poll_server_status() {
-  local resp="${1:-}" st rc msg
+# API 응답 본문에서 폴링용 status 추출 (없으면 returnCode 힌트)
+_cb_step_parse_poll_api_status() {
+  local resp="$1" status_jq="$2"
+  local st rc msg
 
   [[ -n "$resp" ]] || return 0
-  st=$(safe_jq '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty' "$resp")
+  st=$(safe_jq "$status_jq" "$resp")
   [[ -n "$st" && "$st" != "null" ]] && {
     printf '%s' "$st"
     return 0
@@ -749,12 +731,23 @@ _cb_step_parse_poll_server_status() {
     else
       printf 'RC:%s' "$rc"
     fi
-    return 0
   fi
   return 0
 }
 
-# 폴링 status가 인증 재시도 대상이면 0.
+# compute/servers 응답에서 폴링용 status 추출
+_cb_step_parse_poll_server_status() {
+  _cb_step_parse_poll_api_status "$1" \
+    '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty'
+}
+
+# compute/images 응답에서 폴링용 status 추출
+_cb_step_parse_poll_image_status() {
+  _cb_step_parse_poll_api_status "$1" \
+    '.data.image.status // .data.status // empty'
+}
+
+# 폴링 status가 인증 재시도 대상이면 0
 _cb_step_poll_status_needs_auth_retry() {
   local st="${1:-}"
 
@@ -765,7 +758,7 @@ _cb_step_poll_status_needs_auth_retry() {
   return 1
 }
 
-# env.sh·CURL_OPTS 동기화 ($1=1이면 주기 무시하고 ensure).
+# 폴링 전 env·CURL_OPTS·토큰 동기화 ($1=1이면 주기 무시하고 즉시 갱신)
 _cb_step_poll_maybe_sync_curl_auth() {
   local force="${1:-0}"
   local now every last
@@ -790,88 +783,72 @@ _cb_step_poll_maybe_sync_curl_auth() {
   return 0
 }
 
-# GET /compute/servers/{id} 한 회 (폴링 전용, 단계 FAIL 없음).
-_cb_step_poll_curl_server_status() {
-  local instance_id="$1" resp=""
-
-  [[ -z "$instance_id" || "$instance_id" == "null" ]] && return 0
-  export CB_STEP_SERVER_POLL_QUIET=1
-  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$instance_id" || true
-  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
-  [[ -z "$resp" ]] && return 0
-  _cb_step_parse_poll_server_status "$resp"
-}
-
-# GET + status 파싱 (주기·인증 실패 시 토큰 sync 후 재시도).
-_cb_step_fetch_server_status() {
-  local instance_id="$1" st=""
-
-  _cb_step_poll_maybe_sync_curl_auth 0 || true
-  st=$(_cb_step_poll_curl_server_status "$instance_id")
-  if _cb_step_poll_status_needs_auth_retry "$st"; then
-    if _cb_step_poll_maybe_sync_curl_auth 1; then
-      st=$(_cb_step_poll_curl_server_status "$instance_id")
-    fi
-  fi
-  printf '%s' "$st"
-}
-
-# GET /compute/images/{id} 본문에서 폴링용 status 문자열 추출 (없으면 returnCode 힌트).
-_cb_step_parse_poll_image_status() {
-  local resp="${1:-}" st rc msg
-
-  [[ -n "$resp" ]] || return 0
-  st=$(safe_jq '.data.image.status // .data.status // empty' "$resp")
-  [[ -n "$st" && "$st" != "null" ]] && {
-    printf '%s' "$st"
-    return 0
-  }
-
-  rc=$(safe_jq '.returnCode // empty' "$resp")
-  msg=$(safe_jq '.message // .returnMessage // .data.message // empty' "$resp")
-  [[ "$msg" == "null" ]] && msg=""
-  if [[ -n "$rc" && "$rc" != "null" ]] && declare -f cb_step_rc_ok >/dev/null 2>&1 && ! cb_step_rc_ok "$rc"; then
-    if [[ -n "$msg" ]]; then
-      printf 'RC:%s %s' "$rc" "$msg"
-    else
-      printf 'RC:%s' "$rc"
-    fi
-    return 0
-  fi
-  return 0
-}
-
-# GET /compute/images/{id} 한 회 (폴링 전용, 단계 FAIL 없음).
-_cb_step_poll_curl_image_status() {
-  local image_id="$1" resp=""
+# GET 한 회 폴링 (단계 FAIL 없음, 이미지·볼륨은 timeout 적용)
+_cb_step_poll_curl_get() {
+  local url="$1" status_jq="$2"
+  local resp=""
   local -i _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
   local -i _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
+  local -a _curl_extra=()
 
-  [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
+  if [[ "$url" == *"/compute/images/"* || "$url" == *"/block-storage/"* ]]; then
+    _curl_extra=(--connect-timeout "$_cto" --max-time "$_mto")
+  fi
+
   export CB_STEP_SERVER_POLL_QUIET=1
-  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
-    --connect-timeout "$_cto" --max-time "$_mto" \
-    -X GET "$DOMAIN/compute/images/$image_id" || true
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" "${_curl_extra[@]}" -X GET "$url" || true
   unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
   [[ -z "$resp" ]] && return 0
-  _cb_step_parse_poll_image_status "$resp"
+  _cb_step_parse_poll_api_status "$resp" "$status_jq"
 }
 
-# GET + status 파싱 (주기·인증 실패 시 토큰 sync 후 재시도).
-_cb_step_fetch_image_status() {
-  local image_id="$1" st=""
+# GET + status 파싱 (인증 실패 시 토큰 갱신 후 재시도)
+_cb_step_fetch_poll_status() {
+  local url="$1" status_jq="$2" st=""
 
   _cb_step_poll_maybe_sync_curl_auth 0 || true
-  st=$(_cb_step_poll_curl_image_status "$image_id")
+  st=$(_cb_step_poll_curl_get "$url" "$status_jq")
   if _cb_step_poll_status_needs_auth_retry "$st"; then
     if _cb_step_poll_maybe_sync_curl_auth 1; then
-      st=$(_cb_step_poll_curl_image_status "$image_id")
+      st=$(_cb_step_poll_curl_get "$url" "$status_jq")
     fi
   fi
   printf '%s' "$st"
 }
 
-# 레거시 CB_STEP_SERVER_POLL_UI → CB_STEP_POLL_OUTCOME·INDENT 매핑.
+# compute/servers/{id} GET 한 회 (폴링 전용)
+_cb_step_poll_curl_server_status() {
+  local instance_id="$1"
+  [[ -z "$instance_id" || "$instance_id" == "null" ]] && return 0
+  _cb_step_poll_curl_get "$DOMAIN/compute/servers/$instance_id" \
+    '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty'
+}
+
+# compute/servers/{id} GET + status 파싱
+_cb_step_fetch_server_status() {
+  local instance_id="$1"
+  [[ -z "$instance_id" || "$instance_id" == "null" ]] && return 0
+  _cb_step_fetch_poll_status "$DOMAIN/compute/servers/$instance_id" \
+    '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty'
+}
+
+# compute/images/{id} GET 한 회 (폴링 전용)
+_cb_step_poll_curl_image_status() {
+  local image_id="$1"
+  [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
+  _cb_step_poll_curl_get "$DOMAIN/compute/images/$image_id" \
+    '.data.image.status // .data.status // empty'
+}
+
+# compute/images/{id} GET + status 파싱
+_cb_step_fetch_image_status() {
+  local image_id="$1"
+  [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
+  _cb_step_fetch_poll_status "$DOMAIN/compute/images/$image_id" \
+    '.data.image.status // .data.status // empty'
+}
+
+# CB_STEP_SERVER_POLL_UI 레거시 값을 CB_STEP_POLL_OUTCOME·INDENT로 매핑
 _cb_step_poll_apply_legacy_ui() {
   local ui="${CB_STEP_SERVER_POLL_UI:-standard}"
   case "$ui" in
@@ -891,7 +868,7 @@ _cb_step_poll_apply_legacy_ui() {
   export CB_STEP_POLL_OUTCOME CB_STEP_POLL_INDENT
 }
 
-# 공백 구분 상태 목록에 $1이 포함되면 0.
+# 공백 구분 상태 목록에 status가 포함되면 0
 _cb_step_poll_status_in_list() {
   local st="$1" list="$2" w
   for w in $list; do
@@ -900,7 +877,7 @@ _cb_step_poll_status_in_list() {
   return 1
 }
 
-# 폴링 헤더 제목 (CB_STEP_SERVER_POLL_TITLE·try_step·want 기본값).
+# 폴링 헤더 제목 결정 (CB_STEP_SERVER_POLL_TITLE·try_step·want 기본값)
 _cb_step_poll_resolve_title() {
   local want="$1"
   local title="${CB_STEP_SERVER_POLL_TITLE:-}"
@@ -917,7 +894,7 @@ _cb_step_poll_resolve_title() {
   printf '%s' "$title"
 }
 
-# 폴링 시작 ⏳ 헤더·선택 Name 줄 출력 ($4=interval — 호출 호환용, 헤더 미표시).
+# 폴링 시작 헤더(⏳)와 선택 Name 줄 출력
 _cb_step_poll_print_header() {
   local indent="$1" title="$2" max_sec="$3" interval="${4:-}" instance_name="$5"
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
@@ -935,7 +912,7 @@ _cb_step_poll_print_header() {
   fi
 }
 
-# 폴링 성공 마무리 — Status 줄·CB_STEP_POLL_OUTCOME(pass/verify_pass/silent 등).
+# 폴링 성공 마무리 — Status 줄·CB_STEP_POLL_OUTCOME별 PASS 처리
 _cb_step_poll_finish_ok() {
   local status="$1" want="$2"
   local -i indent="${CB_STEP_POLL_INDENT:-0}"
@@ -973,7 +950,7 @@ _cb_step_poll_finish_ok() {
   esac
 }
 
-# 서버 상태 폴링 ($1=id $2=want $3=name $4=max초 $5=간격 $6=ID없음메시지; CB_STEP_POLL_*·CB_STEP_SERVER_POLL_*).
+# Nova 인스턴스 상태 폴링 (ACTIVE·ERROR 등 목표 상태까지 대기)
 cb_step_poll_server_until_status() {
   local instance_id="$1"
   local want="${2:-ACTIVE}"
@@ -1077,7 +1054,7 @@ cb_step_poll_server_until_status() {
   return 1
 }
 
-# GET /block-storage/volumes/{id} → status (소문자, 없으면 빈 문자열)
+# block-storage/volumes/{id} GET 후 status 반환 (소문자, 없으면 빈 문자열)
 _cb_step_fetch_volume_status() {
   local volume_id="$1"
   local resp="" st=""
@@ -1106,7 +1083,7 @@ _cb_step_fetch_volume_status() {
   printf '%s' "$(echo "$st" | tr '[:upper:]' '[:lower:]')"
 }
 
-# Cinder 볼륨 status 폴링 ($1=volume_id $2=want $3=max초 $4=간격; 0=도달 1=실패 3=없음)
+# Cinder 볼륨 status 폴링 (0=도달, 1=실패, 3=리소스 없음)
 cb_step_poll_volume_until_status() {
   local volume_id="$1"
   local want="${2:-available}"
@@ -1160,7 +1137,7 @@ cb_step_poll_volume_until_status() {
   return 1
 }
 
-# 삭제 전 AVAILABLE 대기 ($1=volume_id $2=ids marker $3~=ids 변수; 404→SKIP+ids 정리)
+# 삭제 전 볼륨 AVAILABLE 대기 (404 시 SKIP 및 ids 정리)
 cb_step_wait_volume_for_delete() {
   local vid="$1" ids_marker="${2:-}"
   shift 2
@@ -1187,7 +1164,7 @@ cb_step_wait_volume_for_delete() {
   return 1
 }
 
-# 고정 sleep 대기 ($1=총초 $2=라벨) — 상태 폴링 없음, 경과·상태 줄 출력하지 않음
+# 고정 시간 sleep 대기 (상태 폴링·경과 줄 없음)
 cb_step_countdown_sleep_seconds() {
   local total="${1:-0}"
   local label="${2:-대기}"
@@ -1199,26 +1176,26 @@ cb_step_countdown_sleep_seconds() {
   echo ""
 }
 
-# try_step의 CB_TRY_STEP_TC_ID·TITLE로 PASS.
+# try_step 컨텍스트로 PASS 출력
 cb_step_pass_here() {
   cb_step_pass "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:--}" "$@"
 }
 
-# try_step의 CB_TRY_STEP_TC_ID·TITLE로 SKIP.
+# try_step 컨텍스트로 SKIP 출력
 cb_step_skip_here() {
   cb_step_skip "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:--}" "$@"
 }
 
-# 필수 ID env 없음 SKIP ($1=변수명, $2=Action, $3=Note).
+# 필수 ID env 미설정 시 SKIP 출력
 cb_step_skip_missing_id_here() {
   local _var="$1" _action="${2:-삭제 생략}"
   local _ids_name _note
   _ids_name="$(basename "${IDS_FILE:-${CEPH_IDS_FILE:-ids.env}}")"
-  _note="${3:-생성 단계 실패 또는 ${_ids_name} 미저장 가능}"
+  _note="${3:-생성 실패 또는 ${_ids_name}에 저장되지 않음}"
   cb_step_skip_here "Cause" "${_var} 없음" "Action" "$_action" "Note" "$_note"
 }
 
-# API 응답 «대상 없음» SKIP ($1=플랫폼 메시지 일부, 선택).
+# API 응답이 대상 없음일 때 SKIP 출력
 cb_step_skip_resource_not_found_here() {
   local _detail="${1:-}"
   if [[ -n "$_detail" ]]; then
@@ -1228,19 +1205,7 @@ cb_step_skip_resource_not_found_here() {
   fi
 }
 
-# legacy delete: total/skip 증가 후 SKIP (호출 스크립트에 total·skip 변수 필요).
-cb_delete_skip_missing_id() {
-  local tc="${1:--}" title="$2" var="$3" action="${4:-삭제 생략}"
-  local _ids_name note
-  _ids_name="$(basename "${IDS_FILE:-${CEPH_IDS_FILE:-ids.env}}")"
-  note="${5:-생성 단계 실패 또는 ${_ids_name} 미저장 가능}"
-  ((total++))
-  ((skip++))
-  cb_step_skip "$tc" "$title" "Cause" "${var} 없음" "Action" "$action" "Note" "$note"
-  unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
-}
-
-# ids 섹션 없음 등 — 삭제 시나리오 중단 UI (guard·Octavia LB preflight 동일 형식)
+# ids 섹션 없음 등 삭제 시나리오 중단 UI 출력
 cb_delete_abort_no_ids() {
   local title="${1:?title}" cause="${2:?cause}" action="${3:-}"
   : "${RED:=}" "${NC:=}"
@@ -1255,22 +1220,22 @@ cb_delete_abort_no_ids() {
   return 1
 }
 
-# try_step 컨텍스트로 cb_step_fail_return_code.
+# try_step 컨텍스트로 returnCode FAIL 출력
 cb_step_fail_return_code_here() {
   cb_step_fail_return_code "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:--}" "$@"
 }
 
-# try_step 컨텍스트로 cb_step_fail_validate.
+# try_step 컨텍스트로 검증 FAIL 출력
 cb_step_fail_validate_here() {
   cb_step_fail_validate "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:--}" "$@"
 }
 
-# try_step 컨텍스트로 cb_step_fail_reason.
+# try_step 컨텍스트로 Cause FAIL 출력
 cb_step_fail_reason_here() {
   cb_step_fail_reason "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:--}" "$@"
 }
 
-# 서브셸 safe_curl 후 PPID 캐시에서 SAFE_CURL_HTTP_CODE 복구.
+# subshell curl 후 PPID 캐시에서 SAFE_CURL_HTTP_CODE 복구
 cb_step_sync_safe_curl_http() {
   local _cache="${SAFE_CURL_HTTP_CODE_CACHE:-${TMPDIR:-/tmp}/.safe_curl_http_${PPID}}"
 
@@ -1278,7 +1243,7 @@ cb_step_sync_safe_curl_http() {
   export SAFE_CURL_HTTP_CODE
 }
 
-# curl 본문을 $1 변수에 저장 — 비2xx도 본문 유지, 실패 시 stderr 덤프.
+# curl 본문을 변수에 저장 — 비2xx도 본문 유지, 실패 시 stderr 덤프
 cb_step_safe_curl_into() {
   local _out_var="$1" desc="$2"
   shift 2
@@ -1318,7 +1283,7 @@ cb_step_safe_curl_into() {
   return 1
 }
 
-# 필수 env 미설정 시 FAIL ($1=시나리오명, $2~=변수명; 배치 중간 단계는 Enter 생략).
+# 필수 env 미설정 시 FAIL 출력 (배치 중간 단계는 Enter 생략)
 cb_step_require_env_vars() {
   local scenario_title="$1"
   shift
@@ -1347,7 +1312,7 @@ cb_step_require_env_vars() {
   return 1
 }
 
-# «키: 값» 인자·CB_DELETE_RESOURCE_LINE_FN → 삭제 결과 PASS·비동기 대기.
+# 삭제 결과 KV 출력·비동기 대기 (CB_DELETE_RESOURCE_LINE_FN 연동)
 _cb_delete_invoke_resource_line_then_pass_and_wait() {
   local tc="${CB_TRY_STEP_TC_ID:--}"
   local title="${CB_TRY_STEP_TITLE:--}"
@@ -1375,50 +1340,70 @@ _cb_delete_invoke_resource_line_then_pass_and_wait() {
   cb_step_wait_async_done "$_wait"
 }
 
-# DELETE+JSON 배치 — 성공 시 삭제 결과 PASS, $3~=curl 옵션(생략 시 CURL_OPTS).
-_cb_delete_batch_delete() {
-  local url="$1" data="$2"
-  shift 2
+# CB_DELETE_TREAT_NOT_FOUND_AS_SKIP 플래그를 이전 값으로 복원
+_cb_delete_restore_not_found_flag() {
+  local _nf_prev="$1"
+  [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+}
 
-  local -a curl_opts
+# DELETE/PUT+JSON 공통 처리 — 성공 시 PASS, not-found 시 SKIP
+_cb_delete_http_ok() {
+  local method="$1" url="$2" data="$3"
+  shift 3
+  local -a pass_extra=()
+  local -a curl_opts=("${CURL_OPTS[@]}")
+  local resp http code succ failc rc msg
+  local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
 
-  if (($# > 0)); then
+  if [[ "$method" == "DELETE" && $# -gt 0 ]]; then
     curl_opts=("$@")
-  else
-    curl_opts=("${CURL_OPTS[@]}")
+  elif [[ "$method" == "PUT" ]]; then
+    pass_extra=("$@")
   fi
 
-  local resp http code succ failc
-  local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
   export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
 
-  if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${curl_opts[@]}" -X DELETE "$url" -d "$data"; then
+  if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${curl_opts[@]}" -X "$method" "$url" -d "$data"; then
     if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
-      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      _cb_delete_restore_not_found_flag "$_nf_prev"
       return 0
     fi
     _cb_step_http_curl_non2xx_fail "${SAFE_CURL_HTTP_CODE:-?}" "$resp"
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+    _cb_delete_restore_not_found_flag "$_nf_prev"
     return 1
   fi
 
   http="${SAFE_CURL_HTTP_CODE:-?}"
 
   if [[ "$http" == "204" && -z "$resp" ]]; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: 204"
+    _cb_delete_restore_not_found_flag "$_nf_prev"
+    _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: 204" "${pass_extra[@]}"
     return 0
   fi
 
   if _cb_step_response_is_resource_not_found "$http" "$resp"; then
     if _cb_delete_skip_if_resource_not_found "$http" "$resp"; then
-      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+      _cb_delete_restore_not_found_flag "$_nf_prev"
       return 0
     fi
   fi
 
   if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+    _cb_delete_restore_not_found_flag "$_nf_prev"
+    return 1
+  fi
+
+  if [[ "$method" == "PUT" ]]; then
+    rc=$(safe_jq '.returnCode // .status // empty' "$resp")
+    if cb_step_rc_ok "$rc"; then
+      _cb_delete_restore_not_found_flag "$_nf_prev"
+      _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: ${rc:-200}" "${pass_extra[@]}"
+      return 0
+    fi
+    msg=$(_cb_step_batch_message "$resp")
+    [[ -z "$msg" ]] && msg="—"
+    cb_step_fail_return_code_here "$http" "${rc:-?}" "$msg"
+    _cb_delete_restore_not_found_flag "$_nf_prev"
     return 1
   fi
 
@@ -1427,131 +1412,48 @@ _cb_delete_batch_delete() {
   failc=$(safe_jq '.data.failedCount // -1' "$resp")
 
   if (( succ >= 1 && failc == 0 )); then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+    _cb_delete_restore_not_found_flag "$_nf_prev"
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: ${code:-200}"
     return 0
   fi
   if [[ "$succ" -eq -1 && "$failc" -eq -1 ]] && cb_step_rc_ok "$code"; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+    _cb_delete_restore_not_found_flag "$_nf_prev"
     _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: $code"
     return 0
   fi
   if (( succ == 0 && failc == 0 )); then
     cb_step_fail_reason_here "삭제 대상이 없거나 삭제 결과가 없습니다." \
       "HTTP: $http" "returnCode: ${code:-?}" "successCount: $succ" "failedCount: $failc"
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+    _cb_delete_restore_not_found_flag "$_nf_prev"
     return 1
   fi
 
   cb_step_fail_reason_here "응답에서 삭제 결과를 판별할 수 없습니다 (실제 삭제 여부 확인 필요)." \
     "HTTP: $http" "returnCode: ${code:-?}" "successCount: $succ" "failedCount: $failc"
-  [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
+  _cb_delete_restore_not_found_flag "$_nf_prev"
   return 1
 }
 
-# PUT+JSON — returnCode 성공 시 삭제 결과 PASS, $3~=추가 KV 줄.
+# DELETE+JSON 배치 삭제 ($3~=curl 옵션, 생략 시 CURL_OPTS)
+_cb_delete_batch_delete() {
+  _cb_delete_http_ok DELETE "$1" "$2" "${@:3}"
+}
+
+# PUT+JSON 요청 — returnCode 성공 시 삭제 결과 PASS ($3~=추가 KV)
 _cb_delete_put_ok() {
-  local url="$1"
-  local data="$2"
-  shift 2
-
-  local -a extra_pass=("$@")
-  local resp http rc msg
-  local _nf_prev="${CB_DELETE_TREAT_NOT_FOUND_AS_SKIP:-}"
-  export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP=1
-
-  if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-}" "${CURL_OPTS[@]}" -X PUT "$url" -d "$data"; then
-    if _cb_delete_skip_if_resource_not_found "${SAFE_CURL_HTTP_CODE:-?}" "$resp"; then
-      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-      return 0
-    fi
-    _cb_step_http_curl_non2xx_fail "${SAFE_CURL_HTTP_CODE:-?}" "$resp"
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    return 1
-  fi
-
-  http="${SAFE_CURL_HTTP_CODE:-?}"
-
-  if [[ "$http" == "204" && -z "$resp" ]]; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: 204" "${extra_pass[@]}"
-    return 0
-  fi
-
-  if _cb_step_response_is_resource_not_found "$http" "$resp"; then
-    if _cb_delete_skip_if_resource_not_found "$http" "$resp"; then
-      [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-      return 0
-    fi
-  fi
-
-  if _cb_step_fail_from_batch_body_if_any "$http" "$resp"; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    return 1
-  fi
-
-  rc=$(safe_jq '.returnCode // .status // empty' "$resp")
-  if cb_step_rc_ok "$rc"; then
-    [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-    _cb_delete_invoke_resource_line_then_pass_and_wait "HTTP: $http" "returnCode: ${rc:-200}" "${extra_pass[@]}"
-    return 0
-  fi
-
-  msg=$(_cb_step_batch_message "$resp")
-  [[ -z "$msg" ]] && msg="—"
-  cb_step_fail_return_code_here "$http" "${rc:-?}" "$msg"
-  [[ -n "$_nf_prev" ]] && export CB_DELETE_TREAT_NOT_FOUND_AS_SKIP="$_nf_prev" || unset CB_DELETE_TREAT_NOT_FOUND_AS_SKIP
-  return 1
+  _cb_delete_http_ok PUT "$1" "$2" "${@:3}"
 }
 
-# legacy delete: CURL_OPTS·토큰 1회 준비 (cb_ensure_token_and_curl_opts).
-_cb_delete_ensure_curl_opts() {
-  [[ "${CB_DELETE_CURL_OPTS_READY:-}" == "1" ]] && return 0
-  if ! declare -F cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
-    echo "❌ cb_common.sh 미로드 — cb_ensure_token_and_curl_opts 없음" >&2
-    return 1
-  fi
-  if cb_ensure_token_and_curl_opts refresh_or_issue; then
-    export CB_DELETE_CURL_OPTS_READY=1
-    return 0
-  fi
-  return 1
-}
+# ── 다중 리소스 settled 폴링 ─────────────────────────────────────────────────
 
-# legacy delete 단계 1회 — total/success/fail·failed_steps 갱신 ($1=제목 $2=url $3=json).
-cb_delete_invoke_step_batch() {
-  local title="$1" url="$2" data="$3"
-  if ! _cb_delete_ensure_curl_opts; then
-    ((total++))
-    ((fail++))
-    failed_steps+=("$title")
-    export CB_TRY_STEP_TITLE="$title"
-    cb_step_fail_reason "${CB_TRY_STEP_TC_ID:--}" "$title" "토큰 확인/갱신 실패" "삭제 요청을 보내지 못했습니다."
-    echo ""
-    return 1
-  fi
-  ((total++))
-  export CB_TRY_STEP_TITLE="$title"
-  echo "$title"
-  if _cb_delete_batch_delete "$url" "$data"; then
-    ((success++))
-  else
-    ((fail++))
-    failed_steps+=("$title")
-  fi
-  echo ""
-}
-
-# ── 다중·URL 리소스 settled 폴링 (legacy cb_runtime_helper.sh 이식) ─────────────
-
-# 폴링 루프마다 env·CURL_OPTS 갱신 (cb_common cb_reload_env_and_curl_opts 우선)
+# 폴링 루프마다 env·CURL_OPTS 갱신
 _cb_step_poll_refresh_curl_opts() {
   if declare -F cb_reload_env_and_curl_opts >/dev/null 2>&1; then
     cb_reload_env_and_curl_opts
   fi
 }
 
-# CSV success/failure 상태 목록과 status 일치 여부
+# CSV 상태 목록에 status가 포함되면 0
 cb_status_matches() {
   local status="$1"
   local csv="$2"
@@ -1565,7 +1467,7 @@ cb_status_matches() {
   return 1
 }
 
-# sleep 또는 터미널에서 Enter로 대기 건너뜀
+# sleep 대기 또는 터미널에서 Enter로 대기 건너뜀
 cb_sleep_or_skip() {
   local seconds="${1:-5}"
   if [[ -t 0 ]]; then
@@ -1579,62 +1481,7 @@ cb_sleep_or_skip() {
   return 0
 }
 
-# DELETE 후 404까지 GET 폴링 (선택: 재시도 DELETE)
-cb_wait_resource_deleted() {
-  local label="$1"
-  local url="$2"
-  local timeout="${3:-${TIMEOUT_DEFAULT:-300}}"
-  local interval="${4:-5}"
-  local retry_url="${5:-}"
-  local retry_payload="${6:-}"
-  local attempts=$((timeout / interval))
-  local i resp http_code body return_code
-
-  [[ "$attempts" -lt 1 ]] && attempts=1
-  if [[ -t 0 ]]; then
-    echo -n "⏳ $label 실제 삭제 완료 대기 중 (최대 ${timeout}초) [Skip: Enter]"
-  else
-    echo -n "⏳ $label 실제 삭제 완료 대기 중 (최대 ${timeout}초)"
-  fi
-
-  for i in $(seq 1 "$attempts"); do
-    _cb_step_poll_refresh_curl_opts
-    resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
-    http_code=$(tail -n1 <<<"$resp")
-    body=$(sed '$d' <<<"$resp")
-    return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
-    if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
-      echo " [삭제 완료]"
-      return 0
-    fi
-    echo -n "."
-    if ! cb_sleep_or_skip "$interval"; then
-      break
-    fi
-  done
-
-  if [[ -n "$retry_url" && -n "$retry_payload" ]]; then
-    echo ""
-    echo "⚠️ 시간 초과 — DELETE 1회 재시도 후 30초 추가 폴링"
-    curl "${CURL_OPTS[@]}" -s -X DELETE "$retry_url" -d "$retry_payload" >/dev/null 2>&1
-    for i in $(seq 1 6); do
-      resp=$(curl "${CURL_OPTS[@]}" -s -w "\n%{http_code}" -X GET "$url" 2>/dev/null)
-      http_code=$(tail -n1 <<<"$resp")
-      body=$(sed '$d' <<<"$resp")
-      return_code=$(echo "$body" | $JQ_CMD -r '.returnCode // empty' 2>/dev/null || echo "")
-      if [[ "$http_code" == "404" || "$return_code" == "404" ]]; then
-        echo " [재시도 후 삭제 완료]"
-        return 0
-      fi
-      echo -n "."
-      sleep 5
-    done
-  fi
-  echo " [시간 초과]"
-  return 1
-}
-
-# ID CSV 병렬 settled 폴링 — CB_WAIT_SUCCESS_COUNT / CB_WAIT_FAILURE_COUNT / CB_WAIT_FINAL_STATUSES
+# ID CSV 병렬 settled 폴링 (CB_WAIT_SUCCESS_COUNT 등 결과 export)
 cb_wait_resources_settled() {
   local label="$1"
   local ids_csv="$2"

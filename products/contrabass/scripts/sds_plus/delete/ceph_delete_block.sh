@@ -9,7 +9,7 @@ CB_COMMON_DIR="${CB_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null
-  source "$CEPH_SCRIPT_ROOT/ceph_common.sh"
+  source "$CEPH_SCRIPT_ROOT/core/ceph_common.sh"
 fi
 if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   # shellcheck source=/dev/null
@@ -22,7 +22,7 @@ CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 
 # shellcheck source=/dev/null
-source "$CEPH_SCRIPT_ROOT/ceph_block_lib.sh"
+source "$CEPH_SCRIPT_ROOT/core/ceph_block_lib.sh"
 
 CEPH_DELETE_TITLE_BLOCK="${CEPH_DELETE_TITLE_BLOCK:-Block 리소스 삭제}"
 
@@ -129,7 +129,6 @@ _ceph_delete_block_emit_delete_result() {
   local -i _w="${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
   _cb_step_emit_kv_block "${CB_STEP_DELETE_RESULT_BLOCK_TITLE:-📄 삭제 결과}" \
     "$_w" "HTTP" "$_CB_DEL_HTTP" "returnCode" "$_CB_DEL_RC" "$@"
-  echo ""
 }
 
 # CEPH_DELETE_VERIFY_* env 저장
@@ -163,14 +162,19 @@ _ceph_delete_block_poll_absent() {
   return 0
 }
 
-# DELETE → 결과 → poll → ids clear → PASS
+# DELETE → 결과 → poll → 확인 결과 → ids clear
 _ceph_delete_block_delete_and_verify() {
   local url="$1" ids_clear_fn="$2" verify_name="$3" list_url="$4" check_fn="$5"
   local verify_max="$6" verify_iv="$7" soft_fail="${8:-0}"
-  local resource_title
+  local resource_title verify_msg
 
+  local del_rc
+
+  verify_msg="${_CEPH_BLOCK_DELETE_VERIFY_RESULT:-목록에서 제거 확인됨}"
   resource_title=$(_ceph_delete_block_resource_title)
-  case "$(_ceph_delete_block_invoke_delete "$url" "$ids_clear_fn" "$soft_fail")" in
+  _ceph_delete_block_invoke_delete "$url" "$ids_clear_fn" "$soft_fail"
+  del_rc=$?
+  case "$del_rc" in
     1) return 1 ;;
     2) return 0 ;;
   esac
@@ -180,8 +184,8 @@ _ceph_delete_block_delete_and_verify() {
       "$verify_max" "$verify_iv"; then
     return 1
   fi
+  ceph_step_emit_list_verify_pass "$verify_msg"
   "$ids_clear_fn"
-  cb_step_pass_here
   return 0
 }
 
@@ -240,13 +244,17 @@ _ceph_delete_block_snapshot() {
   snap_enc=$(printf '%s' "$snap" | "$JQ_CMD" -sRr @uri 2>/dev/null) || snap_enc="$snap"
   url="$DOMAIN/rbd/image/${pool}/${name}/snapshot/${snap_enc}?provider=$PROVIDER_ID"
 
+  _CEPH_BLOCK_DELETE_VERIFY_RESULT="목록에서 Snapshot 제거 확인됨"
   _ceph_delete_block_delete_and_verify \
     "$url" _ceph_delete_block_snapshot_ids_clear "$snap" \
     "$DOMAIN/rbd/image/tab/image/${pool}/${name}?provider=$PROVIDER_ID" \
     _ceph_block_snapshot_in_image_tab_response \
     "${CEPH_BLOCK_SNAPSHOT_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-6}}" \
     "${CEPH_BLOCK_SNAPSHOT_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
-    0 "Snapshot" "${pool}/${name}@${snap}"
+    0 "Name" "${pool}/${name}@${snap}"
+  local rc=$?
+  unset _CEPH_BLOCK_DELETE_VERIFY_RESULT
+  return $rc
 }
 
 # INT-CEPH-025 RBD Image DELETE + 목록 absent 확인
@@ -269,16 +277,19 @@ _ceph_delete_block_rbd() {
   _had_image_pool="${CEPH_BLOCK_VERIFY_IMAGE_POOL+x}"
   export CEPH_BLOCK_VERIFY_IMAGE_POOL="$pool"
 
+  _CEPH_BLOCK_DELETE_VERIFY_RESULT="목록에서 Image 제거 확인됨"
   if ! _ceph_delete_block_delete_and_verify \
       "$url" _ceph_delete_block_rbd_ids_clear "$name" "$list_url" \
       _ceph_block_image_in_list_response \
       "${CEPH_BLOCK_IMAGE_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-6}}" \
       "${CEPH_BLOCK_IMAGE_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
-      0 "Image" "${pool}/${name}"; then
+      0 "Name" "${pool}/${name}"; then
+    unset _CEPH_BLOCK_DELETE_VERIFY_RESULT
     [[ "${_had_image_pool}" == x ]] && export CEPH_BLOCK_VERIFY_IMAGE_POOL="$_saved_image_pool" \
       || unset CEPH_BLOCK_VERIFY_IMAGE_POOL
     return 1
   fi
+  unset _CEPH_BLOCK_DELETE_VERIFY_RESULT
 
   [[ "${_had_image_pool}" == x ]] && export CEPH_BLOCK_VERIFY_IMAGE_POOL="$_saved_image_pool" \
     || unset CEPH_BLOCK_VERIFY_IMAGE_POOL
@@ -300,18 +311,21 @@ _ceph_delete_block_subsystem() {
   url="$DOMAIN/rbd/nvme/subsystem/${nqn_enc}?gatewayGroup=${gw}"
   list_url=$(_ceph_block_subsystem_list_url "$gw")
 
+  _CEPH_BLOCK_DELETE_VERIFY_RESULT="목록에서 Subsystem 제거 확인됨"
   _ceph_delete_block_delete_and_verify \
     "$url" _ceph_delete_block_subsystem_ids_clear "$nqn" "$list_url" \
     _ceph_block_nvme_subsystem_in_list_response \
     "${CEPH_BLOCK_SUBSYSTEM_DELETE_VERIFY_MAX:-${CEPH_DELETE_VERIFY_MAX:-12}}" \
     "${CEPH_BLOCK_SUBSYSTEM_DELETE_VERIFY_INTERVAL_SEC:-${CEPH_DELETE_VERIFY_INTERVAL_SEC:-5}}" \
-    1 "NQN" "$nqn" "gwGroup" "$gw"
+    1 "Name" "$nqn" "gwGroup" "$gw"
+  local rc=$?
+  unset _CEPH_BLOCK_DELETE_VERIFY_RESULT
+  return $rc
 }
 
 # INT-CEPH-025 NVMe-oF DELETE + cluster/service absent 확인
 _ceph_delete_block_nvmeof() {
   local svc_name src url resource_title
-  local -i _w="${CB_STEP_DELETE_LABEL_WIDTH:-${CB_STEP_RESULT_LABEL_WIDTH:-20}}"
 
   if ! _ceph_delete_block_should_delete_nvmeof; then
     cb_step_skip_here \
@@ -332,17 +346,23 @@ _ceph_delete_block_nvmeof() {
     return 0
   }
 
+  local del_rc
+
   url="$DOMAIN/cluster/service/${svc_name}?provider=$PROVIDER_ID"
   resource_title=$(_ceph_delete_block_resource_title)
 
-  case "$(_ceph_delete_block_invoke_delete "$url" _ceph_delete_block_nvmeof_ids_clear 0)" in
+  _ceph_delete_block_invoke_delete "$url" _ceph_delete_block_nvmeof_ids_clear 0
+  del_rc=$?
+  case "$del_rc" in
     1) return 1 ;;
     2) return 0 ;;
   esac
 
-  _ceph_delete_block_emit_delete_result "Service Name" "$svc_name"
-  [[ "$src" != "ids" ]] && printf '   %-*s : %s\n' "$_w" "Note" "$src"
-  echo ""
+  if [[ "$src" != "ids" ]]; then
+    _ceph_delete_block_emit_delete_result "Name" "$svc_name" "Note" "$src"
+  else
+    _ceph_delete_block_emit_delete_result "Name" "$svc_name"
+  fi
 
   if ! _ceph_delete_block_poll_absent "$resource_title" "$svc_name" \
       "$DOMAIN/cluster/service?provider=$PROVIDER_ID" ceph_json_service_name_in_list_response \
@@ -351,8 +371,8 @@ _ceph_delete_block_nvmeof() {
     return 1
   fi
 
+  ceph_step_emit_list_verify_pass "목록에서 서비스 제거 확인됨"
   _ceph_delete_block_nvmeof_ids_clear
-  cb_step_pass_here
   return 0
 }
 

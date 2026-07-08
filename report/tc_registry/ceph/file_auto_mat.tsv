@@ -1,0 +1,6 @@
+automation_id	tc_id	tc_name
+AT-CEPH-FIL-001	INT-CEPH-015	CephFS 파일시스템 생성 (POST)
+AT-CEPH-FIL-002	INT-CEPH-015	CephFS 서브볼륨 그룹 생성 (POST)
+AT-CEPH-FIL-003	INT-CEPH-015	CephFS 서브볼륨 생성 (POST)
+AT-CEPH-FIL-004	INT-CEPH-016	CephFS 스냅샷 생성 (POST)
+AT-CEPH-FIL-005	INT-CEPH-016	CephFS 스냅샷 복제 (POST)

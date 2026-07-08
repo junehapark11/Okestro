@@ -1,7 +1,4 @@
 automation_id	tc_id	tc_name
-AT-CEPH-CLU-001	INT-CEPH-002	[클러스터] 풀 생성 - Replicated Pool 생성 (POST)
-AT-CEPH-CLU-002	INT-CEPH-005	[클러스터] 풀 생성(크러시 규칙) - EC Profile 생성 (POST)
-AT-CEPH-CLU-003	INT-CEPH-004	[클러스터] 크러시 규칙 생성 - Erasure Pool 생성 (POST)
-AT-CEPH-CLU-004	INT-CEPH-026	생성된 항목 삭제 - Erasure Pool 삭제 (DELETE)
-AT-CEPH-CLU-005	INT-CEPH-026	생성된 항목 삭제 - EC Profile 삭제 (DELETE)
-AT-CEPH-CLU-006	INT-CEPH-026	생성된 항목 삭제 - Replicated Pool 삭제 (DELETE)
+AT-CEPH-CLU-001	INT-CEPH-004	풀 생성 (Replicated) (POST)
+AT-CEPH-CLU-002	INT-CEPH-005	EC Profile 생성 (POST)
+AT-CEPH-CLU-003	INT-CEPH-006	풀 생성 (Erasure) (POST)

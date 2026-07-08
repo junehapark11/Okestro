@@ -8,31 +8,15 @@ export CEPH_BLOCK_LIB_LOADED="true"
 
 # --- 1. Create 사전조건 (Version·Pool) ---
 
-# 304/305/306 → 표시 라벨
-_ceph_block_version_label() {
-  case "$1" in
-    304) echo "3.0.4" ;;
-    305) echo "3.0.5" ;;
-    306) echo "3.0.6" ;;
-    *) echo "$1" ;;
-  esac
-}
-
-# 304/305/306 → 시나리오 단계 요약 문자열
-_ceph_block_scenario_steps_line() {
-  case "$1" in
-    304) echo "RBD Image + Snapshot" ;;
-    305|306) echo "NVMe-oF + Subsystem + RBD + Snapshot" ;;
-    *) echo "" ;;
-  esac
-}
-
-# 선택 버전 시나리오 안내 출력
+# 304/305/306 → 시나리오 안내 출력
 _ceph_block_print_scenario_apply() {
-  local code="$1" label steps
-  label="$(_ceph_block_version_label "$code")"
-  steps="$(_ceph_block_scenario_steps_line "$code")"
+  local code="$1" label="" steps=""
   : "${PURPLE:=}" "${NC:=}"
+  case "$code" in
+    304) label="3.0.4"; steps="RBD Image + Snapshot" ;;
+    305|306) label="3.0.${code: -1}"; steps="NVMe-oF + Subsystem + RBD + Snapshot" ;;
+    *) label="$code" ;;
+  esac
   if [[ -n "$steps" ]]; then
     echo -e " ${PURPLE}ℹ️ ${label} 시나리오 적용 (${steps})${NC}"
   else
@@ -82,8 +66,7 @@ _ceph_block_version_code_from_solution() {
 _ceph_block_solution_version_display() {
   local sv="${1:-}"
   [[ -z "$sv" ]] && return 0
-  [[ "$sv" == v* ]] && { echo "$sv"; return 0; }
-  echo "v${sv}"
+  [[ "$sv" == v* ]] && printf '%s' "$sv" || printf 'v%s' "$sv"
 }
 
 # Version·Replicated Pool 사전조건 블록 출력
@@ -190,18 +173,13 @@ _ceph_block_service_usable() {
   return 0
 }
 
-_ceph_block_service_item_count() {
-  local count
-  count=$(echo "$(_ceph_block_service_items "$1")" | "$JQ_CMD" 'length' 2>/dev/null)
-  echo "${count:-0}"
-}
-
 # 항목 있으면 즉시 반환, 없으면 best 후보 갱신
 _ceph_block_consider_service_list_resp() {
   local resp="$1" best_var="$2" count
 
   _ceph_block_service_usable "$resp" || return 1
-  count=$(_ceph_block_service_item_count "$resp")
+  count=$(echo "$(_ceph_block_service_items "$resp")" | "$JQ_CMD" 'length' 2>/dev/null)
+  count="${count:-0}"
   if [[ "$count" -gt 0 ]]; then
     echo "$resp"
     return 0
@@ -301,9 +279,11 @@ _ceph_block_apply_nvme_selection() {
 }
 
 _ceph_block_nvmeof_service_count() {
-  local service_resp="${1:-}"
-  [[ -z "$service_resp" ]] && { echo 0; return 0; }
-  echo "$(_ceph_block_nvmeof_tsv "$service_resp" | grep -c . || true)"
+  local tsv
+  [[ -n "${1:-}" ]] || { echo 0; return 0; }
+  tsv=$(_ceph_block_nvmeof_tsv "$1")
+  [[ -z "$tsv" ]] && { echo 0; return 0; }
+  printf '%s\n' "$tsv" | grep -c .
 }
 
 _ceph_block_nvmeof_display_group() {
@@ -319,14 +299,6 @@ _ceph_block_print_nvme_section_header() {
   echo " ${1}"
   declare -F ui_divider &>/dev/null && ui_divider thin
   echo ""
-}
-
-_ceph_block_print_nvme_query_header() {
-  _ceph_block_print_nvme_section_header "🔎 NVMe-oF 서비스 조회"
-}
-
-_ceph_block_print_nvme_create_header() {
-  _ceph_block_print_nvme_section_header "🔨 NVMe-oF 서비스 생성"
 }
 
 # NVMe-oF 0건 시 신규 생성 안내
@@ -440,7 +412,7 @@ _ceph_block_select_nvme_for_subsystem() {
     printf "  ${CYAN}[%d]${NC} %-*s | Group: %s\n" "$((idx + 1))" "$name_w" "${_names[$idx]}" "$grp_disp"
   done
   echo ""
-  [[ "$allow_create" == "1" ]] && echo -e "  ${CYAN}[n]${NC} NVMe-oF 서비스 신규 생성"
+  [[ "$allow_create" == "1" ]] && echo -e "  ${CYAN}[n]${NC} NVMe-oF 서비스 생성"
   echo -e "  ${CYAN}[0]${NC} 취소"
   echo ""
 
@@ -477,21 +449,27 @@ _ceph_block_select_nvme_for_subsystem() {
   done
 }
 
+# NVMe-oF running 대기 폴링 env 설정·해제
+_ceph_block_nvme_running_poll_begin() {
+  export CEPH_SERVICE_POLL_TITLE="NVMe-oF 서비스 Running 대기"
+  export CEPH_SERVICE_POLL_TARGET_STATUS="Running"
+  unset CEPH_SERVICE_POLL_TARGET_MSG 2>/dev/null || true
+}
+
+_ceph_block_nvme_running_poll_end() {
+  unset CEPH_SERVICE_POLL_TITLE CEPH_SERVICE_POLL_TARGET_STATUS 2>/dev/null || true
+}
+
 # reuse 경로 — running 확인 (안정화 대기 없음)
 _ceph_block_confirm_nvme_reuse_running() {
   local svc_name="$1" rc=0
 
   _ceph_block_print_nvme_reuse_info
-
-  export CEPH_SERVICE_POLL_TITLE="Running 상태 확인"
-  export CEPH_SERVICE_POLL_TARGET_STATUS="Running"
-  unset CEPH_SERVICE_POLL_TARGET_MSG 2>/dev/null || true
-
+  _ceph_block_nvme_running_poll_begin
   ceph_wait_service_daemons_running "$svc_name" \
     "${CEPH_BLOCK_REUSE_RUNNING_WAIT_MAX:-24}" 0 "NVMe-oF"
   rc=$?
-
-  unset CEPH_SERVICE_POLL_TITLE CEPH_SERVICE_POLL_TARGET_STATUS 2>/dev/null || true
+  _ceph_block_nvme_running_poll_end
   [[ $rc -eq 0 ]] && echo ""
   return $rc
 }
@@ -504,16 +482,13 @@ _ceph_block_confirm_nvme_create_running() {
 
   NVME_SERVICE_RESP_REFRESHED=""
 
-  export CEPH_SERVICE_POLL_TITLE="Running 상태 확인"
-  export CEPH_SERVICE_POLL_TARGET_STATUS="Running"
-  unset CEPH_SERVICE_POLL_TARGET_MSG 2>/dev/null || true
-
+  _ceph_block_nvme_running_poll_begin
   if ! ceph_wait_service_daemons_running "$svc_name" "$max" \
       "${CEPH_BLOCK_NVME_POST_READY_WAIT_SEC:-20}" "NVMe-oF"; then
-    unset CEPH_SERVICE_POLL_TITLE CEPH_SERVICE_POLL_TARGET_STATUS 2>/dev/null || true
+    _ceph_block_nvme_running_poll_end
     return 1
   fi
-  unset CEPH_SERVICE_POLL_TITLE CEPH_SERVICE_POLL_TARGET_STATUS 2>/dev/null || true
+  _ceph_block_nvme_running_poll_end
   echo ""
 
   refreshed_resp=$(_ceph_block_fetch_service_list 2>/dev/null) || refreshed_resp=""
@@ -630,9 +605,16 @@ _ceph_block_resolve_gw_group() {
   [[ -n "$resolved" ]] && echo "$resolved"
 }
 
-# Block 생성 GET 확인 — ceph_step_poll_create_list_verify + 리소스별 jq 판정 함수
-_ceph_block_poll_create_verify() {
-  ceph_step_poll_create_list_verify "$@"
+# 생성 확인 폴링 env ($1=max $2=interval $3=line_min, 빈 값이면 export 생략)
+_ceph_block_apply_verify_poll_env() {
+  export CEPH_VERIFY_POLL_MAX="$1"
+  export CEPH_VERIFY_POLL_INTERVAL_SEC="$2"
+  [[ -n "${3:-}" ]] && export CEPH_VERIFY_POLL_LINE_MIN_INTERVAL="$3"
+}
+
+_ceph_block_clear_verify_poll_env() {
+  unset CEPH_VERIFY_POLL_MAX CEPH_VERIFY_POLL_INTERVAL_SEC CEPH_VERIFY_POLL_LINE_MIN_INTERVAL \
+    CEPH_BLOCK_VERIFY_IMAGE_POOL 2>/dev/null || true
 }
 
 # --- 7. RBD Snapshot GET 검증 (image/tab · imageSnapshots) ---
@@ -670,17 +652,17 @@ _ceph_block_verify_snapshot_created() {
   tab_url="$DOMAIN/rbd/image/tab/image/${pool}/${image}?provider=$PROVIDER_ID"
 
   CEPH_BLOCK_VERIFIED_SNAPSHOT_NAME=""
-  export CEPH_VERIFY_POLL_MAX="${CEPH_BLOCK_SNAPSHOT_VERIFY_MAX:-${CEPH_CREATE_VERIFY_MAX:-6}}"
-  export CEPH_VERIFY_POLL_INTERVAL_SEC="${CEPH_BLOCK_SNAPSHOT_VERIFY_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-5}}"
   _line_min="${CEPH_BLOCK_SNAPSHOT_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}"
-  [[ -n "$_line_min" ]] && export CEPH_VERIFY_POLL_LINE_MIN_INTERVAL="$_line_min"
+  _ceph_block_apply_verify_poll_env \
+    "${CEPH_BLOCK_SNAPSHOT_VERIFY_MAX:-${CEPH_CREATE_VERIFY_MAX:-6}}" \
+    "${CEPH_BLOCK_SNAPSHOT_VERIFY_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-5}}" \
+    "$_line_min"
 
-  _ceph_block_poll_create_verify "RBD Snapshot" "$requested_name" "$tab_url" \
+  ceph_step_poll_create_list_verify "" "RBD Snapshot" "$requested_name" "$tab_url" \
     _ceph_block_snapshot_in_image_tab_response
   rc=$?
 
-  unset CEPH_VERIFY_POLL_MAX CEPH_VERIFY_POLL_INTERVAL_SEC CEPH_VERIFY_POLL_LINE_MIN_INTERVAL \
-    2>/dev/null || true
+  _ceph_block_clear_verify_poll_env
   return $rc
 }
 
@@ -710,17 +692,17 @@ _ceph_block_verify_image_created() {
   list_url="$DOMAIN/rbd/image/tab/image?offset=0&limit=5&search=${search_enc}&provider=$PROVIDER_ID"
 
   export CEPH_BLOCK_VERIFY_IMAGE_POOL="$pool"
-  export CEPH_VERIFY_POLL_MAX="${CEPH_BLOCK_IMAGE_VERIFY_MAX:-${CEPH_BLOCK_SNAPSHOT_VERIFY_MAX:-${CEPH_CREATE_VERIFY_MAX:-6}}}"
-  export CEPH_VERIFY_POLL_INTERVAL_SEC="${CEPH_BLOCK_IMAGE_VERIFY_INTERVAL_SEC:-${CEPH_BLOCK_SNAPSHOT_VERIFY_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-5}}}"
   _line_min="${CEPH_BLOCK_IMAGE_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_BLOCK_SNAPSHOT_VERIFY_POLL_LINE_MIN_INTERVAL:-${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-}}}"
-  [[ -n "$_line_min" ]] && export CEPH_VERIFY_POLL_LINE_MIN_INTERVAL="$_line_min"
+  _ceph_block_apply_verify_poll_env \
+    "${CEPH_BLOCK_IMAGE_VERIFY_MAX:-${CEPH_BLOCK_SNAPSHOT_VERIFY_MAX:-${CEPH_CREATE_VERIFY_MAX:-6}}}" \
+    "${CEPH_BLOCK_IMAGE_VERIFY_INTERVAL_SEC:-${CEPH_BLOCK_SNAPSHOT_VERIFY_INTERVAL_SEC:-${CEPH_CREATE_VERIFY_INTERVAL_SEC:-5}}}" \
+    "$_line_min"
 
-  _ceph_block_poll_create_verify "RBD Image" "$image" "$list_url" \
+  ceph_step_poll_create_list_verify "" "RBD Image" "$image" "$list_url" \
     _ceph_block_image_in_list_response
   rc=$?
 
-  unset CEPH_BLOCK_VERIFY_IMAGE_POOL CEPH_VERIFY_POLL_MAX CEPH_VERIFY_POLL_INTERVAL_SEC \
-    CEPH_VERIFY_POLL_LINE_MIN_INTERVAL 2>/dev/null || true
+  _ceph_block_clear_verify_poll_env
   return $rc
 }
 

@@ -1343,12 +1343,11 @@ _show_current_env_contrabass_tiered() {
     source "$env_file" 2>&1 || true
     echo ""
     echo "✅ $(basename "$env_file") 파일이 존재합니다."
-    echo "📌 현재 설정된 CONTRABASS 환경변수 정보를 출력합니다."
+    echo "✅ 현재 설정된 CONTRABASS 환경변수 정보를 출력합니다."
     echo ""
     echo "🔐 연결 및 인증"
     if [[ -z "$auth_mode" ]]; then
-      echo ""
-      echo "  🚨 인증 방식이 설정되지 않아 연결 정보를 표시할 수 없습니다."
+      echo "  ⚠️ 인증 방식이 설정되지 않았습니다."
       : "${LIGHT_CYAN:=}" "${NC:=}"
       echo -e "     ${LIGHT_CYAN}연결/인증 설정에서 Cookie 또는 Token 방식을 선택하세요.${NC}"
     else
@@ -1402,12 +1401,11 @@ _show_current_env_ceph_tiered() {
     source "$env_file" 2>&1 || true
     echo ""
     echo "✅ $(basename "$env_file") 파일이 존재합니다."
-    echo "📌 현재 설정된 CEPH (SDS+) 환경변수 정보를 출력합니다."
+    echo "✅ 현재 설정된 CEPH (SDS+) 환경변수 정보를 출력합니다."
     echo ""
     echo "🔐 연결 및 인증"
     if [[ -z "$auth_mode" ]]; then
-      echo ""
-      echo "  🚨 인증 방식이 설정되지 않아 연결 정보를 표시할 수 없습니다."
+      echo "  ⚠️ 인증 방식이 설정되지 않아 연결 정보를 표시할 수 없습니다."
       : "${LIGHT_CYAN:=}" "${NC:=}"
       echo -e "     ${LIGHT_CYAN}연결/인증 설정에서 Cookie 또는 Token 방식을 선택하세요.${NC}"
     else
@@ -1468,7 +1466,7 @@ show_current_env() {
 
     echo ""
     echo "✅ $(basename "$env_file") 파일이 존재합니다."
-    echo "📌 현재 설정되어 있는 $product 환경변수 정보를 출력합니다."
+    echo "✅ 현재 설정되어 있는 $product 환경변수 정보를 출력합니다."
     echo ""
 
     for var in "${temp_vars[@]}"; do
