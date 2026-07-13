@@ -511,7 +511,7 @@ create_preconditions() {
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
     cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Result" "DHCP 서브넷 라우터 연결 완료" "Port ID" "${port_id:--}"
+      "Port ID" "${port_id:--}" "Result" "DHCP 서브넷 라우터 연결 완료"
     return 0
   }
 
@@ -535,7 +535,7 @@ create_preconditions() {
     fi
     port_id=$(safe_jq '.data.portId' "$resp")
     cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Result" "STATIC 서브넷 라우터 연결 완료" "Port ID" "${port_id:--}"
+      "Port ID" "${port_id:--}" "Result" "STATIC 서브넷 라우터 연결 완료"
     return 0
   }
 
@@ -746,9 +746,9 @@ create_preconditions() {
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$return_code"; then
       cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
-        "Result" "이미지 QEMU 메타데이터 적용 완료" \
-        "Image ID" "${IMAGE_ID:--}" \
-        "hw_require_fsfreeze" "yes" "hw_qemu_guest_agent" "yes" "os" "Ubuntu 22.04"
+        "Image Name" "${IMAGE_NAME:--}" \
+        "hw_require_fsfreeze" "yes" "hw_qemu_guest_agent" "yes" "os" "Ubuntu 22.04" \
+        "Result" "이미지 QEMU 메타데이터 적용 완료"
       return 0
     fi
     cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"

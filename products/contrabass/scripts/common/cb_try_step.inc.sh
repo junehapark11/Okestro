@@ -72,13 +72,17 @@ try_step() {
   fi
   local _cb_try_step_lbl
   _cb_try_step_lbl="$(_cb_try_step_header_label "$tc_id" "$step_title")"
-  if [[ "${CB_STEP_SKIP_LEADING_DIVIDER:-}" == "1" ]]; then
+  if [[ "${CB_STEP_SKIP_TRY_STEP_HEADER:-}" == "1" ]]; then
+    :
+  elif [[ "${CB_STEP_SKIP_LEADING_DIVIDER:-}" == "1" ]]; then
     unset CB_STEP_SKIP_LEADING_DIVIDER
+    echo "📦 [$_cb_try_step_lbl] $step_title"
+    ui_divider thin
   else
     ui_divider thin
+    echo "📦 [$_cb_try_step_lbl] $step_title"
+    ui_divider thin
   fi
-  echo "📦 [$_cb_try_step_lbl] $step_title"
-  ui_divider thin
   ((total++))
 
   unset CB_STEP_LAST_FAIL_NOTE 2>/dev/null || true

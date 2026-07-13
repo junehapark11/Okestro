@@ -412,11 +412,12 @@ cb_step_fail_http() {
   local _cause _pairs
   _cause=$(_cb_step_cause_from_api_error "$http" "" "$note")
   if _cb_step_http_response_stderr_dumped; then
-    _pairs=( "Cause" "$_cause" )
+    _pairs=( "Cause" "$_cause" "Note" "응답 본문은 위 stderr 덤프를 참조하세요." )
   else
     _pairs=( "Cause" "$_cause" "HTTP" "$http" )
-    [[ -z "$note" ]] && note="(세부 없음)"
-    _pairs+=( "response" "$note" )
+    if [[ -n "$note" && "$note" != "(세부 없음)" ]]; then
+      _pairs+=( "Message" "$note" )
+    fi
   fi
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${_pairs[@]}"
 }
@@ -425,19 +426,24 @@ cb_step_fail_http() {
 cb_step_fail_return_code() {
   local tc="$1" title="$2" http="$3" rc="$4" msg="$5"
   local body="${msg:-}" _cause _pairs _rc_disp
-  [[ -z "$body" || "$body" == "null" ]] && body="—"
+  [[ -z "$body" || "$body" == "null" ]] && body=""
   _rc_disp="$(cb_step_normalize_return_code "$rc")"
-  _cause=$(_cb_step_cause_from_api_error "${http:-?}" "$rc" "$body")
+  _cause=$(_cb_step_cause_from_api_error "${http:-?}" "$rc" "${body:-—}")
   if _cb_step_http_response_stderr_dumped; then
     _pairs=( "Cause" "$_cause" )
     [[ -n "$_rc_disp" && "$_rc_disp" != "?" && "$_rc_disp" != "null" ]] && \
       _pairs+=( "returnCode" "$_rc_disp" )
+    if [[ -n "$body" ]]; then
+      _pairs+=( "Message" "$body" )
+    else
+      _pairs+=( "Note" "응답 본문은 위 stderr 덤프를 참조하세요." )
+    fi
   else
     _pairs=( "Cause" "$_cause" "HTTP" "${http:-?}" )
     [[ -n "$_rc_disp" && "$_rc_disp" != "?" && "$_rc_disp" != "null" ]] && \
       _pairs+=( "returnCode" "$_rc_disp" )
-    if [[ -n "$body" && "$body" != "—" ]]; then
-      _pairs+=( "response" "$body" )
+    if [[ -n "$body" ]]; then
+      _pairs+=( "Message" "$body" )
     fi
   fi
   _cb_step_emit_error_pairs_then_fail "$tc" "$title" "${_pairs[@]}"
@@ -554,10 +560,10 @@ _cb_step_emit_kv_block_then_pass() {
   local tc="$1" title="$2" hdr="$3"
   local -i _w="$4"
   shift 4
+  CB_STEP_KV_NO_TRAILING_BLANK=1
   _cb_step_emit_kv_block "$hdr" "$_w" "$@"
-  CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+  unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
   cb_step_pass "$tc" "$title"
-  unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
 }
 
 # _cb_step_emit_kv_block_then_pass 공개 래퍼
@@ -649,20 +655,23 @@ cb_step_wait_async_done() {
   sleep "$sec"
 }
 
-# 폴링 진행 경과 1줄 출력
+# 폴링 진행 경과 1줄 출력 — CB_STEP_POLL_PROGRESS_INDENT 기준, · 세로 정렬
 cb_step_emit_poll_wait_line() {
   local rem="${1:-0}"
   local st="${2:--}"
   local el="${3:-}"
-  local -i _lw="${CB_STEP_POLL_LEFT_WIDTH:-14}"
   local -i _pad="${CB_STEP_POLL_INDENT:-0}"
-  local _left _mark="  "
+  local -i _progress _lead
+  local _elapsed_label
 
   [[ -z "$st" || "$st" == "" ]] && st="-"
   if [[ -n "$el" ]]; then
-    _left=$(printf '%ds elapsed' "$el")
-    _pad="${CB_STEP_POLL_PROGRESS_INDENT:-$_pad}"
-    printf '%*s   %*s · %s\n' "$_pad" "" "$_lw" "${_mark}${_left}" "$st"
+    _progress="${CB_STEP_POLL_PROGRESS_INDENT:-${CB_STEP_POLL_INDENT:-7}}"
+    _elapsed_label="${el}s elapsed"
+    # 자릿수 증가 시 선행 공백을 줄여 " · " 위치 고정 (예: 7+0s / 6+10s)
+    _lead=$((_progress - ${#el} + 1))
+    ((_lead < 0)) && _lead=0
+    printf '%*s%s · %s\n' "$_lead" "" "$_elapsed_label" "$st"
   else
     printf '%*s   남은 시간: %4d초  현재 상태: %s\n' "$_pad" "" "$rem" "$st"
   fi
@@ -971,7 +980,9 @@ cb_step_poll_server_until_status() {
   title="$(_cb_step_poll_resolve_title "$want")"
 
   if [[ -z "$instance_id" || "$instance_id" == "null" ]]; then
-    cb_step_fail_validate_here "$empty_msg"
+    cb_step_fail_validate_here \
+      "Message" "${empty_msg}" \
+      "Action" "앞 단계(생성) 성공 여부를 확인하세요."
     return 1
   fi
   [[ "$interval" -gt 0 ]] || interval=5
@@ -1003,7 +1014,10 @@ cb_step_poll_server_until_status() {
 
     if [[ "$want" == "ACTIVE" ]]; then
       if [[ "$fail_on_error" == "1" && "$status" == "ERROR" ]]; then
-        cb_step_fail_validate_here "인스턴스 생성 중 오류 발생 (상태: ERROR)"
+        cb_step_fail_validate_here \
+          "Message" "인스턴스 생성 중 오류 발생 — ERROR 상태" \
+          "Note" "Status: ERROR" \
+          "Action" "인스턴스 생성 로그 및 Nova 상태를 확인하세요."
         return 1
       fi
       [[ "$break_on_error" == "1" && "$status" == "ERROR" ]] && break
@@ -1018,13 +1032,22 @@ cb_step_poll_server_until_status() {
       return 0
     fi
     if [[ "$status" == "ERROR" ]]; then
-      cb_step_fail_validate_here "인스턴스 생성 중 오류 발생 (상태: ERROR)"
+      cb_step_fail_validate_here \
+        "Message" "인스턴스 생성 중 오류 발생 — ERROR 상태" \
+        "Note" "Status: ERROR" \
+        "Action" "인스턴스 생성/resize 로그 및 Nova 상태를 확인하세요."
       return 1
     fi
     if [[ -z "${status:-}" ]]; then
-      cb_step_fail_validate_here "인스턴스 상태 비정상: (빈 응답 — status 미수신) (${max_sec}초 타임아웃)"
+      cb_step_fail_validate_here \
+        "Message" "인스턴스 상태 확인 — 시간 초과 (status 미수신)" \
+        "Note" "Last status: (empty) | Timeout: ${max_sec}s" \
+        "Action" "인스턴스 ID 및 API 연결 상태를 확인하세요."
     else
-      cb_step_fail_validate_here "인스턴스 상태 비정상: ${status:-?} (${max_sec}초 타임아웃)"
+      cb_step_fail_validate_here \
+        "Message" "인스턴스 상태 비정상 — 시간 초과" \
+        "Note" "Last status: ${status:-?} | Timeout: ${max_sec}s" \
+        "Action" "인스턴스 상태 및 이전 단계 로그를 확인하세요."
     fi
     return 1
   fi
@@ -1035,13 +1058,22 @@ cb_step_poll_server_until_status() {
       return 0
     fi
     if [[ "$break_on_error" == "1" && "$status" == "ERROR" ]]; then
-      cb_step_fail_reason_here "ACTIVE 상태 도달 실패 (최종 상태: ERROR)"
+      cb_step_fail_reason_here "ACTIVE 상태 도달 실패" \
+        "Message" "인스턴스가 ERROR 상태입니다." \
+        "Note" "Last status: ERROR" \
+        "Action" "인스턴스 생성/resize 로그를 확인하세요."
       return 1
     fi
     if [[ -n "${CB_STEP_SERVER_POLL_FAIL_MSG:-}" ]]; then
-      cb_step_fail_validate_here "${CB_STEP_SERVER_POLL_FAIL_MSG} (최종: ${status:-?})"
+      cb_step_fail_validate_here \
+        "Message" "${CB_STEP_SERVER_POLL_FAIL_MSG}" \
+        "Note" "Last status: ${status:-?}" \
+        "Action" "인스턴스 상태 및 이전 단계 로그를 확인하세요."
     else
-      cb_step_fail_validate_here "인스턴스 상태 비정상: ${status:-?} (${max_sec}초 타임아웃)"
+      cb_step_fail_validate_here \
+        "Message" "인스턴스 ACTIVE 확인 — 시간 초과" \
+        "Note" "Last status: ${status:-?} | Timeout: ${max_sec}s" \
+        "Action" "인스턴스 상태 및 이전 단계 로그를 확인하세요."
     fi
     return 1
   fi
@@ -1050,7 +1082,10 @@ cb_step_poll_server_until_status() {
     _cb_step_poll_finish_ok "$status" "$want"
     return 0
   fi
-  cb_step_fail_validate_here "목표 상태(${want}) 미도달: ${status:-?} (${max_sec}초 타임아웃)"
+  cb_step_fail_validate_here \
+    "Message" "목표 상태(${want}) 미도달 — 시간 초과" \
+    "Note" "Last status: ${status:-?} | Timeout: ${max_sec}s" \
+    "Action" "인스턴스 상태 및 이전 단계 로그를 확인하세요."
   return 1
 }
 
