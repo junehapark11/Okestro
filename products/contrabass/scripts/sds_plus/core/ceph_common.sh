@@ -1,5 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) 공통 함수/설정
+# CEPH (SDS+) 공통 — env·HTTP·목록 판별·솔루션 버전
 
 _SDS_PLUS_ROOT="${CEPH_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 SCRIPT_DIR="$_SDS_PLUS_ROOT"
@@ -12,24 +12,18 @@ if [[ "${CEPH_COMMON_LOADED:-}" == "true" ]]; then
 fi
 export CEPH_COMMON_LOADED="true"
 
-# CEPH_SCRIPT_DIR이 있으면 사용, 없으면 sds_plus/core 기준으로 sds_plus 루트 계산
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$_SDS_PLUS_ROOT")")}"
-# automation-unified/logs (products/contrabass → ../../logs)
 LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
 ENV_FILE="$_ROOT/config/env.sh"
 
-# 공통 lib: LIB_ROOT(상위 automation-unified/lib) 우선, 없으면 _ROOT/../../lib, _ROOT/lib
-# _ROOT = products/contrabass, repo root lib = _ROOT/../../lib
 _LIB="${LIB_ROOT:-}"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$_ROOT/lib"
 
-# 공통 함수 로드 (env_check → http) 후 lib/http.sh 로드
 source "$_LIB/env_check.sh"
 if [[ -f "$_LIB/http.sh" ]]; then
   source "$_LIB/http.sh"
 fi
-# get_jwt_claim 없으면 lib/token.sh 로드 (이미 있으면 스킵)
 if ! declare -f get_jwt_claim &>/dev/null; then
   if [[ -f "$_LIB/token_cli.sh" && -f "$_LIB/token.sh" ]]; then
     unset LIB_TOKEN_LOADED
@@ -46,7 +40,6 @@ CEPH_IDS_FILE="${CEPH_IDS_FILE:-$CEPH_ROOT/config/ids/ids.ceph.env}"
 IDS_FILE="$CEPH_IDS_FILE"
 export CEPH_IDS_FILE IDS_FILE
 
-# ids.ceph.env 섹션 마커 (cb_step_common awk: 구분선 + "# {marker} {timestamp}")
 CEPH_IDS_SECTION_MARKER_MANAGEMENT='Management 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_CLUSTER='Cluster 리소스 (단계 성공 시 기록)'
 CEPH_IDS_SECTION_MARKER_BLOCK='Block 리소스 (단계 성공 시 기록)'
@@ -76,17 +69,15 @@ if [[ -f "$ENV_FILE" ]]; then
     echo ""
     exit 1
   fi
-  
-  # CEPH_DOMAIN을 DOMAIN으로 별칭 설정 (하위 호환성)
+
   export DOMAIN="$CEPH_DOMAIN"
   # shellcheck source=/dev/null
   source "$CEPH_COMMON_DIR/ceph_step_common.sh"
   ceph_apply_runtime_provider_alias
-  # CEPH_CLUSTER_ID를 CLUSTER_ID로 별칭 설정 (하위 호환성)
   if [[ -n "${CEPH_CLUSTER_ID:-}" ]]; then
     export CLUSTER_ID="$CEPH_CLUSTER_ID"
   fi
-  
+
 else
   echo "⚠️ env.sh 파일이 존재하지 않습니다."
   echo ""
@@ -94,7 +85,6 @@ else
 fi
 
 
-# lib/http.sh 사용: JQ_CMD 설정 및 CURL_OPTS 구성 (Ceph는 X-Project-Id 없음)
 if [[ -f "$_LIB/http.sh" ]]; then
   resolve_jq_cmd "$_ROOT"
   build_curl_opts
@@ -149,7 +139,7 @@ if ! declare -f cb_ids_source_latest_section &>/dev/null; then
 fi
 unset _SCRIPTS_COMMON
 
-# CURL_OPTS에 connect/max-time 적용 (미설정 시 API 무응답 hang 방지)
+# CURL_OPTS connect/max-time 적용
 _ceph_curl_apply_timeouts() {
   local opt conn max
   for opt in "${CURL_OPTS[@]}"; do
@@ -160,7 +150,7 @@ _ceph_curl_apply_timeouts() {
   CURL_OPTS=(--connect-timeout "$conn" --max-time "$max" "${CURL_OPTS[@]}")
 }
 
-# build_curl_opts 후 CMP 세션 헤더까지 갱신. 토큰 갱신 직후에도 호출 권장.
+# CURL_OPTS·CMP 세션 헤더 갱신
 ceph_http_prepare() {
   declare -f ceph_apply_runtime_provider_alias &>/dev/null && ceph_apply_runtime_provider_alias
   if declare -f build_curl_opts &>/dev/null; then
@@ -187,7 +177,7 @@ ceph_http_prepare() {
   _ceph_curl_apply_timeouts
 }
 
-# GET …/cluster/host?provider=… (전체). Bearer 또는 Cookie (build_curl_opts + 세션 헤더 정책)
+# 클러스터 호스트 목록 GET
 get_cluster_hosts() {
   local host_list_resp
 
@@ -206,9 +196,7 @@ get_cluster_hosts() {
   return 0
 }
 
-# --- cluster/service placement (리소스 타입 공통 · jq 포맷) ---
-
-# cluster/service 항목 JSON — placement 표시용
+# cluster/service placement 표시용 포맷
 ceph_format_placement_display() {
   local item_json="$1"
   [[ -z "$item_json" || "$item_json" == "null" ]] && return 0
@@ -249,8 +237,7 @@ ceph_placement_hostnames_from_item() {
   ' 2>/dev/null
 }
 
-# list API JSON 배열에 field==value 존재 여부 — 0=있음, 1=없음(삭제됨), 2=판별 불가
-# $4=필드명 (기본 name; service 목록은 serviceName 등)
+# list API JSON에 field==value 존재 여부 (0=있음 1=없음 2=판별불가)
 ceph_json_name_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" field="${4:-name}"
   local rc
@@ -273,7 +260,7 @@ ceph_json_name_in_list_response() {
   esac
 }
 
-# ui-info(crush-rule·erasure-code-profile 등) data.names에 이름 존재 여부
+# ui-info data.names에 이름 존재 여부
 ceph_json_ui_info_name_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" rc=""
 
@@ -313,7 +300,7 @@ ceph_json_pool_name_in_list_response() {
   esac
 }
 
-# cluster/service 목록에 name·serviceName 존재 여부 (삭제 반영 폴링용)
+# cluster/service 목록에 name·serviceName 존재 여부
 ceph_json_service_name_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" rc
 
@@ -335,7 +322,7 @@ ceph_json_service_name_in_list_response() {
   esac
 }
 
-# BootFactory installed solution API (메뉴 VERSION · Block 사전조건 공통)
+# BootFactory installed solution API
 _ceph_fetch_solution_version() {
   if ! declare -f fetch_installed_solution_version &>/dev/null; then
     local _ver_lib
@@ -347,4 +334,38 @@ _ceph_fetch_solution_version() {
   local sv=""
   sv="$(fetch_installed_solution_version OKESTRO_CEPH 2>/dev/null || true)"
   [[ -n "$sv" ]] && printf '%s' "$sv"
+}
+
+# 솔루션 버전 문자열을 304/305/306 코드로 변환
+_ceph_solution_version_code_from_string() {
+  local raw="${1#v}"
+  raw="${raw//[[:space:]]/}"
+  case "$raw" in
+    304|305|306) printf '%s' "$raw"; return 0 ;;
+    3.0.4|3.0.4.*) printf '304'; return 0 ;;
+    3.0.5|3.0.5.*) printf '305'; return 0 ;;
+    3.0.6|3.0.6.*) printf '306'; return 0 ;;
+  esac
+  return 1
+}
+
+# API·SCRIPT_VERSION·override → 304/305/306 (미감지 시 305)
+_ceph_resolve_solution_version_code() {
+  local override="${1:-}" sv="" code=""
+
+  if [[ -n "$override" ]]; then
+    if code="$(_ceph_solution_version_code_from_string "$override" 2>/dev/null)"; then
+      printf '%s' "$code"
+      return 0
+    fi
+  fi
+
+  sv="$(_ceph_fetch_solution_version 2>/dev/null || true)"
+  [[ -z "$sv" && -n "${SCRIPT_VERSION:-}" ]] && sv="${SCRIPT_VERSION}"
+  if [[ -n "$sv" ]] && code="$(_ceph_solution_version_code_from_string "$sv" 2>/dev/null)"; then
+    printf '%s' "$code"
+    return 0
+  fi
+
+  printf '305'
 }

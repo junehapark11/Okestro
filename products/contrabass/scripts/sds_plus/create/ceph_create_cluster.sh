@@ -1,6 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) Cluster 생성 — Replicated Pool → EC Profile → Erasure Pool
-# POST 실패→ids 미저장 · POST 성공+목록 확인 실패→FAIL+ids 저장 · 확인 PASS→PASS+ids 저장
+# Cluster 리소스 생성 (Pool → EC Profile → Erasure Pool)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -16,7 +15,6 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-# TC 리포트 훅 — ceph_tc_report_hooks.sh 없으면 생략
 CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
@@ -25,7 +23,7 @@ CEPH_CREATE_TITLE_CLUSTER="${CEPH_CREATE_TITLE_CLUSTER:-Cluster 기본 리소스
 CEPH_CLUSTER_REPLICATED_CRUSH_RULE="${CEPH_CLUSTER_REPLICATED_CRUSH_RULE:-replicated_rule}"
 CEPH_CLUSTER_CREATE_VERIFY_FAIL_IDS_NOTE="${CEPH_CLUSTER_CREATE_VERIFY_FAIL_IDS_NOTE:-리소스는 생성되어 삭제 대상에 저장됨}"
 
-# 목록 확인 실패 시 ids.env에만 기록 — 후속 생성 단계용 셸 변수는 비움
+# 확인 실패 시 ids.env에만 기록 (후속 셸 변수는 비움)
 _ceph_cluster_save_ids_for_delete() {
   local ids_var="$1" name="$2"
   printf -v "$ids_var" '%s' "$name"
@@ -34,7 +32,7 @@ _ceph_cluster_save_ids_for_delete() {
   printf -v "$ids_var" ''
 }
 
-# POST 성공 후 목록 확인 — PASS 시 ids·셸 변수 저장, 실패 시 ids만 저장
+# POST 성공 후 목록 확인 및 ids 저장
 _ceph_cluster_finish_create_verify() {
   local resource_title="$1" name="$2" ids_var="$3" resp_rc="${4:-200}"
   local list_url="$5" check_fn="$6" pass_msg="$7" verify_hint="${8:-}"
@@ -87,32 +85,10 @@ create_cluster_resources() {
     ceph_tc_report_begin cluster || return $?
   fi
 
-  # 목록 확인 폴링 — 최대 90초(18×5s), 경과 로그 10초 간격
   export CEPH_CLUSTER_CREATE_VERIFY_MAX="${CEPH_CLUSTER_CREATE_VERIFY_MAX:-18}"
   export CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL="${CEPH_CLUSTER_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-10}"
 
-  # POST 성공 후 목록 폴링 → ids 저장 → 확인 PASS (Pool·EC Profile 공통)
-  _ceph_cluster_finish_create_verify() {
-    local resource_title="$1" name="$2" ids_var="$3" resp_rc="${4:-200}"
-    local list_url="$5" check_fn="$6" pass_msg="$7" verify_hint="${8:-}"
-    local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
-    local _poll_rc _poll_hint
-
-    cb_step_emit_create_result_kv "$tc" "$title" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$resp_rc" "Name" "$name"
-
-    _poll_hint="${verify_hint:-$(ceph_cluster_pool_create_verify_fail_hint)}"
-    ceph_step_poll_create_list_verify "$_poll_hint" "$resource_title" "$name" "$list_url" "$check_fn"
-    _poll_rc=$?
-    [[ $_poll_rc -ne 0 ]] && return 1
-
-    printf -v "$ids_var" '%s' "$name"
-    ceph_append_ids_exports_incremental "$CEPH_IDS_SECTION_MARKER_CLUSTER" \
-      _ceph_cluster_ids_header_done "$ids_var"
-    ceph_step_emit_list_verify_pass "$pass_msg"
-  }
-
-  # Pool POST returnCode 검증 — CPH-400-2(PG 한도)는 별도 FAIL 메시지
+  # Pool POST returnCode 검증 (CPH-400-2 PG 한도 별도 FAIL)
   _ceph_cluster_check_pool_create_rc() {
     local tc="$1" title="$2" rc="$3" msg="$4" pool_kind="$5"
     local -a _extra=("HTTP" "${SAFE_CURL_HTTP_CODE:-?}")
@@ -133,7 +109,7 @@ create_cluster_resources() {
     return 1
   }
 
-  # Pool POST HTTP 실패 — 응답 returnCode 우선, 없으면 curl FAIL
+  # Pool POST HTTP 실패 처리
   _ceph_cluster_fail_pool_create_curl() {
     local tc="$1" title="$2" resp="$3" pool_kind="$4"
     local rc msg
@@ -181,7 +157,7 @@ create_cluster_resources() {
       "CRUSH Rule" "$rule" "Result" "$result" "$@"
   }
 
-  # Replicated Pool용 CRUSH Rule 조회 — 없으면 FAIL, 조회 불가 시 POST 후 목록으로 검증
+  # Replicated Pool용 CRUSH Rule 사전 확인
   _ceph_cluster_verify_replicated_crush_rule() {
     local tc="$1" title="$2"
     local rule_name="$CEPH_CLUSTER_REPLICATED_CRUSH_RULE"
@@ -220,7 +196,7 @@ create_cluster_resources() {
     return 0
   }
 
-  # INT-CEPH-004 — Replicated Pool 생성 (CRUSH Rule 확인 후 POST, Block·NVMe-oF용)
+  # Replicated Pool POST 및 목록 확인
   _ceph_cluster_create_replicated_pool() {
     local payload
 
@@ -248,7 +224,7 @@ create_cluster_resources() {
       CLUSTER_REPLICATED_POOL_NAME "$payload"
   }
 
-  # INT-CEPH-005 — EC Profile POST 후 erasure-code-profile 목록에서 확인
+  # EC Profile POST 및 목록 확인
   _ceph_cluster_create_ec_profile() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
@@ -284,7 +260,7 @@ create_cluster_resources() {
       "${CEPH_EC_PROFILE_CREATE_VERIFY_FAIL_HINT:-$(ceph_cluster_ec_profile_create_verify_fail_hint)}"
   }
 
-  # INT-CEPH-006 — Erasure Pool 생성 (EC Profile 없으면 SKIP)
+  # Erasure Pool POST — EC Profile 없으면 SKIP
   _ceph_cluster_create_erasure_pool() {
     local p="${CLUSTER_EC_PROFILE_NAME:-}"
     p="${p//[[:space:]]/}"

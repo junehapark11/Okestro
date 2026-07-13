@@ -1,6 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) File 생성 — CephFS · Subvolume Group · Subvolume · Snapshot · Clone
-# 목록 API·검증 함수는 ceph_delete_file.sh와 공유 (source)
+# File 리소스 생성 (CephFS · Subvolume · Snapshot · Clone)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -16,7 +15,6 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-# TC 리포트 훅 (ceph_tc_report_hooks.sh 없으면 생략)
 CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
@@ -31,28 +29,14 @@ _CEPH_FILE_RUN_SNAP=""
 _CEPH_FILE_RUN_CLONE=""
 _CEPH_FILE_IDS_HDR_DONE=0
 _CEPH_FILE_POST_DEFERRED=0
-# 생성 성공 단계: 0=없음, 1=CephFS, 2=Group, 3=Subvolume, 4=Snapshot
 _CEPH_FILE_CREATE_OK_LEVEL=0
 
-# ── 목록 API (delete 스크립트와 공유) ─────────────────────────────────────────
-
-# 솔루션 버전 코드 반환 (304/305/306, 미감지 시 305)
+# 솔루션 버전 코드 반환 (304/305/306)
 _ceph_file_version_code() {
-  local ver="${CEPH_FILE_VERSION_CODE:-}" sv raw
-  [[ -n "$ver" ]] && { printf '%s' "$ver"; return 0; }
-  sv="$(_ceph_fetch_solution_version 2>/dev/null || true)"
-  [[ -z "$sv" && -n "${SCRIPT_VERSION:-}" ]] && sv="${SCRIPT_VERSION}"
-  raw="${sv#v}"
-  raw="${raw//[[:space:]]/}"
-  case "$raw" in
-    3.0.4|304|3.0.4.*) printf '304'; return 0 ;;
-    3.0.5|305|3.0.5.*) printf '305'; return 0 ;;
-    3.0.6|306|3.0.6.*) printf '306'; return 0 ;;
-  esac
-  printf '305'
+  _ceph_resolve_solution_version_code "${CEPH_FILE_VERSION_CODE:-}"
 }
 
-# 306(또는 CEPH_FILE_USE_INVENTORY_LIST)이면 inventory 목록 API 사용
+# 306(또는 override)이면 inventory 목록 API 사용
 _ceph_file_uses_inventory_list_api() {
   case "${CEPH_FILE_USE_INVENTORY_LIST:-}" in
     1|true|yes) return 0 ;;
@@ -61,7 +45,7 @@ _ceph_file_uses_inventory_list_api() {
   [[ "$(_ceph_file_version_code)" == "306" ]]
 }
 
-# CephFS 목록 API (304·305: file/fs/list, 306: inventory/filesystem)
+# CephFS 목록 API 경로 (304·305: file/fs/list, 306: inventory)
 _ceph_file_fs_list_path() {
   if _ceph_file_uses_inventory_list_api; then
     printf 'inventory/filesystem'
@@ -90,7 +74,7 @@ _ceph_file_jq_list_array_filter() {
   '
 }
 
-# 목록 응답 존재 여부 판별 (0=있음, 1=없음, 2=조회·파싱 실패) — stdin 1회 jq (argjson 대용량 hang 방지)
+# 목록 응답 존재 여부 (0=있음 1=없음 2=조회실패)
 _ceph_file_json_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" match_expr="$4" rc list_filter
 
@@ -144,7 +128,6 @@ ceph_file_subvol_list_url() {
       fi
       ;;
     *)
-      # 304·305: GET file/fs/subvolume/{fs}/{group} (포털 목록)
       if [[ -n "$volgrp" ]]; then
         ceph_file_subvol_group_get_url "$fs_name" "$volgrp"
       else
@@ -166,8 +149,7 @@ _ceph_file_query_enc() {
   printf '%s' "$1" | "$JQ_CMD" -sRr @uri 2>/dev/null || printf '%s' "$1"
 }
 
-# 서브볼륨 스냅샷 목록 GET URL (생성 확인용)
-# GET file/fs/subvolume/snapshot/{fs}/{subvol}?groupName={grp}&provider=
+# 서브볼륨 스냅샷 목록 GET URL
 ceph_file_subvol_snapshot_list_url() {
   local fs_name="${1:?fs_name}" subvol="${2:?subvol}" group="${3:-}"
   local base="${DOMAIN%/}/file/fs/subvolume/snapshot/${fs_name}/${subvol}"
@@ -204,9 +186,7 @@ ceph_file_subvol_group_get_url() {
   printf '%s/file/fs/subvolume/%s/%s?provider=%s' "$DOMAIN" "$vol" "$grp" "$PROVIDER_ID"
 }
 
-# ── POST·검증·ids 공통 ────────────────────────────────────────────────────────
-
-# POST 응답 returnCode 검증 (COMMON_OK·COMMON_CREATED 허용)
+# POST returnCode 검증
 _ceph_file_require_create_rc() {
   local resp="$1" rc msg
   rc=$(safe_jq '.returnCode // .status // empty' "$resp")
@@ -227,7 +207,7 @@ _ceph_file_post_rc_display() {
   cb_step_normalize_return_code "$r"
 }
 
-# POST 요청 실행 및 HTTP·returnCode 검증 ($1=응답 변수명 — subshell 없이 SAFE_CURL_HTTP_CODE 유지)
+# POST 요청 실행 및 HTTP·returnCode 검증
 _ceph_file_post_into() {
   local _out_var="$1" url="$2" body="$3" resp=""
   declare -f ceph_http_prepare &>/dev/null && ceph_http_prepare
@@ -251,7 +231,7 @@ _ceph_file_post_defer_to_list_verify() {
   return 1
 }
 
-# POST 실행 — 성공·defer·FAIL 분기 ($1=resp 변수명 $2=URL $3=body $4+=생성 결과 KV)
+# POST 실행 — 성공·defer·FAIL 분기
 _ceph_file_post_or_defer() {
   local _out_var="$1" url="$2" body="$3"
   shift 3
@@ -307,15 +287,13 @@ _ceph_file_ids_append() {
     _CEPH_FILE_IDS_HDR_DONE "$@"
 }
 
-# File 전용 디버그 (기본 OFF — CEPH_FILE_DEBUG=1 로 활성화)
+# File 전용 디버그 (CEPH_FILE_DEBUG=1)
 _ceph_file_debug() {
   [[ "${CEPH_FILE_DEBUG:-0}" == "1" ]] || return 0
   printf '   [file] %s\n' "$*" >&2
 }
 
-# File 전용 생성 확인 폴링 (common poll 미사용 — 매 회차 출력·타임아웃)
-# $1=리소스 제목 $2=이름 $3=check_fn $4=list GET URL
-# 반환: 0=확인됨 1=미확인 FAIL 3=목록 조회 불가 FAIL(POST 성공 — 삭제용 ids 저장 대상)
+# File 전용 생성 확인 폴링
 _ceph_file_poll_present() {
   local resource_title="$1" name="$2" check_fn="$3" list_url="$4"
   local -i max="${CEPH_CREATE_VERIFY_MAX:-6}" interval="${CEPH_CREATE_VERIFY_INTERVAL_SEC:-10}"
@@ -364,8 +342,6 @@ _ceph_file_poll_present() {
   done
 
   echo ""
-  # 목록이 한 번도 정상 응답하지 못한 경우 — POST 성공 기준으로 삭제용 ids 저장
-  # (POST 자체가 defer된 경우는 생성 여부 불명이라 저장하지 않음)
   if (( saw_confirmed_absent == 0 )) && [[ "${_CEPH_FILE_POST_DEFERRED:-0}" != "1" ]]; then
     cb_step_fail_validate_here \
       "Message" "POST는 성공했지만 목록 확인에 실패했습니다." \
@@ -386,7 +362,6 @@ _ceph_file_finish_create_verify() {
 
   _ceph_file_poll_present "$resource_title" "$name" "$check_fn" "$list_url" || _poll_rc=$?
   if (( _poll_rc == 3 )); then
-    # 목록 조회 불가 — FAIL 유지, 삭제용으로 리소스명만 ids에 저장
     _ceph_file_ids_append "$@"
     _CEPH_FILE_POST_DEFERRED=0
     return 1
@@ -421,9 +396,7 @@ _ceph_file_skip_if_upstream_failed() {
   return 1
 }
 
-# ── try_step 단계 ─────────────────────────────────────────────────────────────
-
-# CephFS 생성 POST 및 목록 확인 (INT-CEPH-015, 최대 360s — 비동기 반영)
+# CephFS 생성 POST 및 목록 확인
 _ceph_file_create_fs() {
   local resp body fs_name="$_CEPH_FILE_RUN_FS"
   local _saved_max="${CEPH_CREATE_VERIFY_MAX-}" _had_max="${CEPH_CREATE_VERIFY_MAX+x}"
@@ -469,7 +442,7 @@ _ceph_file_create_fs() {
   return $rc
 }
 
-# 서브볼륨 그룹 생성 POST 및 목록 확인 (INT-CEPH-016)
+# 서브볼륨 그룹 생성 POST 및 목록 확인
 _ceph_file_create_volgroup() {
   local pool resp body volgrp="$_CEPH_FILE_RUN_SUBVOL_GRP"
 
@@ -496,7 +469,7 @@ _ceph_file_create_volgroup() {
   return 1
 }
 
-# 서브볼륨 생성 POST 및 목록 확인 (INT-CEPH-016)
+# 서브볼륨 생성 POST 및 목록 확인
 _ceph_file_create_subvol() {
   local pool group resp body subvol="$_CEPH_FILE_RUN_SUBVOL"
 
@@ -526,7 +499,7 @@ _ceph_file_create_subvol() {
   return 1
 }
 
-# 서브볼륨 스냅샷 생성 POST 및 목록 확인 (INT-CEPH-016)
+# 서브볼륨 스냅샷 생성 POST 및 목록 확인
 _ceph_file_create_snapshot() {
   local group resp body snap="$_CEPH_FILE_RUN_SNAP"
 
@@ -556,7 +529,7 @@ _ceph_file_create_snapshot() {
   return 1
 }
 
-# 서브볼륨 스냅샷 복제 POST 및 그룹 목록 확인 (INT-CEPH-016)
+# 서브볼륨 스냅샷 복제 POST 및 그룹 목록 확인
 _ceph_file_create_snapshot_clone() {
   local group resp body clone="$_CEPH_FILE_RUN_CLONE"
 
@@ -589,15 +562,13 @@ _ceph_file_create_snapshot_clone() {
     "그룹 목록에서 스냅샷 복제(Clone) 확인됨" FILE_CLONE_NAME
 }
 
-# ── 진입점 ───────────────────────────────────────────────────────────────────
-
+# File 생성 시나리오 진입점
 create_file_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
   local TS prefix
 
-  # 리소스명 생성 (cb_res_prefix + YYYYMMDDHHMM)
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
   _CEPH_FILE_IDS_HDR_DONE=0
@@ -615,7 +586,6 @@ create_file_resources() {
 
   ceph_step_log_begin "$LOG_FILE"
 
-  # 인증 토큰 확인·갱신
   [[ "${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}" != "true" ]] && export TOKEN_QUIET=1
   if ! CB_COMMON_QUIET=1 ceph_ensure_token_and_curl_opts refresh_or_issue; then
     cb_step_fail_reason "-" "${CEPH_CREATE_TITLE_FILE}" "토큰 확인 실패" \
@@ -629,7 +599,6 @@ create_file_resources() {
     ceph_tc_report_begin file || return $?
   fi
 
-  # 생성 목록 확인 폴링 (60s = 6×10s, CephFS만 360s = 36×10s)
   export CEPH_CREATE_VERIFY_MAX="${CEPH_CREATE_VERIFY_MAX:-6}"
   export CEPH_CREATE_VERIFY_INTERVAL_SEC="${CEPH_CREATE_VERIFY_INTERVAL_SEC:-10}"
 

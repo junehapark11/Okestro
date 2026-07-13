@@ -1,12 +1,10 @@
 #!/bin/bash
-# Block create/delete 공통 — Create 사전조건·NVMe-oF 준비·cluster/service 파싱 (try_step은 각 스크립트)
+# Block create/delete 공통 — 사전조건·NVMe-oF·cluster/service 파싱
 
 if [[ "${CEPH_BLOCK_LIB_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export CEPH_BLOCK_LIB_LOADED="true"
-
-# --- 1. Create 사전조건 (Version·Pool) ---
 
 # 304/305/306 → 시나리오 안내 출력
 _ceph_block_print_scenario_apply() {
@@ -30,15 +28,19 @@ _ceph_block_version_has_nvme() {
   [[ "$1" == "305" || "$1" == "306" ]]
 }
 
-# API 솔루션 버전 → 304/305/306 (미감지 시 빈 문자열 · 메뉴 없음)
+# API 솔루션 버전 → 304/305/306 (미감지 시 빈 문자열 · ids NVMe 흔적 fallback용)
 _ceph_block_detect_version_code() {
   local sv="" code=""
   sv="$(_ceph_fetch_solution_version 2>/dev/null || true)"
-  [[ -n "$sv" ]] && code="$(_ceph_block_version_code_from_solution "$sv" 2>/dev/null)"
-  printf '%s' "${code:-}"
+  [[ -z "$sv" && -n "${SCRIPT_VERSION:-}" ]] && sv="${SCRIPT_VERSION}"
+  if [[ -n "$sv" ]] && code="$(_ceph_solution_version_code_from_string "$sv" 2>/dev/null)"; then
+    printf '%s' "$code"
+    return 0
+  fi
+  printf '%s' ""
 }
 
-# delete — 305/306 시 Subsystem·NVMe-oF try_step 포함 (API 우선, 없으면 ids NVMe 흔적)
+# delete 시 NVMe-oF 단계 포함 여부 (API 우선, 없으면 ids 흔적)
 _ceph_block_delete_includes_nvme_steps() {
   local code=""
   code="$(_ceph_block_detect_version_code)"
@@ -48,18 +50,6 @@ _ceph_block_delete_includes_nvme_steps() {
   fi
   [[ -n "${BLOCK_NVME_NQN:-}" || -n "${BLOCK_NVME_SERVICE_NAME:-}" || \
      "${BLOCK_NVME_OWNS_SERVICE:-}" == "1" || "${BLOCK_NVME_REUSED:-}" == "1" ]] && return 0
-  return 1
-}
-
-# 솔루션 버전 문자열 → 304/305/306 코드
-_ceph_block_version_code_from_solution() {
-  local raw="${1#v}"
-  raw="${raw//[[:space:]]/}"
-  case "$raw" in
-    3.0.4|304|3.0.4.*) echo "304"; return 0 ;;
-    3.0.5|305|3.0.5.*) echo "305"; return 0 ;;
-    3.0.6|306|3.0.6.*) echo "306"; return 0 ;;
-  esac
   return 1
 }
 
@@ -81,51 +71,27 @@ _ceph_block_print_create_preflight() {
   echo ""
 }
 
-# API 버전 자동 감지 또는 수동 선택 (0=성공 2=취소)
+# API 버전 자동 감지 (미감지 시 305)
 _ceph_block_resolve_create_version() {
   local pool="$1"
-  local sv="" ver_disp="" code="" choice=""
-  : "${CYAN:=}" "${YELLOW:=}" "${NC:=}"
+  local sv="" ver_disp="" code=""
 
   CEPH_BLOCK_SOLUTION_VERSION=""
 
   sv="$(_ceph_fetch_solution_version 2>/dev/null || true)"
-  if [[ -n "$sv" ]] && code="$(_ceph_block_version_code_from_solution "$sv" 2>/dev/null)"; then
-    CEPH_BLOCK_VERSION="$code"
+  code="$(_ceph_resolve_solution_version_code "${CEPH_BLOCK_VERSION:-}")"
+  CEPH_BLOCK_VERSION="$code"
+
+  if [[ -n "$sv" ]] && _ceph_solution_version_code_from_string "$sv" >/dev/null 2>&1; then
     CEPH_BLOCK_SOLUTION_VERSION="$sv"
     ver_disp="$(_ceph_block_solution_version_display "$sv")"
-    _ceph_block_print_create_preflight "$pool" "$ver_disp"
-    _ceph_block_print_scenario_apply "$code"
-    return 0
+  else
+    ver_disp="3.0.${code: -1} (미감지·기본)"
   fi
 
-  _ceph_block_print_create_preflight "$pool" "감지 실패"
-  echo ""
-  echo -e "${YELLOW} ⚠️ 솔루션 버전을 확인할 수 없습니다.${NC}"
-  echo "     수행할 Block 시나리오 버전을 선택하세요."
-  echo ""
-
-  while true; do
-    declare -F ui_divider &>/dev/null && ui_divider thin
-    echo -e "  ${CYAN}[1]${NC} 3.0.4  — RBD Image + Snapshot"
-    echo -e "  ${CYAN}[2]${NC} 3.0.5  — NVMe-oF + Subsystem + RBD + Snapshot"
-    echo -e "  ${CYAN}[3]${NC} 3.0.6  — NVMe-oF + Subsystem + RBD + Snapshot"
-    echo -e "  ${CYAN}[0]${NC} 취소"
-    declare -F ui_divider &>/dev/null && ui_divider thin
-    read -rp "Select > " choice
-    choice="${choice//$'\r'/}"
-    choice="${choice//[[:space:]]/}"
-    case "$choice" in
-      1) CEPH_BLOCK_VERSION="304"; _ceph_block_print_scenario_apply 304; return 0 ;;
-      2) CEPH_BLOCK_VERSION="305"; _ceph_block_print_scenario_apply 305; return 0 ;;
-      3) CEPH_BLOCK_VERSION="306"; _ceph_block_print_scenario_apply 306; return 0 ;;
-      0) return 2 ;;
-      *)
-        echo "⚠️ 잘못된 입력입니다. 0~3 중에서 선택하세요."
-        sleep 1
-        ;;
-    esac
-  done
+  _ceph_block_print_create_preflight "$pool" "$ver_disp"
+  _ceph_block_print_scenario_apply "$code"
+  return 0
 }
 
 # ids CLUSTER 섹션의 Replicated Pool 이름
@@ -135,8 +101,6 @@ _ceph_block_resolve_replicated_pool() {
   [[ "$p" == "null" ]] && p=""
   printf '%s' "$p"
 }
-
-# --- 2. cluster/service HTTP·파싱 ---
 
 _ceph_block_curl_get() {
   local path="$1" extra_query="${2:-}" resp="" url
@@ -206,8 +170,6 @@ _ceph_block_fetch_service_list() {
   [[ -n "$best" ]] && echo "$best" && return 0
   return 1
 }
-
-# --- 3. NVMe-oF 데이터 ---
 
 # nvmeof 서비스 → TSV (name, serviceId, pool, group, status)
 _ceph_block_nvmeof_tsv() {
@@ -292,8 +254,6 @@ _ceph_block_nvmeof_display_group() {
   [[ -n "$grp" && "$grp" != "nvmeof" ]] && echo "$grp" || echo "-"
 }
 
-# --- 4. NVMe-oF UI ---
-
 _ceph_block_print_nvme_section_header() {
   echo ""
   echo " ${1}"
@@ -322,9 +282,7 @@ _ceph_block_print_nvme_reuse_info() {
   echo ""
 }
 
-# --- 5. NVMe-oF 선택·running ---
-
-# RBD Gateway Group 목록과 불일치 시 gwGroup 보정
+# RBD Gateway Group과 불일치 시 gwGroup 보정
 _ceph_block_apply_gw_group() {
   local rg="$1" current="$2"
   [[ -z "$rg" || "$rg" == "$current" ]] && return 0
@@ -373,7 +331,7 @@ _ceph_block_nvme_menu_reject() {
   [[ -t 1 ]] && printf '\033[2A\r\033[0J'
 }
 
-# 대화형 NVMe-oF 선택 ($2=0이면 [n] 신규생성 비허용, 2=취소)
+# 대화형 NVMe-oF 선택 ($2=0이면 신규생성 비허용)
 _ceph_block_select_nvme_for_subsystem() {
   local service_resp="${1:-}" allow_create="${2:-1}"
   local count=0 choice idx=0 grp_disp="" name_w=0 invalid_hint=""
@@ -512,8 +470,6 @@ _ceph_block_confirm_nvme_create_running() {
   return 0
 }
 
-# --- 6. gwGroup (Subsystem POST용) ---
-
 # RBD NVMe gateway group API 목록
 _ceph_block_fetch_rbd_gw_groups() {
   local api_path resp
@@ -605,7 +561,7 @@ _ceph_block_resolve_gw_group() {
   [[ -n "$resolved" ]] && echo "$resolved"
 }
 
-# 생성 확인 폴링 env ($1=max $2=interval $3=line_min, 빈 값이면 export 생략)
+# 생성 확인 폴링 env 설정 ($3=line_min, 빈 값이면 생략)
 _ceph_block_apply_verify_poll_env() {
   export CEPH_VERIFY_POLL_MAX="$1"
   export CEPH_VERIFY_POLL_INTERVAL_SEC="$2"
@@ -617,9 +573,7 @@ _ceph_block_clear_verify_poll_env() {
     CEPH_BLOCK_VERIFY_IMAGE_POOL 2>/dev/null || true
 }
 
-# --- 7. RBD Snapshot GET 검증 (image/tab · imageSnapshots) ---
-
-# GET tab 응답에서 스냅샷 존재 여부 (0=있음 1=없음 2=조회불가) · 확인 시 CEPH_BLOCK_VERIFIED_SNAPSHOT_NAME 설정
+# image/tab 응답에서 스냅샷 존재 여부
 _ceph_block_snapshot_in_image_tab_response() {
   local resp="$1" snap_hint="$2" http="${3:-}" image_prefix="${BLOCK_IMAGE_NAME:-}_"
   local verified=""
@@ -643,7 +597,7 @@ _ceph_block_snapshot_in_image_tab_response() {
   return 1
 }
 
-# pool/image·요청명으로 tab GET 폴링 후 확인된 스냅샷명 반환(CEPH_BLOCK_VERIFIED_SNAPSHOT_NAME)
+# pool/image·요청명으로 tab GET 폴링
 _ceph_block_verify_snapshot_created() {
   local pool="$1" image="$2" requested_name="$3"
   local tab_url rc=0 _line_min
@@ -666,9 +620,7 @@ _ceph_block_verify_snapshot_created() {
   return $rc
 }
 
-# --- 8. RBD Image GET 검증 (image/tab 목록) ---
-
-# GET 목록 응답에서 imageName·poolName 일치 (0=있음 1=없음 2=조회불가)
+# GET 목록 응답에서 imageName·poolName 일치
 _ceph_block_image_in_list_response() {
   local resp="$1" image="$2" http="${3:-}" pool="${CEPH_BLOCK_VERIFY_IMAGE_POOL:-}"
 
@@ -706,9 +658,7 @@ _ceph_block_verify_image_created() {
   return $rc
 }
 
-# --- 9. NVMe Subsystem GET 검증 (GET /rbd/nvme/subsystem?gatewayGroup=) ---
-
-# gatewayGroup 기준 subsystem 목록 GET URL (확정 API 우선, /list는 fallback)
+# gatewayGroup 기준 subsystem 목록 GET URL
 _ceph_block_subsystem_list_url() {
   local gw="$1" api_path extra resp gw_enc url
   [[ -n "$gw" ]] || return 1
@@ -726,7 +676,7 @@ _ceph_block_subsystem_list_url() {
   return 0
 }
 
-# GET 목록 응답에서 NQN 일치 (0=있음 1=없음 2=조회불가)
+# GET 목록 응답에서 NQN 일치
 _ceph_block_nvme_subsystem_in_list_response() {
   local resp="$1" nqn="$2" http="${3:-}"
 

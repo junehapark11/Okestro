@@ -1,6 +1,5 @@
 #!/bin/bash
-# CEPH (SDS+) Object 생성 — RGW User · Role · Bucket · Lifecycle
-# 목록 API·검증 함수는 ceph_delete_object.sh와 공유 (source)
+# Object 리소스 생성 (RGW User · Role · Bucket · Lifecycle)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -16,7 +15,6 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-# TC 리포트 훅 — ceph_tc_report_hooks.sh 없으면 생략
 CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
@@ -34,25 +32,16 @@ _CEPH_OBJECT_RUN_BUCKET_NAME=""
 _CEPH_OBJECT_BUCKET_CREATED=0
 _CEPH_OBJECT_IDS_HDR_DONE=0
 
-# ── 목록 API (delete 스크립트와 공유) ─────────────────────────────────────────
-
-# 306(또는 CEPH_OBJECT_USE_INVENTORY_LIST)이면 inventory 목록 API 사용 여부
+# 306(또는 override)이면 inventory 목록 API 사용
 _ceph_object_uses_inventory_list_api() {
   case "${CEPH_OBJECT_USE_INVENTORY_LIST:-}" in
     1|true|yes) return 0 ;;
     0|false|no) return 1 ;;
   esac
-  local ver="${CEPH_OBJECT_VERSION_CODE:-}" sv=""
-  if [[ -z "$ver" ]]; then
-    sv="$(_ceph_fetch_solution_version 2>/dev/null || true)"
-    case "${sv#v}" in
-      3.0.6|306|3.0.6.*) ver=306 ;;
-    esac
-  fi
-  [[ "$ver" == "306" ]]
+  [[ "$(_ceph_resolve_solution_version_code "${CEPH_OBJECT_VERSION_CODE:-}")" == "306" ]]
 }
 
-# User/Bucket 목록 API 경로 반환 (304·305: rgw/list, 306: inventory)
+# User/Bucket 목록 API 경로 (304·305: rgw/list, 306: inventory)
 _ceph_object_rgw_list_path() {
   local resource="$1"
   if _ceph_object_uses_inventory_list_api; then
@@ -62,7 +51,7 @@ _ceph_object_rgw_list_path() {
   fi
 }
 
-# 목록 응답에 대상 존재 여부 판별 (0=있음, 1=없음, 2=조회·파싱 실패)
+# 목록 응답 존재 여부 (0=있음 1=없음 2=조회실패)
 _ceph_object_json_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" match_expr="$4" rc
 
@@ -96,7 +85,7 @@ ceph_object_json_user_in_list_response() {
     '(.uid // .userName // "") == $v'
 }
 
-# Role 목록에서 roleName 일치 여부 확인 (returnCode 선검증)
+# Role 목록에서 roleName 일치 확인
 ceph_object_json_role_in_list_response() {
   local resp="$1" value="$2" http="${3:-}" api_rc msg
 
@@ -132,8 +121,6 @@ ceph_object_rgw_user_list_url() {
 ceph_object_rgw_bucket_list_url() {
   _ceph_object_rgw_resource_list_url bucket "$1"
 }
-
-# ── Gateway ───────────────────────────────────────────────────────────────────
 
 # RGW Gateway 목록 API GET
 _ceph_object_gateway_list_get() {
@@ -206,9 +193,7 @@ ceph_object_resolve_daemon() {
   printf '%s' "$daemon"
 }
 
-# ── POST·검증·ids 공통 ────────────────────────────────────────────────────────
-
-# 사전조건 실패 시 Object 생성 중단 메시지 출력
+# 사전조건 실패 시 Object 생성 중단
 _ceph_object_abort_create() {
   local cause="$1" action="$2"
   : "${RED:=}" "${NC:=}"
@@ -266,7 +251,7 @@ _ceph_object_resolve_bucket_id() {
   [[ -n "$bid" && "$bid" != "null" ]] && printf '%s' "$bid"
 }
 
-# POST 성공 후 목록 폴링·ids.env 저장·확인 PASS 출력
+# POST 성공 후 목록 폴링·ids 저장·확인 PASS
 _ceph_object_finish_create_verify() {
   local resource_title="$1" name="$2" list_url="$3" check_fn="$4" pass_msg="$5"
   shift 5
@@ -278,9 +263,7 @@ _ceph_object_finish_create_verify() {
   ceph_step_emit_list_verify_pass "$pass_msg"
 }
 
-# ── try_step 단계 ─────────────────────────────────────────────────────────────
-
-# INT-CEPH-013 — RGW User POST 및 목록 확인
+# RGW User POST 및 목록 확인
 _ceph_object_create_user() {
   local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
   local resp rc msg body
@@ -319,7 +302,7 @@ _ceph_object_create_user() {
     OBJECT_USER_UID OBJECT_DAEMON_NAME
 }
 
-# INT-CEPH-013 — RGW Role POST 및 목록 확인
+# RGW Role POST 및 목록 확인
 _ceph_object_create_role() {
   local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
   local resp rc msg policy_str body
@@ -355,7 +338,7 @@ _ceph_object_create_role() {
     "목록에서 Role 확인됨" OBJECT_ROLE_NAME
 }
 
-# INT-CEPH-014 — RGW Bucket POST 및 목록 확인 (최대 90s)
+# RGW Bucket POST 및 목록 확인
 _ceph_object_create_bucket() {
   local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
   local resp rc msg body bucket_id
@@ -405,7 +388,7 @@ _ceph_object_create_bucket() {
   _CEPH_OBJECT_BUCKET_CREATED=1
 }
 
-# INT-CEPH-014 — Bucket PUT으로 Lifecycle 설정 (Bucket 미생성 시 SKIP)
+# Bucket PUT으로 Lifecycle 설정 (Bucket 미생성 시 SKIP)
 _ceph_object_create_lifecycle() {
   local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
   local resp rc msg body bucket_id
@@ -470,8 +453,7 @@ _ceph_object_create_lifecycle() {
   cb_step_pass_here
 }
 
-# ── 진입점 ───────────────────────────────────────────────────────────────────
-
+# Object 생성 시나리오 진입점
 create_object_resources() {
   local script_start_time run_started_compact TIMESTAMP LOG_FILE
   local total=0 success=0 fail=0 skip=0
@@ -485,7 +467,6 @@ create_object_resources() {
 
   ceph_step_log_begin "$LOG_FILE"
 
-  # 토큰·RGW Gateway 사전조건 확인
   [[ "${CB_CREATE_VERBOSE_TOKEN:-${PRECONDITIONS_VERBOSE_TOKEN:-false}}" != "true" ]] && export TOKEN_QUIET=1
   if ! CB_COMMON_QUIET=1 ceph_ensure_token_and_curl_opts refresh_or_issue; then
     cb_step_fail_reason "-" "${CEPH_CREATE_TITLE_OBJECT}" "토큰 확인 실패" \
@@ -518,7 +499,6 @@ create_object_resources() {
   _CEPH_OBJECT_BUCKET_CREATED=0
   _CEPH_OBJECT_IDS_HDR_DONE=0
 
-  # 리소스명 생성 (cb_res_prefix + YYYYMMDDHHMM)
   TS=$(date +%Y%m%d%H%M)
   prefix="$(cb_res_prefix)"
   _CEPH_OBJECT_RUN_USER_UID="${prefix}user-${TS}"
@@ -532,7 +512,6 @@ create_object_resources() {
     ceph_tc_report_begin object || return $?
   fi
 
-  # 목록 확인 폴링: User/Role 60s, Bucket 90s, 경과 로그 10s 간격
   export CEPH_CREATE_VERIFY_MAX="${CEPH_CREATE_VERIFY_MAX:-12}"
   export CEPH_CREATE_VERIFY_INTERVAL_SEC="${CEPH_CREATE_VERIFY_INTERVAL_SEC:-5}"
   export CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL="${CEPH_CREATE_VERIFY_POLL_LINE_MIN_INTERVAL:-10}"
