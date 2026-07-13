@@ -558,33 +558,8 @@ create_cinder_resources() {
       return 1
     fi
 
-    local resp rc msg
-    cb_step_safe_curl_into resp "공유 볼륨 → 인스턴스 2 연결" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/$SHARED_VOLUME_FOR_INSTANCES_ID/server/$CINDER_INSTANCE_ID2/action/attach-server" -d '{}' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
-
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    # 멀티어태치 2차 연결: in-use 폴링 대신 1회 간격 후 상태만 확인
-    sleep "$(_cb_poll_interval_sec)"
-    local final_st
-    _cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID"
-    final_st="${_CB_STEP_POLL_STATUS:-}"
-    if [[ "$final_st" == "__NOT_FOUND__" ]]; then
-      cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$SHARED_VOLUME_FOR_INSTANCES_ID"
-      return 1
-    fi
-    if [[ "$final_st" == "in-use" ]]; then
-      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-        "Volume ID" "$SHARED_VOLUME_FOR_INSTANCES_ID" "Status" "$final_st" "Note" "멀티 연결 후 in-use 유지"
-      return 0
-    fi
-    cb_step_fail_validate_here "예상과 다른 볼륨 상태: ${final_st:-?}"
-    return 1
+    _cinder_post_attach_and_wait_in_use "$SHARED_VOLUME_FOR_INSTANCES_ID" "$CINDER_INSTANCE_ID2" \
+      "공유 볼륨 → 인스턴스 2 연결"
   }
 
   # 10. INT-CON-040 — 스냅샷용 DHCP 인스턴스 생성
