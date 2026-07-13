@@ -33,6 +33,11 @@ _cb_nova_fail_missing_prereq() {
   cb_step_fail_validate_here "Message" "$what" "Action" "$action" "$@"
 }
 
+# 인스턴스 status 조회 → _CB_STEP_POLL_STATUS ($() 금지)
+_nova_get_instance_status() {
+  _cb_step_fetch_server_status "$1"
+}
+
 # 생성 응답에 Instance ID가 없을 때 FAIL 출력
 _cb_nova_fail_create_no_id() {
   local role="$1" name="$2" http="${3:-?}" rc="${4:-200}"
@@ -130,11 +135,13 @@ _nova_confirm_instance_active() {
   for ((i = 1; i <= attempts; i++)); do
     sleep "$interval"
     elapsed=$((i * interval))
-    st=$(_cb_step_fetch_server_status "$id")
+    _cb_step_fetch_server_status "$id"
+    st="${_CB_STEP_POLL_STATUS:-}"
     cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
     st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
     if [[ "$st_lower" == "active" ]]; then
       _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
       return 0
     fi
@@ -222,7 +229,8 @@ check_instance_status() {
   for i in $(seq 1 "$max_attempts"); do
     sleep "$interval"
     elapsed=$((i * interval))
-    status=$(_cb_step_fetch_server_status "$server_id")
+    _nova_get_instance_status "$server_id"
+    status="${_CB_STEP_POLL_STATUS:-}"
     _rem=$((_max_sec - elapsed))
     [[ "$_rem" -lt 0 ]] && _rem=0
     cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$elapsed"
@@ -240,12 +248,14 @@ check_instance_status() {
 
   if [[ "$target_mode" == "active" && "$status" == "ACTIVE" ]]; then
     _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+    _cb_step_poll_maybe_sync_curl_auth 1 || true
     _cb_nova_poll_indent_cleanup
     return 0
   fi
   if [[ "$target_mode" != "active" ]] && \
      [[ "$status" == "SHUTOFF" || "$status" == "STOPPED" || "$status" == "SHUTDOWN" || "$status" == "TERMINATED" ]]; then
     _cb_step_emit_poll_target_reached "${status:-SHUTOFF}" "$elapsed"
+    _cb_step_poll_maybe_sync_curl_auth 1 || true
     _cb_nova_poll_indent_cleanup
     return 0
   fi
@@ -987,7 +997,8 @@ create_nova_resources() {
   # 08. INT-CON-019 — 웹콘솔 접근 동작 확인
   create_remote_console() {
     local instance_status
-    instance_status=$(_cb_step_fetch_server_status "$NOVA1_INSTANCE1_ID")
+    _nova_get_instance_status "$NOVA1_INSTANCE1_ID"
+    instance_status="${_CB_STEP_POLL_STATUS:-}"
 
     echo "⏳ 인스턴스 상태 확인"
     local _d_rc_n="${INSTANCE_NAME1:-?}" _d_rc_s="${instance_status:-}"
@@ -1163,7 +1174,7 @@ create_nova_resources() {
       return 1
     fi
 
-    local max_sec interval max_attempts i resp status _rem elapsed stage_label
+    local max_sec interval max_attempts i status _rem elapsed stage_label
     stage_label="인스턴스 스냅샷 ACTIVE 대기"
     max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
     interval="$(_cb_poll_interval_sec)"
@@ -1176,8 +1187,8 @@ create_nova_resources() {
     for i in $(seq 1 "$max_attempts"); do
       sleep "$interval"
       elapsed=$((i * interval))
-      resp=$(curl "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/images/$SNAPSHOT_ID" 2>/dev/null)
-      status=$(echo "$resp" | $JQ_CMD -r '.data.image.status // .data.status // empty' 2>/dev/null || echo "")
+      _cb_step_fetch_image_status "$SNAPSHOT_ID"
+      status="${_CB_STEP_POLL_STATUS:-}"
 
       _rem=$((max_sec - elapsed))
       [[ "$_rem" -lt 0 ]] && _rem=0
@@ -1185,6 +1196,7 @@ create_nova_resources() {
 
       if [[ "$status" == "active" || "$status" == "ACTIVE" ]]; then
         _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
         cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
         unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
         return 0

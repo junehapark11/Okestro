@@ -26,28 +26,22 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 백업 목록 GET에서 backup_id의 status 조회
+# 백업 목록 GET에서 backup_id의 status 조회 → _CB_STEP_POLL_STATUS ($() 금지)
 _swift_get_backup_status() {
-  local backup_id="$1" resp status
-  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
-  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
-  resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
-    -X GET "$DOMAIN/block-storage/volumes/backups" 2>/dev/null)
-  status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$backup_id\") | .status" 2>/dev/null || echo "")
-  if [[ -z "$status" || "$status" == "null" ]]; then
-    status=$(echo "$resp" | $JQ_CMD -r ".data.backups[]? | select(.id == \"$backup_id\") | .status" 2>/dev/null || echo "")
-  fi
-  echo "$status"
+  local backup_id="$1"
+  _CB_STEP_POLL_STATUS=""
+  [[ -z "$backup_id" || "$backup_id" == "null" ]] && return 0
+  _cb_step_fetch_poll_status "$DOMAIN/block-storage/volumes/backups" \
+    "([(.data | arrays)[]?, (.data | objects | .backups // [])[]?] | map(select(.id == \"$backup_id\")) | first // {} | .status // empty)"
 }
 
-# 볼륨 단건 GET에서 status 조회
+# 볼륨 단건 GET에서 status 조회 → _CB_STEP_POLL_STATUS ($() 금지)
 _swift_get_volume_status() {
-  local volume_id="$1" resp
-  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
-  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
-  resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
-    -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null)
-  echo "$resp" | $JQ_CMD -r '.data.volume.status // empty' 2>/dev/null || echo ""
+  local volume_id="$1"
+  _CB_STEP_POLL_STATUS=""
+  [[ -z "$volume_id" || "$volume_id" == "null" ]] && return 0
+  _cb_step_fetch_poll_status "$DOMAIN/block-storage/volumes/$volume_id" \
+    '.data.volume.status // empty'
 }
 
 # Swift 시나리오: try_step·tee 로그·ids.contrabass.env(단계 성공 시 append)
@@ -129,11 +123,13 @@ create_swift_resources() {
     for ((i = 1; i <= attempts; i++)); do
       sleep "$interval"
       elapsed=$((i * interval))
-      st=$(_cb_step_fetch_server_status "$id")
+      _cb_step_fetch_server_status "$id"
+      st="${_CB_STEP_POLL_STATUS:-}"
       cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
       st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
       if [[ "$st_lower" == "active" ]]; then
         _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
         cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
           "Status" "ACTIVE" \
           "Name" "${name:-?}" \
@@ -209,11 +205,13 @@ create_swift_resources() {
     for (( _i = 1; _i <= max_attempts; _i++ )); do
       sleep "$interval"
       elapsed=$((_i * interval))
-      status=$(_swift_get_backup_status "$backup_id")
+      _swift_get_backup_status "$backup_id"
+      status="${_CB_STEP_POLL_STATUS:-}"
       cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
 
       if [[ "$status" == "available" ]]; then
         _cb_step_emit_poll_target_reached "available" "$elapsed"
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
         cb_step_pass_here
         return 0
       fi
@@ -244,11 +242,13 @@ create_swift_resources() {
     for (( _i = 1; _i <= max_attempts; _i++ )); do
       sleep "$interval"
       elapsed=$((_i * interval))
-      status=$(_swift_get_volume_status "$volume_id")
+      _swift_get_volume_status "$volume_id"
+      status="${_CB_STEP_POLL_STATUS:-}"
       cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
 
       if [[ "$status" == "available" ]]; then
         _cb_step_emit_poll_target_reached "available" "$elapsed"
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
         cb_step_pass_here
         return 0
       fi

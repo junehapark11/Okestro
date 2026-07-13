@@ -762,8 +762,8 @@ _cb_step_poll_status_needs_auth_retry() {
 
   [[ "${CB_STEP_POLL_TOKEN_RETRY_ON_AUTH:-1}" == "1" ]] || return 1
   [[ -z "$st" ]] && return 0
-  [[ "$st" == "TOKEN_NOT_VERIFY" ]] && return 0
-  [[ "$st" == RC:604* || "$st" == RC:401* || "$st" == RC:403* ]] && return 0
+  [[ "$st" == "TOKEN_NOT_VERIFY" || "$st" == *TOKEN_EXPIRED* ]] && return 0
+  [[ "$st" == RC:604* || "$st" == RC:603* || "$st" == RC:401* || "$st" == RC:403* ]] && return 0
   return 1
 }
 
@@ -812,8 +812,10 @@ _cb_step_poll_curl_get() {
 }
 
 # GET + status 파싱 (인증 실패 시 토큰 갱신 후 재시도)
+# status는 _CB_STEP_POLL_STATUS에 저장. $()로 감싸면 토큰 sync가 부모 CURL_OPTS에 반영되지 않음.
 _cb_step_fetch_poll_status() {
   local url="$1" status_jq="$2" st=""
+  _CB_STEP_POLL_STATUS=""
 
   _cb_step_poll_maybe_sync_curl_auth 0 || true
   st=$(_cb_step_poll_curl_get "$url" "$status_jq")
@@ -822,7 +824,7 @@ _cb_step_fetch_poll_status() {
       st=$(_cb_step_poll_curl_get "$url" "$status_jq")
     fi
   fi
-  printf '%s' "$st"
+  _CB_STEP_POLL_STATUS="$st"
 }
 
 # compute/servers/{id} GET 한 회 (폴링 전용)
@@ -833,9 +835,10 @@ _cb_step_poll_curl_server_status() {
     '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty'
 }
 
-# compute/servers/{id} GET + status 파싱
+# compute/servers/{id} GET + status 파싱 → _CB_STEP_POLL_STATUS
 _cb_step_fetch_server_status() {
   local instance_id="$1"
+  _CB_STEP_POLL_STATUS=""
   [[ -z "$instance_id" || "$instance_id" == "null" ]] && return 0
   _cb_step_fetch_poll_status "$DOMAIN/compute/servers/$instance_id" \
     '.data.server.status // .data.server.vmState // .data.server.state // .data.status // .data.vmState // .server.status // .status // empty'
@@ -849,9 +852,10 @@ _cb_step_poll_curl_image_status() {
     '.data.image.status // .data.status // empty'
 }
 
-# compute/images/{id} GET + status 파싱
+# compute/images/{id} GET + status 파싱 → _CB_STEP_POLL_STATUS
 _cb_step_fetch_image_status() {
   local image_id="$1"
+  _CB_STEP_POLL_STATUS=""
   [[ -z "$image_id" || "$image_id" == "null" ]] && return 0
   _cb_step_fetch_poll_status "$DOMAIN/compute/images/$image_id" \
     '.data.image.status // .data.status // empty'
@@ -994,7 +998,8 @@ cb_step_poll_server_until_status() {
   cb_step_poll_progress_init
   for ((i = 1; i <= max_attempts; i++)); do
     sleep "$interval"
-    status=$(_cb_step_fetch_server_status "$instance_id")
+    _cb_step_fetch_server_status "$instance_id"
+    status="${_CB_STEP_POLL_STATUS:-}"
     export CB_STEP_SERVER_POLL_LAST_STATUS="${status:-}"
     elapsed=$((i * interval))
     _rem=$((_poll_max_sec - elapsed))
@@ -1003,11 +1008,13 @@ cb_step_poll_server_until_status() {
     if [[ -n "$break_states" ]] && _cb_step_poll_status_in_list "$status" "$break_states"; then
       if _cb_step_poll_status_in_list "$status" "$pass_states"; then
         _cb_step_emit_poll_target_reached "$status" "$elapsed"
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
       fi
       break
     fi
     if [[ "$want" == "ACTIVE" && ( "$status" == "ACTIVE" || "$status" == "active" ) ]]; then
       _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       break
     fi
     cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$elapsed"
@@ -1022,7 +1029,10 @@ cb_step_poll_server_until_status() {
       fi
       [[ "$break_on_error" == "1" && "$status" == "ERROR" ]] && break
     else
-      [[ "$status" == "$want" ]] && break
+      if [[ "$status" == "$want" ]]; then
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
+        break
+      fi
     fi
   done
 
@@ -1089,12 +1099,18 @@ cb_step_poll_server_until_status() {
   return 1
 }
 
-# block-storage/volumes/{id} GET 후 status 반환 (소문자, 없으면 빈 문자열)
+# block-storage/volumes/{id} GET 후 status → _CB_STEP_POLL_STATUS (소문자, 없으면 빈 문자열)
+# __NOT_FOUND__ 는 리소스 없음. $()로 감싸지 말 것.
 _cb_step_fetch_volume_status() {
   local volume_id="$1"
   local resp="" st=""
   local -i _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
   local -i _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
+  _CB_STEP_POLL_STATUS=""
+
+  [[ -z "$volume_id" || "$volume_id" == "null" ]] && return 0
+
+  _cb_step_poll_maybe_sync_curl_auth 0 || true
 
   if declare -f cb_step_safe_curl_into &>/dev/null; then
     export CB_STEP_SERVER_POLL_QUIET=1
@@ -1109,13 +1125,38 @@ _cb_step_fetch_volume_status() {
 
   if declare -f _cb_step_response_is_resource_not_found &>/dev/null && \
      _cb_step_response_is_resource_not_found "${SAFE_CURL_HTTP_CODE:-}" "$resp"; then
-    printf '%s' '__NOT_FOUND__'
+    _CB_STEP_POLL_STATUS='__NOT_FOUND__'
     return 0
   fi
 
-  st=$(safe_jq '.data.volume.status // empty' "$resp")
+  st=$(_cb_step_parse_poll_api_status "$resp" '.data.volume.status // empty')
+  if _cb_step_poll_status_needs_auth_retry "$st"; then
+    if _cb_step_poll_maybe_sync_curl_auth 1; then
+      resp=""
+      if declare -f cb_step_safe_curl_into &>/dev/null; then
+        export CB_STEP_SERVER_POLL_QUIET=1
+        cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+          --connect-timeout "$_cto" --max-time "$_mto" \
+          -X GET "$DOMAIN/block-storage/volumes/$volume_id" || true
+        unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+      else
+        resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
+          -X GET "$DOMAIN/block-storage/volumes/$volume_id" 2>/dev/null) || resp=""
+      fi
+      if declare -f _cb_step_response_is_resource_not_found &>/dev/null && \
+         _cb_step_response_is_resource_not_found "${SAFE_CURL_HTTP_CODE:-}" "$resp"; then
+        _CB_STEP_POLL_STATUS='__NOT_FOUND__'
+        return 0
+      fi
+      st=$(_cb_step_parse_poll_api_status "$resp" '.data.volume.status // empty')
+    fi
+  fi
+
   [[ "$st" == "null" ]] && st=""
-  printf '%s' "$(echo "$st" | tr '[:upper:]' '[:lower:]')"
+  if [[ -n "$st" && "$st" != RC:* && "$st" != *TOKEN_* ]]; then
+    st=$(echo "$st" | tr '[:upper:]' '[:lower:]')
+  fi
+  _CB_STEP_POLL_STATUS="$st"
 }
 
 # Cinder 볼륨 status 폴링 (0=도달, 1=실패, 3=리소스 없음)
@@ -1139,7 +1180,8 @@ cb_step_poll_volume_until_status() {
 
   cb_step_poll_progress_init
   for (( _i = 1; _i <= max_attempts; _i++ )); do
-    status=$(_cb_step_fetch_volume_status "$volume_id")
+    _cb_step_fetch_volume_status "$volume_id"
+    status="${_CB_STEP_POLL_STATUS:-}"
     if [[ "$status" == "__NOT_FOUND__" ]]; then
       echo ""
       return 3
@@ -1148,6 +1190,7 @@ cb_step_poll_volume_until_status() {
 
     if [[ "$status" == "$want_lower" ]]; then
       _cb_step_emit_poll_target_reached "$want_lower" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       echo ""
       return 0
     fi
@@ -1479,10 +1522,124 @@ _cb_delete_put_ok() {
   _cb_delete_http_ok PUT "$1" "$2" "${@:3}"
 }
 
+# ── 로드밸런서 단건 폴링 (Octavia/Barbican) ─────────────────────────────────
+
+# LB GET 응답에서 provisioning/operating status 추출 → stdout (파싱 전용)
+_cb_step_parse_poll_lb_status() {
+  _cb_step_parse_poll_api_status "$1" \
+    '.data.loadbalancer.provisioningStatus // .data.loadbalancer.provisioning_status // .data.loadbalancer.status // .data.loadbalancer.operatingStatus // .data.loadbalancer.operating_status // .data.provisioningStatus // .data.status // .loadbalancer.provisioning_status // .loadbalancer.status // empty'
+}
+
+# GET /load-balancer/loadbalancers/{id} → _CB_STEP_POLL_STATUS (서브셸 $() 금지)
+_cb_step_fetch_lb_status() {
+  local lb_id="$1" resp="" st=""
+  _CB_STEP_POLL_STATUS=""
+
+  [[ -z "$lb_id" || "$lb_id" == "null" ]] && return 0
+  _cb_step_poll_maybe_sync_curl_auth 0 || true
+  export CB_STEP_SERVER_POLL_QUIET=1
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+    -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
+  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+  st=$(_cb_step_parse_poll_lb_status "$resp")
+  if _cb_step_poll_status_needs_auth_retry "$st"; then
+    if _cb_step_poll_maybe_sync_curl_auth 1; then
+      resp=""
+      cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
+        -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
+      st=$(_cb_step_parse_poll_lb_status "$resp")
+    fi
+  fi
+  _CB_STEP_POLL_STATUS="$st"
+}
+
+# LB status가 ACTIVE/ONLINE 이면 0
+_cb_step_lb_status_is_ready() {
+  local st
+  st=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
+  [[ "$st" == "active" || "$st" == "online" ]] && return 0
+  return 1
+}
+
+# 단건 LB ACTIVE/ONLINE 대기
+# $1=lb_id $2=stage_label $3=visible(0|1) $4=max_sec(optional)
+cb_step_poll_lb_until_ready() {
+  local lb_id="$1" stage_label="${2:-로드밸런서 ACTIVE}" visible="${3:-0}"
+  local max_sec="${4:-${TIMEOUT_LB_ACTIVE:-300}}"
+  local attempts interval i elapsed=0 st st_lower
+
+  [[ -z "$lb_id" || "$lb_id" == "null" ]] && {
+    cb_step_fail_validate_here "${stage_label} — LB ID 없음"
+    return 1
+  }
+
+  interval="$(_cb_poll_interval_sec)"
+  attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+
+  if [[ "$visible" != "1" ]]; then
+    _cb_step_fetch_lb_status "$lb_id"
+    st="${_CB_STEP_POLL_STATUS:-}"
+    if _cb_step_lb_status_is_ready "$st"; then
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
+      return 0
+    fi
+    st_lower=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
+    if [[ "$st_lower" == "error" ]]; then
+      cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
+      return 1
+    fi
+
+    for ((i = 1; i <= attempts; i++)); do
+      sleep "$interval"
+      _cb_step_fetch_lb_status "$lb_id"
+      st="${_CB_STEP_POLL_STATUS:-}"
+      if _cb_step_lb_status_is_ready "$st"; then
+        _cb_step_poll_maybe_sync_curl_auth 1 || true
+        return 0
+      fi
+      st_lower=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
+      if [[ "$st_lower" == "error" ]]; then
+        cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
+        return 1
+      fi
+    done
+
+    cb_step_fail_validate_here "${stage_label} ACTIVE 대기 시간 초과" "Last status: ${st:-TIMEOUT}"
+    return 1
+  fi
+
+  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
+  cb_step_poll_progress_init
+  for ((i = 1; i <= attempts; i++)); do
+    sleep "$interval"
+    elapsed=$((i * interval))
+    _cb_step_fetch_lb_status "$lb_id"
+    st="${_CB_STEP_POLL_STATUS:-}"
+    cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
+    if _cb_step_lb_status_is_ready "$st"; then
+      _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
+      return 0
+    fi
+    st_lower=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
+    if [[ "$st_lower" == "error" ]]; then
+      cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
+      return 1
+    fi
+  done
+
+  cb_step_fail_validate_here "${stage_label} ACTIVE 대기 시간 초과" "Last status: ${st:-TIMEOUT}"
+  return 1
+}
+
 # ── 다중 리소스 settled 폴링 ─────────────────────────────────────────────────
 
-# 폴링 루프마다 env·CURL_OPTS 갱신
+# 폴링 루프마다 env·CURL_OPTS 갱신 (레거시; 가급적 _cb_step_poll_maybe_sync_curl_auth 사용)
 _cb_step_poll_refresh_curl_opts() {
+  if declare -F _cb_step_poll_maybe_sync_curl_auth >/dev/null 2>&1; then
+    _cb_step_poll_maybe_sync_curl_auth 0 || true
+    return 0
+  fi
   if declare -F cb_reload_env_and_curl_opts >/dev/null 2>&1; then
     cb_reload_env_and_curl_opts
   fi
@@ -1551,7 +1708,7 @@ cb_wait_resources_settled() {
     echo "⏳ $label 상태 settled 대기 중 (최대 ${timeout}초)..."
   fi
   for i in $(seq 1 "$attempts"); do
-    _cb_step_poll_refresh_curl_opts
+    _cb_step_poll_maybe_sync_curl_auth 0 || true
     all_settled=1
     for ((k=0; k<${#ids[@]}; k++)); do
       [[ "${settled[$k]}" == "1" ]] && continue
@@ -1574,6 +1731,7 @@ cb_wait_resources_settled() {
     fi
   done
   echo ""
+  _cb_step_poll_maybe_sync_curl_auth 1 || true
 
   for ((k=0; k<${#ids[@]}; k++)); do
     id="${ids[$k]}"

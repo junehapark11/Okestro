@@ -26,18 +26,13 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 스냅샷 목록 GET 에서 id 로 status 추출
+# 스냅샷 목록 GET 에서 id 로 status → _CB_STEP_POLL_STATUS ($() 금지)
 _cinder_get_snapshot_status() {
-  local snap_id="$1" resp status
-  local _cto="${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}"
-  local _mto="${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
-  resp=$(curl "${CURL_OPTS[@]}" --connect-timeout "$_cto" --max-time "$_mto" \
-    -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null)
-  status=$(echo "$resp" | $JQ_CMD -r ".data[] | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
-  if [[ -z "$status" || "$status" == "null" ]]; then
-    status=$(echo "$resp" | $JQ_CMD -r ".data.snapshots[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
-  fi
-  echo "$status"
+  local snap_id="$1"
+  _CB_STEP_POLL_STATUS=""
+  [[ -z "$snap_id" || "$snap_id" == "null" ]] && return 0
+  _cb_step_fetch_poll_status "$DOMAIN/block-storage/volumes/snapshots" \
+    "([(.data | arrays)[]?, (.data | objects | .snapshots // [])[]?] | map(select(.id == \"$snap_id\")) | first // {} | .status // empty)"
 }
 
 # 업로드 이미지 active 폴링 (common 출력 + _cb_step_fetch_image_status)
@@ -58,13 +53,15 @@ _cinder_poll_image_until_active() {
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
     elapsed=$((_i * interval))
-    status=$(_cb_step_fetch_image_status "$image_id")
+    _cb_step_fetch_image_status "$image_id"
+    status="${_CB_STEP_POLL_STATUS:-}"
     status_lc=$(echo "$status" | tr '[:upper:]' '[:lower:]')
     [[ -z "$status_lc" ]] && status_lc="?"
     cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "$status_lc" "$elapsed"
 
     if [[ "$status_lc" == "active" ]]; then
       _cb_step_emit_poll_target_reached "active" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       _CINDER_LAST_IMAGE_POLL_STATUS="$status_lc"
       return 0
     fi
@@ -97,11 +94,13 @@ _cinder_confirm_instance_active() {
   for ((i = 1; i <= attempts; i++)); do
     sleep "$interval"
     elapsed=$((i * interval))
-    st=$(_cb_step_fetch_server_status "$id")
+    _cb_step_fetch_server_status "$id"
+    st="${_CB_STEP_POLL_STATUS:-}"
     cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
     st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
     if [[ "$st_lower" == "active" ]]; then
       _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
         "Status" "ACTIVE" \
         "Name" "${name:-?}" \
@@ -134,11 +133,13 @@ _cinder_poll_snapshot_until_available() {
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
     elapsed=$((_i * interval))
-    status=$(_cinder_get_snapshot_status "$snap_id")
+    _cinder_get_snapshot_status "$snap_id"
+    status="${_CB_STEP_POLL_STATUS:-}"
     cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
 
     if [[ "$status" == "available" ]]; then
       _cb_step_emit_poll_target_reached "available" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
       cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
         "HTTP" "-" "returnCode" "-" \
         "Snapshot ID" "$snap_id" "Status" "$status"
@@ -546,7 +547,8 @@ create_cinder_resources() {
   # 9. INT-CON-038 — 공유 볼륨 → 인스턴스 2 연결
   attach_shared_volume_to_instance2() {
     local pre_st
-    pre_st=$(_cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID")
+    _cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID"
+    pre_st="${_CB_STEP_POLL_STATUS:-}"
     if [[ "$pre_st" == "__NOT_FOUND__" ]]; then
       cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$SHARED_VOLUME_FOR_INSTANCES_ID"
       return 1
@@ -569,7 +571,8 @@ create_cinder_resources() {
     # 멀티어태치 2차 연결: in-use 폴링 대신 1회 간격 후 상태만 확인
     sleep "$(_cb_poll_interval_sec)"
     local final_st
-    final_st=$(_cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID")
+    _cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID"
+    final_st="${_CB_STEP_POLL_STATUS:-}"
     if [[ "$final_st" == "__NOT_FOUND__" ]]; then
       cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$SHARED_VOLUME_FOR_INSTANCES_ID"
       return 1

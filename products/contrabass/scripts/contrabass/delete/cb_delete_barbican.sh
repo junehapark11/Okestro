@@ -27,62 +27,12 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# GET loadbalancer 응답에서 provisioning/operating status 추출
-_cb_barbican_parse_lb_status() {
-  local resp="${1:-}" st rc msg
-  [[ -n "$resp" ]] || return 0
-  st=$(safe_jq '.data.loadbalancer.provisioningStatus // .data.loadbalancer.provisioning_status // .data.loadbalancer.status // .data.loadbalancer.operatingStatus // .data.loadbalancer.operating_status // .data.provisioningStatus // .data.status // .loadbalancer.provisioning_status // .loadbalancer.status // empty' "$resp")
-  [[ -n "$st" && "$st" != "null" ]] && {
-    printf '%s' "$st"
-    return 0
-  }
-  rc=$(safe_jq '.returnCode // empty' "$resp")
-  msg=$(safe_jq '.message // .returnMessage // .data.message // empty' "$resp")
-  [[ "$msg" == "null" ]] && msg=""
-  if [[ -n "$rc" && "$rc" != "null" ]] && declare -f cb_step_rc_ok >/dev/null 2>&1 && ! cb_step_rc_ok "$rc"; then
-    if [[ -n "$msg" ]]; then
-      printf 'RC:%s %s' "$rc" "$msg"
-    else
-      printf 'RC:%s' "$rc"
-    fi
-  fi
-}
-
-# GET /load-balancer/loadbalancers/{id} — status 1회 (단계 FAIL 없음)
-_cb_barbican_fetch_lb_status() {
-  local lb_id="$1" resp="" st=""
-
-  [[ -z "$lb_id" || "$lb_id" == "null" ]] && return 0
-  _cb_step_poll_maybe_sync_curl_auth 0 || true
-  export CB_STEP_SERVER_POLL_QUIET=1
-  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
-    -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
-  unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
-  st=$(_cb_barbican_parse_lb_status "$resp")
-  if _cb_step_poll_status_needs_auth_retry "$st"; then
-    if _cb_step_poll_maybe_sync_curl_auth 1; then
-      resp=""
-      cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" \
-        -X GET "$DOMAIN/load-balancer/loadbalancers/$lb_id" || true
-      st=$(_cb_barbican_parse_lb_status "$resp")
-    fi
-  fi
-  printf '%s' "$st"
-}
-
-# 삭제 가능한 LB 상태(ACTIVE·ONLINE) 여부
-_cb_barbican_lb_status_is_ready() {
-  local st
-  st=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
-  [[ "$st" == "active" || "$st" == "online" ]] && return 0
-  return 1
-}
-
-# 단일 LB status 1회 조회 (출력 없음)
+# LB 상태 조회 — common _cb_step_fetch_lb_status / _cb_step_lb_status_is_ready
 _cb_barbican_query_lb_status() {
   local lb_id="$1"
+  _CB_STEP_POLL_STATUS=""
   [[ -z "$lb_id" || "$lb_id" == "null" ]] && return 0
-  _cb_barbican_fetch_lb_status "$lb_id"
+  _cb_step_fetch_lb_status "$lb_id"
 }
 
 # LB ACTIVE 미충족 시 삭제 중단 안내
@@ -111,10 +61,10 @@ _cb_barbican_preflight_load_balancer_for_delete() {
   echo "🔍 삭제 전 로드밸런서 ACTIVE 확인 (1건)"
   echo ""
 
-  st=$(_cb_barbican_query_lb_status "$BARBICAN_LOAD_BALANCER_ID")
-  st="${st:-?}"
+  _cb_barbican_query_lb_status "$BARBICAN_LOAD_BALANCER_ID"
+  st="${_CB_STEP_POLL_STATUS:-?}"
 
-  if _cb_barbican_lb_status_is_ready "$st"; then
+  if _cb_step_lb_status_is_ready "$st"; then
     _mark="✓"
   else
     _mark="✗"
@@ -124,13 +74,14 @@ _cb_barbican_preflight_load_balancer_for_delete() {
   printf '           Status: %s\n' "$st"
   echo ""
 
-  if ! _cb_barbican_lb_status_is_ready "$st"; then
+  if ! _cb_step_lb_status_is_ready "$st"; then
     _cb_barbican_abort_delete_lb_not_active
     return 1
   fi
 
   echo "✅ 삭제 대상 로드밸런서 ACTIVE 확인 완료 — 삭제 시나리오를 시작합니다."
   echo ""
+  _cb_step_poll_maybe_sync_curl_auth 1 || true
   return 0
 }
 
