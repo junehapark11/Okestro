@@ -78,22 +78,12 @@ create_octavia_resources() {
   }
 
   local _cb_octavia_ids_header_done=0
-  # ids.contrabass.env 에 성공 스텝 변수만 append (%q)
+  # ids.contrabass.env에 성공 스텝 변수만 append
   _cb_octavia_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_octavia_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# Octavia 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_octavia_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
+    cb_append_ids_exports_incremental \
+      "Octavia 리소스 (단계 성공 시 기록)" \
+      _cb_octavia_ids_header_done \
+      "$@"
   }
 
   # try_step 단계에서 호출하는 내부 헬퍼
@@ -256,7 +246,7 @@ create_octavia_resources() {
 
     if [[ "${_OCTAVIA_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
       cb_step_fail_validate_here "일괄 ACTIVE 확인: poll 미완료" \
-        "앞 단계(settled 대기) 성공 여부를 확인하세요"
+        "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요"
       return 1
     fi
 

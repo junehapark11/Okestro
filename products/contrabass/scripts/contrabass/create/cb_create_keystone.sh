@@ -82,22 +82,12 @@ create_keystone_resources() {
   }
 
   local _cb_keystone_ids_header_done=0
-  # 단계 성공 시 ids.contrabass.env 에 export append (%q)
+  # 단계 성공 시 ids.contrabass.env에 export append
   _cb_keystone_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_keystone_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# Keystone 쿼터 테스트 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_keystone_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
+    cb_append_ids_exports_incremental \
+      "Keystone 쿼터 테스트 리소스 (단계 성공 시 기록)" \
+      _cb_keystone_ids_header_done \
+      "$@"
   }
 
   # X-Project-Id 를 쿼터 테스트 프로젝트 ID 로 치환한 CURL_OPTS 복사본

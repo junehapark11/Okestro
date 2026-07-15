@@ -5,8 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
-# 단계 성공 시 ID·이름 기록 파일
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_ROOT}/config/ids/ids.contrabass.env"
 CB_CREATE_TITLE_CINDER="Cinder 리소스 생성"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
@@ -26,7 +25,18 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 스냅샷 목록 GET 에서 id 로 status → _CB_STEP_POLL_STATUS ($() 금지)
+# 폴링 헤더: name 있으면 Name, 없으면 ID
+_cinder_emit_poll_resource_line() {
+  local id="$1" name="${2:-}"
+  local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
+  if [[ -n "$name" && "$name" != "null" ]]; then
+    printf '   %-*s : %s\n' "$lw" "Name" "$name"
+  else
+    printf '   %-*s : %s\n' "$lw" "ID" "$id"
+  fi
+}
+
+# 스냅샷 목록 GET → _CB_STEP_POLL_STATUS ($() 금지)
 _cinder_get_snapshot_status() {
   local snap_id="$1"
   _CB_STEP_POLL_STATUS=""
@@ -35,123 +45,97 @@ _cinder_get_snapshot_status() {
     "([(.data | arrays)[]?, (.data | objects | .snapshots // [])[]?] | map(select(.id == \"$snap_id\")) | first // {} | .status // empty)"
 }
 
-# 업로드 이미지 active 폴링 (common 출력 + _cb_step_fetch_image_status)
+# 업로드 이미지 active 폴링 (선택 2번째 인자: image_name)
 _cinder_poll_image_until_active() {
-  local image_id="$1"
+  local image_id="$1" image_name="${2:-}"
   local interval max_sec max_attempts
-  local status="" status_lc="" _i elapsed=0
-  local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
+  local status="" status_lc="" _i elapsed=0 _rem
+  local stage_label="${CB_TRY_STEP_TITLE:-볼륨 업로드 이미지 ACTIVE 대기}"
 
   interval="$(_cb_poll_interval_sec)"
   max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
   max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
-  _cb_step_poll_print_header 0 "볼륨 업로드 이미지 ACTIVE 대기" "$max_sec" "$interval" ""
-  printf '   %-*s : %s\n' "$lw" "Image ID" "$image_id"
+  export CB_STEP_POLL_PROGRESS_INDENT=7
+  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
+  _cinder_emit_poll_resource_line "$image_id" "$image_name"
 
-  cb_step_poll_progress_init
+  cb_step_poll_progress_init "$max_sec"
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
     elapsed=$((_i * interval))
     _cb_step_fetch_image_status "$image_id"
     status="${_CB_STEP_POLL_STATUS:-}"
     status_lc=$(echo "$status" | tr '[:upper:]' '[:lower:]')
-    [[ -z "$status_lc" ]] && status_lc="?"
-    cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "$status_lc" "$elapsed"
+    _rem=$((max_sec - elapsed))
+    ((_rem < 0)) && _rem=0
+    # 토큰/API 오류로 status가 비면 "?" 로 채우지 않음 (진행 줄 노이즈 방지)
+    [[ -n "$status_lc" ]] && cb_step_poll_progress_maybe_emit "$_rem" "$status_lc" "$elapsed"
 
     if [[ "$status_lc" == "active" ]]; then
-      _cb_step_emit_poll_target_reached "active" "$elapsed"
+      _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
       _cb_step_poll_maybe_sync_curl_auth 1 || true
       _CINDER_LAST_IMAGE_POLL_STATUS="$status_lc"
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       return 0
     fi
     if [[ "$status_lc" == "error" || "$status_lc" == "killed" || "$status_lc" == "deleted" ]]; then
       _CINDER_LAST_IMAGE_POLL_STATUS="$status_lc"
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       return 1
     fi
   done
 
   _CINDER_LAST_IMAGE_POLL_STATUS="${status_lc:-?}"
+  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
   return 1
 }
 
-# common poll 프리미티브로 ACTIVE poll 후 Status/Name/ID 확인 (단독 inst 1대용)
-_cinder_confirm_instance_active() {
-  local id="$1" name="$2" err_label="$3" stage_label="${4:-인스턴스 ACTIVE 상태 확인}"
-  local attempts interval max_sec i elapsed=0 st st_lower
-
-  [[ -z "$id" || "$id" == "null" ]] && {
-    cb_step_fail_validate_here "${err_label} 없음"
-    return 1
-  }
-
-  interval="$(_cb_poll_interval_sec)"
-  max_sec="${TIMEOUT_VM_ACTIVE:-300}"
-  attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-
-  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
-  cb_step_poll_progress_init
-  for ((i = 1; i <= attempts; i++)); do
-    sleep "$interval"
-    elapsed=$((i * interval))
-    _cb_step_fetch_server_status "$id"
-    st="${_CB_STEP_POLL_STATUS:-}"
-    cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
-    st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
-    if [[ "$st_lower" == "active" ]]; then
-      _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
-      _cb_step_poll_maybe_sync_curl_auth 1 || true
-      cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-        "Status" "ACTIVE" \
-        "Name" "${name:-?}" \
-        "ID" "${id:-?}"
-      return 0
-    fi
-    if [[ "$st_lower" == "error" ]]; then
-      cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
-      return 1
-    fi
-  done
-
-  cb_step_fail_validate_here "${stage_label} ACTIVE 확인 시간 초과" \
-    "Last status: ${st:-TIMEOUT}" \
-    "Hint" "${err_label} — 앞 단계(생성) 성공 여부를 확인하세요."
-  return 1
-}
-
-# 스냅샷 available 폴링
+# 스냅샷 available 폴링 (선택 2번째 인자: snap_name)
 _cinder_poll_snapshot_until_available() {
-  local snap_id="$1"
+  local snap_id="$1" snap_name="${2:-}"
   local interval max_sec max_attempts
+  local status="" _i elapsed=0 _rem
+  local stage_label="${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기}"
+
   interval="$(_cb_poll_interval_sec)"
   max_sec="${TIMEOUT_SNAP_ACTIVE:-600}"
   max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-  local status="" _i elapsed=0
 
-  echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기} (max ${max_sec}s)"
-  cb_step_poll_progress_init
+  export CB_STEP_POLL_PROGRESS_INDENT=7
+  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
+  _cinder_emit_poll_resource_line "$snap_id" "$snap_name"
+
+  cb_step_poll_progress_init "$max_sec"
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     sleep "$interval"
     elapsed=$((_i * interval))
     _cinder_get_snapshot_status "$snap_id"
     status="${_CB_STEP_POLL_STATUS:-}"
-    cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
+    _rem=$((max_sec - elapsed))
+    ((_rem < 0)) && _rem=0
+    cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$elapsed"
 
     if [[ "$status" == "available" ]]; then
       _cb_step_emit_poll_target_reached "available" "$elapsed"
       _cb_step_poll_maybe_sync_curl_auth 1 || true
-      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-        "HTTP" "-" "returnCode" "-" \
-        "Snapshot ID" "$snap_id" "Status" "$status"
+      cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       return 0
     fi
     if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
-      cb_step_fail_validate_here "스냅샷 오류 상태: $status"
+      cb_step_fail_validate_here \
+        "Message" "스냅샷 오류 상태: $status" \
+        "Action" "스냅샷 생성 단계 및 볼륨 상태를 확인하세요."
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       return 1
     fi
   done
 
-  cb_step_fail_validate_here "available 타임아웃 (마지막 상태: ${status:-?}, ${max_sec}초)"
+  cb_step_fail_validate_here \
+    "Message" "available 타임아웃 (마지막 상태: ${status:-?}, ${max_sec}초)" \
+    "Action" "스냅샷 생성·용량·스토리지 백엔드 상태를 확인하세요."
+  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
   return 1
 }
 
@@ -214,29 +198,18 @@ create_cinder_resources() {
   CINDER_INSTANCE_FROM_VOL_IMAGE_NAME="${prefix}vm-volimg-$TS"
 
   local _cb_cinder_ids_header_done=0
-  # ids.env 에 성공 스텝 변수만 append
   _cb_cinder_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_cinder_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# Cinder 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_cinder_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
+    cb_append_ids_exports_incremental \
+      "Cinder 리소스 (단계 성공 시 기록)" \
+      _cb_cinder_ids_header_done \
+      "$@"
   }
 
-  # try_step 단계에서 호출하는 내부 헬퍼
+  # ── 내부 헬퍼 ──────────────────────────────────────────────────────────
 
-  # 볼륨 ID 검증 후 available 폴링 (cb_step_poll_volume_until_status)
+  # 볼륨 available 대기 (3: volume_name 선택)
   _cinder_require_volume_available() {
-    local vid="$1" err_label="$2"
+    local vid="$1" err_label="$2" volume_name="${3:-}"
     local interval max_sec rc
     [[ -z "$vid" || "$vid" == "null" ]] && { cb_step_fail_validate_here "${err_label} 없음"; return 1; }
 
@@ -244,12 +217,16 @@ create_cinder_resources() {
     max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
 
     rc=0
-    cb_step_poll_volume_until_status "$vid" "available" "$max_sec" "$interval" || rc=$?
+    cb_step_poll_volume_until_status "$vid" "available" "$max_sec" "$interval" "$volume_name" || rc=$?
 
     case "$rc" in
-      0) cb_step_pass_here; return 0 ;;
+      0)
+        export CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+        cb_step_pass_here
+        return 0
+        ;;
       3)
-        cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$vid"
+        cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "ID" "$vid"
         return 1
         ;;
       *)
@@ -265,13 +242,13 @@ create_cinder_resources() {
     esac
   }
 
-  # 이미지 ID 검증 후 active 폴링 (_cinder_poll_image_until_active + common 출력)
+  # 이미지 ACTIVE 대기 (3: image_name 선택)
   _cinder_require_image_active() {
-    local image_id="$1" err_label="$2"
+    local image_id="$1" err_label="$2" image_name="${3:-}"
     local timeout="${TIMEOUT_IMAGE_ACTIVE:-1800}"
     [[ -z "$image_id" || "$image_id" == "null" ]] && { cb_step_fail_validate_here "${err_label} 없음"; return 1; }
 
-    if _cinder_poll_image_until_active "$image_id"; then
+    if _cinder_poll_image_until_active "$image_id" "$image_name"; then
       cb_step_pass_here
       return 0
     fi
@@ -286,10 +263,10 @@ create_cinder_resources() {
     return 1
   }
 
-  # 볼륨 attach POST 및 in-use 폴링 (cb_step_poll_volume_until_status)
+  # 볼륨 attach POST + in-use 대기 (확인 결과: HTTP/returnCode만)
   _cinder_post_attach_and_wait_in_use() {
-    local vol_id="$1" server_id="$2" curl_label="$3"
-    local resp rc msg max_attempts interval max_sec rc_poll=0
+    local vol_id="$1" server_id="$2" curl_label="$3" volume_name="${4:-}"
+    local resp rc msg interval max_sec rc_poll=0
     cb_step_safe_curl_into resp "$curl_label" "${CURL_OPTS[@]}" -X POST \
       "$DOMAIN/block-storage/volumes/$vol_id/server/$server_id/action/attach-server" -d '{}' \
       || { cb_step_fail_after_safe_curl "$resp"; return 1; }
@@ -304,18 +281,17 @@ create_cinder_resources() {
     interval="$(_cb_poll_interval_sec)"
 
     export CB_STEP_VOLUME_POLL_TITLE="연결 수락 · in-use 대기"
-    cb_step_poll_volume_until_status "$vol_id" "in-use" "$max_sec" "$interval" || rc_poll=$?
+    cb_step_poll_volume_until_status "$vol_id" "in-use" "$max_sec" "$interval" "$volume_name" || rc_poll=$?
     unset CB_STEP_VOLUME_POLL_TITLE 2>/dev/null || true
 
     case "$rc_poll" in
       0)
         cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-          "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-          "Volume ID" "$vol_id" "Status" "in-use"
+          "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}"
         return 0
         ;;
       3)
-        cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$vol_id"
+        cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "ID" "$vol_id"
         return 1
         ;;
       *)
@@ -335,7 +311,7 @@ create_cinder_resources() {
     local id_var="$1" name_var="$2" req_name="$3" curl_label="$4"
     local config_drive="$5" with_hints="$6" id_fail_msg="$7"
     local -n out_id=$id_var out_name=$name_var
-    local resp rc msg server_id server_name server_status hints_json=""
+    local resp rc msg server_id server_name hints_json=""
 
     [[ "$with_hints" == "1" ]] && hints_json=$',
       "osSchedulerHints": {}'
@@ -384,7 +360,6 @@ create_cinder_resources() {
 
     server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     server_name=$(safe_jq '.data.server.name // .data.name // empty' "$resp")
-    server_status=$(safe_jq '.data.server.status // .data.status // empty' "$resp")
     [[ -z "$server_name" || "$server_name" == "null" ]] && server_name="$req_name"
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "$id_fail_msg"
@@ -440,7 +415,7 @@ create_cinder_resources() {
     return 0
   }
 
-  # 1. INT-CON-038 — 공유 가능 볼륨 타입 생성
+  # INT-CON-038 — 공유 가능 볼륨 타입 생성
   create_cinder_shared_volume_type() {
     local resp rc msg
     cb_step_safe_curl_into resp "Cinder용 공유 가능 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
@@ -479,19 +454,154 @@ create_cinder_resources() {
     return 0
   }
 
-  # 2. INT-CON-038 — DHCP 인스턴스 1 생성
+  # INT-CON-038 — DHCP 인스턴스 1 생성
   create_cinder_dhcp_instance1() {
     _cinder_post_dhcp_server CINDER_INSTANCE_ID1 CINDER_INSTANCE_NAME1 \
       "$CINDER_INSTANCE_NAME1" "Cinder용 DHCP 인스턴스 1 생성" false 0 "인스턴스 1 ID 추출 실패"
   }
 
-  # 3. INT-CON-038 — DHCP 인스턴스 2 생성
+  # INT-CON-038 — DHCP 인스턴스 2 생성
   create_cinder_dhcp_instance2() {
     _cinder_post_dhcp_server CINDER_INSTANCE_ID2 CINDER_INSTANCE_NAME2 \
       "$CINDER_INSTANCE_NAME2" "Cinder용 DHCP 인스턴스 2 생성" false 0 "인스턴스 2 ID 추출 실패"
   }
 
-  # 4. INT-CON-038 — 공유 볼륨 생성 (멀티어태치)
+  # INT-CON-040 — 스냅샷용 DHCP 인스턴스 생성
+  create_cinder_dhcp_instance() {
+    _cinder_post_dhcp_server CINDER_INSTANCE_ID CINDER_INSTANCE_NAME \
+      "$CINDER_INSTANCE_NAME" "Cinder용 DHCP 인스턴스 생성 (스냅샷용)" true 1 "인스턴스 ID 추출 실패"
+  }
+
+  # INT-CON-041 — QoS용 DHCP 인스턴스 생성
+  create_qos_dhcp_instance() {
+    _cinder_post_dhcp_server QOS_INSTANCE_ID QOS_INSTANCE_NAME \
+      "$QOS_INSTANCE_NAME" "QoS용 DHCP 인스턴스 생성" true 1 "인스턴스 ID 추출 실패"
+  }
+
+  # INT-CON-038/040/041 — 일괄 인스턴스 생성 (POST)
+  create_all_cinder_instances() {
+    try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1 || return 1
+    try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2 || return 1
+    try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance || return 1
+    try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance || return 1
+  }
+
+  # CB_WAIT_FINAL_STATUSES(id:status;) 에서 인스턴스 status 추출
+  _cb_cinder_status_from_wait_final() {
+    local want_id="$1" entry
+    [[ -z "${CB_WAIT_FINAL_STATUSES:-}" || -z "$want_id" ]] && return 1
+    local _saved_ifs="$IFS"
+    IFS=';'
+    for entry in $CB_WAIT_FINAL_STATUSES; do
+      [[ -z "$entry" ]] && continue
+      if [[ "$entry" == "$want_id:"* ]]; then
+        IFS="$_saved_ifs"
+        printf '%s' "${entry#*:}"
+        return 0
+      fi
+    done
+    IFS="$_saved_ifs"
+    return 1
+  }
+
+  # 인스턴스 4대 ACTIVE 일괄 대기 1회 공유 실행
+  _cb_cinder_run_batch_active_wait_once() {
+    [[ "${_CINDER_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]] && return 0
+
+    local _id batch_ids_csv batch_timeout interval
+    for _id in "$CINDER_INSTANCE_ID1" "$CINDER_INSTANCE_ID2" "$CINDER_INSTANCE_ID" "$QOS_INSTANCE_ID"; do
+      if [[ -z "$_id" || "$_id" == "null" ]]; then
+        cb_step_fail_validate_here \
+          "Message" "일괄 ACTIVE 확인 — 인스턴스 ID 없음" \
+          "Action" "앞 단계(일괄 생성) 성공 여부를 확인하세요."
+        return 1
+      fi
+    done
+
+    batch_ids_csv="$CINDER_INSTANCE_ID1,$CINDER_INSTANCE_ID2,$CINDER_INSTANCE_ID,$QOS_INSTANCE_ID"
+    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
+    interval="$(_cb_poll_interval_sec)"
+
+    cb_wait_resources_settled \
+      "Cinder 인스턴스 1·2·스냅·QoS" \
+      "$batch_ids_csv" \
+      "$DOMAIN/compute/servers/%s" \
+      ".data.server.status" \
+      "ACTIVE" \
+      "ERROR" \
+      "$batch_timeout" \
+      "$interval"
+
+    _CINDER_BATCH_ACTIVE_WAIT_DONE=1
+    return 0
+  }
+
+  # 일괄 ACTIVE poll 결과 요약 표 출력 (nova _cb_nova_emit_active_summary_table 동일 스타일)
+  _cb_cinder_emit_active_summary_table() {
+    local -a _roles=("SHARE1" "SHARE2" "SNAP" "QOS")
+    local -a _ids=("$CINDER_INSTANCE_ID1" "$CINDER_INSTANCE_ID2" "$CINDER_INSTANCE_ID" "$QOS_INSTANCE_ID")
+    local -a _names=("$CINDER_INSTANCE_NAME1" "$CINDER_INSTANCE_NAME2" "$CINDER_INSTANCE_NAME" "$QOS_INSTANCE_NAME")
+    local i st active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+
+    echo "📄 ACTIVE 확인 결과"
+    printf '   %-4s %-8s %-34s %s\n' "#" "Role" "Name" "Status"
+    for ((i = 0; i < 4; i++)); do
+      st=$(_cb_cinder_status_from_wait_final "${_ids[$i]}") || st="?"
+      [[ -z "$st" ]] && st="?"
+      printf '   %-4s %-8s %-34s %s\n' "$((i + 1))" "${_roles[$i]}" "${_names[$i]:-?}" "$st"
+    done
+    printf '   %-4s %-8s %s\n' "" "Summary" "${active_count}/4 ACTIVE"
+    echo ""
+  }
+
+  # 일괄 poll 결과 기준 인스턴스 ACTIVE 판정
+  _cb_cinder_assert_instance_active() {
+    local instance_id="$1" instance_name="$2"
+    local st
+
+    if [[ "${_CINDER_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
+      cb_step_fail_validate_here \
+        "Message" "일괄 ACTIVE 확인 — poll 미완료" \
+        "Action" "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요."
+      return 1
+    fi
+
+    st=$(_cb_cinder_status_from_wait_final "$instance_id") || st=""
+    if [[ "$st" == "ACTIVE" ]]; then
+      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+      cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
+      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
+      return 0
+    fi
+
+    cb_step_fail_validate_here \
+      "Message" "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
+      "Note" "Status: ${st:-?} | Details: ${CB_WAIT_FINAL_STATUSES:-}" \
+      "Action" "인스턴스 상태 및 생성 로그를 확인하세요."
+    return 1
+  }
+
+  # INT-CON-038 — 인스턴스 1 ACTIVE 확인
+  wait_cinder_instance1_active() {
+    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID1" "$CINDER_INSTANCE_NAME1"
+  }
+
+  # INT-CON-038 — 인스턴스 2 ACTIVE 확인
+  wait_cinder_instance2_active() {
+    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID2" "$CINDER_INSTANCE_NAME2"
+  }
+
+  # INT-CON-040 — 스냅샷용 인스턴스 ACTIVE 확인
+  wait_cinder_instance_active() {
+    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID" "$CINDER_INSTANCE_NAME"
+  }
+
+  # INT-CON-041 — QoS 인스턴스 ACTIVE 확인
+  wait_qos_instance_active() {
+    _cb_cinder_assert_instance_active "$QOS_INSTANCE_ID" "$QOS_INSTANCE_NAME"
+  }
+
+  # INT-CON-038 — 공유 볼륨 생성 (멀티어태치)
   create_shared_volume_for_instances() {
     if [[ -z "$CINDER_VOLUME_TYPE_ID" ]]; then
       cb_step_fail_validate_here "CINDER_VOLUME_TYPE_ID 없음"
@@ -533,24 +643,25 @@ create_cinder_resources() {
     return 0
   }
 
-  # 7. INT-CON-038 — 공유 볼륨 available 대기
+  # INT-CON-038 — 공유 볼륨 available 대기
   wait_shared_volume_available() {
-    _cinder_require_volume_available "$SHARED_VOLUME_FOR_INSTANCES_ID" "SHARED_VOLUME_FOR_INSTANCES_ID"
+    _cinder_require_volume_available "$SHARED_VOLUME_FOR_INSTANCES_ID" "SHARED_VOLUME_FOR_INSTANCES_ID" \
+      "$SHARED_VOLUME_FOR_INSTANCES_NAME"
   }
 
-  # 8. INT-CON-038 — 공유 볼륨 → 인스턴스 1 연결
+  # INT-CON-038 — 공유 볼륨 → 인스턴스 1 연결
   attach_shared_volume_to_instance1() {
     _cinder_post_attach_and_wait_in_use "$SHARED_VOLUME_FOR_INSTANCES_ID" "$CINDER_INSTANCE_ID1" \
-      "공유 볼륨 → 인스턴스 1 연결"
+      "공유 볼륨 → 인스턴스 1 연결" "$SHARED_VOLUME_FOR_INSTANCES_NAME"
   }
 
-  # 9. INT-CON-038 — 공유 볼륨 → 인스턴스 2 연결
+  # INT-CON-038 — 공유 볼륨 → 인스턴스 2 연결
   attach_shared_volume_to_instance2() {
     local pre_st
     _cb_step_fetch_volume_status "$SHARED_VOLUME_FOR_INSTANCES_ID"
     pre_st="${_CB_STEP_POLL_STATUS:-}"
     if [[ "$pre_st" == "__NOT_FOUND__" ]]; then
-      cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "Volume ID" "$SHARED_VOLUME_FOR_INSTANCES_ID"
+      cb_step_fail_validate_here "볼륨 없음 (NOT FOUND)" "ID" "$SHARED_VOLUME_FOR_INSTANCES_ID"
       return 1
     fi
     if [[ "$pre_st" != "in-use" ]]; then
@@ -559,16 +670,10 @@ create_cinder_resources() {
     fi
 
     _cinder_post_attach_and_wait_in_use "$SHARED_VOLUME_FOR_INSTANCES_ID" "$CINDER_INSTANCE_ID2" \
-      "공유 볼륨 → 인스턴스 2 연결"
+      "공유 볼륨 → 인스턴스 2 연결" "$SHARED_VOLUME_FOR_INSTANCES_NAME"
   }
 
-  # 10. INT-CON-040 — 스냅샷용 DHCP 인스턴스 생성
-  create_cinder_dhcp_instance() {
-    _cinder_post_dhcp_server CINDER_INSTANCE_ID CINDER_INSTANCE_NAME \
-      "$CINDER_INSTANCE_NAME" "Cinder용 DHCP 인스턴스 생성 (스냅샷용)" true 1 "인스턴스 ID 추출 실패"
-  }
-
-  # 11. INT-CON-039 — 인스턴스용 볼륨 1 생성
+  # INT-CON-039 — 인스턴스용 볼륨 1 생성
   create_volume1_for_cinder_instance() {
     if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
       cb_step_fail_validate_here "VOLUME_TYPE_ID 없음"
@@ -578,12 +683,12 @@ create_cinder_resources() {
       "Cinder 인스턴스용 볼륨 1 생성" "볼륨 1 ID 추출 실패"
   }
 
-  # 13. INT-CON-039 — 볼륨 1 available 대기
+  # INT-CON-039 — 볼륨 1 available 대기
   wait_volume1_available() {
-    _cinder_require_volume_available "$CINDER_VOLUME1_ID" "CINDER_VOLUME1_ID"
+    _cinder_require_volume_available "$CINDER_VOLUME1_ID" "CINDER_VOLUME1_ID" "$CINDER_VOLUME1_NAME"
   }
 
-  # 14. INT-CON-039 — 인스턴스용 볼륨 2 생성
+  # INT-CON-039 — 인스턴스용 볼륨 2 생성
   create_volume2_for_cinder_instance() {
     if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
       cb_step_fail_validate_here "VOLUME_TYPE_ID 없음"
@@ -593,12 +698,12 @@ create_cinder_resources() {
       "Cinder 인스턴스용 볼륨 2 생성" "볼륨 2 ID 추출 실패"
   }
 
-  # 15. INT-CON-039 — 볼륨 2 available 대기
+  # INT-CON-039 — 볼륨 2 available 대기
   wait_volume2_available() {
-    _cinder_require_volume_available "$CINDER_VOLUME2_ID" "CINDER_VOLUME2_ID"
+    _cinder_require_volume_available "$CINDER_VOLUME2_ID" "CINDER_VOLUME2_ID" "$CINDER_VOLUME2_NAME"
   }
 
-  # 16. INT-CON-039 — 볼륨 1 인스턴스 연결
+  # INT-CON-039 — 볼륨 1 인스턴스 연결
   attach_volume1_to_cinder_instance() {
     if [[ -z "$CINDER_INSTANCE_ID" || "$CINDER_INSTANCE_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_INSTANCE_ID 없음"
@@ -608,10 +713,11 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_VOLUME1_ID 없음"
       return 1
     fi
-    _cinder_post_attach_and_wait_in_use "$CINDER_VOLUME1_ID" "$CINDER_INSTANCE_ID" "볼륨 1 인스턴스 연결"
+    _cinder_post_attach_and_wait_in_use "$CINDER_VOLUME1_ID" "$CINDER_INSTANCE_ID" \
+      "볼륨 1 인스턴스 연결" "$CINDER_VOLUME1_NAME"
   }
 
-  # 17. INT-CON-039 — 볼륨 2 인스턴스 연결
+  # INT-CON-039 — 볼륨 2 인스턴스 연결
   attach_volume2_to_cinder_instance() {
     if [[ -z "$CINDER_INSTANCE_ID" || "$CINDER_INSTANCE_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_INSTANCE_ID 없음"
@@ -621,10 +727,11 @@ create_cinder_resources() {
       cb_step_fail_validate_here "CINDER_VOLUME2_ID 없음"
       return 1
     fi
-    _cinder_post_attach_and_wait_in_use "$CINDER_VOLUME2_ID" "$CINDER_INSTANCE_ID" "볼륨 2 인스턴스 연결"
+    _cinder_post_attach_and_wait_in_use "$CINDER_VOLUME2_ID" "$CINDER_INSTANCE_ID" \
+      "볼륨 2 인스턴스 연결" "$CINDER_VOLUME2_NAME"
   }
 
-  # 18. INT-CON-040 — 스냅샷용 인스턴스 상세조회 (부트 볼륨 ID)
+  # INT-CON-040 — 스냅샷용 인스턴스 상세조회 (부트 볼륨 ID)
   get_cinder_instance_details() {
     if [[ -z "$CINDER_INSTANCE_ID" ]]; then
       cb_step_fail_validate_here "CINDER_INSTANCE_ID 없음"
@@ -664,7 +771,7 @@ create_cinder_resources() {
     return 1
   }
 
-  # 19. INT-CON-040 — 볼륨 스냅샷 생성
+  # INT-CON-040 — 볼륨 스냅샷 생성
   create_cinder_volume_snapshot() {
     if [[ -z "$CINDER_VOLUME_ID" ]]; then
       cb_step_fail_validate_here "CINDER_VOLUME_ID 없음" "상세조회 단계를 먼저 완료하세요."
@@ -709,16 +816,17 @@ create_cinder_resources() {
     return 0
   }
 
-  # 20. INT-CON-040 — 볼륨 스냅샷 available 대기
+  # INT-CON-040 — 볼륨 스냅샷 available 대기
   wait_cinder_volume_snapshot_available() {
     if [[ -z "$CINDER_VOLUME_SNAPSHOT_ID" ]]; then
       cb_step_fail_validate_here "CINDER_VOLUME_SNAPSHOT_ID 없음"
       return 1
     fi
-    _cinder_poll_snapshot_until_available "$CINDER_VOLUME_SNAPSHOT_ID"
+    _cinder_poll_snapshot_until_available "$CINDER_VOLUME_SNAPSHOT_ID" \
+      "$CINDER_VOLUME_SNAPSHOT_NAME"
   }
 
-  # 21. INT-CON-040 — 볼륨 스냅샷 기반 인스턴스 생성
+  # INT-CON-040 — 볼륨 스냅샷 기반 인스턴스 생성
   create_instance_from_cinder_volume_snapshot() {
     if [[ -z "$CINDER_VOLUME_SNAPSHOT_ID" ]]; then
       cb_step_fail_validate_here "CINDER_VOLUME_SNAPSHOT_ID 없음"
@@ -766,10 +874,9 @@ create_cinder_resources() {
       return 1
     fi
 
-    local server_id server_name server_status
+    local server_id server_name
     server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
     server_name=$(safe_jq '.data.server.name // .data.name // empty' "$resp")
-    server_status=$(safe_jq '.data.server.status // .data.status // empty' "$resp")
     if [[ -z "$server_id" || "$server_id" == "null" ]]; then
       cb_step_fail_validate_here "인스턴스 ID 추출 실패"
       return 1
@@ -785,13 +892,17 @@ create_cinder_resources() {
     return 0
   }
 
-  # 22. INT-CON-040 — 스냅샷 부트 인스턴스 ACTIVE 확인
+  # INT-CON-040 — 스냅샷 부트 인스턴스 ACTIVE 확인
   wait_cinder_vol_snap_instance_active() {
-    _cinder_confirm_instance_active "$CINDER_VOL_SNAP_INSTANCE_ID" "$CINDER_VOL_SNAP_INSTANCE_NAME" \
-      "CINDER_VOL_SNAP_INSTANCE_ID" "볼륨 스냅샷 기반 인스턴스 ACTIVE 상태 확인"
+    cb_confirm_server_active \
+      "$CINDER_VOL_SNAP_INSTANCE_ID" \
+      "$CINDER_VOL_SNAP_INSTANCE_NAME" \
+      "CINDER_VOL_SNAP_INSTANCE_ID" \
+      "볼륨 스냅샷 기반 인스턴스 ACTIVE 상태 확인" \
+      "${TIMEOUT_VM_ACTIVE:-300}"
   }
 
-  # 23. INT-CON-041 — 볼륨 QoS 생성
+  # INT-CON-041 — 볼륨 QoS 생성
   create_cinder_volume_qos() {
     local resp rc msg
     cb_step_safe_curl_into resp "Cinder용 볼륨 QoS 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type-qos" -d '{
@@ -827,7 +938,7 @@ create_cinder_resources() {
     return 0
   }
 
-  # 24. INT-CON-041 — 볼륨 QoS 메타데이터 추가
+  # INT-CON-041 — 볼륨 QoS 메타데이터 추가
   add_cinder_volume_qos_metadata() {
     if [[ -z "$CINDER_QOS_ID" ]]; then
       cb_step_fail_validate_here "CINDER_QOS_ID 없음" "Cinder QoS 생성 단계를 먼저 완료하세요."
@@ -856,7 +967,7 @@ create_cinder_resources() {
     return 0
   }
 
-  # 25. INT-CON-041 — QoS 볼륨 타입 생성
+  # INT-CON-041 — QoS 볼륨 타입 생성
   create_cinder_qos_volume_type() {
     local resp rc msg
     cb_step_safe_curl_into resp "Cinder용 QoS 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
@@ -892,7 +1003,7 @@ create_cinder_resources() {
     return 0
   }
 
-  # 26. INT-CON-041 — 볼륨 타입–QoS 연결
+  # INT-CON-041 — 볼륨 타입–QoS 연결
   associate_cinder_volume_type_with_qos() {
     if [[ -z "$CINDER_QOS_ID" ]]; then
       cb_step_fail_validate_here "CINDER_QOS_ID 없음"
@@ -919,7 +1030,7 @@ create_cinder_resources() {
     return 0
   }
 
-  # 27. INT-CON-041 — QoS 연동 볼륨 생성
+  # INT-CON-041 — QoS 연동 볼륨 생성
   create_qos_volume() {
     if [[ -z "$CINDER_QOS_VOLUME_TYPE_ID" ]]; then
       cb_step_fail_validate_here "CINDER_QOS_VOLUME_TYPE_ID 없음"
@@ -964,134 +1075,12 @@ create_cinder_resources() {
     return 0
   }
 
-  # 28. INT-CON-041 — QoS 볼륨 available 대기
+  # INT-CON-041 — QoS 볼륨 available 대기
   wait_qos_volume_available() {
-    _cinder_require_volume_available "$QOS_VOLUME_ID" "QOS_VOLUME_ID"
+    _cinder_require_volume_available "$QOS_VOLUME_ID" "QOS_VOLUME_ID" "$QOS_VOLUME_NAME"
   }
 
-  # 29. INT-CON-041 — QoS용 DHCP 인스턴스 생성
-  create_qos_dhcp_instance() {
-    _cinder_post_dhcp_server QOS_INSTANCE_ID QOS_INSTANCE_NAME \
-      "$QOS_INSTANCE_NAME" "QoS용 DHCP 인스턴스 생성" true 1 "인스턴스 ID 추출 실패"
-  }
-
-  # 01b. INT-CON-038 · INT-CON-040 · INT-CON-041 — 일괄 생성 (POST만, TC별 try_step)
-  create_all_cinder_instances() {
-    try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 1 생성" create_cinder_dhcp_instance1 || return 1
-    try_step "INT-CON-038" "Cinder용 DHCP 인스턴스 2 생성" create_cinder_dhcp_instance2 || return 1
-    try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 생성" create_cinder_dhcp_instance || return 1
-    try_step "INT-CON-041" "QoS용 DHCP 인스턴스 생성" create_qos_dhcp_instance || return 1
-  }
-
-  # CB_WAIT_FINAL_STATUSES(id:status;) 에서 인스턴스 status 추출
-  _cb_cinder_status_from_wait_final() {
-    local want_id="$1" entry
-    [[ -z "${CB_WAIT_FINAL_STATUSES:-}" || -z "$want_id" ]] && return 1
-    local _saved_ifs="$IFS"
-    IFS=';'
-    for entry in $CB_WAIT_FINAL_STATUSES; do
-      [[ -z "$entry" ]] && continue
-      if [[ "$entry" == "$want_id:"* ]]; then
-        IFS="$_saved_ifs"
-        printf '%s' "${entry#*:}"
-        return 0
-      fi
-    done
-    IFS="$_saved_ifs"
-    return 1
-  }
-
-  # 일괄 ACTIVE poll 1회 (cb_wait_resources_settled) — inst별 try_step 에서 공유
-  _cb_cinder_run_batch_active_wait_once() {
-    [[ "${_CINDER_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]] && return 0
-
-    local _id batch_ids_csv batch_timeout interval
-    for _id in "$CINDER_INSTANCE_ID1" "$CINDER_INSTANCE_ID2" "$CINDER_INSTANCE_ID" "$QOS_INSTANCE_ID"; do
-      if [[ -z "$_id" || "$_id" == "null" ]]; then
-        cb_step_fail_validate_here "일괄 ACTIVE 확인: 인스턴스 ID 없음" \
-          "앞 단계(일괄 생성) 성공 여부를 확인하세요"
-        return 1
-      fi
-    done
-
-    if ! declare -F cb_wait_resources_settled >/dev/null 2>&1; then
-      cb_step_fail_validate_here "cb_wait_resources_settled 없음" \
-        "cb_step_report.inc.sh 로드 및 cb_common 선행 확인"
-      return 1
-    fi
-
-    batch_ids_csv="$CINDER_INSTANCE_ID1,$CINDER_INSTANCE_ID2,$CINDER_INSTANCE_ID,$QOS_INSTANCE_ID"
-    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
-    interval="$(_cb_poll_interval_sec)"
-
-    cb_wait_resources_settled \
-      "Cinder 인스턴스 4대" \
-      "$batch_ids_csv" \
-      "$DOMAIN/compute/servers/%s" \
-      ".data.server.status" \
-      "ACTIVE" \
-      "ERROR" \
-      "$batch_timeout" \
-      "$interval"
-
-    _CINDER_BATCH_ACTIVE_WAIT_DONE=1
-    return 0
-  }
-
-  # inst별 ACTIVE 확인 ($3=1이면 4대 모두 ACTIVE 시 일괄 요약 블록 출력)
-  _cb_cinder_assert_instance_active() {
-    local instance_id="$1" instance_name="$2" emit_batch_summary="${3:-0}"
-    local st active_count="${CB_WAIT_SUCCESS_COUNT:-0}" expected=4
-
-    if [[ "${_CINDER_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
-      cb_step_fail_validate_here "일괄 ACTIVE 확인: poll 미완료" \
-        "앞 단계(settled 대기) 성공 여부를 확인하세요"
-      return 1
-    fi
-
-    st=$(_cb_cinder_status_from_wait_final "$instance_id") || st=""
-    if [[ "$st" == "ACTIVE" ]]; then
-      if [[ "$emit_batch_summary" == "1" && "$active_count" -eq "$expected" ]]; then
-        local _cinder_active_names="${CINDER_INSTANCE_NAME1:-?} · ${CINDER_INSTANCE_NAME2:-?} · ${CINDER_INSTANCE_NAME:-?} · ${QOS_INSTANCE_NAME:-?}"
-        cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-          "ACTIVE" "${active_count}/${expected}" \
-          "Names" "$_cinder_active_names"
-        return 0
-      fi
-      cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-        "Status" "ACTIVE" \
-        "Name" "${instance_name:-?}" \
-        "ID" "${instance_id:-?}"
-      return 0
-    fi
-
-    cb_step_fail_validate_here "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
-      "Status" "${st:-?}" \
-      "Details" "${CB_WAIT_FINAL_STATUSES:-}"
-    return 1
-  }
-
-  # 02. INT-CON-038 — 인스턴스 1 ACTIVE 확인 (일괄 poll 후 TC 독립 AT)
-  wait_cinder_instance1_active() {
-    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID1" "$CINDER_INSTANCE_NAME1" 1
-  }
-
-  # 03. INT-CON-038 — 인스턴스 2 ACTIVE 확인
-  wait_cinder_instance2_active() {
-    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID2" "$CINDER_INSTANCE_NAME2" 0
-  }
-
-  # 04. INT-CON-040 — 스냅샷용 인스턴스 ACTIVE 확인
-  wait_cinder_instance_active() {
-    _cb_cinder_assert_instance_active "$CINDER_INSTANCE_ID" "$CINDER_INSTANCE_NAME" 0
-  }
-
-  # 05. INT-CON-041 — QoS 인스턴스 ACTIVE 확인
-  wait_qos_instance_active() {
-    _cb_cinder_assert_instance_active "$QOS_INSTANCE_ID" "$QOS_INSTANCE_NAME" 0
-  }
-
-  # 31. INT-CON-041 — QoS 볼륨 인스턴스 연결
+  # INT-CON-041 — QoS 볼륨 인스턴스 연결
   attach_qos_volume_to_instance() {
     if [[ -z "$QOS_VOLUME_ID" ]]; then
       cb_step_fail_validate_here "QOS_VOLUME_ID 없음"
@@ -1101,10 +1090,11 @@ create_cinder_resources() {
       cb_step_fail_validate_here "QOS_INSTANCE_ID 없음"
       return 1
     fi
-    _cinder_post_attach_and_wait_in_use "$QOS_VOLUME_ID" "$QOS_INSTANCE_ID" "QoS 볼륨 인스턴스 연결"
+    _cinder_post_attach_and_wait_in_use "$QOS_VOLUME_ID" "$QOS_INSTANCE_ID" \
+      "QoS 볼륨 인스턴스 연결" "$QOS_VOLUME_NAME"
   }
 
-  # 32. INT-CON-058 — 빈 볼륨 생성 (imageId 없음)
+  # INT-CON-058 — 빈 볼륨 생성 (imageId 없음)
   create_cinder_empty_volume() {
     if [[ -z "$VOLUME_TYPE_ID" || "$VOLUME_TYPE_ID" == "null" ]]; then
       cb_step_fail_validate_here "VOLUME_TYPE_ID 없음"
@@ -1145,12 +1135,13 @@ create_cinder_resources() {
     return 0
   }
 
-  # 33. INT-CON-058 — 빈 볼륨 AVAILABLE 대기
+  # INT-CON-058 — 빈 볼륨 AVAILABLE 대기
   wait_cinder_empty_volume_available() {
-    _cinder_require_volume_available "$CINDER_EMPTY_VOLUME_ID" "CINDER_EMPTY_VOLUME_ID"
+    _cinder_require_volume_available "$CINDER_EMPTY_VOLUME_ID" "CINDER_EMPTY_VOLUME_ID" \
+      "$CINDER_EMPTY_VOLUME_NAME"
   }
 
-  # 34. INT-CON-058 — 빈 볼륨 스냅샷 생성
+  # INT-CON-058 — 빈 볼륨 스냅샷 생성
   create_snapshot_from_cinder_empty_volume() {
     if [[ -z "$CINDER_EMPTY_VOLUME_ID" || "$CINDER_EMPTY_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_EMPTY_VOLUME_ID 없음"
@@ -1191,16 +1182,17 @@ create_cinder_resources() {
     return 0
   }
 
-  # 35. INT-CON-058 — 빈 볼륨 스냅샷 AVAILABLE 대기
+  # INT-CON-058 — 빈 볼륨 스냅샷 AVAILABLE 대기
   wait_cinder_empty_vol_snapshot_available() {
     if [[ -z "$CINDER_EMPTY_VOL_SNAPSHOT_ID" || "$CINDER_EMPTY_VOL_SNAPSHOT_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_EMPTY_VOL_SNAPSHOT_ID 없음"
       return 1
     fi
-    _cinder_poll_snapshot_until_available "$CINDER_EMPTY_VOL_SNAPSHOT_ID"
+    _cinder_poll_snapshot_until_available "$CINDER_EMPTY_VOL_SNAPSHOT_ID" \
+      "$CINDER_EMPTY_VOL_SNAPSHOT_NAME"
   }
 
-  # 36. INT-CON-058 — 스냅샷으로 볼륨 생성
+  # INT-CON-058 — 스냅샷으로 볼륨 생성
   create_volume_from_cinder_empty_snapshot() {
     if [[ -z "$CINDER_EMPTY_VOL_SNAPSHOT_ID" || "$CINDER_EMPTY_VOL_SNAPSHOT_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_EMPTY_VOL_SNAPSHOT_ID 없음"
@@ -1246,12 +1238,13 @@ create_cinder_resources() {
     return 0
   }
 
-  # 37. INT-CON-058 — 스냅샷 기반 볼륨 AVAILABLE 대기
+  # INT-CON-058 — 스냅샷 기반 볼륨 AVAILABLE 대기
   wait_cinder_volume_from_empty_snapshot_available() {
-    _cinder_require_volume_available "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" "CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID"
+    _cinder_require_volume_available "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" \
+      "CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID" "$CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME"
   }
 
-  # 38. INT-CON-059 — OS 이미지 기반 볼륨 생성
+  # INT-CON-059 — OS 이미지 기반 볼륨 생성
   create_cinder_os_image_based_volume() {
     if [[ -z "$IMAGE_ID" || "$IMAGE_ID" == "null" ]]; then
       cb_step_fail_validate_here "IMAGE_ID 없음"
@@ -1297,12 +1290,13 @@ create_cinder_resources() {
     return 0
   }
 
-  # 39. INT-CON-059 — OS 이미지 기반 볼륨 AVAILABLE 대기
+  # INT-CON-059 — OS 이미지 기반 볼륨 AVAILABLE 대기
   wait_cinder_os_image_volume_available() {
-    _cinder_require_volume_available "$CINDER_OS_IMAGE_VOLUME_ID" "CINDER_OS_IMAGE_VOLUME_ID"
+    _cinder_require_volume_available "$CINDER_OS_IMAGE_VOLUME_ID" "CINDER_OS_IMAGE_VOLUME_ID" \
+      "$CINDER_OS_IMAGE_VOLUME_NAME"
   }
 
-  # 40. INT-CON-059 — 볼륨을 이미지로 업로드
+  # INT-CON-059 — 볼륨을 이미지로 업로드
   upload_cinder_os_image_volume_to_image() {
     if [[ -z "$CINDER_OS_IMAGE_VOLUME_ID" || "$CINDER_OS_IMAGE_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_OS_IMAGE_VOLUME_ID 없음"
@@ -1358,12 +1352,13 @@ create_cinder_resources() {
     return 0
   }
 
-  # 41. INT-CON-059 — 볼륨 업로드 이미지 ACTIVE 대기
+  # INT-CON-059 — 볼륨 업로드 이미지 ACTIVE 대기
   wait_cinder_volume_upload_image_active() {
-    _cinder_require_image_active "$CINDER_VOLUME_UPLOAD_IMAGE_ID" "CINDER_VOLUME_UPLOAD_IMAGE_ID"
+    _cinder_require_image_active "$CINDER_VOLUME_UPLOAD_IMAGE_ID" "CINDER_VOLUME_UPLOAD_IMAGE_ID" \
+      "$CINDER_VOLUME_UPLOAD_IMAGE_NAME"
   }
 
-  # 42. INT-CON-059 — 볼륨 업로드 이미지로 인스턴스 생성
+  # INT-CON-059 — 볼륨 업로드 이미지로 인스턴스 생성
   create_instance_from_volume_upload_image() {
     if [[ -z "$CINDER_VOLUME_UPLOAD_IMAGE_ID" || "$CINDER_VOLUME_UPLOAD_IMAGE_ID" == "null" ]]; then
       cb_step_fail_validate_here "CINDER_VOLUME_UPLOAD_IMAGE_ID 없음"
@@ -1427,38 +1422,51 @@ create_cinder_resources() {
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Name" "${CINDER_INSTANCE_FROM_VOL_IMAGE_NAME:-}" "ID" "$server_id" \
-      "Image ID" "$CINDER_VOLUME_UPLOAD_IMAGE_ID"
+      "Image Name" "${CINDER_VOLUME_UPLOAD_IMAGE_NAME:-}"
     _cb_cinder_append_ids_exports CINDER_INSTANCE_FROM_VOL_IMAGE_ID CINDER_INSTANCE_FROM_VOL_IMAGE_NAME
     return 0
   }
 
-  # 43. INT-CON-059 — 볼륨 업로드 이미지 인스턴스 ACTIVE 확인
+  # INT-CON-059 — 볼륨 업로드 이미지 인스턴스 ACTIVE 확인
   wait_cinder_instance_from_vol_image_active() {
-    _cinder_confirm_instance_active "$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" \
-      "$CINDER_INSTANCE_FROM_VOL_IMAGE_NAME" "CINDER_INSTANCE_FROM_VOL_IMAGE_ID" \
-      "볼륨 업로드 이미지 인스턴스 ACTIVE 상태 확인"
+    cb_confirm_server_active \
+      "$CINDER_INSTANCE_FROM_VOL_IMAGE_ID" \
+      "$CINDER_INSTANCE_FROM_VOL_IMAGE_NAME" \
+      "CINDER_INSTANCE_FROM_VOL_IMAGE_ID" \
+      "볼륨 업로드 이미지 인스턴스 ACTIVE 상태 확인" \
+      "${TIMEOUT_VM_ACTIVE:-300}"
   }
 
-  # try_step 순서·의존성 고정 (함수 주석 번호·TSV와 동일)
+  # try_step 실행 순서 (TSV와 동일)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Cinder 리소스 생성 실행 중 — cb_create_cinder.sh"
   ui_divider thick
   echo ""
   try_step "INT-CON-038" "공유 가능 볼륨 타입 생성" create_cinder_shared_volume_type
 
-  # --- 일괄 생성 (POST) ---
+  # Cinder용 인스턴스 4대 생성 요청 일괄 실행
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 생성] Cinder용 인스턴스 4대 생성 요청 (POST)${NC:-}"
+  echo ""
+  ui_divider thin
   export CB_STEP_SKIP_LEADING_DIVIDER=1
   create_all_cinder_instances
+  ui_divider thin --color light_blue
   echo ""
 
-  # --- 일괄 ACTIVE 확인 (GET) — settled poll 1회 후 inst별 TC try_step ---
+  # 4대 ACTIVE 일괄 대기 후 인스턴스별 TC 확인
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 대기] Cinder용 인스턴스 4대 ACTIVE 상태 확인 (GET)${NC:-}"
   _cb_cinder_run_batch_active_wait_once
-  export CB_STEP_SKIP_LEADING_DIVIDER=1
+  if [[ "${_CINDER_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]]; then
+    _cb_cinder_emit_active_summary_table
+  fi
+  export CB_STEP_SKIP_TRY_STEP_HEADER=1
   try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 확인" wait_cinder_instance1_active
   try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 확인" wait_cinder_instance2_active
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 ACTIVE 확인" wait_cinder_instance_active
   try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 확인" wait_qos_instance_active
+  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  ui_divider thin --color light_blue
   echo ""
 
   try_step "INT-CON-038" "공유 가능 볼륨 생성 (인스턴스 연결용)" create_shared_volume_for_instances

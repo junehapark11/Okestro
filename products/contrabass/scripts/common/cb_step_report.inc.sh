@@ -65,7 +65,9 @@ _cb_step_emit_error_pairs_then_fail() {
   [[ "${CB_STEP_ERROR_EMIT_STDOUT:-}" == "1" ]] && _fd=1
 
   export CB_STEP_LAST_FAIL_NOTE="$(_cb_step_format_fail_note_from_pairs "${_fail_pairs[@]}")"
-  if ((_fd == 2)); then
+  local _skip_blank="${CB_STEP_ERROR_SUPPRESS_LEADING_BLANK:-}"
+  unset CB_STEP_ERROR_SUPPRESS_LEADING_BLANK 2>/dev/null || true
+  if ((_fd == 2)) && [[ "$_skip_blank" != "1" ]]; then
     echo "" >&2
   fi
   echo "$_hdr" >&$_fd
@@ -667,11 +669,19 @@ cb_step_emit_poll_wait_line() {
   [[ -z "$st" || "$st" == "" ]] && st="-"
   if [[ -n "$el" ]]; then
     _progress="${CB_STEP_POLL_PROGRESS_INDENT:-${CB_STEP_POLL_INDENT:-7}}"
-    _elapsed_label="${el}s elapsed"
-    # 자릿수 증가 시 선행 공백을 줄여 " · " 위치 고정 (예: 7+0s / 6+10s)
-    _lead=$((_progress - ${#el} + 1))
-    ((_lead < 0)) && _lead=0
-    printf '%*s%s · %s\n' "$_lead" "" "$_elapsed_label" "$st"
+    if [[ "${CB_STEP_POLL_ELAPSED_COMPACT:-}" == "1" ]]; then
+      _elapsed_label="${el}s"
+      # 자릿수 증가 시 선행 공백을 줄여 "  · " 위치 고정
+      _lead=$((_progress - ${#el} + 1))
+      ((_lead < 0)) && _lead=0
+      printf '%*s%s  · %s\n' "$_lead" "" "$_elapsed_label" "$st"
+    else
+      _elapsed_label="${el}s elapsed"
+      # 자릿수 증가 시 선행 공백을 줄여 " · " 위치 고정 (예: 7+0s / 6+10s)
+      _lead=$((_progress - ${#el} + 1))
+      ((_lead < 0)) && _lead=0
+      printf '%*s%s · %s\n' "$_lead" "" "$_elapsed_label" "$st"
+    fi
   else
     printf '%*s   남은 시간: %4d초  현재 상태: %s\n' "$_pad" "" "$rem" "$st"
   fi
@@ -683,27 +693,64 @@ _cb_step_emit_poll_target_reached() {
   local -i _pad="${CB_STEP_POLL_INDENT:-0}"
   local _reach="${CB_STEP_POLL_TARGET_REACHED- reached}"
 
-  if [[ "${CB_STEP_POLL_COMPACT_OK:-}" == "1" ]]; then
-    printf '%*s✔ %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
-  else
-    printf '%*s✔  %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
-  fi
+  printf '%*s✔  %s%s (%ds)\n' "$_pad" "" "$st" "$_reach" "$el"
   _CB_POLL_EMITTED_REACHED=1
 }
 
-# 폴링 진행 로그 스로틀 상태 초기화
+# 최대 대기(max_sec)에 따른 화면 출력 간격(초). GET 간격과 무관.
+# ≤90→10, ≤300→15, ≤600→30, >600→60
+_cb_step_default_poll_line_min_sec() {
+  local max_sec="${1:-0}"
+  (( max_sec <= 0 )) && { printf '30'; return; }
+  (( max_sec <= 90 )) && { printf '10'; return; }
+  (( max_sec <= 300 )) && { printf '15'; return; }
+  (( max_sec <= 600 )) && { printf '30'; return; }
+  printf '60'
+}
+
+# 폴링 진행 로그 스로틀 초기화 ($1=max_sec — 화면 출력 간격 산출용)
+# CB_STEP_POLL_LINE_MIN_INTERVAL이 있으면 명시값을 우선한다.
 cb_step_poll_progress_init() {
+  local max_sec="${1:-0}"
   _CB_POLL_PROG_LAST_EMIT_TS=0
   _CB_POLL_PROG_LAST_STATUS=""
   _CB_POLL_LAST_TOKEN_SYNC_TS=0
   unset _CB_POLL_EMITTED_REACHED
+  if [[ -n "${CB_STEP_POLL_LINE_MIN_INTERVAL:-}" && "${CB_STEP_POLL_LINE_MIN_INTERVAL}" =~ ^[0-9]+$ ]]; then
+    _CB_POLL_LINE_MIN_SEC="$CB_STEP_POLL_LINE_MIN_INTERVAL"
+  elif [[ "$max_sec" =~ ^[0-9]+$ && "$max_sec" -gt 0 ]]; then
+    _CB_POLL_LINE_MIN_SEC="$(_cb_step_default_poll_line_min_sec "$max_sec")"
+  else
+    _CB_POLL_LINE_MIN_SEC=30
+  fi
 }
 
-# 간격·상태 변경 시에만 폴링 경과 줄 출력
+# 토큰/인증 관련 status면 0 (RC:612 ExtendedAccessToken 포함, token 대소문자 무시)
+_cb_step_poll_is_token_status() {
+  local st="${1:-}" st_uc=""
+  [[ -z "$st" ]] && return 1
+  st_uc=$(printf '%s' "$st" | tr '[:lower:]' '[:upper:]')
+  [[ "$st_uc" == *TOKEN* || "$st_uc" == RC:401* || "$st_uc" == RC:403* || \
+     "$st_uc" == RC:603* || "$st_uc" == RC:604* || "$st_uc" == RC:612* ]]
+}
+
+# 폴링 진행 줄에 찍으면 안 되는 status (토큰·API returnCode 폴백 등)
+_cb_step_poll_suppress_progress_status() {
+  local st="${1:-}" st_uc=""
+  [[ -z "$st" ]] && return 1
+  _cb_step_poll_is_token_status "$st" && return 0
+  st_uc=$(printf '%s' "$st" | tr '[:lower:]' '[:upper:]')
+  # RC:400 common_bad_request 등 — 리소스 status가 아님
+  [[ "$st_uc" == RC:* ]] && return 0
+  return 1
+}
+
+# 간격·상태 변경 시에만 폴링 경과 줄 출력 (토큰·API 오류 status는 숨김)
 cb_step_poll_progress_maybe_emit() {
   local rem="${1:-0}" st="${2:-}" el="${3:-}"
+  _cb_step_poll_suppress_progress_status "$st" && return 0
   [[ -z "$st" ]] && st="-"
-  local now sec min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL:-30}"
+  local now sec min_iv="${_CB_POLL_LINE_MIN_SEC:-${CB_STEP_POLL_LINE_MIN_INTERVAL:-30}}"
   now=$(date +%s)
   if [[ "${_CB_POLL_PROG_LAST_EMIT_TS:-0}" -eq 0 ]]; then
     _CB_POLL_PROG_LAST_EMIT_TS="$now"
@@ -719,10 +766,10 @@ cb_step_poll_progress_maybe_emit() {
   fi
 }
 
-# API 응답 본문에서 폴링용 status 추출 (없으면 returnCode 힌트)
+# API 응답 본문에서 폴링용 status 추출 (없으면 returnCode 힌트만, 메시지/JWT 미첨부)
 _cb_step_parse_poll_api_status() {
   local resp="$1" status_jq="$2"
-  local st rc msg
+  local st rc
 
   [[ -n "$resp" ]] || return 0
   st=$(safe_jq "$status_jq" "$resp")
@@ -732,14 +779,9 @@ _cb_step_parse_poll_api_status() {
   }
 
   rc=$(safe_jq '.returnCode // empty' "$resp")
-  msg=$(safe_jq '.message // .returnMessage // .data.message // empty' "$resp")
-  [[ "$msg" == "null" ]] && msg=""
   if [[ -n "$rc" && "$rc" != "null" ]] && declare -f cb_step_rc_ok >/dev/null 2>&1 && ! cb_step_rc_ok "$rc"; then
-    if [[ -n "$msg" ]]; then
-      printf 'RC:%s %s' "$rc" "$msg"
-    else
-      printf 'RC:%s' "$rc"
-    fi
+    # 화면·재시도 판별용으로 RC 코드만 (JWT·장문 메시지 제외)
+    printf 'RC:%s' "$rc"
   fi
   return 0
 }
@@ -758,13 +800,9 @@ _cb_step_parse_poll_image_status() {
 
 # 폴링 status가 인증 재시도 대상이면 0
 _cb_step_poll_status_needs_auth_retry() {
-  local st="${1:-}"
-
   [[ "${CB_STEP_POLL_TOKEN_RETRY_ON_AUTH:-1}" == "1" ]] || return 1
-  [[ -z "$st" ]] && return 0
-  [[ "$st" == "TOKEN_NOT_VERIFY" || "$st" == *TOKEN_EXPIRED* ]] && return 0
-  [[ "$st" == RC:604* || "$st" == RC:603* || "$st" == RC:401* || "$st" == RC:403* ]] && return 0
-  return 1
+  [[ -z "${1:-}" ]] && return 0
+  _cb_step_poll_is_token_status "$1"
 }
 
 # 폴링 전 env·CURL_OPTS·토큰 동기화 ($1=1이면 주기 무시하고 즉시 갱신)
@@ -823,6 +861,13 @@ _cb_step_fetch_poll_status() {
     if _cb_step_poll_maybe_sync_curl_auth 1; then
       st=$(_cb_step_poll_curl_get "$url" "$status_jq")
     fi
+  fi
+  _cb_step_poll_is_token_status "$st" && st=""
+  # 화면용: RC:* 는 리소스 status가 아님 → 진행 줄에서 숨기도록 비움 (재시도는 다음 루프)
+  if [[ -n "$st" ]]; then
+    local _st_uc
+    _st_uc=$(printf '%s' "$st" | tr '[:lower:]' '[:upper:]')
+    [[ "$_st_uc" == RC:* ]] && st=""
   fi
   _CB_STEP_POLL_STATUS="$st"
 }
@@ -995,7 +1040,7 @@ cb_step_poll_server_until_status() {
 
   _cb_step_poll_print_header "$_indent" "$title" "$max_sec" "$interval" "$instance_name"
 
-  cb_step_poll_progress_init
+  cb_step_poll_progress_init "$max_sec"
   for ((i = 1; i <= max_attempts; i++)); do
     sleep "$interval"
     _cb_step_fetch_server_status "$instance_id"
@@ -1099,6 +1144,50 @@ cb_step_poll_server_until_status() {
   return 1
 }
 
+# 인스턴스 ACTIVE까지 폴링 후 PASS (create 공통)
+# $1=id $2=name $3=empty_label $4=poll title(옵션) $5=max_sec(옵션)
+# $6=1 이면 Status/Name/ID 확인 결과 KV 후 PASS (cinder/swift형)
+cb_confirm_server_active() {
+  local id="$1"
+  local name="${2:-}"
+  local empty_label="${3:-인스턴스 ID}"
+  local title="${4:-}"
+  local max_sec="${5:-${TIMEOUT_VM_ACTIVE:-300}}"
+  local emit_result_kv="${6:-0}"
+  local interval="$(_cb_poll_interval_sec)"
+  local rc
+
+  if [[ -n "$title" ]]; then
+    export CB_STEP_SERVER_POLL_TITLE="$title"
+  fi
+  # 직전 poll(예: resize VERIFY) env가 남지 않도록 ACTIVE confirm용으로 고정
+  if [[ "$emit_result_kv" == "1" ]]; then
+    export CB_STEP_POLL_OUTCOME=silent
+  else
+    export CB_STEP_POLL_OUTCOME=pass
+  fi
+  export CB_STEP_POLL_INDENT=0
+  export CB_STEP_POLL_PROGRESS_INDENT=7
+  export CB_STEP_SERVER_POLL_FAIL_ON_ERROR=1
+  export CB_STEP_POLL_PASS_STATUSES=ACTIVE
+  unset CB_STEP_POLL_BREAK_STATUSES 2>/dev/null || true
+  unset CB_STEP_SERVER_POLL_BREAK_ON_ERROR 2>/dev/null || true
+
+  cb_step_poll_server_until_status \
+    "$id" ACTIVE "$name" "$max_sec" "$interval" "${empty_label} 없음"
+  rc=$?
+  unset CB_STEP_SERVER_POLL_TITLE CB_STEP_POLL_OUTCOME CB_STEP_POLL_INDENT \
+        CB_STEP_POLL_PROGRESS_INDENT CB_STEP_SERVER_POLL_FAIL_ON_ERROR CB_STEP_POLL_PASS_STATUSES
+
+  if [[ "$rc" -eq 0 && "$emit_result_kv" == "1" ]]; then
+    cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
+      "Status" "ACTIVE" \
+      "Name" "${name:-?}" \
+      "ID" "${id:-?}"
+  fi
+  return "$rc"
+}
+
 # block-storage/volumes/{id} GET 후 status → _CB_STEP_POLL_STATUS (소문자, 없으면 빈 문자열)
 # __NOT_FOUND__ 는 리소스 없음. $()로 감싸지 말 것.
 _cb_step_fetch_volume_status() {
@@ -1153,18 +1242,22 @@ _cb_step_fetch_volume_status() {
   fi
 
   [[ "$st" == "null" ]] && st=""
-  if [[ -n "$st" && "$st" != RC:* && "$st" != *TOKEN_* ]]; then
+  if _cb_step_poll_is_token_status "$st"; then
+    st=""
+  elif [[ -n "$st" && "$st" != RC:* ]]; then
     st=$(echo "$st" | tr '[:upper:]' '[:lower:]')
   fi
   _CB_STEP_POLL_STATUS="$st"
 }
 
 # Cinder 볼륨 status 폴링 (0=도달, 1=실패, 3=리소스 없음)
+# 선택 5번째 인자 volume_name 이 있으면 Name 줄을 출력, 없으면 ID
 cb_step_poll_volume_until_status() {
   local volume_id="$1"
   local want="${2:-available}"
   local -i max_sec="${3:-${TIMEOUT_VOLUME_ACTIVE:-600}}"
   local -i interval="${4:-$(_cb_poll_interval_sec)}"
+  local volume_name="${5:-}"
   local -i max_attempts elapsed=0 _rem _i
   local status="" want_lower title
   local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
@@ -1176,13 +1269,20 @@ cb_step_poll_volume_until_status() {
 
   title="${CB_STEP_VOLUME_POLL_TITLE:-볼륨 ${want_lower} 대기}"
   _cb_step_poll_print_header 0 "$title" "$max_sec" "$interval" ""
-  printf '   %-*s : %s\n' "$lw" "Volume ID" "$volume_id"
+  if [[ -n "$volume_name" && "$volume_name" != "null" ]]; then
+    printf '   %-*s : %s\n' "$lw" "Name" "$volume_name"
+  else
+    printf '   %-*s : %s\n' "$lw" "ID" "$volume_id"
+  fi
 
-  cb_step_poll_progress_init
+  # 직전 단계에서 CB_STEP_POLL_INDENT=0 만 남은 경우 · 정렬이 깨지지 않도록 고정
+  export CB_STEP_POLL_PROGRESS_INDENT=7
+  cb_step_poll_progress_init "$max_sec"
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     _cb_step_fetch_volume_status "$volume_id"
     status="${_CB_STEP_POLL_STATUS:-}"
     if [[ "$status" == "__NOT_FOUND__" ]]; then
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       echo ""
       return 3
     fi
@@ -1191,11 +1291,13 @@ cb_step_poll_volume_until_status() {
     if [[ "$status" == "$want_lower" ]]; then
       _cb_step_emit_poll_target_reached "$want_lower" "$elapsed"
       _cb_step_poll_maybe_sync_curl_auth 1 || true
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       echo ""
       return 0
     fi
     if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
       export CB_STEP_LAST_VOLUME_POLL_STATUS="$status"
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
       echo ""
       return 1
     fi
@@ -1211,6 +1313,7 @@ cb_step_poll_volume_until_status() {
   done
 
   export CB_STEP_LAST_VOLUME_POLL_STATUS="${status:-?}"
+  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
   echo ""
   return 1
 }
@@ -1609,7 +1712,7 @@ cb_step_poll_lb_until_ready() {
   fi
 
   _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
-  cb_step_poll_progress_init
+  cb_step_poll_progress_init "$max_sec"
   for ((i = 1; i <= attempts; i++)); do
     sleep "$interval"
     elapsed=$((i * interval))
@@ -1703,9 +1806,9 @@ cb_wait_resources_settled() {
   done
 
   if [[ -t 0 ]]; then
-    echo "⏳ $label 상태 settled 대기 중 (최대 ${timeout}초)... [Skip: Enter]"
+    echo "⏳ $label 상태 대기 중 (최대 ${timeout}초)... [Skip: Enter]"
   else
-    echo "⏳ $label 상태 settled 대기 중 (최대 ${timeout}초)..."
+    echo "⏳ $label 상태 대기 중 (최대 ${timeout}초)..."
   fi
   for i in $(seq 1 "$attempts"); do
     _cb_step_poll_maybe_sync_curl_auth 0 || true

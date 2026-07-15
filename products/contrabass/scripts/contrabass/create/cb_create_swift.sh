@@ -86,66 +86,12 @@ create_swift_resources() {
   }
 
   local _cb_swift_ids_header_done=0
-  # 단계 성공 시 ids.contrabass.env 에 export append (%q)
+  # 단계 성공 시 ids.contrabass.env에 export append
   _cb_swift_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_swift_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# Swift 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_swift_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
-  }
-
-  # common poll 프리미티브로 ACTIVE poll 후 Status/Name/ID 확인 (1대용)
-  _swift_confirm_instance_active() {
-    local id="$1" name="$2" err_label="$3" stage_label="${4:-인스턴스 ACTIVE 상태 확인}"
-    local attempts interval max_sec i elapsed=0 st st_lower
-
-    [[ -z "$id" || "$id" == "null" ]] && {
-      cb_step_fail_validate_here "${err_label} 없음"
-      return 1
-    }
-
-    interval="$(_cb_poll_interval_sec)"
-    max_sec="${TIMEOUT_VM_ACTIVE:-300}"
-    attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-
-    _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "$name"
-    cb_step_poll_progress_init
-    for ((i = 1; i <= attempts; i++)); do
-      sleep "$interval"
-      elapsed=$((i * interval))
-      _cb_step_fetch_server_status "$id"
-      st="${_CB_STEP_POLL_STATUS:-}"
-      cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
-      st_lower=$(printf '%s' "${st:-}" | tr '[:upper:]' '[:lower:]')
-      if [[ "$st_lower" == "active" ]]; then
-        _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
-        _cb_step_poll_maybe_sync_curl_auth 1 || true
-        cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-          "Status" "ACTIVE" \
-          "Name" "${name:-?}" \
-          "ID" "${id:-?}"
-        return 0
-      fi
-      if [[ "$st_lower" == "error" ]]; then
-        cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
-        return 1
-      fi
-    done
-
-    cb_step_fail_validate_here "${stage_label} ACTIVE 확인 시간 초과" \
-      "Last status: ${st:-TIMEOUT}" \
-      "Hint" "${err_label} — 앞 단계(생성) 성공 여부를 확인하세요."
-    return 1
+    cb_append_ids_exports_incremental \
+      "Swift 리소스 (단계 성공 시 기록)" \
+      _cb_swift_ids_header_done \
+      "$@"
   }
 
   _swift_get_server() {
@@ -201,7 +147,7 @@ create_swift_resources() {
     echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 백업 available 대기} (max ${max_sec}s)"
     printf '   %-*s : %s\n' "$lw" "Backup Name" "${backup_name:-?}"
 
-    cb_step_poll_progress_init
+    cb_step_poll_progress_init "$max_sec"
     for (( _i = 1; _i <= max_attempts; _i++ )); do
       sleep "$interval"
       elapsed=$((_i * interval))
@@ -238,7 +184,7 @@ create_swift_resources() {
     echo "⏳ ${CB_TRY_STEP_TITLE:-복원된 볼륨 available 대기} (max ${max_sec}s)"
     printf '   %-*s : %s\n' "$lw" "Volume Name" "${volume_name:-?}"
 
-    cb_step_poll_progress_init
+    cb_step_poll_progress_init "$max_sec"
     for (( _i = 1; _i <= max_attempts; _i++ )); do
       sleep "$interval"
       elapsed=$((_i * interval))
@@ -323,8 +269,13 @@ create_swift_resources() {
 
   # 02. INT-CON-043 — Swift 백업용 인스턴스 ACTIVE 확인
   wait_swift_instance_active() {
-    _swift_confirm_instance_active "$SWIFT_INSTANCE_ID" "$SWIFT_INSTANCE_NAME" "SWIFT_INSTANCE_ID" \
-      "Swift 백업용 인스턴스 ACTIVE 상태 확인"
+    cb_confirm_server_active \
+      "$SWIFT_INSTANCE_ID" \
+      "$SWIFT_INSTANCE_NAME" \
+      "SWIFT_INSTANCE_ID" \
+      "Swift 백업용 인스턴스 ACTIVE 상태 확인" \
+      "${TIMEOUT_VM_ACTIVE:-300}" \
+      0
   }
 
   # 03. INT-CON-044 — 볼륨 증분백업 스케줄링 생성
@@ -556,8 +507,13 @@ create_swift_resources() {
 
   # 09. INT-CON-043 — 복원된 인스턴스 ACTIVE 확인
   wait_restored_instance_active() {
-    _swift_confirm_instance_active "$SWIFT_RESTORED_INSTANCE_ID" "$SWIFT_RESTORED_INSTANCE_NAME" \
-      "SWIFT_RESTORED_INSTANCE_ID" "복원된 인스턴스 ACTIVE 상태 확인"
+    cb_confirm_server_active \
+      "$SWIFT_RESTORED_INSTANCE_ID" \
+      "$SWIFT_RESTORED_INSTANCE_NAME" \
+      "SWIFT_RESTORED_INSTANCE_ID" \
+      "복원된 인스턴스 ACTIVE 상태 확인" \
+      "${TIMEOUT_VM_ACTIVE:-300}" \
+      0
   }
 
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Swift 리소스 생성 실행 중 — cb_create_swift.sh"

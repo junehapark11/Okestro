@@ -166,7 +166,7 @@ delete_all_resources() {
       if [[ "$should_delay" == "true" && "$deletion_success" == "true" ]]; then
         local delay_time="${TIMEOUT_DELETE_SETTLE:-5}"
         [[ "$name" == "Instance" ]] && delay_time="${TIMEOUT_DELETE_SETTLE_VM:-10}"
-        [[ "$name" == "Volume Snapshot" || "$name" == "Snapshot for Snapshot Volume" ]] && \
+        [[ "$name" == "Volume Snapshot" || "$name" == "Instance Volume Snapshot" ]] && \
           delay_time="${TIMEOUT_DELETE_SETTLE_SNAP:-8}"
         echo -n "⏳ ${name} 삭제 대기 중..."; sleep $delay_time; echo
       fi
@@ -251,8 +251,8 @@ delete_all_resources() {
     fi
     
     # 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제
-    if [[ -n "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" && "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" != "" ]]; then
-      delete_attempt "Snapshot for Snapshot Volume" "$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$SNAPSHOT_FOR_SNAPSHOT_VOLUME_ID\"]}" "true"
+    if [[ -n "$INSTANCE_VOLUME_SNAPSHOT_ID" && "$INSTANCE_VOLUME_SNAPSHOT_ID" != "" ]]; then
+      delete_attempt "Instance Volume Snapshot" "$INSTANCE_VOLUME_SNAPSHOT_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$INSTANCE_VOLUME_SNAPSHOT_ID\"]}" "true"
     fi
     
     delete_attempt "Instance1 Volume" "$INSTANCE1_VOLUME_ID" "$DOMAIN/block-storage/volumes" "{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}" "true"

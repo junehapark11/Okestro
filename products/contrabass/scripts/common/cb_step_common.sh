@@ -484,6 +484,53 @@ cb_ids_cleanup_latest_section_if_empty() {
 
 # ── Contrabass create 보조 ──────────────────────────────────────────────────
 
+# ids 파일에 섹션 헤더(최초 1회)·export 줄 append (create 공통)
+# $1=marker(헤더 문구) $2=header_flag_var 이름  $3..=export할 변수명
+# IDS_FILE(또는 CB_IDS_FILE) 사용. 빈 값·"null"은 skip.
+cb_append_ids_exports_incremental() {
+  local marker="${1:?section marker}"
+  local header_flag_name="${2:?header flag var name}"
+  shift 2
+  local ids_file="${CB_IDS_FILE:-${IDS_FILE:-}}"
+  [[ -n "$ids_file" ]] || return 0
+  local var _v
+  mkdir -p "$(dirname "$ids_file")"
+  if [[ "${!header_flag_name:-0}" -eq 0 ]]; then
+    echo "" >> "$ids_file"
+    echo "# ----------------------------------------------------------------------" >> "$ids_file"
+    echo "# ${marker} $(date '+%Y-%m-%d %H:%M:%S')" >> "$ids_file"
+    printf -v "$header_flag_name" '%s' 1
+  fi
+  for var in "$@"; do
+    _v="${!var-}"
+    [[ -z "$_v" || "$_v" == "null" ]] && continue
+    printf 'export %s=%q\n' "$var" "$_v" >> "$ids_file"
+  done
+}
+
+# ids 파일 전역에서 지정 export 줄만 제거 (flat rewrite, shell unset 없음)
+# $1=ids 파일 경로  $2..=제거할 변수명
+cb_ids_flat_drop_exports() {
+  local f="${1:-}"
+  shift
+  [[ -n "$f" && -f "$f" && $# -gt 0 ]] || return 0
+  local _tmp _line _v _skip
+  _tmp="$(mktemp "${f}.cb_ids_flat.XXXXXX" 2>/dev/null)" || _tmp="${f}.cb_ids_flat.$$"
+  : > "$_tmp"
+  while IFS= read -r _line || [[ -n "$_line" ]]; do
+    _skip=0
+    for _v in "$@"; do
+      if [[ "$_line" == "export ${_v}="* ]]; then
+        _skip=1
+        break
+      fi
+    done
+    [[ "$_skip" -eq 1 ]] && continue
+    printf '%s\n' "$_line" >> "$_tmp"
+  done < "$f"
+  mv -f "$_tmp" "$f"
+}
+
 # 다른 스크립트가 덮어쓴 사전조건 ids 재적용
 cb_reload_precondition_shared_ids() {
   local f="${IDS_FILE:-}"

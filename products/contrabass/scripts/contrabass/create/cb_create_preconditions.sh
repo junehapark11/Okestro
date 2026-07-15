@@ -74,20 +74,10 @@ create_preconditions() {
   local _cb_prec_ids_header_done=0
   # $*: 변수명 — 값이 비어 있으면 export 생략(실패 스텝 미반영)
   _cb_prec_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_prec_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# ${CB_IDS_SECTION_MARKER_PRECONDITIONS:-사전조건 리소스 (단계 성공 시 기록)} $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_prec_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
+    cb_append_ids_exports_incremental \
+      "${CB_IDS_SECTION_MARKER_PRECONDITIONS:-사전조건 리소스 (단계 성공 시 기록)}" \
+      _cb_prec_ids_header_done \
+      "$@"
   }
 
   # 1. INT-CON-007 — 볼륨 타입 생성 (사전조건 전용 → QA_VOLUME_TYPE_*)

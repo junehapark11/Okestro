@@ -75,21 +75,12 @@ create_barbican_resources() {
   }
 
   local _cb_barbican_ids_header_done=0
+  # ids.contrabass.env에 성공 스텝 변수만 append
   _cb_barbican_append_ids_exports() {
-    [[ -n "${IDS_FILE:-}" ]] || return 0
-    local var _v
-    mkdir -p "$(dirname "$IDS_FILE")"
-    if [[ "${_cb_barbican_ids_header_done:-0}" -eq 0 ]]; then
-      echo "" >> "$IDS_FILE"
-      echo "# ----------------------------------------------------------------------" >> "$IDS_FILE"
-      echo "# Barbican 리소스 (단계 성공 시 기록) $(date '+%Y-%m-%d %H:%M:%S')" >> "$IDS_FILE"
-      _cb_barbican_ids_header_done=1
-    fi
-    for var in "$@"; do
-      _v="${!var-}"
-      [[ -z "$_v" ]] && continue
-      printf 'export %s=%q\n' "$var" "$_v" >> "$IDS_FILE"
-    done
+    cb_append_ids_exports_incremental \
+      "Barbican 리소스 (단계 성공 시 기록)" \
+      _cb_barbican_ids_header_done \
+      "$@"
   }
 
   _barbican_post_dhcp_server() {
@@ -376,7 +367,7 @@ create_barbican_resources() {
 
     if [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
       cb_step_fail_validate_here "일괄 ACTIVE 확인: poll 미완료" \
-        "앞 단계(settled 대기) 성공 여부를 확인하세요"
+        "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요"
       return 1
     fi
 
