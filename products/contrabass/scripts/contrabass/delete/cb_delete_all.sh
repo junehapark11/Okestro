@@ -1,9 +1,8 @@
 #!/bin/bash
-# Contrabass 전체 리소스 삭제 함수
-# ids.env 파일 내 여러 export 블록을 순회하며 잔여 리소스를 모두 삭제
+# Contrabass 잔여 리소스 삭제 (메인 [26])
+# - ids.env 미사용: 이름 substring 매칭으로 후보 조회 후 의존성 순 배치 삭제
+# - 304 cb_delete_all.sh 로직을 통합 환경(토큰/CURL_OPTS/로그)에 이식
 
-
-# 현재 스크립트 기준 경로 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
@@ -13,303 +12,2178 @@ if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_common.sh"
 fi
+if [[ -f "${_LIB:-}/ui.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${_LIB}/ui.sh"
+else
+  _CB_LIB_UI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)/lib"
+  # shellcheck source=/dev/null
+  [[ -f "$_CB_LIB_UI/ui.sh" ]] && source "$_CB_LIB_UI/ui.sh"
+  unset -v _CB_LIB_UI
+fi
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_common.sh"
+# shellcheck source=/dev/null
+[[ -f "$CB_COMMON_DIR/cb_step_report.inc.sh" ]] && source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+# shellcheck source=/dev/null
+[[ -f "$CB_COMMON_DIR/cb_try_step.inc.sh" ]] && source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
-delete_all_resources() {
-  local script_start_time="${1:-$(date +%s)}"
-  # 파일명 및 로그 설정
-  IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
-  LOG_FILE="${LOG_ROOT}/contrabass/delete/cb_delete_all.log"
-
-  # logs 디렉토리가 없으면 생성
-  mkdir -p "$(dirname "$LOG_FILE")"
-
-  # 로그 파일 초기화 또는 분리선 추가
-  if [[ ! -f "$LOG_FILE" ]]; then
-    echo "==================== New Delete All Log Created ====================" >> "$LOG_FILE"
+# 기본 매칭: CB_RES_PREFIX (예: gw-) — 실행 시 입력으로 변경 가능
+if [[ -z "${DELETE_NAME_MATCH:-}" ]]; then
+  if declare -f cb_res_prefix >/dev/null 2>&1; then
+    DELETE_NAME_MATCH="$(cb_res_prefix)"
   else
-    echo "" >> "$LOG_FILE"
-    echo "-------------------- New Delete All Run --------------------" >> "$LOG_FILE"
+    DELETE_NAME_MATCH="${CB_RES_PREFIX:-gw-}"
   fi
-  echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
-  echo "" >> "$LOG_FILE"
+fi
+DELETE_ALL_PAGE_SIZE="${DELETE_ALL_PAGE_SIZE:-2000}"
 
-  # delete_all_resources 함수의 출력을 로그 파일과 화면에 동시 출력
-  cb_step_log_open "$LOG_FILE"
+# try_step 컨텍스트면 카운터·failed_steps는 try_step이 담당
+_cb_delete_all_in_try_step() {
+  [[ -n "${CB_TRY_STEP_TITLE:-}" ]]
+}
 
-  # 필수 파일 존재 확인
-  if [[ ! -f "$IDS_FILE" ]]; then
-    echo "❌ ids.env 파일이 존재하지 않습니다."
+# 대화형 프롬프트 크롬 — 메인 메뉴와 동일한 📍 / [키] / Select > 양식
+_cb_delete_all_prompt_block() {
+  local screen="$1"
+  shift
+  local line
+  echo ""
+  echo "📍 잔여 리소스 삭제 ｜ $screen"
+  echo ""
+  for line in "$@"; do
+    echo -e "$line"
+  done
+  echo ""
+}
+
+_cb_delete_all_opt_line() {
+  local key="$1"
+  local label="$2"
+  : "${CYAN:=}" "${NC:=}"
+  echo -e "  ${CYAN}[${key}]${NC} ${label}"
+}
+
+_cb_delete_all_prompt_read() {
+  local var="${1:-REPLY}"
+  local prompt="${2:-Select > }"
+  if declare -f cb_step_read_prompt >/dev/null 2>&1; then
+    cb_step_read_prompt "$prompt" "$var"
+  elif [[ -r /dev/tty ]]; then
+    printf '%s' "$prompt" >/dev/tty
+    IFS= read -r "$var" </dev/tty
+  else
+    read -rp "$prompt" "$var"
+  fi
+}
+
+# 후보가 있을 때만 try_step으로 배치 삭제
+_cb_delete_all_try_batch() {
+  local at_id="${1:--}"
+  local label="$2"
+  local delete_url="$3"
+  local payload_key="$4"
+  local delay="${5:-3}"
+  local ids_json
+
+  ids_json=$(json_array_for_indices "$label" "$payload_key")
+  [[ "$ids_json" == "[]" ]] && return 0
+
+  if declare -f try_step >/dev/null 2>&1; then
+    try_step "$at_id" "${label} 삭제" delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+  else
+    delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+  fi
+}
+
+# 볼륨 백업 후보가 있을 때만 try_step 1회
+_cb_delete_all_try_backups() {
+  local at_id="${1:--}"
+  local delete_url="$2"
+  local delay="${3:-3}"
+  local ids_json
+
+  ids_json=$(json_array_for_indices "볼륨 백업" "backupIds")
+  [[ "$ids_json" == "[]" ]] && return 0
+
+  if declare -f try_step >/dev/null 2>&1; then
+    try_step "$at_id" "볼륨 백업 삭제" delete_backups_children_first "$delete_url" "$delay"
+  else
+    delete_backups_children_first "$delete_url" "$delay"
+  fi
+}
+
+total=0
+success=0
+fail=0
+skip=0
+failed_steps=()
+
+candidate_labels=()
+candidate_ids=()
+candidate_names=()
+candidate_delete_urls=()
+candidate_payload_keys=()
+candidate_delays=()
+candidate_extras=()
+
+router_ids=()
+router_names=()
+subnet_ids=()
+subnet_names=()
+static_port_ids=()
+static_port_names=()
+static_port_ips=()
+
+# 삭제 응답에 match 문자열이 있으면 delay 후 1회 재시도
+_cb_delete_all_retry_on_response() {
+  local resp="$1"
+  local match="$2"
+  local desc="$3"
+  local url="$4"
+  local data="$5"
+  local delay="${6:-15}"
+  local retry_body=""
+
+  CB_RETRY_RESP="$resp"
+  CB_RETRY_PERFORMED=0
+  if [[ "$resp" == *"$match"* ]]; then
+    echo "⚠️ '$match' 응답 감지 — ${delay}초 대기 후 1회 재시도"
+    sleep "$delay"
+    if declare -f cb_step_safe_curl_into >/dev/null 2>&1; then
+      cb_step_safe_curl_into retry_body "${desc} 재시도" "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data" || true
+      CB_RETRY_RESP="$retry_body"
+    else
+      CB_RETRY_RESP=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" -d "$data")
+    fi
+    CB_RETRY_PERFORMED=1
+  fi
+}
+
+# HTTP 호출 — common safe_curl (본문은 비2xx여도 out에 남김)
+_cb_delete_all_http() {
+  local out_var="$1"
+  local desc="$2"
+  shift 2
+  local body=""
+
+  if declare -f cb_step_safe_curl_into >/dev/null 2>&1; then
+    cb_step_safe_curl_into body "$desc" "$@" || true
+    printf -v "$out_var" '%s' "$body"
+    return 0
+  fi
+  body=$(curl -s "$@" 2>/dev/null || true)
+  printf -v "$out_var" '%s' "$body"
+}
+
+# targets "name (id)" 첫 줄에서 Name/ID 추출
+_cb_delete_all_first_name_id() {
+  local targets="$1"
+  local line name id
+  line=$(printf '%s\n' "$targets" | head -n1)
+  line="${line#"${line%%[![:space:]]*}"}"
+  [[ "$line" == -* ]] && line="${line#-}" && line="${line#"${line%%[![:space:]]*}"}"
+  if [[ "$line" =~ ^(.*)\ \(([^\)]+)\)$ ]]; then
+    name="${BASH_REMATCH[1]}"
+    id="${BASH_REMATCH[2]}"
+  else
+    name="$line"
+    id=""
+  fi
+  _CB_DELETE_ALL_FIRST_NAME="$name"
+  _CB_DELETE_ALL_FIRST_ID="$id"
+}
+
+# pass 결과 KV 쌍 구성 → _CB_DELETE_ALL_RESULT_PAIRS
+# 다건(count>1): Count만. 단건: Name/ID.
+_cb_delete_all_build_pass_pairs() {
+  local count="$1"
+  local code="${2:-}"
+  local note="${3:-}"
+  local targets="${4:-}"
+  local http="${5:-${SAFE_CURL_HTTP_CODE:-}}"
+  _CB_DELETE_ALL_RESULT_PAIRS=()
+  [[ -n "$http" && "$http" != "?" ]] && _CB_DELETE_ALL_RESULT_PAIRS+=("HTTP" "$http")
+  [[ -n "$code" ]] && _CB_DELETE_ALL_RESULT_PAIRS+=("returnCode" "$code")
+  if [[ "$count" -gt 1 ]]; then
+    _CB_DELETE_ALL_RESULT_PAIRS+=("Count" "$count")
+  else
+    _cb_delete_all_first_name_id "$targets"
+    if [[ -n "${_CB_DELETE_ALL_FIRST_NAME:-}" ]]; then
+      _CB_DELETE_ALL_RESULT_PAIRS+=("Name" "$_CB_DELETE_ALL_FIRST_NAME")
+    fi
+    if [[ -n "${_CB_DELETE_ALL_FIRST_ID:-}" ]]; then
+      _CB_DELETE_ALL_RESULT_PAIRS+=("ID" "$_CB_DELETE_ALL_FIRST_ID")
+    fi
+  fi
+  if [[ "$note" == "이미 삭제됨" ]]; then
+    _CB_DELETE_ALL_RESULT_PAIRS+=("Note" "$note")
+  fi
+}
+
+# 다건 대상 목록 (PASS/FAIL 아래)
+_cb_delete_all_emit_targets_list() {
+  local targets="$1"
+  local count="$2"
+  local line
+  [[ -z "$targets" || "$count" -le 1 ]] && return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "${line// /}" ]] && continue
+    line="${line#"${line%%[![:space:]]*}"}"
+    if [[ "$line" == -* ]]; then
+      line="${line#-}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    echo "   - $line"
+  done <<< "$targets"
+}
+
+# 📄 삭제 결과 KV만 (PASS 없음)
+_cb_delete_all_emit_batch_result_kv() {
+  local label="$1"
+  local count="$2"
+  local code="${3:-}"
+  local note="${4:-}"
+  local targets="${5:-}"
+  local http="${6:-${SAFE_CURL_HTTP_CODE:-}}"
+
+  [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]] && return 0
+
+  _cb_delete_all_build_pass_pairs "$count" "$code" "$note" "$targets" "$http"
+  if declare -f _cb_step_emit_kv_block >/dev/null 2>&1; then
+    CB_STEP_KV_NO_TRAILING_BLANK=1
+    _cb_step_emit_kv_block "📄 삭제 결과" 20 "${_CB_DELETE_ALL_RESULT_PAIRS[@]}"
+    unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
+  else
+    echo "📄 삭제 결과"
+    local i=0
+    while (( i < ${#_CB_DELETE_ALL_RESULT_PAIRS[@]} )); do
+      printf '   %-20s : %s\n' "${_CB_DELETE_ALL_RESULT_PAIRS[$i]}" "${_CB_DELETE_ALL_RESULT_PAIRS[$((i + 1))]}"
+      i=$((i + 2))
+    done
+  fi
+}
+
+# ✅ PASS + 다건 목록만
+_cb_delete_all_emit_batch_pass_line() {
+  local label="$1"
+  local count="$2"
+  local targets="${3:-}"
+  local title="${CB_TRY_STEP_TITLE:-${label} 삭제}"
+  local tc="${CB_TRY_STEP_TC_ID:--}"
+
+  [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]] && return 0
+
+  if declare -f cb_step_pass >/dev/null 2>&1; then
+    CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+    cb_step_pass "$tc" "$title"
+  else
+    echo "✅ PASS | $tc | - | $title"
+  fi
+  _cb_delete_all_emit_targets_list "$targets" "$count"
+}
+
+# 배치/단건 삭제 화면 결과 — pass=KV+PASS, fail=FAIL
+_cb_delete_all_emit_batch_outcome() {
+  local result="$1"
+  local label="$2"
+  local count="$3"
+  local code="${4:-}"
+  local note="${5:-}"
+  local targets="${6:-}"
+  local title="${CB_TRY_STEP_TITLE:-${label} 삭제}"
+  local tc="${CB_TRY_STEP_TC_ID:--}"
+  local http="${SAFE_CURL_HTTP_CODE:-}"
+  local -a pairs=()
+
+  # wave 등 내부 단계: 콘솔 결과 생략
+  if [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]]; then
+    return 0
+  fi
+
+  if [[ "$result" == "pass" ]]; then
+    _cb_delete_all_emit_batch_result_kv "$label" "$count" "$code" "$note" "$targets" "$http"
+    _cb_delete_all_emit_batch_pass_line "$label" "$count" "$targets"
+  else
+    export CB_STEP_LAST_FAIL_NOTE="${note:-삭제 실패}"
+    [[ -n "$http" && "$http" != "?" ]] && pairs+=("HTTP" "$http")
+    pairs+=("Count" "$count")
+    [[ -n "$code" ]] && pairs+=("returnCode" "$code")
+    if declare -f cb_step_fail_reason >/dev/null 2>&1; then
+      cb_step_fail_reason "$tc" "$title" "${note:-삭제 실패}" "${pairs[@]}"
+    else
+      echo "❌ FAIL | $tc | - | $title"
+    fi
+    _cb_delete_all_emit_targets_list "$targets" "$count"
+  fi
+}
+
+# GET이 not-found/404가 될 때까지 조용히 폴링 (콘솔 출력 없음)
+_cb_delete_all_wait_resource_deleted() {
+  local url="$1"
+  local timeout="${2:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${3:-5}"
+  local attempts=$(( (timeout + interval - 1) / interval ))
+  local i body http_code
+  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
+
+  [[ "$attempts" -lt 1 ]] && attempts=1
+  export CB_STEP_SERVER_POLL_QUIET=1
+  for ((i = 1; i <= attempts; i++)); do
+    if declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
+      TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token || true
+    fi
+    body=""
+    _cb_delete_all_http body "" "${CURL_OPTS[@]}" -X GET "$url"
+    http_code="${SAFE_CURL_HTTP_CODE:-}"
+    if [[ "$http_code" == "404" ]] || \
+       { declare -f _cb_step_response_is_resource_not_found >/dev/null 2>&1 && \
+         _cb_step_response_is_resource_not_found "$http_code" "$body"; }; then
+      [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+      return 0
+    fi
+    (( i < attempts )) || break
+    if declare -f cb_sleep_or_skip >/dev/null 2>&1; then
+      cb_sleep_or_skip "$interval" || break
+    else
+      sleep "$interval"
+    fi
+  done
+  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+  return 1
+}
+
+# 비동기 배치: ⏳ 1회 → ID별 GET → ✔/✖ (중간 elapsed 없음)
+_cb_delete_all_confirm_async_deleted() {
+  local label="$1"
+  local ids_json="$2"
+  local timeout="${3:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${4:-5}"
+  local id_to_check check_url start_ts elapsed
+  local any=0
+
+  start_ts=$(date +%s)
+  echo "⏳ 삭제 확인 중..."
+  while read -r id_to_check; do
+    [[ -z "$id_to_check" || "$id_to_check" == "null" ]] && continue
+    check_url=""
+    case "$label" in
+      "인스턴스") check_url="$DOMAIN/compute/servers/$id_to_check" ;;
+      "볼륨") check_url="$DOMAIN/block-storage/volumes/$id_to_check" ;;
+      "로드밸런서") check_url="$DOMAIN/load-balancer/loadbalancers/$id_to_check" ;;
+      "이미지"|"인스턴스 스냅샷") check_url="$DOMAIN/compute/images/$id_to_check" ;;
+      "볼륨 스냅샷") check_url="$DOMAIN/block-storage/volumes/snapshots/$id_to_check" ;;
+    esac
+    [[ -z "$check_url" ]] && continue
+    any=1
+    if ! _cb_delete_all_wait_resource_deleted "$check_url" "$timeout" "$interval"; then
+      echo "✖ 삭제 확인 시간 초과"
+      return 1
+    fi
+  done <<< "$($JQ_CMD -r '.[]' <<<"$ids_json")"
+
+  if [[ "$any" -eq 1 ]]; then
+    elapsed=$(( $(date +%s) - start_ts ))
+    echo "✔ 삭제 완료 (${elapsed}s)"
+  fi
+  return 0
+}
+
+# try_step 밖일 때만 total/success/fail·failed_steps 갱신
+_cb_delete_all_bump_counters() {
+  local outcome="$1"
+  local item_count="$2"
+  local msg="${3:-}"
+
+  if _cb_delete_all_in_try_step || [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]]; then
+    return 0
+  fi
+  total=$((total + item_count))
+  if [[ "$outcome" == "pass" ]]; then
+    success=$((success + item_count))
+  else
+    fail=$((fail + item_count))
+    [[ -n "$msg" ]] && failed_steps+=("$msg")
+  fi
+}
+
+# 종료 요약 — 다른 delete 스크립트와 동일한 cb_step_* 요약 형식
+_cb_delete_all_finish() {
+  local script_start_time="$1"
+  local run_started_compact="$2"
+  local title="${3:-잔여 리소스 삭제}"
+
+  if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" == "true" ]]; then
+    if declare -f cb_step_emit_summary >/dev/null 2>&1; then
+      cb_step_emit_summary "$script_start_time" "$run_started_compact" "$title" \
+        "$total" "$success" "$fail" "${skip:-0}" "${failed_steps[@]}"
+    fi
+    if declare -f cb_step_log_restore_stdout >/dev/null 2>&1; then
+      cb_step_log_restore_stdout
+    elif [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]]; then
+      exec 1>&3 3>&- 2>/dev/null || true
+      CB_STEP_LOG_TEE_ACTIVE=0
+    fi
+    return 0
+  fi
+
+  if declare -f cb_step_log_finish_with_summary >/dev/null 2>&1; then
+    cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$title" \
+      "$total" "$success" "$fail" "${skip:-0}" "${failed_steps[@]}"
+    return 0
+  fi
+
+  if declare -f cb_step_emit_summary >/dev/null 2>&1; then
+    cb_step_emit_summary "$script_start_time" "$run_started_compact" "$title" \
+      "$total" "$success" "$fail" "${skip:-0}" "${failed_steps[@]}"
+  fi
+  if declare -f cb_step_log_restore_stdout >/dev/null 2>&1; then
     cb_step_log_restore_stdout
+  fi
+}
+
+# all 프로젝트로 PROJECT_ID 치환 + CURL_OPTS 재구성
+refresh_delete_auth() {
+  if ! declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
+    echo "❌ cb_ensure_token_and_curl_opts 없음"
+    return 1
+  fi
+  if ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token; then
+    if ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts refresh_or_issue; then
+      echo "❌ 토큰 갱신/발급 실패"
+      return 1
+    fi
+  fi
+
+  local tmp_opts=(
+    -ks
+    -H "Content-Type: application/json"
+    -H "X-Provider-Id: ${PROVIDER_ID:-}"
+  )
+  if [[ -n "${ACCESS_TOKEN:-}" ]] && [[ -z "${AUTH_COOKIE:-}${COOKIE_HEADER:-}" ]]; then
+    tmp_opts+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+  elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+    tmp_opts+=(-H "Cookie: $AUTH_COOKIE")
+  elif [[ -n "${COOKIE_HEADER:-}" ]]; then
+    tmp_opts+=(-H "Cookie: $COOKIE_HEADER")
+  fi
+
+  local proj_resp all_proj_id
+  proj_resp=$(curl -ks "${tmp_opts[@]}" -X GET "$DOMAIN/provider/projects/role?page=0&size=2000" 2>/dev/null)
+  all_proj_id=$(echo "$proj_resp" | $JQ_CMD -r --arg prov "$PROVIDER_ID" '
+    .data[]? | select(.id == $prov or (.providers[]? | select(.id == $prov))) | .providers[] | select(.id == $prov) | .children[] | select(.name == "all") | .id
+  ' 2>/dev/null)
+
+  if [[ -z "${ORIGINAL_PROJECT_ID:-}" ]]; then
+    export ORIGINAL_PROJECT_ID="$PROJECT_ID"
+  fi
+
+  if [[ -n "$all_proj_id" && "$all_proj_id" != "null" && "$all_proj_id" != "" ]]; then
+    export PROJECT_ID="$all_proj_id"
+  fi
+
+  # PROJECT_ID(all) 기준으로 CURL_OPTS만 재구성 (env.sh의 PROJECT_ID로 덮어쓰지 않음)
+  CURL_OPTS=(
+    -ks
+    -H "Content-Type: application/json"
+    -H "X-Project-Id: ${PROJECT_ID:-}"
+    -H "X-Provider-Id: ${PROVIDER_ID:-}"
+  )
+  if [[ -n "${ACCESS_TOKEN:-}" ]] && [[ -z "${AUTH_COOKIE:-}${COOKIE_HEADER:-}" ]]; then
+    CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+  elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+    CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
+  elif [[ -n "${COOKIE_HEADER:-}" ]]; then
+    CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+  fi
+}
+
+# URL에 쿼리 문자열 붙이기
+append_query() {
+  local base="$1"
+  local query="$2"
+  if [[ "$base" == *"?"* ]]; then
+    printf "%s&%s" "$base" "$query"
+  else
+    printf "%s?%s" "$base" "$query"
+  fi
+}
+
+# 목록 GET URL (page/size)
+list_url() {
+  local base="$1"
+  append_query "$base" "size=${DELETE_ALL_PAGE_SIZE}&page=0"
+}
+
+# 목록 API 조회
+api_get_list() {
+  local label="$1"
+  local url="$2"
+  local resp=""
+  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
+
+  export CB_STEP_SERVER_POLL_QUIET=1
+  _cb_delete_all_http resp "$label 목록" "${CURL_OPTS[@]}" -X GET "$url"
+  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+
+  if [[ -z "$resp" ]]; then
+    echo "⚠️ $label 목록 조회 응답 없음" >&2
+    return 1
+  fi
+  printf "%s" "$resp"
+}
+
+# 삭제 후보 개수
+candidate_count() {
+  printf "%d" "${#candidate_ids[@]}"
+}
+
+# 후보 배열에 라벨·ID·이름·삭제 URL 추가 (중복 스킵)
+append_candidate() {
+  local label="$1"
+  local id="$2"
+  local name="$3"
+  local delete_url="$4"
+  local payload_key="$5"
+  local delay="${6:-3}"
+  local extra="$7"
+  local i
+
+  [[ -z "$id" || "$id" == "null" || -z "$name" || "$name" == "null" ]] && return 0
+
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_ids[$i]}" == "$id" ]]; then
+      return 0
+    fi
+  done
+
+  candidate_labels+=("$label")
+  candidate_ids+=("$id")
+  candidate_names+=("$name")
+  candidate_delete_urls+=("$delete_url")
+  candidate_payload_keys+=("$payload_key")
+  candidate_delays+=("$delay")
+  candidate_extras+=("$extra")
+}
+
+# 이름 substring 매칭으로 후보 수집
+collect_by_name() {
+  local label="$1"
+  local list_endpoint="$2"
+  local delete_url="$3"
+  local payload_key="$4"
+  local delay="${5:-3}"
+  local identity="${6:-id}"
+  local match
+  local resp rows id name extra
+
+  if [[ "$#" -lt 7 ]]; then
+    match="$DELETE_NAME_MATCH"
+  else
+    match="$7"
+  fi
+
+  resp=$(api_get_list "$label" "$list_endpoint") || return 0
+
+  rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg needle "$match" '
+    def values:
+      [
+        .data?,
+        .data.content?,
+        .data.items?,
+        .data.list?,
+        .data.servers?,
+        .data.images?,
+        .data.volumes?,
+        .data.snapshots?,
+        .data.backups?,
+        .data.schedules?,
+        .data.loadbalancers?,
+        .data.networks?,
+        .data.subnets?,
+        .data.routers?,
+        .data.ports?,
+        .data.flavors?,
+        .data.keypairs?,
+        .data.securityGroups?,
+        .data.volumeTypes?,
+        .data.volumeTypeList?,
+        .data.groups?,
+        .data.qosSpecs?,
+        .items?,
+        .content?,
+        .
+      ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+    values
+    | . as $item
+    | (
+        $item.name
+        // $item.displayName
+        // $item.imageName
+        // $item.volumeName
+        // $item.snapshotName
+        // $item.backupName
+        // $item.keypair.name
+        // $item.securityGroup.name
+        // $item.volumeType.name
+        // $item.group.name
+        // $item.qosSpec.name
+        // "(No Name)"
+      ) as $raw_name
+    | (if $raw_name == "" or $raw_name == null then "(No Name)" else $raw_name end) as $name
+    | (
+        $item.id
+        // $item.uuid
+        // $item.server.id
+        // $item.image.id
+        // $item.volume.id
+        // $item.snapshot.id
+        // $item.backup.id
+        // $item.loadbalancer.id
+        // $item.network.id
+        // $item.subnet.id
+        // $item.router.id
+        // $item.port.id
+        // $item.flavor.id
+        // $item.keypair.id
+        // $item.securityGroup.id
+        // $item.volumeType.id
+        // $item.group.id
+        // $item.qosSpec.id
+        // empty
+      ) as $id
+    | (
+        $item.fixedIps[0].ipAddress
+        // $item.fixedIps[0].ip_address
+        // $item.fixed_ips[0].ip_address
+        // $item.fixedIps[0].ip
+        // ""
+      ) as $extra
+    | select(
+        ($needle == "") or
+        (($name | tostring) | contains($needle)) or
+        (
+          ($needle | contains("-static")) and (($name | tostring) | (contains($needle | split("-static")[0]) and contains("static")))
+        ) or
+        (
+          ($needle | contains("-dhcp")) and (($name | tostring) | (contains($needle | split("-dhcp")[0]) and contains("dhcp")))
+        )
+      )
+    | [$id, $name, $extra] | @tsv
+  ' 2>/dev/null || true)
+
+  while IFS=$'\t' read -r id name extra; do
+    [[ -z "$name" ]] && continue
+    if [[ "$identity" == "name" ]]; then
+      id="$name"
+    fi
+    append_candidate "$label" "$id" "$name" "$delete_url" "$payload_key" "$delay" "$extra"
+
+    case "$label" in
+      라우터)
+        router_ids+=("$id")
+        router_names+=("$name")
+        ;;
+      "세그먼트 서브넷")
+        subnet_ids+=("$id")
+        subnet_names+=("$name")
+        ;;
+      "static 포트")
+        static_port_ids+=("$id")
+        static_port_names+=("$name")
+        static_port_ips+=("$extra")
+        ;;
+    esac
+  done <<< "$rows"
+}
+
+# 후보 배열에서 지정 라벨 항목 제거
+_cb_delete_all_remove_label_candidates() {
+  local label="$1"
+  local -a nl=() ni=() nn=() nu=() nk=() nd=() ne=()
+  local i
+
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    if [[ "${candidate_labels[$i]}" == "$label" ]]; then
+      continue
+    fi
+    nl+=("${candidate_labels[$i]}")
+    ni+=("${candidate_ids[$i]}")
+    nn+=("${candidate_names[$i]}")
+    nu+=("${candidate_delete_urls[$i]}")
+    nk+=("${candidate_payload_keys[$i]}")
+    nd+=("${candidate_delays[$i]}")
+    ne+=("${candidate_extras[$i]}")
+  done
+
+  candidate_labels=("${nl[@]}")
+  candidate_ids=("${ni[@]}")
+  candidate_names=("${nn[@]}")
+  candidate_delete_urls=("${nu[@]}")
+  candidate_payload_keys=("${nk[@]}")
+  candidate_delays=("${nd[@]}")
+  candidate_extras=("${ne[@]}")
+}
+
+# 볼륨 백업: 이름 매칭 seed + parentId 자식 closure → depth를 extras에 저장
+collect_backups_with_incremental_dependents() {
+  local list_endpoint="$1"
+  local delete_url="$2"
+  local delay="${3:-3}"
+  local match
+  local resp rows id name depth role seed_n total_n child_n
+  local label="볼륨 백업"
+  local payload_key="backupIds"
+
+  if [[ "$#" -lt 4 ]]; then
+    match="$DELETE_NAME_MATCH"
+  else
+    match="$4"
+  fi
+
+  resp=$(api_get_list "$label" "$list_endpoint") || return 0
+
+  rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg needle "$match" '
+    def values:
+      [
+        .data?,
+        .data.content?,
+        .data.items?,
+        .data.list?,
+        .data.backups?,
+        .items?,
+        .content?,
+        .
+      ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+
+    def backup_rows:
+      [ values
+        | . as $item
+        | (
+            $item.id
+            // $item.uuid
+            // $item.backup.id
+            // empty
+          ) as $id
+        | select($id != null and $id != "" and ($id|tostring) != "null")
+        | {
+            id: ($id|tostring),
+            name: (
+              $item.name
+              // $item.displayName
+              // $item.backupName
+              // $item.backup.name
+              // "(No Name)"
+              | if . == null or . == "" then "(No Name)" else . end
+              | tostring
+            ),
+            parentId: (
+              $item.parentId
+              // $item.parent_id
+              // $item.backup.parentId
+              // $item.backup.parent_id
+              // ""
+              | if . == null then "" else (.|tostring) end
+              | if . == "null" then "" else . end
+            )
+          }
+      ];
+
+    def expand($all; $seed):
+      def step($s):
+        ($s + [
+          $all[]
+          | . as $b
+          | select($b.parentId != "" and (($s | index($b.parentId)) != null))
+          | $b.id
+        ] | unique);
+      def loop($s; $n):
+        if $n <= 0 then $s
+        else
+          (step($s)) as $ns
+          | if ($ns|length) == ($s|length) then $s else loop($ns; $n - 1) end
+        end;
+      loop($seed; ($all|length) + 1);
+
+    def depth_of($all; $set; $id):
+      def go($cur; $seen):
+        (($all | map(select(.id == $cur)) | .[0] // null) as $b
+        | if $b == null then 0
+          elif ($b.parentId == "" or ($set | index($b.parentId)) == null) then 0
+          elif ($seen | index($b.parentId)) != null then 0
+          else 1 + go($b.parentId; ($seen + [$cur]))
+          end);
+      go($id; []);
+
+    backup_rows as $all
+    | (
+        if $needle == "" then ($all | map(.id))
+        else ($all | map(select((.name | contains($needle))) | .id))
+        end
+      ) as $seed
+    | expand($all; $seed) as $set
+    | ($seed | length) as $seed_n
+    | ($set | length) as $total_n
+    | "META\t\($seed_n)\t\($total_n)",
+      (
+        $all[]
+        | . as $b
+        | select(($set | index($b.id)) != null)
+        | (depth_of($all; $set; $b.id) | tostring) as $depth
+        | (if ($seed | index($b.id)) != null then "seed" else "child" end) as $role
+        | [$b.id, $b.name, $depth, $role] | @tsv
+      )
+  ' 2>/dev/null || true)
+
+  seed_n=0
+  total_n=0
+  child_n=0
+  while IFS=$'\t' read -r id name depth role; do
+    [[ -z "$id" ]] && continue
+    if [[ "$id" == "META" ]]; then
+      seed_n="${name:-0}"
+      total_n="${depth:-0}"
+      continue
+    fi
+    [[ -z "$name" ]] && name="(No Name)"
+    [[ "$depth" =~ ^[0-9]+$ ]] || depth=0
+    [[ "$role" != "seed" && "$role" != "child" ]] && role="seed"
+    append_candidate "$label" "$id" "$name" "$delete_url" "$payload_key" "$delay" "${depth}|${role}"
+    if [[ "$role" == "child" ]]; then
+      child_n=$((child_n + 1))
+    fi
+  done <<< "$rows"
+
+  if [[ "$child_n" -gt 0 ]]; then
+    echo "📎 $label: 이름매칭 ${seed_n} + 종속 증분 ${child_n}"
+    {
+      echo "📎 $label: 이름매칭 ${seed_n} + 종속 증분 ${child_n}"
+    } >> "$log_file" 2>/dev/null || true
+  fi
+}
+
+# 볼륨 백업: depth 내림차순 wave 삭제 (자식 → 부모). 콘솔은 try_step 1회만.
+delete_backups_children_first() {
+  local delete_url="$1"
+  local delay="${2:-3}"
+  local label="볼륨 백업"
+  local payload_key="backupIds"
+  local -a sav_ids=() sav_names=() sav_depths=()
+  local i d max_d=-1 have
+  local list_endpoint retry_rows rid rname rdepth
+  local -a retry_ids=() retry_names=() retry_depths=()
+  local parent_set child_added
+  local wave_fail=0 wave_rc=0
+  local total_count=0 note="자식 우선 삭제"
+  local initial_max_d=-1
+  local targets_list="" line
+
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]]; then
+      sav_ids+=("${candidate_ids[$i]}")
+      sav_names+=("${candidate_names[$i]}")
+      d="${candidate_extras[$i]:-0}"
+      d="${d%%|*}"
+      [[ "$d" =~ ^[0-9]+$ ]] || d=0
+      sav_depths+=("$d")
+      if (( d > max_d )); then
+        max_d=$d
+      fi
+    fi
+  done
+
+  (( ${#sav_ids[@]} == 0 )) && return 0
+  total_count=${#sav_ids[@]}
+  initial_max_d=$max_d
+
+  _cb_delete_all_remove_label_candidates "$label"
+
+  for ((d = max_d; d >= 0; d--)); do
+    have=0
+    for ((i = 0; i < ${#sav_ids[@]}; i++)); do
+      if [[ "${sav_depths[$i]}" == "$d" ]]; then
+        append_candidate "$label" "${sav_ids[$i]}" "${sav_names[$i]}" "$delete_url" "$payload_key" "$delay" "$d"
+        have=1
+      fi
+    done
+    (( have == 0 )) && continue
+
+    CB_DELETE_ALL_QUIET=1
+    delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+    wave_rc=$?
+    unset CB_DELETE_ALL_QUIET
+    (( wave_rc != 0 )) && wave_fail=1
+    _cb_delete_all_remove_label_candidates "$label"
+  done
+
+  # Incremental backups exist 잔존 시: 자식 재수집 후 1회 재시도
+  list_endpoint="$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")"
+  local resp
+  resp=$(api_get_list "$label" "$list_endpoint") || true
+
+  parent_set=""
+  for ((i = 0; i < ${#sav_ids[@]}; i++)); do
+    parent_set="${parent_set} ${sav_ids[$i]} "
+  done
+
+  retry_rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg parents "$parent_set" '
+    def values:
+      [
+        .data?,
+        .data.content?,
+        .data.items?,
+        .data.list?,
+        .data.backups?,
+        .items?,
+        .content?,
+        .
+      ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+    [ values
+      | . as $item
+      | (
+          $item.id // $item.uuid // $item.backup.id // empty
+        ) as $id
+      | select($id != null and ($id|tostring) != "" and ($id|tostring) != "null")
+      | {
+          id: ($id|tostring),
+          name: ($item.name // $item.displayName // $item.backupName // "(No Name)" | tostring),
+          parentId: ($item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // "" | tostring | if . == "null" then "" else . end)
+        }
+    ] as $all
+    | ($parents | split(" ") | map(select(length > 0))) as $plist
+    | def expand($seed):
+        def step($s):
+          ($s + [
+            $all[]
+            | . as $b
+            | select($b.parentId != "" and (($s | index($b.parentId)) != null))
+            | $b.id
+          ] | unique);
+        def loop($s; $n):
+          if $n <= 0 then $s
+          else (step($s)) as $ns
+            | if ($ns|length) == ($s|length) then $s else loop($ns; $n - 1) end
+          end;
+        loop($seed; ($all|length) + 1);
+      def depth_of($id):
+        def go($cur; $seen):
+          (($all | map(select(.id == $cur)) | .[0] // null) as $b
+          | if $b == null then 0
+            elif ($b.parentId == "" or ($set | index($b.parentId)) == null) then 0
+            elif ($seen | index($b.parentId)) != null then 0
+            else 1 + go($b.parentId; ($seen + [$cur]))
+            end);
+        go($id; []);
+    expand($plist) as $set
+    | $all[]
+    | . as $b
+    | select(($set | index($b.id)) != null)
+    | [$b.id, $b.name, (depth_of($b.id)|tostring)] | @tsv
+  ' 2>/dev/null || true)
+
+  child_added=0
+  max_d=-1
+  while IFS=$'\t' read -r rid rname rdepth; do
+    [[ -z "$rid" ]] && continue
+    [[ "$rdepth" =~ ^[0-9]+$ ]] || rdepth=0
+    retry_ids+=("$rid")
+    retry_names+=("$rname")
+    retry_depths+=("$rdepth")
+    if (( rdepth > 0 )); then
+      child_added=1
+    fi
+    if (( rdepth > max_d )); then
+      max_d=$rdepth
+    fi
+  done <<< "$retry_rows"
+
+  if [[ "$child_added" -eq 1 ]] || { [[ ${#retry_ids[@]} -gt 0 ]] && (( max_d > 0 )); }; then
+    {
+      echo "⚠️ Incremental 종속 잔존 — 1회 재시도 (n=${#retry_ids[@]})"
+    } >> "$log_file" 2>/dev/null || true
+
+    _cb_delete_all_remove_label_candidates "$label"
+    for ((d = max_d; d >= 0; d--)); do
+      have=0
+      for ((i = 0; i < ${#retry_ids[@]}; i++)); do
+        if [[ "${retry_depths[$i]}" == "$d" ]]; then
+          append_candidate "$label" "${retry_ids[$i]}" "${retry_names[$i]}" "$delete_url" "$payload_key" "$delay" "$d"
+          have=1
+        fi
+      done
+      (( have == 0 )) && continue
+      CB_DELETE_ALL_QUIET=1
+      delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+      wave_rc=$?
+      unset CB_DELETE_ALL_QUIET
+      (( wave_rc != 0 )) && wave_fail=1
+      _cb_delete_all_remove_label_candidates "$label"
+    done
+    note="자식 우선 삭제 (재시도 포함)"
+  fi
+
+  targets_list=""
+  for ((i = 0; i < ${#sav_ids[@]}; i++)); do
+    line="${sav_names[$i]} (${sav_ids[$i]})"
+    if [[ -z "$targets_list" ]]; then
+      targets_list="$line"
+    else
+      targets_list="$targets_list"$'\n'"$line"
+    fi
+  done
+
+  if [[ "$wave_fail" -eq 0 ]]; then
+    if (( initial_max_d < 1 )); then
+      note="즉시 삭제 완료"
+    fi
+    _cb_delete_all_emit_batch_outcome pass "$label" "$total_count" "200" "$note" "$targets_list"
+    return 0
+  fi
+  _cb_delete_all_emit_batch_outcome fail "$label" "$total_count" "" "증분 종속 삭제 실패" "$targets_list"
+  return 1
+}
+
+# 로컬 집계용 삭제 결과 요약 (Cinder 잔여 전체/선택)
+_cb_delete_all_emit_local_delete_summary() {
+  local ok="$1"
+  local ng="$2"
+  shift 2
+
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  if declare -f _cb_step_emit_kv_block >/dev/null 2>&1; then
+    CB_STEP_KV_NO_TRAILING_BLANK=1
+    _cb_step_emit_kv_block "📄 삭제 결과" 20 \
+      "PASS" "$ok" \
+      "FAIL" "$ng"
+    unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
+  else
+    printf '   %-20s : %s\n' "PASS" "$ok"
+    printf '   %-20s : %s\n' "FAIL" "$ng"
+  fi
+  if [[ $# -gt 0 ]]; then
+    echo "❌ 실패 항목:"
+    local fs
+    for fs in "$@"; do
+      echo "   - $fs"
+    done
+  fi
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  echo ""
+}
+
+# 삭제 후보 목록 출력
+print_candidates() {
+  local i count
+  count=$(candidate_count)
+
+  echo ""
+  echo "📍 잔여 리소스 삭제 ｜ 삭제 후보"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  printf '   %-20s : %s\n' "Name match" "$DELETE_NAME_MATCH"
+  printf '   %-20s : %s\n' "Total" "$count"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  if [[ "$count" -eq 0 ]]; then
+    echo "   (삭제 후보 없음)"
+  else
+    for ((i = 0; i < count; i++)); do
+      local anno=""
+      if [[ "${candidate_labels[$i]}" == "볼륨 백업" ]]; then
+        local br="${candidate_extras[$i]#*|}"
+        if [[ "$br" == "child" ]]; then
+          anno="   증분"
+        fi
+      fi
+      printf "   %3d. %-24s %-40s %s%s\n" \
+        "$((i + 1))" \
+        "${candidate_labels[$i]}" \
+        "${candidate_names[$i]}" \
+        "${candidate_ids[$i]}" \
+        "$anno"
+    done
+  fi
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  echo ""
+}
+
+# 라벨·payload_key에 맞는 후보 ID JSON 배열
+json_array_for_indices() {
+  local label="$1"
+  local payload_key="$2"
+  local ids=()
+  local i
+
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]]; then
+      ids+=("${candidate_ids[$i]}")
+    fi
+  done
+
+  if [[ ${#ids[@]} -eq 0 ]]; then
+    printf "[]"
+  else
+    printf "%s\n" "${ids[@]}" | $JQ_CMD -R . | $JQ_CMD -s -c .
+  fi
+}
+
+# payload_key별 DELETE body 생성
+delete_payload_for() {
+  local payload_key="$1"
+  local ids_json="$2"
+
+  case "$payload_key" in
+    serverIds)
+      printf '{"serverIds":%s,"migGpuServerIds":[],"projectId":"%s"}' "$ids_json" "$PROJECT_ID"
+      ;;
+    snapshotIds)
+      printf '{"snapshotIds":%s,"projectId":"%s"}' "$ids_json" "$PROJECT_ID"
+      ;;
+    keypairNames)
+      printf '{"keypairNames":%s}' "$ids_json"
+      ;;
+    *)
+      printf '{"%s":%s}' "$payload_key" "$ids_json"
+      ;;
+  esac
+}
+
+# 실패 응답·후보에서 실패 대상 이름(ID) 목록 문자열
+get_failed_targets_joined() {
+  local label="$1"
+  local payload_key="$2"
+  local resp="$3"
+  local failed_list=""
+  local -a failed_targets=()
+  local i fid found joined="" item
+
+  if [[ -n "$resp" ]]; then
+    failed_list=$($JQ_CMD -r '.data.failedList[]? // empty' <<<"$resp" 2>/dev/null)
+  fi
+
+  if [[ -n "$failed_list" ]]; then
+    while read -r fid; do
+      [[ -z "$fid" ]] && continue
+      found=0
+      for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+        if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_ids[$i]}" == "$fid" ]]; then
+          failed_targets+=("${candidate_names[$i]} ($fid)")
+          found=1
+          break
+        fi
+      done
+      if [[ "$found" -eq 0 ]]; then
+        failed_targets+=("Unknown ($fid)")
+      fi
+    done <<< "$failed_list"
+  fi
+
+  # failedList로 못 찾으면 해당 라벨·payload 후보 전부 나열
+  if [[ ${#failed_targets[@]} -eq 0 ]]; then
+    for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+      if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]]; then
+        failed_targets+=("${candidate_names[$i]} (${candidate_ids[$i]})")
+      fi
+    done
+  fi
+
+  if [[ ${#failed_targets[@]} -gt 0 ]]; then
+    for item in "${failed_targets[@]}"; do
+      if [[ -z "$joined" ]]; then
+        joined="      - $item"
+      else
+        joined="$joined"$'\n'"      - $item"
+      fi
+    done
+    printf "%s" "$joined"
+  fi
+}
+
+# 라벨·payload 단위 배치 DELETE (성공/실패 집계·로그·비동기 대기)
+delete_batch() {
+  local label="$1"
+  local delete_url="$2"
+  local payload_key="$3"
+  local delay="${4:-3}"
+  local ids_json payload resp code succ failc item_count
+  local targets_list="" i line is_async=0
+  local targets_joined msg err_msg="" reason_part
+  local actual_fail actual_succ
+  local outcome="" outcome_note="" outcome_code=""
+  local delete_http=""
+
+  ids_json=$(json_array_for_indices "$label" "$payload_key")
+  [[ "$ids_json" == "[]" ]] && return 0
+
+  item_count=$($JQ_CMD '. | length' <<<"$ids_json")
+  payload=$(delete_payload_for "$payload_key" "$ids_json")
+
+  # 대상 이름·ID 목록
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]]; then
+      line="${candidate_names[$i]} (${candidate_ids[$i]})"
+      if [[ -z "$targets_list" ]]; then
+        targets_list="$line"
+      else
+        targets_list="$targets_list"$'\n'"$line"
+      fi
+    fi
+  done
+
+  if [[ "$label" == "인스턴스" || "$label" == "볼륨" || "$label" == "로드밸런서" \
+      || "$label" == "이미지" || "$label" == "인스턴스 스냅샷" || "$label" == "볼륨 스냅샷" ]]; then
+    is_async=1
+  fi
+
+  # try_step 헤더가 있을 때는 중복 📦 헤더 생략
+  if [[ "${CB_DELETE_ALL_QUIET:-}" != "1" ]] && ! _cb_delete_all_in_try_step; then
+    echo "📦 ${label} 삭제"
+    if declare -f ui_divider >/dev/null 2>&1; then
+      ui_divider thin
+    fi
+  fi
+
+  resp=""
+  _cb_delete_all_http resp "${label} 삭제" "${CURL_OPTS[@]}" -X DELETE "$delete_url" -d "$payload"
+  if [[ -z "$resp" ]]; then
+    targets_joined=$(get_failed_targets_joined "$label" "$payload_key" "")
+    if [[ -n "$targets_joined" ]]; then
+      msg="$label 삭제 [사유: 응답 없음]"$'\n'"    대상 자원:"$'\n'"$targets_joined"
+    else
+      msg="$label 삭제 [사유: 응답 없음]"
+    fi
+    _cb_delete_all_bump_counters fail "$item_count" "$msg"
+    _cb_delete_all_emit_batch_outcome fail "$label" "$item_count" "" "응답 없음" "${targets_joined:-$targets_list}"
     return 1
   fi
 
-  echo "🧹 전체 리소스 세트 순회하며 잔여 리소스 삭제 시작"
-  echo "----------------------------------------------------------------------"
+  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+  failc=$($JQ_CMD -r '.data.failedCount // -1' <<<"$resp")
 
-  # 통계 변수 초기화
+  if (( succ >= 1 && failc == 0 )); then
+    outcome=pass
+    outcome_code="$code"
+    if [[ "$is_async" -eq 1 ]]; then
+      outcome_note="삭제 요청 접수"
+    else
+      outcome_note=""
+    fi
+  elif [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
+    outcome=pass
+    outcome_code="$code"
+    outcome_note=""
+  elif [[ "$code" == "404" ]]; then
+    outcome=pass
+    outcome_code="$code"
+    outcome_note="이미 삭제됨"
+  else
+    # still in use 등 — 재시도 (콘솔 노이즈 최소화)
+    _cb_delete_all_retry_on_response "$resp" "still in use" "$label" "$delete_url" "$payload" 15
+    if [[ "${CB_RETRY_PERFORMED:-0}" -eq 1 ]]; then
+      resp="$CB_RETRY_RESP"
+      code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
+      succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
+      failc=$($JQ_CMD -r '.data.failedCount // -1' <<<"$resp")
+      err_msg=$($JQ_CMD -r '.returnMessage // empty' <<<"$resp" 2>/dev/null || echo "")
+
+      if (( succ >= 1 && failc == 0 )) || [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
+        outcome=pass
+        outcome_code="$code"
+        outcome_note=""
+      else
+        if (( failc >= 0 )); then
+          actual_fail=$failc
+          actual_succ=$((item_count - failc))
+          [[ $actual_succ -lt 0 ]] && actual_succ=0
+          if ! _cb_delete_all_in_try_step && [[ "${CB_DELETE_ALL_QUIET:-}" != "1" ]]; then
+            fail=$((fail + actual_fail))
+            success=$((success + actual_succ))
+            total=$((total + item_count))
+          fi
+        else
+          _cb_delete_all_bump_counters fail "$item_count"
+        fi
+
+        targets_joined=$(get_failed_targets_joined "$label" "$payload_key" "$resp")
+        reason_part=""
+        if [[ -n "$err_msg" ]]; then
+          reason_part=" [사유: $err_msg]"
+        fi
+        if [[ -n "$targets_joined" ]]; then
+          msg="$label 삭제$reason_part [code=$code, failed=$failc]"$'\n'"    대상 자원:"$'\n'"$targets_joined"
+        else
+          msg="$label 삭제$reason_part [code=$code, failed=$failc]"
+        fi
+        if ! _cb_delete_all_in_try_step && [[ "${CB_DELETE_ALL_QUIET:-}" != "1" ]]; then
+          [[ -n "$msg" ]] && failed_steps+=("$msg")
+        fi
+        outcome=fail
+        outcome_code="$code"
+        outcome_note="재시도 후 실패${err_msg:+ ($err_msg)}"
+        targets_list="${targets_joined:-$targets_list}"
+        export CB_STEP_LAST_FAIL_NOTE="$outcome_note"
+      fi
+    else
+      if (( failc >= 0 )); then
+        actual_fail=$failc
+        actual_succ=$((item_count - failc))
+        [[ $actual_succ -lt 0 ]] && actual_succ=0
+        if ! _cb_delete_all_in_try_step && [[ "${CB_DELETE_ALL_QUIET:-}" != "1" ]]; then
+          fail=$((fail + actual_fail))
+          success=$((success + actual_succ))
+          total=$((total + item_count))
+        fi
+      else
+        _cb_delete_all_bump_counters fail "$item_count"
+      fi
+
+      err_msg=$($JQ_CMD -r '.returnMessage // empty' <<<"$resp" 2>/dev/null || echo "")
+      targets_joined=$(get_failed_targets_joined "$label" "$payload_key" "$resp")
+      reason_part=""
+      if [[ -n "$err_msg" ]]; then
+        reason_part=" [사유: $err_msg]"
+      fi
+      if [[ -n "$targets_joined" ]]; then
+        msg="$label 삭제$reason_part [code=$code, failed=$failc]"$'\n'"    대상 자원:"$'\n'"$targets_joined"
+      else
+        msg="$label 삭제$reason_part [code=$code, failed=$failc]"
+      fi
+      if ! _cb_delete_all_in_try_step && [[ "${CB_DELETE_ALL_QUIET:-}" != "1" ]]; then
+        [[ -n "$msg" ]] && failed_steps+=("$msg")
+      fi
+      outcome=fail
+      outcome_code="$code"
+      outcome_note="삭제 실패${err_msg:+ ($err_msg)}"
+      targets_list="${targets_joined:-$targets_list}"
+      export CB_STEP_LAST_FAIL_NOTE="$outcome_note"
+    fi
+  fi
+
+  # 실패 시에만 파일 로그에 응답 요약 (성공 시 URL/Payload/Response 미기록)
+  if [[ "$outcome" != "pass" ]]; then
+    {
+      echo "❌ $label 삭제 실패: ${outcome_note:-}"
+      [[ -n "$targets_list" ]] && echo "대상: $targets_list"
+      echo "returnCode=${code:-} HTTP=${SAFE_CURL_HTTP_CODE:-}"
+      echo ""
+    } >> "$log_file" 2>/dev/null || true
+    _cb_delete_all_emit_batch_outcome fail "$label" "$item_count" "$outcome_code" "$outcome_note" "$targets_list"
+    return 1
+  fi
+
+  # DELETE 응답 HTTP는 GET 확인 전에 보존
+  delete_http="${SAFE_CURL_HTTP_CODE:-}"
+
+  # quiet wave: 콘솔 생략, sleep만
+  if [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]]; then
+    [[ "$delay" -gt 0 ]] && sleep "$delay"
+    _cb_delete_all_bump_counters pass "$item_count"
+    return 0
+  fi
+
+  # 삭제 결과(API) → (비동기면 GET 확인) → PASS
+  _cb_delete_all_emit_batch_result_kv "$label" "$item_count" "$outcome_code" "$outcome_note" \
+    "$targets_list" "$delete_http"
+
+  if [[ "$is_async" -eq 1 ]]; then
+    if ! _cb_delete_all_confirm_async_deleted "$label" "$ids_json" 300 5; then
+      msg="$label 삭제 [사유: 삭제 확인 시간 초과]"
+      _cb_delete_all_bump_counters fail "$item_count" "$msg"
+      SAFE_CURL_HTTP_CODE="$delete_http"
+      _cb_delete_all_emit_batch_outcome fail "$label" "$item_count" "$outcome_code" \
+        "삭제 확인 시간 초과" "$targets_list"
+      return 1
+    fi
+  elif [[ "$delay" -gt 0 ]]; then
+    sleep "$delay"
+  fi
+
+  _cb_delete_all_emit_batch_pass_line "$label" "$item_count" "$targets_list"
+  _cb_delete_all_bump_counters pass "$item_count"
+  return 0
+}
+
+# 라우터 정적경로 제거 — try_step 1회 + 내부 PUT은 safe_curl, 결과는 PASS 1회
+remove_static_routes() {
+  local r p router_id router_name port_ip payload resp code
+  local target_desc last_ok_target="" last_ok_code="200"
+  local did=0 fail_any=0 only_404=1
+
+  [[ ${#router_ids[@]} -eq 0 || ${#static_port_ips[@]} -eq 0 ]] && return 0
+
+  if ! _cb_delete_all_in_try_step; then
+    echo "▶ 라우터 정적경로 제거"
+    if declare -f ui_divider >/dev/null 2>&1; then
+      ui_divider thin
+    fi
+  fi
+
+  for ((r = 0; r < ${#router_ids[@]}; r++)); do
+    router_id="${router_ids[$r]}"
+    router_name="${router_names[$r]}"
+
+    for ((p = 0; p < ${#static_port_ips[@]}; p++)); do
+      port_ip="${static_port_ips[$p]}"
+      [[ -z "$port_ip" || "$port_ip" == "null" ]] && continue
+      payload='{"router":{"routes":[{"destination":"100.100.100.100/24","nexthop":"'"$port_ip"'"}]}}'
+      target_desc="$router_name ($router_id) / nexthop=$port_ip"
+      resp=""
+      _cb_delete_all_http resp "라우터 정적경로 제거" "${CURL_OPTS[@]}" \
+        -X PUT "$DOMAIN/network/routers/${router_id}/remove-extraroutes" -d "$payload"
+      code=$($JQ_CMD -r '.returnCode // .status // empty' <<<"$resp" 2>/dev/null)
+      did=1
+      if [[ "$code" == "200" || "$code" == 200 || "$code" == "COMMON_OK" ]]; then
+        only_404=0
+        last_ok_code="$code"
+        last_ok_target="$target_desc"
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((success++))
+        fi
+      elif [[ "$code" == "404" || "$code" == 404 || "$code" == "NOT_FOUND" ]]; then
+        last_ok_code="$code"
+        last_ok_target="$target_desc"
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((success++))
+        fi
+      else
+        fail_any=1
+        only_404=0
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((fail++))
+          failed_steps+=("정적경로 제거 - $target_desc")
+        fi
+        export CB_STEP_LAST_FAIL_NOTE="정적경로 제거 실패 (code=${code:-?})"
+        {
+          echo "❌ 정적경로 제거 실패: $target_desc code=${code:-}"
+        } >> "$log_file" 2>/dev/null || true
+      fi
+    done
+  done
+
+  (( did == 0 )) && return 0
+  if [[ "$fail_any" -eq 1 ]]; then
+    _cb_delete_all_emit_batch_outcome fail "정적경로" 1 "${code:-}" "제거 실패" "${target_desc:-}"
+    return 1
+  fi
+  if [[ "$only_404" -eq 1 ]]; then
+    if declare -f cb_step_skip >/dev/null 2>&1; then
+      cb_step_skip "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:-라우터 정적경로 제거}" "Note" "이미 제거됨"
+    else
+      export CB_TRY_STEP_IS_SKIP=1
+      echo "⚠️ SKIP | - | - | 라우터 정적경로 제거 — 이미 제거됨"
+    fi
+    return 0
+  fi
+  _cb_delete_all_emit_batch_outcome pass "정적경로" 1 "$last_ok_code" "" "$last_ok_target"
+  return 0
+}
+
+# 라우터 서브넷 인터페이스 제거 — try_step 1회 + 내부 PUT은 safe_curl, 결과는 PASS 1회
+remove_router_interfaces() {
+  local r s router_id router_name subnet_id subnet_name payload resp code
+  local target_desc last_ok_target="" last_ok_code="200"
+  local did=0 fail_any=0 only_404=1
+
+  [[ ${#router_ids[@]} -eq 0 || ${#subnet_ids[@]} -eq 0 ]] && return 0
+
+  if ! _cb_delete_all_in_try_step; then
+    echo "▶ 라우터 IP 대역 제거"
+    if declare -f ui_divider >/dev/null 2>&1; then
+      ui_divider thin
+    fi
+  fi
+
+  for ((r = 0; r < ${#router_ids[@]}; r++)); do
+    router_id="${router_ids[$r]}"
+    router_name="${router_names[$r]}"
+
+    for ((s = 0; s < ${#subnet_ids[@]}; s++)); do
+      subnet_id="${subnet_ids[$s]}"
+      subnet_name="${subnet_names[$s]}"
+      payload='{"subnetId":"'"$subnet_id"'"}'
+      target_desc="$router_name ($router_id) / $subnet_name ($subnet_id)"
+      resp=""
+      _cb_delete_all_http resp "라우터 인터페이스 제거" "${CURL_OPTS[@]}" \
+        -X PUT "$DOMAIN/network/routers/${router_id}/remove-router-interface" -d "$payload"
+      code=$($JQ_CMD -r '.returnCode // .status // empty' <<<"$resp" 2>/dev/null)
+      did=1
+      if [[ "$code" == "200" || "$code" == 200 || "$code" == "COMMON_OK" ]]; then
+        only_404=0
+        last_ok_code="$code"
+        last_ok_target="$target_desc"
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((success++))
+        fi
+      elif [[ "$code" == "404" || "$code" == 404 || "$code" == "NOT_FOUND" ]]; then
+        last_ok_code="$code"
+        last_ok_target="$target_desc"
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((success++))
+        fi
+      else
+        fail_any=1
+        only_404=0
+        if ! _cb_delete_all_in_try_step; then
+          ((total++))
+          ((fail++))
+          failed_steps+=("라우터 인터페이스 제거 - $target_desc")
+        fi
+        export CB_STEP_LAST_FAIL_NOTE="라우터 인터페이스 제거 실패 (code=${code:-?})"
+        {
+          echo "❌ 라우터 인터페이스 제거 실패: $target_desc code=${code:-}"
+        } >> "$log_file" 2>/dev/null || true
+      fi
+    done
+  done
+
+  (( did == 0 )) && return 0
+  if [[ "$fail_any" -eq 1 ]]; then
+    _cb_delete_all_emit_batch_outcome fail "라우터 인터페이스" 1 "${code:-}" "제거 실패" "${target_desc:-}"
+    return 1
+  fi
+  if [[ "$only_404" -eq 1 ]]; then
+    if declare -f cb_step_skip >/dev/null 2>&1; then
+      cb_step_skip "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:-라우터 인터페이스 제거}" "Note" "이미 제거됨"
+    else
+      export CB_TRY_STEP_IS_SKIP=1
+      echo "⚠️ SKIP | - | - | 라우터 인터페이스 제거 — 이미 제거됨"
+    fi
+    return 0
+  fi
+  _cb_delete_all_emit_batch_outcome pass "라우터 인터페이스" 1 "$last_ok_code" "" "$last_ok_target"
+  return 0
+}
+
+_cb_delete_all_try_static_routes() {
+  local at_id="${1:--}"
+  [[ ${#router_ids[@]} -eq 0 || ${#static_port_ips[@]} -eq 0 ]] && return 0
+  if declare -f try_step >/dev/null 2>&1; then
+    try_step "$at_id" "라우터 정적경로 제거" remove_static_routes
+  else
+    remove_static_routes
+  fi
+}
+
+_cb_delete_all_try_router_interfaces() {
+  local at_id="${1:--}"
+  [[ ${#router_ids[@]} -eq 0 || ${#subnet_ids[@]} -eq 0 ]] && return 0
+  if declare -f try_step >/dev/null 2>&1; then
+    try_step "$at_id" "라우터 인터페이스 제거" remove_router_interfaces
+  else
+    remove_router_interfaces
+  fi
+}
+
+# 서비스별 이름 매칭 후보 수집
+collect_delete_candidates() {
+  collect_by_name "인스턴스" "$(list_url "$DOMAIN/compute/servers?projectId=$PROJECT_ID")" "$DOMAIN/compute/servers" "serverIds" 10
+  collect_by_name "로드밸런서" "$(list_url "$DOMAIN/load-balancer/loadbalancers?projectId=$PROJECT_ID")" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
+  collect_by_name "이미지" "$(list_url "$DOMAIN/compute/images")" "$DOMAIN/compute/images" "imageIds" 5
+  collect_by_name "인스턴스 스냅샷" "$(list_url "$DOMAIN/compute/servers/snapshots?projectId=$PROJECT_ID")" "$DOMAIN/compute/images" "imageIds" 5
+  collect_by_name "볼륨" "$(list_url "$DOMAIN/block-storage/volumes?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+  collect_by_name "볼륨 스냅샷" "$(list_url "$DOMAIN/block-storage/volumes/snapshots?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+  collect_by_name "볼륨 백업 스케줄" "$(list_url "$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+  collect_backups_with_incremental_dependents "$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups" 3
+  collect_by_name "배치 그룹" "$(list_url "$DOMAIN/compute/server-groups?projectId=${ORIGINAL_PROJECT_ID:-$PROJECT_ID}")" "$DOMAIN/compute/server-groups" "serverGroupIds" 3
+  collect_by_name "라우터" "$(list_url "$DOMAIN/network/routers?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/routers" "routerIds" 3
+  collect_by_name "static 포트" "$(list_url "$DOMAIN/network/ports?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/ports" "portIds" 3 "id" "$DELETE_NAME_MATCH"
+  collect_by_name "세그먼트 서브넷" "$(list_url "$DOMAIN/network/subnets?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/subnets" "subnetIds" 3 "id" "$DELETE_NAME_MATCH"
+  collect_by_name "세그먼트" "$(list_url "$DOMAIN/network/networks?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/networks" "networkIds" 3 "id" "$DELETE_NAME_MATCH"
+  collect_by_name "볼륨 그룹" "$(list_url "$DOMAIN/block-storage/volume-groups?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volume-groups" "volumeGroupIds" 3
+  collect_by_name "볼륨 그룹 타입" "$(list_url "$DOMAIN/block-storage/volume-group-types?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volume-group-types" "volumeGroupTypeIds" 3
+  collect_by_name "볼륨 타입" "$(list_url "$DOMAIN/block-storage/volumes/volume-type?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/volume-type" "volumeTypeIds" 3
+  collect_by_name "볼륨 QoS" "$(list_url "$DOMAIN/block-storage/volumes/volume-type-qos?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/volume-type-qos" "qosIds" 3
+  collect_by_name "보안그룹" "$(list_url "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "securityGroupIds" 3
+  collect_by_name "키페어" "$(list_url "$DOMAIN/compute/keypairs")" "$DOMAIN/compute/keypairs" "keypairNames" 3 "name"
+  collect_by_name "인스턴스 유형" "$(list_url "$DOMAIN/compute/flavors")" "$DOMAIN/compute/flavors" "flavorIds" 3
+}
+
+# 원래 프로젝트 범위로 Cinder 잔여 재조회·삭제
+delete_remaining_project_cinder_resources() {
+  # 사후 Cinder 청소는 ORIGINAL_PROJECT_ID(단일 프로젝트) 기준
+  local saved_project_id="$PROJECT_ID"
+  local saved_curl_opts=("${CURL_OPTS[@]}")
+  local i answer=""
+  local select_input="" select_indices=() selected=() idx zero_idx
+  local temp_labels=() temp_ids=() temp_names=()
+  local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
+  local fs
+
+  if [[ -n "${ORIGINAL_PROJECT_ID:-}" ]]; then
+    PROJECT_ID="$ORIGINAL_PROJECT_ID"
+    CURL_OPTS=(
+      -ks
+      -H "Content-Type: application/json"
+      -H "X-Project-Id: ${PROJECT_ID:-}"
+      -H "X-Provider-Id: ${PROVIDER_ID:-}"
+    )
+    if [[ -n "${ACCESS_TOKEN:-}" ]] && [[ -z "${AUTH_COOKIE:-}${COOKIE_HEADER:-}" ]]; then
+      CURL_OPTS+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+      CURL_OPTS+=(-H "Cookie: $AUTH_COOKIE")
+    elif [[ -n "${COOKIE_HEADER:-}" ]]; then
+      CURL_OPTS+=(-H "Cookie: $COOKIE_HEADER")
+    fi
+  fi
+
+  # 글로벌 후보 배열 백업
+  local backup_labels=("${candidate_labels[@]}")
+  local backup_ids=("${candidate_ids[@]}")
+  local backup_names=("${candidate_names[@]}")
+  local backup_delete_urls=("${candidate_delete_urls[@]}")
+  local backup_payload_keys=("${candidate_payload_keys[@]}")
+  local backup_delays=("${candidate_delays[@]}")
+  local backup_extras=("${candidate_extras[@]}")
+
+  # 글로벌 후보 배열 비우기
+  candidate_labels=()
+  candidate_ids=()
+  candidate_names=()
+  candidate_delete_urls=()
+  candidate_payload_keys=()
+  candidate_delays=()
+  candidate_extras=()
+
+  # 글로벌 라우터/서브넷/포트 배열 백업 및 초기화
+  local backup_router_ids=("${router_ids[@]}")
+  local backup_router_names=("${router_names[@]}")
+  local backup_subnet_ids=("${subnet_ids[@]}")
+  local backup_subnet_names=("${subnet_names[@]}")
+  local backup_static_port_ids=("${static_port_ids[@]}")
+  local backup_static_port_names=("${static_port_names[@]}")
+  local backup_static_port_ips=("${static_port_ips[@]}")
+
+  router_ids=()
+  router_names=()
+  subnet_ids=()
+  subnet_names=()
+  static_port_ids=()
+  static_port_names=()
+  static_port_ips=()
+
+  echo "🔎 프로젝트(${ORIGINAL_PROJECT_ID:-$PROJECT_ID}) 내 남은 Cinder 자원 조회 중"
+  # match 매개변수를 빈 값 ""로 주어 이름 필터 없이 해당 프로젝트 ID로만 전체 조회
+  collect_by_name "볼륨 백업 스케줄" "$(list_url "$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3 "id" ""
+  collect_backups_with_incremental_dependents "$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups" 3 ""
+  collect_by_name "볼륨" "$(list_url "$DOMAIN/block-storage/volumes?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes" "volumeIds" 5 "id" ""
+  echo ""
+
+  local count
+  count=$(candidate_count)
+
+  if [[ "$count" -eq 0 ]]; then
+    echo "ℹ️ 프로젝트 내 남은 Cinder 자원이 없습니다."
+    echo ""
+    # 글로벌 후보 배열 복원
+    candidate_labels=("${backup_labels[@]}")
+    candidate_ids=("${backup_ids[@]}")
+    candidate_names=("${backup_names[@]}")
+    candidate_delete_urls=("${backup_delete_urls[@]}")
+    candidate_payload_keys=("${backup_payload_keys[@]}")
+    candidate_delays=("${backup_delays[@]}")
+    candidate_extras=("${backup_extras[@]}")
+
+    router_ids=("${backup_router_ids[@]}")
+    router_names=("${backup_router_names[@]}")
+    subnet_ids=("${backup_subnet_ids[@]}")
+    subnet_names=("${backup_subnet_names[@]}")
+    static_port_ids=("${backup_static_port_ids[@]}")
+    static_port_names=("${backup_static_port_names[@]}")
+    static_port_ips=("${backup_static_port_ips[@]}")
+
+    # 프로젝트 ID 및 CURL_OPTS 원상 복구
+    PROJECT_ID="$saved_project_id"
+    CURL_OPTS=("${saved_curl_opts[@]}")
+    return 0
+  fi
+
+  echo "📍 잔여 리소스 삭제 ｜ 프로젝트 Cinder 잔여"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  printf '   %-20s : %s\n' "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}"
+  printf '   %-20s : %s\n' "Total" "$count"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  for ((i = 0; i < count; i++)); do
+    printf "   %3d. %-24s %-40s %s\n" \
+      "$((i + 1))" \
+      "${candidate_labels[$i]}" \
+      "${candidate_names[$i]}" \
+      "${candidate_ids[$i]}"
+  done
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+
+  answer=""
+  echo ""
+  _cb_delete_all_opt_line 1 "전체 삭제"
+  _cb_delete_all_opt_line 2 "선택하여 삭제"
+  _cb_delete_all_opt_line 3 "건너뛰기 (기본)"
+  echo ""
+  _cb_delete_all_prompt_read answer
+  case "$answer" in
+    1|a|A|all|ALL)
+      echo ""
+      echo "🧹 남은 Cinder 자원 전체 삭제를 시작합니다..."
+      # 글로벌 total/success/fail 오염 방지용 로컬 섀도잉
+      local total=0
+      local success=0
+      local fail=0
+      local skip=0
+      local failed_steps=()
+
+      _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+      _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
+      _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+
+      _cb_delete_all_emit_local_delete_summary "$success" "$fail" "${failed_steps[@]}"
+      ;;
+    2|s|S|select|SELECT)
+      _cb_delete_all_prompt_block "삭제할 번호 선택" \
+        "  번호 입력 (예: 1,3,5 또는 1 3 5)" \
+        "  Enter=취소 (입력 없음)"
+      _cb_delete_all_prompt_read select_input "번호 > "
+      if [[ -n "$select_input" ]]; then
+        select_input="${select_input//,/ }"
+        select_indices=($select_input)
+        selected=()
+        for ((i = 0; i < count; i++)); do
+          selected[$i]=0
+        done
+
+        for idx in "${select_indices[@]}"; do
+          if [[ "$idx" =~ ^[0-9]+$ ]]; then
+            zero_idx=$((idx - 1))
+            if (( zero_idx >= 0 && zero_idx < count )); then
+              selected[$zero_idx]=1
+            else
+              echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
+            fi
+          else
+            echo "⚠️  숫자가 아닙니다: $idx"
+          fi
+        done
+
+        temp_labels=()
+        temp_ids=()
+        temp_names=()
+        temp_delete_urls=()
+        temp_payload_keys=()
+        temp_delays=()
+        temp_extras=()
+
+        for ((i = 0; i < count; i++)); do
+          if [[ "${selected[$i]}" -eq 1 ]]; then
+            temp_labels+=("${candidate_labels[$i]}")
+            temp_ids+=("${candidate_ids[$i]}")
+            temp_names+=("${candidate_names[$i]}")
+            temp_delete_urls+=("${candidate_delete_urls[$i]}")
+            temp_payload_keys+=("${candidate_payload_keys[$i]}")
+            temp_delays+=("${candidate_delays[$i]}")
+            temp_extras+=("${candidate_extras[$i]}")
+            echo "➖ 삭제 대상 확정: #$((i + 1)) [${candidate_labels[$i]}] ${candidate_names[$i]} (${candidate_ids[$i]})"
+          fi
+        done
+
+        if [[ ${#temp_ids[@]} -eq 0 ]]; then
+          echo "선택된 삭제 대상이 없습니다."
+          echo ""
+        else
+          candidate_labels=("${temp_labels[@]}")
+          candidate_ids=("${temp_ids[@]}")
+          candidate_names=("${temp_names[@]}")
+          candidate_delete_urls=("${temp_delete_urls[@]}")
+          candidate_payload_keys=("${temp_payload_keys[@]}")
+          candidate_delays=("${temp_delays[@]}")
+          candidate_extras=("${temp_extras[@]}")
+
+          echo ""
+          echo "🧹 선택한 남은 Cinder 자원 삭제를 시작합니다..."
+          # 글로벌 total/success/fail 오염 방지용 로컬 섀도잉
+          local total=0
+          local success=0
+          local fail=0
+          local skip=0
+          local failed_steps=()
+
+          _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+          _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
+          _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+
+          _cb_delete_all_emit_local_delete_summary "$success" "$fail" "${failed_steps[@]}"
+        fi
+      else
+        echo "입력이 비어 있어 삭제를 취소합니다."
+        echo ""
+      fi
+      ;;
+    *)
+      echo "남은 Cinder 자원 삭제를 건너뜁니다."
+      echo ""
+      ;;
+  esac
+
+  # 글로벌 후보 배열 복원
+  candidate_labels=("${backup_labels[@]}")
+  candidate_ids=("${backup_ids[@]}")
+  candidate_names=("${backup_names[@]}")
+  candidate_delete_urls=("${backup_delete_urls[@]}")
+  candidate_payload_keys=("${backup_payload_keys[@]}")
+  candidate_delays=("${backup_delays[@]}")
+  candidate_extras=("${backup_extras[@]}")
+
+  router_ids=("${backup_router_ids[@]}")
+  router_names=("${backup_router_names[@]}")
+  subnet_ids=("${backup_subnet_ids[@]}")
+  subnet_names=("${backup_subnet_names[@]}")
+  static_port_ids=("${backup_static_port_ids[@]}")
+  static_port_names=("${backup_static_port_names[@]}")
+  static_port_ips=("${backup_static_port_ips[@]}")
+
+  # 프로젝트 ID 및 CURL_OPTS 원상 복구
+  PROJECT_ID="$saved_project_id"
+  CURL_OPTS=("${saved_curl_opts[@]}")
+}
+
+# 잔여 리소스 삭제 진입점 (메인 [26])
+delete_all_resources() {
+  local script_start_time="${1:-$(date +%s)}"
+  local timestamp log_file count answer
+  local run_started_compact
+  local input_match="" exclude_input="" nm_choice=""
+  local ex_choice="" do_exclude=0
+  local exclude_indices=() excluded=() i idx zero_idx
+  local temp_labels=() temp_ids=() temp_names=()
+  local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
+  local label id name extra
+  run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
+
+  if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
+    while true; do
+      _cb_delete_all_prompt_block "이름 매칭" \
+        "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
+      _cb_delete_all_opt_line 1 "그대로 진행"
+      _cb_delete_all_opt_line 2 "새 이름 입력"
+      echo ""
+      _cb_delete_all_prompt_read nm_choice
+      nm_choice="${nm_choice//[[:space:]]/}"
+      case "$nm_choice" in
+        1)
+          break
+          ;;
+        2)
+          while true; do
+            _cb_delete_all_prompt_read input_match "Name match > "
+            if [[ -n "$input_match" ]]; then
+              DELETE_NAME_MATCH="$input_match"
+              echo "👉 이름 매칭 기준이 '${DELETE_NAME_MATCH}'(으)로 변경되었습니다."
+              echo ""
+              break 2
+            fi
+            echo "⚠️ 이름이 비어 있습니다. 다시 입력하세요."
+          done
+          ;;
+        *)
+          if [[ -z "$nm_choice" ]]; then
+            echo "⚠️ 입력이 비어 있습니다. 1 또는 2를 선택하세요."
+          else
+            echo "⚠️ 잘못된 입력입니다. 1 또는 2를 선택하세요."
+          fi
+          ;;
+      esac
+    done
+  fi
+
+  # 전역·배열 초기화 (중복 실행 시 누적 방지)
   total=0
   success=0
   fail=0
-  set_index=0
+  skip=0
   failed_steps=()
 
-  # ids.env 내 export 블록을 분리하여 .env_block_00N 형태로 저장
-  csplit -sf "$SCRIPT_DIR/.env_block_" -z "$IDS_FILE" '/^# Created at/' '{*}' >/dev/null 2>&1
+  candidate_labels=()
+  candidate_ids=()
+  candidate_names=()
+  candidate_delete_urls=()
+  candidate_payload_keys=()
+  candidate_delays=()
+  candidate_extras=()
 
-  # 각 export 블록에 대해 순차 삭제 (빈 파일 제외)
-  # for file in "$SCRIPT_DIR"/.env_block_*; do
-  #   # 파일이 비어있거나 export 문이 없으면 스킵
-  #   if [[ ! -s "$file" ]] || ! grep -q "^export " "$file"; then
-  #     echo "🔍 빈 파일 스킵: $file"
-  #     continue
-  #   fi
-    
-  #   ((set_index++))
-  #   echo "🔍 [세트 $set_index] 로드 중: $file"
-  #   source "$file"  # 해당 세트의 리소스 변수 로드
+  router_ids=()
+  router_names=()
+  subnet_ids=()
+  subnet_names=()
+  static_port_ids=()
+  static_port_names=()
+  static_port_ips=()
 
-  for file in "$SCRIPT_DIR"/.env_block_*; do
-    if [[ ! -s "$file" ]] || ! grep -q "^export " "$file"; then
-      echo "🔍 빈 파일 스킵: $file"
-      continue
+  timestamp=$(date +%Y%m%d_%H%M%S)
+  log_file="${LOG_ROOT:-$CB_ROOT/../../logs}/contrabass/delete/cb_delete_all_${timestamp}.log"
+  mkdir -p "$(dirname "$log_file")"
+  cb_step_log_init "$log_file"
+  cb_step_log_open "$log_file"
+
+  echo "▶ 잔여 리소스 삭제 실행 중 — cb_delete_all.sh"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thick
+  fi
+  echo ""
+  if declare -f _cb_step_emit_kv_block >/dev/null 2>&1; then
+    CB_STEP_KV_NO_TRAILING_BLANK=1
+    _cb_step_emit_kv_block "📄 실행 정보" 20 \
+      "ids.env" "사용 안 함" \
+      "Name match" "$DELETE_NAME_MATCH" \
+      "Log File" "$log_file"
+    unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
+  else
+    printf '   %-20s : %s\n' "ids.env" "사용 안 함"
+    printf '   %-20s : %s\n' "Name match" "$DELETE_NAME_MATCH"
+    printf '   %-20s : %s\n' "Log File" "$log_file"
+  fi
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  echo ""
+
+  if ! refresh_delete_auth; then
+    ((fail++))
+    failed_steps+=("인증 갱신 실패")
+    _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+    return 1
+  fi
+
+  echo "🔎 삭제 후보 조회 진행 중"
+  collect_delete_candidates
+  echo ""
+  print_candidates
+  count=$(candidate_count)
+
+  if [[ "$count" -eq 0 ]]; then
+    echo "삭제 후보가 없습니다."
+    if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then
+      delete_remaining_project_cinder_resources
     fi
+    _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+    return 0
+  fi
 
-    ((set_index++))
-    echo "🔍 [세트 $set_index] 로드 중: $file"
+  if [[ "${CB_DELETE_ALL_DRY_RUN:-false}" == "true" ]]; then
+    echo "DRY RUN 모드: 삭제를 실행하지 않습니다."
+    _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (dry-run)"
+    return 0
+  fi
 
-    created_line=$(grep '^# Created at' "$file" | head -1)
-    if [[ -n "$created_line" ]]; then
-      echo "   ↪️ $created_line"
-    fi
+  if [[ "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" && "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
+    while true; do
+      echo ""
+      echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
+      echo ""
+      _cb_delete_all_opt_line 1 "모두 삭제"
+      _cb_delete_all_opt_line 2 "번호로 제외"
+      _cb_delete_all_opt_line c "취소"
+      echo ""
+      _cb_delete_all_prompt_read ex_choice
+      ex_choice="${ex_choice//[[:space:]]/}"
+      case "$ex_choice" in
+        1)
+          break
+          ;;
+        2)
+          while true; do
+            _cb_delete_all_prompt_read exclude_input "번호 > "
+            if [[ -n "$exclude_input" ]]; then
+              do_exclude=1
+              break 2
+            fi
+            echo "⚠️ 번호가 비어 있습니다. 다시 입력하세요."
+          done
+          ;;
+        c|C|cancel|CANCEL)
+          echo "사용자 취소: 삭제 작업을 취소하고 중단합니다."
+          _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
+          return 0
+          ;;
+        *)
+          if [[ -z "$ex_choice" ]]; then
+            echo "⚠️ 입력이 비어 있습니다. 1, 2 또는 c를 선택하세요."
+          else
+            echo "⚠️ 잘못된 입력입니다. 1, 2 또는 c를 선택하세요."
+          fi
+          ;;
+      esac
+    done
 
-    source "$file"
+    if [[ "$do_exclude" -eq 1 ]]; then
+      exclude_input="${exclude_input//,/ }"
+      exclude_indices=($exclude_input)
+      excluded=()
+      for ((i = 0; i < count; i++)); do
+        excluded[$i]=0
+      done
 
+      for idx in "${exclude_indices[@]}"; do
+        if [[ "$idx" =~ ^[0-9]+$ ]]; then
+          zero_idx=$((idx - 1))
+          if (( zero_idx >= 0 && zero_idx < count )); then
+            excluded[$zero_idx]=1
+            echo "➖ 제외 대상 등록: #${idx} [${candidate_labels[$zero_idx]}] ${candidate_names[$zero_idx]}"
+          else
+            echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
+          fi
+        else
+          echo "⚠️  숫자가 아닙니다: $idx"
+        fi
+      done
 
-    # 삭제 시도 함수 정의 (내부 함수)
-    delete_attempt() {
-      local name="$1"
-      local id="$2"
-      local url="$3"
-      local body="$4"
-      local should_delay="$5"  # 딜레이 여부를 결정하는 플래그
-      ((total++))
+      temp_labels=()
+      temp_ids=()
+      temp_names=()
+      temp_delete_urls=()
+      temp_payload_keys=()
+      temp_delays=()
+      temp_extras=()
 
-      # ID가 비어있거나 null이면 스킵
-      if [[ -z "$id" || "$id" == "null" ]]; then
-        ((success++))
-        echo "✅ $name ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
-        return
-      fi
+      router_ids=()
+      router_names=()
+      subnet_ids=()
+      subnet_names=()
+      static_port_ids=()
+      static_port_names=()
+      static_port_ips=()
 
-      # 존재 여부 확인
-      check=$(curl -s "${CURL_OPTS[@]}" -X GET "$url/$id")
-      
-      # 각 리소스 타입별로 다른 응답 구조 처리
-      if [[ "$name" == "Security Group" ]]; then
-        # Security Group은 배열 형태로 응답이 오므로 해당 ID가 배열에 있는지 확인
-        exists=$($JQ_CMD -r --arg target_id "$id" '.data[] | select(.id == $target_id) | .id // empty' <<<"$check" 2>/dev/null)
-      elif [[ "$name" == "Instance" ]]; then
-        exists=$($JQ_CMD -r '.data.server.id // .data.id // empty' <<<"$check" 2>/dev/null)
-      elif [[ "$name" == "Volume" ]]; then
-        exists=$($JQ_CMD -r '.data.volume.id // .data.id // empty' <<<"$check" 2>/dev/null)
-      elif [[ "$name" == "Keypair" ]]; then
-        # Keypair는 name으로 조회하므로 name이 응답에 있는지 확인
-        exists=$($JQ_CMD -r --arg target_name "$id" '.data[] | select(.name == $target_name) | .name // empty' <<<"$check" 2>/dev/null)
-      elif [[ "$name" == "Backup" ]]; then
-        exists=$($JQ_CMD -r '.data.backup.id // .data.id // empty' <<<"$check" 2>/dev/null)
-      else
-        exists=$($JQ_CMD -r '.data.id // empty' <<<"$check" 2>/dev/null)
-      fi
+      for ((i = 0; i < count; i++)); do
+        if [[ "${excluded[$i]}" -eq 0 ]]; then
+          temp_labels+=("${candidate_labels[$i]}")
+          temp_ids+=("${candidate_ids[$i]}")
+          temp_names+=("${candidate_names[$i]}")
+          temp_delete_urls+=("${candidate_delete_urls[$i]}")
+          temp_payload_keys+=("${candidate_payload_keys[$i]}")
+          temp_delays+=("${candidate_delays[$i]}")
+          temp_extras+=("${candidate_extras[$i]}")
 
-      if [[ -z "$exists" ]]; then
-        ((success++))
-        echo "✅ $name ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
-        return
-      fi
+          label="${candidate_labels[$i]}"
+          id="${candidate_ids[$i]}"
+          name="${candidate_names[$i]}"
+          extra="${candidate_extras[$i]}"
+          case "$label" in
+            라우터)
+              router_ids+=("$id")
+              router_names+=("$name")
+              ;;
+            "세그먼트 서브넷")
+              subnet_ids+=("$id")
+              subnet_names+=("$name")
+              ;;
+            "static 포트")
+              static_port_ids+=("$id")
+              static_port_names+=("$name")
+              static_port_ips+=("$extra")
+              ;;
+          esac
+        fi
+      done
 
-      # 삭제 요청 실행
-      echo "🗑️ $name 삭제 (세트 $set_index)"
-      resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" --data "$body")
-      rc=$($JQ_CMD -r '.returnCode // .returnMessage // empty' <<<"$resp")
-      succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
-      failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
-
-      # 결과 판단 및 요약
-      local deletion_success=false
-      if (( succ >= 1 && failc == 0 )); then
-        ((success++))
-        deletion_success=true
-        echo "→ 삭제 성공: successCount=$succ"
-        # Keypair 삭제 성공 시 PEM 파일도 삭제
-        [[ "$name" == "Keypair" ]] && rm -f "$CB_SCRIPT_ROOT/${id}.pem"
-      elif [[ "$rc" == "200" || "$rc" == "COMMON_OK" ]]; then
-        ((success++))
-        deletion_success=true
-        echo "→ 삭제 성공: returnCode=$rc"
-        # Keypair 삭제 성공 시 PEM 파일도 삭제
-        [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-      elif [[ -z "$rc" && $succ -eq -1 && $failc -eq -1 ]]; then
-        ((success++))
-        deletion_success=true
-        echo "→ 삭제 성공 (응답 구조 없음, 성공으로 간주)"
-        # Keypair 삭제 성공 시 PEM 파일도 삭제
-        [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-      else
-        ((fail++))
-        failed_steps+=("🗑️ $name 삭제 (세트 $set_index) - ID=$id")
-        echo "❌ 삭제 실패: returnCode=$rc, failedCount=$failc" >&2
-      fi
-
-      # 딜레이가 필요한 리소스이고 삭제가 성공했을 때만 딜레이 적용
-      if [[ "$should_delay" == "true" && "$deletion_success" == "true" ]]; then
-        local delay_time="${TIMEOUT_DELETE_SETTLE:-5}"
-        [[ "$name" == "Instance" ]] && delay_time="${TIMEOUT_DELETE_SETTLE_VM:-10}"
-        [[ "$name" == "Volume Snapshot" || "$name" == "Instance Volume Snapshot" ]] && \
-          delay_time="${TIMEOUT_DELETE_SETTLE_SNAP:-8}"
-        echo -n "⏳ ${name} 삭제 대기 중..."; sleep $delay_time; echo
-      fi
+      candidate_labels=("${temp_labels[@]}")
+      candidate_ids=("${temp_ids[@]}")
+      candidate_names=("${temp_names[@]}")
+      candidate_delete_urls=("${temp_delete_urls[@]}")
+      candidate_payload_keys=("${temp_payload_keys[@]}")
+      candidate_delays=("${temp_delays[@]}")
+      candidate_extras=("${temp_extras[@]}")
 
       echo ""
-    }
+      echo "✅ 리소스 삭제 목록 재구성 완료."
+      print_candidates
+      count=$(candidate_count)
 
-    # 조회 없이 바로 삭제하는 함수 (Keypair, Backup용)
-    delete_direct() {
-      local name="$1"
-      local id="$2"
-      local url="$3"
-      local body="$4"
-      
-      if [[ -n "$id" && "$id" != "null" ]]; then
-        ((total++))
-        echo "🗑️ $name 삭제 (세트 $set_index)"
-        resp=$(curl -s "${CURL_OPTS[@]}" -X DELETE "$url" --data "$body")
-        
-        rc=$($JQ_CMD -r '.returnCode // .returnMessage // empty' <<<"$resp")
-        succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
-        failc=$($JQ_CMD -r '.data.failedCount  // -1' <<<"$resp")
-
-        # 결과 판단 및 요약
-        if (( succ >= 1 && failc == 0 )); then
-          ((success++))
-          echo "→ 삭제 성공: successCount=$succ"
-          # Keypair 삭제 성공 시 PEM 파일도 삭제
-          [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-        elif [[ "$rc" == "200" || "$rc" == "COMMON_OK" ]]; then
-          ((success++))
-          echo "→ 삭제 성공: returnCode=$rc"
-          # Keypair 삭제 성공 시 PEM 파일도 삭제
-          [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-        elif [[ -z "$rc" && $succ -eq -1 && $failc -eq -1 ]]; then
-          ((success++))
-          echo "→ 삭제 성공 (응답 구조 없음, 성공으로 간주)"
-          # Keypair 삭제 성공 시 PEM 파일도 삭제
-          [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-        elif [[ "$rc" == "400" && $failc -eq 1 ]]; then
-          # 이미 삭제된 경우도 성공으로 간주
-          ((success++))
-          echo "→ 삭제 성공 (이미 삭제됨): returnCode=$rc"
-          # Keypair 삭제 성공 시 PEM 파일도 삭제
-          [[ "$name" == "Keypair" ]] && rm -f "./${id}.pem"
-        else
-          ((fail++))
-          failed_steps+=("🗑️ $name 삭제 (세트 $set_index) - ID=$id")
-          echo "❌ 삭제 실패: returnCode=$rc, failedCount=$failc" >&2
+      if [[ "$count" -eq 0 ]]; then
+        echo "제외 선택으로 인해 삭제 후보가 없습니다."
+        if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then
+          delete_remaining_project_cinder_resources
         fi
-        echo ""
-      else
-        ((total++))
-        ((success++))
-        echo "✅ $name ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
+        _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+        return 0
       fi
-    }
-
-    # 리소스 항목별 삭제 시도 (딜레이 포함)
-    delete_attempt "Instance" "$SERVER_ID" "$DOMAIN/compute/servers" "{\"serverIds\":[\"$SERVER_ID\"]}" "true"
-    delete_attempt "Subnet" "$SUBNET_ID" "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$SUBNET_ID\"]}" "true"
-    delete_attempt "Network" "$NETWORK_ID" "$DOMAIN/network/networks" "{\"networkIds\":[\"$NETWORK_ID\"]}" "true"
-    delete_attempt "Flavor" "$FLAVOR_ID" "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}" "false"
-    
-    # Keypair는 조회 없이 바로 삭제 시도 (cb_2_delete.sh와 동일)
-    if [[ -n "$KEYPAIR_NAME" && "$KEYPAIR_NAME" != "null" ]]; then
-      delete_direct "Keypair" "$KEYPAIR_NAME" "$DOMAIN/compute/keypairs" "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"
-    else
-      ((total++))
-      ((success++))
-      echo "✅ Keypair ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
     fi
-    delete_attempt "VolumeType" "$CUSTOMER_VOL_TYPE_ID" "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$CUSTOMER_VOL_TYPE_ID\"]}" "false"
-    delete_attempt "Router" "$ROUTER_ID" "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}" "false"
-    delete_attempt "Security Group" "$SG_ID" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}" "false"
-    
-    delete_attempt "Volume" "$VOL_ID" "$DOMAIN/block-storage/volumes" "{\"volumeIds\":[\"$VOL_ID\"]}" "true"
-    
-    # 일반 볼륨 스냅샷 삭제
-    if [[ -n "$VOLUME_SNAPSHOT_ID" && "$VOLUME_SNAPSHOT_ID" != "" ]]; then
-      delete_attempt "Volume Snapshot" "$VOLUME_SNAPSHOT_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$VOLUME_SNAPSHOT_ID\"]}" "true"
-    fi
-    
-    # 인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제
-    if [[ -n "$INSTANCE_VOLUME_SNAPSHOT_ID" && "$INSTANCE_VOLUME_SNAPSHOT_ID" != "" ]]; then
-      delete_attempt "Instance Volume Snapshot" "$INSTANCE_VOLUME_SNAPSHOT_ID" "$DOMAIN/block-storage/volumes/snapshots" "{\"snapshotIds\":[\"$INSTANCE_VOLUME_SNAPSHOT_ID\"]}" "true"
-    fi
-    
-    delete_attempt "Instance1 Volume" "$INSTANCE1_VOLUME_ID" "$DOMAIN/block-storage/volumes" "{\"volumeIds\":[\"$INSTANCE1_VOLUME_ID\"]}" "true"
-    
-    
-    # Backup은 조회와 삭제 API가 다를 수 있으므로 별도 처리
-    if [[ -n "$BACKUP_ID" && "$BACKUP_ID" != "null" ]]; then
-      delete_direct "Backup" "$BACKUP_ID" "$DOMAIN/block-storage/volumes/backups" "{\"backupIds\":[\"$BACKUP_ID\"]}"
-    else
-      ((total++))
-      ((success++))
-      echo "✅ Backup ID가 유효하지 않음 (이미 삭제되었거나 생성되지 않음)"
-    fi
-    echo "----------------------------------------------------------------------"
-  done
-
-  # 임시 블록 파일 제거
-  rm -f .env_block_*
-
-  # 최종 요약 출력
-  echo
-  
-  # 수행시간 계산
-  local script_end_time=$(date +%s)
-  local elapsed=$((script_end_time - script_start_time))
-  
-  # 수행시간을 시:분:초 형식으로 변환
-  local hours=$((elapsed / 3600))
-  local minutes=$(((elapsed % 3600) / 60))
-  local seconds=$((elapsed % 60))
-
-  echo "=🧹 Contrabass Full Resource Cleanup Summary ========================="
-  echo "Timestamp       : $(date '+%Y-%m-%d %H:%M:%S')"
-  printf "%-15s : %02d:%02d:%02d\n" "Elapsed Time" "$hours" "$minutes" "$seconds"
-  
-  if (( total > 0 )); then
-    success_rate=$(( success * 100 / total ))
-    total_line=$(printf "%-15s : %2d ( ** Success Rate: %d%%)" "Total" "$total" "$success_rate")
-  else
-    total_line=$(printf "%-15s : %2d" "Total" "$total")
   fi
-  echo "$total_line"
-  printf "%-15s : %2d\n" "Passed"      "$success"
-  printf "%-15s : %2d\n" "Failed"      "$fail"
 
-  if (( fail > 0 )); then
+  # [1] 모두 삭제면 확인 스킵; [2] 번호 제외 후에만 y/N
+  if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${do_exclude:-0}" -eq 1 ]]; then
+    local answer=""
+    _cb_delete_all_prompt_block "삭제 확인" \
+      "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
+    _cb_delete_all_opt_line y "삭제 실행"
+    _cb_delete_all_opt_line N "취소 (기본)"
     echo ""
-    echo "❌ Failed Items:"
-    for step in "${failed_steps[@]}"; do
-      echo " - $step"
-    done
+    _cb_delete_all_prompt_read answer
+    case "$answer" in
+      y|Y|yes|YES)
+        ;;
+      *)
+        echo "사용자 취소: 삭제를 실행하지 않습니다."
+        _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
+        return 0
+        ;;
+    esac
   fi
-  echo "======================================================================"
 
-  cb_step_log_restore_stdout
+  echo ""
+  echo "▶ 의존성 순서 기반 삭제 실행"
+  _cb_delete_all_try_batch "AT-DEL-ALL-001" "인스턴스" "$DOMAIN/compute/servers" "serverIds" 10
+  _cb_delete_all_try_batch "AT-DEL-ALL-002" "로드밸런서" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
+  _cb_delete_all_try_batch "AT-DEL-ALL-003" "인스턴스 스냅샷" "$DOMAIN/compute/images" "imageIds" 5
+  _cb_delete_all_try_batch "AT-DEL-ALL-004" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+  _cb_delete_all_try_backups "AT-DEL-ALL-005" "$DOMAIN/block-storage/volumes/backups" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-006" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+  _cb_delete_all_try_batch "AT-DEL-ALL-007" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+  _cb_delete_all_try_batch "AT-DEL-ALL-008" "이미지" "$DOMAIN/compute/images" "imageIds" 5
+  _cb_delete_all_try_batch "AT-DEL-ALL-009" "배치 그룹" "$DOMAIN/compute/server-groups" "serverGroupIds" 3
+  _cb_delete_all_try_static_routes "AT-DEL-ALL-010"
+  _cb_delete_all_try_router_interfaces "AT-DEL-ALL-011"
+  _cb_delete_all_try_batch "AT-DEL-ALL-012" "라우터" "$DOMAIN/network/routers" "routerIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-013" "static 포트" "$DOMAIN/network/ports" "portIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-014" "세그먼트 서브넷" "$DOMAIN/network/subnets" "subnetIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-015" "세그먼트" "$DOMAIN/network/networks" "networkIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-016" "볼륨 그룹" "$DOMAIN/block-storage/volume-groups" "volumeGroupIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-017" "볼륨 그룹 타입" "$DOMAIN/block-storage/volume-group-types" "volumeGroupTypeIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-018" "볼륨 타입" "$DOMAIN/block-storage/volumes/volume-type" "volumeTypeIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-019" "볼륨 QoS" "$DOMAIN/block-storage/volumes/volume-type-qos" "qosIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-020" "보안그룹" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "securityGroupIds" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-021" "키페어" "$DOMAIN/compute/keypairs" "keypairNames" 3
+  _cb_delete_all_try_batch "AT-DEL-ALL-022" "인스턴스 유형" "$DOMAIN/compute/flavors" "flavorIds" 3
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+
+  if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then
+    delete_remaining_project_cinder_resources
+  fi
+
+  _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+
+  if [[ "$fail" -eq 0 ]]; then
+    return 0
+  fi
+  return 1
 }
 
-# 메인 실행부 추가 (주석 처리 - cb_main.sh에서 호출)
-# script_start_time=$(date +%s)
-# delete_all_resources "$script_start_time"
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  delete_all_resources
+fi
