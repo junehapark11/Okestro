@@ -738,6 +738,10 @@ create_cinder_resources() {
       return 1
     fi
     local resp rc msg
+    local instance_name status flavor_id
+    local attached_ids vol_id vol_resp bootable
+    local _d_name _d_status _d_flavor _d_vol
+
     cb_step_safe_curl_into resp "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
@@ -747,13 +751,33 @@ create_cinder_resources() {
       return 1
     fi
 
-    local instance_name status flavor_id
     instance_name=$(safe_jq '.data.server.name' "$resp")
     status=$(safe_jq '.data.server.status' "$resp")
     flavor_id=$(safe_jq '.data.server.flavor.id' "$resp")
-    CINDER_VOLUME_ID=$(safe_jq '.data.server.osExtendedVolumesVolumesAttached[0].id' "$resp")
 
-    local _d_name="$instance_name" _d_status="$status" _d_flavor="$flavor_id" _d_vol="$CINDER_VOLUME_ID"
+    # attached [0]은 데이터 볼륨일 수 있음 → bootable=true 만 선택
+    CINDER_VOLUME_ID=""
+    attached_ids=$(safe_jq '
+      (.data.server.osExtendedVolumesVolumesAttached // [])
+      | map(.id // empty) | .[]
+    ' "$resp")
+    while IFS= read -r vol_id; do
+      [[ -z "$vol_id" || "$vol_id" == "null" ]] && continue
+      vol_resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vol_id" 2>/dev/null) || vol_resp=""
+      bootable=$(safe_jq '.data.volume.bootable // .bootable // empty' "$vol_resp")
+      bootable=$(printf '%s' "$bootable" | tr '[:upper:]' '[:lower:]')
+      if [[ "$bootable" == "true" || "$bootable" == "1" ]]; then
+        CINDER_VOLUME_ID="$vol_id"
+        break
+      fi
+    done <<< "$attached_ids"
+
+    if [[ -z "$CINDER_VOLUME_ID" || "$CINDER_VOLUME_ID" == "null" ]]; then
+      cb_step_fail_validate_here "부트 볼륨을 찾지 못함" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}"
+      return 1
+    fi
+
+    _d_name="$instance_name" _d_status="$status" _d_flavor="$flavor_id" _d_vol="$CINDER_VOLUME_ID"
     [[ -z "$_d_name" || "$_d_name" == "null" ]] && _d_name="-"
     [[ -z "$_d_status" || "$_d_status" == "null" ]] && _d_status="-"
     [[ -z "$_d_flavor" || "$_d_flavor" == "null" ]] && _d_flavor="-"
