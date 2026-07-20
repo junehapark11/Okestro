@@ -269,7 +269,6 @@ contrabass_main() {
         [[ $? -eq 100 ]] && return 100
         ;;
       26)
-        start_contrabass_token_daemon
         script_start_time=$(date +%s)
         delete_all_resources "$script_start_time"
         ;;

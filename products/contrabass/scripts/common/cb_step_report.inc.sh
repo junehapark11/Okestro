@@ -19,10 +19,13 @@ _cb_timeout_to_poll_attempts() {
 }
 
 # PASS/FAIL/SKIP 라벨용 "tc | automation_id | title" 문자열 생성
+# TC 없이 AT만 있을 때: CB_TRY_STEP_AT_ID 로 두 번째 슬롯 채움 (예: [26] AT-DEL-ALL)
 _cb_step_status_line_suffix() {
   local tc="$1" title="$2"
   local at="-"
-  if declare -F cb_tc_lookup_step >/dev/null 2>&1 && cb_tc_lookup_step "$tc" "$title" 2>/dev/null; then
+  if [[ "$tc" == "-" && -n "${CB_TRY_STEP_AT_ID:-}" ]]; then
+    at="$CB_TRY_STEP_AT_ID"
+  elif declare -F cb_tc_lookup_step >/dev/null 2>&1 && cb_tc_lookup_step "$tc" "$title" 2>/dev/null; then
     [[ -n "${CB_TC_LOOKUP_AT:-}" ]] && at="$CB_TC_LOOKUP_AT"
   fi
   printf '%s | %s | %s' "$tc" "$at" "$title"

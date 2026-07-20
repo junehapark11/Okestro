@@ -24,6 +24,11 @@ _cb_try_step_invoke_tc_report_hook() {
 _cb_try_step_header_label() {
   local tc="${1:--}"
   local title="${2:-}"
+  # TC 없이 AT만 지정 (예: [26] AT-DEL-ALL) — 헤더에 AT만 표시
+  if [[ "$tc" == "-" && -n "${CB_TRY_STEP_AT_ID:-}" ]]; then
+    printf '%s' "$CB_TRY_STEP_AT_ID"
+    return 0
+  fi
   if declare -F cb_tc_lookup_step >/dev/null 2>&1 && cb_tc_lookup_step "$tc" "$title" 2>/dev/null; then
     local at="${CB_TC_LOOKUP_AT:-}"
     if [[ -n "$at" ]]; then
@@ -106,7 +111,9 @@ try_step() {
       echo ""
     fi
     ((fail++))
-    if [[ "$tc_id" == "-" ]]; then
+    if [[ "$tc_id" == "-" && -n "${CB_TRY_STEP_AT_ID:-}" ]]; then
+      failed_steps+=("[${CB_TRY_STEP_AT_ID}] $step_title")
+    elif [[ "$tc_id" == "-" ]]; then
       failed_steps+=("$step_title")
     else
       failed_steps+=("[$tc_id] $step_title")
@@ -133,7 +140,9 @@ try_step() {
         echo ""
       fi
       ((fail++))
-      if [[ "$tc_id" == "-" ]]; then
+      if [[ "$tc_id" == "-" && -n "${CB_TRY_STEP_AT_ID:-}" ]]; then
+        failed_steps+=("[${CB_TRY_STEP_AT_ID}] $step_title")
+      elif [[ "$tc_id" == "-" ]]; then
         failed_steps+=("$step_title")
       else
         failed_steps+=("[$tc_id] $step_title")
@@ -161,7 +170,9 @@ try_step() {
     _cb_try_step_st=0
   else
     ((fail++))
-    if [[ "$tc_id" == "-" ]]; then
+    if [[ "$tc_id" == "-" && -n "${CB_TRY_STEP_AT_ID:-}" ]]; then
+      failed_steps+=("[${CB_TRY_STEP_AT_ID}] $step_title")
+    elif [[ "$tc_id" == "-" ]]; then
       failed_steps+=("$step_title")
     else
       failed_steps+=("[$tc_id] $step_title")

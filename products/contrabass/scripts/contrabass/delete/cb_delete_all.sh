@@ -44,24 +44,38 @@ _cb_delete_all_in_try_step() {
 }
 
 # 대화형 프롬프트 크롬 — 메인 메뉴와 동일한 📍 / [키] / Select > 양식
+# tee(stdout 비-TTY) 시 /dev/tty에도 동기 출력해 번호 프롬프트보다 안내가 먼저 보이게 함
+_cb_delete_all_ui_echo() {
+  # tee 모드: stdout에 쓰면 화면에 한 번 + tty에 또 한 번 → 이중 출력.
+  # 화면은 /dev/tty만, 로그는 CB_STEP_LOG_FILE append만.
+  if [[ ! -t 1 && -w /dev/tty ]]; then
+    echo -e "$@" >/dev/tty
+    if [[ -n "${CB_STEP_LOG_FILE:-}" ]]; then
+      echo -e "$@" >> "$CB_STEP_LOG_FILE"
+    fi
+  else
+    echo -e "$@"
+  fi
+}
+
 _cb_delete_all_prompt_block() {
   local screen="$1"
   shift
   local line
-  echo ""
-  echo "📍 잔여 리소스 삭제 ｜ $screen"
-  echo ""
+  _cb_delete_all_ui_echo ""
+  _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ $screen"
+  _cb_delete_all_ui_echo ""
   for line in "$@"; do
-    echo -e "$line"
+    _cb_delete_all_ui_echo "$line"
   done
-  echo ""
+  _cb_delete_all_ui_echo ""
 }
 
 _cb_delete_all_opt_line() {
   local key="$1"
   local label="$2"
   : "${CYAN:=}" "${NC:=}"
-  echo -e "  ${CYAN}[${key}]${NC} ${label}"
+  _cb_delete_all_ui_echo "  ${CYAN}[${key}]${NC} ${label}"
 }
 
 _cb_delete_all_prompt_read() {
@@ -78,6 +92,29 @@ _cb_delete_all_prompt_read() {
 }
 
 # 후보가 있을 때만 try_step으로 배치 삭제
+# AT를 TC 슬롯이 아닌 automation_id 슬롯에 두기 위한 try_step 래퍼
+_cb_delete_all_try_step() {
+  local at_id="$1" step_title="$2"
+  shift 2
+  export CB_TRY_STEP_AT_ID="$at_id"
+  try_step "-" "$step_title" "$@"
+  local rc=$?
+  unset CB_TRY_STEP_AT_ID
+  return $rc
+}
+
+# 삭제 후보 없음 SKIP (현재 try_batch는 후보 [] 시 침묵; 호환용으로 유지)
+_cb_delete_all_skip_no_candidates() {
+  local label="$1"
+  if declare -f cb_step_skip_here >/dev/null 2>&1; then
+    cb_step_skip_here "Cause" "삭제 후보 없음" "Action" "삭제 생략"
+  else
+    export CB_TRY_STEP_IS_SKIP=1
+    echo "⚠️ SKIP | - | ${CB_TRY_STEP_AT_ID:--} | ${CB_TRY_STEP_TITLE:-${label} 삭제}"
+  fi
+  return 0
+}
+
 _cb_delete_all_try_batch() {
   local at_id="${1:--}"
   local label="$2"
@@ -87,16 +124,17 @@ _cb_delete_all_try_batch() {
   local ids_json
 
   ids_json=$(json_array_for_indices "$label" "$payload_key")
+  # 후보 없음 → AT/SKIP 출력 없이 침묵 (라우터 전처리와 동일)
   [[ "$ids_json" == "[]" ]] && return 0
 
   if declare -f try_step >/dev/null 2>&1; then
-    try_step "$at_id" "${label} 삭제" delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+    _cb_delete_all_try_step "$at_id" "${label} 삭제" delete_batch "$label" "$delete_url" "$payload_key" "$delay"
   else
     delete_batch "$label" "$delete_url" "$payload_key" "$delay"
   fi
 }
 
-# 볼륨 백업 후보가 있을 때만 try_step 1회
+# 볼륨 백업 — 후보 있을 때만 try_step 1회
 _cb_delete_all_try_backups() {
   local at_id="${1:--}"
   local delete_url="$2"
@@ -107,7 +145,7 @@ _cb_delete_all_try_backups() {
   [[ "$ids_json" == "[]" ]] && return 0
 
   if declare -f try_step >/dev/null 2>&1; then
-    try_step "$at_id" "볼륨 백업 삭제" delete_backups_children_first "$delete_url" "$delay"
+    _cb_delete_all_try_step "$at_id" "볼륨 백업 삭제" delete_backups_children_first "$delete_url" "$delay"
   else
     delete_backups_children_first "$delete_url" "$delay"
   fi
@@ -251,9 +289,7 @@ _cb_delete_all_emit_batch_result_kv() {
 
   _cb_delete_all_build_pass_pairs "$count" "$code" "$note" "$targets" "$http"
   if declare -f _cb_step_emit_kv_block >/dev/null 2>&1; then
-    CB_STEP_KV_NO_TRAILING_BLANK=1
     _cb_step_emit_kv_block "📄 삭제 결과" 20 "${_CB_DELETE_ALL_RESULT_PAIRS[@]}"
-    unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
   else
     echo "📄 삭제 결과"
     local i=0
@@ -261,6 +297,7 @@ _cb_delete_all_emit_batch_result_kv() {
       printf '   %-20s : %s\n' "${_CB_DELETE_ALL_RESULT_PAIRS[$i]}" "${_CB_DELETE_ALL_RESULT_PAIRS[$((i + 1))]}"
       i=$((i + 2))
     done
+    echo ""
   fi
 }
 
@@ -275,12 +312,36 @@ _cb_delete_all_emit_batch_pass_line() {
   [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]] && return 0
 
   if declare -f cb_step_pass >/dev/null 2>&1; then
-    CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
     cb_step_pass "$tc" "$title"
   else
-    echo "✅ PASS | $tc | - | $title"
+    echo ""
+    echo "✅ PASS | - | ${CB_TRY_STEP_AT_ID:--} | $title"
   fi
   _cb_delete_all_emit_targets_list "$targets" "$count"
+}
+
+# 배치 실패 메시지 추출 — common _cb_step_batch_message 우선 (errorMessageList[0] 등)
+# HTML 원문은 콘솔 Message KV로 출력하지 않음
+_cb_delete_all_extract_batch_err_msg() {
+  local resp="${1:-}"
+  if declare -f _cb_step_batch_message >/dev/null 2>&1; then
+    _cb_step_batch_message "$resp"
+    return 0
+  fi
+  $JQ_CMD -r '.data.errorMessageList[0] // .data.message // .returnMessage // .message // empty' \
+    <<<"$resp" 2>/dev/null || echo ""
+}
+
+# Cause용 짧은 실패 코드 (COMMON_* 등). HTML·개행은 제외
+_cb_delete_all_short_fail_code() {
+  local resp="${1:-}"
+  local code
+  code=$($JQ_CMD -r '.data.message // .returnMessage // empty' <<<"$resp" 2>/dev/null || echo "")
+  [[ "$code" == "null" ]] && code=""
+  if [[ "$code" == *"<"* || "$code" == *$'\n'* ]]; then
+    code=""
+  fi
+  printf '%s' "$code"
 }
 
 # 배치/단건 삭제 화면 결과 — pass=KV+PASS, fail=FAIL
@@ -305,6 +366,7 @@ _cb_delete_all_emit_batch_outcome() {
     _cb_delete_all_emit_batch_result_kv "$label" "$count" "$code" "$note" "$targets" "$http"
     _cb_delete_all_emit_batch_pass_line "$label" "$count" "$targets"
   else
+    # Message KV 없음: errorMessageList HTML 원문은 콘솔 출력에서 제외
     export CB_STEP_LAST_FAIL_NOTE="${note:-삭제 실패}"
     [[ -n "$http" && "$http" != "?" ]] && pairs+=("HTTP" "$http")
     pairs+=("Count" "$count")
@@ -312,7 +374,7 @@ _cb_delete_all_emit_batch_outcome() {
     if declare -f cb_step_fail_reason >/dev/null 2>&1; then
       cb_step_fail_reason "$tc" "$title" "${note:-삭제 실패}" "${pairs[@]}"
     else
-      echo "❌ FAIL | $tc | - | $title"
+      echo "❌ FAIL | - | ${CB_TRY_STEP_AT_ID:--} | $title"
     fi
     _cb_delete_all_emit_targets_list "$targets" "$count"
   fi
@@ -1043,38 +1105,6 @@ delete_backups_children_first() {
   return 1
 }
 
-# 로컬 집계용 삭제 결과 요약 (Cinder 잔여 전체/선택)
-_cb_delete_all_emit_local_delete_summary() {
-  local ok="$1"
-  local ng="$2"
-  shift 2
-
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  if declare -f _cb_step_emit_kv_block >/dev/null 2>&1; then
-    CB_STEP_KV_NO_TRAILING_BLANK=1
-    _cb_step_emit_kv_block "📄 삭제 결과" 20 \
-      "PASS" "$ok" \
-      "FAIL" "$ng"
-    unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
-  else
-    printf '   %-20s : %s\n' "PASS" "$ok"
-    printf '   %-20s : %s\n' "FAIL" "$ng"
-  fi
-  if [[ $# -gt 0 ]]; then
-    echo "❌ 실패 항목:"
-    local fs
-    for fs in "$@"; do
-      echo "   - $fs"
-    done
-  fi
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  echo ""
-}
-
 # 삭제 후보 목록 출력
 print_candidates() {
   local i count
@@ -1215,7 +1245,7 @@ delete_batch() {
   local delay="${4:-3}"
   local ids_json payload resp code succ failc item_count
   local targets_list="" i line is_async=0
-  local targets_joined msg err_msg="" reason_part
+  local targets_joined msg err_msg="" short_code="" reason_part
   local actual_fail actual_succ
   local outcome="" outcome_note="" outcome_code=""
   local delete_http=""
@@ -1293,7 +1323,8 @@ delete_batch() {
       code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp")
       succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp")
       failc=$($JQ_CMD -r '.data.failedCount // -1' <<<"$resp")
-      err_msg=$($JQ_CMD -r '.returnMessage // empty' <<<"$resp" 2>/dev/null || echo "")
+      err_msg=$(_cb_delete_all_extract_batch_err_msg "$resp")
+      short_code=$(_cb_delete_all_short_fail_code "$resp")
 
       if (( succ >= 1 && failc == 0 )) || [[ "$code" == "200" || "$code" == "COMMON_OK" ]]; then
         outcome=pass
@@ -1315,8 +1346,8 @@ delete_batch() {
 
         targets_joined=$(get_failed_targets_joined "$label" "$payload_key" "$resp")
         reason_part=""
-        if [[ -n "$err_msg" ]]; then
-          reason_part=" [사유: $err_msg]"
+        if [[ -n "$short_code" ]]; then
+          reason_part=" [사유: $short_code]"
         fi
         if [[ -n "$targets_joined" ]]; then
           msg="$label 삭제$reason_part [code=$code, failed=$failc]"$'\n'"    대상 자원:"$'\n'"$targets_joined"
@@ -1328,7 +1359,8 @@ delete_batch() {
         fi
         outcome=fail
         outcome_code="$code"
-        outcome_note="재시도 후 실패${err_msg:+ ($err_msg)}"
+        # Cause는 간결 요약만 (HTML errorMessageList 원문은 콘솔 Message로 출력하지 않음)
+        outcome_note="재시도 후 실패${short_code:+ ($short_code)}"
         targets_list="${targets_joined:-$targets_list}"
         export CB_STEP_LAST_FAIL_NOTE="$outcome_note"
       fi
@@ -1346,11 +1378,12 @@ delete_batch() {
         _cb_delete_all_bump_counters fail "$item_count"
       fi
 
-      err_msg=$($JQ_CMD -r '.returnMessage // empty' <<<"$resp" 2>/dev/null || echo "")
+      err_msg=$(_cb_delete_all_extract_batch_err_msg "$resp")
+      short_code=$(_cb_delete_all_short_fail_code "$resp")
       targets_joined=$(get_failed_targets_joined "$label" "$payload_key" "$resp")
       reason_part=""
-      if [[ -n "$err_msg" ]]; then
-        reason_part=" [사유: $err_msg]"
+      if [[ -n "$short_code" ]]; then
+        reason_part=" [사유: $short_code]"
       fi
       if [[ -n "$targets_joined" ]]; then
         msg="$label 삭제$reason_part [code=$code, failed=$failc]"$'\n'"    대상 자원:"$'\n'"$targets_joined"
@@ -1362,7 +1395,8 @@ delete_batch() {
       fi
       outcome=fail
       outcome_code="$code"
-      outcome_note="삭제 실패${err_msg:+ ($err_msg)}"
+      # Cause는 간결 요약만 (HTML errorMessageList 원문은 콘솔 Message로 출력하지 않음)
+      outcome_note="삭제 실패${short_code:+ ($short_code)}"
       targets_list="${targets_joined:-$targets_list}"
       export CB_STEP_LAST_FAIL_NOTE="$outcome_note"
     fi
@@ -1374,6 +1408,10 @@ delete_batch() {
       echo "❌ $label 삭제 실패: ${outcome_note:-}"
       [[ -n "$targets_list" ]] && echo "대상: $targets_list"
       echo "returnCode=${code:-} HTTP=${SAFE_CURL_HTTP_CODE:-}"
+      # 상세 원문(HTML 가능)은 파일 로그에만 남김 — 콘솔 Message KV 아님
+      if [[ -n "$err_msg" && "$err_msg" != "$short_code" ]]; then
+        echo "detail=${err_msg}"
+      fi
       echo ""
     } >> "$log_file" 2>/dev/null || true
     _cb_delete_all_emit_batch_outcome fail "$label" "$item_count" "$outcome_code" "$outcome_note" "$targets_list"
@@ -1572,7 +1610,7 @@ _cb_delete_all_try_static_routes() {
   local at_id="${1:--}"
   [[ ${#router_ids[@]} -eq 0 || ${#static_port_ips[@]} -eq 0 ]] && return 0
   if declare -f try_step >/dev/null 2>&1; then
-    try_step "$at_id" "라우터 정적경로 제거" remove_static_routes
+    _cb_delete_all_try_step "$at_id" "라우터 정적경로 제거" remove_static_routes
   else
     remove_static_routes
   fi
@@ -1582,7 +1620,7 @@ _cb_delete_all_try_router_interfaces() {
   local at_id="${1:--}"
   [[ ${#router_ids[@]} -eq 0 || ${#subnet_ids[@]} -eq 0 ]] && return 0
   if declare -f try_step >/dev/null 2>&1; then
-    try_step "$at_id" "라우터 인터페이스 제거" remove_router_interfaces
+    _cb_delete_all_try_step "$at_id" "라우터 인터페이스 제거" remove_router_interfaces
   else
     remove_router_interfaces
   fi
@@ -1679,6 +1717,7 @@ delete_remaining_project_cinder_resources() {
   # match 매개변수를 빈 값 ""로 주어 이름 필터 없이 해당 프로젝트 ID로만 전체 조회
   collect_by_name "볼륨 백업 스케줄" "$(list_url "$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3 "id" ""
   collect_backups_with_incremental_dependents "$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/backups" 3 ""
+  collect_by_name "볼륨 스냅샷" "$(list_url "$DOMAIN/block-storage/volumes/snapshots?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8 "id" ""
   collect_by_name "볼륨" "$(list_url "$DOMAIN/block-storage/volumes?projectId=$PROJECT_ID")" "$DOMAIN/block-storage/volumes" "volumeIds" 5 "id" ""
   echo ""
 
@@ -1742,18 +1781,11 @@ delete_remaining_project_cinder_resources() {
     1|a|A|all|ALL)
       echo ""
       echo "🧹 남은 Cinder 자원 전체 삭제를 시작합니다..."
-      # 글로벌 total/success/fail 오염 방지용 로컬 섀도잉
-      local total=0
-      local success=0
-      local fail=0
-      local skip=0
-      local failed_steps=()
 
       _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
       _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
-      _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
-
-      _cb_delete_all_emit_local_delete_summary "$success" "$fail" "${failed_steps[@]}"
+      _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+      _cb_delete_all_try_batch "AT-DEL-ALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
       ;;
     2|s|S|select|SELECT)
       _cb_delete_all_prompt_block "삭제할 번호 선택" \
@@ -1816,18 +1848,11 @@ delete_remaining_project_cinder_resources() {
 
           echo ""
           echo "🧹 선택한 남은 Cinder 자원 삭제를 시작합니다..."
-          # 글로벌 total/success/fail 오염 방지용 로컬 섀도잉
-          local total=0
-          local success=0
-          local fail=0
-          local skip=0
-          local failed_steps=()
 
           _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
           _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
-          _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
-
-          _cb_delete_all_emit_local_delete_summary "$success" "$fail" "${failed_steps[@]}"
+          _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+          _cb_delete_all_try_batch "AT-DEL-ALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
         fi
       else
         echo "입력이 비어 있어 삭제를 취소합니다."
