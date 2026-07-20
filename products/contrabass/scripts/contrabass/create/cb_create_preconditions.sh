@@ -24,7 +24,7 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# try_step 20단계(리소스 생성)·로그·ids.contrabass.env 단계별 갱신
+# try_step 21단계(리소스 생성)·로그·ids.contrabass.env 단계별 갱신
 create_preconditions() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
@@ -168,7 +168,43 @@ create_preconditions() {
     return 0
   }
 
-  # 4. INT-CON-005 — 마이그레이션용 인스턴스 유형 생성
+  # 4. INT-CON-005 — 네트워크 qos 설정 (기본 인스턴스 유형 extraSpecs)
+  set_flavor_network_qos() {
+    local tc="${CB_TRY_STEP_TC_ID:-}"
+    local title="${CB_TRY_STEP_TITLE:-네트워크 qos 설정}"
+    local resp rc msg
+    if [[ -z "${FLAVOR_ID:-}" || "$FLAVOR_ID" == "null" ]]; then
+      cb_step_fail_validate "$tc" "$title" "FLAVOR_ID 없음" "인스턴스 유형 생성 단계를 먼저 완료하세요."
+      return 1
+    fi
+    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/flavors/${FLAVOR_ID}/metadata" -d '{
+      "extraSpecs": {
+        "quota:vif_inbound_average": 2048,
+        "quota:vif_inbound_burst": 4096,
+        "quota:vif_inbound_peak": 8192,
+        "quota:vif_outbound_burst": 2048,
+        "quota:vif_outbound_average": 4096,
+        "quota:vif_outbound_peak": 8192
+      }
+    }'; then
+      cb_step_fail_after_safe_curl "$resp"
+      return 1
+    fi
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      return 1
+    fi
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Flavor Name" "${FLAVOR_NAME:--}" "Flavor ID" "$FLAVOR_ID" \
+      "vif_inbound_average" "2048" "vif_inbound_burst" "4096" "vif_inbound_peak" "8192" \
+      "vif_outbound_average" "4096" "vif_outbound_burst" "2048" "vif_outbound_peak" "8192" \
+      "Result" "네트워크 QoS extraSpecs 적용 완료"
+    return 0
+  }
+
+  # 5. INT-CON-005 — 마이그레이션용 인스턴스 유형 생성
   create_migration_flavor() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Migration Flavor 생성}"
@@ -197,7 +233,7 @@ create_preconditions() {
     return 0
   }
 
-  # 5. INT-CON-005 — 무중단 인스턴스용 인스턴스 유형 생성
+  # 6. INT-CON-005 — 무중단 인스턴스용 인스턴스 유형 생성
   create_nonstop_flavor() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Non-Stop Flavor 생성}"
@@ -226,7 +262,7 @@ create_preconditions() {
     return 0
   }
 
-  # 6. INT-CON-006 — DHCP 네트워크 생성
+  # 7. INT-CON-006 — DHCP 네트워크 생성
   create_dhcp_network() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-DHCP Network 생성}"
@@ -263,7 +299,7 @@ create_preconditions() {
     return 0
   }
 
-  # 7. INT-CON-006 — STATIC 네트워크 생성
+  # 8. INT-CON-006 — STATIC 네트워크 생성
   create_static_network() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-STATIC Network 생성}"
@@ -300,7 +336,7 @@ create_preconditions() {
     return 0
   }
 
-  # 8. INT-CON-012 — DHCP 서브넷 생성
+  # 9. INT-CON-006 — DHCP 서브넷 생성
   create_dhcp_subnet() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-DHCP Subnet 생성}"
@@ -341,7 +377,7 @@ create_preconditions() {
     return 0
   }
 
-  # 9. INT-CON-013 — STATIC 서브넷 생성
+  # 10. INT-CON-006 — STATIC 서브넷 생성
   create_static_subnet() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-STATIC Subnet 생성}"
@@ -382,7 +418,7 @@ create_preconditions() {
     return 0
   }
 
-  # 10. INT-CON-013 — 보안 그룹 생성
+  # 11. INT-CON-013 — 보안 그룹 생성
   create_security_group() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Security Group 생성}"
@@ -415,7 +451,7 @@ create_preconditions() {
     return 0
   }
 
-  # 11. INT-CON-013 — 보안 그룹 규칙 추가1 (TCP)
+  # 12. INT-CON-013 — 보안 그룹 규칙 추가1 (TCP)
   create_security_group_rules() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Security Group Rules 추가 (TCP)}"
@@ -475,7 +511,7 @@ create_preconditions() {
     return 1
   }
 
-  # 12. INT-CON-032 — 라우터 생성
+  # 13. INT-CON-032 — 라우터 생성
   create_router() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Router 생성}"
@@ -510,7 +546,7 @@ create_preconditions() {
     return 0
   }
 
-  # 13. INT-CON-032 — DHCP 서브넷을 라우터에 연결
+  # 14. INT-CON-032 — DHCP 서브넷을 라우터에 연결
   connect_dhcp_subnet_to_router() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-DHCP 서브넷을 라우터에 연결}"
@@ -534,7 +570,7 @@ create_preconditions() {
     return 0
   }
 
-  # 14. INT-CON-032 — STATIC 서브넷을 라우터에 연결
+  # 15. INT-CON-032 — STATIC 서브넷을 라우터에 연결
   connect_static_subnet_to_router() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-STATIC 서브넷을 라우터에 연결}"
@@ -558,7 +594,7 @@ create_preconditions() {
     return 0
   }
 
-  # 15. INT-CON-015 — STATIC Port 생성
+  # 16. INT-CON-015 — STATIC Port 생성
   create_static_port() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-STATIC Port 생성}"
@@ -599,7 +635,7 @@ create_preconditions() {
     return 0
   }
 
-  # 16. INT-CON-022 — 추가 STATIC 포트 생성
+  # 17. INT-CON-022 — 추가 STATIC 포트 생성
   create_additional_static_port() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-추가 STATIC Port 생성}"
@@ -638,7 +674,7 @@ create_preconditions() {
     return 0
   }
 
-  # 17. INT-CON-033 — STATIC 포트 IP 기반 Static Route 추가
+  # 18. INT-CON-033 — STATIC 포트 IP 기반 Static Route 추가
   add_static_route_to_router() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Static Route 추가}"
@@ -675,7 +711,7 @@ create_preconditions() {
     return 1
   }
 
-  # 18. INT-CON-037 — 볼륨 그룹 타입 생성
+  # 19. INT-CON-037 — 볼륨 그룹 타입 생성
   create_volume_group_type() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Volume Group Type 생성}"
@@ -708,7 +744,7 @@ create_preconditions() {
     return 0
   }
 
-  # 19. INT-CON-037 — 볼륨 그룹 생성
+  # 20. INT-CON-037 — 볼륨 그룹 생성
   create_volume_group() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Volume Group 생성}"
@@ -743,7 +779,7 @@ create_preconditions() {
     return 0
   }
 
-  # 20. INT-CON-016 — 이미지 메타데이터 추가 (QEMU 활성화)
+  # 21. INT-CON-016 — 이미지 메타데이터 추가 (QEMU 활성화)
   add_image_metadata() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-이미지 메타데이터 추가 (qemu 활성화)}"
@@ -774,13 +810,14 @@ create_preconditions() {
     return 1
   }
 
-  # try_step 순서 변경 금지 — 위 함수 정의·주석과 동일한 호출 순서 (1–20)
+  # try_step 순서 변경 금지 — 위 함수 정의·주석과 동일한 호출 순서 (1–21)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }사전조건 리소스 생성 실행 중 — cb_create_preconditions.sh"
   ui_divider thick
   echo ""
   try_step "INT-CON-007" "볼륨 타입 생성" create_volume_type
   try_step "INT-CON-011" "키페어 생성" create_keypair
   try_step "INT-CON-005" "인스턴스 유형 생성" create_flavor
+  try_step "INT-CON-005" "네트워크 qos 설정" set_flavor_network_qos
   try_step "INT-CON-005" "마이그레이션용 인스턴스 유형 생성" create_migration_flavor
   try_step "INT-CON-005" "무중단 인스턴스용 인스턴스 유형 생성" create_nonstop_flavor
   try_step "INT-CON-006" "DHCP 네트워크 생성" create_dhcp_network
