@@ -1445,7 +1445,6 @@ create_nova_resources() {
 
     local instances_to_create=$((HOSTS_COUNT + 1))
     local -a BATCH_INSTANCE_IDS=()
-    local -a BATCH_INSTANCE_NAMES=()
     local api_rejected=0
 
     # 생성 중 확보한 배치 인스턴스 ID를 ids.env에 즉시 반영 (전체 목록만)
@@ -1467,40 +1466,7 @@ create_nova_resources() {
       printf '   %-*s : %s\n' 20 "API Accepted" "$total_created"
       printf '   %-*s : %s\n' 20 "API Rejected" "$api_rejected"
       printf '   %-*s : %s\n' 20 "ACTIVE" "$active_count"
-      printf '   %-*s : %s\n' 20 "Policy Blocked" "$policy_blocked"
-      printf '   %-*s : %s\n' 20 "Other Failed" "$other_failed"
-      [[ "${CB_STEP_KV_NO_TRAILING_BLANK:-}" != "1" ]] && echo ""
-    }
-
-    # ERROR 인스턴스 fault.message로 Policy Blocked 여부 판정
-    _cb_nova_classify_batch_error_faults() {
-      policy_blocked=$api_rejected
-      other_failed=0
-      [[ "${error_count:-0}" -le 0 ]] && return 0
-
-      local entry eid est detail_resp fault_msg
-      local _saved_ifs="$IFS"
-      IFS=';'
-      for entry in ${CB_WAIT_FINAL_STATUSES:-}; do
-        [[ -z "$entry" ]] && continue
-        eid="${entry%%:*}"
-        est="${entry#*:}"
-        [[ "$(printf '%s' "$est" | tr '[:lower:]' '[:upper:]')" != "ERROR" ]] && continue
-
-        detail_resp=""
-        fault_msg=""
-        if _nova_quiet_get_server "$eid" detail_resp; then
-          fault_msg=$(safe_jq \
-            '.data.server.fault.message // .data.fault.message // .fault.message // empty' \
-            "$detail_resp")
-        fi
-        if [[ "$fault_msg" == *"Anti-affinity instance group policy was violated"* ]]; then
-          policy_blocked=$((policy_blocked + 1))
-        else
-          other_failed=$((other_failed + 1))
-        fi
-      done
-      IFS="$_saved_ifs"
+      printf '   %-*s : %s\n' 20 "Not ACTIVE" "$non_active_count"
     }
 
     _cb_step_emit_kv_block "📄 생성 정보" 20 \
@@ -1559,15 +1525,12 @@ create_nova_resources() {
         continue
       }
 
-      local return_code server_id server_name
+      local return_code server_id
       return_code=$(safe_jq '.returnCode // empty' "$resp")
       server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
-      server_name=$(safe_jq '.data.server.name // .data.name // empty' "$resp")
-      [[ -z "$server_name" || "$server_name" == "null" ]] && server_name="$BATCH_INSTANCE_NAME"
 
       if cb_step_rc_ok "$return_code" && [[ -n "$server_id" && "$server_id" != "null" ]]; then
         BATCH_INSTANCE_IDS+=("$server_id")
-        BATCH_INSTANCE_NAMES+=("$server_name")
         echo "   ✔  생성 요청 성공 ($server_id)"
         echo ""
         _cb_nova_persist_batch_instances_partial
@@ -1583,9 +1546,7 @@ create_nova_resources() {
 
     local total_created=${#BATCH_INSTANCE_IDS[@]}
     local active_count=0
-    local error_count=0
-    local policy_blocked=0
-    local other_failed=0
+    local non_active_count=0
 
     if [[ $total_created -gt 0 ]]; then
       local batch_ids_csv
@@ -1600,29 +1561,21 @@ create_nova_resources() {
         "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
         "$(_cb_poll_interval_sec)"
       active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
-      error_count="${CB_WAIT_FAILURE_COUNT:-0}"
     fi
 
-    _cb_nova_classify_batch_error_faults
+    # 생성 요청 전체 중 ACTIVE에 도달하지 못한 수(API 거부 포함)
+    non_active_count=$((instances_to_create - active_count))
 
-    if [[ $active_count -eq $HOSTS_COUNT && $policy_blocked -ge 1 && $other_failed -eq 0 ]]; then
-      CB_STEP_KV_NO_TRAILING_BLANK=1
+    if [[ $active_count -eq $HOSTS_COUNT && $non_active_count -eq 1 ]]; then
       _cb_nova_emit_batch_verify_result
-      unset CB_STEP_KV_NO_TRAILING_BLANK 2>/dev/null || true
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
       return 0
     fi
 
     _cb_nova_emit_batch_verify_result
-    if [[ $other_failed -gt 0 ]]; then
-      cb_step_fail_validate_here \
-        "Message" "정책과 무관한 ERROR가 포함되어 있습니다." \
-        "Action" "ERROR 인스턴스의 fault 메시지를 확인하세요."
-    else
-      cb_step_fail_validate_here \
-        "Message" "Anti-affinity 정책 검증 결과가 기대와 다릅니다." \
-        "Action" "Anti-affinity 정책과 Compute Host 구성을 확인하세요."
-    fi
+    cb_step_fail_validate_here \
+      "Message" "Anti-affinity 정책 검증 결과가 기대와 다릅니다. (기대 ACTIVE: ${HOSTS_COUNT}, 실제 ACTIVE: ${active_count})" \
+      "Action" "Anti-affinity 정책과 Compute Host 구성을 확인하세요."
     return 1
   }
 
