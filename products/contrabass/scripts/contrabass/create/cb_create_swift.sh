@@ -137,75 +137,37 @@ create_swift_resources() {
   # 백업 status가 available 될 때까지 폴링
   _swift_poll_backup_until_available() {
     local backup_id="$1" backup_name="${2:-${SWIFT_BACKUP_NAME:-}}"
-    local max_attempts interval max_sec
-    interval="$(_cb_poll_interval_sec)"
-    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
-    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-    local status="" _i elapsed=0
-    local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-
-    echo "⏳ ${CB_TRY_STEP_TITLE:-볼륨 백업 available 대기} (max ${max_sec}s)"
-    printf '   %-*s : %s\n' "$lw" "Backup Name" "${backup_name:-?}"
-
-    cb_step_poll_progress_init "$max_sec"
-    for (( _i = 1; _i <= max_attempts; _i++ )); do
-      sleep "$interval"
-      elapsed=$((_i * interval))
-      _swift_get_backup_status "$backup_id"
-      status="${_CB_STEP_POLL_STATUS:-}"
-      cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
-
-      if [[ "$status" == "available" ]]; then
-        _cb_step_emit_poll_target_reached "available" "$elapsed"
-        _cb_step_poll_maybe_sync_curl_auth 1 || true
-        cb_step_pass_here
-        return 0
-      fi
-      if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
-        cb_step_fail_validate_here "볼륨 백업 오류 상태: $status"
-        return 1
-      fi
-    done
-
-    cb_step_fail_validate_here "available 상태 대기 실패 (마지막 상태: ${status:-?}, ${max_sec}초 타임아웃)"
-    return 1
+    cb_step_poll_resource \
+      --fetch _swift_get_backup_status --id "$backup_id" --name "$backup_name" \
+      --want available \
+      --error-list "error error_deleting" \
+      --title "${CB_TRY_STEP_TITLE:-볼륨 백업 available 대기}" \
+      --max "${TIMEOUT_VOLUME_ACTIVE:-600}"
+    local rc=$? status="${CB_STEP_POLL_LAST_STATUS:-?}"
+    case "$rc" in
+      0) cb_step_pass_here; return 0 ;;
+      130) return 1 ;;
+      1) cb_step_fail_validate_here "볼륨 백업 오류 상태: $status"; return 1 ;;
+      *) cb_step_fail_validate_here "available 상태 대기 실패 (마지막 상태: ${status}, ${TIMEOUT_VOLUME_ACTIVE:-600}초 타임아웃)"; return 1 ;;
+    esac
   }
 
   # 복원 볼륨 status가 available 될 때까지 폴링
   _swift_poll_volume_until_available() {
     local volume_id="$1" volume_name="${2:-${SWIFT_RESTORED_VOLUME_NAME:-}}"
-    local max_attempts interval max_sec
-    interval="$(_cb_poll_interval_sec)"
-    max_sec="${TIMEOUT_VOLUME_ACTIVE:-600}"
-    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-    local status="" _i elapsed=0
-    local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-
-    echo "⏳ ${CB_TRY_STEP_TITLE:-복원된 볼륨 available 대기} (max ${max_sec}s)"
-    printf '   %-*s : %s\n' "$lw" "Volume Name" "${volume_name:-?}"
-
-    cb_step_poll_progress_init "$max_sec"
-    for (( _i = 1; _i <= max_attempts; _i++ )); do
-      sleep "$interval"
-      elapsed=$((_i * interval))
-      _swift_get_volume_status "$volume_id"
-      status="${_CB_STEP_POLL_STATUS:-}"
-      cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${status:-}" "$elapsed"
-
-      if [[ "$status" == "available" ]]; then
-        _cb_step_emit_poll_target_reached "available" "$elapsed"
-        _cb_step_poll_maybe_sync_curl_auth 1 || true
-        cb_step_pass_here
-        return 0
-      fi
-      if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
-        cb_step_fail_validate_here "복원된 볼륨 오류 상태: $status"
-        return 1
-      fi
-    done
-
-    cb_step_fail_validate_here "available 상태 대기 실패 (마지막 상태: ${status:-?}, ${max_sec}초 타임아웃)"
-    return 1
+    cb_step_poll_resource \
+      --fetch _swift_get_volume_status --id "$volume_id" --name "$volume_name" \
+      --want available \
+      --error-list "error error_deleting" \
+      --title "${CB_TRY_STEP_TITLE:-복원된 볼륨 available 대기}" \
+      --max "${TIMEOUT_VOLUME_ACTIVE:-600}"
+    local rc=$? status="${CB_STEP_POLL_LAST_STATUS:-?}"
+    case "$rc" in
+      0) cb_step_pass_here; return 0 ;;
+      130) return 1 ;;
+      1) cb_step_fail_validate_here "복원된 볼륨 오류 상태: $status"; return 1 ;;
+      *) cb_step_fail_validate_here "available 상태 대기 실패 (마지막 상태: ${status}, ${TIMEOUT_VOLUME_ACTIVE:-600}초 타임아웃)"; return 1 ;;
+    esac
   }
 
   # 01. INT-CON-043 — Swift 백업용 인스턴스 생성

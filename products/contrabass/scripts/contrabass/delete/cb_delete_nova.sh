@@ -61,8 +61,9 @@ wait_snapshot_gone() {
   max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
   echo "⏳ 스냅샷 삭제 완료 확인 중... (최대 ${max_sec}초)"
+  [[ -t 0 ]] && echo "   [Enter: 대기 중단 → 해당 단계 FAIL]"
   for ((i = 1; i <= max_attempts; i++)); do
-    sleep "$interval"
+    cb_step_poll_sleep_or_skip "$interval" || return 1
     resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
     status=$(echo "$resp" | $JQ_CMD -r ".data[]? | select(.id == \"$snap_id\") | .status" 2>/dev/null || echo "")
     [[ -z "$status" || "$status" == "null" ]] && \

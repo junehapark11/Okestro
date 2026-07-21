@@ -198,7 +198,7 @@ check_instance_status() {
   cb_step_poll_progress_init "$_max_sec"
 
   for i in $(seq 1 "$max_attempts"); do
-    sleep "$interval"
+    cb_step_poll_sleep_or_skip "$interval" || { _cb_nova_029_poll_cleanup; return 1; }
     elapsed=$((i * interval))
     _cb_step_fetch_server_status "$server_id"
     status="${_CB_STEP_POLL_STATUS:-}"
@@ -1089,45 +1089,25 @@ create_nova_resources() {
       return 1
     fi
 
-    local max_sec interval max_attempts i status _rem elapsed stage_label
-    stage_label="인스턴스 스냅샷 ACTIVE 대기"
-    max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
-    interval="$(_cb_poll_interval_sec)"
-    max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+    local stage_label="인스턴스 스냅샷 ACTIVE 대기"
 
-    export CB_STEP_POLL_PROGRESS_INDENT=7
-    _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" "${INSTANCE_SNAPSHOT_NAME:-}"
-
-    cb_step_poll_progress_init
-    for i in $(seq 1 "$max_attempts"); do
-      sleep "$interval"
-      elapsed=$((i * interval))
-      _cb_step_fetch_image_status "$SNAPSHOT_ID"
-      status="${_CB_STEP_POLL_STATUS:-}"
-
-      _rem=$((max_sec - elapsed))
-      [[ "$_rem" -lt 0 ]] && _rem=0
-      cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$elapsed"
-
-      if [[ "$status" == "active" || "$status" == "ACTIVE" ]]; then
-        _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
-        _cb_step_poll_maybe_sync_curl_auth 1 || true
+    cb_step_poll_resource \
+      --fetch _cb_step_fetch_image_status --id "$SNAPSHOT_ID" --name "${INSTANCE_SNAPSHOT_NAME:-}" \
+      --want active --reached-label ACTIVE --error-list "error killed" \
+      --title "$stage_label" --max "${TIMEOUT_IMAGE_ACTIVE:-1800}"
+    case $? in
+      0)
         cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-        unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-        return 0
-      fi
-
-      if [[ "$status" == "error" || "$status" == "ERROR" || "$status" == "killed" || "$status" == "KILLED" ]]; then
-        _cb_nova_fail_poll_error "$stage_label" "$status"
-        unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-        return 1
-      fi
-    done
-
-    _cb_nova_fail_poll_timeout "$stage_label" "${status:-?}" \
-      "Action" "Glance 이미지 변환 상태 및 스냅샷 생성 단계를 확인하세요."
-    unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-    return 1
+        return 0 ;;
+      130) return 1 ;;
+      1)
+        _cb_nova_fail_poll_error "$stage_label" "${CB_STEP_POLL_LAST_STATUS:-?}"
+        return 1 ;;
+      *)
+        _cb_nova_fail_poll_timeout "$stage_label" "${CB_STEP_POLL_LAST_STATUS:-?}" \
+          "Action" "Glance 이미지 변환 상태 및 스냅샷 생성 단계를 확인하세요."
+        return 1 ;;
+    esac
   }
 
   # 15. INT-CON-023 — 스냅샷으로부터 인스턴스 생성

@@ -1174,6 +1174,7 @@ _cb_step_poll_print_header() {
       printf '%*s   %-*s : %s\n' "$indent" "" "$lw" "Name" "$instance_name"
     fi
   fi
+  [[ -t 0 ]] && printf '%*s   [Enter: 대기 중단 → 해당 단계 FAIL]\n' "$indent" ""
 }
 
 # 폴링 성공 마무리 — Status 줄·CB_STEP_POLL_OUTCOME별 PASS 처리
@@ -1250,7 +1251,7 @@ cb_step_poll_server_until_status() {
 
   cb_step_poll_progress_init "$max_sec"
   for ((i = 1; i <= max_attempts; i++)); do
-    sleep "$interval"
+    cb_step_poll_sleep_or_skip "$interval" || return 1
     _cb_step_fetch_server_status "$instance_id"
     status="${_CB_STEP_POLL_STATUS:-}"
     export CB_STEP_SERVER_POLL_LAST_STATUS="${status:-}"
@@ -1459,7 +1460,7 @@ cb_step_poll_volume_until_status() {
     cb_step_poll_progress_maybe_emit "$_rem" "$status" "$elapsed"
 
     if (( _i < max_attempts )); then
-      sleep "$interval"
+      cb_step_poll_sleep_or_skip "$interval" || return 1
       elapsed=$((elapsed + interval))
     fi
   done
@@ -1536,7 +1537,7 @@ cb_step_poll_lb_until_ready() {
   fi
 
   for ((i = 1; i <= attempts; i++)); do
-    sleep "$interval"
+    cb_step_poll_sleep_or_skip "$interval" || return 1
     elapsed=$((i * interval))
     _cb_step_fetch_lb_status "$lb_id"
     st="${_CB_STEP_POLL_STATUS:-}"
@@ -1648,6 +1649,92 @@ cb_sleep_or_skip() {
 # CSV(또는 공백) 상태 목록에 status가 포함되면 0
 cb_status_matches() {
   _cb_step_poll_status_in_list "$1" "$2"
+}
+
+# 폴링 대기 중 Enter 감지 시 대기 중단 → 표준 FAIL 줄 출력 후 return 1
+# 사용: cb_step_poll_sleep_or_skip "$interval" || return 1
+cb_step_poll_sleep_or_skip() {
+  local seconds="${1:-5}"
+  if [[ -t 0 ]]; then
+    if read -t "$seconds" -r; then
+      export CB_STEP_LAST_FAIL_NOTE="사용자가 대기를 중단 (Enter)"
+      echo ""
+      echo "❌ FAIL | $(_cb_step_status_line_suffix "${CB_TRY_STEP_TC_ID:--}" "${CB_TRY_STEP_TITLE:-}")"
+      return 1
+    fi
+  else
+    sleep "$seconds"
+  fi
+  return 0
+}
+
+# 범용 상태-도달 폴러 (이미지/스냅샷/백업 등 GET→status→want 형태 공통화)
+# 반환: 0=want 도달 / 1=error-list 매칭 / 2=타임아웃 / 130=사용자 Enter 중단(FAIL 이미 출력)
+# 마지막 상태는 CB_STEP_POLL_LAST_STATUS 로 export
+# 사용: cb_step_poll_resource --fetch _cb_step_fetch_image_status --id "$id" \
+#         --want active --reached-label ACTIVE --error-list "error killed deleted" --name "$name"
+cb_step_poll_resource() {
+  local fetch="" id="" want="" reached="" errors="" name="" title=""
+  local -i max_sec=600 interval=0
+  while (($#)); do
+    case "$1" in
+      --fetch) fetch="$2"; shift 2 ;;
+      --id) id="$2"; shift 2 ;;
+      --want) want="$2"; shift 2 ;;
+      --reached-label) reached="$2"; shift 2 ;;
+      --error-list) errors="$2"; shift 2 ;;
+      --name) name="$2"; shift 2 ;;
+      --title) title="$2"; shift 2 ;;
+      --max) max_sec="$2"; shift 2 ;;
+      --interval) interval="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+
+  local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
+  local -i attempts i elapsed=0 rem
+  local status="" status_lc="" want_lc
+  want_lc=$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')
+  ((interval > 0)) || interval="$(_cb_poll_interval_sec)"
+  attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+
+  export CB_STEP_POLL_PROGRESS_INDENT=7
+  _cb_step_poll_print_header 0 "${title:-${want} 대기}" "$max_sec" "$interval" ""
+  if [[ -n "$name" && "$name" != "null" ]]; then
+    printf '   %-*s : %s\n' "$lw" "Name" "$name"
+  else
+    printf '   %-*s : %s\n' "$lw" "ID" "$id"
+  fi
+
+  cb_step_poll_progress_init "$max_sec"
+  for ((i = 1; i <= attempts; i++)); do
+    cb_step_poll_sleep_or_skip "$interval" || {
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+      return 130
+    }
+    elapsed=$((i * interval))
+    rem=$((max_sec - elapsed)); ((rem < 0)) && rem=0
+    "$fetch" "$id"
+    status="${_CB_STEP_POLL_STATUS:-}"
+    status_lc=$(printf '%s' "$status" | tr '[:upper:]' '[:lower:]')
+    export CB_STEP_POLL_LAST_STATUS="$status_lc"
+    # 토큰/API 오류로 status가 비면 진행 줄에 노이즈로 찍지 않음
+    [[ -n "$status_lc" ]] && cb_step_poll_progress_maybe_emit "$rem" "$status_lc" "$elapsed"
+
+    if [[ "$status_lc" == "$want_lc" ]]; then
+      _cb_step_emit_poll_target_reached "${reached:-$want}" "$elapsed"
+      _cb_step_poll_maybe_sync_curl_auth 1 || true
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+      return 0
+    fi
+    if [[ -n "$errors" ]] && _cb_step_poll_status_in_list "$status_lc" "$errors"; then
+      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+      return 1
+    fi
+  done
+
+  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+  return 2
 }
 
 # ID CSV 병렬 settled 폴링 (CB_WAIT_SUCCESS_COUNT 등 결과 export)

@@ -25,18 +25,7 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# 폴링 헤더 줄 출력 — name 있으면 Name, 없으면 ID 표시
-_cinder_emit_poll_resource_line() {
-  local id="$1" name="${2:-}"
-  local -i lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-  if [[ -n "$name" && "$name" != "null" ]]; then
-    printf '   %-*s : %s\n' "$lw" "Name" "$name"
-  else
-    printf '   %-*s : %s\n' "$lw" "ID" "$id"
-  fi
-}
-
-# 스냅샷 목록 조회로 상태를 _CB_STEP_POLL_STATUS에 저장 (서브셸 $() 사용 금지)
+# 스냅샷 목록 GET → _CB_STEP_POLL_STATUS ($() 금지)
 _cinder_get_snapshot_status() {
   local snap_id="$1"
   _CB_STEP_POLL_STATUS=""
@@ -47,96 +36,43 @@ _cinder_get_snapshot_status() {
 
 # 이미지 ACTIVE 도달까지 폴링 (2번째 인자 image_name 선택)
 _cinder_poll_image_until_active() {
-  local image_id="$1" image_name="${2:-}"
-  local interval max_sec max_attempts
-  local status="" status_lc="" _i elapsed=0 _rem
-  local stage_label="${CB_TRY_STEP_TITLE:-볼륨 업로드 이미지 ACTIVE 대기}"
-
-  interval="$(_cb_poll_interval_sec)"
-  max_sec="${TIMEOUT_IMAGE_ACTIVE:-1800}"
-  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-
-  export CB_STEP_POLL_PROGRESS_INDENT=7
-  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
-  _cinder_emit_poll_resource_line "$image_id" "$image_name"
-
-  cb_step_poll_progress_init "$max_sec"
-  for (( _i = 1; _i <= max_attempts; _i++ )); do
-    sleep "$interval"
-    elapsed=$((_i * interval))
-    _cb_step_fetch_image_status "$image_id"
-    status="${_CB_STEP_POLL_STATUS:-}"
-    status_lc=$(echo "$status" | tr '[:upper:]' '[:lower:]')
-    _rem=$((max_sec - elapsed))
-    ((_rem < 0)) && _rem=0
-    # 토큰/API 오류로 status가 비면 "?" 로 채우지 않음 (진행 줄 노이즈 방지)
-    [[ -n "$status_lc" ]] && cb_step_poll_progress_maybe_emit "$_rem" "$status_lc" "$elapsed"
-
-    if [[ "$status_lc" == "active" ]]; then
-      _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
-      _cb_step_poll_maybe_sync_curl_auth 1 || true
-      _CINDER_LAST_IMAGE_POLL_STATUS="$status_lc"
-      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-      return 0
-    fi
-    if [[ "$status_lc" == "error" || "$status_lc" == "killed" || "$status_lc" == "deleted" ]]; then
-      _CINDER_LAST_IMAGE_POLL_STATUS="$status_lc"
-      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-      return 1
-    fi
-  done
-
-  _CINDER_LAST_IMAGE_POLL_STATUS="${status_lc:-?}"
-  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+  cb_step_poll_resource \
+    --fetch _cb_step_fetch_image_status --id "$1" --name "${2:-}" \
+    --want active --reached-label ACTIVE \
+    --error-list "error killed deleted" \
+    --title "${CB_TRY_STEP_TITLE:-볼륨 업로드 이미지 ACTIVE 대기}" \
+    --max "${TIMEOUT_IMAGE_ACTIVE:-1800}"
+  local rc=$?
+  _CINDER_LAST_IMAGE_POLL_STATUS="${CB_STEP_POLL_LAST_STATUS:-?}"
+  [[ $rc -eq 0 ]] && return 0
   return 1
 }
 
 # 스냅샷 available 도달까지 폴링 (2번째 인자 snap_name 선택)
 _cinder_poll_snapshot_until_available() {
-  local snap_id="$1" snap_name="${2:-}"
-  local interval max_sec max_attempts
-  local status="" _i elapsed=0 _rem
-  local stage_label="${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기}"
-
-  interval="$(_cb_poll_interval_sec)"
-  max_sec="${TIMEOUT_SNAP_ACTIVE:-600}"
-  max_attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
-
-  export CB_STEP_POLL_PROGRESS_INDENT=7
-  _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
-  _cinder_emit_poll_resource_line "$snap_id" "$snap_name"
-
-  cb_step_poll_progress_init "$max_sec"
-  for (( _i = 1; _i <= max_attempts; _i++ )); do
-    sleep "$interval"
-    elapsed=$((_i * interval))
-    _cinder_get_snapshot_status "$snap_id"
-    status="${_CB_STEP_POLL_STATUS:-}"
-    _rem=$((max_sec - elapsed))
-    ((_rem < 0)) && _rem=0
-    cb_step_poll_progress_maybe_emit "$_rem" "${status:-}" "$elapsed"
-
-    if [[ "$status" == "available" ]]; then
-      _cb_step_emit_poll_target_reached "available" "$elapsed"
-      _cb_step_poll_maybe_sync_curl_auth 1 || true
+  cb_step_poll_resource \
+    --fetch _cinder_get_snapshot_status --id "$1" --name "${2:-}" \
+    --want available \
+    --error-list "error error_deleting" \
+    --title "${CB_TRY_STEP_TITLE:-볼륨 스냅샷 available 대기}" \
+    --max "${TIMEOUT_SNAP_ACTIVE:-600}"
+  local rc=$? status="${CB_STEP_POLL_LAST_STATUS:-?}"
+  case "$rc" in
+    0)
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-      return 0
-    fi
-    if [[ "$status" == "error" || "$status" == "error_deleting" ]]; then
+      return 0 ;;
+    130) return 1 ;;
+    1)
       cb_step_fail_validate_here \
         "Message" "스냅샷 오류 상태: $status" \
         "Action" "스냅샷 생성 단계 및 볼륨 상태를 확인하세요."
-      unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-      return 1
-    fi
-  done
-
-  cb_step_fail_validate_here \
-    "Message" "available 타임아웃 (마지막 상태: ${status:-?}, ${max_sec}초)" \
-    "Action" "스냅샷 생성·용량·스토리지 백엔드 상태를 확인하세요."
-  unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-  return 1
+      return 1 ;;
+    *)
+      cb_step_fail_validate_here \
+        "Message" "available 타임아웃 (마지막 상태: ${status}, ${TIMEOUT_SNAP_ACTIVE:-600}초)" \
+        "Action" "스냅샷 생성·용량·스토리지 백엔드 상태를 확인하세요."
+      return 1 ;;
+  esac
 }
 
 # Cinder 생성 시나리오 진입점 — 로그 초기화·사전조건 확인 후 TC 순차 실행
