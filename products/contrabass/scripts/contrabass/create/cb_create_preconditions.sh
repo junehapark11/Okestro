@@ -168,7 +168,7 @@ create_preconditions() {
     return 0
   }
 
-  # 4. INT-CON-005 — 네트워크 qos 설정 (기본 인스턴스 유형 extraSpecs)
+  # 4. INT-CON-005 — 네트워크 QoS 설정 (기본 인스턴스 유형 extraSpecs)
   set_flavor_network_qos() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-네트워크 qos 설정}"
@@ -817,7 +817,7 @@ create_preconditions() {
   try_step "INT-CON-007" "볼륨 타입 생성" create_volume_type
   try_step "INT-CON-011" "키페어 생성" create_keypair
   try_step "INT-CON-005" "인스턴스 유형 생성" create_flavor
-  try_step "INT-CON-005" "네트워크 qos 설정" set_flavor_network_qos
+  try_step "INT-CON-005" "네트워크 QoS 설정" set_flavor_network_qos
   try_step "INT-CON-005" "마이그레이션용 인스턴스 유형 생성" create_migration_flavor
   try_step "INT-CON-005" "무중단 인스턴스용 인스턴스 유형 생성" create_nonstop_flavor
   try_step "INT-CON-006" "DHCP 네트워크 생성" create_dhcp_network
