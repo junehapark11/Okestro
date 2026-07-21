@@ -177,6 +177,7 @@ contrabass_main() {
   source "$CB_MENU_DIR/cb_select_provider.sh"
   source "$CB_MENU_DIR/cb_select_project.sh"
   source "$CB_MENU_DIR/cb_select_image.sh"
+  source "$CB_MENU_DIR/cb_upload_image.sh"
   # 사전조건: 메뉴는 cb_create_preconditions.sh 만 로드 (cb_create_preconditions-edit.sh 미사용)
   source "$CB_CREATE_DIR/cb_create_preconditions.sh"
   source "$CB_CREATE_DIR/cb_create_nova.sh"
@@ -224,6 +225,7 @@ contrabass_main() {
       echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
       echo -e "  ${CYAN}[25]${NC} 로그 확인"
       echo -e "  ${CYAN}[26]${NC} 잔여 리소스 삭제"
+      echo -e "  ${CYAN}[27]${NC} 이미지 업로드"
       echo ""
       echo " 🔙 이동"
       echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
@@ -239,12 +241,12 @@ contrabass_main() {
       choice="${choice//[[:space:]]/}"
       echo ""
       case "$choice" in
-        1|2|9|0|21|22|23|24|25|26) break ;;
+        1|2|9|0|21|22|23|24|25|26|27) break ;;
         *)
           if [[ -z "$choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~26 중에서 선택하세요."
+            echo "⚠️ 입력이 비어 있습니다. 0, 1, 2, 9, 21~27 중에서 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~26 중에서 선택하세요."
+            echo "⚠️ 잘못된 입력입니다. 0, 1, 2, 9, 21~27 중에서 선택하세요."
           fi
           sleep 1.5
           _cb_redraw_menu_prompt_after_invalid
@@ -271,6 +273,11 @@ contrabass_main() {
       26)
         script_start_time=$(date +%s)
         delete_all_resources "$script_start_time"
+        ;;
+      27)
+        start_contrabass_token_daemon
+        script_start_time=$(date +%s)
+        upload_contrabass_image "$script_start_time"
         ;;
       9) return 1 ;;
       0) _cb_exit_test ;;
