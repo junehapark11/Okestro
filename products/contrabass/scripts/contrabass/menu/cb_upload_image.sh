@@ -62,7 +62,17 @@ _cb_select_image_file() {
     echo -e "   📁 경로 : ${CYAN}${CB_IMAGE_DIR}${NC}"
     echo "   📦 지원 확장자 : qcow2, img, raw, iso, vmdk, vhd, vhdx"
     echo ""
-    return 2
+    printf "  ${CYAN}[b]${NC} 돌아가기\n"
+    echo ""
+    local _empty_choice
+    while true; do
+      cb_step_read_prompt "Select (b) > " _empty_choice
+      _empty_choice="${_empty_choice//[[:space:]]/}"
+      case "$_empty_choice" in
+        b|B) return 2 ;;
+        *) echo "❌ b 를 입력하세요." ;;
+      esac
+    done
   fi
 
   echo ""
