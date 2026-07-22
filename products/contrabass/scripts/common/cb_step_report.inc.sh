@@ -1421,15 +1421,16 @@ cb_step_poll_volume_until_status() {
   fi
 
   title="${CB_STEP_VOLUME_POLL_TITLE:-볼륨 ${want_lower} 대기}"
-  _cb_step_poll_print_header 0 "$title" "$max_sec" "$interval" ""
-  if [[ -n "$volume_name" && "$volume_name" != "null" ]]; then
-    printf '   %-*s : %s\n' "$lw" "Name" "$volume_name"
-  else
-    printf '   %-*s : %s\n' "$lw" "ID" "$volume_id"
-  fi
-
   # 직전 단계에서 CB_STEP_POLL_INDENT=0 만 남은 경우 · 정렬이 깨지지 않도록 고정
   export CB_STEP_POLL_PROGRESS_INDENT=7
+  if [[ -n "$volume_name" && "$volume_name" != "null" ]]; then
+    _cb_step_poll_print_header 0 "$title" "$max_sec" "$interval" "$volume_name"
+  else
+    printf '⏳ %s (max %ds)\n' "$title" "$max_sec"
+    printf '   %-*s : %s\n' "$lw" "ID" "$volume_id"
+    [[ -t 0 ]] && printf '   [Enter: 대기 중단 → 해당 단계 FAIL]\n'
+  fi
+
   cb_step_poll_progress_init "$max_sec"
   for (( _i = 1; _i <= max_attempts; _i++ )); do
     _cb_step_fetch_volume_status "$volume_id"
@@ -1699,11 +1700,12 @@ cb_step_poll_resource() {
   attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
 
   export CB_STEP_POLL_PROGRESS_INDENT=7
-  _cb_step_poll_print_header 0 "${title:-${want} 대기}" "$max_sec" "$interval" ""
   if [[ -n "$name" && "$name" != "null" ]]; then
-    printf '   %-*s : %s\n' "$lw" "Name" "$name"
+    _cb_step_poll_print_header 0 "${title:-${want} 대기}" "$max_sec" "$interval" "$name"
   else
+    printf '⏳ %s (max %ds)\n' "${title:-${want} 대기}" "$max_sec"
     printf '   %-*s : %s\n' "$lw" "ID" "$id"
+    [[ -t 0 ]] && printf '   [Enter: 대기 중단 → 해당 단계 FAIL]\n'
   fi
 
   cb_step_poll_progress_init "$max_sec"
