@@ -634,6 +634,27 @@ _cb_res_prefix_effective() {
   printf '%s' "$p"
 }
 
+# Enter 유지 항목 한 줄 입력 (연타 Enter 무시, 결과는 _CB_ENV_ITEM_LINE)
+_cb_env_read_keep_item_line() {
+  local __line="" _ch _tty=""
+  _CB_ENV_ITEM_LINE=""
+  [[ -r /dev/tty ]] && _tty="/dev/tty"
+
+  # 대기 입력 비우기 → 한 줄 읽기 → 연타 종료(0.3초 유휴)까지 대기
+  if [[ -n "$_tty" ]]; then
+    while IFS= read -r -n 1 -t 0.01 _ch <"$_tty" 2>/dev/null; do :; done
+    IFS= read -r __line <"$_tty" || __line=""
+    while IFS= read -r -n 1 -t 0.3 _ch <"$_tty" 2>/dev/null; do :; done
+  else
+    while IFS= read -r -n 1 -t 0.01 _ch 2>/dev/null; do :; done
+    IFS= read -r __line || __line=""
+    while IFS= read -r -n 1 -t 0.3 _ch 2>/dev/null; do :; done
+  fi
+
+  __line="${__line//$'\r'/}"
+  _CB_ENV_ITEM_LINE="$__line"
+}
+
 # Prefix 입력 메뉴 키 안내 출력
 _cb_print_res_prefix_menu() {
   local back_label="${1:-}"
@@ -667,8 +688,8 @@ _cb_prompt_res_prefix_to_env() {
 
     _cb_print_res_prefix_menu "$back_label"
     echo -e -n "✏️  ${BLUE}Prefix (1~6자 영문·숫자)${NC} > "
-    IFS= read -r input || input=""
-    input="${input//$'\r'/}"
+    _cb_env_read_keep_item_line
+    input="$_CB_ENV_ITEM_LINE"
     nav="${input//[[:space:]]/}"
     case "$nav" in
       b|B) return 2 ;;
@@ -1673,7 +1694,8 @@ input_env_values() {
     echo ""
 
     echo -e -n "✏️  ${BLUE}${var}${NC} > "
-    read -r input
+    _cb_env_read_keep_item_line
+    input="$_CB_ENV_ITEM_LINE"
 
     if [[ "$input" == "q" || "$input" == "Q" ]]; then
       echo ""
