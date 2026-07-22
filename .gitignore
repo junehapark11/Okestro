@@ -2,18 +2,15 @@
 logs/
 *.log
 
-# docs 폴더 내 md 파일 (임시)
-docs/*.md
-
-# lib README
-lib/README.md
+# # docs 폴더 내 md 파일 (임시)
+# docs/*.md
 
 # 각 제품 env.sh (민감 정보)
 products/*/config/env.sh
 products/*/config/env.sh.bak
 env.sh
 
-# Contrabass/Viola 서비스 구성 
+# Contrabass/Viola 서비스 구성
 products/contrabass/config/cb_service_profile.env
 product/viola/config/ids/batch
 product/viola/config/ids/ssh-control
