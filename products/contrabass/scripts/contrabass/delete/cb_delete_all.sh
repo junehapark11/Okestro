@@ -345,6 +345,7 @@ _cb_delete_all_short_fail_code() {
 }
 
 # 배치/단건 삭제 화면 결과 — pass=KV+PASS, fail=FAIL
+# $7=선택 Action (실패 시에만 사용)
 _cb_delete_all_emit_batch_outcome() {
   local result="$1"
   local label="$2"
@@ -352,6 +353,7 @@ _cb_delete_all_emit_batch_outcome() {
   local code="${4:-}"
   local note="${5:-}"
   local targets="${6:-}"
+  local action="${7:-}"
   local title="${CB_TRY_STEP_TITLE:-${label} 삭제}"
   local tc="${CB_TRY_STEP_TC_ID:--}"
   local http="${SAFE_CURL_HTTP_CODE:-}"
@@ -371,6 +373,7 @@ _cb_delete_all_emit_batch_outcome() {
     [[ -n "$http" && "$http" != "?" ]] && pairs+=("HTTP" "$http")
     pairs+=("Count" "$count")
     [[ -n "$code" ]] && pairs+=("returnCode" "$code")
+    [[ -n "$action" ]] && pairs+=("Action" "$action")
     if declare -f cb_step_fail_reason >/dev/null 2>&1; then
       cb_step_fail_reason "$tc" "$title" "${note:-삭제 실패}" "${pairs[@]}"
     else
@@ -415,7 +418,65 @@ _cb_delete_all_wait_resource_deleted() {
   return 1
 }
 
-# 비동기 배치: ⏳ 1회 → ID별 GET → ✔/✖ (중간 elapsed 없음)
+# 목록 재조회: 대상 ID가 모두 사라질 때까지 폴링 (콘솔 출력 없음)
+_cb_delete_all_wait_ids_gone_from_list() {
+  local list_endpoint="$1"
+  local ids_json="$2"
+  local timeout="${3:-${TIMEOUT_DEFAULT:-300}}"
+  local interval="${4:-5}"
+  local attempts=$(( (timeout + interval - 1) / interval ))
+  local i resp remaining
+  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
+
+  [[ "$ids_json" == "[]" || -z "$ids_json" ]] && return 0
+  [[ "$attempts" -lt 1 ]] && attempts=1
+  export CB_STEP_SERVER_POLL_QUIET=1
+  for ((i = 1; i <= attempts; i++)); do
+    if declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
+      TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token || true
+    fi
+    resp=""
+    _cb_delete_all_http resp "" "${CURL_OPTS[@]}" -X GET "$list_endpoint"
+    remaining=$(printf "%s" "${resp:-{}}" | $JQ_CMD -r --argjson want "$ids_json" '
+      def values:
+        [
+          .data?,
+          .data.content?,
+          .data.items?,
+          .data.list?,
+          .data.backups?,
+          .data.schedules?,
+          .items?,
+          .content?,
+          .
+        ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+      [
+        values
+        | (
+            .id // .uuid // .backup.id // .schedule.id // empty
+          | tostring
+        )
+        | select(. != "" and . != "null")
+      ] as $have
+      | [ $want[] | tostring | . as $w | select(($have | index($w)) != null) ]
+      | .[]
+    ' 2>/dev/null || true)
+    if [[ -z "${remaining//[$'\t\r\n ']/}" ]]; then
+      [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+      return 0
+    fi
+    (( i < attempts )) || break
+    if declare -f cb_sleep_or_skip >/dev/null 2>&1; then
+      cb_sleep_or_skip "$interval" || break
+    else
+      sleep "$interval"
+    fi
+  done
+  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+  return 1
+}
+
+# 비동기 배치: ⏳ 1회 → ID별 GET 또는 목록 재조회 → ✔/✖ (중간 elapsed 없음)
 _cb_delete_all_confirm_async_deleted() {
   local label="$1"
   local ids_json="$2"
@@ -423,9 +484,30 @@ _cb_delete_all_confirm_async_deleted() {
   local interval="${4:-5}"
   local id_to_check check_url start_ts elapsed
   local any=0
+  local list_endpoint=""
 
   start_ts=$(date +%s)
   echo "⏳ 삭제 확인 중..."
+
+  case "$label" in
+    "볼륨 백업")
+      list_endpoint="$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")"
+      ;;
+    "볼륨 백업 스케줄")
+      list_endpoint="$(list_url "$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID")"
+      ;;
+  esac
+
+  if [[ -n "$list_endpoint" ]]; then
+    if ! _cb_delete_all_wait_ids_gone_from_list "$list_endpoint" "$ids_json" "$timeout" "$interval"; then
+      echo "✖ 삭제 확인 시간 초과"
+      return 1
+    fi
+    elapsed=$(( $(date +%s) - start_ts ))
+    echo "✔ 삭제 완료 (${elapsed}s)"
+    return 0
+  fi
+
   while read -r id_to_check; do
     [[ -z "$id_to_check" || "$id_to_check" == "null" ]] && continue
     check_url=""
@@ -435,6 +517,18 @@ _cb_delete_all_confirm_async_deleted() {
       "로드밸런서") check_url="$DOMAIN/load-balancer/loadbalancers/$id_to_check" ;;
       "이미지"|"인스턴스 스냅샷") check_url="$DOMAIN/compute/images/$id_to_check" ;;
       "볼륨 스냅샷") check_url="$DOMAIN/block-storage/volumes/snapshots/$id_to_check" ;;
+      "라우터") check_url="$DOMAIN/network/routers/$id_to_check" ;;
+      "세그먼트") check_url="$DOMAIN/network/networks/$id_to_check" ;;
+      "세그먼트 서브넷") check_url="$DOMAIN/network/subnets/$id_to_check" ;;
+      "static 포트") check_url="$DOMAIN/network/ports/$id_to_check" ;;
+      "보안그룹") check_url="$DOMAIN/network/security-groups/$id_to_check" ;;
+      "키페어") check_url="$DOMAIN/compute/keypairs/$id_to_check" ;;
+      "인스턴스 유형") check_url="$DOMAIN/compute/flavors/$id_to_check" ;;
+      "배치 그룹") check_url="$DOMAIN/compute/server-groups/$id_to_check" ;;
+      "볼륨 타입") check_url="$DOMAIN/block-storage/volumes/volume-type/$id_to_check" ;;
+      "볼륨 그룹") check_url="$DOMAIN/block-storage/volume-groups/$id_to_check" ;;
+      "볼륨 그룹 타입") check_url="$DOMAIN/block-storage/volume-group-types/$id_to_check" ;;
+      "볼륨 QoS") check_url="$DOMAIN/block-storage/volumes/volume-type-qos/$id_to_check" ;;
     esac
     [[ -z "$check_url" ]] && continue
     any=1
@@ -787,15 +881,131 @@ _cb_delete_all_remove_label_candidates() {
   candidate_extras=("${ne[@]}")
 }
 
-# 볼륨 백업: 이름 매칭 seed + parentId 자식 closure → depth를 extras에 저장
+# 표시 폭(한글 2칸) — 후보 목록 이름 컬럼 정렬용
+_cb_delete_all_display_width() {
+  local s="$1" w
+  w="$(
+    CB_DELETE_ALL_WC_STR="$s" python3 - <<'PY' 2>/dev/null || true
+import os, unicodedata
+s = os.environ.get("CB_DELETE_ALL_WC_STR", "")
+w = 0
+for ch in s:
+    if unicodedata.combining(ch):
+        continue
+    w += 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+print(w)
+PY
+  )"
+  if [[ -z "$w" || ! "$w" =~ ^[0-9]+$ ]]; then
+    w=${#s}
+  fi
+  printf '%s' "$w"
+}
+
+# 표시 폭 기준 패딩 ($1=문자열 $2=목표폭)
+_cb_delete_all_pad_display() {
+  local s="$1" width="$2" cur pad=0
+  cur="$(_cb_delete_all_display_width "$s")"
+  pad=$((width - cur))
+  (( pad < 0 )) && pad=0
+  printf '%s%*s' "$s" "$pad" ""
+}
+
+# 후보 배열을 리소스 타입별 그룹으로 출력
+# 그룹 헤더 3칸, 후보 항목 3칸 들여쓰기 / 번호. 이름  ID
+# 이름 컬럼 폭은 전체 후보 중 최대 이름 표시 폭 기준 (그룹 간 ID 열 정렬)
+# $1=화면 제목(예: 삭제 후보), 이후 key value 쌍(요약 KV)
+_cb_delete_all_print_candidate_groups() {
+  local title="$1"
+  shift
+  local i count label group_count name_w max_name_w=0
+  local -a group_order=() group_indices=() kvs=("$@")
+  local seen name_pad
+  local kv_i g gi
+
+  count=$(candidate_count)
+
+  echo ""
+  echo "📍 잔여 리소스 삭제 ｜ $title"
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  for ((kv_i = 0; kv_i + 1 < ${#kvs[@]}; kv_i += 2)); do
+    printf '   %-20s : %s\n' "${kvs[$kv_i]}" "${kvs[$((kv_i + 1))]}"
+  done
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+
+  if [[ "$count" -eq 0 ]]; then
+    echo "   (삭제 후보 없음)"
+    if declare -f ui_divider >/dev/null 2>&1; then
+      ui_divider thin
+    fi
+    echo ""
+    return 0
+  fi
+
+  # 전체 후보 최대 이름 폭 + 최초 등장 순서로 라벨 그룹
+  for ((i = 0; i < count; i++)); do
+    name_w="$(_cb_delete_all_display_width "${candidate_names[$i]}")"
+    (( name_w > max_name_w )) && max_name_w=$name_w
+
+    label="${candidate_labels[$i]}"
+    seen=0
+    for ((g = 0; g < ${#group_order[@]}; g++)); do
+      if [[ "${group_order[$g]}" == "$label" ]]; then
+        seen=1
+        break
+      fi
+    done
+    (( seen == 0 )) && group_order+=("$label")
+  done
+
+  local printed_group=0
+  for ((g = 0; g < ${#group_order[@]}; g++)); do
+    label="${group_order[$g]}"
+    group_indices=()
+    for ((i = 0; i < count; i++)); do
+      if [[ "${candidate_labels[$i]}" == "$label" ]]; then
+        group_indices+=("$i")
+      fi
+    done
+    group_count=${#group_indices[@]}
+    (( group_count == 0 )) && continue
+
+    # 그룹 사이만 빈 줄 (목록 시작/끝 빈 줄은 생략)
+    (( printed_group == 1 )) && echo ""
+    printed_group=1
+    printf '   %s (%s)\n' "$label" "$group_count"
+
+    for gi in "${group_indices[@]}"; do
+      name_pad="$(_cb_delete_all_pad_display "${candidate_names[$gi]}" "$max_name_w")"
+      printf "   %02d. %s  %s\n" "$((gi + 1))" "$name_pad" "${candidate_ids[$gi]}"
+    done
+  done
+
+  if declare -f ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  echo ""
+}
+
+# 볼륨 백업: 이름 매칭 seed + parentId 자식 + 같은 volumeId auto-backup
+# 같은 volumeId의 auto-backup 스케줄도 후보에 포함
 collect_backups_with_incremental_dependents() {
   local list_endpoint="$1"
   local delete_url="$2"
   local delay="${3:-3}"
   local match
-  local resp rows id name depth role seed_n total_n child_n
+  local resp rows id name depth role volume_id created_at
   local label="볼륨 백업"
   local payload_key="backupIds"
+  local schedule_label="볼륨 백업 스케줄"
+  local schedule_url="$DOMAIN/block-storage/volumes/backups-schedule"
+  local schedule_list schedule_resp schedule_rows sid sname svid
+  local -a seed_volume_ids=()
+  local found_vid i
 
   if [[ "$#" -lt 4 ]]; then
     match="$DELETE_NAME_MATCH"
@@ -847,6 +1057,24 @@ collect_backups_with_incremental_dependents() {
               // ""
               | if . == null then "" else (.|tostring) end
               | if . == "null" then "" else . end
+            ),
+            volumeId: (
+              $item.volumeId
+              // $item.volume_id
+              // $item.backup.volumeId
+              // $item.backup.volume_id
+              // ""
+              | if . == null then "" else (.|tostring) end
+              | if . == "null" then "" else . end
+            ),
+            createdAt: (
+              $item.createdAt
+              // $item.created_at
+              // $item.backup.createdAt
+              // $item.backup.created_at
+              // ""
+              | if . == null then "" else (.|tostring) end
+              | if . == "null" then "" else . end
             )
           }
       ];
@@ -883,7 +1111,25 @@ collect_backups_with_incremental_dependents() {
         else ($all | map(select((.name | contains($needle))) | .id))
         end
       ) as $seed
-    | expand($all; $seed) as $set
+    | ($all | map(select(. as $b | ($seed | index($b.id)) != null and $b.volumeId != "") | .volumeId) | unique) as $seed_vids
+    | (
+        $seed + [
+          $all[]
+          | . as $b
+          | select(
+              ($seed_vids | length) > 0
+              and ($seed_vids | index($b.volumeId)) != null
+              and ($b.volumeId != "")
+              and (
+                ($b.name | startswith("auto-backup-" + $b.volumeId))
+                or ($b.name | startswith("auto-backup-"))
+              )
+              and (($seed | index($b.id)) == null)
+            )
+          | $b.id
+        ] | unique
+      ) as $seed_plus_auto
+    | expand($all; $seed_plus_auto) as $set
     | ($seed | length) as $seed_n
     | ($set | length) as $total_n
     | "META\t\($seed_n)\t\($total_n)",
@@ -891,37 +1137,199 @@ collect_backups_with_incremental_dependents() {
         $all[]
         | . as $b
         | select(($set | index($b.id)) != null)
-        | (depth_of($all; $set; $b.id) | tostring) as $depth
+        | (depth_of($all; $set; $b.id)) as $pd
         | (if ($seed | index($b.id)) != null then "seed" else "child" end) as $role
-        | [$b.id, $b.name, $depth, $role] | @tsv
+        | (
+            if $pd > 0 then $pd
+            elif $role == "child" then 1
+            else 0
+            end | tostring
+          ) as $depth
+        | [$b.id, $b.name, $depth, $role, $b.volumeId, $b.createdAt] | @tsv
       )
   ' 2>/dev/null || true)
 
-  seed_n=0
-  total_n=0
-  child_n=0
-  while IFS=$'\t' read -r id name depth role; do
+  local -a bak_ids=() bak_names=() bak_depths=() bak_roles=() bak_vids=() bak_created=()
+  local max_depth_sort=-1
+
+  while IFS=$'\t' read -r id name depth role volume_id created_at; do
     [[ -z "$id" ]] && continue
     if [[ "$id" == "META" ]]; then
-      seed_n="${name:-0}"
-      total_n="${depth:-0}"
       continue
     fi
     [[ -z "$name" ]] && name="(No Name)"
     [[ "$depth" =~ ^[0-9]+$ ]] || depth=0
     [[ "$role" != "seed" && "$role" != "child" ]] && role="seed"
-    append_candidate "$label" "$id" "$name" "$delete_url" "$payload_key" "$delay" "${depth}|${role}"
-    if [[ "$role" == "child" ]]; then
-      child_n=$((child_n + 1))
+    bak_ids+=("$id")
+    bak_names+=("$name")
+    bak_depths+=("$depth")
+    bak_roles+=("$role")
+    bak_vids+=("$volume_id")
+    bak_created+=("$created_at")
+    if [[ "$role" == "seed" && -n "$volume_id" ]]; then
+      found_vid=0
+      for ((i = 0; i < ${#seed_volume_ids[@]}; i++)); do
+        if [[ "${seed_volume_ids[$i]}" == "$volume_id" ]]; then
+          found_vid=1
+          break
+        fi
+      done
+      (( found_vid == 0 )) && seed_volume_ids+=("$volume_id")
+    fi
+    if (( depth > max_depth_sort )); then
+      max_depth_sort=$depth
     fi
   done <<< "$rows"
 
-  if [[ "$child_n" -gt 0 ]]; then
-    echo "📎 $label: 이름매칭 ${seed_n} + 종속 증분 ${child_n}"
-    {
-      echo "📎 $label: 이름매칭 ${seed_n} + 종속 증분 ${child_n}"
-    } >> "$log_file" 2>/dev/null || true
+  ((${#bak_ids[@]} == 0)) && return 0
+
+  # 같은 volumeId의 auto-backup 스케줄 후보를 백업보다 먼저 추가
+  if ((${#seed_volume_ids[@]} > 0)); then
+    schedule_list="$(list_url "$schedule_url?projectId=$PROJECT_ID")"
+    schedule_resp=$(api_get_list "$schedule_label" "$schedule_list") || true
+
+    if [[ -n "$schedule_resp" ]]; then
+      schedule_rows=$(printf "%s" "$schedule_resp" | $JQ_CMD -r --argjson vids "$(printf '%s\n' "${seed_volume_ids[@]}" | $JQ_CMD -R . | $JQ_CMD -s -c .)" '
+        def values:
+          [
+            .data?,
+            .data.content?,
+            .data.items?,
+            .data.list?,
+            .data.schedules?,
+            .items?,
+            .content?,
+            .
+          ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+        values
+        | . as $item
+        | (
+            $item.id // $item.scheduleId // $item.uuid // empty
+          ) as $id
+        | select($id != null and ($id|tostring) != "" and ($id|tostring) != "null")
+        | (
+            $item.volumeId // $item.volume_id // ""
+            | if . == null then "" else (.|tostring) end
+            | if . == "null" then "" else . end
+          ) as $vid
+        | (
+            (
+              $item.name // $item.displayName // $item.scheduleName
+              // $item.backupName // $item.backup.name // ""
+              | if . == null then "" else (.|tostring) end
+            ) as $raw_name
+            | if $raw_name == "" then
+                (if $vid != "" then ("auto-backup-" + $vid) else "(No Name)" end)
+              else $raw_name
+              end
+          ) as $name
+        | select(
+            ($vid != "" and ($vids | index($vid)) != null)
+            or (
+              ($vids
+                | map(select(. != "") | "auto-backup-" + .)
+                | map(. as $p | ($name == $p) or ($name | startswith($p + "-")))
+                | any)
+            )
+          )
+        | [$id|tostring, $name, $vid] | @tsv
+      ' 2>/dev/null || true)
+
+      while IFS=$'\t' read -r sid sname svid; do
+        [[ -z "$sid" ]] && continue
+        [[ -z "$sname" ]] && sname="(No Name)"
+        append_candidate "$schedule_label" "$sid" "$sname" "$schedule_url" "scheduleIds" "$delay" ""
+      done <<< "$schedule_rows"
+    fi
   fi
+
+  # 자식(증분) 우선 → 수동 부모 순으로 후보 추가
+  for ((d = max_depth_sort; d >= 0; d--)); do
+    for ((i = 0; i < ${#bak_ids[@]}; i++)); do
+      if [[ "${bak_depths[$i]}" == "$d" ]]; then
+        append_candidate "$label" "${bak_ids[$i]}" "${bak_names[$i]}" "$delete_url" "$payload_key" "$delay" \
+          "${bak_depths[$i]}|${bak_roles[$i]}|${bak_vids[$i]}|${bak_created[$i]}"
+      fi
+    done
+  done
+}
+
+# 백업 wave DELETE — failedList를 CB_DELETE_BACKUP_WAVE_FAILED_IDS 에 남김 (quiet)
+# 반환: 0=성공 / 1=실패
+_cb_delete_all_backup_wave_delete() {
+  local label="$1"
+  local delete_url="$2"
+  local payload_key="$3"
+  local delay="${4:-3}"
+  local ids_json payload resp code succ failc fid
+
+  CB_DELETE_BACKUP_WAVE_FAILED_IDS=()
+  ids_json=$(json_array_for_indices "$label" "$payload_key")
+  [[ "$ids_json" == "[]" ]] && return 0
+
+  payload=$(delete_payload_for "$payload_key" "$ids_json")
+  resp=""
+  _cb_delete_all_http resp "${label} 삭제" "${CURL_OPTS[@]}" -X DELETE "$delete_url" -d "$payload"
+
+  code=$($JQ_CMD -r 'if .returnCode then (.returnCode|tostring) elif .returnMessage then .returnMessage else empty end' <<<"$resp" 2>/dev/null || true)
+  succ=$($JQ_CMD -r '.data.successCount // -1' <<<"$resp" 2>/dev/null || true)
+  failc=$($JQ_CMD -r '.data.failedCount // -1' <<<"$resp" 2>/dev/null || true)
+
+  while read -r fid; do
+    [[ -z "$fid" ]] && continue
+    CB_DELETE_BACKUP_WAVE_FAILED_IDS+=("$fid")
+  done < <($JQ_CMD -r '.data.failedList[]? // empty' <<<"$resp" 2>/dev/null || true)
+
+  [[ "$delay" -gt 0 ]] && sleep "$delay"
+
+  if (( succ >= 1 && failc == 0 )); then
+    return 0
+  fi
+  if [[ "$code" == "200" || "$code" == "COMMON_OK" || "$code" == "404" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+# failedList ID를 failed_parent_ids 배열에 중복 없이 누적
+_cb_delete_all_backup_append_failed_parents() {
+  local -n _dst="$1"
+  local id found fp
+  for id in "${CB_DELETE_BACKUP_WAVE_FAILED_IDS[@]}"; do
+    [[ -z "$id" ]] && continue
+    found=0
+    for fp in "${_dst[@]}"; do
+      if [[ "$fp" == "$id" ]]; then
+        found=1
+        break
+      fi
+    done
+    (( found == 0 )) && _dst+=("$id")
+  done
+}
+
+# 볼륨 백업 PASS 직전: 목록 재조회로 삭제 확인
+_cb_delete_all_backup_pass_with_confirm() {
+  local label="$1"
+  local total_count="$2"
+  local note="$3"
+  local targets_list="$4"
+  shift 4
+  local ids_json
+
+  if (( $# == 0 )); then
+    _cb_delete_all_emit_batch_outcome pass "$label" "$total_count" "200" "$note" "$targets_list"
+    return 0
+  fi
+
+  ids_json=$($JQ_CMD -n '$ARGS.positional' --args -- "$@")
+  _cb_delete_all_emit_batch_result_kv "$label" "$total_count" "200" "$note" "$targets_list"
+  if ! _cb_delete_all_confirm_async_deleted "$label" "$ids_json" 300 5; then
+    _cb_delete_all_emit_batch_outcome fail "$label" "$total_count" "200" "삭제 확인 시간 초과" "$targets_list"
+    return 1
+  fi
+  _cb_delete_all_emit_batch_pass_line "$label" "$total_count" "$targets_list"
+  return 0
 }
 
 # 볼륨 백업: depth 내림차순 wave 삭제 (자식 → 부모). 콘솔은 try_step 1회만.
@@ -931,14 +1339,16 @@ delete_backups_children_first() {
   local label="볼륨 백업"
   local payload_key="backupIds"
   local -a sav_ids=() sav_names=() sav_depths=()
-  local i d max_d=-1 have
+  local -a failed_parent_ids=()
+  local i d max_d=-1 have wave_count=0
   local list_endpoint retry_rows rid rname rdepth
   local -a retry_ids=() retry_names=() retry_depths=()
   local parent_set child_added
-  local wave_fail=0 wave_rc=0
+  local wave_fail=0 wave_rc=0 retry_fail=0
   local total_count=0 note="자식 우선 삭제"
   local initial_max_d=-1
   local targets_list="" line
+  local fail_action="같은 볼륨의 자동 백업 스케줄/증분 백업이 남았을 수 있습니다. 프로젝트 Cinder 잔여 삭제에서 볼륨 백업 스케줄과 자동 백업을 확인하세요."
 
   for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
     if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]]; then
@@ -962,31 +1372,60 @@ delete_backups_children_first() {
 
   for ((d = max_d; d >= 0; d--)); do
     have=0
+    wave_count=0
     for ((i = 0; i < ${#sav_ids[@]}; i++)); do
       if [[ "${sav_depths[$i]}" == "$d" ]]; then
         append_candidate "$label" "${sav_ids[$i]}" "${sav_names[$i]}" "$delete_url" "$payload_key" "$delay" "$d"
         have=1
+        wave_count=$((wave_count + 1))
       fi
     done
     (( have == 0 )) && continue
 
-    CB_DELETE_ALL_QUIET=1
-    delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+    _cb_delete_all_backup_wave_delete "$label" "$delete_url" "$payload_key" "$delay"
     wave_rc=$?
-    unset CB_DELETE_ALL_QUIET
+    _cb_delete_all_backup_append_failed_parents failed_parent_ids
     (( wave_rc != 0 )) && wave_fail=1
     _cb_delete_all_remove_label_candidates "$label"
   done
 
-  # Incremental backups exist 잔존 시: 자식 재수집 후 1회 재시도
+  # 1차 wave 전부 성공이면 재시도 없이 PASS
+  if [[ "$wave_fail" -eq 0 ]]; then
+    targets_list=""
+    for ((i = 0; i < ${#sav_ids[@]}; i++)); do
+      line="${sav_names[$i]} (${sav_ids[$i]})"
+      if [[ -z "$targets_list" ]]; then
+        targets_list="$line"
+      else
+        targets_list="$targets_list"$'\n'"$line"
+      fi
+    done
+    if (( initial_max_d < 1 )); then
+      note="즉시 삭제 완료"
+    fi
+    _cb_delete_all_backup_pass_with_confirm "$label" "$total_count" "$note" "$targets_list" "${sav_ids[@]}"
+    return $?
+  fi
+
+  # Incremental backups exist 잔존 시: 실패 부모 기준 자식 재수집 후 1회 재시도
+  # parent_set 우선순위: failedList > 전체 sav_ids
+  parent_set=""
+  if ((${#failed_parent_ids[@]} > 0)); then
+    for ((i = 0; i < ${#failed_parent_ids[@]}; i++)); do
+      parent_set="${parent_set} ${failed_parent_ids[$i]} "
+    done
+  else
+    for ((i = 0; i < ${#sav_ids[@]}; i++)); do
+      parent_set="${parent_set} ${sav_ids[$i]} "
+    done
+  fi
+
+  # 자식 삭제·스케줄 반영 지연 완화
+  [[ "$delay" -gt 0 ]] && sleep "$delay"
+
   list_endpoint="$(list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID")"
   local resp
   resp=$(api_get_list "$label" "$list_endpoint") || true
-
-  parent_set=""
-  for ((i = 0; i < ${#sav_ids[@]}; i++)); do
-    parent_set="${parent_set} ${sav_ids[$i]} "
-  done
 
   retry_rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg parents "$parent_set" '
     def values:
@@ -1009,10 +1448,12 @@ delete_backups_children_first() {
       | {
           id: ($id|tostring),
           name: ($item.name // $item.displayName // $item.backupName // "(No Name)" | tostring),
-          parentId: ($item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // "" | tostring | if . == "null" then "" else . end)
+          parentId: ($item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // "" | tostring | if . == "null" then "" else . end),
+          volumeId: ($item.volumeId // $item.volume_id // $item.backup.volumeId // $item.backup.volume_id // "" | tostring | if . == "null" then "" else . end)
         }
     ] as $all
     | ($parents | split(" ") | map(select(length > 0))) as $plist
+    | ($all | map(select(. as $b | ($plist | index($b.id)) != null and $b.volumeId != "") | .volumeId) | unique) as $pvids
     | def expand($seed):
         def step($s):
           ($s + [
@@ -1027,7 +1468,7 @@ delete_backups_children_first() {
             | if ($ns|length) == ($s|length) then $s else loop($ns; $n - 1) end
           end;
         loop($seed; ($all|length) + 1);
-      def depth_of($id):
+      def depth_of($set; $id):
         def go($cur; $seen):
           (($all | map(select(.id == $cur)) | .[0] // null) as $b
           | if $b == null then 0
@@ -1036,11 +1477,32 @@ delete_backups_children_first() {
             else 1 + go($b.parentId; ($seen + [$cur]))
             end);
         go($id; []);
-    expand($plist) as $set
+    (
+      $plist + [
+        $all[]
+        | . as $b
+        | select(
+            ($pvids | length) > 0
+            and ($pvids | index($b.volumeId)) != null
+            and ($b.volumeId != "")
+            and ($b.name | startswith("auto-backup-"))
+            and (($plist | index($b.id)) == null)
+          )
+        | $b.id
+      ] | unique
+    ) as $seed_plus
+    | expand($seed_plus) as $set
     | $all[]
     | . as $b
     | select(($set | index($b.id)) != null)
-    | [$b.id, $b.name, (depth_of($b.id)|tostring)] | @tsv
+    | (depth_of($set; $b.id)) as $pd
+    | (
+        if $pd > 0 then $pd
+        elif (($plist | index($b.id)) == null) then 1
+        else 0
+        end | tostring
+      ) as $depth
+    | [$b.id, $b.name, $depth] | @tsv
   ' 2>/dev/null || true)
 
   child_added=0
@@ -1059,29 +1521,35 @@ delete_backups_children_first() {
     fi
   done <<< "$retry_rows"
 
-  if [[ "$child_added" -eq 1 ]] || { [[ ${#retry_ids[@]} -gt 0 ]] && (( max_d > 0 )); }; then
-    {
-      echo "⚠️ Incremental 종속 잔존 — 1회 재시도 (n=${#retry_ids[@]})"
-    } >> "$log_file" 2>/dev/null || true
-
+  # 자식이 새로 발견된 경우에만 재시도. 부모만 있으면 같은 부모 재삭제 생략.
+  if [[ "$child_added" -eq 1 ]]; then
+    retry_fail=0
     _cb_delete_all_remove_label_candidates "$label"
     for ((d = max_d; d >= 0; d--)); do
       have=0
+      wave_count=0
       for ((i = 0; i < ${#retry_ids[@]}; i++)); do
         if [[ "${retry_depths[$i]}" == "$d" ]]; then
           append_candidate "$label" "${retry_ids[$i]}" "${retry_names[$i]}" "$delete_url" "$payload_key" "$delay" "$d"
           have=1
+          wave_count=$((wave_count + 1))
         fi
       done
       (( have == 0 )) && continue
-      CB_DELETE_ALL_QUIET=1
-      delete_batch "$label" "$delete_url" "$payload_key" "$delay"
+
+      _cb_delete_all_backup_wave_delete "$label" "$delete_url" "$payload_key" "$delay"
       wave_rc=$?
-      unset CB_DELETE_ALL_QUIET
-      (( wave_rc != 0 )) && wave_fail=1
+      (( wave_rc != 0 )) && retry_fail=1
       _cb_delete_all_remove_label_candidates "$label"
     done
+
     note="자식 우선 삭제 (재시도 포함)"
+    # 재시도 wave 전부 성공이면 초기 wave_fail을 되돌림
+    if [[ "$retry_fail" -eq 0 ]]; then
+      wave_fail=0
+    else
+      wave_fail=1
+    fi
   fi
 
   targets_list=""
@@ -1095,54 +1563,29 @@ delete_backups_children_first() {
   done
 
   if [[ "$wave_fail" -eq 0 ]]; then
-    if (( initial_max_d < 1 )); then
+    if (( initial_max_d < 1 )) && [[ "$note" == "자식 우선 삭제" ]]; then
       note="즉시 삭제 완료"
     fi
-    _cb_delete_all_emit_batch_outcome pass "$label" "$total_count" "200" "$note" "$targets_list"
-    return 0
+    # 재시도로 추가된 자식 ID도 목록에서 사라졌는지 확인
+    if ((${#retry_ids[@]} > 0)); then
+      _cb_delete_all_backup_pass_with_confirm "$label" "$total_count" "$note" "$targets_list" \
+        "${sav_ids[@]}" "${retry_ids[@]}"
+    else
+      _cb_delete_all_backup_pass_with_confirm "$label" "$total_count" "$note" "$targets_list" "${sav_ids[@]}"
+    fi
+    return $?
   fi
-  _cb_delete_all_emit_batch_outcome fail "$label" "$total_count" "" "증분 종속 삭제 실패" "$targets_list"
+  _cb_delete_all_emit_batch_outcome fail "$label" "$total_count" "" "증분 종속 삭제 실패" "$targets_list" "$fail_action"
   return 1
 }
 
 # 삭제 후보 목록 출력
 print_candidates() {
-  local i count
+  local count
   count=$(candidate_count)
-
-  echo ""
-  echo "📍 잔여 리소스 삭제 ｜ 삭제 후보"
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  printf '   %-20s : %s\n' "Name match" "$DELETE_NAME_MATCH"
-  printf '   %-20s : %s\n' "Total" "$count"
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  if [[ "$count" -eq 0 ]]; then
-    echo "   (삭제 후보 없음)"
-  else
-    for ((i = 0; i < count; i++)); do
-      local anno=""
-      if [[ "${candidate_labels[$i]}" == "볼륨 백업" ]]; then
-        local br="${candidate_extras[$i]#*|}"
-        if [[ "$br" == "child" ]]; then
-          anno="   증분"
-        fi
-      fi
-      printf "   %3d. %-24s %-40s %s%s\n" \
-        "$((i + 1))" \
-        "${candidate_labels[$i]}" \
-        "${candidate_names[$i]}" \
-        "${candidate_ids[$i]}" \
-        "$anno"
-    done
-  fi
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  echo ""
+  _cb_delete_all_print_candidate_groups "삭제 후보" \
+    "Name Filter" "$DELETE_NAME_MATCH" \
+    "Delete Targets" "$count"
 }
 
 # 라벨·payload_key에 맞는 후보 ID JSON 배열
@@ -1269,7 +1712,12 @@ delete_batch() {
   done
 
   if [[ "$label" == "인스턴스" || "$label" == "볼륨" || "$label" == "로드밸런서" \
-      || "$label" == "이미지" || "$label" == "인스턴스 스냅샷" || "$label" == "볼륨 스냅샷" ]]; then
+      || "$label" == "이미지" || "$label" == "인스턴스 스냅샷" || "$label" == "볼륨 스냅샷" \
+      || "$label" == "라우터" || "$label" == "세그먼트" || "$label" == "세그먼트 서브넷" \
+      || "$label" == "static 포트" || "$label" == "보안그룹" || "$label" == "키페어" \
+      || "$label" == "인스턴스 유형" || "$label" == "배치 그룹" \
+      || "$label" == "볼륨 타입" || "$label" == "볼륨 그룹" || "$label" == "볼륨 그룹 타입" \
+      || "$label" == "볼륨 QoS" || "$label" == "볼륨 백업 스케줄" ]]; then
     is_async=1
   fi
 
@@ -1402,18 +1850,8 @@ delete_batch() {
     fi
   fi
 
-  # 실패 시에만 파일 로그에 응답 요약 (성공 시 URL/Payload/Response 미기록)
+  # 실패 시 화면 결과 블록만 출력 (파일 전용 detail append 없음)
   if [[ "$outcome" != "pass" ]]; then
-    {
-      echo "❌ $label 삭제 실패: ${outcome_note:-}"
-      [[ -n "$targets_list" ]] && echo "대상: $targets_list"
-      echo "returnCode=${code:-} HTTP=${SAFE_CURL_HTTP_CODE:-}"
-      # 상세 원문(HTML 가능)은 파일 로그에만 남김 — 콘솔 Message KV 아님
-      if [[ -n "$err_msg" && "$err_msg" != "$short_code" ]]; then
-        echo "detail=${err_msg}"
-      fi
-      echo ""
-    } >> "$log_file" 2>/dev/null || true
     _cb_delete_all_emit_batch_outcome fail "$label" "$item_count" "$outcome_code" "$outcome_note" "$targets_list"
     return 1
   fi
@@ -1503,9 +1941,6 @@ remove_static_routes() {
           failed_steps+=("정적경로 제거 - $target_desc")
         fi
         export CB_STEP_LAST_FAIL_NOTE="정적경로 제거 실패 (code=${code:-?})"
-        {
-          echo "❌ 정적경로 제거 실패: $target_desc code=${code:-}"
-        } >> "$log_file" 2>/dev/null || true
       fi
     done
   done
@@ -1581,9 +2016,6 @@ remove_router_interfaces() {
           failed_steps+=("라우터 인터페이스 제거 - $target_desc")
         fi
         export CB_STEP_LAST_FAIL_NOTE="라우터 인터페이스 제거 실패 (code=${code:-?})"
-        {
-          echo "❌ 라우터 인터페이스 제거 실패: $target_desc code=${code:-}"
-        } >> "$log_file" 2>/dev/null || true
       fi
     done
   done
@@ -1750,25 +2182,9 @@ delete_remaining_project_cinder_resources() {
     return 0
   fi
 
-  echo "📍 잔여 리소스 삭제 ｜ 프로젝트 Cinder 잔여"
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  printf '   %-20s : %s\n' "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}"
-  printf '   %-20s : %s\n' "Total" "$count"
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  for ((i = 0; i < count; i++)); do
-    printf "   %3d. %-24s %-40s %s\n" \
-      "$((i + 1))" \
-      "${candidate_labels[$i]}" \
-      "${candidate_names[$i]}" \
-      "${candidate_ids[$i]}"
-  done
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
+  _cb_delete_all_print_candidate_groups "프로젝트 Cinder 잔여" \
+    "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}" \
+    "Delete Targets" "$count"
 
   answer=""
   echo ""
