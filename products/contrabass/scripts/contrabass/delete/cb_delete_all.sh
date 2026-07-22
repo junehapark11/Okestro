@@ -2157,7 +2157,7 @@ delete_remaining_project_cinder_resources() {
   count=$(candidate_count)
 
   if [[ "$count" -eq 0 ]]; then
-    echo "ℹ️ 프로젝트 내 남은 Cinder 자원이 없습니다."
+    echo "   ℹ️ 프로젝트 내 남은 Cinder 자원이 없습니다."
     echo ""
     # 글로벌 후보 배열 복원
     candidate_labels=("${backup_labels[@]}")
@@ -2433,13 +2433,13 @@ delete_all_resources() {
 
   if [[ "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" && "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
     while true; do
-      echo ""
-      echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
-      echo ""
+      _cb_delete_all_ui_echo ""
+      _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
+      _cb_delete_all_ui_echo ""
       _cb_delete_all_opt_line 1 "모두 삭제"
       _cb_delete_all_opt_line 2 "번호로 제외"
       _cb_delete_all_opt_line c "취소"
-      echo ""
+      _cb_delete_all_ui_echo ""
       _cb_delete_all_prompt_read ex_choice
       ex_choice="${ex_choice//[[:space:]]/}"
       case "$ex_choice" in
@@ -2453,19 +2453,19 @@ delete_all_resources() {
               do_exclude=1
               break 2
             fi
-            echo "⚠️ 번호가 비어 있습니다. 다시 입력하세요."
+            _cb_delete_all_ui_echo "⚠️ 번호가 비어 있습니다. 다시 입력하세요."
           done
           ;;
         c|C|cancel|CANCEL)
-          echo "사용자 취소: 삭제 작업을 취소하고 중단합니다."
+          _cb_delete_all_ui_echo "사용자 취소: 삭제 작업을 취소하고 중단합니다."
           _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
           return 0
           ;;
         *)
           if [[ -z "$ex_choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 1, 2 또는 c를 선택하세요."
+            _cb_delete_all_ui_echo "⚠️ 입력이 비어 있습니다. 1, 2 또는 c를 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 1, 2 또는 c를 선택하세요."
+            _cb_delete_all_ui_echo "⚠️ 잘못된 입력입니다. 1, 2 또는 c를 선택하세요."
           fi
           ;;
       esac
