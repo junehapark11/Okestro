@@ -2201,10 +2201,10 @@ delete_remaining_project_cinder_resources() {
       echo ""
       echo "🧹 남은 Cinder 자원 전체 삭제를 시작합니다..."
 
-      _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
-      _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
-      _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
-      _cb_delete_all_try_batch "AT-DEL-ALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+      _cb_delete_all_try_batch "AT-CON-DELALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+      _cb_delete_all_try_backups "AT-CON-DELALL-024" "$DOMAIN/block-storage/volumes/backups" 3
+      _cb_delete_all_try_batch "AT-CON-DELALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+      _cb_delete_all_try_batch "AT-CON-DELALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
       ;;
     2|s|S|select|SELECT)
       _cb_delete_all_prompt_block "삭제할 번호 선택" \
@@ -2268,10 +2268,10 @@ delete_remaining_project_cinder_resources() {
           echo ""
           echo "🧹 선택한 남은 Cinder 자원 삭제를 시작합니다..."
 
-          _cb_delete_all_try_batch "AT-DEL-ALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
-          _cb_delete_all_try_backups "AT-DEL-ALL-024" "$DOMAIN/block-storage/volumes/backups" 3
-          _cb_delete_all_try_batch "AT-DEL-ALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
-          _cb_delete_all_try_batch "AT-DEL-ALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+          _cb_delete_all_try_batch "AT-CON-DELALL-023" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+          _cb_delete_all_try_backups "AT-CON-DELALL-024" "$DOMAIN/block-storage/volumes/backups" 3
+          _cb_delete_all_try_batch "AT-CON-DELALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+          _cb_delete_all_try_batch "AT-CON-DELALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
         fi
       else
         _cb_delete_all_ui_echo "입력이 비어 있어 삭제를 취소합니다."
@@ -2424,7 +2424,11 @@ delete_all_resources() {
     if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then
       delete_remaining_project_cinder_resources
     fi
-    _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+    if [[ "${total:-0}" -eq 0 && "${success:-0}" -eq 0 && "${fail:-0}" -eq 0 && "${skip:-0}" -eq 0 ]]; then
+      cb_step_log_finish_on_abort
+    else
+      _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+    fi
     return 0
   fi
 
@@ -2461,7 +2465,7 @@ delete_all_resources() {
           ;;
         c|C|cancel|CANCEL)
           _cb_delete_all_ui_echo "사용자 취소: 삭제 작업을 취소하고 중단합니다."
-          _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
+          cb_step_log_finish_on_abort
           return 0
           ;;
         *)
@@ -2562,7 +2566,11 @@ delete_all_resources() {
         if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then
           delete_remaining_project_cinder_resources
         fi
-        _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+        if [[ "${total:-0}" -eq 0 && "${success:-0}" -eq 0 && "${fail:-0}" -eq 0 && "${skip:-0}" -eq 0 ]]; then
+          cb_step_log_finish_on_abort
+        else
+          _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제"
+        fi
         return 0
       fi
     fi
@@ -2582,7 +2590,7 @@ delete_all_resources() {
         ;;
       *)
         _cb_delete_all_ui_echo "사용자 취소: 삭제를 실행하지 않습니다."
-        _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
+        cb_step_log_finish_on_abort
         return 0
         ;;
     esac
@@ -2590,28 +2598,28 @@ delete_all_resources() {
 
   echo ""
   echo "▶ 의존성 순서 기반 삭제 실행"
-  _cb_delete_all_try_batch "AT-DEL-ALL-001" "인스턴스" "$DOMAIN/compute/servers" "serverIds" 10
-  _cb_delete_all_try_batch "AT-DEL-ALL-002" "로드밸런서" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
-  _cb_delete_all_try_batch "AT-DEL-ALL-003" "인스턴스 스냅샷" "$DOMAIN/compute/images" "imageIds" 5
-  _cb_delete_all_try_batch "AT-DEL-ALL-004" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
-  _cb_delete_all_try_backups "AT-DEL-ALL-005" "$DOMAIN/block-storage/volumes/backups" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-006" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
-  _cb_delete_all_try_batch "AT-DEL-ALL-007" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
-  _cb_delete_all_try_batch "AT-DEL-ALL-008" "이미지" "$DOMAIN/compute/images" "imageIds" 5
-  _cb_delete_all_try_batch "AT-DEL-ALL-009" "배치 그룹" "$DOMAIN/compute/server-groups" "serverGroupIds" 3
-  _cb_delete_all_try_static_routes "AT-DEL-ALL-010"
-  _cb_delete_all_try_router_interfaces "AT-DEL-ALL-011"
-  _cb_delete_all_try_batch "AT-DEL-ALL-012" "라우터" "$DOMAIN/network/routers" "routerIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-013" "static 포트" "$DOMAIN/network/ports" "portIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-014" "세그먼트 서브넷" "$DOMAIN/network/subnets" "subnetIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-015" "세그먼트" "$DOMAIN/network/networks" "networkIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-016" "볼륨 그룹" "$DOMAIN/block-storage/volume-groups" "volumeGroupIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-017" "볼륨 그룹 타입" "$DOMAIN/block-storage/volume-group-types" "volumeGroupTypeIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-018" "볼륨 타입" "$DOMAIN/block-storage/volumes/volume-type" "volumeTypeIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-019" "볼륨 QoS" "$DOMAIN/block-storage/volumes/volume-type-qos" "qosIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-020" "보안그룹" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "securityGroupIds" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-021" "키페어" "$DOMAIN/compute/keypairs" "keypairNames" 3
-  _cb_delete_all_try_batch "AT-DEL-ALL-022" "인스턴스 유형" "$DOMAIN/compute/flavors" "flavorIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-001" "인스턴스" "$DOMAIN/compute/servers" "serverIds" 10
+  _cb_delete_all_try_batch "AT-CON-DELALL-002" "로드밸런서" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
+  _cb_delete_all_try_batch "AT-CON-DELALL-003" "인스턴스 스냅샷" "$DOMAIN/compute/images" "imageIds" 5
+  _cb_delete_all_try_batch "AT-CON-DELALL-004" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
+  _cb_delete_all_try_backups "AT-CON-DELALL-005" "$DOMAIN/block-storage/volumes/backups" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-006" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
+  _cb_delete_all_try_batch "AT-CON-DELALL-007" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
+  _cb_delete_all_try_batch "AT-CON-DELALL-008" "이미지" "$DOMAIN/compute/images" "imageIds" 5
+  _cb_delete_all_try_batch "AT-CON-DELALL-009" "배치 그룹" "$DOMAIN/compute/server-groups" "serverGroupIds" 3
+  _cb_delete_all_try_static_routes "AT-CON-DELALL-010"
+  _cb_delete_all_try_router_interfaces "AT-CON-DELALL-011"
+  _cb_delete_all_try_batch "AT-CON-DELALL-012" "라우터" "$DOMAIN/network/routers" "routerIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-013" "static 포트" "$DOMAIN/network/ports" "portIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-014" "세그먼트 서브넷" "$DOMAIN/network/subnets" "subnetIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-015" "세그먼트" "$DOMAIN/network/networks" "networkIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-016" "볼륨 그룹" "$DOMAIN/block-storage/volume-groups" "volumeGroupIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-017" "볼륨 그룹 타입" "$DOMAIN/block-storage/volume-group-types" "volumeGroupTypeIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-018" "볼륨 타입" "$DOMAIN/block-storage/volumes/volume-type" "volumeTypeIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-019" "볼륨 QoS" "$DOMAIN/block-storage/volumes/volume-type-qos" "qosIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-020" "보안그룹" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "securityGroupIds" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-021" "키페어" "$DOMAIN/compute/keypairs" "keypairNames" 3
+  _cb_delete_all_try_batch "AT-CON-DELALL-022" "인스턴스 유형" "$DOMAIN/compute/flavors" "flavorIds" 3
   if declare -f ui_divider >/dev/null 2>&1; then
     ui_divider thin
   fi
