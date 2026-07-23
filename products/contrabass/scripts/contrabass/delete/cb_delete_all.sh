@@ -58,6 +58,17 @@ _cb_delete_all_ui_echo() {
   fi
 }
 
+# ui_divider는 stdout으로 직접 출력하므로 tee 중 메뉴와 섞일 수 있음.
+# 구분선 문자열만 캡처해 UI 출력 경로로 보낸다.
+_cb_delete_all_ui_divider() {
+  local line
+  if ! declare -f ui_divider >/dev/null 2>&1; then
+    return 0
+  fi
+  line="$(ui_divider "$@" 2>/dev/null || true)"
+  [[ -n "$line" ]] && _cb_delete_all_ui_echo "$line"
+}
+
 _cb_delete_all_prompt_block() {
   local screen="$1"
   shift
@@ -925,24 +936,18 @@ _cb_delete_all_print_candidate_groups() {
 
   count=$(candidate_count)
 
-  echo ""
-  echo "📍 잔여 리소스 삭제 ｜ $title"
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
+  _cb_delete_all_ui_echo ""
+  _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ $title"
+  _cb_delete_all_ui_divider thin
   for ((kv_i = 0; kv_i + 1 < ${#kvs[@]}; kv_i += 2)); do
-    printf '   %-20s : %s\n' "${kvs[$kv_i]}" "${kvs[$((kv_i + 1))]}"
+    _cb_delete_all_ui_echo "$(printf '   %-20s : %s' "${kvs[$kv_i]}" "${kvs[$((kv_i + 1))]}")"
   done
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
+  _cb_delete_all_ui_divider thin
 
   if [[ "$count" -eq 0 ]]; then
-    echo "   (삭제 후보 없음)"
-    if declare -f ui_divider >/dev/null 2>&1; then
-      ui_divider thin
-    fi
-    echo ""
+    _cb_delete_all_ui_echo "   (삭제 후보 없음)"
+    _cb_delete_all_ui_divider thin
+    _cb_delete_all_ui_echo ""
     return 0
   fi
 
@@ -975,20 +980,18 @@ _cb_delete_all_print_candidate_groups() {
     (( group_count == 0 )) && continue
 
     # 그룹 사이만 빈 줄 (목록 시작/끝 빈 줄은 생략)
-    (( printed_group == 1 )) && echo ""
+    (( printed_group == 1 )) && _cb_delete_all_ui_echo ""
     printed_group=1
-    printf '   %s (%s)\n' "$label" "$group_count"
+    _cb_delete_all_ui_echo "$(printf '   %s (%s)' "$label" "$group_count")"
 
     for gi in "${group_indices[@]}"; do
       name_pad="$(_cb_delete_all_pad_display "${candidate_names[$gi]}" "$max_name_w")"
-      printf "   %02d. %s  %s\n" "$((gi + 1))" "$name_pad" "${candidate_ids[$gi]}"
+      _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s' "$((gi + 1))" "$name_pad" "${candidate_ids[$gi]}")"
     done
   done
 
-  if declare -f ui_divider >/dev/null 2>&1; then
-    ui_divider thin
-  fi
-  echo ""
+  _cb_delete_all_ui_divider thin
+  _cb_delete_all_ui_echo ""
 }
 
 # 볼륨 백업: 이름 매칭 seed + parentId 자식 + 같은 volumeId auto-backup
@@ -2187,11 +2190,11 @@ delete_remaining_project_cinder_resources() {
     "Delete Targets" "$count"
 
   answer=""
-  echo ""
+  _cb_delete_all_ui_echo ""
   _cb_delete_all_opt_line 1 "전체 삭제"
   _cb_delete_all_opt_line 2 "선택하여 삭제"
   _cb_delete_all_opt_line 3 "건너뛰기 (기본)"
-  echo ""
+  _cb_delete_all_ui_echo ""
   _cb_delete_all_prompt_read answer
   case "$answer" in
     1|a|A|all|ALL)
@@ -2222,10 +2225,10 @@ delete_remaining_project_cinder_resources() {
             if (( zero_idx >= 0 && zero_idx < count )); then
               selected[$zero_idx]=1
             else
-              echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
+              _cb_delete_all_ui_echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
             fi
           else
-            echo "⚠️  숫자가 아닙니다: $idx"
+            _cb_delete_all_ui_echo "⚠️  숫자가 아닙니다: $idx"
           fi
         done
 
@@ -2246,13 +2249,13 @@ delete_remaining_project_cinder_resources() {
             temp_payload_keys+=("${candidate_payload_keys[$i]}")
             temp_delays+=("${candidate_delays[$i]}")
             temp_extras+=("${candidate_extras[$i]}")
-            echo "➖ 삭제 대상 확정: #$((i + 1)) [${candidate_labels[$i]}] ${candidate_names[$i]} (${candidate_ids[$i]})"
+            _cb_delete_all_ui_echo "➖ 삭제 대상 확정: #$((i + 1)) [${candidate_labels[$i]}] ${candidate_names[$i]} (${candidate_ids[$i]})"
           fi
         done
 
         if [[ ${#temp_ids[@]} -eq 0 ]]; then
-          echo "선택된 삭제 대상이 없습니다."
-          echo ""
+          _cb_delete_all_ui_echo "선택된 삭제 대상이 없습니다."
+          _cb_delete_all_ui_echo ""
         else
           candidate_labels=("${temp_labels[@]}")
           candidate_ids=("${temp_ids[@]}")
@@ -2271,13 +2274,13 @@ delete_remaining_project_cinder_resources() {
           _cb_delete_all_try_batch "AT-DEL-ALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
         fi
       else
-        echo "입력이 비어 있어 삭제를 취소합니다."
-        echo ""
+        _cb_delete_all_ui_echo "입력이 비어 있어 삭제를 취소합니다."
+        _cb_delete_all_ui_echo ""
       fi
       ;;
     *)
-      echo "남은 Cinder 자원 삭제를 건너뜁니다."
-      echo ""
+      _cb_delete_all_ui_echo "남은 Cinder 자원 삭제를 건너뜁니다."
+      _cb_delete_all_ui_echo ""
       ;;
   esac
 
@@ -2322,7 +2325,7 @@ delete_all_resources() {
         "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
       _cb_delete_all_opt_line 1 "그대로 진행"
       _cb_delete_all_opt_line 2 "새 이름 입력"
-      echo ""
+      _cb_delete_all_ui_echo ""
       _cb_delete_all_prompt_read nm_choice
       nm_choice="${nm_choice//[[:space:]]/}"
       case "$nm_choice" in
@@ -2334,18 +2337,18 @@ delete_all_resources() {
             _cb_delete_all_prompt_read input_match "Name match > "
             if [[ -n "$input_match" ]]; then
               DELETE_NAME_MATCH="$input_match"
-              echo "👉 이름 매칭 기준이 '${DELETE_NAME_MATCH}'(으)로 변경되었습니다."
-              echo ""
+              _cb_delete_all_ui_echo "👉 이름 매칭 기준이 '${DELETE_NAME_MATCH}'(으)로 변경되었습니다."
+              _cb_delete_all_ui_echo ""
               break 2
             fi
-            echo "⚠️ 이름이 비어 있습니다. 다시 입력하세요."
+            _cb_delete_all_ui_echo "⚠️ 이름이 비어 있습니다. 다시 입력하세요."
           done
           ;;
         *)
           if [[ -z "$nm_choice" ]]; then
-            echo "⚠️ 입력이 비어 있습니다. 1 또는 2를 선택하세요."
+            _cb_delete_all_ui_echo "⚠️ 입력이 비어 있습니다. 1 또는 2를 선택하세요."
           else
-            echo "⚠️ 잘못된 입력입니다. 1 또는 2를 선택하세요."
+            _cb_delete_all_ui_echo "⚠️ 잘못된 입력입니다. 1 또는 2를 선택하세요."
           fi
           ;;
       esac
@@ -2484,12 +2487,12 @@ delete_all_resources() {
           zero_idx=$((idx - 1))
           if (( zero_idx >= 0 && zero_idx < count )); then
             excluded[$zero_idx]=1
-            echo "➖ 제외 대상 등록: #${idx} [${candidate_labels[$zero_idx]}] ${candidate_names[$zero_idx]}"
+            _cb_delete_all_ui_echo "➖ 제외 대상 등록: #${idx} [${candidate_labels[$zero_idx]}] ${candidate_names[$zero_idx]}"
           else
-            echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
+            _cb_delete_all_ui_echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
           fi
         else
-          echo "⚠️  숫자가 아닙니다: $idx"
+          _cb_delete_all_ui_echo "⚠️  숫자가 아닙니다: $idx"
         fi
       done
 
@@ -2572,13 +2575,13 @@ delete_all_resources() {
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
     _cb_delete_all_opt_line y "삭제 실행"
     _cb_delete_all_opt_line N "취소 (기본)"
-    echo ""
+    _cb_delete_all_ui_echo ""
     _cb_delete_all_prompt_read answer
     case "$answer" in
       y|Y|yes|YES)
         ;;
       *)
-        echo "사용자 취소: 삭제를 실행하지 않습니다."
+        _cb_delete_all_ui_echo "사용자 취소: 삭제를 실행하지 않습니다."
         _cb_delete_all_finish "$script_start_time" "$run_started_compact" "잔여 리소스 삭제 (취소)"
         return 0
         ;;
