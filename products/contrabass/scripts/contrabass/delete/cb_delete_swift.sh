@@ -124,6 +124,37 @@ _cb_swift_del_backup_batch() {
   return 1
 }
 
+# parentId == seed 인 증분 백업 ID를 JSON 배열로 반환 (없으면 [])
+_cb_swift_child_backup_ids_json() {
+  local seed_id="$1"
+  local list_url resp
+
+  list_url="$DOMAIN/block-storage/volumes/backups"
+  [[ -n "${PROJECT_ID:-}" ]] && list_url="${list_url}?projectId=${PROJECT_ID}"
+
+  resp=""
+  cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$list_url" || true
+  [[ -n "$resp" ]] || { printf '%s' '[]'; return 0; }
+
+  printf "%s" "$resp" | ${JQ_CMD:-jq} -c --arg seed "$seed_id" '
+    [
+      (
+        [.data?, .data.content?, .data.items?, .data.list?, .data.backups?, .items?, .content?, .]
+        | .[]? | if type == "array" then .[] elif type == "object" then . else empty end
+      )
+      | . as $item
+      | ($item.id // $item.uuid // $item.backup.id // empty) as $id
+      | select($id != null and ($id|tostring) != "" and ($id|tostring) != "null")
+      | (
+          $item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // ""
+          | tostring | if . == "null" then "" else . end
+        ) as $parent
+      | select($parent == $seed)
+      | ($id|tostring)
+    ]
+  ' 2>/dev/null || printf '%s' '[]'
+}
+
 # 01. INT-CON-057 — 볼륨 백업 스케줄 삭제
 delete_swift_backup_schedule() {
   _cb_swift_del_backup_batch \
@@ -158,13 +189,35 @@ delete_swift_restored_volume() {
     SWIFT_RESTORED_VOLUME_ID SWIFT_RESTORED_VOLUME_NAME
 }
 
-# 05. INT-CON-057 — 볼륨 백업 삭제 (수동 백업)
+# 05. INT-CON-057 — 볼륨 백업 삭제 (증분 자식 → 수동 백업)
 delete_swift_manual_backup() {
+  local bid="${SWIFT_BACKUP_ID:-}"
+  local url="$DOMAIN/block-storage/volumes/backups"
+  local child_ids
+
+  if [[ -z "$bid" || "$bid" == "null" ]]; then
+    cb_step_skip_missing_id_here "SWIFT_BACKUP_ID"
+    return 0
+  fi
+
+  cb_step_countdown_sleep_seconds "${TIMEOUT_DELETE_SETTLE_VM:-10}" "리소스 삭제 후 안정화 대기"
+
+  child_ids="$(_cb_swift_child_backup_ids_json "$bid")"
+  if [[ -n "$child_ids" && "$child_ids" != "[]" ]]; then
+    echo "ℹ️  종속 증분 백업 선삭제: $child_ids"
+    if ! _cb_delete_batch_delete_no_pass "$url" "{\"backupIds\":${child_ids}}"; then
+      unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
+      return 1
+    fi
+    unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
+    sleep "${TIMEOUT_DELETE_SETTLE:-3}"
+  fi
+
   _cb_swift_del_backup_batch \
-    "$DOMAIN/block-storage/volumes/backups" \
-    "{\"backupIds\":[\"${SWIFT_BACKUP_ID:-}\"]}" \
-    "${SWIFT_BACKUP_NAME:-}" "${SWIFT_BACKUP_ID:-}" \
-    "SWIFT_BACKUP_ID" "${TIMEOUT_DELETE_SETTLE_VM:-10}" \
+    "$url" \
+    "{\"backupIds\":[\"${bid}\"]}" \
+    "${SWIFT_BACKUP_NAME:-}" "${bid}" \
+    "SWIFT_BACKUP_ID" 0 \
     SWIFT_BACKUP_ID SWIFT_BACKUP_NAME
 }
 
@@ -180,7 +233,8 @@ delete_swift_resources() {
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
 
-  cb_step_log_open "$LOG_FILE"
+  # fd 3·4: 원래 stdout·stderr 보관 — FAIL 오류 블록(stderr)도 로그에 기록
+  cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
   local -a failed_steps=()
@@ -208,7 +262,7 @@ delete_swift_resources() {
   try_step "INT-CON-057" "복원된 인스턴스 삭제" delete_swift_restored_instance
   try_step "INT-CON-057" "Swift 원본 인스턴스 삭제" delete_swift_instance
   try_step "INT-CON-057" "복원된 볼륨 삭제" delete_swift_restored_volume
-  try_step "INT-CON-057" "볼륨 백업 삭제 (수동 백업)" delete_swift_manual_backup
+  try_step "INT-CON-057" "볼륨 백업 삭제 (수동·증분)" delete_swift_manual_backup
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}"
 

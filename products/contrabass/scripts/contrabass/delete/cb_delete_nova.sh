@@ -147,7 +147,7 @@ del_nova_instance2() {
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_nova_deleted_resource_line "" "${INSTANCE_NAME2:-}" "$id" "Name" "ID"; }
   if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE2_ID INSTANCE_NAME2
+    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" NOVA1_INSTANCE2_ID INSTANCE_NAME2 INSTANCE2_VOLUME_ID
     echo -n "⏳ 인스턴스 삭제 대기 중..."
     sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
     echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"

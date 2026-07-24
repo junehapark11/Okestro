@@ -434,7 +434,6 @@ create_barbican_resources() {
 
     if [[ -n "$BARBICAN_INSTANCE1_IP" && "$BARBICAN_INSTANCE1_IP" != "null" ]] && \
        [[ -n "$BARBICAN_INSTANCE2_IP" && "$BARBICAN_INSTANCE2_IP" != "null" ]]; then
-      _cb_barbican_append_ids_exports BARBICAN_INSTANCE1_IP BARBICAN_INSTANCE2_IP
       return 0
     fi
     cb_step_fail_validate_here "인스턴스 IP 추출 실패" \
