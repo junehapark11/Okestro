@@ -1510,7 +1510,7 @@ cb_step_wait_volume_for_delete() {
 cb_step_poll_lb_until_ready() {
   local lb_id="$1" stage_label="${2:-로드밸런서 ACTIVE}" visible="${3:-0}"
   local max_sec="${4:-${TIMEOUT_LB_ACTIVE:-300}}"
-  local attempts interval i elapsed=0 st st_lower
+  local attempts interval i elapsed=0 st st_lower poll_ui=0
 
   [[ -z "$lb_id" || "$lb_id" == "null" ]] && {
     cb_step_fail_validate_here "${stage_label} — LB ID 없음"
@@ -1535,6 +1535,7 @@ cb_step_poll_lb_until_ready() {
   if [[ "$visible" == "1" ]]; then
     _cb_step_poll_print_header 0 "$stage_label" "$max_sec" "$interval" ""
     cb_step_poll_progress_init "$max_sec"
+    poll_ui=1
   fi
 
   for ((i = 1; i <= attempts; i++)); do
@@ -1546,16 +1547,25 @@ cb_step_poll_lb_until_ready() {
       cb_step_poll_progress_maybe_emit "$((max_sec - elapsed))" "${st:-}" "$elapsed"
     if _cb_step_lb_status_is_ready "$st"; then
       [[ "$visible" == "1" ]] && _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
+      [[ "$poll_ui" -eq 1 ]] && echo ""
       _cb_step_poll_maybe_sync_curl_auth 1 || true
       return 0
     fi
     st_lower=$(printf '%s' "$st" | tr '[:upper:]' '[:lower:]')
     if [[ "$st_lower" == "error" ]]; then
+      if [[ "$poll_ui" -eq 1 ]]; then
+        echo ""
+        CB_STEP_ERROR_SUPPRESS_LEADING_BLANK=1
+      fi
       cb_step_fail_validate_here "${stage_label} ERROR 상태" "Status: $st"
       return 1
     fi
   done
 
+  if [[ "$poll_ui" -eq 1 ]]; then
+    echo ""
+    CB_STEP_ERROR_SUPPRESS_LEADING_BLANK=1
+  fi
   cb_step_fail_validate_here "${stage_label} ACTIVE 대기 시간 초과" "Last status: ${st:-TIMEOUT}"
   return 1
 }

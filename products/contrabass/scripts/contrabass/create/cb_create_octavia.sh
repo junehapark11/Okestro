@@ -239,52 +239,64 @@ create_octavia_resources() {
     return 0
   }
 
-  # inst별 ACTIVE 확인 ($3=1이면 3대 모두 ACTIVE 시 일괄 요약 블록 출력)
+  # 일괄 ACTIVE poll 결과 요약 표 출력
+  _cb_octavia_emit_active_summary_table() {
+    local -a _roles=("LB1" "LB2" "SCALE")
+    local -a _ids=("$OCTAVIA_INSTANCE1_ID" "$OCTAVIA_INSTANCE2_ID" "$OCTAVIA_INSTANCE3_ID")
+    local -a _names=("$OCTAVIA_INSTANCE1_NAME" "$OCTAVIA_INSTANCE2_NAME" "$OCTAVIA_INSTANCE3_NAME")
+    local i st active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+
+    echo "📄 ACTIVE 확인 결과"
+    printf '   %-4s %-8s %-34s %s\n' "#" "Role" "Name" "Status"
+    for ((i = 0; i < 3; i++)); do
+      st=$(_cb_octavia_status_from_wait_final "${_ids[$i]}") || st="?"
+      [[ -z "$st" ]] && st="?"
+      printf '   %-4s %-8s %-34s %s\n' "$((i + 1))" "${_roles[$i]}" "${_names[$i]:-?}" "$st"
+    done
+    printf '   %-4s %-8s %s\n' "" "Summary" "${active_count}/3 ACTIVE"
+    echo ""
+  }
+
+  # 일괄 poll 결과 기준 인스턴스 ACTIVE 판정
   _cb_octavia_assert_instance_active() {
-    local instance_id="$1" instance_name="$2" emit_batch_summary="${3:-0}"
-    local st active_count="${CB_WAIT_SUCCESS_COUNT:-0}" expected=3
+    local instance_id="$1" instance_name="$2"
+    local st
 
     if [[ "${_OCTAVIA_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
-      cb_step_fail_validate_here "일괄 ACTIVE 확인: poll 미완료" \
-        "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요"
+      cb_step_fail_validate_here \
+        "Message" "일괄 ACTIVE 확인 — poll 미완료" \
+        "Action" "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요."
       return 1
     fi
 
     st=$(_cb_octavia_status_from_wait_final "$instance_id") || st=""
     if [[ "$st" == "ACTIVE" ]]; then
-      if [[ "$emit_batch_summary" == "1" && "$active_count" -eq "$expected" ]]; then
-        local _octavia_active_names="${OCTAVIA_INSTANCE1_NAME:-?} · ${OCTAVIA_INSTANCE2_NAME:-?} · ${OCTAVIA_INSTANCE3_NAME:-?}"
-        cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-          "ACTIVE" "${active_count}/${expected}" \
-          "Names" "$_octavia_active_names"
-        return 0
-      fi
-      cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-        "Status" "ACTIVE" \
-        "Name" "${instance_name:-?}" \
-        "ID" "${instance_id:-?}"
+      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+      cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
+      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
       return 0
     fi
 
-    cb_step_fail_validate_here "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
-      "Status" "${st:-?}" \
-      "Details" "${CB_WAIT_FINAL_STATUSES:-}"
+    cb_step_fail_validate_here \
+      "Message" "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
+      "Note" "Status: ${st:-?} | Details: ${CB_WAIT_FINAL_STATUSES:-}" \
+      "Action" "인스턴스 상태 및 생성 로그를 확인하세요."
     return 1
   }
 
   # 2. INT-CON-035 — Octavia 인스턴스 1 ACTIVE 확인 (일괄 poll 후 TC 독립 AT)
   wait_octavia_instance1_active() {
-    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE1_ID" "$OCTAVIA_INSTANCE1_NAME" 0
+    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE1_ID" "$OCTAVIA_INSTANCE1_NAME"
   }
 
   # 4. INT-CON-035 — Octavia 인스턴스 2 ACTIVE 확인
   wait_octavia_instance2_active() {
-    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE2_ID" "$OCTAVIA_INSTANCE2_NAME" 0
+    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE2_ID" "$OCTAVIA_INSTANCE2_NAME"
   }
 
   # 6. INT-CON-036 — Octavia 인스턴스 3 ACTIVE 확인
   wait_octavia_instance3_active() {
-    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE3_ID" "$OCTAVIA_INSTANCE3_NAME" 0
+    _cb_octavia_assert_instance_active "$OCTAVIA_INSTANCE3_ID" "$OCTAVIA_INSTANCE3_NAME"
   }
 
   # GET /compute/servers/{id} — 응답 본문을 $1(nameref)에, returnCode 검증
@@ -358,7 +370,7 @@ create_octavia_resources() {
 
   # POST 응답 returnCode 검증 (sub-resource용)
   _octavia_check_post_return_code() {
-    local resp="$1" err_label="${2:-API}"
+    local resp="$1"
     local rc msg
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
@@ -373,7 +385,7 @@ create_octavia_resources() {
   _octavia_extract_lb_id_from_resp() {
     local resp="$1" out_var="$2"
     local lb_id
-    _octavia_check_post_return_code "$resp" "로드밸런서 생성" || return 1
+    _octavia_check_post_return_code "$resp" || return 1
     lb_id=$(safe_jq '.data.loadbalancer.id // .data.id // .loadbalancer.id // .id' "$resp")
     if [[ -z "$lb_id" || "$lb_id" == "null" ]]; then
       cb_step_fail_validate_here "로드밸런서 ID 없음 또는 null"
@@ -430,7 +442,7 @@ create_octavia_resources() {
       }
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
-    _octavia_check_post_return_code "$resp" "리스너 생성" || return 1
+    _octavia_check_post_return_code "$resp" || return 1
     listener_id=$(safe_jq '.data.listener.id // .data.id // .listener.id // .id' "$resp")
     if [[ -z "$listener_id" || "$listener_id" == "null" ]]; then
       cb_step_fail_validate_here "리스너 ID 없음 또는 null"
@@ -490,7 +502,7 @@ create_octavia_resources() {
       "projectId": "'"$PROJECT_ID"'"
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
-    _octavia_check_post_return_code "$resp" "풀 통합 생성" || return 1
+    _octavia_check_post_return_code "$resp" || return 1
     _octavia_wait_lb_active "$LOAD_BALANCER_ID" "분산 LB ACTIVE (풀 생성 후)" 0 || return 1
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
@@ -544,7 +556,7 @@ create_octavia_resources() {
       }
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
-    _octavia_check_post_return_code "$resp" "임계치용 리스너 생성" || return 1
+    _octavia_check_post_return_code "$resp" || return 1
     listener_id=$(safe_jq '.data.listener.id // .data.id // .listener.id // .id' "$resp")
     if [[ -z "$listener_id" || "$listener_id" == "null" ]]; then
       cb_step_fail_validate_here "임계치용 리스너 ID 없음 또는 null"
@@ -635,7 +647,7 @@ create_octavia_resources() {
       "projectId": "'"$PROJECT_ID"'"
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
-    _octavia_check_post_return_code "$resp" "임계치용 풀 통합 생성" || return 1
+    _octavia_check_post_return_code "$resp" || return 1
     _octavia_wait_lb_active "$THRESHOLD_LOAD_BALANCER_ID" "임계치 LB ACTIVE (풀 생성 후)" 0 || return 1
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
@@ -651,17 +663,29 @@ create_octavia_resources() {
   ui_divider thick
   echo ""
 
+  # Octavia 인스턴스 3대 생성 요청 일괄 실행
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 생성] Octavia 인스턴스 3대 생성 요청 (POST)${NC:-}"
+  echo ""
+  ui_divider thin
   export CB_STEP_SKIP_LEADING_DIVIDER=1
   create_all_octavia_instances
+  ui_divider thin --color light_blue
   echo ""
 
+  # 3대 ACTIVE 일괄 대기 후 인스턴스별 TC 확인
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 대기] Octavia 인스턴스 3대 ACTIVE 상태 확인 (GET)${NC:-}"
   _cb_octavia_run_batch_active_wait_once
-  export CB_STEP_SKIP_LEADING_DIVIDER=1
+  if [[ "${_OCTAVIA_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]]; then
+    _cb_octavia_emit_active_summary_table
+  fi
+  export CB_STEP_SKIP_TRY_STEP_HEADER=1
   try_step "INT-CON-035" "Octavia 인스턴스 1 ACTIVE 확인" wait_octavia_instance1_active
   try_step "INT-CON-035" "Octavia 인스턴스 2 ACTIVE 확인" wait_octavia_instance2_active
   try_step "INT-CON-036" "Octavia 인스턴스 3 ACTIVE 확인" wait_octavia_instance3_active
+  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  ui_divider thin --color light_blue
   echo ""
 
   _octavia_resolve_instance_ips || return 1

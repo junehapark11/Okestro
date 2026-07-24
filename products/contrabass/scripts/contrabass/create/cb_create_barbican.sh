@@ -361,46 +361,59 @@ create_barbican_resources() {
     return 0
   }
 
+  # 일괄 ACTIVE poll 결과 요약 표 출력
+  _cb_barbican_emit_active_summary_table() {
+    local -a _roles=("INST1" "INST2")
+    local -a _ids=("$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE2_ID")
+    local -a _names=("$BARBICAN_INSTANCE1_NAME" "$BARBICAN_INSTANCE2_NAME")
+    local i st active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+
+    echo "📄 ACTIVE 확인 결과"
+    printf '   %-4s %-8s %-34s %s\n' "#" "Role" "Name" "Status"
+    for ((i = 0; i < 2; i++)); do
+      st=$(_cb_barbican_status_from_wait_final "${_ids[$i]}") || st="?"
+      [[ -z "$st" ]] && st="?"
+      printf '   %-4s %-8s %-34s %s\n' "$((i + 1))" "${_roles[$i]}" "${_names[$i]:-?}" "$st"
+    done
+    printf '   %-4s %-8s %s\n' "" "Summary" "${active_count}/2 ACTIVE"
+    echo ""
+  }
+
+  # 일괄 poll 결과 기준 인스턴스 ACTIVE 판정
   _cb_barbican_assert_instance_active() {
-    local instance_id="$1" instance_name="$2" emit_batch_summary="${3:-0}"
-    local st active_count="${CB_WAIT_SUCCESS_COUNT:-0}" expected=2
+    local instance_id="$1" instance_name="$2"
+    local st
 
     if [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
-      cb_step_fail_validate_here "일괄 ACTIVE 확인: poll 미완료" \
-        "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요"
+      cb_step_fail_validate_here \
+        "Message" "일괄 ACTIVE 확인 — poll 미완료" \
+        "Action" "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요."
       return 1
     fi
 
     st=$(_cb_barbican_status_from_wait_final "$instance_id") || st=""
     if [[ "$st" == "ACTIVE" ]]; then
-      if [[ "$emit_batch_summary" == "1" && "$active_count" -eq "$expected" ]]; then
-        local _barbican_active_names="${BARBICAN_INSTANCE1_NAME:-?} · ${BARBICAN_INSTANCE2_NAME:-?}"
-        cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-          "ACTIVE" "${active_count}/${expected}" \
-          "Names" "$_barbican_active_names"
-        return 0
-      fi
-      cb_step_emit_kv_block_then_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "📄 확인 결과" 10 \
-        "Status" "ACTIVE" \
-        "Name" "${instance_name:-?}" \
-        "ID" "${instance_id:-?}"
+      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
+      cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
+      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
       return 0
     fi
 
-    cb_step_fail_validate_here "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
-      "Status" "${st:-?}" \
-      "Details" "${CB_WAIT_FINAL_STATUSES:-}"
+    cb_step_fail_validate_here \
+      "Message" "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
+      "Note" "Status: ${st:-?} | Details: ${CB_WAIT_FINAL_STATUSES:-}" \
+      "Action" "인스턴스 상태 및 생성 로그를 확인하세요."
     return 1
   }
 
   # 4. INT-CON-051 — Barbican 인스턴스 1 ACTIVE 확인 (일괄 poll 후 TC 독립 AT)
   wait_barbican_instance1_active() {
-    _cb_barbican_assert_instance_active "$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE1_NAME" 0
+    _cb_barbican_assert_instance_active "$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE1_NAME"
   }
 
   # 6. INT-CON-051 — Barbican 인스턴스 2 ACTIVE 확인
   wait_barbican_instance2_active() {
-    _cb_barbican_assert_instance_active "$BARBICAN_INSTANCE2_ID" "$BARBICAN_INSTANCE2_NAME" 0
+    _cb_barbican_assert_instance_active "$BARBICAN_INSTANCE2_ID" "$BARBICAN_INSTANCE2_NAME"
   }
 
   # LB 생성 전 2대 IP resolve (try_step 없음)
@@ -542,16 +555,28 @@ create_barbican_resources() {
   try_step "INT-CON-051" "로컬 인증서 파일 확인" check_local_certificate
   try_step "INT-CON-051" "SSL 인증서 업로드 (Barbican)" upload_ssl_certificate
 
+  # Barbican 인스턴스 2대 생성 요청 일괄 실행
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 생성] Barbican 인스턴스 2대 생성 요청 (POST)${NC:-}"
+  echo ""
+  ui_divider thin
   export CB_STEP_SKIP_LEADING_DIVIDER=1
   create_all_barbican_instances
+  ui_divider thin --color light_blue
   echo ""
 
+  # 2대 ACTIVE 일괄 대기 후 인스턴스별 TC 확인
+  ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 대기] Barbican 인스턴스 2대 ACTIVE 상태 확인 (GET)${NC:-}"
   _cb_barbican_run_batch_active_wait_once
-  export CB_STEP_SKIP_LEADING_DIVIDER=1
+  if [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]]; then
+    _cb_barbican_emit_active_summary_table
+  fi
+  export CB_STEP_SKIP_TRY_STEP_HEADER=1
   try_step "INT-CON-051" "Barbican 인스턴스 1 ACTIVE 확인" wait_barbican_instance1_active
   try_step "INT-CON-051" "Barbican 인스턴스 2 ACTIVE 확인" wait_barbican_instance2_active
+  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  ui_divider thin --color light_blue
   echo ""
 
   _barbican_resolve_instance_ips || return 1

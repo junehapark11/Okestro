@@ -444,6 +444,7 @@ create_keystone_resources() {
     cb_step_sync_safe_curl_http
 
     if [[ $curl_exit_second -ne 0 ]]; then
+      echo ""
       cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
         "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "Result" "쿼터로 생성 거절됨 (예상)"
       return 0

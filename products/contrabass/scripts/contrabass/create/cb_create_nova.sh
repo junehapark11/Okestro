@@ -1366,9 +1366,11 @@ create_nova_resources() {
       if ! $JQ_CMD -r '.data[]? | "   - " + (.hostname // .id // "?")' <<<"$resp" 2>/dev/null; then
         echo "   (list parse failed)"
       fi
+      echo ""
     fi
-    echo ""
+    CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
     cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
+    unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
     return 0
   }
 
