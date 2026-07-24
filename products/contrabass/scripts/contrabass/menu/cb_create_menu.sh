@@ -55,6 +55,17 @@ _cb_submenu_admin_dispatch() {
   esac
 }
 
+# 배치 생성 종료 — CLI 취합 화면 + Enter, 플래그 정리
+_cb_create_batch_finish() {
+  local _rc="${1:-0}"
+  if declare -F cb_batch_result_finish >/dev/null 2>&1; then
+    cb_batch_result_finish
+  fi
+  unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
+  [[ $_rc -eq 2 ]] && return 0
+  return "$_rc"
+}
+
 # CB_ENABLED_SERVICES·CB_PROFILE_SERVICE_KEYS(cb_service_profile.sh) 순서: 사전조건 후 nova→…→barbican
 create_resources_batch() {
   local script_start_time="${1:-$(date +%s)}"
@@ -69,7 +80,7 @@ create_resources_batch() {
   printf '\n▶ 배치 생성: (1) 사전조건 → (2) 프로필에 켜진 서비스 순서\n  활성 서비스: %s\n' "${CB_ENABLED_SERVICES:-없음}"
   ui_divider thick
 
-  # 배치 중간 단계는 요약 후 Enter 생략, 마지막 단계만 대기(CB_BATCH_FINAL_STEP=1)
+  # 서비스 요약 Enter는 생략, 배치 종료 시 cb_batch_result_finish 에서만 대기
   local -a _cb_batch_service_keys=()
   for k in "${CB_PROFILE_SERVICE_KEYS[@]}"; do
     [[ " ${CB_ENABLED_SERVICES} " == *" $k "* ]] || continue
@@ -78,76 +89,57 @@ create_resources_batch() {
     esac
   done
 
-  export CB_BATCH_CREATE_RESOURCES=1
-  unset CB_TC_REPORT_BATCH_ENV_DONE
-  if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
-    export CB_BATCH_FINAL_STEP=1
+  local -a _cb_batch_planned=("preconditions" "${_cb_batch_service_keys[@]}")
+  if declare -F cb_batch_result_reset >/dev/null 2>&1; then
+    cb_batch_result_reset CREATE "$script_start_time" "${_cb_batch_planned[@]}"
   fi
+
+  export CB_BATCH_CREATE_RESOURCES=1
+  unset CB_BATCH_FINAL_STEP
+  unset CB_TC_REPORT_BATCH_ENV_DONE
   _cb_ensure_create_preconditions_loaded
   create_preconditions "$script_start_time" || {
-    local _rc=$?
-    unset CB_BATCH_FINAL_STEP CB_BATCH_CREATE_RESOURCES CB_TC_REPORT_BATCH_ENV_DONE
-    [[ $_rc -eq 2 ]] && return 0
-    return $_rc
+    _cb_create_batch_finish $?
+    return $?
   }
-  unset CB_BATCH_FINAL_STEP
 
   if [[ ${#_cb_batch_service_keys[@]} -eq 0 ]]; then
     echo ""
     echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 수행했습니다. ([22] 서비스 구성)"
-    if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]]; then
-      cb_step_read_enter_to_continue
-    fi
-    unset CB_BATCH_CREATE_RESOURCES
-    unset CB_TC_REPORT_BATCH_ENV_DONE
-    return 0
+    _cb_create_batch_finish 0
+    return $?
   fi
 
-  local _cb_bi=0
-  local _cb_bn=${#_cb_batch_service_keys[@]}
   for k in "${_cb_batch_service_keys[@]}"; do
-    _cb_bi=$((_cb_bi + 1))
-    unset CB_BATCH_FINAL_STEP
-    [[ $_cb_bi -eq $_cb_bn ]] && export CB_BATCH_FINAL_STEP=1
     case "$k" in
       nova)
         create_nova_resources "$script_start_time" || {
-          local _rc=$?
-          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-          [[ $_rc -eq 2 ]] && return 0
-          return $_rc
+          _cb_create_batch_finish $?
+          return $?
         }
         ;;
       cinder)
         create_cinder_resources "$script_start_time" || {
-          local _rc=$?
-          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-          [[ $_rc -eq 2 ]] && return 0
-          return $_rc
+          _cb_create_batch_finish $?
+          return $?
         }
         ;;
       keystone)
         create_keystone_resources "$script_start_time" || {
-          local _rc=$?
-          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-          [[ $_rc -eq 2 ]] && return 0
-          return $_rc
+          _cb_create_batch_finish $?
+          return $?
         }
         ;;
       swift)
         create_swift_resources "$script_start_time" || {
-          local _rc=$?
-          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-          [[ $_rc -eq 2 ]] && return 0
-          return $_rc
+          _cb_create_batch_finish $?
+          return $?
         }
         ;;
       octavia)
         create_octavia_resources "$script_start_time" || {
-          local _rc=$?
-          unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-          [[ $_rc -eq 2 ]] && return 0
-          return $_rc
+          _cb_create_batch_finish $?
+          return $?
         }
         ;;
       barbican)
@@ -156,21 +148,19 @@ create_resources_batch() {
         fi
         if declare -f create_barbican_resources &>/dev/null; then
           create_barbican_resources "$script_start_time" || {
-            local _rc=$?
-            unset CB_BATCH_CREATE_RESOURCES CB_BATCH_FINAL_STEP CB_TC_REPORT_BATCH_ENV_DONE
-            [[ $_rc -eq 2 ]] && return 0
-            return $_rc
+            _cb_create_batch_finish $?
+            return $?
           }
         else
           echo "❌ Barbican 생성 스크립트를 불러올 수 없습니다."
           sleep 2
+          _cb_create_batch_finish 1
+          return $?
         fi
         ;;
     esac
   done
-  unset CB_BATCH_CREATE_RESOURCES
-  unset CB_BATCH_FINAL_STEP
-  unset CB_TC_REPORT_BATCH_ENV_DONE
+  _cb_create_batch_finish 0
 }
 
 create_resources() {

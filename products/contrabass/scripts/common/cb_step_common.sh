@@ -2,6 +2,12 @@
 # Contrabass·Ceph 시나리오 공통 — 로그 tee, try_step 요약, ids 섹션 read/write.
 # 선행: cb_common.sh, lib/ui.sh (ui_divider). 출력·FAIL/SKIP: cb_step_report.inc.sh.
 
+# 배치 CLI 취합 (일괄 생성/삭제)
+# shellcheck source=/dev/null
+_CB_BATCH_RESULT_INC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cb_batch_result.inc.sh"
+[[ -f "$_CB_BATCH_RESULT_INC" ]] && source "$_CB_BATCH_RESULT_INC"
+unset -v _CB_BATCH_RESULT_INC
+
 # ── 리소스 이름 ─────────────────────────────────────────────────────────────
 
 # CB_RES_PREFIX 기반 prefix (기본 bqa-)
@@ -109,12 +115,12 @@ cb_step_read_prompt() {
   fi
 }
 
-# Enter 대기 (배치 중간 단계·CEPH_MENU_OWNS_ENTER 시 생략)
+# Enter 대기 (배치 중 생략 — 배치는 cb_batch_result_emit 에서 Enter)
 _cb_step_pause_for_menu() {
   local prompt="${1:-Press Enter to continue... }"
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" || "${CB_BATCH_DELETE_RESOURCES:-}" == "1" ]]; then
-    [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]] || return 0
+    return 0
   fi
   if [[ -r /dev/tty ]]; then
     _cb_step_tty_drain_pending
@@ -148,15 +154,6 @@ cb_step_log_finish_on_abort() {
 
 # ── try_step 결과 요약 ──────────────────────────────────────────────────────
 
-# thick 구분선 (ui_divider 없을 때 fallback)
-_cb_step_divider_thick() {
-  if declare -F ui_divider >/dev/null 2>&1; then
-    ui_divider thick
-  else
-    printf '%*s\n' 70 '' | tr ' ' '━'
-  fi
-}
-
 # PASS/FAIL/SKIP 집계 요약 블록
 cb_step_emit_summary() {
   local script_start_time="$1" run_started_compact="$2" scenario_title="$3"
@@ -168,6 +165,12 @@ cb_step_emit_summary() {
     shift
   fi
   local -a failed_steps=("$@")
+
+  # 일괄 실행 시 배치 레지스트리 적재
+  if declare -F cb_batch_result_record >/dev/null 2>&1; then
+    cb_batch_result_record "$script_start_time" "$run_started_compact" "$scenario_title" \
+      "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
+  fi
 
   echo
   local script_end_time elapsed hours minutes seconds
@@ -183,9 +186,9 @@ cb_step_emit_summary() {
     [[ ${#_lab} -gt _kw ]] && _kw=${#_lab}
   done
 
-  _cb_step_divider_thick
+  ui_divider thick
   echo "📊 ${CB_STEP_PRODUCT_LABEL:-CONTRABASS} 자동화 테스트 결과"
-  _cb_step_divider_thick
+  ui_divider thick
   echo ""
   echo "📋 테스트 정보"
   : "${BLUE:=}" "${NC:=}"

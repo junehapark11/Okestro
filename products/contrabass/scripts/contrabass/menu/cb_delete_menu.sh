@@ -11,6 +11,31 @@ else
   unset -v _CB_LIB_UI
 fi
 
+# 배치 삭제 종료 — CLI 취합 + Enter, 플래그 복원
+_cb_delete_batch_finish() {
+  local _old_batch_delete="${1:-}"
+  local _old_batch_final="${2:-}"
+  local _rc="${3:-0}"
+
+  if declare -F cb_batch_result_finish >/dev/null 2>&1; then
+    cb_batch_result_finish
+  fi
+
+  if [[ -n "$_old_batch_delete" ]]; then
+    export CB_BATCH_DELETE_RESOURCES="$_old_batch_delete"
+  else
+    unset CB_BATCH_DELETE_RESOURCES
+  fi
+  if [[ -n "$_old_batch_final" ]]; then
+    export CB_BATCH_FINAL_STEP="$_old_batch_final"
+  else
+    unset CB_BATCH_FINAL_STEP
+  fi
+  unset CB_TC_REPORT_BATCH_ENV_DONE
+  [[ $_rc -eq 2 ]] && return 0
+  return "$_rc"
+}
+
 # 활성 서비스 삭제 후 사전조건 삭제 (create_resources_batch 와 대칭)
 # 생성 순서는 CB_PROFILE_SERVICE_KEYS(= nova→cinder→keystone→swift→octavia→barbican)이므로,
 # 삭제는 그 역순을 고정 배열로 두어 프로필 키 순서 변경·역순 인덱스 실수와 무관하게 동일하게 유지한다.
@@ -36,11 +61,21 @@ delete_resources_batch() {
   echo "   활성 서비스: ${CB_ENABLED_SERVICES:-없음}"
   echo ""
 
+  local _old_batch_delete="${CB_BATCH_DELETE_RESOURCES:-}"
+  local _old_batch_final="${CB_BATCH_FINAL_STEP:-}"
+
   if [[ -z "${CB_ENABLED_SERVICES:-}" ]]; then
     echo "⚠️ 프로필에 활성 서비스가 없습니다. 사전조건만 삭제합니다. ([22] 서비스 구성)"
     echo ""
+    if declare -F cb_batch_result_reset >/dev/null 2>&1; then
+      cb_batch_result_reset DELETE "$script_start_time" preconditions
+    fi
+    export CB_BATCH_DELETE_RESOURCES=1
+    unset CB_BATCH_FINAL_STEP
+    unset CB_TC_REPORT_BATCH_ENV_DONE
     delete_preconditions_resources "$script_start_time"
-    return 0
+    _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" 0
+    return $?
   fi
 
   local -a _cb_del_keys=()
@@ -59,8 +94,15 @@ delete_resources_batch() {
   if [[ ${#_cb_del_keys[@]} -eq 0 ]]; then
     echo "⚠️ 프로필 순서에 맞는 활성 서비스가 없습니다. 사전조건만 삭제합니다."
     echo ""
+    if declare -F cb_batch_result_reset >/dev/null 2>&1; then
+      cb_batch_result_reset DELETE "$script_start_time" preconditions
+    fi
+    export CB_BATCH_DELETE_RESOURCES=1
+    unset CB_BATCH_FINAL_STEP
+    unset CB_TC_REPORT_BATCH_ENV_DONE
     delete_preconditions_resources "$script_start_time"
-    return 0
+    _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" 0
+    return $?
   fi
 
   local _order="" _fs=""
@@ -71,11 +113,15 @@ delete_resources_batch() {
   echo "   서비스 삭제 실행 순서: ${_order} → 사전조건"
   echo ""
 
+  local -a _cb_del_planned=("${_cb_del_keys[@]}" "preconditions")
+  if declare -F cb_batch_result_reset >/dev/null 2>&1; then
+    cb_batch_result_reset DELETE "$script_start_time" "${_cb_del_planned[@]}"
+  fi
+
   # 배치 삭제 중에는 하위 서비스 스크립트의 "계속하려면 Enter"를 비활성화.
-  local _old_batch_delete="${CB_BATCH_DELETE_RESOURCES:-}"
-  local _old_batch_final="${CB_BATCH_FINAL_STEP:-}"
   export CB_BATCH_DELETE_RESOURCES=1
-  export CB_BATCH_FINAL_STEP=0
+  unset CB_BATCH_FINAL_STEP
+  unset CB_TC_REPORT_BATCH_ENV_DONE
 
   # 서비스 단계 실패해도 사전조건 삭제는 반드시 실행(역순 배치 계약). q 취소(return 2) 시 배치 중단.
   local _cb_svc_rc=0 _cb_del_cancel=0
@@ -133,18 +179,8 @@ delete_resources_batch() {
   done
 
   if [[ $_cb_del_cancel -eq 1 ]]; then
-    if [[ -n "$_old_batch_delete" ]]; then
-      export CB_BATCH_DELETE_RESOURCES="$_old_batch_delete"
-    else
-      unset CB_BATCH_DELETE_RESOURCES
-    fi
-    if [[ -n "$_old_batch_final" ]]; then
-      export CB_BATCH_FINAL_STEP="$_old_batch_final"
-    else
-      unset CB_BATCH_FINAL_STEP
-    fi
-    unset CB_TC_REPORT_BATCH_ENV_DONE
-    return 0
+    _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" 2
+    return $?
   fi
 
   ((_cb_svc_rc != 0)) && echo "⚠️ 일부 서비스 삭제 단계에서 오류가 있었습니다. 사전조건 삭제는 계속합니다."
@@ -152,19 +188,12 @@ delete_resources_batch() {
   echo "▶ (2/2) 사전조건 리소스 삭제 — 배치 삭제 필수 단계"
   ui_divider thin 100
 
-  export CB_BATCH_FINAL_STEP=1
   delete_preconditions_resources "$script_start_time"
+  local _pre_rc=$?
+  ((_cb_svc_rc != 0 && _pre_rc == 0)) && _pre_rc=1
+  [[ $_pre_rc -eq 2 ]] && _pre_rc=2
 
-  if [[ -n "$_old_batch_delete" ]]; then
-    export CB_BATCH_DELETE_RESOURCES="$_old_batch_delete"
-  else
-    unset CB_BATCH_DELETE_RESOURCES
-  fi
-  if [[ -n "$_old_batch_final" ]]; then
-    export CB_BATCH_FINAL_STEP="$_old_batch_final"
-  else
-    unset CB_BATCH_FINAL_STEP
-  fi
+  _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" "$_pre_rc"
 }
 
 # cb_main 메뉴 [2] — 삭제 서브메뉴 (_cb_print_current_env_contrabass 등은 cb_main에서 정의)
