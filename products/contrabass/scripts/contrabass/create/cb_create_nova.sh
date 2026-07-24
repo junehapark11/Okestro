@@ -1451,27 +1451,24 @@ create_nova_resources() {
       printf '   %-*s : %s\n' 20 "Not ACTIVE" "$non_active_count"
     }
 
-    _cb_step_emit_kv_block "📄 생성 정보" 20 \
-      "Host Count" "$HOSTS_COUNT" \
-      "Instance Count" "$instances_to_create (Host Count + 1)" \
-      "Batch Group" "${BATCH_GROUP_NAME:-?}"
+    # 배치 인스턴스 1대 생성 요청 ($1=순번, $2=표시용 전체 수)
+    _cb_nova_create_one_batch_instance() {
+      local idx="$1"
+      local total_disp="$2"
+      local resp return_code server_id
 
-    local i
-    for i in $(seq 1 "$instances_to_create"); do
-      BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAME_PREFIX}-$i"
-
-      echo "• [$i/$instances_to_create] $BATCH_INSTANCE_NAME"
+      BATCH_INSTANCE_NAME="${BATCH_INSTANCE_NAME_PREFIX}-$idx"
+      echo "• [$idx/$total_disp] $BATCH_INSTANCE_NAME"
 
       if ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token; then
         _cb_nova_persist_batch_instances_partial
         _cb_nova_fail_reason "토큰 확인 실패" \
-          "[$i/$instances_to_create] $BATCH_INSTANCE_NAME — ensure_valid_token 실패" \
+          "[$idx/$total_disp] $BATCH_INSTANCE_NAME — ensure_valid_token 실패" \
           "Action" "인증 설정과 토큰 상태를 확인하세요."
         return 1
       fi
 
-      local resp
-      cb_step_safe_curl_into resp "[$i/$instances_to_create] 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
+      cb_step_safe_curl_into resp "[$idx/$total_disp] 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
         "server": {
           "name": "'"$BATCH_INSTANCE_NAME"'",
           "description": "",
@@ -1504,10 +1501,9 @@ create_nova_resources() {
         echo ""
         api_rejected=$((api_rejected + 1))
         _cb_nova_persist_batch_instances_partial
-        continue
+        return 0
       }
 
-      local return_code server_id
       return_code=$(safe_jq '.returnCode // empty' "$resp")
       server_id=$(safe_jq '.data.server.id // .data.id // .id' "$resp")
 
@@ -1521,20 +1517,69 @@ create_nova_resources() {
         echo ""
         api_rejected=$((api_rejected + 1))
       fi
+      return 0
+    }
+
+    _cb_step_emit_kv_block "📄 생성 정보" 20 \
+      "Host Count" "$HOSTS_COUNT" \
+      "Instance Count" "$instances_to_create (Host Count + 1)" \
+      "Batch Group" "${BATCH_GROUP_NAME:-?}"
+
+    # Phase 1: 호스트 N대 채우기
+    echo "▶ Anti-affinity 호스트 채우기 (${HOSTS_COUNT}대)"
+    local i
+    for i in $(seq 1 "$HOSTS_COUNT"); do
+      if ! _cb_nova_create_one_batch_instance "$i" "$HOSTS_COUNT"; then
+        return 1
+      fi
     done
 
     # ids 에는 BATCH_ALL_INSTANCE_IDS 만 유지 (루프 중 persist).
-    # 대표 단건 BATCH_INSTANCE_ID/NAME 은 후속·삭제에서 미사용이므로 기록하지 않음.
-
     local total_created=${#BATCH_INSTANCE_IDS[@]}
     local active_count=0
     local non_active_count=0
+    local batch_ids_csv=""
 
     if [[ $total_created -gt 0 ]]; then
-      local batch_ids_csv
       batch_ids_csv=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
       cb_wait_resources_settled \
         "인스턴스" \
+        "$batch_ids_csv" \
+        "$DOMAIN/compute/servers/%s" \
+        ".data.server.status" \
+        "ACTIVE" \
+        "ERROR" \
+        "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
+        "$(_cb_poll_interval_sec)"
+      active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+    fi
+
+    if [[ $active_count -ne $HOSTS_COUNT ]]; then
+      non_active_count=$((HOSTS_COUNT - active_count))
+      [[ $non_active_count -lt 0 ]] && non_active_count=0
+      # Phase 1 기준으로 Accepted/Rejected 집계 표시
+      total_created=${#BATCH_INSTANCE_IDS[@]}
+      _cb_nova_emit_batch_verify_result
+      cb_step_fail_validate_here \
+        "Message" "Anti-affinity 호스트 채우기 실패 (기대 ACTIVE: ${HOSTS_COUNT}, 실제 ACTIVE: ${active_count})" \
+        "Action" "Compute Host 구성/용량과 Anti-affinity 스케줄 가능 여부를 확인하세요."
+      return 1
+    fi
+
+    # Phase 2: 초과 1대 생성 후 차단 검증
+    echo "▶ Anti-affinity 초과 인스턴스 검증 (${instances_to_create}번째)"
+    if ! _cb_nova_create_one_batch_instance "$instances_to_create" "$instances_to_create"; then
+      return 1
+    fi
+
+    total_created=${#BATCH_INSTANCE_IDS[@]}
+    active_count=0
+    non_active_count=0
+
+    if [[ $total_created -gt 0 ]]; then
+      batch_ids_csv=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
+      cb_wait_resources_settled \
+        "초과 인스턴스" \
         "$batch_ids_csv" \
         "$DOMAIN/compute/servers/%s" \
         ".data.server.status" \
@@ -1556,7 +1601,7 @@ create_nova_resources() {
 
     _cb_nova_emit_batch_verify_result
     cb_step_fail_validate_here \
-      "Message" "Anti-affinity 정책 검증 결과가 기대와 다릅니다. (기대 ACTIVE: ${HOSTS_COUNT}, 실제 ACTIVE: ${active_count})" \
+      "Message" "Anti-affinity 초과 인스턴스 검증 실패 (기대 ACTIVE: ${HOSTS_COUNT} / Not ACTIVE: 1, 실제 ACTIVE: ${active_count} / Not ACTIVE: ${non_active_count})" \
       "Action" "Anti-affinity 정책과 Compute Host 구성을 확인하세요."
     return 1
   }
