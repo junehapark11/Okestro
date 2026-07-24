@@ -307,6 +307,9 @@ create_nova_resources() {
   BATCH_GROUP_NAME="${prefix}batch-group-$TS"
   BATCH_INSTANCE_NAME_PREFIX="${prefix}batch-$TS"
   unset NOVA1_INSTANCE2_BACKUP_SCHEDULE_READY 2>/dev/null || true
+  # 같은 세션 재실행 시 이전 일괄 대기 결과(스테일) 재사용 방지
+  unset _NOVA_BATCH_ACTIVE_WAIT_DONE CB_WAIT_FINAL_STATUSES \
+    CB_WAIT_SUCCESS_COUNT CB_WAIT_FAILURE_COUNT 2>/dev/null || true
   NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX="snapshot for ${INSTANCE_SNAPSHOT_NAME}"
   NOVA_JQ_STATIC_NAME_PREFIX="${prefix}static-"
   NOVA_JQ_VOL_SNAP_STATIC_PREFIX="snapshot for ${INSTANCE_NAME2}"
@@ -1528,9 +1531,14 @@ create_nova_resources() {
     # Phase 1: 호스트 N대 채우기
     echo "▶ Anti-affinity 호스트 채우기 (${HOSTS_COUNT}대)"
     local i
+    local _stagger="${TIMEOUT_VM_BATCH_STAGGER:-10}"
     for i in $(seq 1 "$HOSTS_COUNT"); do
       if ! _cb_nova_create_one_batch_instance "$i" "$HOSTS_COUNT"; then
         return 1
+      fi
+      if [[ "$i" -lt "$HOSTS_COUNT" && "$_stagger" -gt 0 ]]; then
+        echo "   ⏳ 다음 생성까지 ${_stagger}초 대기..."
+        sleep "$_stagger"
       fi
     done
 
