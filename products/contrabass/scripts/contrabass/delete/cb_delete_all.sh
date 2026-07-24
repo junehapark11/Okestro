@@ -171,6 +171,7 @@ failed_steps=()
 candidate_labels=()
 candidate_ids=()
 candidate_names=()
+candidate_statuses=()
 candidate_delete_urls=()
 candidate_payload_keys=()
 candidate_delays=()
@@ -705,7 +706,7 @@ candidate_count() {
   printf "%d" "${#candidate_ids[@]}"
 }
 
-# 후보 배열에 라벨·ID·이름·삭제 URL 추가 (중복 스킵)
+# 후보 배열에 라벨·ID·이름·상태·삭제 URL 추가 (중복 스킵)
 append_candidate() {
   local label="$1"
   local id="$2"
@@ -714,9 +715,11 @@ append_candidate() {
   local payload_key="$5"
   local delay="${6:-3}"
   local extra="$7"
+  local status="${8:-}"
   local i
 
   [[ -z "$id" || "$id" == "null" || -z "$name" || "$name" == "null" ]] && return 0
+  [[ -z "$status" || "$status" == "null" ]] && status="-"
 
   for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
     if [[ "${candidate_labels[$i]}" == "$label" && "${candidate_ids[$i]}" == "$id" ]]; then
@@ -727,6 +730,7 @@ append_candidate() {
   candidate_labels+=("$label")
   candidate_ids+=("$id")
   candidate_names+=("$name")
+  candidate_statuses+=("$status")
   candidate_delete_urls+=("$delete_url")
   candidate_payload_keys+=("$payload_key")
   candidate_delays+=("$delay")
@@ -826,6 +830,17 @@ collect_by_name() {
         // $item.fixedIps[0].ip
         // ""
       ) as $extra
+    | (
+        $item.status
+        // $item.volumeStatus
+        // $item.snapshotStatus
+        // $item.backupStatus
+        // $item.provisioningStatus
+        // $item.osExtStsVmState
+        // $item.vmState
+        // "-"
+        | if . == null or . == "" then "-" else (.|tostring) end
+      ) as $item_status
     | select(
         ($needle == "") or
         (($name | tostring) | contains($needle)) or
@@ -836,15 +851,15 @@ collect_by_name() {
           ($needle | contains("-dhcp")) and (($name | tostring) | (contains($needle | split("-dhcp")[0]) and contains("dhcp")))
         )
       )
-    | [$id, $name, $extra] | @tsv
+    | [$id, $name, $item_status, $extra] | @tsv
   ' 2>/dev/null || true)
 
-  while IFS=$'\t' read -r id name extra; do
+  while IFS=$'\t' read -r id name item_status extra; do
     [[ -z "$name" ]] && continue
     if [[ "$identity" == "name" ]]; then
       id="$name"
     fi
-    append_candidate "$label" "$id" "$name" "$delete_url" "$payload_key" "$delay" "$extra"
+    append_candidate "$label" "$id" "$name" "$delete_url" "$payload_key" "$delay" "$extra" "$item_status"
 
     case "$label" in
       라우터)
@@ -867,7 +882,7 @@ collect_by_name() {
 # 후보 배열에서 지정 라벨 항목 제거
 _cb_delete_all_remove_label_candidates() {
   local label="$1"
-  local -a nl=() ni=() nn=() nu=() nk=() nd=() ne=()
+  local -a nl=() ni=() nn=() ns=() nu=() nk=() nd=() ne=()
   local i
 
   for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
@@ -877,6 +892,7 @@ _cb_delete_all_remove_label_candidates() {
     nl+=("${candidate_labels[$i]}")
     ni+=("${candidate_ids[$i]}")
     nn+=("${candidate_names[$i]}")
+    ns+=("${candidate_statuses[$i]}")
     nu+=("${candidate_delete_urls[$i]}")
     nk+=("${candidate_payload_keys[$i]}")
     nd+=("${candidate_delays[$i]}")
@@ -886,6 +902,7 @@ _cb_delete_all_remove_label_candidates() {
   candidate_labels=("${nl[@]}")
   candidate_ids=("${ni[@]}")
   candidate_names=("${nn[@]}")
+  candidate_statuses=("${ns[@]}")
   candidate_delete_urls=("${nu[@]}")
   candidate_payload_keys=("${nk[@]}")
   candidate_delays=("${nd[@]}")
@@ -923,15 +940,15 @@ _cb_delete_all_pad_display() {
 }
 
 # 후보 배열을 리소스 타입별 그룹으로 출력
-# 그룹 헤더 3칸, 후보 항목 3칸 들여쓰기 / 번호. 이름  ID
-# 이름 컬럼 폭은 전체 후보 중 최대 이름 표시 폭 기준 (그룹 간 ID 열 정렬)
+# 그룹 헤더 3칸, 후보 항목 3칸 들여쓰기 / 번호. 이름  상태  ID
+# 이름·상태 컬럼 폭은 전체 후보 중 최대 표시 폭 기준 (그룹 간 정렬)
 # $1=화면 제목(예: 삭제 후보), 이후 key value 쌍(요약 KV)
 _cb_delete_all_print_candidate_groups() {
   local title="$1"
   shift
-  local i count label group_count name_w max_name_w=0
+  local i count label group_count name_w max_name_w=0 status_w max_status_w=0
   local -a group_order=() group_indices=() kvs=("$@")
-  local seen name_pad
+  local seen name_pad status_pad st
   local kv_i g gi
 
   count=$(candidate_count)
@@ -951,10 +968,14 @@ _cb_delete_all_print_candidate_groups() {
     return 0
   fi
 
-  # 전체 후보 최대 이름 폭 + 최초 등장 순서로 라벨 그룹
+  # 전체 후보 최대 이름/상태 폭 + 최초 등장 순서로 라벨 그룹
   for ((i = 0; i < count; i++)); do
     name_w="$(_cb_delete_all_display_width "${candidate_names[$i]}")"
     (( name_w > max_name_w )) && max_name_w=$name_w
+    st="${candidate_statuses[$i]:--}"
+    [[ -z "$st" ]] && st="-"
+    status_w="$(_cb_delete_all_display_width "$st")"
+    (( status_w > max_status_w )) && max_status_w=$status_w
 
     label="${candidate_labels[$i]}"
     seen=0
@@ -986,7 +1007,10 @@ _cb_delete_all_print_candidate_groups() {
 
     for gi in "${group_indices[@]}"; do
       name_pad="$(_cb_delete_all_pad_display "${candidate_names[$gi]}" "$max_name_w")"
-      _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s' "$((gi + 1))" "$name_pad" "${candidate_ids[$gi]}")"
+      st="${candidate_statuses[$gi]:--}"
+      [[ -z "$st" ]] && st="-"
+      status_pad="$(_cb_delete_all_pad_display "$st" "$max_status_w")"
+      _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s  %s' "$((gi + 1))" "$name_pad" "$status_pad" "${candidate_ids[$gi]}")"
     done
   done
 
@@ -1078,6 +1102,13 @@ collect_backups_with_incremental_dependents() {
               // ""
               | if . == null then "" else (.|tostring) end
               | if . == "null" then "" else . end
+            ),
+            status: (
+              $item.status
+              // $item.backupStatus
+              // $item.backup.status
+              // "-"
+              | if . == null or . == "" then "-" else (.|tostring) end
             )
           }
       ];
@@ -1148,19 +1179,20 @@ collect_backups_with_incremental_dependents() {
             else 0
             end | tostring
           ) as $depth
-        | [$b.id, $b.name, $depth, $role, $b.volumeId, $b.createdAt] | @tsv
+        | [$b.id, $b.name, $depth, $role, $b.volumeId, $b.createdAt, $b.status] | @tsv
       )
   ' 2>/dev/null || true)
 
-  local -a bak_ids=() bak_names=() bak_depths=() bak_roles=() bak_vids=() bak_created=()
+  local -a bak_ids=() bak_names=() bak_depths=() bak_roles=() bak_vids=() bak_created=() bak_statuses=()
   local max_depth_sort=-1
 
-  while IFS=$'\t' read -r id name depth role volume_id created_at; do
+  while IFS=$'\t' read -r id name depth role volume_id created_at status; do
     [[ -z "$id" ]] && continue
     if [[ "$id" == "META" ]]; then
       continue
     fi
     [[ -z "$name" ]] && name="(No Name)"
+    [[ -z "$status" || "$status" == "null" ]] && status="-"
     [[ "$depth" =~ ^[0-9]+$ ]] || depth=0
     [[ "$role" != "seed" && "$role" != "child" ]] && role="seed"
     bak_ids+=("$id")
@@ -1169,6 +1201,7 @@ collect_backups_with_incremental_dependents() {
     bak_roles+=("$role")
     bak_vids+=("$volume_id")
     bak_created+=("$created_at")
+    bak_statuses+=("$status")
     if [[ "$role" == "seed" && -n "$volume_id" ]]; then
       found_vid=0
       for ((i = 0; i < ${#seed_volume_ids[@]}; i++)); do
@@ -1226,6 +1259,10 @@ collect_backups_with_incremental_dependents() {
               else $raw_name
               end
           ) as $name
+        | (
+            $item.status // $item.scheduleStatus // "-"
+            | if . == null or . == "" then "-" else (.|tostring) end
+          ) as $status
         | select(
             ($vid != "" and ($vids | index($vid)) != null)
             or (
@@ -1235,13 +1272,13 @@ collect_backups_with_incremental_dependents() {
                 | any)
             )
           )
-        | [$id|tostring, $name, $vid] | @tsv
+        | [$id|tostring, $name, $vid, $status] | @tsv
       ' 2>/dev/null || true)
 
-      while IFS=$'\t' read -r sid sname svid; do
+      while IFS=$'\t' read -r sid sname svid sstatus; do
         [[ -z "$sid" ]] && continue
         [[ -z "$sname" ]] && sname="(No Name)"
-        append_candidate "$schedule_label" "$sid" "$sname" "$schedule_url" "scheduleIds" "$delay" ""
+        append_candidate "$schedule_label" "$sid" "$sname" "$schedule_url" "scheduleIds" "$delay" "" "$sstatus"
       done <<< "$schedule_rows"
     fi
   fi
@@ -1251,7 +1288,7 @@ collect_backups_with_incremental_dependents() {
     for ((i = 0; i < ${#bak_ids[@]}; i++)); do
       if [[ "${bak_depths[$i]}" == "$d" ]]; then
         append_candidate "$label" "${bak_ids[$i]}" "${bak_names[$i]}" "$delete_url" "$payload_key" "$delay" \
-          "${bak_depths[$i]}|${bak_roles[$i]}|${bak_vids[$i]}|${bak_created[$i]}"
+          "${bak_depths[$i]}|${bak_roles[$i]}|${bak_vids[$i]}|${bak_created[$i]}" "${bak_statuses[$i]}"
       fi
     done
   done
@@ -2092,7 +2129,7 @@ delete_remaining_project_cinder_resources() {
   local saved_curl_opts=("${CURL_OPTS[@]}")
   local i answer=""
   local select_input="" select_indices=() selected=() idx zero_idx
-  local temp_labels=() temp_ids=() temp_names=()
+  local temp_labels=() temp_ids=() temp_names=() temp_statuses=()
   local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
   local fs
 
@@ -2117,6 +2154,7 @@ delete_remaining_project_cinder_resources() {
   local backup_labels=("${candidate_labels[@]}")
   local backup_ids=("${candidate_ids[@]}")
   local backup_names=("${candidate_names[@]}")
+  local backup_statuses=("${candidate_statuses[@]}")
   local backup_delete_urls=("${candidate_delete_urls[@]}")
   local backup_payload_keys=("${candidate_payload_keys[@]}")
   local backup_delays=("${candidate_delays[@]}")
@@ -2126,6 +2164,7 @@ delete_remaining_project_cinder_resources() {
   candidate_labels=()
   candidate_ids=()
   candidate_names=()
+  candidate_statuses=()
   candidate_delete_urls=()
   candidate_payload_keys=()
   candidate_delays=()
@@ -2166,6 +2205,7 @@ delete_remaining_project_cinder_resources() {
     candidate_labels=("${backup_labels[@]}")
     candidate_ids=("${backup_ids[@]}")
     candidate_names=("${backup_names[@]}")
+    candidate_statuses=("${backup_statuses[@]}")
     candidate_delete_urls=("${backup_delete_urls[@]}")
     candidate_payload_keys=("${backup_payload_keys[@]}")
     candidate_delays=("${backup_delays[@]}")
@@ -2235,6 +2275,7 @@ delete_remaining_project_cinder_resources() {
         temp_labels=()
         temp_ids=()
         temp_names=()
+        temp_statuses=()
         temp_delete_urls=()
         temp_payload_keys=()
         temp_delays=()
@@ -2245,6 +2286,7 @@ delete_remaining_project_cinder_resources() {
             temp_labels+=("${candidate_labels[$i]}")
             temp_ids+=("${candidate_ids[$i]}")
             temp_names+=("${candidate_names[$i]}")
+            temp_statuses+=("${candidate_statuses[$i]}")
             temp_delete_urls+=("${candidate_delete_urls[$i]}")
             temp_payload_keys+=("${candidate_payload_keys[$i]}")
             temp_delays+=("${candidate_delays[$i]}")
@@ -2260,6 +2302,7 @@ delete_remaining_project_cinder_resources() {
           candidate_labels=("${temp_labels[@]}")
           candidate_ids=("${temp_ids[@]}")
           candidate_names=("${temp_names[@]}")
+          candidate_statuses=("${temp_statuses[@]}")
           candidate_delete_urls=("${temp_delete_urls[@]}")
           candidate_payload_keys=("${temp_payload_keys[@]}")
           candidate_delays=("${temp_delays[@]}")
@@ -2288,6 +2331,7 @@ delete_remaining_project_cinder_resources() {
   candidate_labels=("${backup_labels[@]}")
   candidate_ids=("${backup_ids[@]}")
   candidate_names=("${backup_names[@]}")
+  candidate_statuses=("${backup_statuses[@]}")
   candidate_delete_urls=("${backup_delete_urls[@]}")
   candidate_payload_keys=("${backup_payload_keys[@]}")
   candidate_delays=("${backup_delays[@]}")
@@ -2314,7 +2358,7 @@ delete_all_resources() {
   local input_match="" exclude_input="" nm_choice=""
   local ex_choice="" do_exclude=0
   local exclude_indices=() excluded=() i idx zero_idx
-  local temp_labels=() temp_ids=() temp_names=()
+  local temp_labels=() temp_ids=() temp_names=() temp_statuses=()
   local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
   local label id name extra
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
@@ -2365,6 +2409,7 @@ delete_all_resources() {
   candidate_labels=()
   candidate_ids=()
   candidate_names=()
+  candidate_statuses=()
   candidate_delete_urls=()
   candidate_payload_keys=()
   candidate_delays=()
@@ -2503,6 +2548,7 @@ delete_all_resources() {
       temp_labels=()
       temp_ids=()
       temp_names=()
+      temp_statuses=()
       temp_delete_urls=()
       temp_payload_keys=()
       temp_delays=()
@@ -2521,6 +2567,7 @@ delete_all_resources() {
           temp_labels+=("${candidate_labels[$i]}")
           temp_ids+=("${candidate_ids[$i]}")
           temp_names+=("${candidate_names[$i]}")
+          temp_statuses+=("${candidate_statuses[$i]}")
           temp_delete_urls+=("${candidate_delete_urls[$i]}")
           temp_payload_keys+=("${candidate_payload_keys[$i]}")
           temp_delays+=("${candidate_delays[$i]}")
@@ -2551,6 +2598,7 @@ delete_all_resources() {
       candidate_labels=("${temp_labels[@]}")
       candidate_ids=("${temp_ids[@]}")
       candidate_names=("${temp_names[@]}")
+      candidate_statuses=("${temp_statuses[@]}")
       candidate_delete_urls=("${temp_delete_urls[@]}")
       candidate_payload_keys=("${temp_payload_keys[@]}")
       candidate_delays=("${temp_delays[@]}")
