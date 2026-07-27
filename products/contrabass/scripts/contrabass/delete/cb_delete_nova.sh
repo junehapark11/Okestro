@@ -450,36 +450,7 @@ del_nova_auto_volume_snapshot() {
   return 1
 }
 
-# 10. INT-CON-057 - 인스턴스 스냅샷 원본 볼륨 삭제
-del_nova_snapshot_source_volume() {
-  local vid="${INSTANCE_VOLUME_SNAPSHOT_SOURCE_ID:-}"
-  local vname="${INSTANCE_VOLUME_SNAPSHOT_SOURCE_NAME:-${INSTANCE_NAME1:-}}"
-  local fetched=""
-  if [[ -z "$vid" || "$vid" == "null" ]]; then
-    cb_step_skip_missing_id_here "INSTANCE_VOLUME_SNAPSHOT_SOURCE_ID"
-    return 0
-  fi
-  # 포털에서 찾기 쉽도록 Cinder 볼륨 실제 Name 우선
-  fetched=$(_cb_nova_fetch_volume_name "$vid")
-  [[ -n "$fetched" ]] && vname="$fetched"
-  if ! cb_step_wait_volume_for_delete "$vid" "${CB_IDS_SECTION_MARKER_NOVA}" "$vname" \
-      INSTANCE_VOLUME_SNAPSHOT_SOURCE_ID INSTANCE_VOLUME_SNAPSHOT_SOURCE_NAME; then
-    return 1
-  fi
-  [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
-  local url="$DOMAIN/block-storage/volumes"
-  local data="{\"volumeIds\":[\"$vid\"]}"
-  CB_DELETE_RESOURCE_LINE_FN() {
-    _cb_nova_deleted_resource_line "" "${vname:-}" "$vid" "Name" "ID"
-  }
-  if _cb_delete_batch_delete "$url" "$data"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}" INSTANCE_VOLUME_SNAPSHOT_SOURCE_ID INSTANCE_VOLUME_SNAPSHOT_SOURCE_NAME
-    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
-}
+
 
 # 12. INT-CON-057 - 배치 그룹 삭제
 del_nova_server_group() {
@@ -550,16 +521,15 @@ delete_nova_resources() {
     cb_tc_report_begin nova-delete || return $?
   fi
 
+  try_step "INT-CON-057" "백업 스케줄 볼륨 스냅샷 삭제" del_nova_backup_volume_snapshot
+  try_step "INT-CON-057" "인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제" del_nova_auto_volume_snapshot
+  try_step "INT-CON-057" "백업 스케줄 스냅샷 삭제" del_nova_backup_snapshot
+  try_step "INT-CON-057" "인스턴스 스냅샷(이미지) 삭제" del_nova_instance_snapshot_image
+  try_step "INT-CON-057" "스냅샷 인스턴스 삭제" del_nova_snap_instance
   try_step "INT-CON-057" "인스턴스 1 삭제 (DHCP)" del_nova_instance1
   try_step "INT-CON-057" "인스턴스 2 삭제 (STATIC)" del_nova_instance2
   try_step "INT-CON-057" "인스턴스 3 삭제 (NONSTOP)" del_nova_instance3
-  try_step "INT-CON-057" "스냅샷 인스턴스 삭제" del_nova_snap_instance
   try_step "INT-CON-057" "배치 그룹 인스턴스들 삭제" del_nova_batch_instances
-  try_step "INT-CON-057" "인스턴스 스냅샷(이미지) 삭제" del_nova_instance_snapshot_image
-  try_step "INT-CON-057" "백업 스케줄 스냅샷 삭제" del_nova_backup_snapshot
-  try_step "INT-CON-057" "백업 스케줄 볼륨 스냅샷 삭제" del_nova_backup_volume_snapshot
-  try_step "INT-CON-057" "인스턴스 스냅샷으로 자동 생성된 볼륨 스냅샷 삭제" del_nova_auto_volume_snapshot
-  try_step "INT-CON-057" "인스턴스 스냅샷 원본 볼륨 삭제" del_nova_snapshot_source_volume
   try_step "INT-CON-057" "배치 그룹 삭제" del_nova_server_group
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_NOVA}"
