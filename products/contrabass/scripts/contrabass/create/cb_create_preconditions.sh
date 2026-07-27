@@ -451,48 +451,16 @@ create_preconditions() {
     return 0
   }
 
-  # 12. INT-CON-013 — 보안 그룹 규칙 추가1 (TCP)
+  # 12. INT-CON-013 — 보안 그룹 규칙 추가 (ingress ANY)
   create_security_group_rules() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-Security Group Rules 추가 (TCP)}"
+    local title="${CB_TRY_STEP_TITLE:-Security Group Rules 추가 (ingress ANY)}"
     local resp return_code msg
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/network/security-group-rules" -d '{
       "securityGroupRule": {
         "ethertype": "IPv4",
         "direction": "ingress",
-        "protocol": "tcp",
-        "description": "",
-        "securityGroupId": "'"$SG_ID"'",
-        "portRangeMin": "80",
-        "portRangeMax": "80",
-        "remoteIpPrefix": "0.0.0.0/0"
-      }
-    }'; then
-      cb_step_fail_after_safe_curl "$resp"
-      return 1
-    fi
-    return_code=$(safe_jq '.returnCode' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if cb_step_rc_ok "$return_code"; then
-      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
-        "Result" "TCP 80 허용 규칙 추가 완료"
-      return 0
-    fi
-    cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
-    return 1
-  }
-
-  # 11b. INT-CON-013 — 보안 그룹 규칙 추가2 (ICMP)
-  create_security_group_rules_icmp() {
-    local tc="${CB_TRY_STEP_TC_ID:-}"
-    local title="${CB_TRY_STEP_TITLE:-Security Group Rules 추가 (ICMP)}"
-    local resp return_code msg
-    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/network/security-group-rules" -d '{
-      "securityGroupRule": {
-        "ethertype": "IPv4",
-        "direction": "ingress",
-        "protocol": "icmp",
-        "description": "",
+        "description": "BQA 테스트용 보안그룹 ",
         "securityGroupId": "'"$SG_ID"'",
         "remoteIpPrefix": "0.0.0.0/0"
       }
@@ -504,7 +472,7 @@ create_preconditions() {
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$return_code"; then
       cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
-        "Result" "ICMP 허용 규칙 추가 완료"
+        "Result" "ingress 0.0.0.0/0 허용 규칙 추가 완료"
       return 0
     fi
     cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${return_code:-?}" "$msg"
@@ -825,8 +793,7 @@ create_preconditions() {
   try_step "INT-CON-006" "DHCP 서브넷 생성" create_dhcp_subnet
   try_step "INT-CON-006" "STATIC 서브넷 생성" create_static_subnet
   try_step "INT-CON-013" "보안 그룹 생성" create_security_group
-  try_step "INT-CON-013" "보안 그룹 규칙 추가1 (TCP)" create_security_group_rules
-  try_step "INT-CON-013" "보안 그룹 규칙 추가2 (ICMP)" create_security_group_rules_icmp
+  try_step "INT-CON-013" "보안 그룹 규칙 추가 (ingress ANY)" create_security_group_rules
   try_step "INT-CON-032" "라우터 생성" create_router
   try_step "INT-CON-032" "DHCP 서브넷을 라우터에 연결" connect_dhcp_subnet_to_router
   try_step "INT-CON-032" "STATIC 서브넷을 라우터에 연결" connect_static_subnet_to_router
