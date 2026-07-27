@@ -98,7 +98,7 @@ create_resources_batch() {
   unset CB_BATCH_FINAL_STEP
   unset CB_TC_REPORT_BATCH_ENV_DONE
   _cb_ensure_create_preconditions_loaded
-  create_preconditions "$script_start_time" || {
+  create_preconditions || {
     _cb_create_batch_finish $?
     return $?
   }
@@ -113,31 +113,31 @@ create_resources_batch() {
   for k in "${_cb_batch_service_keys[@]}"; do
     case "$k" in
       nova)
-        create_nova_resources "$script_start_time" || {
+        create_nova_resources || {
           _cb_create_batch_finish $?
           return $?
         }
         ;;
       cinder)
-        create_cinder_resources "$script_start_time" || {
+        create_cinder_resources || {
           _cb_create_batch_finish $?
           return $?
         }
         ;;
       keystone)
-        create_keystone_resources "$script_start_time" || {
+        create_keystone_resources || {
           _cb_create_batch_finish $?
           return $?
         }
         ;;
       swift)
-        create_swift_resources "$script_start_time" || {
+        create_swift_resources || {
           _cb_create_batch_finish $?
           return $?
         }
         ;;
       octavia)
-        create_octavia_resources "$script_start_time" || {
+        create_octavia_resources || {
           _cb_create_batch_finish $?
           return $?
         }
@@ -147,7 +147,7 @@ create_resources_batch() {
           [[ -f "$CB_CREATE_DIR/cb_create_barbican.sh" ]] && source "$CB_CREATE_DIR/cb_create_barbican.sh"
         fi
         if declare -f create_barbican_resources &>/dev/null; then
-          create_barbican_resources "$script_start_time" || {
+          create_barbican_resources || {
             _cb_create_batch_finish $?
             return $?
           }
@@ -229,13 +229,13 @@ create_resources() {
           sleep 2
           continue
         fi
-        create_preconditions "$script_start_time"
+        create_preconditions
         ;;
-      2) create_nova_resources "$script_start_time" ;;
-      3) create_cinder_resources "$script_start_time" ;;
-      4) create_keystone_resources "$script_start_time" ;;
-      5) create_swift_resources "$script_start_time" ;;
-      6) create_octavia_resources "$script_start_time" ;;
+      2) create_nova_resources ;;
+      3) create_cinder_resources ;;
+      4) create_keystone_resources ;;
+      5) create_swift_resources ;;
+      6) create_octavia_resources ;;
       7)
         if ! declare -f create_barbican_resources &>/dev/null; then
           if [[ -f "$CB_CREATE_DIR/cb_create_barbican.sh" ]]; then
@@ -246,7 +246,7 @@ create_resources() {
             continue
           fi
         fi
-        create_barbican_resources "$script_start_time"
+        create_barbican_resources
         ;;
       8) create_resources_batch "$script_start_time" ;;
       21|22|23|24|25)

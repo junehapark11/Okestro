@@ -73,7 +73,7 @@ delete_resources_batch() {
     export CB_BATCH_DELETE_RESOURCES=1
     unset CB_BATCH_FINAL_STEP
     unset CB_TC_REPORT_BATCH_ENV_DONE
-    delete_preconditions_resources "$script_start_time"
+    delete_preconditions_resources
     _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" 0
     return $?
   fi
@@ -100,7 +100,7 @@ delete_resources_batch() {
     export CB_BATCH_DELETE_RESOURCES=1
     unset CB_BATCH_FINAL_STEP
     unset CB_TC_REPORT_BATCH_ENV_DONE
-    delete_preconditions_resources "$script_start_time"
+    delete_preconditions_resources
     _cb_delete_batch_finish "$_old_batch_delete" "$_old_batch_final" 0
     return $?
   fi
@@ -128,35 +128,35 @@ delete_resources_batch() {
   for k in "${_cb_del_keys[@]}"; do
     case "$k" in
       nova)
-        delete_nova_resources "$script_start_time" || {
+        delete_nova_resources || {
           local _rc=$?
           [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
           _cb_svc_rc=1
         }
         ;;
       cinder)
-        delete_cinder_resources "$script_start_time" || {
+        delete_cinder_resources || {
           local _rc=$?
           [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
           _cb_svc_rc=1
         }
         ;;
       keystone)
-        delete_keystone_resources "$script_start_time" || {
+        delete_keystone_resources || {
           local _rc=$?
           [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
           _cb_svc_rc=1
         }
         ;;
       swift)
-        delete_swift_resources "$script_start_time" || {
+        delete_swift_resources || {
           local _rc=$?
           [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
           _cb_svc_rc=1
         }
         ;;
       octavia)
-        delete_octavia_resources "$script_start_time" || {
+        delete_octavia_resources || {
           local _rc=$?
           [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
           _cb_svc_rc=1
@@ -164,7 +164,7 @@ delete_resources_batch() {
         ;;
       barbican)
         if declare -f delete_barbican_resources &>/dev/null; then
-          delete_barbican_resources "$script_start_time" || {
+          delete_barbican_resources || {
             local _rc=$?
             [[ $_rc -eq 2 ]] && { _cb_del_cancel=1; break; }
             _cb_svc_rc=1
@@ -188,7 +188,7 @@ delete_resources_batch() {
   echo "▶ (2/2) 사전조건 리소스 삭제 — 배치 삭제 필수 단계"
   ui_divider thin 100
 
-  delete_preconditions_resources "$script_start_time"
+  delete_preconditions_resources
   local _pre_rc=$?
   ((_cb_svc_rc != 0 && _pre_rc == 0)) && _pre_rc=1
   [[ $_pre_rc -eq 2 ]] && _pre_rc=2
@@ -253,32 +253,25 @@ contrabass_delete_resources_menu() {
 
     case "$delete_choice" in
       1)
-        script_start_time=$(date +%s)
-        delete_preconditions_resources "$script_start_time"
+        delete_preconditions_resources
         ;;
       2)
-        script_start_time=$(date +%s)
-        delete_nova_resources "$script_start_time"
+        delete_nova_resources
         ;;
       3)
-        script_start_time=$(date +%s)
-        delete_cinder_resources "$script_start_time"
+        delete_cinder_resources
         ;;
       4)
-        script_start_time=$(date +%s)
-        delete_keystone_resources "$script_start_time"
+        delete_keystone_resources
         ;;
       5)
-        script_start_time=$(date +%s)
-        delete_swift_resources "$script_start_time"
+        delete_swift_resources
         ;;
       6)
-        script_start_time=$(date +%s)
-        delete_octavia_resources "$script_start_time"
+        delete_octavia_resources
         ;;
       7)
-        script_start_time=$(date +%s)
-        delete_barbican_resources "$script_start_time"
+        delete_barbican_resources
         ;;
       8)
         script_start_time=$(date +%s)
