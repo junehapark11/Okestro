@@ -142,6 +142,91 @@ _cb_select_image_file() {
   return 0
 }
 
+# IMAGE_ID/NAME 를 env.sh 에 등록 (스크립트에서 사용)
+_cb_register_image_to_env() {
+  local id="${1:-}" name="${2:-}"
+  local env_file="${ENV_FILE:-${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}}"
+
+  [[ -z "$id" || "$id" == "null" ]] && return 1
+  [[ -z "$name" ]] && name="$id"
+
+  if ! declare -F _write_env_vars_flush >/dev/null 2>&1; then
+    if [[ -f "$CB_ROOT/config/env_setup.sh" ]]; then
+      # shellcheck source=/dev/null
+      source "$CB_ROOT/config/env_setup.sh"
+    fi
+  fi
+
+  if declare -F _write_env_vars_flush >/dev/null 2>&1; then
+    ENV_FILE="$env_file" _write_env_vars_flush IMAGE_ID "$id" IMAGE_NAME "$name" || return 1
+  elif declare -F _upsert_env_var_in_file >/dev/null 2>&1; then
+    _upsert_env_var_in_file "$env_file" "IMAGE_ID" "$id" "false" || return 1
+    _upsert_env_var_in_file "$env_file" "IMAGE_NAME" "$name" "false" || return 1
+    # shellcheck source=/dev/null
+    source "$env_file" 2>/dev/null || true
+  else
+    echo "❌ env.sh 에 IMAGE 를 등록할 수 없습니다 (env_setup 미로드)."
+    return 1
+  fi
+
+  export IMAGE_ID="$id"
+  export IMAGE_NAME="$name"
+  echo ""
+  echo "→ env.sh에 IMAGE_ID, IMAGE_NAME 반영됨"
+  echo "   IMAGE_NAME : $name"
+  echo "   IMAGE_ID   : $id"
+  return 0
+}
+
+# 업로드 성공 후 env 등록 여부 확인
+_cb_ask_register_uploaded_image() {
+  local id="${1:-}" name="${2:-}"
+  local ans=""
+
+  echo ""
+  : "${YELLOW:=}" "${CYAN:=}" "${NC:=}"
+  echo -e "${YELLOW}이미지 업로드가 완료되었습니다.${NC}"
+  echo -e "이 이미지를 스크립트용 env(IMAGE_ID / IMAGE_NAME)에 등록할까요?"
+  echo -e "  Name : ${CYAN}${name}${NC}"
+  echo -e "  ID   : ${CYAN}${id}${NC}"
+  echo ""
+  while true; do
+    cb_step_read_prompt "등록할까요? (y/n) > " ans
+    ans="${ans//[[:space:]]/}"
+    ans="${ans,,}"
+    case "$ans" in
+      y|yes)
+        _cb_register_image_to_env "$id" "$name"
+        return $?
+        ;;
+      n|no)
+        echo "→ env 등록을 건너뛰었습니다. (필요하면 환경 설정의 이미지 선택에서 등록할 수 있습니다.)"
+        return 0
+        ;;
+      *)
+        echo "❌ y 또는 n 을 입력하세요."
+        ;;
+    esac
+  done
+}
+
+# 이미지 업로드 화면 헤더 (메인 메뉴 잔상 제거)
+_cb_upload_image_paint_header() {
+  clear
+  if declare -F print_header >/dev/null 2>&1; then
+    print_header
+  fi
+  local env_label="-"
+  if declare -F ui_auth_context_label >/dev/null 2>&1; then
+    env_label="$(ui_auth_context_label)"
+  fi
+  echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: ${env_label} ｜ 이미지 업로드"
+  if declare -F ui_divider >/dev/null 2>&1; then
+    ui_divider thin
+  fi
+  echo ""
+}
+
 # 이미지 업로드 시나리오
 upload_contrabass_image() {
   local script_start_time="${1:-$(date +%s)}"
@@ -151,6 +236,8 @@ upload_contrabass_image() {
   TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_upload_image_${TIMESTAMP}.log"
 
+  _cb_upload_image_paint_header
+
   if [[ -z "${PROJECT_ID:-}" ]]; then
     echo ""
     echo "❌ PROJECT_ID 가 설정되지 않았습니다. [21] 환경 설정에서 프로젝트를 선택하세요."
@@ -159,10 +246,10 @@ upload_contrabass_image() {
   fi
 
   UPLOAD_IMAGE_FILE="" UPLOAD_IMAGE_NAME="" UPLOAD_IMAGE_DISK_FORMAT="" UPLOAD_IMAGE_OS=""
-  UPLOAD_IMAGE_ID="" UPLOAD_IMAGE_FILE_UPLOADED=0
+  UPLOAD_IMAGE_ID="" UPLOAD_IMAGE_FILE_UPLOADED=0 UPLOAD_IMAGE_READY=0
   _cb_select_image_file || return 0
 
-  echo ""
+  _cb_upload_image_paint_header
   echo "ℹ️ 대용량 파일은 업로드에 시간이 소요됩니다 (약 1GB당 1분 30초). 완료까지 대기하세요."
   echo ""
 
@@ -370,6 +457,7 @@ upload_contrabass_image() {
       if [[ "$lstatus" == "active" ]]; then
         _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
         _cb_step_poll_maybe_sync_curl_auth 1 || true
+        UPLOAD_IMAGE_READY=1
         cb_step_pass_here
         return 0
       fi
@@ -401,4 +489,8 @@ upload_contrabass_image() {
   unset CB_TRY_STEP_SKIP_TC_REPORT
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_IMAGE_UPLOAD" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
+
+  if [[ "${UPLOAD_IMAGE_READY:-0}" == "1" && -n "${UPLOAD_IMAGE_ID:-}" && "$UPLOAD_IMAGE_ID" != "null" ]]; then
+    _cb_ask_register_uploaded_image "$UPLOAD_IMAGE_ID" "$UPLOAD_IMAGE_NAME"
+  fi
 }

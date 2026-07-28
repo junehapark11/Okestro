@@ -280,7 +280,9 @@ _run_contrabass_select_wizard() {
       if [[ $_cb_wizard_skip_to_vol_type -eq 0 ]]; then
       _cb_contrabass_select_screen
       _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
-      _cb_contrabass_resource_wizard_step_header "3" "이미지 선택"
+      _cb_contrabass_resource_wizard_step_header "3" "이미지 선택" --yellow-guides \
+        "⚠️ 자동화 스크립트에 있는 TC를 수행하려면," \
+        "사업QA팀에서 제공하는 이미지를 사용해야 정상적으로 동작합니다."
       select_contrabass_image
       img_rc=$?
       if [[ $img_rc -eq 2 ]]; then
