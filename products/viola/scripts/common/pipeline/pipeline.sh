@@ -73,8 +73,8 @@ pipeline_precheck_confirm() {
 	echo -e "${YELLOW}>> [pre-condition]${NC} 아래의 기준을 충족한 뒤 진행하세요.\n"
 
 	echo "   1) Deploy 서버에서 Biz-cluster 서버로 SSH 가능 "
-	echo "   2) Deploy 서버에 자동화 툴이 반입되어 있음 : ex. ${remote}"
-	echo "   3) Deploy 서버에 Docker·Helm 이미지 파일이 반입되어 있음 : ex. ${remote}"
+	echo "   2) Deploy 서버에 자동화 툴(automation-unified.tar.gz)이 반입되어 있음 "
+	echo "   3) Deploy 서버에 Docker·Helm 이미지 파일(bqa-viola-image.tar.gz)이 반입되어 있음"
 	ui_divider thin
 	echo ""
 
@@ -169,21 +169,10 @@ pipeline_step1_copy_deploy_to_biz() {
 	fi
 
 	local r_images="${remote_root}"
-	local _img_ok=0
 
-	if ! pipeline_select_and_rsync_archives "자동화 tool tar/zip 파일 선택" "$local_tool_src" "$remote_root" "" "" "" 0 required; then
+	if ! pipeline_deploy_select_and_rsync "$local_tool_src" "$local_images_src" "$r_images"; then
 		sleep 2
 		return 1
-	fi
-
-	if ! pipeline_select_and_rsync_docker_helm_archives "Docker·Helm 검증 이미지 파일" "$local_images_src" "$r_images" "" "" "" optional; then
-		sleep 2
-		return 1
-	fi
-	[[ "${PIPELINE_LAST_ARCHIVE_COPIED:-0}" -gt 0 ]] && _img_ok=1
-
-	if [[ "$_img_ok" -eq 0 ]]; then
-		echo -e "   ${YELLOW}⚠️ Biz-cluster 서버로 복사할 Docker·Helm 이미지 파일이 없습니다.${NC}"
 	fi
 
 	echo -e "\n   ${GREEN}✅ [1] Deploy → Biz 반입 완료${NC}"

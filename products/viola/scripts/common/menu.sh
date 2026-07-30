@@ -167,7 +167,7 @@ show_menu() {
 	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
 	echo ""
 	echo -e "⚙️ [수행 방법]\n"
-	echo "      1) Deploy 서버: 테스트 tool·검증 이미지(tar/zip) 반입 && 작업할 cluster 내에 Namespace 생성"
+	echo "      1) Deploy 서버: 테스트 tool·검증 이미지(tar/zip) 반입"
 	echo "      2) ./run.sh ➜ VIOLA ➜ 인증 방식 선택 ➜ 환경 설정 (Domain, Namespace 등)"
 	echo "      3) ${CYAN}[p]${NC} 통합 파이프라인 ➜ 1) Docker, Helm 이미지 ➜ Harbor push"
 	echo -e "      4) 시나리오 Create ➜  ${CYAN}[p]${NC} 통합 파이프라인 ➜ 2) API Post 검증 ➜ Delete\n"
@@ -195,7 +195,7 @@ show_test_scenarios() {
 	echo ""
 	vl_menu_print_manual_scenarios_notice
 	echo ""
-	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인"
+	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인 - Docker·Helm 이미지 push & 시나리오 실행 후 Post 검증"
 	echo ""
 	echo -e " ${CYAN}[1]${NC}  S01: 기본 리소스 생성·배포 및 스케줄 백업/복원"
 	echo -e " ${CYAN}[2]${NC}  S02: 배치 작업 및 스케줄"

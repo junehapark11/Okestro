@@ -93,6 +93,7 @@ rm__normalize_choice() {
     [[ "$c" == "２" ]] && c="2"
     [[ "$c" == "ｒ" || "$c" == "Ｒ" ]] && c="r"
     [[ "$c" == "ｓ" || "$c" == "Ｓ" ]] && c="s"
+    [[ "$c" == "ｍ" || "$c" == "Ｍ" || "$c" == "M" ]] && c="m"
     [[ "$c" == "ｅ" || "$c" == "Ｅ" ]] && c="e"
     [[ "$c" == "ｆ" || "$c" == "Ｆ" ]] && c="f"
     printf '%s' "$c"
@@ -498,11 +499,10 @@ rm__screen_pick_runs() {
             fi
             ((n++)) || true
         done
-        echo -e "    ${CYAN:-}[s]${NC:-} 건너뛰기"
-        echo ""
-        ui_divider thin 60 2>/dev/null || true
 
         if (( run_count == 1 )); then
+            echo ""
+            ui_divider thin 60 2>/dev/null || true
             i="${indices[0]}"
             key="${_RM_KEYS[$i]}"
             scen_part="${key%%|*}"
@@ -514,11 +514,19 @@ rm__screen_pick_runs() {
             continue
         fi
 
+        echo -e "    ${CYAN:-}[s]${NC:-} 건너뛰기"
+        echo -e "    ${CYAN:-}[m]${NC:-} 메인 메뉴"
+        echo ""
+        ui_divider thin 60 2>/dev/null || true
+
         while true; do
             read -rp "  Select > " choice
             choice="$(rm__normalize_choice "$choice")"
             if [[ "$choice" == "s" ]]; then
                 break
+            fi
+            if [[ "$choice" == "m" ]]; then
+                return 10
             fi
             if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= run_count )); then
                 i="${indices[$((choice - 1))]}"
@@ -529,7 +537,7 @@ rm__screen_pick_runs() {
                 _RM_PICKED_ENV["$scen_part"]="${_RM_ENVIRONMENTS[$i]}"
                 break
             fi
-            echo -e "  ${YELLOW:-}⚠️  [1-${run_count}] 또는 s 를 입력하세요.${NC:-}"
+            echo -e "  ${YELLOW:-}⚠️  [1-${run_count}] · s(건너뛰기) · m(메인 메뉴)${NC:-}"
         done
     done
     return 0
@@ -718,13 +726,19 @@ report_merge_wizard() {
                 while true; do
                     rm__screen_environment || break
                     rm__screen_pick_runs
+                    local pick_rc=$?
+                    [[ "$pick_rc" -eq 10 ]] && return 0
                     while true; do
                         rm__screen_preview
                         local prev_rc=$?
                         case "$prev_rc" in
                             0) return 0 ;;
                             1) break 2 ;;
-                            2) rm__screen_pick_runs ;;
+                            2)
+                                rm__screen_pick_runs
+                                pick_rc=$?
+                                [[ "$pick_rc" -eq 10 ]] && return 0
+                                ;;
                             3) break ;;
                             *) rm__pause_invalid ;;
                         esac
@@ -732,13 +746,19 @@ report_merge_wizard() {
                 done
             else
                 rm__screen_pick_runs
+                local pick_rc=$?
+                [[ "$pick_rc" -eq 10 ]] && return 0
                 while true; do
                     rm__screen_preview
                     local prev_rc=$?
                     case "$prev_rc" in
                         0) return 0 ;;
                         1) break ;;
-                        2) rm__screen_pick_runs ;;
+                        2)
+                            rm__screen_pick_runs
+                            pick_rc=$?
+                            [[ "$pick_rc" -eq 10 ]] && return 0
+                            ;;
                         4) break ;;
                         *) rm__pause_invalid ;;
                     esac

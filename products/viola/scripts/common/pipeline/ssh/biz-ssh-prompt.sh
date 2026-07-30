@@ -63,7 +63,7 @@ pipeline_prompt_biz_ssh_settings() {
 	fi
 
 	if [[ "$mode" == "input_only" ]]; then
-		read -r -p "   [1/3] Biz-cluster의 master 1번 서버 IP > " in_host
+		read -r -p "   [1/5] Biz-cluster의 master 1번 서버 IP > " in_host
 	else
 		read -r -p "   Biz-cluster master 서버 IP > " in_host
 	fi
@@ -76,7 +76,7 @@ pipeline_prompt_biz_ssh_settings() {
 	pipeline_env_apply_key "$env_file" "BIZ_SSH_HOST" "$BIZ_SSH_HOST" || return 1
 
 	if [[ "$mode" == "input_only" ]]; then
-		read -r -p "   [2/3] Biz-cluster의 master 1번 서버의 user name [ex. ${BIZ_SSH_USER:-root}] > " in_user
+		read -r -p "   [2/5] Biz-cluster의 master 1번 서버의 user name [ex. ${BIZ_SSH_USER:-root}] > " in_user
 	else
 		read -r -p "   SSH user name [Enter=${BIZ_SSH_USER:-root}] > " in_user
 	fi
@@ -84,7 +84,7 @@ pipeline_prompt_biz_ssh_settings() {
 	pipeline_env_apply_key "$env_file" "BIZ_SSH_USER" "$BIZ_SSH_USER" || return 1
 
 	if [[ "$mode" == "input_only" ]]; then
-		read -r -p "   [3/3] SSH 포트 [ex. ${BIZ_SSH_PORT:-22}] > " in_port
+		read -r -p "   [3/5] SSH 포트 [ex. ${BIZ_SSH_PORT:-22}] > " in_port
 	else
 		read -r -p "   SSH 포트 [Enter=${BIZ_SSH_PORT:-22}] > " in_port
 	fi

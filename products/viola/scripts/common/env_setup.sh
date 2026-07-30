@@ -28,12 +28,6 @@ _print_env_wizard_preamble() {
     echo ""
 }
 
-# NAMESPACE 단계 직전 Pre-Condition 안내
-_print_namespace_precondition_hint() {
-    echo "   >> [Pre-Condition] VIOLA에서 NAMESPACE 사전 생성 필요"
-    echo ""
-}
-
 # 단계 입력 메타키: b→2(이전), q→3(취소), 그 외→0. (DOMAIN 입력은 $? 직접 저장 권장)
 _step_input_handle() {
     local input="${1:-}"
@@ -373,23 +367,280 @@ change_user_and_password() {
     sleep 5
 }
 
-# NAMESPACE 갱신
+# vl_http.sh 로드 (Auth면 BEARER_TOKEN 비움). 실패 시 1
+_vl_env_ensure_http() {
+ㅔ
+    local sdir="$1"
+    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        echo -e "${RED}❌ vl_http.sh 없음${NC}"
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        echo -e "${RED}❌ jq 없음${NC}"
+        return 1
+    fi
+    local __pr_mark="${PROJECT_ROOT+x}"
+    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
+    export PROJECT_ROOT="$sdir"
+    # shellcheck source=/dev/null
+    source "$sdir/scripts/common/vl_http.sh"
+    if [[ -n "$__pr_mark" ]]; then
+        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
+    else
+        unset PROJECT_ROOT
+    fi
+    if [[ "$ENVIRONMENT" == "Auth" ]]; then
+        export BEARER_TOKEN=""
+    fi
+    return 0
+}
+
+# NAMESPACE 값을 env.sh 에 저장
+_vl_env_save_namespace() {
+    local sdir="$1"
+    local ns="$2"
+    local note="${3:-}"
+    export NAMESPACE="$ns"
+    update_env_var_impl "NAMESPACE" "$ns" "$sdir/config/env.sh"
+    echo -e "\n${GREEN}✅ NAMESPACE가 저장되었습니다:${NC} $NAMESPACE${note:+ ($note)}"
+    _print_env_saved_message
+    log_execution "NAMESPACE 설정" "NAMESPACE=$ns${note:+ ($note)}"
+    source "$sdir/config/env.sh"
+}
+
+# POST /namespaces 생성 → GET 단건 확인 → 저장
+_change_namespace_create() {
+    local sdir="$1"
+
+    local user_label="${USER_ID:-${USER_EMAIL:-}}"
+    if [[ -z "$user_label" ]]; then
+        echo -e "${RED}❌ USER_ID(또는 USER_EMAIL)가 비어 있습니다. 이전 단계에서 사용자 정보를 설정하세요.${NC}"
+        return 0
+    fi
+    if [[ -z "${X_PROVIDER_ID:-}" ]]; then
+        echo -e "${YELLOW}⚠️ X_PROVIDER_ID가 비어 있습니다. 클러스터 선택 후 다시 시도하세요.${NC}"
+        return 0
+    fi
+    _vl_env_ensure_http "$sdir" || return 0
+
+    local new_namespace
+    read -r -p "   ✏️ 생성할 NAMESPACE 입력 > " new_namespace
+    _step_input_handle "$new_namespace" || return $?
+    if [[ -z "$new_namespace" ]]; then
+        _print_keep_message "NAMESPACE를"
+        return 0
+    fi
+
+    local body_ns
+    body_ns=$(jq -n \
+        --arg name "$new_namespace" \
+        --arg uid "$user_label" \
+        '{
+            value: {
+                apiVersion: "v1",
+                kind: "Namespace",
+                metadata: {
+                    name: $name,
+                    labels: {
+                        userId: $uid,
+                        "istio-injection": "disabled"
+                    }
+                }
+            }
+        }')
+
+    echo -e "\n   ${CYAN}→ POST /namespaces (생성)${NC}"
+    echo "   • name: $new_namespace"
+    echo "   • userId label: $user_label"
+    echo ""
+
+    local post_resp post_code post_body
+    post_resp=$(api_post_with_status "/namespaces" "$body_ns" "NAMESPACE 생성 (환경 설정)") || true
+    parse_api_response "$post_resp"
+    post_code="${API_PARSE_HTTP_CODE:-}"
+    post_body="${API_PARSE_RESPONSE_BODY:-}"
+
+    if [[ "$post_code" =~ ^(200|201|202)$ ]]; then
+        echo -e "   ${GREEN}✅ NAMESPACE POST 성공 (HTTP ${post_code})${NC}"
+    else
+        echo -e "   ${YELLOW}⚠️ NAMESPACE POST 실패 (HTTP ${post_code:-?}) — GET으로 존재 여부 확인합니다${NC}"
+        printf '%s\n' "$post_body" | head -c 300
+        echo ""
+    fi
+
+    echo -e "\n   ${CYAN}→ GET /namespaces/${new_namespace} (확인)${NC}"
+    local get_resp get_code get_body
+    get_resp=$(api_get_with_status "/namespaces/${new_namespace}" "NAMESPACE 확인 (환경 설정)") || true
+    parse_api_response "$get_resp"
+    get_code="${API_PARSE_HTTP_CODE:-}"
+    get_body="${API_PARSE_RESPONSE_BODY:-}"
+
+    local get_ok ns_name ns_phase
+    get_ok=$(printf '%s' "$get_body" | tr -d '\r' | jq -r '.success // empty' 2>/dev/null)
+    ns_name=$(printf '%s' "$get_body" | tr -d '\r' | jq -r '
+        .data.data.metadata.name // .data.metadata.name // .data.name // empty
+    ' 2>/dev/null)
+    ns_phase=$(printf '%s' "$get_body" | tr -d '\r' | jq -r '
+        .data.data.status.phase // .data.status.phase // empty
+    ' 2>/dev/null)
+
+    if [[ "$get_code" =~ ^(200|201|202)$ && "$get_ok" == "true" ]]; then
+        echo -e "   ${GREEN}✅ NAMESPACE GET 확인 성공${NC}"
+        echo -e "   • name:         ${LIGHT_MAGENTA}${ns_name:-$new_namespace}${NC}"
+        echo -e "   • status.phase: ${LIGHT_MAGENTA}${ns_phase:-"(unknown)"}${NC}"
+        _vl_env_save_namespace "$sdir" "$new_namespace" "생성"
+    else
+        echo -e "   ${RED}❌ NAMESPACE GET 확인 실패 (HTTP ${get_code:-?})${NC}"
+        printf '%s\n' "$get_body" | head -c 300
+        echo ""
+        echo -e "${YELLOW}⚠️ env.sh NAMESPACE는 변경하지 않습니다. (현재: ${NAMESPACE:-empty})${NC}"
+    fi
+    return 0
+}
+
+# GET /multi-cluster/namespaces 목록 → 선택 → 저장
+_change_namespace_select_from_list() {
+    local sdir="$1"
+
+    if [[ -z "${X_PROVIDER_ID:-}" ]]; then
+        echo -e "${YELLOW}⚠️ X_PROVIDER_ID가 비어 있습니다. 클러스터 선택 후 다시 시도하세요.${NC}"
+        return 0
+    fi
+    _vl_env_ensure_http "$sdir" || return 0
+
+    echo -e "   ${CYAN}→ GET /multi-cluster/namespaces (목록 조회)${NC}\n"
+    local resp http_code body
+    resp=$(api_get_with_status "/multi-cluster/namespaces" "NAMESPACE 목록 조회 (환경 설정)") || true
+    parse_api_response "$resp"
+    http_code="${API_PARSE_HTTP_CODE:-}"
+    body="${API_PARSE_RESPONSE_BODY:-}"
+
+    local ok
+    ok=$(printf '%s' "$body" | tr -d '\r' | jq -r '.success // empty' 2>/dev/null)
+    if [[ ! "$http_code" =~ ^(200|201|202)$ || "$ok" != "true" ]]; then
+        echo -e "${YELLOW}⚠️ NAMESPACE 목록 조회 실패 (HTTP ${http_code:-?})${NC}"
+        printf '%s\n' "$body" | head -c 300
+        echo ""
+        return 0
+    fi
+
+    local -a ns_names=() ns_phases=()
+    local rec nname nphase
+    local pid="${X_PROVIDER_ID:-}"
+    while IFS= read -r rec; do
+        [[ -z "$rec" ]] && continue
+        IFS=$'\x1f' read -r nname nphase <<< "$rec"
+        [[ -z "$nname" || "$nname" == "-" || "$nname" == "null" ]] && continue
+        [[ "$nphase" == "null" || -z "$nphase" ]] && nphase="-"
+        # status 가 JSON object 문자열로 들어온 경우 방지
+        [[ "$nphase" == \{* ]] && nphase="-"
+        ns_names+=("$nname")
+        ns_phases+=("$nphase")
+    done < <(printf '%s' "$body" | tr -d '\r' | jq -r --arg pid "$pid" '
+        (if (.data | type) == "array" then .data
+         elif (.data.list | type) == "array" then .data.list
+         elif (.data.data | type) == "array" then .data.data
+         elif (.data.content | type) == "array" then .data.content
+         elif (.data | type) == "object" then (.data | to_entries | map(.value))
+         else [] end)
+        | if $pid != "" then
+            map(select(
+              ((.providerId // .provider_id // "") == "")
+              or ((.providerId // .provider_id) == $pid)
+            ))
+          else . end
+        | .[]
+        | [
+            (.metadata.name // .name // .namespace // "-" | tostring),
+            (
+              if (.status | type) == "object" then (.status.phase // "-")
+              elif (.status | type) == "string" then .status
+              else (.phase // "-")
+              end | tostring
+            )
+          ]
+        | join("\u001f")
+    ' 2>/dev/null)
+
+    if [[ ${#ns_names[@]} -eq 0 ]]; then
+        echo -e "${YELLOW}⚠️ 조회된 NAMESPACE가 없습니다. 새로 생성(1)을 선택하세요.${NC}"
+        local _dtype _dlen
+        _dtype=$(printf '%s' "$body" | tr -d '\r' | jq -r '.data | type' 2>/dev/null)
+        _dlen=$(printf '%s' "$body" | tr -d '\r' | jq -r 'if (.data|type)=="array" then (.data|length) elif (.data|type)=="object" then (.data|keys|length) else 0 end' 2>/dev/null)
+        echo -e "   ${CYAN}[debug]${NC} .data type=${_dtype:-?} keys/len=${_dlen:-?}"
+        return 0
+    fi
+
+    echo -e "   ${CYAN}현재 NAMESPACE:${NC} ${NAMESPACE:-"(empty)"}\n"
+    echo -e "   📊 총 ${#ns_names[@]}개 NAMESPACE\n"
+    printf "      %-4s  %-40s  %s\n" "#" "NAME" "PHASE"
+    printf "      %-4s  %-40s  %s\n" "----" "----------------------------------------" "----------"
+    local i
+    for i in "${!ns_names[@]}"; do
+        printf "      %-4s  %-40s  %s\n" "$((i + 1))" "${ns_names[$i]}" "${ns_phases[$i]}"
+    done
+    echo ""
+    echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[번호]${NC}: 선택  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
+    echo ""
+
+    local sel
+    while true; do
+        read -r -p "   ✏️ NAMESPACE 번호 선택 > " sel
+        _step_input_handle "$sel" || return $?
+        if [[ -z "$sel" ]]; then
+            _print_keep_message "NAMESPACE를"
+            return 0
+        fi
+        if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > ${#ns_names[@]})); then
+            echo -e "   ${RED}❌ 1~${#ns_names[@]} 번호를 입력하세요.${NC}"
+            continue
+        fi
+        i=$((sel - 1))
+        echo -e "\n${GREEN}✅ NAMESPACE 선택:${NC}"
+        echo -e "   • name:  ${LIGHT_MAGENTA}${ns_names[$i]}${NC}"
+        echo -e "   • phase: ${LIGHT_MAGENTA}${ns_phases[$i]}${NC}"
+        _vl_env_save_namespace "$sdir" "${ns_names[$i]}" "목록 선택"
+        return 0
+    done
+}
+
+# NAMESPACE: (1) 생성 / (2) 기존 목록 선택 (Auth/Bearer 공통)
 change_namespace() {
     local sdir="$1"
-    printf '현재 NAMESPACE: %b%s%b\n' "${LIGHT_MAGENTA}" "$NAMESPACE" "${NC}"
+    source "$sdir/config/env.sh"
+
+    printf '현재 NAMESPACE: %b%s%b\n' "${LIGHT_MAGENTA}" "${NAMESPACE:-"(empty)"}" "${NC}"
     echo ""
-    read -r -p "   ✏️ 새로운 NAMESPACE 입력 > " new_namespace
-    _step_input_handle "$new_namespace" || return $?
-    if [[ -n "$new_namespace" ]]; then
-        export NAMESPACE="$new_namespace"
-        update_env_var_impl "NAMESPACE" "$new_namespace" "$sdir/config/env.sh"
-        echo -e "\n${GREEN}✅ NAMESPACE가 변경되었습니다:${NC} $NAMESPACE"
-        _print_env_saved_message
-        log_execution "NAMESPACE 변경" "NAMESPACE를 $new_namespace로 변경"
-        source "$sdir/config/env.sh"
-    else
+    echo "   (1) 새로 생성"
+    echo "   (2) 기존 목록에서 선택"
+    echo ""
+    echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
+    echo ""
+
+    local choice
+    read -r -p "   ✏️ 선택 [1/2] > " choice
+    _step_input_handle "$choice" || return $?
+    if [[ -z "$choice" ]]; then
         _print_keep_message "NAMESPACE를"
+        sleep 3
+        return 0
     fi
+
+    case "$choice" in
+        1)
+            echo ""
+            _change_namespace_create "$sdir" || return $?
+            ;;
+        2)
+            echo ""
+            _change_namespace_select_from_list "$sdir" || return $?
+            ;;
+        *)
+            echo -e "   ${RED}❌ 1 또는 2를 입력하세요.${NC}"
+            sleep 2
+            return 0
+            ;;
+    esac
     sleep 3
 }
 
@@ -462,42 +713,185 @@ change_token() {
     sleep 3
 }
 
+# env.sh 에 X_PROVIDER_ID / X_PROVIDER_NAME 저장
+_vl_env_save_provider() {
+    local sdir="$1"
+    local pid="$2"
+    local pname="$3"
+
+    export X_PROVIDER_ID="$pid"
+    update_env_var_impl "X_PROVIDER_ID" "$pid" "$sdir/config/env.sh"
+    export X_PROVIDER_NAME="$pname"
+    if grep -q '^export X_PROVIDER_NAME=' "$sdir/config/env.sh"; then
+        update_env_var_impl "X_PROVIDER_NAME" "$pname" "$sdir/config/env.sh"
+    else
+        echo "export X_PROVIDER_NAME=\"$pname\"" >> "$sdir/config/env.sh"
+    fi
+}
+
+# GET /management/clusters → 목록 선택 → X_PROVIDER_* 저장 (Auth/Bearer 공통)
+# 반환: 0 성공/유지, 2 이전, 3 취소, 1 API 실패(호출측에서 수동 입력으로 폴백)
+_change_provider_from_cluster_list() {
+    local sdir="$1"
+
+    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        echo -e "${YELLOW}⚠️ 클러스터 목록 조회 불가${NC}"
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        echo -e "${YELLOW}⚠️ 클러스터 목록 파싱 불가${NC}"
+        return 1
+    fi
+
+    local __pr_mark="${PROJECT_ROOT+x}"
+    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
+    export PROJECT_ROOT="$sdir"
+    # shellcheck source=/dev/null
+    source "$sdir/scripts/common/vl_http.sh"
+    if [[ -n "$__pr_mark" ]]; then
+        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
+    else
+        unset PROJECT_ROOT
+    fi
+
+    if ! declare -f api_get_v2_with_status >/dev/null 2>&1; then
+        echo -e "${YELLOW}⚠️ 클러스터 목록 조회 불가${NC}"
+        return 1
+    fi
+
+    echo -e "   ${CYAN}→ 클러스터 목록 조회 중...${NC}\n"
+    export VL_HTTP_OMIT_PROVIDER_HEADERS=1
+    local resp
+    resp=$(api_get_v2_with_status "/management/clusters" "클러스터 목록 조회 (환경 설정)") || true
+    unset VL_HTTP_OMIT_PROVIDER_HEADERS
+    parse_api_response "$resp"
+
+    local http_code="${API_PARSE_HTTP_CODE:-}"
+    local body="${API_PARSE_RESPONSE_BODY:-}"
+    local ok
+    ok=$(printf '%s' "$body" | tr -d '\r' | jq -r '.success // empty' 2>/dev/null)
+
+    if [[ ! "$http_code" =~ ^(200|201|202)$ || "$ok" != "true" ]]; then
+        echo -e "${YELLOW}⚠️ 클러스터 목록 조회 실패 (HTTP ${http_code:-?})${NC}"
+        printf '%s\n' "$body" | head -c 300
+        echo ""
+        return 1
+    fi
+
+    local -a c_names=() c_gpu=() c_status=() c_pids=()
+    local rec cname gpu_used cstatus cpid
+    while IFS= read -r rec; do
+        [[ -z "$rec" ]] && continue
+        IFS=$'\x1f' read -r cname gpu_used cstatus cpid <<< "$rec"
+        [[ -z "$cname" || "$cname" == "-" || "$cname" == "null" ]] && continue
+        [[ "$gpu_used" != "true" ]] && gpu_used="false"
+        [[ "$cstatus" == "null" || -z "$cstatus" ]] && cstatus="-"
+        [[ "$cpid" == "null" ]] && cpid=""
+        c_names+=("$cname")
+        c_gpu+=("$gpu_used")
+        c_status+=("$cstatus")
+        c_pids+=("$cpid")
+    done < <(printf '%s' "$body" | tr -d '\r' | jq -r '
+        (if (.data | type) == "array" then .data
+         elif (.data.list | type) == "array" then .data.list
+         elif (.data.content | type) == "array" then .data.content
+         else [] end)
+        | .[]
+        | [
+            (.clusterName // .name // "-" | tostring),
+            (if .isGpuUsed == true then "true" else "false" end),
+            (if .clusterStatus == null then "-" else (.clusterStatus | tostring) end),
+            (if .providerId == null then "" else (.providerId | tostring) end)
+          ]
+        | join("\u001f")
+    ' 2>/dev/null)
+
+    if [[ ${#c_names[@]} -eq 0 ]]; then
+        echo -e "${YELLOW}⚠️ 조회된 클러스터가 없습니다.${NC}"
+        return 1
+    fi
+
+    echo -e "   ${CYAN}현재 X_PROVIDER_NAME:${NC} ${X_PROVIDER_NAME:-"(empty)"}"
+    echo -e "   ${CYAN}현재 X_PROVIDER_ID:${NC}   ${X_PROVIDER_ID:-"(empty)"}\n"
+    echo -e "   📊 총 ${#c_names[@]}개 클러스터\n"
+    printf "      %-4s  %-20s  %-10s  %-12s  %s\n" "#" "CLUSTER_NAME" "GPU_USED" "STATUS" "PROVIDER_ID"
+    printf "      %-4s  %-20s  %-10s  %-12s  %s\n" "----" "--------------------" "----------" "------------" "------------------------------------"
+    local i
+    for i in "${!c_names[@]}"; do
+        printf "      %-4s  %-20s  %-10s  %-12s  %s\n" \
+            "$((i + 1))" \
+            "${c_names[$i]}" \
+            "${c_gpu[$i]}" \
+            "${c_status[$i]}" \
+            "${c_pids[$i]:-"(없음)"}"
+    done
+    echo ""
+    echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[번호]${NC}: 클러스터 선택  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
+    echo ""
+
+    local sel
+    while true; do
+        read -r -p "   ✏️ 클러스터 번호 선택 > " sel
+        _step_input_handle "$sel" || return $?
+        if [[ -z "$sel" ]]; then
+            _print_keep_message "X_PROVIDER_ID / X_PROVIDER_NAME을"
+            return 0
+        fi
+        if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > ${#c_names[@]})); then
+            echo -e "   ${RED}❌ 1~${#c_names[@]} 번호를 입력하세요.${NC}"
+            continue
+        fi
+        i=$((sel - 1))
+        if [[ -z "${c_pids[$i]}" ]]; then
+            echo -e "   ${RED}❌ 선택한 클러스터에 providerId가 없습니다. 다른 클러스터를 선택하세요.${NC}"
+            continue
+        fi
+        _vl_env_save_provider "$sdir" "${c_pids[$i]}" "${c_names[$i]}"
+        echo -e "\n${GREEN}✅ 클러스터 선택 반영:${NC}"
+        echo -e "   • X_PROVIDER_NAME: ${LIGHT_MAGENTA}${X_PROVIDER_NAME}${NC}"
+        echo -e "   • X_PROVIDER_ID:   ${LIGHT_MAGENTA}${X_PROVIDER_ID}${NC}"
+        log_execution "클러스터 선택" "NAME=${X_PROVIDER_NAME} ID=${X_PROVIDER_ID}"
+        source "$sdir/config/env.sh"
+        return 0
+    done
+}
+
+# Auth/Bearer 공통: 클러스터 API 목록 선택 (실패 시 수동 폴백)
 change_provider_id() {
     local sdir="$1"
     source "$sdir/config/env.sh"
 
-    echo -e "   [참고] 개발자 도구(F12) 켠 상태 > VIOLA 접속 && 클러스터 선택 > Network > Cluster-dashboard API"
-    echo -e "      > Header > 요청헤더 > X-Provider-Id && X_PROVIDER_NAME 값 복사\n"
-
-    echo -e "${CYAN}현재 X_PROVIDER_ID: $X_PROVIDER_ID${NC} \n"
-    read -r -p "   >> 새로운 X_PROVIDER_ID 입력 > " new_provider_id
-    _step_input_handle "$new_provider_id" || return $?
-    if [[ -z "$new_provider_id" ]]; then
-        _print_keep_message "X_PROVIDER_ID를"
-    else
-    if [[ -n "$new_provider_id" ]]; then
-        before=$(cat "$sdir/config/env.sh")
-        export X_PROVIDER_ID="$new_provider_id"
-        update_env_var_impl "X_PROVIDER_ID" "$new_provider_id" "$sdir/config/env.sh"
-        after=$(cat "$sdir/config/env.sh")
-        echo -e "\n${GREEN}✅ X_PROVIDER_ID가 변경되었습니다:${NC} $X_PROVIDER_ID"
-        log_execution "X_PROVIDER_ID 변경" "X_PROVIDER_ID를 $new_provider_id로 변경"
+    local _cl_ret=0
+    _change_provider_from_cluster_list "$sdir" || _cl_ret=$?
+    if [[ "$_cl_ret" -eq 2 || "$_cl_ret" -eq 3 ]]; then
+        return "$_cl_ret"
     fi
-    fi
-    if [[ "$ENVIRONMENT" == "Bearer" ]]; then
+    if [[ "$_cl_ret" -ne 0 ]]; then
+        echo -e "\n${YELLOW}→ 수동 입력으로 전환합니다.${NC}\n"
+        echo -e "${CYAN}현재 X_PROVIDER_ID: ${X_PROVIDER_ID:-"(empty)"}${NC} \n"
+        local new_provider_id
+        read -r -p "   >> 새로운 X_PROVIDER_ID 입력 > " new_provider_id
+        _step_input_handle "$new_provider_id" || return $?
+        if [[ -z "$new_provider_id" ]]; then
+            _print_keep_message "X_PROVIDER_ID를"
+        else
+            export X_PROVIDER_ID="$new_provider_id"
+            update_env_var_impl "X_PROVIDER_ID" "$new_provider_id" "$sdir/config/env.sh"
+            echo -e "\n${GREEN}✅ X_PROVIDER_ID가 변경되었습니다:${NC} $X_PROVIDER_ID"
+            log_execution "X_PROVIDER_ID 변경" "X_PROVIDER_ID를 $new_provider_id로 변경"
+        fi
         echo ""
         echo -e "${CYAN}현재 X_PROVIDER_NAME: ${X_PROVIDER_NAME:-"(empty)"}${NC} \n"
+        local new_provider_name
         read -r -p "   >> 새로운 X_PROVIDER_NAME 입력 > " new_provider_name
         _step_input_handle "$new_provider_name" || return $?
         if [[ -n "$new_provider_name" ]]; then
-            before=$(cat "$sdir/config/env.sh")
             export X_PROVIDER_NAME="$new_provider_name"
             if grep -q '^export X_PROVIDER_NAME=' "$sdir/config/env.sh"; then
                 update_env_var_impl "X_PROVIDER_NAME" "$new_provider_name" "$sdir/config/env.sh"
             else
                 echo "export X_PROVIDER_NAME=\"$new_provider_name\"" >> "$sdir/config/env.sh"
             fi
-            after=$(cat "$sdir/config/env.sh")
             echo -e "${GREEN}✅ X_PROVIDER_NAME가 변경되었습니다:${NC} $X_PROVIDER_NAME"
             log_execution "X_PROVIDER_NAME 변경" "X_PROVIDER_NAME를 $new_provider_name로 변경"
         else
@@ -678,6 +1072,7 @@ _print_current_env_block() {
     _vl_env_summary_line "USER_ID" "${USER_ID:-}"
     _vl_env_summary_line "USER_EMAIL" "${USER_EMAIL:-}"
     _vl_env_summary_line "X_PROVIDER_ID" "${X_PROVIDER_ID:-}"
+    _vl_env_summary_line "X_PROVIDER_NAME" "${X_PROVIDER_NAME:-}"
 
     if [[ "${ENVIRONMENT:-}" == "Bearer" ]]; then
         local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
@@ -758,29 +1153,27 @@ env_settings_menu() {
                     echo ""
                     change_user_and_password "$sdir" || step_ret=$?
                 else
-                    echo -e "📝 [3/$total_steps] ${BLUE}NAMESPACE${NC}"
+                    echo -e "📝 [3/$total_steps] ${BLUE}클러스터 선택 (X_PROVIDER_ID / NAME)${NC}"
                     echo ""
-                    _print_namespace_precondition_hint
-                    change_namespace "$sdir" || step_ret=$?
+                    change_provider_id "$sdir" || step_ret=$?
                 fi
                 ;;
             4)
                 if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [4/$total_steps] ${BLUE}NAMESPACE${NC}"
-                    echo ""
-                    _print_namespace_precondition_hint
-                    change_namespace "$sdir" || step_ret=$?
-                else
-                    echo -e "📝 [4/$total_steps] ${BLUE}X_PROVIDER_ID${NC}"
+                    echo -e "📝 [4/$total_steps] ${BLUE}클러스터 선택 (X_PROVIDER_ID / NAME)${NC}"
                     echo ""
                     change_provider_id "$sdir" || step_ret=$?
+                else
+                    echo -e "📝 [4/$total_steps] ${BLUE}NAMESPACE${NC}"
+                    echo ""
+                    change_namespace "$sdir" || step_ret=$?
                 fi
                 ;;
             5)
                 if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [5/$total_steps] ${BLUE}X_PROVIDER_ID${NC}"
+                    echo -e "📝 [5/$total_steps] ${BLUE}NAMESPACE${NC}"
                     echo ""
-                    change_provider_id "$sdir" || step_ret=$?
+                    change_namespace "$sdir" || step_ret=$?
                 else
                     echo -e "📝 [5/$total_steps] ${BLUE}IMAGE_REPO${NC}"
                     echo ""

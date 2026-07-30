@@ -238,71 +238,70 @@ pipeline_parse_file_selection() {
 	return 0
 }
 
-# 아카이브 번호 선택 시 입력 규칙 (가독성용 블록)
+# 아카이브 번호 선택 입력 규칙 (전체 블록)
 pipeline_print_archive_selection_help() {
 	echo -e "   ─────────────────────────────────────────────────────────"
 	echo -e "   ${YELLOW:-}입력 형식${NC:-}"
-	printf "      %-18s %-14s %s\n" "① 여러 개 파일인 경우" "" "예: 1,3,8"
-	printf "      %-18s %-14s %s\n" "② 연속 구간 파일인 경우" "" "예: 2-4 → 2,3,4"
-	printf "      %-18s %-14s %s\n" "③ 전체 파일인 경우" "a 또는 all" ""
+	printf "      %-18s %-14s %s\n" "① 여러 개" "" "예: 1,3,8"
+	printf "      %-18s %-14s %s\n" "② 연속 구간" "" "예: 2-4 → 2,3,4"
+	printf "      %-18s %-14s %s\n" "③ 전체" "a 또는 all" ""
 	printf "      %-18s %-14s %s\n" "④ 건너뜀" "0 또는 Enter" ""
 	echo -e "   ─────────────────────────────────────────────────────────\n"
+	PIPELINE_ARCHIVE_HELP_SHOWN=1
 }
 
-# 목록 표시 → 선택 → 선택 파일만 rsync (원격 디렉터리)
-pipeline_select_and_rsync_archives() {
-	local step_label="$1"
-	local src_dir="$2"
-	local remote_abs="$3"
-	local target="$4"
-	local port="$5"
-	local ssh_opts="$6"
-	local with_tgz="${7:-0}"
-	local mode="${8:-optional}" # required | optional
-	local rsync_e rsync_tgt
-
-	pipeline_biz_ssh_ensure_config 2>/dev/null || true
-	rsync_e="$(pipeline_biz_ssh_rsync_e)"
-	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
-
-	PIPELINE_LAST_ARCHIVE_COPIED=0
-
-	if [[ ! -d "$src_dir" ]]; then
-		if [[ "$mode" == "required" ]]; then
-			echo -e "${RED:-}❌ ${step_label}: 디렉터리가 없습니다: ${src_dir}${NC:-}"
-			return 1
-		fi
-		echo -e "${YELLOW:-}⚠️ ${step_label}: 경로 없음, 건너뜀 — ${src_dir}${NC:-}"
-		return 0
-	fi
-
-	local src_base="${src_dir%/}"
-	pipeline_collect_archive_files "$src_base" "$with_tgz" || true
+# PIPELINE_ARCHIVE_CANDS 번호 목록 출력 ($1=src_base)
+pipeline_print_archive_file_list() {
+	local src_base="${1%/}"
 	local n="${#PIPELINE_ARCHIVE_CANDS[@]}"
-	if [[ "$n" -eq 0 ]]; then
-		if [[ "$mode" == "required" ]]; then
-			echo -e "${RED:-}❌ ${step_label}: .tar / .tar.gz / .zip 파일이 없습니다: ${src_base}${NC:-}"
-			return 1
-		fi
-		local ext_msg=".tar, .tar.gz, .zip"
-		[[ "$with_tgz" == "1" ]] && ext_msg+=", .tgz"
-		echo -e "${YELLOW:-}⚠️ ${step_label}: ${ext_msg} 없음, 건너뜀 — ${src_base}${NC:-}"
-		return 0
-	fi
-
-	echo -e "\n   ${CYAN:-}━━ ${step_label} ━━${NC:-}"
-	local ext_note=".tar, .tar.gz, .zip"
-	[[ "$with_tgz" == "1" ]] && ext_note+=", .tgz"
-	echo -e "   ${CYAN:-}▼ 파일 목록${NC:-}  (${ext_note})  ·  ${CYAN:-}총 ${n}개${NC:-}"
-	echo ""
 	local i rel
 	for ((i = 0; i < n; i++)); do
 		rel="${PIPELINE_ARCHIVE_CANDS[$i]#"${src_base}/"}"
 		printf '      %2d.  %s\n' $((i + 1)) "$rel"
 	done
 	echo ""
-	pipeline_print_archive_selection_help
-	read -r -p "   ➜ 복사할 항목 번호: " _sel_in
+}
+
+# 선택 직후 요약
+pipeline_print_archive_selection_summary() {
+	local src_base="$1"
+	local m="${#PIPELINE_SELECTED_IDX[@]}"
+	[[ "$m" -eq 0 ]] && return 0
+	echo -e "   ${GREEN:-}선택 ${m}개${NC:-}:"
+	local idx f
+	for idx in "${PIPELINE_SELECTED_IDX[@]}"; do
+		f="${PIPELINE_ARCHIVE_CANDS[$((idx - 1))]}"
+		echo "      · ${f#"${src_base}/"}"
+	done
+	echo ""
+}
+
+# 현재 PIPELINE_ARCHIVE_CANDS 기준 번호 입력 → rsync
+# $1=step_label $2=src_base $3=remote_abs $4=mode(required|optional)
+pipeline_prompt_and_rsync_from_cands() {
+	local step_label="$1"
+	local src_base="${2%/}"
+	local remote_abs="$3"
+	local mode="${4:-optional}"
+	local rsync_e rsync_tgt
+	local n="${#PIPELINE_ARCHIVE_CANDS[@]}"
+
+	PIPELINE_LAST_ARCHIVE_COPIED=0
+
+	if [[ "$n" -eq 0 ]]; then
+		if [[ "$mode" == "required" ]]; then
+			echo -e "   ${RED:-}❌ ${step_label}: 선택 가능한 파일이 없습니다.${NC:-}"
+			return 1
+		fi
+		echo -e "   → 건너뜀\n"
+		return 0
+	fi
+
+	pipeline_biz_ssh_ensure_config 2>/dev/null || true
+	rsync_e="$(pipeline_biz_ssh_rsync_e)"
+	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
+
+	read -r -p "   ➜ [${step_label}] 복사할 항목 번호: " _sel_in
 
 	pipeline_parse_file_selection "$_sel_in" "$n"
 	local m="${#PIPELINE_SELECTED_IDX[@]}"
@@ -315,40 +314,135 @@ pipeline_select_and_rsync_archives() {
 		return 0
 	fi
 
+	pipeline_print_archive_selection_summary "$src_base"
+
 	if ! pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$remote_abs")"; then
 		return 1
 	fi
 
-	local idx f
+	local idx f bn
 	for idx in "${PIPELINE_SELECTED_IDX[@]}"; do
 		f="${PIPELINE_ARCHIVE_CANDS[$((idx - 1))]}"
-		echo "   → rsync: $(basename "$f")"
+		bn="${f##*/}"
+		echo "   → rsync: $bn  →  ${remote_abs}/"
 		if ! rsync -az -e "$rsync_e" "$f" "${rsync_tgt}:${remote_abs}/"; then
 			echo -e "   ${RED:-}❌ rsync 실패: $f${NC:-}"
 			return 1
 		fi
 	done
 	PIPELINE_LAST_ARCHIVE_COPIED="$m"
+	echo ""
 	return 0
 }
 
-# Docker·Helm 묶음 아카이브: 한 디렉터리에서 수집 → Biz 로 파일당 rsync 1회
-pipeline_select_and_rsync_docker_helm_archives() {
-	local step_label="$1"
-	local src_dir="$2"
-	local remote_images="$3"
-	local target="$4"
-	local port="$5"
-	local ssh_opts="$6"
-	local mode="${7:-optional}" # required | optional
-	local rsync_e rsync_tgt
+# Deploy → Biz: tool/이미지 경로 동일·상이 UI
+# $1=local_tool_src $2=local_images_src $3=remote_root
+# 동일: 목록 1회 + 입력형식 1회 → [1]/[2] 선택만
+# 상이: 입력형식 1회 → [1]목록·선택 → [2]목록·선택
+pipeline_deploy_select_and_rsync() {
+	local tool_src="${1%/}"
+	local images_src="${2%/}"
+	local remote_root="${3%/}"
+	local tool_base images_base
+	local _img_copied=0
 
-	pipeline_biz_ssh_ensure_config 2>/dev/null || true
-	rsync_e="$(pipeline_biz_ssh_rsync_e)"
-	rsync_tgt="$(pipeline_biz_ssh_rsync_target)"
-
+	PIPELINE_ARCHIVE_HELP_SHOWN=0
 	PIPELINE_LAST_ARCHIVE_COPIED=0
 
+	tool_base="$(cd "$tool_src" 2>/dev/null && pwd)" || tool_base="$tool_src"
+	if [[ -d "$images_src" ]]; then
+		images_base="$(cd "$images_src" 2>/dev/null && pwd)" || images_base="$images_src"
+	else
+		images_base="$images_src"
+	fi
+
+	if [[ "$tool_base" == "$images_base" ]]; then
+		# ── 동일 경로: 목록 1회 ─────────────────────────────
+		if [[ ! -d "$tool_base" ]]; then
+			echo -e "   ${RED:-}❌ 디렉터리가 없습니다: ${tool_base}${NC:-}"
+			return 1
+		fi
+		pipeline_collect_archive_files "$tool_base" "1" || true
+		local n="${#PIPELINE_ARCHIVE_CANDS[@]}"
+		if [[ "$n" -eq 0 ]]; then
+			echo -e "   ${RED:-}❌ .tar / .tar.gz / .zip / .tgz 파일이 없습니다: ${tool_base}${NC:-}"
+			return 1
+		fi
+
+		echo -e "\n   ${CYAN:-}▼ Deploy 서버의 ${tool_base} 경로의 tar/zip 파일목록${NC:-}  ·  ${CYAN:-}총 ${n}개${NC:-}\n"
+		pipeline_print_archive_file_list "$tool_base"
+		pipeline_print_archive_selection_help
+
+		echo -e "   ${CYAN:-}[1] 자동화 tool tar/zip 파일 선택${NC:-}"
+		if ! pipeline_prompt_and_rsync_from_cands "1" "$tool_base" "$remote_root" "required"; then
+			return 1
+		fi
+
+		echo -e "   ${CYAN:-}[2] Docker·Helm 검증 이미지 선택${NC:-}"
+		if ! pipeline_prompt_and_rsync_from_cands "2" "$tool_base" "$remote_root" "optional"; then
+			return 1
+		fi
+		[[ "${PIPELINE_LAST_ARCHIVE_COPIED:-0}" -gt 0 ]] && _img_copied=1
+	else
+		# ── 상이 경로: 입력형식 1회 → 구간별 목록 ───────────
+		echo -e "\n   ${CYAN:-}▼ Deploy 서버의 tar/zip 파일목록${NC:-}\n"
+		pipeline_print_archive_selection_help
+
+		# [1] tool
+		echo -e "   ${CYAN:-}[1] 자동화 tool tar/zip 파일 선택${NC:-}  (${tool_base})"
+		if [[ ! -d "$tool_base" ]]; then
+			echo -e "   ${RED:-}❌ 디렉터리가 없습니다: ${tool_base}${NC:-}"
+			return 1
+		fi
+		pipeline_collect_archive_files "$tool_base" "0" || true
+		local n_tool="${#PIPELINE_ARCHIVE_CANDS[@]}"
+		if [[ "$n_tool" -eq 0 ]]; then
+			echo -e "   ${RED:-}❌ .tar / .tar.gz / .zip 파일이 없습니다: ${tool_base}${NC:-}"
+			return 1
+		fi
+		echo -e "   ${CYAN:-}▼ 파일 목록${NC:-}  ·  ${CYAN:-}총 ${n_tool}개${NC:-}\n"
+		pipeline_print_archive_file_list "$tool_base"
+		if ! pipeline_prompt_and_rsync_from_cands "1" "$tool_base" "$remote_root" "required"; then
+			return 1
+		fi
+
+		# [2] images
+		echo -e "   ${CYAN:-}[2] Docker·Helm 검증 이미지 선택${NC:-}  (${images_base})"
+		if [[ ! -d "$images_base" ]]; then
+			echo -e "   ${YELLOW:-}⚠️ 경로 없음, 건너뜀 — ${images_base}${NC:-}"
+			PIPELINE_LAST_ARCHIVE_COPIED=0
+		else
+			pipeline_collect_archive_files "$images_base" "1" || true
+			local n_img="${#PIPELINE_ARCHIVE_CANDS[@]}"
+			if [[ "$n_img" -eq 0 ]]; then
+				echo -e "   ${YELLOW:-}⚠️ 아카이브 없음, 건너뜀 — ${images_base}${NC:-}"
+				PIPELINE_LAST_ARCHIVE_COPIED=0
+			else
+				echo -e "   ${CYAN:-}▼ 파일 목록${NC:-}  ·  ${CYAN:-}총 ${n_img}개${NC:-}\n"
+				pipeline_print_archive_file_list "$images_base"
+				if ! pipeline_prompt_and_rsync_from_cands "2" "$images_base" "$remote_root" "optional"; then
+					return 1
+				fi
+				[[ "${PIPELINE_LAST_ARCHIVE_COPIED:-0}" -gt 0 ]] && _img_copied=1
+			fi
+		fi
+	fi
+
+	if [[ "$_img_copied" -eq 0 ]]; then
+		echo -e "   ${YELLOW:-}⚠️ Biz-cluster 서버로 복사할 Docker·Helm 이미지 파일이 없습니다.${NC:-}"
+	fi
+	return 0
+}
+
+# (하위 호환) 단일 디렉터리 선택·rsync — 목록+도움말+복사
+pipeline_select_and_rsync_archives() {
+	local step_label="$1"
+	local src_dir="$2"
+	local remote_abs="$3"
+	local with_tgz="${7:-0}"
+	local mode="${8:-optional}"
+
+	PIPELINE_LAST_ARCHIVE_COPIED=0
 	if [[ ! -d "$src_dir" ]]; then
 		if [[ "$mode" == "required" ]]; then
 			echo -e "${RED:-}❌ ${step_label}: 디렉터리가 없습니다: ${src_dir}${NC:-}"
@@ -357,58 +451,32 @@ pipeline_select_and_rsync_docker_helm_archives() {
 		echo -e "${YELLOW:-}⚠️ ${step_label}: 경로 없음, 건너뜀 — ${src_dir}${NC:-}"
 		return 0
 	fi
-
 	local src_base="${src_dir%/}"
-	pipeline_collect_archive_files "$src_base" "1" || true
+	pipeline_collect_archive_files "$src_base" "$with_tgz" || true
 	local n="${#PIPELINE_ARCHIVE_CANDS[@]}"
 	if [[ "$n" -eq 0 ]]; then
 		if [[ "$mode" == "required" ]]; then
-			echo -e "${RED:-}❌ ${step_label}: .tar / .tar.gz / .zip / .tgz 파일이 없습니다: ${src_base}${NC:-}"
+			echo -e "${RED:-}❌ ${step_label}: 아카이브 없음: ${src_base}${NC:-}"
 			return 1
 		fi
 		echo -e "${YELLOW:-}⚠️ ${step_label}: 아카이브 없음, 건너뜀 — ${src_base}${NC:-}"
 		return 0
 	fi
-
 	echo -e "\n   ${CYAN:-}━━ ${step_label} ━━${NC:-}"
-	echo -e "   ${CYAN:-}▼ 파일 목록${NC:-}  (Biz ${CYAN:-}${remote_images}${NC:-} 로 복사 — 파일당 1회)  ·  ${CYAN:-}총 ${n}개${NC:-}"
-	echo ""
-	local i rel
-	for ((i = 0; i < n; i++)); do
-		rel="${PIPELINE_ARCHIVE_CANDS[$i]#"${src_base}/"}"
-		printf '      %2d.  %s\n' $((i + 1)) "$rel"
-	done
-	echo ""
-	pipeline_print_archive_selection_help
-	read -r -p "   ➜ 복사할 항목 번호: " _sel_in
-
-	pipeline_parse_file_selection "$_sel_in" "$n"
-	local m="${#PIPELINE_SELECTED_IDX[@]}"
-	if [[ "$m" -eq 0 ]]; then
-		if [[ "$mode" == "required" ]]; then
-			echo -e "   ${RED:-}❌ ${step_label}: 항목을 선택하지 않았습니다.${NC:-}"
-			return 1
-		fi
-		echo "   → 건너뜀"
-		return 0
+	echo -e "   ${CYAN:-}▼ 파일 목록${NC:-}  ·  ${CYAN:-}총 ${n}개${NC:-}\n"
+	pipeline_print_archive_file_list "$src_base"
+	if [[ "${PIPELINE_ARCHIVE_HELP_SHOWN:-0}" != "1" ]]; then
+		pipeline_print_archive_selection_help
 	fi
+	pipeline_prompt_and_rsync_from_cands "$step_label" "$src_base" "$remote_abs" "$mode"
+}
 
-	if ! pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$remote_images")"; then
-		return 1
-	fi
-
-	local idx f bn
-	for idx in "${PIPELINE_SELECTED_IDX[@]}"; do
-		f="${PIPELINE_ARCHIVE_CANDS[$((idx - 1))]}"
-		bn="${f##*/}"
-		echo "   → rsync: $bn  →  ${remote_images}/"
-		if ! rsync -az -e "$rsync_e" "$f" "${rsync_tgt}:${remote_images}/"; then
-			echo -e "   ${RED:-}❌ rsync 실패: $f${NC:-}"
-			return 1
-		fi
-	done
-	PIPELINE_LAST_ARCHIVE_COPIED="$m"
-	return 0
+pipeline_select_and_rsync_docker_helm_archives() {
+	local step_label="$1"
+	local src_dir="$2"
+	local remote_images="$3"
+	local mode="${7:-optional}"
+	pipeline_select_and_rsync_archives "$step_label" "$src_dir" "$remote_images" "" "" "" "1" "$mode"
 }
 
 # =============================================================================
