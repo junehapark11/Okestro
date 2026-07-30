@@ -113,6 +113,9 @@ cb_step_read_prompt() {
   else
     read -rp "$prompt" "$var"
   fi
+  if declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
+    TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token 2>/dev/null || true
+  fi
 }
 
 # Enter 대기 (배치 중 생략 — 배치는 cb_batch_result_emit 에서 Enter)
