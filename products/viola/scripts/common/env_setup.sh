@@ -369,7 +369,6 @@ change_user_and_password() {
 
 # vl_http.sh 로드 (Auth면 BEARER_TOKEN 비움). 실패 시 1
 _vl_env_ensure_http() {
-ㅔ
     local sdir="$1"
     if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
         echo -e "${RED}❌ vl_http.sh 없음${NC}"
@@ -449,7 +448,7 @@ _change_namespace_create() {
             }
         }')
 
-    echo -e "\n   ${CYAN}→ POST /namespaces (생성)${NC}"
+    echo -e "\n   ${CYAN}→ namespaces 생성 중...${NC}"
     echo "   • name: $new_namespace"
     echo "   • userId label: $user_label"
     echo ""
@@ -468,7 +467,7 @@ _change_namespace_create() {
         echo ""
     fi
 
-    echo -e "\n   ${CYAN}→ GET /namespaces/${new_namespace} (확인)${NC}"
+    echo -e "\n   ${CYAN}→ ${new_namespace} 확인 중...${NC}"
     local get_resp get_code get_body
     get_resp=$(api_get_with_status "/namespaces/${new_namespace}" "NAMESPACE 확인 (환경 설정)") || true
     parse_api_response "$get_resp"

@@ -288,7 +288,7 @@ pipeline_step_extract_on_biz() {
 	return 0
 }
 
-# [3] Biz: Harbor docker / helm push (실행 범위는 사용자 선택)
+# [3] Biz: Harbor docker / helm push (실행 범위는 사용자 선택 · 실패 시 범위 재선택)
 pipeline_step_harbor_push() {
 	local root="$1"
 
@@ -319,60 +319,69 @@ pipeline_step_harbor_push() {
 	local line_docker="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh"
 	local line_helm="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh"
 
-	echo -e "\n  ${CYAN}━━ Harbor push 실행 범위를 선택하세요. ━━${NC}"
-	echo "      1) Docker 이미지 push 만"
-	echo "      2) Helm push 만"
-	echo "      3) Docker 후 Helm (순서대로 모두)"
-	echo "      0) 지금 단계 건너뛰기"
-	echo ""
-	local harbor_choice=""
+	# push 실패 시 메인 메뉴로 나가지 않고 실행 범위 선택을 다시 표시
 	while true; do
-		read -r -p "   ➜ 선택 (0~3) > " harbor_choice
-		harbor_choice="${harbor_choice// /}"
-		case "$harbor_choice" in
-			0 | 1 | 2 | 3) break ;;
-			*) echo -e "   ${RED}❌ 0, 1, 2, 3 중에서 선택하세요.${NC}" ;;
-		esac
-	done
+		echo -e "\n  ${CYAN}━━ Harbor push 실행 범위를 선택하세요. ━━${NC}"
+		echo "      1) Docker 이미지 push 만"
+		echo "      2) Helm push 만"
+		echo "      3) Docker 후 Helm (순서대로 모두)"
+		echo "      0) 지금 단계 건너뛰기"
+		echo ""
+		local harbor_choice=""
+		while true; do
+			read -r -p "   ➜ 선택 (0~3) > " harbor_choice
+			harbor_choice="${harbor_choice// /}"
+			case "$harbor_choice" in
+				0 | 1 | 2 | 3) break ;;
+				*) echo -e "   ${RED}❌ 0, 1, 2, 3 중에서 선택하세요.${NC}" ;;
+			esac
+		done
 
-	case "$harbor_choice" in
-		0)
-			echo -e "\n   ${YELLOW}ℹ️ [3] Harbor push 를 건너뜁니다.${NC}"
-			sleep 2
-			return 0
-			;;
-		1)
-			echo -e "\n   → docker-image-push.sh"
-			if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
-				echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
+		local push_ok=1
+		case "$harbor_choice" in
+			0)
+				echo -e "\n   ${YELLOW}ℹ️ [3] Harbor push 를 건너뜁니다.${NC}"
 				sleep 2
-				return 1
-			fi
-			;;
-		2)
-			echo -e "\n   → helm-push.sh"
-			if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
-				echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
-				sleep 2
-				return 1
-			fi
-			;;
-		3)
-			echo -e "\n   → docker-image-push.sh"
-			if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
-				echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
-				sleep 2
-				return 1
-			fi
-			sleep 5
-			echo -e "\n   → helm-push.sh"
-			if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
-				echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
-				sleep 2
-				return 1
-			fi
-			;;
-	esac
+				return 0
+				;;
+			1)
+				echo -e "\n   → docker-image-push.sh"
+				if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
+					echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
+					push_ok=0
+				fi
+				;;
+			2)
+				echo -e "\n   → helm-push.sh"
+				if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
+					echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
+					push_ok=0
+				fi
+				;;
+			3)
+				echo -e "\n   → docker-image-push.sh"
+				if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
+					echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
+					push_ok=0
+				else
+					sleep 5
+					echo -e "\n   → helm-push.sh"
+					if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
+						echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
+						push_ok=0
+					fi
+				fi
+				;;
+		esac
+
+		if [[ "$push_ok" -eq 1 ]]; then
+			break
+		fi
+
+		echo ""
+		echo -e "   ${YELLOW}ℹ️ Harbor 접속 정보(e로 수정) 또는 실행 범위를 다시 선택할 수 있습니다.${NC}"
+		read -rp "   계속하려면 Enter (실행 범위 재선택)..." _
+	done
 
 	echo -e "\n   ${GREEN}✅ [3] Harbor Push 단계 완료${NC}\n"
 
@@ -565,8 +574,13 @@ _pipeline_wizard_run_post_only() {
 	echo -e "     ${LIGHT_BLUE}(9)${NC}  시나리오 9: Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 "
 	echo -e "     ${LIGHT_BLUE}(11)${NC} 시나리오 11: 고객사 CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 \n"
 	echo -e "     ${LIGHT_BLUE}(abn)${NC} 비정상 dataset TC: ABN 시나리오 생성 및 검증\n"
+	echo -e "     ${CYAN}[b]${NC} 뒤로가기 \n"
 
-	read -r -p "   ➜ 시나리오 번호 > " scen_num
+	read -r -p "   ➜ 시나리오 번호 (또는 b) > " scen_num
+	scen_num="${scen_num//[[:space:]]/}"
+	if [[ "$scen_num" == "b" || "$scen_num" == "B" || "$scen_num" == "0" ]]; then
+		return 2
+	fi
 	if [[ -z "$scen_num" ]]; then
 		echo -e "${RED}❌ 시나리오 번호가 필요합니다.${NC}"
 		read -rp "계속하려면 Enter..." _
@@ -638,12 +652,13 @@ run_pipeline_wizard() {
 	fi
 
 	while true; do
-		echo ""
+		# 단계 선택 메뉴는 매번 clear + header 후 표시 (post 화면에서 b 복귀 포함)
+		scen_header "통합 파이프라인"
 		ui_divider thin
 		echo -e "${CYAN}통합 파이프라인 — 다음 단계를 선택하세요.${NC}\n"
 		echo "  1) Docker, Helm 이미지 ➜  Harbor push"
 		echo "  2) API Post 검증 — 메인 메뉴에서 API 시나리오 수행 후, 해당 시나리오 post 검증 스크립트 수행"
-		echo "  3) 뒤로가기 — 메인 메뉴  (또는 0, b, B)"
+		echo "  0) 뒤로가기 — 메인 메뉴 "
 		ui_divider thin
 		echo ""
 		read -r -p "➜ 선택 (1~3) > " _pw_phase
@@ -654,13 +669,17 @@ run_pipeline_wizard() {
 				;;
 			2)
 				_pipeline_wizard_run_post_only "$root"
-				return $?
+				local _post_rc=$?
+				# 2 = 시나리오 선택에서 뒤로가기 → 단계 선택 메뉴로
+				[[ "$_post_rc" -eq 2 ]] && continue
+				return "$_post_rc"
 				;;
-			3 | 0 | b | B)
+			0)
 				return 0
 				;;
 			*)
 				echo -e "${RED}❌ 1, 2, 3 중에서 선택하세요.${NC}"
+				sleep 1
 				;;
 		esac
 	done
