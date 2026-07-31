@@ -155,7 +155,7 @@ show_menu() {
 	fi
 	local _vl_sv
 	_vl_sv="$(_vl_fetch_solution_version_string)"
-	echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
+	echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴"
 	echo ""
 	echo "📌 테스트 환경 정보"
 	# 라벨 ASCII + printf %-11s
@@ -234,7 +234,7 @@ scen_header() {
 	if declare -f print_header &>/dev/null 2>&1; then
 		print_header
 	fi
-	echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label) ｜ 시나리오 실행"
+	echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 시나리오 실행"
 	echo ""
 	echo "📌 테스트 환경 정보"
 	echo "  • DOMAIN      : ${DOMAIN:-}"

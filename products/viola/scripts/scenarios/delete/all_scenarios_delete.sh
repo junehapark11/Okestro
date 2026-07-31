@@ -47,7 +47,12 @@ _all_delete_print_viola_header() {
         echo "  API Automation Test Suite (VIOLA — 잔여 리소스 전체 삭제)"
         echo ""
     fi
-    echo -e "📍 제품: VIOLA ｜ 환경: ${ENVIRONMENT:-?} ｜ 시나리오 실행"
+    local _vl_auth_lbl="?"
+    case "${ENVIRONMENT:-}" in
+      Auth) _vl_auth_lbl="Cookie" ;;
+      Bearer) _vl_auth_lbl="Token" ;;
+    esac
+    echo -e "📍 제품: VIOLA ｜ 환경: ${_vl_auth_lbl} ｜ 시나리오 실행"
     echo ""
     echo "📌 현재 환경"
     printf '  • %-11s : ' "DOMAIN"

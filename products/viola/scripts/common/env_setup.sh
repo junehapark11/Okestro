@@ -1060,7 +1060,7 @@ _vl_env_summary_line() {
 # 현재 env 요약 블록 (마법사 각 화면·완료 화면)
 _print_current_env_block() {
     declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
-    echo "📍 제품: VIOLA ｜ 인증방식: ${ENVIRONMENT:-?} ｜ 환경 설정"
+    echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-}") ｜ 환경 설정"
     echo ""
     echo "📌 현재 설정된 환경변수"
     echo ""

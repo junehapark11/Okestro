@@ -94,7 +94,7 @@ viola_batch_show_requirements_header() {
 		if declare -f print_header >/dev/null 2>&1; then
 			print_header
 		fi
-		echo -e "📍 제품: VIOLA ｜ 환경: $(ui_auth_context_label 2>/dev/null || echo "?") ｜ 일괄 실행"
+		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 일괄 실행"
 		echo ""
 		echo "📌 테스트 환경 정보"
 		echo "  • DOMAIN      : ${DOMAIN:-}"

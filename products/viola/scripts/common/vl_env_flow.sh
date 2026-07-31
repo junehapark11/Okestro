@@ -5,6 +5,15 @@ _DEPS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _DEPS_PROJECT_ROOT="$(cd "${_DEPS_SCRIPT_DIR}/../.." && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}"
 
+# ENVIRONMENT(Auth/Bearer) → 화면 표시명 Cookie/Token
+vl_auth_kind_label() {
+  case "${1:-${ENVIRONMENT:-}}" in
+    Auth) printf '%s' "Cookie" ;;
+    Bearer) printf '%s' "Token" ;;
+    *) printf '%s' "?" ;;
+  esac
+}
+
 # 구 export TOKEN= → AUTH_COOKIE (포털 변수명 통일)
 vl_normalize_portal_auth_env() {
   if [[ -z "${AUTH_COOKIE:-}" && -n "${TOKEN:-}" ]]; then
@@ -22,7 +31,7 @@ setup_auth_environment() {
 
     vl_normalize_portal_auth_env
     if [[ -z "${AUTH_COOKIE:-}" ]]; then
-        echo "📍 제품: VIOLA ｜ 인증방식: Auth ｜ 환경 설정"
+        echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-Auth}") ｜ 환경 설정"
         echo ""
         echo -e "${YELLOW}⚠️ AUTH_COOKIE가 설정되어 있지 않습니다.${NC}"
         echo -e "${LIGHT_CYAN}   환경 설정 화면으로 이동합니다.${NC}"
@@ -43,7 +52,7 @@ setup_auth_environment() {
                 print_header
             fi
             local _esm_ret=0
-            echo "📍 제품: VIOLA ｜ 인증방식: Auth ｜ 환경 설정"
+            echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-Auth}") ｜ 환경 설정"
             echo ""
             local preview
             preview=$(preview_secret "${AUTH_COOKIE:-}")
@@ -114,7 +123,7 @@ setup_bearer_environment() {
     export AUTH_COOKIE="" TOKEN=""
 
     if [[ -z "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
-        echo "📍 제품: VIOLA ｜ 인증방식: Bearer ｜ 환경 설정"
+        echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-Bearer}") ｜ 환경 설정"
         echo ""
         echo -e "${YELLOW}⚠️ ACCESS_TOKEN이 설정되어 있지 않습니다.${NC}"
         echo -e "${LIGHT_CYAN}   환경 설정 화면으로 이동합니다.${NC}"
@@ -135,7 +144,7 @@ setup_bearer_environment() {
                 print_header
             fi
             local _esm_ret=0
-            echo "📍 제품: VIOLA ｜ 인증방식: Bearer ｜ 환경 설정"
+            echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-Bearer}") ｜ 환경 설정"
             echo ""
             local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
             local preview
