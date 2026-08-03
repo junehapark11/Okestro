@@ -1,254 +1,288 @@
 #!/bin/bash
+# Harbor Docker 이미지 push — config/images/docker/*.tar → nerdctl load·tag·push
 
-# docker-image-push.sh
-# - config/images/docker 디렉토리의 tar 이미지를 Harbor에 push
-# - 우선 대상: playwright.tar (mcp/playwright:latest → <harbor>/library/playwright:latest)
+set -euo pipefail
 
+# 사용법 출력
 print_usage() {
-    cat <<'EOF'
+	cat <<'EOF'
 사용 방법
 ------------------------------------------------------------
-기본(디렉토리 일괄 처리):
+기본(디렉터리 일괄):
   bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh
 
-특정 디렉토리의 tar 전부 처리:
-  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <dir>
-  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker
+특정 디렉터리:
+  bash .../docker-image-push.sh <dir>
 
-단일 tar만 처리(nerdctl load 결과 레퍼런스 자동 사용):
-  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <tar>
-  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh config/images/docker/playwright.tar
+단일 tar:
+  bash .../docker-image-push.sh <tar>
 
-단일 tar + 소스 레퍼런스 강제 지정:
-  bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <tar> <source_image>
-  예) bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh \
-      config/images/docker/nginx-custom_v1.0.tar mcp/nginx-custom:v1.0
-
-동작 개요
-- Harbor URL 결정 순서: HARBOR_URL → IMAGE_A에서 레지스트리 호스트 추출 → 사용자 입력
-- 로그인은 1회 수행(nerdctl login)
-- 각 tar에 대해 nerdctl load → 로드된 레퍼런스 추출("Loaded image:") →
-  <harbor>/library/<name:tag> 로 tag → push
+단일 tar + 소스 레퍼런스 강제:
+  bash .../docker-image-push.sh <tar> <source_image>
 
 환경 변수(선택)
-- HARBOR_URL: 예) bqa.harbor.okestro.cloud
-- HARBOR_USERNAME: 기본 admin
-- HARBOR_PASSWORD: 기본 Cloud1234
-
-요구 사항
-- nerdctl 설치 및 사용할 수 있는 컨테이너 런타임 환경
+  HARBOR_URL / HARBOR_USERNAME / HARBOR_PASSWORD
+  HARBOR_PUSH_SKIP_CONFIRM=1   확인 UI 생략
+  HARBOR_PUSH_VERBOSE=1        nerdctl 상세 로그
 EOF
 }
 
-set -euo pipefail   #Bash 안전 옵션 모음
+[[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { print_usage; exit 0; }
 
-# 도움말
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    print_usage
-    exit 0
-fi
-
-# 프로젝트 루트 계산 및 환경 로드 (harbor-image-push는 scripts/biz-cluster-script 하위)
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/config/env.sh"
 TMPL="$PROJECT_ROOT/config/env.sh.template"
 if [[ ! -f "$ENV_FILE" && -f "$TMPL" ]]; then
-    cp "$TMPL" "$ENV_FILE"
-    echo "ℹ️  config/env.sh 없음 → env.sh.template에서 복사하여 생성했습니다: $ENV_FILE" >&2
+	cp "$TMPL" "$ENV_FILE"
+	echo "ℹ️  config/env.sh 생성 (template 복사)" >&2
 fi
 if [[ -f "$ENV_FILE" ]]; then
-    # shellcheck disable=SC1090
-    source "$ENV_FILE"
+	# shellcheck disable=SC1090
+	source "$ENV_FILE"
 else
-    echo "❌ 환경 설정 파일을 찾을 수 없습니다: $ENV_FILE (env.sh.template도 없습니다)" 1>&2
-    exit 1
+	echo "❌ 환경 설정 없음: $ENV_FILE" >&2
+	exit 1
 fi
 
+# lib/ui.sh 로드
 _LIB_UI="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/lib/ui.sh"
 [[ -f "$_LIB_UI" ]] && source "$_LIB_UI"
 unset _LIB_UI
+if ! declare -f ui_divider >/dev/null 2>&1; then
+	ui_divider() { echo "----------------------------------------"; }
+fi
 
-# 기본 설정 (필요 시 env.sh에서 HARBOR_URL, HARBOR_USERNAME, HARBOR_PASSWORD를 정의 가능)
 HARBOR_USERNAME="${HARBOR_USERNAME:-admin}"
 HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
 
-# Harbor URL 추출: 우선 HARBOR_URL, 없으면 IMAGE_A에서 레지스트리 도메인 추출
-derive_harbor_url() {
-    if [[ -n "${HARBOR_URL:-}" ]]; then
-        echo "$HARBOR_URL"
-        return 0
-    fi
-    if [[ -n "${IMAGE_A:-}" ]]; then
-        # IMAGE_A 예: 304test.harbor.okestro.cloud/library/nginx-custom:v1.0
-        local from_image="$IMAGE_A"
-        local registry_host
-        registry_host="${from_image%%/*}"
-        if [[ -n "$registry_host" && "$registry_host" != "$from_image" ]]; then
-            echo "$registry_host"
-            return 0
-        fi
-    fi
-    # 최종 폴백: 사용자 입력
-    read -r -p "Harbor URL을 입력하세요 (예: bqa.harbor.okestro.cloud): " input_registry
-    if [[ -z "$input_registry" ]]; then
-        echo "❌ Harbor URL이 필요합니다." 1>&2
-        return 1
-    fi
-    echo "$input_registry"
+# HARBOR_PUSH_VERBOSE 여부
+_harbor_verbose() { [[ -n "${HARBOR_PUSH_VERBOSE:-}" ]]; }
+
+# 명령 실행 (실패 시 로그만, verbose면 상세 표시)
+_harbor_run_quiet() {
+	local label="$1"
+	shift
+	local out rc=0
+	if _harbor_verbose; then
+		"$@" || {
+			echo -e "   ${RED:-}❌ ${label} 실패${NC:-}" >&2
+			return 1
+		}
+		return 0
+	fi
+	out="$("$@" 2>&1)" || rc=$?
+	if [[ "$rc" -ne 0 ]]; then
+		echo -e "   ${RED:-}❌ ${label} 실패${NC:-}" >&2
+		[[ -n "$out" ]] && echo "$out" | sed 's/^/      /' >&2
+		return "$rc"
+	fi
+	return 0
 }
 
-# 대화형: Harbor URL/계정 확인 또는 수정 (비TTY·HARBOR_PUSH_SKIP_CONFIRM 시 생략)
-confirm_or_edit_harbor_settings() {
-    if [[ -n "${HARBOR_PUSH_SKIP_CONFIRM:-}" ]] || ! [[ -t 0 ]]; then
-        return 0
-    fi
-    echo ""
-    ui_divider thin
-    echo "Harbor 접속 정보 확인"
-    ui_divider thin
-    echo "  URL:      $HARBOR_REGISTRY"
-    echo "  사용자:   $HARBOR_USERNAME"
-    echo "  비밀번호: (표시 안 함 · env 또는 기본 Cloud1234)"
-    ui_divider thin
-    echo  -e " > Enter 또는 y — 그대로 진행"
-    echo  -e "   e — URL / 사용자 / 비밀번호 수정"
-    echo  -e "   n — 종료\n "
-    read -r -p "선택: " _hco_choice
-    
-    echo "" 
-    case "${_hco_choice:-y}" in
-        n|N)
-            echo "중단되었습니다." 1>&2
-            exit 0
-            ;;
-        e|E)
-            local _new
-            read -r -p "Harbor URL [$HARBOR_REGISTRY]: " _new
-            [[ -n "$_new" ]] && HARBOR_REGISTRY="$_new"
-            read -r -p "사용자 [$HARBOR_USERNAME]: " _new
-            [[ -n "$_new" ]] && HARBOR_USERNAME="$_new"
-            read -r -s -p "비밀번호 (Enter=유지): " _new
-            echo ""
-            [[ -n "$_new" ]] && HARBOR_PASSWORD="$_new"
-            ;;
-        *)
-            ;;
-    esac
+# 명령 실행·stdout 캡처 (load 파싱용)
+_harbor_run_capture() {
+	local -n _out_ref="$1"
+	local label="$2"
+	shift 2
+	local rc=0
+	_out_ref="$("$@" 2>&1)" || rc=$?
+	if _harbor_verbose && [[ -n "$_out_ref" ]]; then
+		echo "$_out_ref" | sed 's/^/      /'
+	fi
+	if [[ "$rc" -ne 0 ]]; then
+		echo -e "   ${RED:-}❌ ${label} 실패${NC:-}" >&2
+		if ! _harbor_verbose && [[ -n "$_out_ref" ]]; then
+			echo "$_out_ref" | sed 's/^/      /' >&2
+		fi
+		return "$rc"
+	fi
+	return 0
 }
 
-# 필수 바이너리 확인
+# 필수 명령 존재 확인
 require_cmd() {
-    command -v "$1" >/dev/null 2>&1 || { echo "❌ $1 이(가) 설치되어 있지 않습니다." 1>&2; exit 1; }
+	command -v "$1" >/dev/null 2>&1 || {
+		echo "❌ $1 없음" >&2
+		exit 1
+	}
 }
+
+# Harbor URL 결정 ($1 override → HARBOR_URL → IMAGE_A → 입력)
+derive_harbor_url() {
+	local override="${1:-}"
+	[[ -n "$override" ]] && { echo "$override"; return 0; }
+	[[ -n "${HARBOR_URL:-}" ]] && { echo "$HARBOR_URL"; return 0; }
+	if [[ -n "${IMAGE_A:-}" ]]; then
+		local registry_host="${IMAGE_A%%/*}"
+		[[ -n "$registry_host" && "$registry_host" != "$IMAGE_A" ]] && {
+			echo "$registry_host"
+			return 0
+		}
+	fi
+	local input_registry
+	read -r -p "   Harbor URL 입력 (예: bqa.harbor.okestro.cloud): " input_registry
+	[[ -n "$input_registry" ]] || {
+		echo "❌ Harbor URL 필요" >&2
+		return 1
+	}
+	echo "$input_registry"
+}
+
+# Harbor 접속 정보 확인·수정
+confirm_or_edit_harbor_settings() {
+	[[ -n "${HARBOR_PUSH_SKIP_CONFIRM:-}" ]] && return 0
+	echo ""
+	echo -e "${CYAN:-}🔹 Harbor 접속 정보${NC:-}"
+	echo ""
+	printf '   %-12s: %s\n' "URL" "$HARBOR_REGISTRY"
+	printf '   %-12s: %s\n' "Username" "$HARBOR_USERNAME"
+	if ! [[ -t 0 ]]; then
+		printf '   %-12s: %s\n' "Password" "(표시 안 함 · 확인 생략)"
+		echo ""
+		return 0
+	fi
+	printf '   %-12s: %s\n' "Password" "(표시 안 함)"
+	echo ""
+	echo -e "   ${CYAN:-}[Enter]${NC:-} 진행"
+	echo -e "   ${CYAN:-}[e]${NC:-} 수정"
+	echo -e "   ${CYAN:-}[q]${NC:-} 취소"
+	echo ""
+	local _hco_choice _new
+	read -r -p "선택 (Enter / e / q) > " _hco_choice
+	echo ""
+	case "${_hco_choice:-}" in
+		q | Q)
+			echo "   ℹ️ Harbor 접속 확인을 취소했습니다." >&2
+			exit 75
+			;;
+		e | E)
+			read -r -p "   URL [$HARBOR_REGISTRY]: " _new
+			[[ -n "$_new" ]] && HARBOR_REGISTRY="$_new"
+			read -r -p "   Username [$HARBOR_USERNAME]: " _new
+			[[ -n "$_new" ]] && HARBOR_USERNAME="$_new"
+			read -r -s -p "   Password (Enter=유지): " _new
+			echo ""
+			[[ -n "$_new" ]] && HARBOR_PASSWORD="$_new"
+			echo ""
+			;;
+	esac
+}
+
+# nerdctl load 출력에서 이미지 레퍼런스 추출
+process_loaded_refs() {
+	awk '/[Ll]oaded[[:space:]]+image:/ {
+		line=$0
+		sub(/^[[:space:]]*[Ll]oaded[[:space:]]+image:[[:space:]]*/,"", line)
+		gsub(/\r$/, "", line)
+		print line
+	}' <<<"$1"
+}
+
+# 소스 레퍼런스 → Harbor library 태그·push
+tag_and_push() {
+	local src_ref="$1"
+	[[ -n "$src_ref" ]] || return 0
+	src_ref="${src_ref#"${src_ref%%[![:space:]]*}"}"
+	src_ref="${src_ref%"${src_ref##*[![:space:]]}"}"
+	local image_basename target_ref
+	image_basename="${src_ref##*/}"
+	target_ref="$HARBOR_REGISTRY/library/$image_basename"
+	echo "      >> tag  ${src_ref} → ${target_ref}"
+	_harbor_run_quiet "tag (${src_ref})" nerdctl tag "$src_ref" "$target_ref" || return 1
+	echo "      >> push"
+	_harbor_run_quiet "push (${target_ref})" nerdctl push "$target_ref" || return 1
+}
+
+# tar 1개 load → tag/push
+process_tar() {
+	local tar_path="$1" idx="$2" total="$3"
+	local base load_output refs ref
+	base="$(basename "$tar_path")"
+	echo ""
+	echo "   ⏳ [${idx}/${total}] ${base}"
+	echo "      >> load"
+	_harbor_run_capture load_output "load (${base})" nerdctl load -i "$tar_path" || return 1
+	if [[ -n "$SOURCE_IMAGE_OVERRIDE" ]]; then
+		tag_and_push "$SOURCE_IMAGE_OVERRIDE" || return 1
+		PUSH_OK=$((PUSH_OK + 1))
+		echo -e "   ${GREEN:-}✔️ [${idx}/${total}] 완료${NC:-}"
+		return 0
+	fi
+	refs="$(process_loaded_refs "$load_output")"
+	if [[ -z "$refs" ]]; then
+		echo -e "   ${YELLOW:-}⚠️  [${idx}/${total}] 이미지 레퍼런스 없음 — 건너뜀${NC:-}" >&2
+		echo "      수동 지정: bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh <tar> <source_image>" >&2
+		PUSH_SKIP=$((PUSH_SKIP + 1))
+		return 0
+	fi
+	while IFS= read -r ref; do
+		[[ -z "$ref" ]] && continue
+		tag_and_push "$ref" || return 1
+	done <<<"$refs"
+	PUSH_OK=$((PUSH_OK + 1))
+	echo -e "   ${GREEN:-}✔️ [${idx}/${total}] 완료${NC:-}"
+}
+
+# --- 메인 ---
 
 require_cmd nerdctl
-
-# 인자 지원:
-#  - 디폴트: 디렉토리 일괄 처리 ($PROJECT_ROOT/config/images/docker/*.tar)
-#  - 첫 인자가 파일(.tar)이면 해당 파일만 처리
-#  - 첫 인자가 디렉토리면 그 디렉토리의 *.tar 모두 처리
-#  - 두 번째 인자(SOURCE_IMAGE)는 단일 파일 처리 시에만 강제 소스 이미지 지정
-
 DEFAULT_DIR="$PROJECT_ROOT/config/images/docker"
 INPUT_PATH="${1:-$DEFAULT_DIR}"
 SOURCE_IMAGE_OVERRIDE="${2:-}"
 
-# Harbor URL 준비 및 로그인 (한번만) — helm-push.sh 와 동일하게 로그인 전 대화형 확인
-HARBOR_REGISTRY="$(derive_harbor_url)" || exit 1
-confirm_or_edit_harbor_settings
-echo "[0] Harbor URL: $HARBOR_REGISTRY"
-echo "[1] Harbor 로그인: $HARBOR_REGISTRY"
-nerdctl login --insecure-registry "$HARBOR_REGISTRY" -u "$HARBOR_USERNAME" -p "$HARBOR_PASSWORD"
-echo ""
-
-print_section() {
-    local title="$1"
-    ui_divider thin
-    echo "$title"
-    ui_divider thin
-}
-
-process_loaded_refs() {
-    local load_output="$1"
-    # nerdctl load 출력에서 로드된 이미지 레퍼런스 추출 (대소문자 호환)
-    # 예: "Loaded image: bitnami/mariadb:11.8.2-debian-12-r5" → "bitnami/mariadb:11.8.2-debian-12-r5"
-    # 일부 환경에서 컬러 코드/캐리지리턴이 섞이는 경우가 있어 보다 보수적으로 제거
-    echo "$load_output" |
-        awk '/[Ll]oaded[[:space:]]+image:/ { line=$0; sub(/^[[:space:]]*[Ll]oaded[[:space:]]+image:[[:space:]]*/,"", line); gsub(/\r$/, "", line); print line }'
-}
-
-tag_and_push() {
-    local src_ref="$1"  # 예: mcp/playwright:latest 또는 docker.io/library/busybox:latest
-    if [[ -z "$src_ref" ]]; then return 0; fi
-    # 방어적 정제: "Loaded image:" 접두사가 남아있다면 제거
-    src_ref="$(echo "$src_ref" | sed -E 's/^[[:space:]]*[Ll]oaded[[:space:]]+image:[[:space:]]*//' | sed -E 's/^\s+|\s+$//g')"
-    local image_basename
-    image_basename="$(echo "$src_ref" | awk -F'/' '{print $NF}')"  # name:tag
-    local target_ref="$HARBOR_REGISTRY/library/$image_basename"
-    echo ""
-    print_section "[3] 태깅"
-    echo "$src_ref → $target_ref"
-    nerdctl tag "$src_ref" "$target_ref"
-    echo ""
-    print_section "[4] 푸시"
-    echo "$target_ref"
-    nerdctl push "$target_ref"
-    echo ""
-    echo "[4] 푸시 완료: $target_ref"
-}
-
-process_tar() {
-    local tar_path="$1"
-    echo ""
-    print_section "[2] 이미지 로드"
-    echo "$tar_path"
-    local load_output
-    load_output="$(nerdctl load -i "$tar_path")" || return 1
-    echo "$load_output"
-
-    # 강제 소스 이미지가 지정된 경우 우선 사용 (단일 파일 처리 시)
-    if [[ -n "$SOURCE_IMAGE_OVERRIDE" ]]; then
-        tag_and_push "$SOURCE_IMAGE_OVERRIDE"
-        return 0
-    fi
-
-    # 로드 결과에서 레퍼런스 추출 후 모두 태깅/푸시
-    local refs
-    refs="$(process_loaded_refs "$load_output")"
-    if [[ -z "$refs" ]]; then
-        echo "[!] 로드 결과에서 이미지 레퍼런스를 찾지 못했습니다. 수동 지정이 필요할 수 있습니다." 1>&2
-        return 0
-    fi
-    while IFS= read -r ref; do
-        tag_and_push "$ref"
-    done <<< "$refs"
-}
-
-# 대상 tar 리스트 계산
+# 대상 .tar 수집
 declare -a TAR_LIST=()
 if [[ -f "$INPUT_PATH" ]]; then
-    TAR_LIST+=("$INPUT_PATH")
+	TAR_LIST+=("$INPUT_PATH")
 elif [[ -d "$INPUT_PATH" ]]; then
-    while IFS= read -r f; do TAR_LIST+=("$f"); done < <(find "$INPUT_PATH" -maxdepth 1 -type f -name '*.tar' | sort)
+	while IFS= read -r f; do TAR_LIST+=("$f"); done < <(find "$INPUT_PATH" -maxdepth 1 -type f -name '*.tar' | sort)
 else
-    echo "❌ 유효하지 않은 경로입니다: $INPUT_PATH" 1>&2
-    exit 1
+	echo "❌ 경로 없음: $INPUT_PATH" >&2
+	exit 1
 fi
 
-echo "[2] 처리 대상 파일 수: ${#TAR_LIST[@]}"
+HARBOR_REGISTRY="$(derive_harbor_url)" || exit 1
+confirm_or_edit_harbor_settings
 
+if ((${#TAR_LIST[@]} == 0)); then
+	echo ""
+	echo "   ⚠️  push할 .tar 없음  ($INPUT_PATH)"
+	exit 0
+fi
+
+echo ""
+echo -e "${CYAN:-}🔹 Harbor Push (Docker)${NC:-}"
+echo ""
+echo "   📂 대상 ${#TAR_LIST[@]}개"
+echo "   $INPUT_PATH"
+[[ -n "$SOURCE_IMAGE_OVERRIDE" ]] && echo "   (강제 소스: $SOURCE_IMAGE_OVERRIDE)"
+echo ""
+echo "   ⏳ Harbor 로그인 중..."
+_harbor_run_quiet "Harbor 로그인" \
+	nerdctl login --insecure-registry "$HARBOR_REGISTRY" -u "$HARBOR_USERNAME" -p "$HARBOR_PASSWORD" || exit 1
+echo -e "   ${GREEN:-}✅ 로그인 완료${NC:-}"
+
+# tar 일괄 load·tag·push
+PUSH_OK=0
+PUSH_SKIP=0
 idx=0
+total="${#TAR_LIST[@]}"
 for tar in "${TAR_LIST[@]}"; do
-    idx=$((idx+1))
-    echo ""
-    print_section "[파일 #$idx] $tar"
-    process_tar "$tar"
+	idx=$((idx + 1))
+	if ! process_tar "$tar" "$idx" "$total"; then
+		echo ""
+		echo -e "   ${RED:-}❌ Docker 이미지 Push 중단 (성공 ${PUSH_OK} / 건너뜀 ${PUSH_SKIP} · 대상 ${total}개 tar)${NC:-}" >&2
+		exit 1
+	fi
 done
 
-# 최종 이미지 확인
-echo ""
-print_section "[5] 최종 이미지 확인"
-nerdctl images | grep -E "($HARBOR_REGISTRY|library)" || true
+if _harbor_verbose; then
+	echo ""
+	echo "   ⏳ 최종 이미지 확인..."
+	nerdctl images | grep -E "($HARBOR_REGISTRY|library)" | sed 's/^/      /' || true
+fi
 
-echo -e "\n  ✅ 완료"
+echo ""
+echo -e "   ${GREEN:-}✅ Docker 이미지 Push 완료 (성공 ${PUSH_OK} / 건너뜀 ${PUSH_SKIP} · 대상 ${total}개 tar)${NC:-}"
+echo ""

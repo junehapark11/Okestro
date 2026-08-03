@@ -1,42 +1,43 @@
 #!/bin/bash
-# Biz: 툴·검증 아카이브 해제 → config/images/docker·helm 반영 (파이프라인 [2] + 수동)
+# Biz 툴·검증 아카이브 해제 → config/images/docker·helm 반영
+# 파이프라인 [2] 원격 해제 + 수동 docker_src/helm_src
 
 set -euo pipefail
 
-# ---------- (A) 파이프라인 원격 해제 (THIS_DIR 불필요: bash -s stdin 실행 시 BASH_SOURCE 가 '-' 일 수 있음) ----------
-# TOOL_ROOT 가 /tmp/bqa 이고 tar 가 automation-unified/ 한 겹을 두는 경우 → .../automation-unified/products/viola 가 VIOLA 루트
-# 검증 이미지는 툴 tar에 없고 묶음 tar에서만 채워지므로, 루트 판별은 main.sh·pipeline.sh 마커로도 허용한다.
+# --- 공통 ---
+
+# VIOLA 툴 루트 여부 (main.sh + pipeline.sh)
 _pb_is_viola_tool_root() {
 	local dir="${1:-}"
 	[[ -n "$dir" && -d "$dir" && -f "$dir/main.sh" && -f "$dir/scripts/common/pipeline/pipeline.sh" ]]
 }
 
-_pb_pipeline_resolve_project_root() {
+# TOOL_ROOT → VIOLA 프로젝트 루트
+_pb_resolve_project_root() {
 	local base="$1"
 	if [[ ! -d "$base" ]]; then
 		echo "   ❌ TOOL_ROOT 디렉터리가 없습니다: $base" >&2
 		return 1
 	fi
-	# 이미 docker/helm 이 채워진 레거시 트리
+	# docker/helm 이 이미 있는 레거시 트리
 	if [[ -d "$base/config/images/docker" && -d "$base/config/images/helm" ]]; then
 		echo "$base"
 		return 0
 	fi
-	# BIZ_TOOL_ROOT 가 VIOLA 제품 디렉터리를 가리키는 경우
 	if _pb_is_viola_tool_root "$base"; then
 		echo "$base"
 		return 0
 	fi
-	# 통합 레포 루트(…/automation-unified)만 지정된 경우
 	if _pb_is_viola_tool_root "${base}/products/viola"; then
 		echo "${base}/products/viola"
 		return 0
 	fi
-	# Biz 스테이징 관례: TOOL_ROOT/automation-unified/products/viola (tar 한 겹)
+	# tar 한 겹: TOOL_ROOT/automation-unified/products/viola
 	if _pb_is_viola_tool_root "${base}/automation-unified/products/viola"; then
 		echo "${base}/automation-unified/products/viola"
 		return 0
 	fi
+
 	local found="" d vroot cand
 	shopt -s nullglob
 	for d in "$base"/*; do
@@ -48,9 +49,7 @@ _pb_pipeline_resolve_project_root() {
 			cand="$d"
 		else
 			vroot="$d/products/viola"
-			if _pb_is_viola_tool_root "$vroot"; then
-				cand="$vroot"
-			fi
+			_pb_is_viola_tool_root "$vroot" && cand="$vroot"
 		fi
 		[[ -z "$cand" ]] && continue
 		if [[ -n "$found" && "$found" != "$cand" ]]; then
@@ -61,21 +60,80 @@ _pb_pipeline_resolve_project_root() {
 		found="$cand"
 	done
 	shopt -u nullglob 2>/dev/null || true
+
 	if [[ -n "$found" ]]; then
 		echo "$found"
 		return 0
 	fi
-	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·scripts/common/pipeline/pipeline.sh, 또는 config/images/docker·helm) 툴 tar 해제 여부를 확인하세요." >&2
+	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·pipeline.sh, 또는 config/images/docker·helm)" >&2
 	return 1
 }
 
-_pb_pipeline_mv_dir_contents() {
+# 묶음 레이아웃에서 docker·helm 경로 탐지
+_pb_find_bundle_dirs() {
+	local root="$1"
+	local -n _out_d="$2"
+	local -n _out_h="$3"
+	if [[ -d "$root/docker" && -d "$root/helm" ]]; then
+		_out_d="$root/docker"
+		_out_h="$root/helm"
+		return 0
+	fi
+	if [[ -d "$root/images/docker" && -d "$root/images/helm" ]]; then
+		_out_d="$root/images/docker"
+		_out_h="$root/images/helm"
+		return 0
+	fi
+	if [[ -d "$root/config/images/docker" && -d "$root/config/images/helm" ]]; then
+		_out_d="$root/config/images/docker"
+		_out_h="$root/config/images/helm"
+		return 0
+	fi
+	return 1
+}
+
+# 아카이브 → DEST 해제 (strip은 tar 전용)
+_pb_extract_archive() {
+	local src="$1" dest="$2" strip="${3:-}" label="${4:-아카이브}"
+	mkdir -p "$dest"
+	case "$src" in
+		*.tar.gz | *.tgz)
+			if [[ -n "$strip" ]]; then
+				tar --strip-components="$strip" -xzf "$src" -C "$dest"
+			else
+				tar -xzf "$src" -C "$dest"
+			fi
+			;;
+		*.tar)
+			if [[ -n "$strip" ]]; then
+				tar --strip-components="$strip" -xf "$src" -C "$dest"
+			else
+				tar -xf "$src" -C "$dest"
+			fi
+			;;
+		*.zip)
+			command -v unzip >/dev/null 2>&1 || {
+				echo "   ❌ ${label}: unzip 필요 — $src" >&2
+				return 1
+			}
+			unzip -qo "$src" -d "$dest"
+			;;
+		*)
+			echo "   ❌ ${label}: 지원 형식 .tar, .tar.gz, .tgz, .zip — $src" >&2
+			return 1
+			;;
+	esac
+}
+
+# 디렉터리 내용 이동 (src → dst)
+_pb_mv_dir_contents() {
 	local _src="$1" _dst="$2" _label="$3"
 	mkdir -p "$_dst"
 	shopt -s dotglob nullglob
 	local _items=()
 	# shellcheck disable=SC2206
 	_items=("${_src}"/*)
+	shopt -u dotglob nullglob
 	if ((${#_items[@]} == 0)); then
 		echo "   ⚠️ ${_label}: 옮길 항목 없음 — $_src"
 		return 0
@@ -83,109 +141,74 @@ _pb_pipeline_mv_dir_contents() {
 	mv "${_items[@]}" "$_dst/"
 }
 
-_pb_pipeline_bundle_extract_and_move() {
+# docker/helm → config/images 반영 (mv|cp)
+_pb_apply_bundle_layout() {
+	local stage="$1" ddir="$2" hdir="$3" mode="${4:-cp}" label="${5:-묶음}"
+	local sd sh
+	if ! _pb_find_bundle_dirs "$stage" sd sh; then
+		echo "   ❌ ${label}: docker·helm/, images/docker·helm/, 또는 config/images/docker·helm/ 가 없습니다." >&2
+		ls -la "$stage" 2>/dev/null || true
+		return 1
+	fi
+	mkdir -p "$ddir" "$hdir"
+	if [[ "$mode" == "mv" ]]; then
+		_pb_mv_dir_contents "$sd" "$ddir" "docker"
+		_pb_mv_dir_contents "$sh" "$hdir" "helm"
+	else
+		cp -a "${sd}/." "$ddir/"
+		cp -a "${sh}/." "$hdir/"
+		echo "→ ${label}: docker · helm 배치 완료"
+	fi
+}
+
+# --- (A) 파이프라인 원격 해제 (bash -s stdin · THIS_DIR 불필요) ---
+
+# 검증 묶음 해제 → config/images 이동
+_pb_pipeline_bundle_to_images() {
 	local bundle="$1" tool_root="$2"
 	local proj
-	if ! proj="$(_pb_pipeline_resolve_project_root "$tool_root")"; then
-		exit 1
-	fi
+	proj="$(_pb_resolve_project_root "$tool_root")" || exit 1
+
 	local DDIR="${proj}/config/images/docker"
 	local HDIR="${proj}/config/images/helm"
 	local stage
 	stage="$(mktemp -d)"
 	trap "rm -rf $(printf '%q' "$stage")" EXIT
-	echo ""
-	echo "   ━━ [Biz] (2) 검증 이미지 파일 압축 해제 (임시: $stage) ━━"
-	echo ""
-	case "$bundle" in
-		*.tar.gz|*.tgz) tar -zxvf "$bundle" -C "$stage" ;;
-		*.tar) tar -xvf "$bundle" -C "$stage" ;;
-		*.zip)
-			command -v unzip >/dev/null 2>&1 || {
-				echo "   ❌ unzip 필요: $bundle"
-				echo ""
-				exit 1
-			}
-			unzip -o "$bundle" -d "$stage"
-			;;
-		*)
-			echo "   ❌ 검증 묶음: 지원 형식 .tar, .tar.gz, .tgz, .zip — $bundle"
-			echo ""
-			exit 1
-			;;
-	esac
-	local sd sh
-	sd=""
-	sh=""
-	if [[ -d "$stage/docker" && -d "$stage/helm" ]]; then
-		sd="$stage/docker"
-		sh="$stage/helm"
-	elif [[ -d "$stage/images/docker" && -d "$stage/images/helm" ]]; then
-		sd="$stage/images/docker"
-		sh="$stage/images/helm"
-	elif [[ -d "$stage/config/images/docker" && -d "$stage/config/images/helm" ]]; then
-		sd="$stage/config/images/docker"
-		sh="$stage/config/images/helm"
-	else
-		echo "   ❌ 묶음 tar/zip 안에 docker·helm/, images/docker·helm/, 또는 config/images/docker·helm/ 가 없습니다."
-		echo ""
-		ls -la "$stage" 2>/dev/null || true
-		exit 1
-	fi
-	mkdir -p "$DDIR" "$HDIR"
-	echo ""
-	echo "   ━━ [Biz] docker·helm 이미지 → 자동화 tool 내의 config/images 경로로 이동 ━━"
-	echo ""
-	echo "   → (3) mv ${sd}/*  →  ${DDIR}/"
-	_pb_pipeline_mv_dir_contents "$sd" "$DDIR" "docker"
-	echo "   → (4) mv ${sh}/*  →  ${HDIR}/"
-	_pb_pipeline_mv_dir_contents "$sh" "$HDIR" "helm"
+
+	echo "   >> 검증 이미지 해제"
+	_pb_extract_archive "$bundle" "$stage" "" "검증 묶음" || exit 1
+	echo "   >> docker·helm → config/images 배치"
+	_pb_apply_bundle_layout "$stage" "$DDIR" "$HDIR" "mv" "검증 묶음" || exit 1
+
 	trap - EXIT
 	rm -rf "$stage"
 }
 
+# 툴·검증 아카이브 원격 해제 진입
 _run_pipeline_remote_unpack() {
 	local TOOL_ROOT="$1" TOOL_TAR="$2" BUNDLE_TAR="$3" STRIP="$4"
 
 	if [[ "$TOOL_TAR" != "NONE" && -n "$TOOL_TAR" && "$TOOL_TAR" != "0" ]]; then
-		if [[ ! -f "$TOOL_TAR" ]]; then
+		[[ -f "$TOOL_TAR" ]] || {
 			echo "   ❌ 자동화 툴 아카이브가 없습니다: $TOOL_TAR"
 			exit 1
-		fi
-		echo ""
-		echo "   ━━ [Biz] (1) 자동화 툴 파일 압축 해제 → ${TOOL_ROOT} ━━"
+		}
+		echo "   >> 자동화 툴 해제"
 		mkdir -p "$TOOL_ROOT"
-		case "$TOOL_TAR" in
-			*.tar.gz|*.tgz) tar --strip-components="$STRIP" -zxvf "$TOOL_TAR" -C "$TOOL_ROOT" ;;
-			*.tar) tar --strip-components="$STRIP" -xvf "$TOOL_TAR" -C "$TOOL_ROOT" ;;
-			*.zip)
-				command -v unzip >/dev/null 2>&1 || {
-					echo "   ❌ unzip 필요: $TOOL_TAR"
-					echo ""
-					exit 1
-				}
-				unzip -o "$TOOL_TAR" -d "$TOOL_ROOT"
-				;;
-			*)
-				echo "   ❌ 자동화 툴: 지원 형식 .tar, .tar.gz, .tgz, .zip — $TOOL_TAR"
-				echo ""
-				exit 1
-				;;
-		esac
+		_pb_extract_archive "$TOOL_TAR" "$TOOL_ROOT" "$STRIP" "자동화 툴" || exit 1
 	fi
+
 	if [[ "$BUNDLE_TAR" != "NONE" && -n "$BUNDLE_TAR" && "$BUNDLE_TAR" != "0" ]]; then
-		if [[ ! -f "$BUNDLE_TAR" ]]; then
+		[[ -f "$BUNDLE_TAR" ]] || {
 			echo "   ❌ 검증 이미지 묶음이 없습니다: $BUNDLE_TAR"
 			exit 1
-		fi
-		if [[ ! -d "$TOOL_ROOT" ]]; then
+		}
+		[[ -d "$TOOL_ROOT" ]] || {
 			echo "   ❌ TOOL_ROOT 가 없습니다: $TOOL_ROOT"
 			exit 1
-		fi
-		_pb_pipeline_bundle_extract_and_move "$BUNDLE_TAR" "$TOOL_ROOT"
+		}
+		_pb_pipeline_bundle_to_images "$BUNDLE_TAR" "$TOOL_ROOT"
 	fi
-	echo ""
-	echo "   ✅ [Biz] 압축 해제·배치 완료"
 }
 
 if [[ "${1:-}" == "--pipeline-remote-unpack" ]]; then
@@ -204,23 +227,23 @@ if [[ "${1:-}" == "--pipeline-resolve-project-root" ]]; then
 		echo "사용: bash -s -- --pipeline-resolve-project-root TOOL_ROOT < biz-unpack.sh" >&2
 		exit 1
 	}
-	_pb_pipeline_resolve_project_root "$1"
+	_pb_resolve_project_root "$1"
 	exit $?
 fi
+
+# --- (B) 수동: docker_src · helm_src ---
 
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
 
-# ---------- (B) 수동: docker_src helm_src ----------
+# 사용법 출력 후 종료
 usage() {
 	echo "사용:"
-	echo "  (파이프라인) pipeline_biz_ssh_bash_stdin $0 --pipeline-resolve-project-root TOOL_ROOT"
-	echo "  (파이프라인) pipeline_biz_ssh_bash_stdin $0 --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP"
-	echo "  (원격 직접) bash -s -- --pipeline-resolve-project-root TOOL_ROOT < $0"
-	echo "  (원격 직접) bash -s -- --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP < $0"
+	echo "  (파이프라인) bash -s -- --pipeline-resolve-project-root TOOL_ROOT < $0"
+	echo "  (파이프라인) bash -s -- --pipeline-remote-unpack TOOL_ROOT TOOL_TAR BUNDLE_TAR STRIP < $0"
 	echo "  (수동)       bash $0 <docker_src> <helm_src>"
-	echo "  docker_src / helm_src: Biz 서버 내 절대경로 (디렉터리 또는 단일 압축 파일)"
-	echo "  두 인자가 같으면: 묶음 아카이브 1개 또는 디렉터리 1개 (docker/, helm/ 하위)"
+	echo "  docker_src / helm_src: Biz 절대경로 (디렉터리 또는 압축 파일)"
+	echo "  두 인자가 같으면: 묶음 1개 (docker/, helm/ 하위)"
 	exit 1
 }
 
@@ -228,23 +251,26 @@ usage() {
 
 docker_src="$1"
 helm_src="$2"
+ddir="$PROJECT_ROOT/config/images/docker"
+hdir="$PROJECT_ROOT/config/images/helm"
 
+# 단일 소스 → dest (디렉터리 복사·압축 해제)
 extract_one() {
-	local src="$1"
-	local dest_dir="$2"
-	local label="$3"
+	local src="$1" dest_dir="$2" label="$3"
 
-	if [[ -z "$src" ]]; then
+	[[ -n "$src" ]] || {
 		echo "⚠️ ${label}: 경로가 비어 있어 건너뜁니다."
 		return 0
-	fi
-	if [[ ! -e "$src" ]]; then
+	}
+	[[ -e "$src" ]] || {
 		echo "❌ ${label}: 경로가 없습니다: $src"
 		return 1
-	fi
+	}
+
 	mkdir -p "$dest_dir"
 	local dest_abs
 	dest_abs="$(cd "$dest_dir" && pwd)"
+
 	if [[ -d "$src" ]]; then
 		local src_abs
 		src_abs="$(cd "$src" && pwd)"
@@ -261,152 +287,49 @@ extract_one() {
 		cp -a "${src_abs}/." "${dest_abs}/"
 		return 0
 	fi
-	case "$src" in
-		*.tar.gz|*.tgz)
-			echo "→ ${label}: 압축 해제 (tar.gz) $src → $dest_dir"
-			tar -xzf "$src" -C "$dest_dir"
-			;;
-		*.tar)
-			echo "→ ${label}: 압축 해제 (tar) $src → $dest_dir"
-			tar -xf "$src" -C "$dest_dir"
-			;;
-		*.zip)
-			command -v unzip >/dev/null 2>&1 || {
-				echo "❌ ${label}: unzip 필요"
-				return 1
-			}
-			echo "→ ${label}: 압축 해제 (zip) $src → $dest_dir"
-			unzip -o -q "$src" -d "$dest_dir"
-			;;
-		*)
-			echo "❌ ${label}: 미지원 형식 (.tar, .tar.gz, .tgz, .zip 또는 디렉터리): $src"
-			return 1
-			;;
-	esac
+
+	echo "→ ${label}: 압축 해제 $src → $dest_dir"
+	_pb_extract_archive "$src" "$dest_dir" "" "$label"
 }
 
-extract_bundle_from_archive() {
-	local src="$1"
-	local ddir="$2"
-	local hdir="$3"
-	local tmp
-	tmp="$(mktemp -d)"
-
-	case "$src" in
-		*.tar.gz|*.tgz)
-			tar -xzf "$src" -C "$tmp" || {
-				rm -rf "$tmp"
-				return 1
-			}
-			;;
-		*.tar)
-			tar -xf "$src" -C "$tmp" || {
-				rm -rf "$tmp"
-				return 1
-			}
-			;;
-		*.zip)
-			command -v unzip >/dev/null 2>&1 || {
-				echo "❌ 묶음: unzip 필요"
-				rm -rf "$tmp"
-				return 1
-			}
-			unzip -o -q "$src" -d "$tmp" || {
-				rm -rf "$tmp"
-				return 1
-			}
-			;;
-		*)
-			rm -rf "$tmp"
-			echo "❌ 묶음: 지원 형식 .tar, .tar.gz, .tgz, .zip: $src"
-			return 1
-			;;
-	esac
-
-	if ! _apply_bundle_layout "$tmp" "$ddir" "$hdir" "묶음 아카이브"; then
-		rm -rf "$tmp"
-		return 1
-	fi
-	rm -rf "$tmp"
-	return 0
-}
-
-_apply_bundle_layout() {
-	local root="$1"
-	local ddir="$2"
-	local hdir="$3"
-	local label="$4"
-
-	if [[ -d "$root/docker" && -d "$root/helm" ]]; then
-		mkdir -p "$ddir" "$hdir"
-		cp -a "$root/docker/." "$ddir/"
-		cp -a "$root/helm/." "$hdir/"
-		echo "→ ${label}: docker/, helm/ 레이아웃 적용"
-		return 0
-	fi
-	if [[ -d "$root/images/docker" && -d "$root/images/helm" ]]; then
-		mkdir -p "$ddir" "$hdir"
-		cp -a "$root/images/docker/." "$ddir/"
-		cp -a "$root/images/helm/." "$hdir/"
-		echo "→ ${label}: images/docker · helm 레이아웃 적용"
-		return 0
-	fi
-	if [[ -d "$root/config/images/docker" && -d "$root/config/images/helm" ]]; then
-		mkdir -p "$ddir" "$hdir"
-		cp -a "$root/config/images/docker/." "$ddir/"
-		cp -a "$root/config/images/helm/." "$hdir/"
-		echo "→ ${label}: config/images/docker · helm 레이아웃 적용"
-		return 0
-	fi
-	echo "❌ 묶음: 최상위에 docker·helm/ 또는 images/docker·helm/ 가 필요합니다."
-	return 1
-}
-
+# 묶음 1개 → docker/helm 분리 배치
 extract_bundle_same_path() {
-	local src="$1"
-	local ddir="$2"
-	local hdir="$3"
+	local src="$1" dest_d="$2" dest_h="$3"
 
 	if [[ -f "$src" ]]; then
 		echo "━━ 묶음 파일 1개 → docker/helm 분리 배치 ━━"
-		extract_bundle_from_archive "$src" "$ddir" "$hdir"
+		local tmp
+		tmp="$(mktemp -d)"
+		if ! _pb_extract_archive "$src" "$tmp" "" "묶음"; then
+			rm -rf "$tmp"
+			return 1
+		fi
+		if ! _pb_apply_bundle_layout "$tmp" "$dest_d" "$dest_h" "cp" "묶음 아카이브"; then
+			rm -rf "$tmp"
+			return 1
+		fi
+		rm -rf "$tmp"
 		return 0
 	fi
+
 	if [[ -d "$src" ]]; then
 		local src_abs
 		src_abs="$(cd "$src" && pwd)"
 		echo "━━ 묶음 디렉터리 → docker/helm 분리 배치 ━━"
-		if [[ -d "$src_abs/docker" && -d "$src_abs/helm" ]]; then
-			mkdir -p "$ddir" "$hdir"
-			cp -a "$src_abs/docker/." "$ddir/"
-			cp -a "$src_abs/helm/." "$hdir/"
-			echo "→ 묶음 디렉터리: docker/, helm/ 복사 완료"
-			return 0
-		fi
-		if [[ -d "$src_abs/images/docker" && -d "$src_abs/images/helm" ]]; then
-			mkdir -p "$ddir" "$hdir"
-			cp -a "$src_abs/images/docker/." "$ddir/"
-			cp -a "$src_abs/images/helm/." "$hdir/"
-			echo "→ 묶음 디렉터리: images/docker · helm 복사 완료"
-			return 0
-		fi
-		_apply_bundle_layout "$src_abs" "$ddir" "$hdir" "묶음 디렉터리"
-		return 0
+		_pb_apply_bundle_layout "$src_abs" "$dest_d" "$dest_h" "cp" "묶음 디렉터리"
+		return $?
 	fi
+
 	echo "❌ 묶음: 파일 또는 디렉터리가 아닙니다: $src"
 	return 1
 }
 
-ddir="$PROJECT_ROOT/config/images/docker"
-hdir="$PROJECT_ROOT/config/images/helm"
 echo "━━ Biz 로컬: 이미지·차트 배치 (PROJECT_ROOT=$PROJECT_ROOT) ━━"
 
 if [[ "$docker_src" == "$helm_src" ]]; then
 	extract_bundle_same_path "$docker_src" "$ddir" "$hdir" || exit 1
-	echo "✅ Biz에서 config/images 반영 완료"
-	exit 0
+else
+	extract_one "$docker_src" "$ddir" "Docker" || exit 1
+	extract_one "$helm_src" "$hdir" "Helm" || exit 1
 fi
-
-extract_one "$docker_src" "$ddir" "Docker" || exit 1
-extract_one "$helm_src" "$hdir" "Helm" || exit 1
 echo "✅ Biz에서 config/images 반영 완료"

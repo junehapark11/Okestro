@@ -1,13 +1,13 @@
 #!/bin/bash
-# 통합 파이프라인 — Deploy→Biz 반입·해제·Harbor·post (메뉴 [p], run_pipeline_wizard)
-# pipeline-env.sh · pipeline/ssh/
+# 통합 파이프라인 위자드 (메뉴 [p]) — Deploy→Biz 반입·해제·Harbor·post
+# pipeline-lib.sh · pipeline/ssh/ 를 로드한다.
 
 __PIPELINE_THIS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__PIPELINE_THIS}/../../.." && pwd)}"
 # shellcheck disable=SC1091
-source "${__PIPELINE_THIS}/pipeline-env.sh"
+source "${__PIPELINE_THIS}/pipeline-lib.sh"
 
-# init_logging / end_logging ([pre]~[3] 콘솔 캡처). main.sh·menu.sh 에서 이미 로드되는 경우가 많음.
+# logger 미로드 시에만 logger.sh 를 가져온다.
 if ! declare -f init_logging >/dev/null 2>&1; then
 	_PL_LOGGER_LIB="${LIB_ROOT:-$(cd "${PIPELINE_PROJECT_ROOT}/../../lib" 2>/dev/null && pwd)}"
 	if [[ -n "$_PL_LOGGER_LIB" && -f "${_PL_LOGGER_LIB}/logger.sh" ]]; then
@@ -17,243 +17,301 @@ if ! declare -f init_logging >/dev/null 2>&1; then
 	unset _PL_LOGGER_LIB
 fi
 
-# 통합 레포 automation-unified/logs/viola/pipeline (products/viola/logs/pipeline 아님)
-# LOG_PIPELINE_DIR 이 절대경로로 설정된 경우만 그대로 사용
+# --- 공통 헬퍼 ---
+
+# 파이프라인 세션 로그 디렉터리 (LOG_PIPELINE_DIR 절대경로 우선)
 pipeline_session_log_dir() {
 	if [[ -n "${LOG_PIPELINE_DIR:-}" && "$LOG_PIPELINE_DIR" == /* ]]; then
 		printf '%s\n' "$LOG_PIPELINE_DIR"
 		return 0
 	fi
-	local _repo_root
+	local _repo_root _lr
 	_repo_root="$(cd "${PIPELINE_PROJECT_ROOT}/../.." 2>/dev/null && pwd)" || return 1
-	local _lr="${LOG_ROOT:-$_repo_root/logs}"
+	_lr="${LOG_ROOT:-$_repo_root/logs}"
 	[[ "$_lr" == /* ]] || _lr="$_repo_root/logs"
 	printf '%s\n' "$_lr/viola/pipeline"
 }
 
-# run_pipeline_wizard [pre]~[3] tee 세션: init_logging 성공 시 1, finalize에서 0으로 복귀
+# Enter 대기
+_pipeline_pause() {
+	read -rp "계속하려면 Enter를 누르세요. . ." _
+}
+
+# 잘못된 입력 안내·프롬프트 줄만 지운다
+_pipeline_reprompt_clear() {
+	sleep 1
+	printf '\033[1A\033[2K\033[1A\033[2K'
+}
+
+# 섹션 구분선 + 🔹 제목
+_pipeline_ui_section() {
+	echo ""
+	ui_divider light section
+	echo ""
+	echo -e "${CYAN}🔹 ${1}${NC}"
+	echo ""
+}
+
+# Biz SSH ControlMaster 종료
+_pipeline_ssh_session_end() {
+	pipeline_biz_ssh_session_close 2>/dev/null || true
+}
+
+# Docker/Helm Push 구간 로깅 활성 여부
 _PIPELINE_PRE3_LOGGING_ACTIVE=0
 
+# Docker/Helm Push 세션 로그를 닫는다
 _pipeline_pre3_logging_finalize() {
 	[[ "${_PIPELINE_PRE3_LOGGING_ACTIVE:-0}" -eq 1 ]] || return 0
 	end_logging
 	_PIPELINE_PRE3_LOGGING_ACTIVE=0
-	echo -e "   ${CYAN}ℹ️  Docker, Helm 이미지 ➜  Harbor push 세션 로그: ${CURRENT_LOG_FILE}${NC}"
 }
 
+# SSH 세션·Push 로그를 함께 정리한다
+_pipeline_pre3_cleanup() {
+	_pipeline_ssh_session_end
+	_pipeline_pre3_logging_finalize
+}
+
+# 시나리오 번호 → Biz post 스크립트명
 get_scenario_post_script() {
 	case "$1" in
-		1)  echo "s1_post.sh" ;;
-		2)  echo "s2_post.sh" ;;
-		3)  echo "s3_post.sh" ;;
-		4)  echo "s4_post.sh" ;;
-		5)  echo "s5_post.sh" ;;
-		6)  echo "s6_post.sh" ;;
-		9)  echo "s9_post.sh" ;;
+		1) echo "s1_post.sh" ;;
+		2) echo "s2_post.sh" ;;
+		3) echo "s3_post.sh" ;;
+		4) echo "s4_post.sh" ;;
+		5) echo "s5_post.sh" ;;
+		6) echo "s6_post.sh" ;;
+		9) echo "s9_post.sh" ;;
 		11) echo "s11_post.sh" ;;
 		abn) echo "s_abn_post.sh" ;;
-		*)  echo "" ;;
+		*) echo "" ;;
 	esac
 }
 
-# [pre-condition] 사용자 확인
+# --- UI ---
+
+# 진행 전 확인 (y 진행 / q 취소→return 2)
 pipeline_precheck_confirm() {
 	local root="$1"
 	local remote="${BIZ_TOOL_ROOT:-$root}"
-	local d="${BIZ_IMAGES_STAGING_DOCKER:-/data/images/docker}"
-	local h="${BIZ_IMAGES_STAGING_HELM:-/data/images/helm}"
 
-	if ! declare -f ui_divider >/dev/null 2>&1; then
-		local _ui="${LIB_ROOT:-$(cd "${PIPELINE_PROJECT_ROOT}/../../lib" && pwd)}/ui.sh"
-		[[ -f "$_ui" ]] && source "$_ui"
-	fi
-
-	echo ""
-	ui_divider thin 
-	echo -e "${YELLOW}>> [pre-condition]${NC} 아래의 기준을 충족한 뒤 진행하세요.\n"
-
-	echo "   1) Deploy 서버에서 Biz-cluster 서버로 SSH 가능 "
-	echo "   2) Deploy 서버에 자동화 툴(automation-unified.tar.gz)이 반입되어 있음 "
-	echo "   3) Deploy 서버에 Docker·Helm 이미지 파일(bqa-viola-image.tar.gz)이 반입되어 있음"
+	ui_divider thin
+	echo -e "${CYAN}☰ 통합 파이프라인 > 진행 전 확인${NC}"
 	ui_divider thin
 	echo ""
+	echo "   ℹ️ 아래의 기준을 충족한 뒤 진행하세요."
+	echo ""
+	echo "   1. Deploy 서버에서 Biz-cluster 서버로 SSH 접속 가능"
+	echo "   2. Deploy 서버에 자동화 툴 반입 완료 (예: ${remote})"
+	echo "   3. Deploy 서버에 Docker/Helm 이미지 반입 완료 (예: ${remote})"
+	echo ""
+	ui_divider thin
+	echo -e "   ${CYAN}[y]${NC} 확인 완료 — 계속 진행"
+	echo -e "   ${CYAN}[q]${NC} 취소"
+	echo ""
 
-	echo -e "   ${YELLOW}💡- ${CYAN}[y or Y]${YELLOW}: 조건 충족 — 다음 단계 진행${NC}"
-	echo -e "     ${YELLOW}- ${CYAN}[N or Enter]${YELLOW}: 취소 (파이프라인 중단)${NC}"
-	echo -e "     ${YELLOW}- ${CYAN}[b or B]${YELLOW} 또는 ${CYAN}[0]${YELLOW}: 메인 메뉴로${NC}\n"
-
-	read -r -p "위 조건을 충족했습니까? > " ok
-	if [[ "$ok" == "b" || "$ok" == "B" || "$ok" == "0" ]]; then
-		echo -e "\n${YELLOW}ℹ️ 메인 메뉴로 돌아갑니다.${NC}"
-		return 2
-	fi
-	if [[ "$ok" == "y" || "$ok" == "Y" ]]; then
-		return 0
-	fi
-	echo -e "\n${RED}❌ 중단합니다. 위 조건을 충족한 뒤 다시 실행하세요.${NC}"
-	return 1
+	local ok
+	while true; do
+		read -r -p "선택 (y / q / Enter=y) > " ok
+		ok="${ok:-y}"
+		case "$ok" in
+			y | Y) return 0 ;;
+			q | Q)
+				echo -e "${RED}❌ 취소되었습니다.${NC}"
+				return 2
+				;;
+			*)
+				echo -e "${YELLOW}⚠️ y 또는 q 중에서 선택하세요.${NC}"
+				_pipeline_reprompt_clear
+				;;
+		esac
+	done
 }
 
-# [1] Deploy → Biz 반입 (pipeline/ssh/ ControlMaster → rsync)
+# Docker/Helm Push 진행 단계 표시 ($1=현재 단계 1|2|3)
+pipeline_print_push_progress() {
+	local current="${1:-1}"
+	local d1="" d2="" d3=""
+	local m1="     " m2="     " m3="     "
+
+	case "$current" in
+		1) m1="   ${CYAN}▶${NC} " ;;
+		2) m2="   ${CYAN}▶${NC} "; d1="  ${GREEN}[완료]${NC}" ;;
+		3) m3="   ${CYAN}▶${NC} "; d1="  ${GREEN}[완료]${NC}"; d2="  ${GREEN}[완료]${NC}" ;;
+	esac
+
+	ui_divider thin
+	echo -e "${CYAN}☰ 통합 파이프라인 > 작업 선택 > Docker/Helm 이미지 Push${NC}"
+	ui_divider thin
+	echo ""
+	echo -e "${CYAN}🔹 진행 단계${NC}"
+	echo ""
+	echo -e "${m1}[1] Deploy → Biz 복사${d1}"
+	echo -e "${m2}[2] Biz 압축 해제 및 배치${d2}"
+	echo -e "${m3}[3] Harbor Push${d3}"
+}
+
+# --- [1] Deploy → Biz 반입 ---
+
+# Deploy 파일을 Biz로 복사 (설정·확인·rsync)
 pipeline_step1_copy_deploy_to_biz() {
 	local root="$1"
-	local env_file="${root}/config/env.sh"
-	if declare -f pipeline_env_resolve_env_file >/dev/null 2>&1; then
-		env_file="$(pipeline_env_resolve_env_file "$root")"
-	fi
+	local env_file
+	env_file="$(pipeline_env_resolve_env_file "$root")"
 
 	scen_header "통합 파이프라인"
+	pipeline_print_push_progress 1
 
-	echo -e "\n${CYAN}━━ [1] Deploy → Biz 파일/이미지 복사 ━━${NC}\n"
-	echo -e "   [INFO] Deploy 서버 내 자동화 파일 및 검증 이미지를 Biz-cluster의 master 1번 서버의 /tmp/bqa 경로로 복사합니다.\n"
+	_pipeline_ui_section "Deploy → Biz 파일 및 이미지 복사"
+	echo "   ℹ️ Deploy 서버의 자동화 Tool과 Docker/Helm 이미지를 Biz-cluster 서버로 복사합니다."
 
 	local use_saved=0
-	local local_tool_src local_images_src remote_root
-	pipeline_step1_try_apply_saved_env "$root" use_saved local_tool_src local_images_src remote_root
-
-	local _tool _img
+	local local_tool_src remote_root
+	local _s1_env_rc=0
+	pipeline_step1_try_apply_saved_env "$root" use_saved local_tool_src remote_root || _s1_env_rc=$?
+	[[ "$_s1_env_rc" -eq 2 ]] && return 2
+	[[ "$_s1_env_rc" -ne 0 ]] && return 1
 
 	if [[ "$use_saved" -ne 1 ]]; then
-		if ! pipeline_prompt_biz_ssh_settings "$root" input_only; then
-			return 1
-		fi
-
-		if ! pipeline_biz_ssh_open_session_after_settings; then
-			echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — rsync마다 비밀번호를 물어볼 수 있습니다.${NC}"
-		fi
-
-		read -r -p "   [4/5] Deploy 서버 내 자동화 tool의 tar/zip 파일이 위치한 경로 [ex. ${root}] > " _tool
-		local_tool_src="${_tool:-${PIPELINE_LOCAL_TOOL_SRC:-$root}}"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "PIPELINE_LOCAL_TOOL_SRC" "$local_tool_src" || return 1
-		fi
-
-		read -r -p "   [5/5] Deploy 서버 내 Docker·Helm 검증 이미지 파일(tar, tar.gz, zip)이 위치한 경로 [ex. ${local_tool_src}/config/images] > " _img
-		local_images_src="${_img:-${PIPELINE_LOCAL_IMAGES_SRC:-${local_tool_src}}}"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "PIPELINE_LOCAL_IMAGES_SRC" "$local_images_src" || return 1
-		fi
-
-		remote_root="${BIZ_TOOL_ROOT:-/tmp/bqa}"
-		export BIZ_TOOL_ROOT="$remote_root"
-		if declare -f pipeline_env_apply_key >/dev/null 2>&1; then
-			pipeline_env_apply_key "$env_file" "BIZ_TOOL_ROOT" "$remote_root" || return 1
-			if declare -f pipeline_env_print_saved_message >/dev/null 2>&1; then
-				pipeline_env_print_saved_message
-			fi
-		fi
+		# 직접 입력: SSH·경로 전부 재입력 후 ControlMaster 재연결
+		pipeline_prompt_biz_ssh_settings "$root" input_only || return 1
+		pipeline_step1_ensure_copy_paths "$root" "$env_file" local_tool_src remote_root 1 || return 1
+		pipeline_biz_ssh_session_close 2>/dev/null || true
 	else
-		if ! pipeline_biz_ssh_open_session_after_settings; then
-			echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — rsync마다 비밀번호를 물어볼 수 있습니다.${NC}"
-		fi
+		pipeline_step1_ensure_copy_paths "$root" "$env_file" local_tool_src remote_root || return 1
 	fi
 
-	echo -e "\n   → ${GREEN}Biz-cluster의 master 1번 서버의 ${remote_root}${NC} 경로로 선택한 파일을 복사합니다."
-	read -r -p "    지금 파일을 위의 경로로 복사할까요? (y=실행 / N·Enter=사전 반입 완료 or 수동 복사 완료) > " do_copy
+	# SSH 실패 시에도 복사 건너뛰기는 가능 (이후 Step2·3은 SSH 필요)
+	if ! pipeline_biz_ssh_open_session_after_settings; then
+		echo -e "ℹ️ SSH 미연결 — 이미 Biz에 반입된 경우 아래 복사 확인에서 Enter로 건너뛸 수 있습니다."
+		echo -e "${YELLOW}⚠️ 이후 압축 해제·Harbor 단계에는 SSH 연결이 필요합니다.${NC}"
+		echo ""
+	fi
+
+	_pipeline_ui_section "복사 확인"
+	echo "   대상 서버 : ${BIZ_SSH_HOST:-?}"
+	echo "   대상 경로 : ${remote_root}"
+	echo "   원본 경로 : ${local_tool_src}"
+	echo ""
+	echo -e "ℹ️ 이미 반입되었거나 수동 복사를 완료한 경우 Enter를 누르세요."
+	echo ""
+	local do_copy
+	read -r -p "파일을 Biz로 복사하시겠습니까? (y=복사 / Enter=건너뛰기) > " do_copy
 	if [[ "$do_copy" != "y" && "$do_copy" != "Y" ]]; then
-		echo -e "\n   ${RED}❌ 반입 단계 건너뜁니다.(Biz-cluster 서버에 이미 반입되어 있거나 수동 복사 완료.)${NC}"
+		echo -e "ℹ️ 반입 단계를 건너뜁니다."
 		sleep 2
 		return 0
 	fi
 
 	if [[ ! -d "$local_tool_src" ]]; then
-		echo -e "   ${RED}❌ 자동화 파일 경로가 없습니다: $local_tool_src${NC}"
+		echo -e "${YELLOW}⚠️ 자동화 파일 경로를 찾을 수 없습니다. ($local_tool_src)${NC}"
 		sleep 2
 		return 1
 	fi
-
 	if ! command -v rsync >/dev/null 2>&1; then
-		echo -e "   ${RED}❌ rsync 가 없습니다. 설치하거나 수동으로 scp를 이용하여 파일을 복사 해주세요.${NC}"
+		echo -e "${YELLOW}⚠️ rsync가 설치되어 있지 않습니다. scp로 수동 복사하세요.${NC}"
 		sleep 2
 		return 1
 	fi
-
-	local r_images="${remote_root}"
-
-	if ! pipeline_deploy_select_and_rsync "$local_tool_src" "$local_images_src" "$r_images"; then
+	if ! pipeline_deploy_select_and_rsync "$local_tool_src" "$remote_root"; then
 		sleep 2
 		return 1
 	fi
-
-	echo -e "\n   ${GREEN}✅ [1] Deploy → Biz 반입 완료${NC}"
 
 	sleep 2
 	return 0
 }
 
-# [2] Biz: (1) 툴 tar 해제 → (2) 검증 묶음 tar 해제 → (3)(4) 묶음의 docker/·helm/ 를 툴의 config/images/ 로 mv
+# --- [2] Biz 압축 해제 ---
+
+# .tar.gz 단일 번호 선택 (nameref 기록, [b]→return 2)
+_pipeline_read_archive_pick() {
+	local label="$1"
+	local n="$2"
+	local -n _pick_out="$3"
+	while true; do
+		read -r -p "${label} (0 / 1~${n} / b / Enter=0) > " _pick_out
+		_pick_out="${_pick_out// /}"
+		[[ -z "$_pick_out" ]] && _pick_out=0
+		if [[ "$_pick_out" == "b" || "$_pick_out" == "B" ]]; then
+			return 2
+		fi
+		if [[ "$_pick_out" == "0" ]] || { [[ "$_pick_out" =~ ^[0-9]+$ ]] && (( _pick_out >= 1 && _pick_out <= n )); }; then
+			return 0
+		fi
+		echo -e "${YELLOW}⚠️ 번호 하나만 입력하세요. (0, 1~${n} 또는 b)${NC}"
+		_pipeline_reprompt_clear
+	done
+}
+
+# Step1 후 Biz에서 툴·검증 아카이브 해제
 pipeline_step_extract_on_biz() {
 	local root="$1"
+	local _s1_rc=0
 
-	if ! pipeline_step1_copy_deploy_to_biz "$root"; then
-		return 1
-	fi
+	pipeline_step1_copy_deploy_to_biz "$root" || _s1_rc=$?
+	[[ "$_s1_rc" -eq 2 ]] && return 2
+	[[ "$_s1_rc" -ne 0 ]] && return 1
 
 	scen_header "통합 파이프라인"
+	pipeline_print_push_progress 2
 
-	local remote_root="${BIZ_TOOL_ROOT:-$root}"
+	local remote_root="${BIZ_TOOL_ROOT:-/tmp/bqa}"
 	local _tool_root_marker
 	_tool_root_marker="$(printf '%q' "$remote_root/scripts/common/pipeline/pipeline.sh")"
 
-	echo -e "\n${CYAN}━━ [2] Biz-cluster 서버 : 자동화 툴 & 검증 이미지 압축 해제 및 배치 ━━${NC}\n"
-	echo -e "   [INFO] ${GREEN}Biz-cluster 서버의 ${remote_root}${NC} 아래 tar/zip 목록을 조회합니다. 해당 파일들을 압축해제한 후, 검증을 위한 파일구성을 진행합니다. \n"
+	_pipeline_ui_section "Biz 압축 해제 및 배치"
+	echo "   ℹ️ Biz-cluster 서버의 ${remote_root} 아래 파일 목록을 조회합니다."
+	echo "      압축 해제 후 검증용 파일 구성을 진행합니다."
+	echo ""
+	echo "⏳ Biz-cluster 서버에서 파일 목록 조회 중..."
 
-	echo "   → Biz-cluster 서버에서 tar 목록 조회 중…"
 	local list_out
 	if ! list_out="$(pipeline_biz_fetch_remote_archive_list "$remote_root")"; then
-		echo -e "   ${RED}❌ 압축파일 목록 조회 실패${NC}"
+		echo -e "${RED}❌ 압축파일 목록 조회 실패${NC}"
 		sleep 2
 		return 1
 	fi
 	PIPELINE_BIZ_REMOTE_ARCHIVES=()
+	local line
 	while IFS= read -r line; do
 		[[ -n "$line" ]] && PIPELINE_BIZ_REMOTE_ARCHIVES+=("$line")
 	done <<<"$list_out"
 
 	local n="${#PIPELINE_BIZ_REMOTE_ARCHIVES[@]}"
 	if [[ "$n" -eq 0 ]]; then
-		echo -e "   ${YELLOW}⚠️ ${remote_root} 아래에 .tar/.zip/.tgz 가 없습니다. [1] 파일 반입 단계를 확인하세요.${NC}"
+		echo -e "${YELLOW}⚠️ ${remote_root} 아래에 .tar.gz 가 없습니다. [1] 파일 반입 단계를 확인하세요.${NC}"
 		sleep 2
 		return 1
 	fi
 
-	echo -e "\n   ${CYAN}▼ Biz-cluster 서버 상 tar/zip 목록${NC}  ·  ${CYAN}총 ${n}개${NC}  (기준: ${remote_root})"
+	_pipeline_ui_section "압축 해제할 파일 선택 (.tar.gz)"
+	echo "   경로 : ${remote_root}"
 	echo ""
 	local i rel
 	for ((i = 0; i < n; i++)); do
 		rel="${PIPELINE_BIZ_REMOTE_ARCHIVES[$i]#"${remote_root}/"}"
 		[[ "$rel" == "${PIPELINE_BIZ_REMOTE_ARCHIVES[$i]}" ]] && rel="${PIPELINE_BIZ_REMOTE_ARCHIVES[$i]}"
-		printf '      %2d.  %s\n' $((i + 1)) "$rel"
+		echo -e "   ${CYAN}[$((i + 1))]${NC} ${rel}"
 	done
 	echo ""
-	echo -e "   * 각각 단계별로 자동화 툴 / 검증 이미지 ${YELLOW}한 개${NC}의 번호만 입력하세요.\n     (0=파일 압축 해제 완료 또는 건너뜀)\n"
+	echo -e "   ℹ️ 자동화 툴 / 검증 이미지는 각각 ${YELLOW}한 개${NC}만 선택하세요. (복수 번호·구간 입력 불가)"
+	echo ""
+	echo -e "   ${CYAN}[0]${NC} 건너뛰기"
+	echo -e "   ${CYAN}[b]${NC} 뒤로가기"
+	echo ""
 
 	local tool_idx bundle_idx
-	while true; do
-		read -r -p "   ➜ 자동화 툴 tar/zip 번호 : " tool_idx
-		tool_idx="${tool_idx// /}"
-		[[ -z "$tool_idx" ]] && tool_idx=0
-		if [[ "$tool_idx" == "0" ]] || { [[ "$tool_idx" =~ ^[0-9]+$ ]] && (( tool_idx >= 1 && tool_idx <= n )); }; then
-			break
-		fi
-		echo -e "   ${RED}❌ 0 또는 1~${n} 번호만 입력하세요.${NC}"
-	done
-	while true; do
-		read -r -p "   ➜ 검증 이미지 묶음 tar/zip 번호 : " bundle_idx
-		bundle_idx="${bundle_idx// /}"
-		[[ -z "$bundle_idx" ]] && bundle_idx=0
-		if [[ "$bundle_idx" == "0" ]] || { [[ "$bundle_idx" =~ ^[0-9]+$ ]] && (( bundle_idx >= 1 && bundle_idx <= n )); }; then
-			break
-		fi
-		echo -e "   ${RED}❌ 0 또는 1~${n} 번호만 입력하세요.${NC}"
-	done
+	_pipeline_read_archive_pick "자동화 툴 선택" "$n" tool_idx || return 2
+	_pipeline_read_archive_pick "검증 이미지 선택" "$n" bundle_idx || return 2
 
 	if [[ "$tool_idx" == "0" && "$bundle_idx" == "0" ]]; then
 		if pipeline_biz_ssh_bash "test -f $_tool_root_marker"; then
-			echo -e "\n   ${GREEN}ℹ️ 툴·검증 tar 모두 건너뜀 — ${remote_root} 에 자동화 툴이 이미 있는 것으로 확인되었습니다.${NC}"
+			echo -e "ℹ️ 툴·검증 파일 모두 건너뜀 — ${remote_root} 에 자동화 툴이 이미 있는 것으로 확인되었습니다."
 		else
-			echo -e "\n   ${YELLOW}ℹ️ 툴·검증 tar 압축 해제 단계를 건너뜁니다.${NC}"
-			echo -e "\n   ${YELLOW}   (이후 [3] 등은 ${remote_root} 아래에 툴이 준비되어 있어야 합니다. 없으면 tar 번호를 다시 선택하세요.)${NC}"
+			echo -e "${YELLOW}ℹ️ 툴·검증 압축 해제 단계를 건너뜁니다.${NC}"
+			echo -e "${YELLOW}   (이후 [3] 등은 ${remote_root} 아래에 툴이 준비되어 있어야 합니다. 없으면 번호를 다시 선택하세요.)${NC}"
 		fi
 		sleep 5
 		return 0
@@ -261,154 +319,188 @@ pipeline_step_extract_on_biz() {
 
 	if [[ "$bundle_idx" != "0" && "$tool_idx" == "0" ]]; then
 		if ! pipeline_biz_ssh_bash "test -f $_tool_root_marker"; then
-			echo -e "   ${RED}❌ 검증 묶음만 풀려면 ${remote_root} 에 자동화 툴이 이미 풀려 있어야 합니다. 먼저 툴 tar 번호를 지정하세요.${NC}"
+			echo -e "${RED}❌ 검증 묶음만 풀려면 ${remote_root} 에 자동화 툴이 이미 풀려 있어야 합니다. 먼저 툴 번호를 지정하세요.${NC}"
 			return 1
 		fi
 	fi
-
 	if [[ "$tool_idx" != "0" && "$bundle_idx" != "0" && "$tool_idx" == "$bundle_idx" ]]; then
-		echo -e "   ${RED}❌ 자동화 툴 tar와 검증 묶음 tar는 서로 다른 번호를 지정하세요.${NC}"
+		echo -e "${RED}❌ 자동화 툴과 검증 이미지 묶음은 서로 다른 번호를 지정하세요.${NC}"
 		return 1
 	fi
 
-	local tool_path="NONE"
-	local bundle_path="NONE"
+	local tool_path="NONE" bundle_path="NONE"
 	[[ "$tool_idx" != "0" ]] && tool_path="${PIPELINE_BIZ_REMOTE_ARCHIVES[$((tool_idx - 1))]}"
 	[[ "$bundle_idx" != "0" ]] && bundle_path="${PIPELINE_BIZ_REMOTE_ARCHIVES[$((bundle_idx - 1))]}"
 
-	echo -e "\n   → Biz-cluster 서버에서 tar / unzip 으로 파일 압축 해제…\n"
+	_pipeline_ui_section "Biz 압축 해제"
+	echo "   📂 해제 대상"
+	[[ "$tool_path" != "NONE" ]] && echo "   ${tool_path##*/}"
+	[[ "$bundle_path" != "NONE" ]] && echo "   ${bundle_path##*/}"
+	echo ""
+	echo "⏳ Biz-cluster (${remote_root})에서 압축 해제 중..."
+	echo ""
 	if ! pipeline_biz_extract_archives_on_remote "$remote_root" "$tool_path" "$bundle_path" "0"; then
-		echo -e "   ${RED}❌ [2] Biz-cluster 서버 압축 해제 실패${NC}"
+		echo -e "${RED}❌ Biz 압축 해제 실패${NC}"
 		sleep 2
 		return 1
 	fi
-	echo -e "   ${GREEN}✅ [2] Biz-cluster 서버 자동화 툴·검증 이미지 배치 완료${NC}"
-
+	echo ""
+	echo -e "${GREEN}✅ Biz 압축 해제 완료${NC}"
+	echo ""
 	sleep 2
 	return 0
 }
 
-# [3] Biz: Harbor docker / helm push (실행 범위는 사용자 선택 · 실패 시 범위 재선택)
+# --- [3] Harbor Push ---
+
+# Harbor 확인 [q] 취소 시 push 스크립트 exit 코드
+_PIPELINE_HARBOR_CANCEL_RC=75
+
+# Harbor Push 실행 범위 메뉴
+_pipeline_harbor_print_scope_menu() {
+	_pipeline_ui_section "Harbor Push 실행 범위"
+	echo -e "   ${CYAN}[1]${NC} Docker 이미지만 Push"
+	echo -e "   ${CYAN}[2]${NC} Helm 차트만 Push"
+	echo -e "   ${CYAN}[3]${NC} Docker → Helm 순서로 모두 Push"
+	echo ""
+	echo -e "   ${CYAN}[0]${NC} 현재 단계 건너뛰기"
+	echo -e "   ${CYAN}[b]${NC} 뒤로가기"
+	echo ""
+}
+
+# 원격 Harbor push 1회 (0 성공 / 2 취소·재선택 / 1 실패)
+_pipeline_harbor_run_remote() {
+	local remote_line="$1"
+	local rc=0
+	pipeline_biz_ssh_bash_harbor_step "$remote_line" || rc=$?
+	if [[ "$rc" -eq "$_PIPELINE_HARBOR_CANCEL_RC" ]]; then
+		echo ""
+		echo -e "${YELLOW}ℹ️ 범위를 다시 선택하세요.${NC}"
+		return 2
+	fi
+	if [[ "$rc" -ne 0 ]]; then
+		sleep 2
+		return 1
+	fi
+	return 0
+}
+
+# env.sh 복사 후 Docker/Helm Harbor Push (범위 선택 루프)
 pipeline_step_harbor_push() {
 	local root="$1"
 
 	scen_header "통합 파이프라인"
+	pipeline_print_push_progress 3
 
-	echo -e "\n${CYAN}━━ [3] Biz-cluster 서버 : Harbor에 docker, helm 이미지 push ━━${NC}"
-	echo -e "\n   [INFO] Biz-cluster 서버에서 docker, helm 이미지를 Harbor에 push 합니다."
-	
+	_pipeline_ui_section "Harbor Push"
+	echo "   ℹ️ Biz-cluster 서버에서 Docker/Helm 이미지를 Harbor에 Push합니다."
+
 	if [[ -z "${BIZ_TOOL_ROOT:-}" ]]; then
-		echo -e "\n   ${YELLOW}ℹ️ BIZ_TOOL_ROOT가 비어 있으면 Deploy의 PROJECT_ROOT와 동일 경로를 Biz에 두었다고 가정합니다.${NC}"
+		echo ""
+		echo -e "   ${YELLOW}ℹ️ BIZ_TOOL_ROOT가 비어 있으면 Deploy의 PROJECT_ROOT와 동일 경로를 Biz에 두었다고 가정합니다.${NC}"
 	fi
 	local remote_proj
-	if ! remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")"; then
-		return 1
-	fi
+	remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")" || return 1
 
-	echo -e "\n   -- Deploy 서버에서 설정한 env.sh → Biz-cluster 서버의 ${remote_proj}/config/env.sh 로 복사 --"
-	if ! pipeline_biz_scp_deploy_env_sh "$root" "$remote_proj"; then
-		return 1
-	fi
-
+	_pipeline_ui_section "Deploy 환경 설정 복사"
+	echo "⏳ Biz-cluster로 env.sh 복사 중..."
+	echo "   >> ${remote_proj}/config/env.sh"
+	pipeline_biz_scp_deploy_env_sh "$root" "$remote_proj" || return 1
 	sleep 3
 
-	local qr
+	local qr remote_prepare line_docker line_helm line_helm_after_docker
 	qr="$(printf '%q' "$remote_proj")"
+	remote_prepare="cd $qr && set -a && source config/env.sh && set +a"
+	line_docker="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh"
+	line_helm="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh"
+	# [3] 연속 실행 시 Helm 확인 UI 생략
+	line_helm_after_docker="${remote_prepare} && HARBOR_PUSH_SKIP_CONFIRM=1 bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh"
 
-	local remote_prepare="cd $qr && set -a && source config/env.sh && set +a"
-	local line_docker="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh"
-	local line_helm="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh"
-
-	# push 실패 시 메인 메뉴로 나가지 않고 실행 범위 선택을 다시 표시
+	local harbor_choice harbor_rc
 	while true; do
-		echo -e "\n  ${CYAN}━━ Harbor push 실행 범위를 선택하세요. ━━${NC}"
-		echo "      1) Docker 이미지 push 만"
-		echo "      2) Helm push 만"
-		echo "      3) Docker 후 Helm (순서대로 모두)"
-		echo "      0) 지금 단계 건너뛰기"
-		echo ""
-		local harbor_choice=""
+		_pipeline_harbor_print_scope_menu
 		while true; do
-			read -r -p "   ➜ 선택 (0~3) > " harbor_choice
+			read -r -p "선택 (0~3 / b) > " harbor_choice
 			harbor_choice="${harbor_choice// /}"
 			case "$harbor_choice" in
-				0 | 1 | 2 | 3) break ;;
-				*) echo -e "   ${RED}❌ 0, 1, 2, 3 중에서 선택하세요.${NC}" ;;
+				0 | 1 | 2 | 3 | b | B) break ;;
+				*)
+					echo -e "${YELLOW}⚠️ 0, 1, 2, 3 또는 b 중에서 선택하세요.${NC}"
+					_pipeline_reprompt_clear
+					;;
 			esac
 		done
 
-		local push_ok=1
 		case "$harbor_choice" in
 			0)
-				echo -e "\n   ${YELLOW}ℹ️ [3] Harbor push 를 건너뜁니다.${NC}"
+				echo -e "ℹ️ [3] Harbor Push를 건너뜁니다."
 				sleep 2
 				return 0
 				;;
+			b | B)
+				return 2
+				;;
 			1)
-				echo -e "\n   → docker-image-push.sh"
-				if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
-					echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
-					push_ok=0
-				fi
+				echo ""
+				_pipeline_harbor_run_remote "$line_docker"
+				harbor_rc=$?
+				[[ "$harbor_rc" -eq 2 ]] && continue
+				[[ "$harbor_rc" -ne 0 ]] && return 1
+				echo ""
+				_pipeline_pause
+				continue
 				;;
 			2)
-				echo -e "\n   → helm-push.sh"
-				if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
-					echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
-					push_ok=0
-				fi
+				echo ""
+				_pipeline_harbor_run_remote "$line_helm"
+				harbor_rc=$?
+				[[ "$harbor_rc" -eq 2 ]] && continue
+				[[ "$harbor_rc" -ne 0 ]] && return 1
+				echo ""
+				_pipeline_pause
+				continue
 				;;
 			3)
-				echo -e "\n   → docker-image-push.sh"
-				if ! pipeline_biz_ssh_bash_harbor_step "$line_docker"; then
-					echo -e "   ${RED}❌ → docker 이미지 Harbor에 push 실패${NC}"
-					push_ok=0
-				else
-					sleep 5
-					echo -e "\n   → helm-push.sh"
-					if ! pipeline_biz_ssh_bash_harbor_step "$line_helm"; then
-						echo -e "   ${RED}❌ → helm Harbor에 push 실패${NC}"
-						push_ok=0
-					fi
-				fi
+				echo ""
+				_pipeline_harbor_run_remote "$line_docker"
+				harbor_rc=$?
+				[[ "$harbor_rc" -eq 2 ]] && continue
+				[[ "$harbor_rc" -ne 0 ]] && return 1
+				sleep 5
+				echo ""
+				echo -e "ℹ️ Docker에서 확인한 Harbor 설정으로 Helm Push를 이어서 진행합니다."
+				echo ""
+				_pipeline_harbor_run_remote "$line_helm_after_docker"
+				harbor_rc=$?
+				[[ "$harbor_rc" -eq 2 ]] && continue
+				[[ "$harbor_rc" -ne 0 ]] && return 1
 				;;
 		esac
 
-		if [[ "$push_ok" -eq 1 ]]; then
-			break
-		fi
-
 		echo ""
-		echo -e "   ${YELLOW}ℹ️ Harbor 접속 정보(e로 수정) 또는 실행 범위를 다시 선택할 수 있습니다.${NC}"
-		read -rp "   계속하려면 Enter (실행 범위 재선택)..." _
+		echo -e "${GREEN}✅ [3] Harbor Push 단계 완료${NC}"
+		echo ""
+		sleep 2
+		return 0
 	done
-
-	echo -e "\n   ${GREEN}✅ [3] Harbor Push 단계 완료${NC}\n"
-
-	sleep 2
-	return 0
 }
 
-#  Biz: post 스크립트 (Deploy 측 콘솔·SSH 스트림을 automation-unified/logs/viola/pipeline 에 tee — Biz 서버의 logs/post 는 별도)
-# $4: TC run leaf (report/product-result/viola/<scenario>/<run_id> 또는 레거시 단일 폴더) — 비어 있으면 기존 동작
+# --- Biz post ---
+
+# Biz post 실행 + TC 리포트 동기화 ($4=TC run leaf, 비우면 전체 pull)
 pipeline_step_post_script() {
 	local root="$1"
 	local post_script="$2"
 	local ns="$3"
 	local tc_leaf="${4:-}"
 
-	if [[ -z "$post_script" ]]; then
-		return 0
-	fi
+	[[ -n "$post_script" ]] || return 0
 
-	if ! pipeline_biz_ssh_ensure_session_for_work; then
-		echo -e "   ${YELLOW}⚠️ SSH ControlMaster 미연결 — post/rsync 마다 비밀번호를 물어볼 수 있습니다.${NC}"
-	fi
+	pipeline_biz_ssh_ensure_session_for_work || true
 
 	local remote_proj
-	if ! remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")"; then
-		return 1
-	fi
+	remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")" || return 1
+
 	local biz_au="${remote_proj%/products/viola}"
 	if [[ "$biz_au" == "$remote_proj" ]]; then
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
@@ -419,12 +511,11 @@ pipeline_step_post_script() {
 	au_root="$(cd "$root/../.." && pwd)"
 	local_reports="${au_root}/report/product-result/viola"
 
-	local qr
+	local qr qns post_path remote_export="" remote_line
 	qr="$(printf '%q' "$remote_proj")"
-	local qns
 	qns="$(printf '%q' "$ns")"
-	local post_path="scripts/biz-cluster-script/biz-validate/${post_script}"
-	local remote_export=""
+	post_path="scripts/biz-cluster-script/biz-validate/${post_script}"
+
 	if [[ -n "$tc_leaf" ]]; then
 		if ! command -v rsync >/dev/null 2>&1; then
 			echo -e "   ${RED:-}❌ TC run 폴더 동기화에 rsync 가 필요합니다.${NC:-}" >&2
@@ -434,15 +525,12 @@ pipeline_step_post_script() {
 		local _tc_stamp
 		_tc_stamp="$(basename "$rd")"
 		echo -e "\n   ${CYAN}━━ Deploy → Biz: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
-		if ! pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$rd")"; then
-			return 1
-		fi
-		if ! pipeline_rsync_tc_report_leaf_to_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
-			return 1
-		fi
+		pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$rd")" || return 1
+		pipeline_rsync_tc_report_leaf_to_biz "$local_reports" "$tc_leaf" "$remote_reports" || return 1
 		remote_export="export TC_REPORT_RUN_DIR=$(printf '%q' "$rd") TC_REPORT_RAW_TSV=$(printf '%q' "$rd/raw_steps_${_tc_stamp}.tsv") TC_REPORT_FINAL_CSV=$(printf '%q' "$rd/final_result_${_tc_stamp}.csv") TC_REPORT_API_CSV=$(printf '%q' "$rd/api_result_${_tc_stamp}.csv") TC_REPORT_POST_CSV=$(printf '%q' "$rd/post_result_${_tc_stamp}.csv") && "
 	fi
-	local remote_line="${remote_export}cd $qr && set -a && source config/env.sh && set +a"
+
+	remote_line="${remote_export}cd $qr && set -a && source config/env.sh && set +a"
 	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
 		remote_line+=" && export TC_REPORT_ENVIRONMENT=$(printf '%q' "$TC_REPORT_ENVIRONMENT") TC_REPORT_POST_ENV_FROM_CLI=1"
 	fi
@@ -450,13 +538,13 @@ pipeline_step_post_script() {
 
 	local _post_log_active=0
 	if declare -f init_logging >/dev/null 2>&1 && declare -f end_logging >/dev/null 2>&1; then
-		local _pts="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
-		local _post_base="${post_script%.sh}"
+		local _pts _post_base _plog
+		_pts="$(date '+%Y%m%d_%H%M%S')"
+		_post_base="${post_script%.sh}"
 		_post_base="${_post_base//[^a-zA-Z0-9_.-]/_}"
-		local _plog
 		_plog="$(pipeline_session_log_dir)" || _plog="${PIPELINE_PROJECT_ROOT}/logs/pipeline"
 		mkdir -p "$_plog" || true
-		if init_logging "${_plog}/pipeline_post_${_post_base}_${_pts}.log" "Biz post: ${post_script} (ns=${ns})"; then
+		if init_logging "${_plog}/post_${_post_base}_${_pts}.log" "Biz post: ${post_script} (ns=${ns})"; then
 			_post_log_active=1
 		fi
 	fi
@@ -464,21 +552,14 @@ pipeline_step_post_script() {
 	echo -e "\n   ${CYAN}━━ Biz-cluster 서버 : 시나리오 별 POST 검증 ━━${NC}"
 	echo -e "    ➜ $post_script $ns \n"
 	if ! pipeline_biz_ssh_bash "$remote_line"; then
-		if [[ "$_post_log_active" -eq 1 ]]; then
-			end_logging
-			echo -e "\n ${CYAN}ℹ️  Deploy 측 post 세션 로그: ${CURRENT_LOG_FILE}${NC}"
-		fi
+		[[ "$_post_log_active" -eq 1 ]] && end_logging
 		echo -e "\n ${RED}❌ 시나리오 별 POST 검증 실패${NC}"
 		return 1
 	fi
-
-	if [[ "$_post_log_active" -eq 1 ]]; then
-		end_logging
-		echo -e "\n ${CYAN}ℹ️  Deploy 측 post 세션 로그: ${CURRENT_LOG_FILE}${NC}"
-	fi
+	[[ "$_post_log_active" -eq 1 ]] && end_logging
 	echo -e "\n ${GREEN}✅ 시나리오 별 POST 검증 완료${NC}"
 
-	# Biz → Deploy TC 리포트 (선택 run leaf 만 또는 전체)
+	# Biz → Deploy TC 리포트 동기화
 	if [[ "${TC_REPORT_DISABLE:-0}" != "1" && "${TC_REPORT_SKIP_AUTO_PULL_AFTER_BIZ_POST:-0}" != "1" ]]; then
 		if [[ -n "$tc_leaf" ]]; then
 			echo -e "\n   ${CYAN}━━ Biz → Deploy: TC 리포트 run 동기화 (${tc_leaf}) ━━${NC}"
@@ -510,60 +591,60 @@ pipeline_step_post_script() {
 	return 0
 }
 
-_pipeline_ssh_session_end() {
-	pipeline_biz_ssh_session_close 2>/dev/null || true
-}
+# --- 위자드 ---
 
-# Docker/Helm 이미지 이후 Harbor push (precheck는 run_pipeline_wizard에서 선행)
+# Docker/Helm Push Step1~3 실행 (precheck는 run_pipeline_wizard에서 선행)
 _pipeline_wizard_run_pre3() {
 	local root="$1"
 
-	# Docker, Helm 이미지 ➜  Harbor push 만 콘솔 캡처 (API 시나리오는 메인 메뉴에서 수행하므로 init_logging 중첩 없음).
 	_PIPELINE_PRE3_LOGGING_ACTIVE=0
 	if declare -f init_logging >/dev/null 2>&1 && declare -f end_logging >/dev/null 2>&1; then
-		local _pw_ts="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
-		local _plog
+		local _pw_ts _plog
+		_pw_ts="$(date '+%Y%m%d_%H%M%S')"
 		_plog="$(pipeline_session_log_dir)" || _plog="${PIPELINE_PROJECT_ROOT}/logs/pipeline"
 		mkdir -p "$_plog" || true
-		if init_logging "${_plog}/pipeline_${_pw_ts}.log" "Docker, Helm 이미지 ➜  Harbor push"; then
+		if init_logging "${_plog}/docker_helm_${_pw_ts}.log" "Docker/Helm 이미지 Push"; then
 			_PIPELINE_PRE3_LOGGING_ACTIVE=1
 		fi
 	fi
 
-	scen_header "통합 파이프라인"
-	echo -e "${CYAN}━━ 구간: Docker, Helm 이미지 ➜  Harbor push ━━${NC}\n"
-
-	if ! pipeline_step_extract_on_biz "$root"; then
-		_pipeline_ssh_session_end
-		_pipeline_pre3_logging_finalize
-		read -rp "계속하려면 Enter..." _
+	local _extract_rc=0
+	pipeline_step_extract_on_biz "$root" || _extract_rc=$?
+	if [[ "$_extract_rc" -eq 2 ]]; then
+		_pipeline_pre3_cleanup
+		return 2
+	fi
+	if [[ "$_extract_rc" -ne 0 ]]; then
+		_pipeline_pre3_cleanup
+		_pipeline_pause
 		return 1
 	fi
 
-	if ! pipeline_step_harbor_push "$root"; then
-		_pipeline_ssh_session_end
-		_pipeline_pre3_logging_finalize
-		read -rp "계속하려면 Enter..." _
+	local _harbor_rc=0
+	pipeline_step_harbor_push "$root" || _harbor_rc=$?
+	if [[ "$_harbor_rc" -eq 2 ]]; then
+		_pipeline_pre3_cleanup
+		return 2
+	fi
+	if [[ "$_harbor_rc" -ne 0 ]]; then
+		_pipeline_pre3_cleanup
+		_pipeline_pause
 		return 1
 	fi
 
-	_pipeline_ssh_session_end
-	_pipeline_pre3_logging_finalize
-
-	read -rp "계속하려면 Enter..." _
+	_pipeline_pre3_cleanup
+	_pipeline_pause
 	return 0
 }
 
-# Biz post 검증만 (API 시나리오는 메인 메뉴에서 수행)
+# API Post 검증만 실행
 _pipeline_wizard_run_post_only() {
 	local root="$1"
 
 	scen_header "통합 파이프라인"
 	echo -e "\n${CYAN}━━ Biz-cluster 서버 : 시나리오 별 POST 검증 ━━${NC}"
-	echo -e "\n   [INFO] Main Menu에서 API 시나리오(1~13)를 수행 후, 해당 시나리오 post 검증 스크립트 수행합니다.\n"
-	echo -e "   ${YELLOW}ℹ️ 메인 메뉴의 시나리오 중 하나의 시나리오를 수행한 후, 해당 시나리오 post 검증 스크립트를 수행합니다.${NC}"
-	echo -e "   ${YELLOW}ℹ️ 시나리오 번호가 없는 경우, POST 검증이 필요없거나 지원하지 않는 시나리오 입니다.${NC}\n"	
-
+	echo -e "\n   ℹ️ 메인 메뉴에서 API 시나리오를 수행한 뒤, 해당 시나리오 post 검증을 실행합니다."
+	echo -e "   ℹ️ 목록에 없는 시나리오는 POST 검증이 없거나 지원하지 않습니다.\n"
 	echo -e "    [POST 검증 지원 시나리오] \n"
 	echo -e "     ${LIGHT_BLUE}(1)${NC}  시나리오 1: 기본 리소스 생성 및 배포 자동화"
 	echo -e "     ${LIGHT_BLUE}(2)${NC}  시나리오 2: 배치 잡 및 스케줄"
@@ -576,6 +657,7 @@ _pipeline_wizard_run_post_only() {
 	echo -e "     ${LIGHT_BLUE}(abn)${NC} 비정상 dataset TC: ABN 시나리오 생성 및 검증\n"
 	echo -e "     ${CYAN}[b]${NC} 뒤로가기 \n"
 
+	local scen_num
 	read -r -p "   ➜ 시나리오 번호 (또는 b) > " scen_num
 	scen_num="${scen_num//[[:space:]]/}"
 	if [[ "$scen_num" == "b" || "$scen_num" == "B" || "$scen_num" == "0" ]]; then
@@ -583,22 +665,27 @@ _pipeline_wizard_run_post_only() {
 	fi
 	if [[ -z "$scen_num" ]]; then
 		echo -e "${RED}❌ 시나리오 번호가 필요합니다.${NC}"
-		read -rp "계속하려면 Enter..." _
+		_pipeline_pause
 		return 1
 	fi
 
 	local post_f
 	post_f="$(get_scenario_post_script "$scen_num")"
-
-	if [[ -z "${NAMESPACE:-}" ]]; then
-		echo -e "   ${RED}❌ NAMESPACE 비어 있음 — env.sh 또는 102번 메뉴${NC}"
-		read -rp "계속하려면 Enter..." _
+	if [[ -z "$post_f" ]]; then
+		echo -e "${RED}❌ 지원하지 않는 시나리오 번호입니다: ${scen_num}${NC}"
+		_pipeline_pause
 		return 1
 	fi
 
-	# TC 리포트 environment 컬럼 — Biz post 가 실행되는 망 (Enter=내부망, 또는 ids.env·create 시 값은 post 스크립트에서 재입력 가능)
+	if [[ -z "${NAMESPACE:-}" ]]; then
+		echo -e "   ${RED}❌ NAMESPACE 비어 있음 — env.sh 또는 102번 메뉴${NC}"
+		_pipeline_pause
+		return 1
+	fi
+
 	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
 		echo ""
+		local _pw_tc_env
 		read -r -p "   ➜ TC 리포트 실행 환경(망) — Biz 기준 (예: 운영망, 개발망 / Enter=내부망) > " _pw_tc_env
 		[[ -n "${_pw_tc_env// }" ]] && export TC_REPORT_ENVIRONMENT="$_pw_tc_env"
 	fi
@@ -606,31 +693,27 @@ _pipeline_wizard_run_post_only() {
 	local _tc_sync_leaf="${PIPELINE_TC_REPORT_SYNC_LEAF:-}"
 	if [[ -z "$_tc_sync_leaf" ]]; then
 		if ! pipeline_prompt_select_tc_report_folder "$root" _tc_sync_leaf; then
-			read -rp "계속하려면 Enter..." _
+			_pipeline_pause
 			return 1
 		fi
 	fi
 
 	echo -e "\n   ${GREEN}→ Biz post: ${post_f} (namespace: ${NAMESPACE})${NC}"
-	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
-		echo -e "   ${CYAN}   (TC_REPORT_ENVIRONMENT=${TC_REPORT_ENVIRONMENT})${NC}"
-	fi
-	if [[ -n "$_tc_sync_leaf" ]]; then
-		echo -e "   ${CYAN}   (TC run 동기화: report/product-result/viola/${_tc_sync_leaf})${NC}"
-	fi
+	[[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] && echo -e "   ${CYAN}   (TC_REPORT_ENVIRONMENT=${TC_REPORT_ENVIRONMENT})${NC}"
+	[[ -n "$_tc_sync_leaf" ]] && echo -e "   ${CYAN}   (TC run 동기화: report/product-result/viola/${_tc_sync_leaf})${NC}"
 
 	if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$_tc_sync_leaf"; then
 		_pipeline_ssh_session_end
-		read -rp "계속하려면 Enter..." _
+		_pipeline_pause
 		return 1
 	fi
 
 	_pipeline_ssh_session_end
-
-	read -rp "계속하려면 Enter..." _
+	_pipeline_pause
 	return 0
 }
 
+# 통합 파이프라인 진입점 (작업 선택 루프)
 run_pipeline_wizard() {
 	local root="${PROJECT_ROOT:-$PIPELINE_PROJECT_ROOT}"
 	if [[ -f "${root}/config/env.sh" ]]; then
@@ -641,46 +724,52 @@ run_pipeline_wizard() {
 
 	scen_header "통합 파이프라인"
 
-	pipeline_precheck_confirm "$root"
-	local _pre_ok=$?
-	if [[ "$_pre_ok" -eq 2 ]]; then
-		return 0
-	fi
+	local _pre_ok=0
+	pipeline_precheck_confirm "$root" || _pre_ok=$?
+	[[ "$_pre_ok" -eq 2 ]] && return 0
 	if [[ "$_pre_ok" -ne 0 ]]; then
-		read -rp "계속하려면 Enter..." _
+		_pipeline_pause
 		return 1
 	fi
 
+	local _pw_phase _pre3_rc
 	while true; do
-		# 단계 선택 메뉴는 매번 clear + header 후 표시 (post 화면에서 b 복귀 포함)
 		scen_header "통합 파이프라인"
 		ui_divider thin
-		echo -e "${CYAN}통합 파이프라인 — 다음 단계를 선택하세요.${NC}\n"
-		echo "  1) Docker, Helm 이미지 ➜  Harbor push"
-		echo "  2) API Post 검증 — 메인 메뉴에서 API 시나리오 수행 후, 해당 시나리오 post 검증 스크립트 수행"
-		echo "  0) 뒤로가기 — 메인 메뉴 "
+		echo -e "${CYAN}☰ 통합 파이프라인 > 작업 선택${NC}"
 		ui_divider thin
 		echo ""
-		read -r -p "➜ 선택 (1~3) > " _pw_phase
-		case "$_pw_phase" in
-			1)
-				_pipeline_wizard_run_pre3 "$root"
-				return $?
-				;;
-			2)
-				_pipeline_wizard_run_post_only "$root"
-				local _post_rc=$?
-				# 2 = 시나리오 선택에서 뒤로가기 → 단계 선택 메뉴로
-				[[ "$_post_rc" -eq 2 ]] && continue
-				return "$_post_rc"
-				;;
-			0)
-				return 0
-				;;
-			*)
-				echo -e "${RED}❌ 1, 2, 3 중에서 선택하세요.${NC}"
-				sleep 1
-				;;
-		esac
+		echo "   ℹ️ API Post 검증은 메인 메뉴에서 API 시나리오 수행 후 실행할 수 있습니다."
+		echo ""
+		echo -e "   ${CYAN}[1]${NC} Docker/Helm 이미지 Push"
+		echo -e "   ${CYAN}[2]${NC} API Post 검증"
+		echo ""
+		echo -e "   ${CYAN}[q]${NC} 취소"
+		echo ""
+		while true; do
+			read -r -p "선택 > " _pw_phase
+			_pw_phase="${_pw_phase// /}"
+			case "$_pw_phase" in
+				1)
+					_pipeline_wizard_run_pre3 "$root"
+					_pre3_rc=$?
+					# 완료·뒤로가기·Harbor 건너뛰기는 작업 선택으로 복귀
+					[[ "$_pre3_rc" -eq 0 || "$_pre3_rc" -eq 2 ]] && break
+					return "$_pre3_rc"
+					;;
+				2)
+					_pipeline_wizard_run_post_only "$root"
+					return $?
+					;;
+				q | Q)
+					echo -e "${RED}❌ 취소되었습니다.${NC}"
+					return 0
+					;;
+				*)
+					echo -e "${YELLOW}⚠️ 1, 2 또는 q 중에서 선택하세요.${NC}"
+					_pipeline_reprompt_clear
+					;;
+			esac
+		done
 	done
 }

@@ -131,6 +131,18 @@ _logger_paint_log_main_screen() {
     _print_log_menu_body "$create_dir" "$delete_dir" "$show_choice"
 }
 
+# 로그에서 색·커서·clear(CSI)와 CR 덮어쓰기를 제거한다.
+# ESC/CR은 bash $'...'로 바이트 주입 → GNU sed(Linux)·BSD sed(macOS) 공통.
+# CSI만 있던 줄(clear 등)은 빈 줄로 남기지 않고 삭제. 의도적 빈 줄은 유지.
+_logger_strip_ansi() {
+    # -u: tee 파이프에서 줄 단위로 즉시 기록 (Linux/macOS sed 모두 지원)
+    LC_ALL=C sed -u -E \
+        -e $'s/\r$//' \
+        -e $'s/.*\r//' \
+        -e $'/\033/{ s/\033\\[[0-9;?]*[A-Za-z]//g; /^[[:space:]]*$/d; }' \
+        "$@"
+}
+
 # 시나리오 stdout/stderr를 로그 파일에 tee(init_logging ↔ end_logging)
 init_logging() {
     local requested_log_file="$1"
@@ -194,7 +206,7 @@ init_logging() {
     echo "" >> "$target_log_file"
 
     exec 3>&1
-    exec 1> >(tee -a "$target_log_file" >&3) 2>&1
+    exec 1> >(tee >(_logger_strip_ansi >> "$target_log_file") >&3) 2>&1
 }
 
 # tee 해제 후 버퍼 반영 대기·로그에서 ANSI 제거
@@ -205,13 +217,7 @@ end_logging() {
 
     if [[ -n "$CURRENT_LOG_FILE" && -f "$CURRENT_LOG_FILE" ]]; then
         local temp_file=$(mktemp)
-        LC_ALL=C sed -E \
-            -e 's/\x1b\[[0-9;]*m//g' \
-            -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
-            -e 's/\x1b\][^\a]*(\a|\x1b\\)//g' \
-            -e 's/\r//g' \
-            "$CURRENT_LOG_FILE" > "$temp_file" 2>/dev/null
-        if [[ -s "$temp_file" ]]; then
+        if _logger_strip_ansi "$CURRENT_LOG_FILE" > "$temp_file" 2>/dev/null && [[ -s "$temp_file" ]]; then
             mv "$temp_file" "$CURRENT_LOG_FILE"
         else
             rm -f "$temp_file"
