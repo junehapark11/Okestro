@@ -213,7 +213,7 @@ Cookie 모드에서는 별도의 토큰 데몬을 사용하지 않습니다.
 ```
 
 Bearer Token 모드에서는 토큰 데몬을 통해 토큰을 발급·갱신합니다.  
-토큰 관련 로그는 레포 루트 `logs/token.log`에 기록됩니다.
+토큰 관련 로그는 레포 루트 `logs/token_viola.log`에 기록됩니다.
 
 이미 저장된 인증 정보가 있으면 **새로운 설정 적용** / **기존 설정 유지**를 선택할 수 있습니다.
 
@@ -597,7 +597,7 @@ logs/viola/
 | 삭제 로그 | `logs/viola/delete/` |
 | Biz post | `logs/viola/scen-post-logs/` (`LOG_POST_DIR`) |
 | 파이프라인 | `logs/viola/pipeline/` |
-| 토큰 데몬 | `logs/token.log` |
+| 토큰 데몬 | `logs/token_viola.log` |
 
 경로가 `env.sh`에서 바뀌었을 수 있으므로, 실제 값은 `config/env.sh`의 `LOG_*_DIR`를 확인하세요.
 

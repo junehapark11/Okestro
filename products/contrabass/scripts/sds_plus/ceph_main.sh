@@ -14,7 +14,7 @@ export CEPH_ROOT PROJECT_ROOT="$CEPH_ROOT" CEPH_MENU_DIR CEPH_SDS_CORE_DIR CEPH_
 CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 export CEPH_COMMON_DIR
 export TOKEN_ENV_FILE="$CEPH_ROOT/config/env.sh" ENV_FILE="$CEPH_ROOT/config/env.sh"
-export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-$CEPH_LIB/token_cli.sh}"
 

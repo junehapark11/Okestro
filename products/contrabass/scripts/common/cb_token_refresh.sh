@@ -14,7 +14,7 @@ _LIB="${LIB_ROOT:-}"
 if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
   _WS_LOGS="${LOG_ROOT:-$(cd "$(dirname "$(dirname "$_ROOT")")" 2>/dev/null && pwd)/logs}"
   export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$_ROOT/config/env.sh}"
-  export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_WS_LOGS/token.log}"
+  export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_WS_LOGS/token_contrabass.log}"
   export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$_WS_LOGS/token_daemon_contrabass.pid}"
 fi
 

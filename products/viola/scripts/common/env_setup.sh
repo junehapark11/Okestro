@@ -326,10 +326,10 @@ change_user_and_password() {
                         update_env_var_impl "$_tk" "" "$sdir/config/env.sh"
                     fi
                 done
-                # 상세 과정은 token.log만 — 화면에는 성공/실패 한 줄
+                # 상세 과정은 token_viola.log만 — 화면에는 성공/실패 한 줄
                 if TOKEN_QUIET=1 \
                    LOG_ROOT="$_log_root" \
-                   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_log_root/token.log}" \
+                   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_log_root/token_viola.log}" \
                    start_token_refresh_daemon 2>/dev/null; then
                     # shellcheck source=/dev/null
                     source "$sdir/config/env.sh"

@@ -75,7 +75,7 @@ cleanup_on_exit() {
 
 # Contrabass 선택 단계 실패 시에만 데몬 정리 (Cookie 모드 생략은 stop_contrabass_token_daemon에서 처리)
 _abort_contrabass_after_token_daemon() {
-    TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+    TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
     source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
     stop_contrabass_token_daemon
 }
@@ -390,7 +390,7 @@ _run_contrabass_select_wizard() {
 # 환경 설정 [2]: 토큰 데몬 기동 후 리소스 위저드만 실행 (Cookie 모드는 데몬 생략)
 _cb_run_contrabass_resource_wizard_from_env_menu() {
   source "$ENV_FILE" 2>/dev/null || true
-  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
   if ! _cb_contrabass_start_token_daemon_if_needed; then
     _cb_prompt_token_unavailable
     return 1
@@ -578,7 +578,7 @@ _run_ceph_select_wizard() {
 # 환경 설정 [2]: 토큰 데몬 기동 후 CEPH Provider 위저드
 _cb_run_ceph_resource_wizard_from_env_menu() {
   source "$ENV_FILE" 2>/dev/null || true
-  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
   if ! _cb_contrabass_start_token_daemon_if_needed; then
     _cb_prompt_token_unavailable
     return 1
@@ -614,7 +614,7 @@ _cb_run_ceph_resource_wizard_from_env_menu() {
 _run_hub_product() {
   local _subdir="$1" _main_fn="$2" _stop_fn="${3:-stop_contrabass_token_daemon}"
   source "$ENV_FILE" 2>/dev/null || true
-  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
   if ! _cb_contrabass_start_token_daemon_if_needed; then
     CONTRABASS_ENV_RETRY=true
     _cb_prompt_token_unavailable
@@ -642,7 +642,7 @@ _run_hub_product() {
     return 2
   fi
   cd "$PROJECT_ROOT"
-  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+  TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
   source "$ENV_FILE"
   if declare -f "$_stop_fn" &>/dev/null; then
     "$_stop_fn"

@@ -239,7 +239,7 @@ BootFactory 계정으로 Access Token을 발급받는 환경에서는 Bearer Tok
 ```
 
 Bearer Token 모드에서는 토큰 데몬(`token_cli.sh daemon`)을 통해 토큰을 발급하고 갱신합니다.
-토큰 관련 로그는 레포 루트 `logs/token.log`에 기록됩니다.
+토큰 관련 로그는 레포 루트 `logs/token_contrabass.log`에 기록됩니다.
 
 어떤 인증 방식을 사용해야 하는지 확실하지 않은 경우, 테스트 대상 환경 담당자에게 확인하세요.
 
@@ -1050,7 +1050,7 @@ logs/contrabass/
 | --- | --- |
 | 생성 로그 | `logs/contrabass/create/` |
 | 삭제 로그 | `logs/contrabass/delete/` |
-| 토큰 데몬 로그 | `logs/token.log` |
+| 토큰 데몬 로그 | `logs/token_contrabass.log` |
 
 CONTRABASS 메인 메뉴에서 다음 항목을 선택하여 로그를 확인할 수 있습니다.
 

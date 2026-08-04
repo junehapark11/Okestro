@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass·Viola 공용 토큰 라이브러리 (TOKEN_QUIET·TOKEN_VERBOSE 지원)
+# Contrabass·Viola 공용 토큰 라이브러리 (TOKEN_QUIET·TOKEN_VERBOSE·세션 구분 지원)
 
 # 재로드 방지
 if [[ "${LIB_TOKEN_LOADED:-}" == "true" ]]; then
@@ -79,6 +79,20 @@ token_log_verbose() {
   [[ "${TOKEN_VERBOSE:-}" == "1" ]] && token_log "$1"
 }
 
+# 세션 구분 줄 (파일에만 기록 — 화면/QUIET와 무관)
+token_log_session_start() {
+  local pid="${1:-$$}"
+  local log_file="${TOKEN_LOG_FILE:-/dev/null}"
+  [[ -z "$log_file" || "$log_file" == "/dev/null" ]] && return 0
+  mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
+  local timestamp
+  timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+  {
+    echo ""
+    echo "==== token session start ${timestamp} pid=${pid} ===="
+  } >> "$log_file"
+}
+
 token_print_starting() { token_log "🔄 토큰 데몬을 시작합니다..."; }
 token_print_stopping() { :; }
 token_print_cleanup() { :; }
@@ -93,7 +107,7 @@ token_print_daemon_stopped() {
 }
 token_print_issue_failed() {
   local _tl="${TOKEN_LOG_FILE:-}"
-  [[ -z "$_tl" || "$_tl" == "/dev/null" ]] && _tl="automation-unified/logs/token.log"
+  [[ -z "$_tl" || "$_tl" == "/dev/null" ]] && _tl="logs/token_viola.log 또는 logs/token_contrabass.log"
   token_log "❌ 토큰 발급에 실패하여 토큰 데몬을 시작할 수 없습니다."
   token_maybe_echo_stderr "❌ 토큰 데몬 시작 실패 — ${_tl} 에서 HTTP 코드·응답을 확인하세요."
 }
@@ -287,12 +301,12 @@ _kill_gracefully() {
   kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
 }
 
-# PID 파일·token.log 정리
+# PID 파일·token 로그 정리
 cleanup_token_logs() {
   local log_dir="${1:-${LOG_ROOT:-}}"
   [[ -z "$log_dir" ]] && log_dir="$(pwd)/logs"
   if [[ "${TOKEN_DELETE_TOKEN_LOG_ON_STOP:-}" == "1" ]]; then
-    local _tf="${TOKEN_LOG_FILE:-$log_dir/token.log}"
+    local _tf="${TOKEN_LOG_FILE:-}"
     if [[ -n "$_tf" && "$_tf" != "/dev/null" && -f "$_tf" ]]; then
       rm -f "$_tf" 2>/dev/null || true
     fi
@@ -405,6 +419,7 @@ start_token_daemon() {
   if [[ "${TOKEN_PROMPT_PASSWORD_IF_EMPTY:-}" == "true" ]]; then
     ensure_password_for_issue "${TOKEN_ENV_FILE:-}" || { token_print_issue_failed; return 1; }
   fi
+  token_log_session_start "$$"
   if ! TOKEN_ENV_FILE="${TOKEN_ENV_FILE}" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" \
        TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" TOKEN_REFRESH_INTERVAL="${TOKEN_REFRESH_INTERVAL:-480}" \
        bash "$cli" ensure_valid_token; then

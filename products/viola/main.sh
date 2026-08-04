@@ -26,7 +26,7 @@ SCRIPT_DIR="$PROJECT_ROOT"
 export LIB_ROOT SCRIPT_DIR
 # 토큰 공용 경로 (lib/token.sh, token_cli.sh)
 export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$PROJECT_ROOT/config/env.sh}"
-export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token.log}"
+export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_viola.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_vl.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-$LIB_ROOT/token_cli.sh}"
 export TOKEN_BEARER_MODE="true"
