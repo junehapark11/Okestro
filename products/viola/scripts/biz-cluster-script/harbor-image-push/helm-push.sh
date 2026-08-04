@@ -44,6 +44,18 @@ fi
 _LIB_UI="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/lib/ui.sh"
 [[ -f "$_LIB_UI" ]] && source "$_LIB_UI"
 unset _LIB_UI
+if ! declare -f ui_divider >/dev/null 2>&1; then
+	ui_divider() { echo "----------------------------------------"; }
+fi
+
+# 섹션 구분선 + 🔹 제목 (pipeline.sh 톤앤매너)
+_harbor_ui_section() {
+	echo ""
+	ui_divider light section
+	echo ""
+	echo -e "${CYAN:-}🔹 ${1}${NC:-}"
+	echo ""
+}
 
 HARBOR_USERNAME="${HARBOR_USERNAME:-admin}"
 HARBOR_PASSWORD="${HARBOR_PASSWORD:-Cloud1234}"
@@ -104,9 +116,7 @@ derive_harbor_url() {
 # Harbor 접속 정보 확인·수정
 confirm_or_edit_harbor_settings() {
 	[[ -n "${HARBOR_PUSH_SKIP_CONFIRM:-}" ]] && return 0
-	echo ""
-	echo -e "${CYAN:-}🔹 Harbor 접속 정보${NC:-}"
-	echo ""
+	_harbor_ui_section "Harbor 접속 정보"
 	printf '   %-12s: %s\n' "URL" "$HARBOR_REGISTRY"
 	printf '   %-12s: %s\n' "Username" "$HARBOR_USERNAME"
 	if ! [[ -t 0 ]]; then
@@ -166,9 +176,7 @@ if [[ ${#CHARTS[@]} -eq 0 ]]; then
 	exit 0
 fi
 
-echo ""
-echo -e "${CYAN:-}🔹 Harbor Push (Helm)${NC:-}"
-echo ""
+_harbor_ui_section "Harbor Push (Helm)"
 echo "   📂 대상 ${#CHARTS[@]}개"
 echo "   $DEFAULT_CHART_DIR  (project: $PROJECT_NAME)"
 echo ""

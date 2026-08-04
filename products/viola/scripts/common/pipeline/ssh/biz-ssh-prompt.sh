@@ -25,7 +25,10 @@ _pb_prompt_confirm_and_session() {
 	[[ "$show_saved" == "1" && "$mode" != "input_only" ]] && pipeline_env_print_saved_message
 	echo -e "✅ SSH 설정 : ${BIZ_SSH_USER}@${BIZ_SSH_HOST}:${BIZ_SSH_PORT}"
 	echo ""
-	[[ "$mode" != "input_only" ]] && pipeline_biz_ssh_open_session_after_settings "$control_dir" || true
+	if [[ "$mode" != "input_only" ]]; then
+		pipeline_biz_ssh_open_session_after_settings "$control_dir" || true
+		echo ""
+	fi
 }
 
 # Biz-cluster SSH 설정 요약

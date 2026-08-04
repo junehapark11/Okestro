@@ -93,9 +93,6 @@ get_scenario_post_script() {
 
 # 진행 전 확인 (y 진행 / q 취소→return 2)
 pipeline_precheck_confirm() {
-	local root="$1"
-	local remote="${BIZ_TOOL_ROOT:-$root}"
-
 	ui_divider thin
 	echo -e "${CYAN}☰ 통합 파이프라인 > 진행 전 확인${NC}"
 	ui_divider thin
@@ -103,8 +100,8 @@ pipeline_precheck_confirm() {
 	echo "   ℹ️ 아래의 기준을 충족한 뒤 진행하세요."
 	echo ""
 	echo "   1. Deploy 서버에서 Biz-cluster 서버로 SSH 접속 가능"
-	echo "   2. Deploy 서버에 자동화 툴 반입 완료 (예: ${remote})"
-	echo "   3. Deploy 서버에 Docker/Helm 이미지 반입 완료 (예: ${remote})"
+	echo "   2. Deploy 서버에 자동화 툴 반입 완료"
+	echo "   3. Deploy 서버에 Docker/Helm 이미지 반입 완료"
 	echo ""
 	ui_divider thin
 	echo -e "   ${CYAN}[y]${NC} 확인 완료 — 계속 진행"

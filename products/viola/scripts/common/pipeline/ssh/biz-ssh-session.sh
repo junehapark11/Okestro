@@ -60,7 +60,7 @@ pipeline_biz_ssh_master_open() {
 	else
 		echo -e "${GREEN:-}✅ SSH ControlMaster 연결됨 (${target}:${port})${NC:-}"
 	fi
-	echo ""
+	# 하단 빈줄은 다음 섹션(_pipeline_ui_section 선두 echo)에서 1회만 출력
 	return 0
 }
 
