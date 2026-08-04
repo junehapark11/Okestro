@@ -29,7 +29,12 @@ scenario_9_mariadb_helm_delete() {
 	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
 	local catalog_id="$CATALOG_ID"
-	local catalog_statefulset_name="$CATALOG_STATEFULSET_NAME"
+	# create 는 CATALOG_DEPLOYMENT_NAME 으로 저장 — CATALOG_STATEFULSET_NAME 폴백
+	local catalog_statefulset_name="${CATALOG_STATEFULSET_NAME:-${CATALOG_DEPLOYMENT_NAME:-}}"
+	if [[ -z "$catalog_statefulset_name" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+		catalog_statefulset_name="${RESOURCE_PREFIX_NAME}-statefulset-mariadb"
+	fi
+	export CATALOG_STATEFULSET_NAME="$catalog_statefulset_name"
 	local deploy_endpoint
 	deploy_endpoint=$(viola_catalog_deploy_helm_endpoint "$catalog_statefulset_name")
 
@@ -74,15 +79,23 @@ scenario_9_mariadb_helm_delete() {
 		[[ "$_static_ok" == true ]] && ((stage_success_count++))
 	elif [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
 		local step_name="4-1. (INT-VLA-096) StorageClass PVC 목록 조회 (GET)"
-		local pvc_body pvc_pfx
-		if pvc_body=$(viola_storageclass_pvc_list_get "$STORAGE_CLASS_NAME" "$step_name"); then
+		local pvc_body="" pvc_pfx
+		if viola_storageclass_pvc_list_get "$STORAGE_CLASS_NAME" "$step_name" pvc_body; then
 			((stage_success_count++))
 			pvc_pfx=$(storage_pvc_prefix_for_catalog_statefulset "$catalog_statefulset_name") || true
 			echo "  ℹ️  scen9 전용 PVC만 삭제합니다 (접두사: ${pvc_pfx:-ids 기준})"
-			echo "$pvc_body" | jq -r '.data[]? | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
+			if [[ -n "$pvc_pfx" ]]; then
+				echo "$pvc_body" | jq -r --arg p "$pvc_pfx" \
+					'.data[]? | select(.name != null and (.name | startswith($p))) | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
+			else
+				echo "$pvc_body" | jq -r '.data[]? | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
+			fi
 			echo ""
 			viola_delete_owned_pvcs_from_sc_body "$STORAGE_CLASS_NAME" "s9" "$pvc_body"
 			pvc_match_count=${VIOLA_SC_PVC_MATCH_COUNT:-0}
+			if [[ "$pvc_match_count" -eq 0 ]]; then
+				echo -e "  ${YELLOW}⚠️ 접두사에 맞는 PVC가 StorageClass 목록에 없습니다. kubectl 등으로 data-<sts>-* PVC 잔존 여부를 확인하세요.${NC}"
+			fi
 			stage_count=$((stage_base + pvc_match_count))
 			stage_success_count=$((stage_success_count + ${VIOLA_SC_PVC_STEP_SUCCESSES:-0}))
 		fi
@@ -108,8 +121,10 @@ scenario_9_mariadb_helm_delete() {
 		echo "📋 5. StorageClass 삭제 — 공유/외부 StorageClass(${STORAGE_CLASS_NAME:-없음})이므로 생략"
 		((stage_success_count++))
 	fi
+	vl_log_phase_sep
 
 	# 6) Job 삭제
+	vl_log_phase_header "6단계: Job 삭제"
 	viola_delete_step_tracked "6. [AT-VLA-S09-026] (INT-VLA-103) Job 삭제 (delete)" \
 		"Job" "$JOB_NAME" "/namespaces/$NAMESPACE/jobs/$JOB_NAME" "" \
 		&& ((stage_success_count++))

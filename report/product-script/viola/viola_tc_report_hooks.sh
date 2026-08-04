@@ -195,7 +195,48 @@ viola_tc_report_append_post() {
     tc_report_append_raw post "$VIOLA_TC_LOOKUP_TC_ID" "$at" "$VIOLA_TC_LOOKUP_TC_NAME" "$res" "$(tc_report__sanitize_field "$note")"
 }
 
+# ids.env·Deploy 절대경로에서 scenario_N/YYYYMMDD_HHMMSS leaf 추출 (Biz remap 용)
+viola_tc_report_leaf_from_path() {
+    local p="${1:-}"
+    [[ -n "$p" ]] || return 1
+    p="${p//\\//}"
+    if [[ "$p" =~ (scenario_[^/]+)/([0-9]{8}_[0-9]{6})(/|$) ]]; then
+        printf '%s/%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    return 1
+}
+
+# run_dir 가 이 호스트 report base 아래인지 (Deploy /mnt/c/... 등 외래 경로 거부)
+viola_tc_report_run_dir_under_base() {
+    local run_dir="${1:-}" base="${2:-}"
+    [[ -n "$run_dir" && -n "$base" ]] || return 1
+    case "$run_dir" in
+        "$base"|"$base"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# TC_REPORT_* 아티팩트 경로를 run_dir 기준으로 맞춤
+viola_tc_report__apply_run_dir_artifacts() {
+    local run_dir="${1:-}"
+    [[ -n "$run_dir" ]] || return 1
+    export TC_REPORT_RUN_DIR="$run_dir"
+    if declare -F tc_report_apply_default_artifact_paths >/dev/null 2>&1; then
+        tc_report_apply_default_artifact_paths || return 1
+    else
+        local _st
+        _st="$(basename "$run_dir")"
+        export TC_REPORT_RAW_TSV="${TC_REPORT_RAW_TSV:-$run_dir/raw_steps_${_st}.tsv}"
+        export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$run_dir/final_result_${_st}.csv}"
+        export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$run_dir/api_result_${_st}.csv}"
+        export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$run_dir/post_result_${_st}.csv}"
+    fi
+    return 0
+}
+
 # Biz 등 다른 호스트에서 post 실행 시 ids.env 의 TSV 경로가 Deploy 절대경로로만 있으면 -f 검사 실패 → post 가 CSV 에 안 쌓임.
+# Deploy 경로(/mnt/c/...)는 mkdir 하지 않고 $base/<scenario>/<stamp> 로 remap 한다.
 # $1: scenario_key — 신규 run 시 <base>/<scenario_key>/<run_id>/ (run_id 는 TC_REPORT_RUN_ID·TIMESTAMP·date)
 viola_tc_report_ensure_writable_raw_tsv() {
     local scenario_key="${1:-unknown}"
@@ -221,20 +262,39 @@ viola_tc_report_ensure_writable_raw_tsv() {
         fi
     fi
 
-    if [[ -n "${TC_REPORT_RUN_DIR:-}" ]]; then
+    # Deploy 절대경로 → 이 서버 report base 의 동일 leaf (pipeline rsync 대상)
+    local leaf="" mapped="" mapped_tsv=""
+    leaf="$(viola_tc_report_leaf_from_path "${tsv:-}")" \
+        || leaf="$(viola_tc_report_leaf_from_path "${TC_REPORT_RUN_DIR:-}")" \
+        || true
+    if [[ -n "$leaf" ]]; then
+        mapped="$base/$leaf"
+        mapped_tsv="$mapped/raw_steps_$(basename "$leaf").tsv"
+        if [[ -f "$mapped_tsv" ]]; then
+            export TC_REPORT_RAW_TSV="$mapped_tsv"
+            viola_tc_report__apply_run_dir_artifacts "$mapped" || return 1
+            return 0
+        fi
+        if [[ -d "$mapped" ]] || mkdir -p "$mapped" 2>/dev/null; then
+            if [[ -d "$mapped" ]] && { [[ -w "$mapped" ]] || [[ -w "$(dirname "$mapped")" ]]; }; then
+                # ids.env 외래 경로 폐기 후 remap
+                unset TC_REPORT_RAW_TSV TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+                viola_tc_report__apply_run_dir_artifacts "$mapped" || return 1
+                if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
+                    printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
+                    echo "   ⚠️  TC 리포트: ids.env 의 Deploy 경로 TSV 가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
+                    echo -e "       API(create) 단계가 비어 있습니다. 파이프라인에서 동일 run 폴더를 동기화한 뒤 post 를 다시 실행하세요. \n" >&2
+                fi
+                return 0
+            fi
+        fi
+    fi
+
+    # 로컬 report base 아래 run_dir 만 그대로 사용 (외래 /mnt/c/... 등은 mkdir 금지)
+    if [[ -n "${TC_REPORT_RUN_DIR:-}" ]] && viola_tc_report_run_dir_under_base "$TC_REPORT_RUN_DIR" "$base"; then
         mkdir -p "$TC_REPORT_RUN_DIR" 2>/dev/null || true
         if [[ -d "$TC_REPORT_RUN_DIR" ]] && { [[ -w "$TC_REPORT_RUN_DIR" ]] || [[ -w "$(dirname "$TC_REPORT_RUN_DIR")" ]]; }; then
-            export TC_REPORT_RUN_DIR
-            if declare -F tc_report_apply_default_artifact_paths >/dev/null 2>&1; then
-                tc_report_apply_default_artifact_paths || return 1
-            else
-                local _st
-                _st="$(basename "$TC_REPORT_RUN_DIR")"
-                export TC_REPORT_RAW_TSV="${TC_REPORT_RAW_TSV:-$TC_REPORT_RUN_DIR/raw_steps_${_st}.tsv}"
-                export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$TC_REPORT_RUN_DIR/final_result_${_st}.csv}"
-                export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$TC_REPORT_RUN_DIR/api_result_${_st}.csv}"
-                export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$TC_REPORT_RUN_DIR/post_result_${_st}.csv}"
-            fi
+            viola_tc_report__apply_run_dir_artifacts "$TC_REPORT_RUN_DIR" || return 1
             if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
                 printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
                 echo "   ⚠️  TC 리포트: ids.env 의 TSV 경로가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
@@ -254,14 +314,8 @@ viola_tc_report_ensure_writable_raw_tsv() {
 
     export TC_REPORT_RUN_DIR="$base/$scen_safe/$run_id"
     mkdir -p "$TC_REPORT_RUN_DIR" || return 1
-    if declare -F tc_report_apply_default_artifact_paths >/dev/null 2>&1; then
-        tc_report_apply_default_artifact_paths || return 1
-    else
-        export TC_REPORT_RAW_TSV="$TC_REPORT_RUN_DIR/raw_steps_${run_id}.tsv"
-        export TC_REPORT_FINAL_CSV="$TC_REPORT_RUN_DIR/final_result_${run_id}.csv"
-        export TC_REPORT_API_CSV="$TC_REPORT_RUN_DIR/api_result_${run_id}.csv"
-        export TC_REPORT_POST_CSV="$TC_REPORT_RUN_DIR/post_result_${run_id}.csv"
-    fi
+    unset TC_REPORT_RAW_TSV TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+    viola_tc_report__apply_run_dir_artifacts "$TC_REPORT_RUN_DIR" || return 1
 
     if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
         printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1

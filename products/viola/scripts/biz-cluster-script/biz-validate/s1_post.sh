@@ -5,7 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
-[[ -f "$PROJECT_ROOT/config/ids/ids.env" ]] && source "$PROJECT_ROOT/config/ids/ids.env" 2>/dev/null || true
+# ids.env 는 biz_common_post_init_tc_report → biz_common_source_ids_env 에서만 로드
+# (여기서 먼저 source 하면 파이프라인 pin TC_REPORT_* 가 Deploy 절대경로로 덮어씌워짐)
 TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen1. 기본 리소스 생성 및 배포 자동화 검증 (post-script)"
 LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"

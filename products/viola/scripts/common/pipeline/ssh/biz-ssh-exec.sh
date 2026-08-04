@@ -98,3 +98,71 @@ pipeline_biz_scp_deploy_env_sh() {
 		return 1
 	}
 }
+
+# Deploy ids.env → Biz config/ids/ids.env
+# TC_REPORT_* / VIOLA_*_REPORT_* Deploy 절대경로를 Biz report leaf 경로로 치환해
+# 구버전 s1_post(ids.env 선 source)가 /mnt/c/... 로 mkdir 하지 않게 함
+pipeline_biz_scp_deploy_ids_env() {
+	local root="$1" remote_proj="$2"
+	local ids_file r_ids remote_au remote_reports tmp_ids
+	local line key val leaf stamp rewritten=0
+
+	ids_file="${root}/config/ids/ids.env"
+	[[ -f "$ids_file" ]] || {
+		echo -e "   ${YELLOW:-}⚠️ Deploy 측 ids.env 없음 — post 는 kubectl 탐색에 의존합니다: $ids_file${NC:-}" >&2
+		return 0
+	}
+	command -v scp >/dev/null 2>&1 || {
+		echo -e "   ${RED:-}❌ scp 가 없습니다.${NC:-}" >&2
+		return 1
+	}
+
+	remote_au="${remote_proj%/products/viola}"
+	if [[ "$remote_au" == "$remote_proj" ]]; then
+		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
+		return 1
+	fi
+	remote_reports="${remote_au}/report/product-result/viola"
+
+	tmp_ids="$(mktemp "${TMPDIR:-/tmp}/viola-ids.env.XXXXXX")" || return 1
+	# shellcheck disable=SC2064
+	trap 'rm -f -- '"$tmp_ids" RETURN
+
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		if [[ "$line" =~ ^(export[[:space:]]+)(TC_REPORT_RUN_DIR|TC_REPORT_RAW_TSV|VIOLA_TC_REPORT_RAW_TSV|VIOLA_S[0-9]+_REPORT_RAW_TSV|VIOLA_ABN_REPORT_RAW_TSV)=(.*)$ ]]; then
+			key="${BASH_REMATCH[2]}"
+			val="${BASH_REMATCH[3]}"
+			val="${val#\"}"
+			val="${val%\"}"
+			val="${val#\'}"
+			val="${val%\'}"
+			leaf=""
+			if [[ "$val" =~ (scenario_[^/\\]+)/([0-9]{8}_[0-9]{6}) ]]; then
+				leaf="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+				stamp="${BASH_REMATCH[2]}"
+			fi
+			if [[ -n "$leaf" ]]; then
+				if [[ "$key" == "TC_REPORT_RUN_DIR" ]]; then
+					printf 'export %s="%s/%s"\n' "$key" "$remote_reports" "$leaf"
+				else
+					printf 'export %s="%s/%s/raw_steps_%s.tsv"\n' "$key" "$remote_reports" "$leaf" "$stamp"
+				fi
+				rewritten=1
+				continue
+			fi
+		fi
+		printf '%s\n' "$line"
+	done <"$ids_file" >"$tmp_ids"
+
+	r_ids="${remote_proj}/config/ids"
+	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_ids")" || return 1
+	_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/ids.env" || {
+		echo -e "   ${RED:-}❌ ids.env scp 실패${NC:-}" >&2
+		return 1
+	}
+	if [[ "$rewritten" -eq 1 ]]; then
+		echo -e "   ${GREEN:-}✅ ids.env → ${r_ids}/ids.env (TC 경로를 Biz report 로 변환)${NC:-}"
+	else
+		echo -e "   ${GREEN:-}✅ ids.env → ${r_ids}/ids.env${NC:-}"
+	fi
+}

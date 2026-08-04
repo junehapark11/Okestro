@@ -18,7 +18,7 @@ source "$VL_ROOT/config/env.sh"
 [[ -z "${BIZ_TOOL_ROOT:-}" ]] && { echo "❌ BIZ_TOOL_ROOT 가 비어 있습니다." >&2; exit 1; }
 
 _pb_is_viola_root() {
-  [[ -n "${1:-}" && -f "$1/main.sh" && -f "$1/scripts/common/pipeline/pipeline.sh" ]]
+  [[ -n "${1:-}" && -f "$1/main.sh" && -f "$1/scripts/common/pipeline/pipeline-lib.sh" ]]
 }
 
 # Biz 쪽 automation-unified 루트( logs 가 그 아래에 있음 )
@@ -36,7 +36,7 @@ _resolve_biz_repo_root() {
     (cd "$base/products/viola/../.." && pwd)
     return 0
   fi
-  echo "❌ Biz VIOLA 루트를 BIZ_TOOL_ROOT=$base 에서 찾지 못했습니다. (main.sh·pipeline.sh 경로 확인)" >&2
+  echo "❌ Biz VIOLA 루트를 BIZ_TOOL_ROOT=$base 에서 찾지 못했습니다. (main.sh·pipeline-lib.sh 경로 확인)" >&2
   return 1
 }
 

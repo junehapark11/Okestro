@@ -1,8 +1,13 @@
 #!/bin/bash
-# 통합 파이프라인 공통 라이브러리 (pipeline.sh 가 source)
+# 파이프라인 공통 라이브러리 (repo/repo.sh · post/post.sh 가 source)
 # env 저장·Biz SSH·아카이브 rsync·원격 unpack·TC 리포트 sync
 
+# 이중 source 방지 (main.sh 가 repo·post 모두 로드)
+[[ -n "${__VL_PIPELINE_LIB_LOADED:-}" ]] && return 0 2>/dev/null || true
+__VL_PIPELINE_LIB_LOADED=1
+
 __VL_PIPELINE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PIPELINE_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__VL_PIPELINE_LIB_DIR}/../../.." && pwd)}"
 
 # 공통 UI(lib/ui.sh) 로드
 if [[ -z "${LIB_ROOT:-}" || ! -f "${LIB_ROOT}/ui.sh" ]]; then
@@ -23,6 +28,41 @@ source "${LIB_ROOT}/ui.sh"
 _pl_reprompt_clear() {
 	sleep 1
 	printf '\033[1A\033[2K\033[1A\033[2K'
+}
+
+# repo/post 공통 alias
+_pipeline_reprompt_clear() { _pl_reprompt_clear; }
+
+# 파이프라인 세션 로그 디렉터리 (LOG_PIPELINE_DIR 절대경로 우선)
+pipeline_session_log_dir() {
+	if [[ -n "${LOG_PIPELINE_DIR:-}" && "$LOG_PIPELINE_DIR" == /* ]]; then
+		printf '%s\n' "$LOG_PIPELINE_DIR"
+		return 0
+	fi
+	local _repo_root _lr
+	_repo_root="$(cd "${PIPELINE_PROJECT_ROOT}/../.." 2>/dev/null && pwd)" || return 1
+	_lr="${LOG_ROOT:-$_repo_root/logs}"
+	[[ "$_lr" == /* ]] || _lr="$_repo_root/logs"
+	printf '%s\n' "$_lr/viola/pipeline"
+}
+
+# Enter 대기
+_pipeline_pause() {
+	read -rp "계속하려면 Enter를 누르세요. . ." _
+}
+
+# 섹션 구분선 + 🔹 제목
+_pipeline_ui_section() {
+	echo ""
+	ui_divider light section
+	echo ""
+	echo -e "${CYAN}🔹 ${1}${NC}"
+	echo ""
+}
+
+# Biz SSH ControlMaster 종료
+_pipeline_ssh_session_end() {
+	pipeline_biz_ssh_session_close 2>/dev/null || true
 }
 
 # rsync용 SSH 옵션·대상 Host 준비
@@ -252,9 +292,9 @@ source "${__VL_PIPELINE_LIB_DIR}/ssh/ssh.sh"
 
 # --- Biz 원격 unpack·경로 ---
 
-# biz-unpack.sh 경로 반환
+# biz-unpack.sh 경로 반환 (repo/)
 pipeline_biz_unpack_script_path() {
-	printf '%s/biz-unpack.sh' "${__VL_PIPELINE_LIB_DIR}"
+	printf '%s/repo/biz-unpack.sh' "${__VL_PIPELINE_LIB_DIR}"
 }
 
 # Biz 툴·검증 아카이브 원격 해제
@@ -559,8 +599,12 @@ pipeline_prompt_select_tc_report_folder() {
 
 	if [[ ${#dirs[@]} -eq 0 ]]; then
 		echo "   (하위 폴더 없음) 0 = 동기화 안 함"
-		read -r -p "   ➜ 선택 [0] > " sel || true
+		echo -e "     ${CYAN:-}[b]${NC:-} 뒤로가기\n"
+		read -r -p "   ➜ 선택 (0 / b) > " sel || true
 		sel="${sel:-0}"
+		if [[ "$sel" == "b" || "$sel" == "B" ]]; then
+			return 2
+		fi
 		if [[ "$sel" != "0" ]]; then
 			echo -e "   ${RED:-}❌ 폴더가 없습니다. create 단계 후 report/product-result/viola 를 확인하세요.${NC:-}" >&2
 			return 1
@@ -573,9 +617,13 @@ pipeline_prompt_select_tc_report_folder() {
 	for ((i = 0; i < ${#dirs[@]}; i++)); do
 		echo "     $((i + 1))) ${dirs[$i]}"
 	done
-	echo -e "     0) post script 수행 후 생성된 report를 deploy서버의 report 폴더와 result를 동기화 안 합니다. (Biz 서버 에서만 run log 생성)\n"
-	read -r -p "   ➜ 번호 > " sel || true
+	echo "     0) post script 수행 후 생성된 report를 deploy서버의 report 폴더와 result를 동기화 안 합니다. (Biz 서버 에서만 run log 생성)\n"
+	echo -e "     ${CYAN:-}[b]${NC:-} 뒤로가기\n"
+	read -r -p "   ➜ 번호 (또는 b) > " sel || true
 	sel="${sel:-0}"
+	if [[ "$sel" == "b" || "$sel" == "B" ]]; then
+		return 2
+	fi
 	if [[ "$sel" == "0" ]]; then
 		printf -v "$out_var" '%s' ""
 		return 0

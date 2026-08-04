@@ -65,8 +65,8 @@ scenario_11_csi_mariadb_delete() {
 		((stage_success_count++))
 	else
 		local step_name="7. StorageClass PVC 목록 조회 (GET)"
-		local pvc_body pvc_name_prefix
-		if pvc_body=$(viola_storageclass_pvc_list_get "$storage_class_name" "$step_name"); then
+		local pvc_body="" pvc_name_prefix
+		if viola_storageclass_pvc_list_get "$storage_class_name" "$step_name" pvc_body; then
 			((stage_success_count++))
 			echo "$pvc_body" | jq -r '.data[]? | "   · pvc=\(.name), pv=\(.persistentVolume)"' 2>/dev/null
 			pvc_name_prefix=$(storage_pvc_prefix_for_mariadb_sts "$statefulset_name") || true

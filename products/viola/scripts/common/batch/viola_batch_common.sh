@@ -62,15 +62,15 @@ viola_batch_read_wrapper_install
 
 # --- pipeline · 시나리오 메타 ---
 
-# pipeline.sh 로드
+# post/post.sh 로드 (Biz post · TC 동기화)
 viola_batch_ensure_pipeline() {
 	if declare -f pipeline_prompt_biz_ssh_settings >/dev/null 2>&1 \
 		&& declare -f pipeline_step_post_script >/dev/null 2>&1; then
 		return 0
 	fi
-	local _pl="${VL_BATCH_PROJECT_ROOT}/scripts/common/pipeline/pipeline.sh"
+	local _pl="${VL_BATCH_PROJECT_ROOT}/scripts/common/pipeline/post/post.sh"
 	[[ -f "$_pl" ]] || {
-		echo -e "${RED:-}❌ pipeline.sh 없음: ${_pl}${NC:-}" >&2
+		echo -e "${RED:-}❌ post.sh 없음: ${_pl}${NC:-}" >&2
 		return 1
 	}
 	# shellcheck disable=SC1091

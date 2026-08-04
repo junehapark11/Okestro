@@ -229,14 +229,7 @@ show_menu() {
 	echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴"
 	echo ""
 	_vl_print_test_env_info
-	echo -e "⚙️ [수행 방법]\n"
-	echo "      1) Deploy 서버: 테스트 tool·검증 이미지(tar/zip) 반입"
-	echo "      2) ./run.sh ➜ VIOLA ➜ 인증 방식 선택 ➜ 환경 설정 (Domain, Namespace 등)"
-	echo "      3) ${CYAN}[p]${NC} 통합 파이프라인 ➜ 1) Docker, Helm 이미지 ➜ Harbor push"
-	echo -e "      4) 시나리오 Create ➜  ${CYAN}[p]${NC} 통합 파이프라인 ➜ 2) API Post 검증 ➜ Delete\n"
-	echo -e "     ℹ️ ${CYAN}[b]${NC} 시나리오 별 전체 일괄 실행 ➜ 4번(create→post→delete) 연속 수행 가능\n"
 	ui_divider thin
-	echo ""
 	echo ""
 	show_test_scenarios
 	show_batch_execution
@@ -260,7 +253,7 @@ show_test_scenarios() {
 	echo ""
 	vl_menu_print_manual_scenarios_notice
 	echo ""
-	echo -e " ${CYAN}[p]${NC}  🔗 통합 파이프라인 - Docker·Helm 이미지 push & 시나리오 실행 후 Post 검증"
+	echo -e " ${CYAN}[r]${NC}  Docker·Helm 이미지 push - 반드시 시나리오 수행 전 실행해주세요."
 	echo ""
 	echo -e " ${CYAN}[1]${NC}  $(vl_menu_scenario_title 1)"
 	echo -e " ${CYAN}[2]${NC}  $(vl_menu_scenario_title 2)"
@@ -273,6 +266,8 @@ show_test_scenarios() {
 	echo -e " ${CYAN}[11]${NC} $(vl_menu_scenario_title 11)"
 	echo ""
 	echo -e " ${CYAN}[abn]${NC} $(vl_menu_scenario_title abn)"
+	echo ""
+	echo -e " ${CYAN}[p]${NC}  Scenario Post 검증 - 시나리오 별 Create 후 실행해주세요."
 	echo ""
 }
 
@@ -406,17 +401,25 @@ menu_loop() {
 		echo ""
 		choice="$(_vl_menu_normalize_input "$choice")"
 		choice="${choice,,}"
-		if [[ ! "$choice" =~ ^(0|p|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, p, abn, b, 100–103)를 입력해 주세요.${NC}"
+		if [[ ! "$choice" =~ ^(0|p|r|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, r, p, abn, b, 100–103)를 입력해 주세요.${NC}"
 			sleep 1
 			continue
 		fi
 		case "$choice" in
-			p)
-				if declare -f run_pipeline_wizard >/dev/null 2>&1; then
-					run_pipeline_wizard
+			r)
+				if declare -f run_repo_wizard >/dev/null 2>&1; then
+					run_repo_wizard
 				else
-					echo -e "${RED}❌ 통합 파이프라인을 로드할 수 없습니다. scripts/common/pipeline/pipeline.sh 를 확인하세요.${NC}"
+					echo -e "${RED}❌ Docker·Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요.${NC}"
+					read -rp "계속하려면 Enter..." _
+				fi
+				;;
+			p)
+				if declare -f run_post_wizard >/dev/null 2>&1; then
+					run_post_wizard
+				else
+					echo -e "${RED}❌ Post 검증을 로드할 수 없습니다. scripts/common/pipeline/post/post.sh 를 확인하세요.${NC}"
 					read -rp "계속하려면 Enter..." _
 				fi
 				;;

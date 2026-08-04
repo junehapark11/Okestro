@@ -114,10 +114,16 @@ if [[ -f "$SCRIPT_DIR/scripts/common/menu.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/menu.sh"
 fi
 
-## 통합 파이프라인 (메뉴 [p] run_pipeline_wizard)
-if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh" ]]; then
+## Docker·Helm 이미지 Push (메뉴 [r] run_repo_wizard)
+if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/repo/repo.sh" ]]; then
     # shellcheck disable=SC1091
-    source "$SCRIPT_DIR/scripts/common/pipeline/pipeline.sh"
+    source "$SCRIPT_DIR/scripts/common/pipeline/repo/repo.sh"
+fi
+
+## 시나리오 실행 후 Post 검증 (메뉴 [p] run_post_wizard)
+if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/post/post.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$SCRIPT_DIR/scripts/common/pipeline/post/post.sh"
 fi
 
 ## 일괄 실행 (메뉴 [b])

@@ -500,7 +500,13 @@ storageclass_fetch_pvcs() {
 }
 
 storage_pvc_prefix_for_catalog_statefulset() {
-    local sts_name="${1:-${CATALOG_STATEFULSET_NAME:-}}"
+    local sts_name="${1:-}"
+    if [[ -z "$sts_name" ]]; then
+        sts_name="${CATALOG_STATEFULSET_NAME:-${CATALOG_DEPLOYMENT_NAME:-}}"
+    fi
+    if [[ -z "$sts_name" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+        sts_name="${RESOURCE_PREFIX_NAME}-statefulset-mariadb"
+    fi
     [[ -z "$sts_name" ]] && return 1
     echo "data-${sts_name}-"
 }
@@ -538,11 +544,14 @@ storage_pvc_is_owned_from_ids() {
 
     case "$scenario" in
         s9)
+            # 접두사(data-<catalog-sts>-)를 알면 해당 run PVC만 삭제 — 이전 실행분·타 SC PVC 제외
             local _pfx
-            _pfx=$(storage_pvc_prefix_for_catalog_statefulset "${CATALOG_STATEFULSET_NAME:-}") || true
-            if [[ -n "$_pfx" ]] && storage_pvc_is_owned "$pvc_name" "$_pfx" ""; then
-                return 0
+            _pfx=$(storage_pvc_prefix_for_catalog_statefulset) || true
+            if [[ -n "$_pfx" ]]; then
+                storage_pvc_is_owned "$pvc_name" "$_pfx" "" && return 0
+                return 1
             fi
+            # 접두사 미확정 시에만 광역 폴백 (전체 잔여 정리 등)
             if storage_pvc_is_owned "$pvc_name" "" "" "-s9-"; then
                 return 0
             fi
@@ -651,27 +660,32 @@ viola_delete_owned_pvcs_from_sc_body() {
     done < <(echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null)
 }
 
-# StorageClass PVC 목록 GET + step 기록. 성공 시 본문을 stdout
+# StorageClass PVC 목록 GET + step 기록. 성공 시 본문을 nameref($3)에 저장
+# ※ stdout 로그(📋/✅)가 섞이지 않도록 command substitution 사용 금지
+# ※ nameref 대상과 내부 지역변수 이름을 다르게 유지 (충돌 시 호출측 미갱신)
 viola_storageclass_pvc_list_get() {
     local storage_class_name="$1"
     local step_name="$2"
+    local -n _pvc_body_out="$3"
+
     ((step_count++))
     vl_log_step_begin "$step_name"
     local pvc_list_resp
     pvc_list_resp=$(storageclass_fetch_pvcs "$storage_class_name" "$step_name")
     parse_api_response "$pvc_list_resp"
     local pvc_http="$API_PARSE_HTTP_CODE"
-    local pvc_body="$API_PARSE_RESPONSE_BODY"
-    if _viola_api_response_ok "$pvc_http" "$pvc_body"; then
+    local _sc_pvc_json="$API_PARSE_RESPONSE_BODY"
+    if _viola_api_response_ok "$pvc_http" "$_sc_pvc_json"; then
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$pvc_http" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         vl_log_delete_step_pass "$step_name"
         ((success_count++))
-        echo "$pvc_body"
+        _pvc_body_out="$_sc_pvc_json"
         return 0
     fi
-    record_failure "$step_name" "$pvc_http" "$pvc_body"
-    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pvc_http" "$pvc_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-    vl_log_delete_step_fail "$step_name" "$pvc_http" "$pvc_body"
+    record_failure "$step_name" "$pvc_http" "$_sc_pvc_json"
+    record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$pvc_http" "$_sc_pvc_json" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+    vl_log_delete_step_fail "$step_name" "$pvc_http" "$_sc_pvc_json"
     ((failure_count++))
+    _pvc_body_out=""
     return 1
 }

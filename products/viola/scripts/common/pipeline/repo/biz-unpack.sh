@@ -6,10 +6,10 @@ set -euo pipefail
 
 # --- 공통 ---
 
-# VIOLA 툴 루트 여부 (main.sh + pipeline.sh)
+# VIOLA 툴 루트 여부 (main.sh + pipeline-lib.sh)
 _pb_is_viola_tool_root() {
 	local dir="${1:-}"
-	[[ -n "$dir" && -d "$dir" && -f "$dir/main.sh" && -f "$dir/scripts/common/pipeline/pipeline.sh" ]]
+	[[ -n "$dir" && -d "$dir" && -f "$dir/main.sh" && -f "$dir/scripts/common/pipeline/pipeline-lib.sh" ]]
 }
 
 # TOOL_ROOT → VIOLA 프로젝트 루트
@@ -65,7 +65,7 @@ _pb_resolve_project_root() {
 		echo "$found"
 		return 0
 	fi
-	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·pipeline.sh, 또는 config/images/docker·helm)" >&2
+	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·pipeline-lib.sh, 또는 config/images/docker·helm)" >&2
 	return 1
 }
 

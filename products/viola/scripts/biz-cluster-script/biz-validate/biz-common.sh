@@ -15,9 +15,30 @@ biz_common_ensure_ui() {
 }
 
 biz_common_source_ids_env() {
+  # 파이프라인이 export 한 TC run 경로(Biz 로컬)를 ids.env 의 Deploy 절대경로가 덮어쓰지 않게 보존
+  local _pin_run="${TC_REPORT_RUN_DIR:-}"
+  local _pin_tsv="${TC_REPORT_RAW_TSV:-}"
+  local _pin_final="${TC_REPORT_FINAL_CSV:-}"
+  local _pin_api="${TC_REPORT_API_CSV:-}"
+  local _pin_post="${TC_REPORT_POST_CSV:-}"
+  local _pinned=0
+  if [[ -n "$_pin_tsv" && -f "$_pin_tsv" ]]; then
+    _pinned=1
+  elif [[ -n "$_pin_run" && -d "$_pin_run" ]]; then
+    _pinned=1
+  fi
+
   if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
     # shellcheck source=/dev/null
     source "$PROJECT_ROOT/config/ids/ids.env"
+  fi
+
+  if [[ "$_pinned" -eq 1 ]]; then
+    [[ -n "$_pin_run" ]] && export TC_REPORT_RUN_DIR="$_pin_run"
+    [[ -n "$_pin_tsv" ]] && export TC_REPORT_RAW_TSV="$_pin_tsv"
+    [[ -n "$_pin_final" ]] && export TC_REPORT_FINAL_CSV="$_pin_final"
+    [[ -n "$_pin_api" ]] && export TC_REPORT_API_CSV="$_pin_api"
+    [[ -n "$_pin_post" ]] && export TC_REPORT_POST_CSV="$_pin_post"
   fi
 }
 
