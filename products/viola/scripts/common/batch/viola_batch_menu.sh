@@ -96,10 +96,15 @@ viola_batch_show_requirements_header() {
 		fi
 		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 일괄 실행"
 		echo ""
-		echo "📌 테스트 환경 정보"
-		echo "  • DOMAIN      : ${DOMAIN:-}"
-		echo "  • NAMESPACE   : ${NAMESPACE:-}"
-		echo ""
+		if declare -f _vl_print_test_env_info >/dev/null 2>&1; then
+			_vl_print_test_env_info
+		else
+			echo "📌 테스트 환경 정보"
+			echo "  • DOMAIN      : ${DOMAIN:-}"
+			echo "  • CLUSTER     : ${X_PROVIDER_NAME:-}"
+			echo "  • NAMESPACE   : ${NAMESPACE:-}"
+			echo ""
+		fi
 	fi
 }
 

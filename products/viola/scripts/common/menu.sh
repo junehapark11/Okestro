@@ -188,7 +188,28 @@ _vl_fetch_solution_version_string() {
 		fi
 	fi
 	[[ -z "$v" ]] && v="(조회 실패)"
+	# Contrabass 메뉴와 동일하게 표시용 v 접두
+	if [[ "$v" != "(조회 실패)" && "$v" != v* ]]; then
+		v="v${v}"
+	fi
 	printf '%s' "$v"
+}
+
+# 테스트 환경 정보 블록 (메인·시나리오·일괄 공통)
+_vl_print_test_env_info() {
+	local _vl_sv _cluster
+	_vl_sv="$(_vl_fetch_solution_version_string)"
+	_cluster="${X_PROVIDER_NAME:-}"
+	echo "📌 테스트 환경 정보"
+	printf '  • %-11s : ' "VERSION"
+	echo -e "${PURPLE}${_vl_sv}${NC}"
+	printf '  • %-11s : ' "DOMAIN"
+	echo -e "${PURPLE}${DOMAIN:-}${NC}"
+	printf '  • %-11s : ' "CLUSTER"
+	echo -e "${PURPLE}${_cluster}${NC}"
+	printf '  • %-11s : ' "NAMESPACE"
+	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
+	echo ""
 }
 
 # 자동 시나리오 진입
@@ -205,18 +226,9 @@ _vl_menu_enter_scenario() {
 show_menu() {
 	clear
 	declare -f print_header &>/dev/null 2>&1 && print_header
-	local _vl_sv
-	_vl_sv="$(_vl_fetch_solution_version_string)"
 	echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴"
 	echo ""
-	echo "📌 테스트 환경 정보"
-	printf '  • %-11s : ' "VERSION"
-	echo -e "${PURPLE}${_vl_sv}${NC}"
-	printf '  • %-11s : ' "DOMAIN"
-	echo -e "${PURPLE}${DOMAIN:-}${NC}"
-	printf '  • %-11s : ' "NAMESPACE"
-	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
-	echo ""
+	_vl_print_test_env_info
 	echo -e "⚙️ [수행 방법]\n"
 	echo "      1) Deploy 서버: 테스트 tool·검증 이미지(tar/zip) 반입"
 	echo "      2) ./run.sh ➜ VIOLA ➜ 인증 방식 선택 ➜ 환경 설정 (Domain, Namespace 등)"
@@ -288,10 +300,7 @@ scen_header() {
 		declare -f print_header &>/dev/null 2>&1 && print_header
 		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 시나리오 실행"
 		echo ""
-		echo "📌 테스트 환경 정보"
-		echo "  • DOMAIN      : ${DOMAIN:-}"
-		echo "  • NAMESPACE   : ${NAMESPACE:-}"
-		echo ""
+		_vl_print_test_env_info
 		echo -e "🎯 선택한 시나리오:"
 		echo -e "  ${PURPLE}${scenario_name:-?}${NC}"
 		echo ""

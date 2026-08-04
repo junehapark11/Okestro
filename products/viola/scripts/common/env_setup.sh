@@ -1,7 +1,8 @@
 #!/bin/bash
-# Viola K8s API 자동화 — 순차 입력 마법사 (config/env.sh 반영)
+# Viola 환경변수 순차 마법사 — config/env.sh 반영
 
-# PROJECT_ROOT / SCRIPT_DIR (미설정 시 이 스크립트 기준으로 보정)
+# --- 경로 ---
+
 if [[ -z "${PROJECT_ROOT:-}" ]]; then
     _BOOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     export PROJECT_ROOT="$(cd "${_BOOT_DIR}/../.." && pwd)"
@@ -10,9 +11,20 @@ fi
 SCRIPT_DIR="${SCRIPT_DIR:-$PROJECT_ROOT}"
 export SCRIPT_DIR
 
-# --- 마법사 공통 UI (단계 입력 전 안내) ---
+# --- 마법사 UI ---
 
-# [Enter]/입력/[b]/[q] 안내 출력
+# 화면 clear·스크롤백 정리
+_vl_env_wizard_clear() {
+    clear 2>/dev/null || true
+    printf '\033[3J\033[H\033[2J' 2>/dev/null || true
+}
+
+# 공통 헤더 출력
+_vl_env_print_header() {
+    declare -f print_header &>/dev/null 2>&1 && print_header
+}
+
+# 단계 입력 옵션 안내
 _print_step_options() {
     echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지
       ${CYAN}[입력]${NC}: 새값 변경
@@ -20,7 +32,7 @@ _print_step_options() {
       ${CYAN}[q]${NC}: 취소"
 }
 
-# 옵션 안내 + "VIOLA 환경변수를 설정합니다" 배너 (완료 전용 요약 화면에서는 미호출)
+# 단계 옵션·배너 안내
 _print_env_wizard_preamble() {
     _print_step_options
     echo ""
@@ -28,7 +40,7 @@ _print_env_wizard_preamble() {
     echo ""
 }
 
-# 단계 입력 메타키: b→2(이전), q→3(취소), 그 외→0. (DOMAIN 입력은 $? 직접 저장 권장)
+# 단계 입력 메타키 (b=이전, q=취소)
 _step_input_handle() {
     local input="${1:-}"
     [[ "$input" == "b" || "$input" == "B" ]] && return 2
@@ -36,34 +48,9 @@ _step_input_handle() {
     return 0
 }
 
-# preview_secret 미로드 시 동일 축약 규칙(SECRET_PREVIEW_*)
-_secret_preview_trunc() {
-    local s="${1:-}"
-    if [[ -z "$s" ]]; then
-        echo "(empty)"
-        return
-    fi
-    local h="${SECRET_PREVIEW_HEAD_LEN:-35}"
-    local t="${SECRET_PREVIEW_TAIL_LEN:-35}"
-    [[ "$h" =~ ^[0-9]+$ ]] && (( h >= 1 )) || h=35
-    [[ "$t" =~ ^[0-9]+$ ]] && (( t >= 1 )) || t=35
-    local len=${#s}
-    local max=$(( h + 3 + t ))
-    if (( len <= max )); then
-        printf '%s' "$s"
-    else
-        printf '%s' "${s:0:$h}...${s: -$t}"
-    fi
-}
-
-# 토큰/비밀 한 줄 표시 — 있으면 preview_secret, 없으면 _secret_preview_trunc
+# 비밀값 한 줄 미리보기
 _secret_preview_line() {
-    local s="$1"
-    if declare -f preview_secret >/dev/null 2>&1; then
-        preview_secret "$s"
-    else
-        _secret_preview_trunc "$s"
-    fi
+    preview_secret "$1"
 }
 
 # env.sh 저장 완료 안내
@@ -71,14 +58,15 @@ _print_env_saved_message() {
     echo -e "\n${GREEN}✅ 설정이 config/env.sh 파일에 저장되었습니다.${NC}"
 }
 
-# $1=항목명(조사 포함), $2=추가 문구(옵션)
+# 현재값 유지 안내
 _print_keep_message() {
     local label="$1"
     local suffix="${2:-}"
     echo -e "\n${GREEN}✅ 현재 ${label} 유지합니다.${suffix}${NC}"
 }
 
-# DOMAIN 입력값 검사: http(s) 스킴·비어 있지 않은 호스트 (경로 접미는 change_domain에서 보정)
+
+# DOMAIN 입력 형식 검사
 is_valid_viola_domain_input() {
     local d="$1"
     [[ -z "$d" ]] && return 1
@@ -93,15 +81,13 @@ is_valid_viola_domain_input() {
     return 0
 }
 
-# DOMAIN 단계 화면 전체 재출력. $1=sdir, $2=total_steps (검증 실패 후 재입력용)
+# DOMAIN 단계 화면 재출력
 _vl_redraw_domain_wizard_screen() {
     local sdir="$1"
     local total_steps="${2:-}"
     [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
-    clear
-    if declare -f print_header &>/dev/null 2>&1; then
-        print_header
-    fi
+    _vl_env_wizard_clear
+    _vl_env_print_header
     _print_current_env_block
     _print_env_wizard_preamble
     if [[ -n "$total_steps" ]]; then
@@ -114,10 +100,72 @@ _vl_redraw_domain_wizard_screen() {
     echo ""
 }
 
-# --- 마법사 단계별 change_* (인자: $1=sdir 프로젝트 루트) ---
+# --- env 저장 ---
 
-# DOMAIN 입력·검증·env 반영·선택적 /etc/hosts. $2=total_steps(재그리기용)
-# 반환: 0 완료/유지, 2 이전(첫 단계 b → 호출측), 3 취소
+# env.sh export 갱신·추가
+_vl_env_upsert() {
+    local key="$1" value="$2" env_file="$3"
+    if grep -qE "^[[:space:]]*export[[:space:]]+${key}=" "$env_file"; then
+        update_env_var_impl "$key" "$value" "$env_file"
+    else
+        echo "export ${key}=\"$value\"" >> "$env_file"
+    fi
+}
+
+# vl_http.sh 로드
+_vl_env_ensure_http() {
+    local sdir="$1"
+    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+        echo -e "${RED}❌ vl_http.sh 없음${NC}"
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        echo -e "${RED}❌ jq 없음${NC}"
+        return 1
+    fi
+    local __pr_mark="${PROJECT_ROOT+x}"
+    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
+    export PROJECT_ROOT="$sdir"
+    # shellcheck source=/dev/null
+    source "$sdir/scripts/common/vl_http.sh"
+    if [[ -n "$__pr_mark" ]]; then
+        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
+    else
+        unset PROJECT_ROOT
+    fi
+    if [[ "$ENVIRONMENT" == "Auth" ]]; then
+        export BEARER_TOKEN=""
+    fi
+    return 0
+}
+
+# NAMESPACE env.sh 저장
+_vl_env_save_namespace() {
+    local sdir="$1"
+    local ns="$2"
+    export NAMESPACE="$ns"
+    update_env_var_impl "NAMESPACE" "$ns" "$sdir/config/env.sh"
+    echo -e "\n${GREEN}✅ NAMESPACE가 저장되었습니다:${NC} $NAMESPACE"
+    _print_env_saved_message
+    log_execution "NAMESPACE 설정" "NAMESPACE=$ns"
+    source "$sdir/config/env.sh"
+}
+
+# X_PROVIDER_* env.sh 저장
+_vl_env_save_provider() {
+    local sdir="$1"
+    local pid="$2"
+    local pname="$3"
+
+    export X_PROVIDER_ID="$pid"
+    update_env_var_impl "X_PROVIDER_ID" "$pid" "$sdir/config/env.sh"
+    export X_PROVIDER_NAME="$pname"
+    _vl_env_upsert "X_PROVIDER_NAME" "$pname" "$sdir/config/env.sh"
+}
+
+# --- 마법사 단계 ---
+
+# DOMAIN 변경·검증·hosts 선택 반영
 change_domain() {
     local sdir="$1"
     local total_steps="${2:-}"
@@ -204,8 +252,7 @@ change_domain() {
     sleep 3
 }
 
-# USER_ID/USER_EMAIL(및 Bearer 시 PASSWORD)·선택 시 my-page 등으로 프로필 동기화
-# 반환: _step_input_handle 동일 (2 이전, 3 취소)
+# USER_ID/EMAIL·PASSWORD·프로필 동기화
 change_user_and_password() {
     local sdir="$1"
     if [[ "$ENVIRONMENT" == "Bearer" ]]; then
@@ -229,7 +276,7 @@ change_user_and_password() {
     else
         user_typed_new_value=1
     fi
-    
+
     if [[ "$user_typed_new_value" -eq 1 ]]; then
         if [[ "$ENVIRONMENT" == "Bearer" ]]; then
             export USER_ID="$new_user_input"
@@ -248,28 +295,50 @@ change_user_and_password() {
         source "$sdir/config/env.sh"
         if [[ "$ENVIRONMENT" == "Bearer" ]]; then
             echo ""
-            printf '현재 PASSWORD: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$PASSWORD")" "${NC}"
+            echo -e "${YELLOW}⚠️ USER_ID가 변경되면 새 계정에 맞는 PASSWORD 입력이 필요합니다.${NC}"
             echo ""
             echo "   >> [참고] 개발자 도구 켠 상태 > 로그인 > Network > issue API > Payload > password 값"
             echo ""
-            read -r -p "   ✏️ 새로운 PASSWORD 입력 > " new_password
-            if [[ -n "$new_password" ]]; then
-                export PASSWORD="$new_password"
-                if grep -q '^export PASSWORD=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "PASSWORD" "$new_password" "$sdir/config/env.sh"
-                else
-                    echo "export PASSWORD=\"$new_password\"" >> "$sdir/config/env.sh"
+            local new_password=""
+            while true; do
+                read -r -p "   ✏️ 새로운 PASSWORD 입력 (필수) > " new_password
+                _step_input_handle "$new_password" || return $?
+                if [[ -n "$new_password" ]]; then
+                    break
                 fi
-                echo -e "\n${GREEN}✅ PASSWORD가 변경되었습니다.${NC} : $new_password"
-                log_execution "PASSWORD 변경" "PASSWORD 변경 완료"
-                echo ""
-                echo -e "\n${BLUE}🔑 Bearer 토큰 발급 시도 중...${NC}"
-                sleep 2
-                if declare -f start_token_refresh_daemon >/dev/null 2>&1; then
-                    LOG_ROOT="${LOG_ROOT:-$(cd "${PROJECT_ROOT:-$sdir}/../.." 2>/dev/null && pwd)/logs}" start_token_refresh_daemon
+                # 오류·직전 프롬프트 줄만 지우고 재입력 (스크롤 누적 방지)
+                echo -e "${YELLOW}   ⚠️ PASSWORD는 필수입니다. 새 PASSWORD를 입력하세요.${NC}"
+                sleep 1
+                printf '\033[1A\033[2K\033[1A\033[2K'
+            done
+            export PASSWORD="$new_password"
+            _vl_env_upsert "PASSWORD" "$new_password" "$sdir/config/env.sh"
+            echo -e "\n${GREEN}✅ PASSWORD가 변경되었습니다.${NC} : $new_password"
+            log_execution "PASSWORD 변경" "PASSWORD 변경 완료"
+            echo ""
+            if declare -f start_token_refresh_daemon >/dev/null 2>&1; then
+                local _log_root="${LOG_ROOT:-$(cd "${PROJECT_ROOT:-$sdir}/../.." 2>/dev/null && pwd)/logs}"
+                local _tk
+                # 이전 계정 토큰으로 refresh하지 않도록 비움 → 새 USER_ID/PASSWORD로 발급
+                for _tk in ACCESS_TOKEN REFRESH_TOKEN BEARER_TOKEN; do
+                    unset "$_tk"
+                    if grep -qE "^[[:space:]]*export[[:space:]]+${_tk}=" "$sdir/config/env.sh" 2>/dev/null; then
+                        update_env_var_impl "$_tk" "" "$sdir/config/env.sh"
+                    fi
+                done
+                # 상세 과정은 token.log만 — 화면에는 성공/실패 한 줄
+                if TOKEN_QUIET=1 \
+                   LOG_ROOT="$_log_root" \
+                   TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_log_root/token.log}" \
+                   start_token_refresh_daemon 2>/dev/null; then
+                    # shellcheck source=/dev/null
+                    source "$sdir/config/env.sh"
+                    echo -e "${GREEN}✅ ACCESS_TOKEN이 발급되었습니다.${NC}"
                 else
-                    echo -e "${RED}❌ lib/token.sh를 로드해주세요.${NC}"
+                    echo -e "${RED}❌ Bearer 토큰 발급에 실패했습니다. USER_ID/PASSWORD를 확인하세요.${NC}"
                 fi
+            else
+                echo -e "${RED}❌ lib/token.sh를 로드해주세요.${NC}"
             fi
         fi
     else
@@ -303,10 +372,10 @@ change_user_and_password() {
             export ACCESS_TOKEN=""
             export BEARER_TOKEN=""
         fi
-        # 사용자 정보 API 호출 시에만 TOKEN_ENV_FILE 해제(DOMAIN 일시 전환과 token 경로 충돌 방지)
         local __saved_TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-}"
         unset TOKEN_ENV_FILE
-        local resp=$(api_get_with_status "$query_args" "7-1. 사용자 정보 조회 (get)")
+        local resp
+        resp=$(api_get_with_status "$query_args" "7-1. 사용자 정보 조회 (get)")
         [[ -n "$__saved_TOKEN_ENV_FILE" ]] && export TOKEN_ENV_FILE="$__saved_TOKEN_ENV_FILE"
         parse_api_response "$resp"
         if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$API_PARSE_RESPONSE_BODY" | jq -e . >/dev/null 2>&1; then
@@ -321,36 +390,29 @@ change_user_and_password() {
                 found_username=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.data.username // .data.userName // .username // .userName // .name // empty')
             fi
             if [[ -n "$found_user_id" ]]; then
-                export USER_ID="$found_user_id"
-                if grep -q '^export USER_ID=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "USER_ID" "$found_user_id" "$sdir/config/env.sh"
+                if [[ "$ENVIRONMENT" == "Bearer" && "$user_typed_new_value" -eq 1 && "$found_user_id" != "${USER_ID:-}" ]]; then
+                    echo -e "${YELLOW}ℹ️ my-page USER_ID(${found_user_id}) ≠ 입력값(${USER_ID}) — 입력값을 유지합니다.${NC}"
+                    echo -e "   ${LIGHT_GRAY:-}(토큰이 새 계정으로 갱신되지 않았을 수 있습니다. PASSWORD를 확인하세요)${NC}"
                 else
-                    echo "export USER_ID=\"$found_user_id\"" >> "$sdir/config/env.sh"
+                    export USER_ID="$found_user_id"
+                    _vl_env_upsert "USER_ID" "$found_user_id" "$sdir/config/env.sh"
+                    echo -e "${GREEN}✅ USER_ID가 자동 설정되었습니다:${NC} $USER_ID"
                 fi
-                echo -e "\n${GREEN}✅ USER_ID가 자동 설정되었습니다:${NC} $USER_ID"
             fi
             if [[ -n "$found_user_email" ]]; then
                 export USER_EMAIL="$found_user_email"
                 update_env_var_impl "USER_EMAIL" "$found_user_email" "$sdir/config/env.sh"
-                echo -e "\n${GREEN}✅ USER_EMAIL이 응답값으로 갱신되었습니다:${NC} $USER_EMAIL"
+                echo -e "${GREEN}✅ USER_EMAIL이 응답값으로 갱신되었습니다:${NC} $USER_EMAIL"
             fi
             if [[ -n "$found_provider_id" ]]; then
                 export USER_PROVIDER_ID="$found_provider_id"
-                if grep -q '^export USER_PROVIDER_ID=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "USER_PROVIDER_ID" "$found_provider_id" "$sdir/config/env.sh"
-                else
-                    echo "export USER_PROVIDER_ID=\"$found_provider_id\"" >> "$sdir/config/env.sh"
-                fi
-                echo -e "\n${GREEN}✅ USER_PROVIDER_ID가 자동 설정되었습니다:${NC} $USER_PROVIDER_ID"
+                _vl_env_upsert "USER_PROVIDER_ID" "$found_provider_id" "$sdir/config/env.sh"
+                echo -e "${GREEN}✅ USER_PROVIDER_ID가 자동 설정되었습니다:${NC} $USER_PROVIDER_ID"
             fi
             if [[ -n "$found_username" ]]; then
                 export USER_NAME="$found_username"
-                if grep -q '^export USER_NAME=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "USER_NAME" "$found_username" "$sdir/config/env.sh"
-                else
-                    echo "export USERNAME=\"$found_username\"" >> "$sdir/config/env.sh"
-                fi
-                echo -e "\n${GREEN}✅ USER_NAME이 자동 설정되었습니다:${NC} $USER_NAME"
+                _vl_env_upsert "USER_NAME" "$found_username" "$sdir/config/env.sh"
+                echo -e "${GREEN}✅ USER_NAME이 자동 설정되었습니다:${NC} $USER_NAME"
             fi
         else
             echo -e "${YELLOW}⚠️ 사용자 정보 조회 실패(HTTP $API_PARSE_HTTP_CODE).${NC}"
@@ -367,47 +429,7 @@ change_user_and_password() {
     sleep 5
 }
 
-# vl_http.sh 로드 (Auth면 BEARER_TOKEN 비움). 실패 시 1
-_vl_env_ensure_http() {
-    local sdir="$1"
-    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
-        echo -e "${RED}❌ vl_http.sh 없음${NC}"
-        return 1
-    fi
-    if ! command -v jq >/dev/null 2>&1; then
-        echo -e "${RED}❌ jq 없음${NC}"
-        return 1
-    fi
-    local __pr_mark="${PROJECT_ROOT+x}"
-    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
-    export PROJECT_ROOT="$sdir"
-    # shellcheck source=/dev/null
-    source "$sdir/scripts/common/vl_http.sh"
-    if [[ -n "$__pr_mark" ]]; then
-        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
-    else
-        unset PROJECT_ROOT
-    fi
-    if [[ "$ENVIRONMENT" == "Auth" ]]; then
-        export BEARER_TOKEN=""
-    fi
-    return 0
-}
-
-# NAMESPACE 값을 env.sh 에 저장
-_vl_env_save_namespace() {
-    local sdir="$1"
-    local ns="$2"
-    local note="${3:-}"
-    export NAMESPACE="$ns"
-    update_env_var_impl "NAMESPACE" "$ns" "$sdir/config/env.sh"
-    echo -e "\n${GREEN}✅ NAMESPACE가 저장되었습니다:${NC} $NAMESPACE${note:+ ($note)}"
-    _print_env_saved_message
-    log_execution "NAMESPACE 설정" "NAMESPACE=$ns${note:+ ($note)}"
-    source "$sdir/config/env.sh"
-}
-
-# POST /namespaces 생성 → GET 단건 확인 → 저장
+# NAMESPACE 생성 후 확인·저장
 _change_namespace_create() {
     local sdir="$1"
 
@@ -487,7 +509,7 @@ _change_namespace_create() {
         echo -e "   ${GREEN}✅ NAMESPACE GET 확인 성공${NC}"
         echo -e "   • name:         ${LIGHT_MAGENTA}${ns_name:-$new_namespace}${NC}"
         echo -e "   • status.phase: ${LIGHT_MAGENTA}${ns_phase:-"(unknown)"}${NC}"
-        _vl_env_save_namespace "$sdir" "$new_namespace" "생성"
+        _vl_env_save_namespace "$sdir" "$new_namespace"
     else
         echo -e "   ${RED}❌ NAMESPACE GET 확인 실패 (HTTP ${get_code:-?})${NC}"
         printf '%s\n' "$get_body" | head -c 300
@@ -497,7 +519,7 @@ _change_namespace_create() {
     return 0
 }
 
-# GET /multi-cluster/namespaces 목록 → 선택 → 저장
+# NAMESPACE 목록 선택·저장
 _change_namespace_select_from_list() {
     local sdir="$1"
 
@@ -531,7 +553,6 @@ _change_namespace_select_from_list() {
         IFS=$'\x1f' read -r nname nphase <<< "$rec"
         [[ -z "$nname" || "$nname" == "-" || "$nname" == "null" ]] && continue
         [[ "$nphase" == "null" || -z "$nphase" ]] && nphase="-"
-        # status 가 JSON object 문자열로 들어온 경우 방지
         [[ "$nphase" == \{* ]] && nphase="-"
         ns_names+=("$nname")
         ns_phases+=("$nphase")
@@ -562,11 +583,7 @@ _change_namespace_select_from_list() {
     ' 2>/dev/null)
 
     if [[ ${#ns_names[@]} -eq 0 ]]; then
-        echo -e "${YELLOW}⚠️ 조회된 NAMESPACE가 없습니다. 새로 생성(1)을 선택하세요.${NC}"
-        local _dtype _dlen
-        _dtype=$(printf '%s' "$body" | tr -d '\r' | jq -r '.data | type' 2>/dev/null)
-        _dlen=$(printf '%s' "$body" | tr -d '\r' | jq -r 'if (.data|type)=="array" then (.data|length) elif (.data|type)=="object" then (.data|keys|length) else 0 end' 2>/dev/null)
-        echo -e "   ${CYAN}[debug]${NC} .data type=${_dtype:-?} keys/len=${_dlen:-?}"
+        echo -e "${YELLOW}⚠️ 조회된 NAMESPACE가 없습니다. [1] 새로 생성을 선택하세요.${NC}"
         return 0
     fi
 
@@ -598,138 +615,111 @@ _change_namespace_select_from_list() {
         echo -e "\n${GREEN}✅ NAMESPACE 선택:${NC}"
         echo -e "   • name:  ${LIGHT_MAGENTA}${ns_names[$i]}${NC}"
         echo -e "   • phase: ${LIGHT_MAGENTA}${ns_phases[$i]}${NC}"
-        _vl_env_save_namespace "$sdir" "${ns_names[$i]}" "목록 선택"
+        _vl_env_save_namespace "$sdir" "${ns_names[$i]}"
         return 0
     done
 }
 
-# NAMESPACE: (1) 생성 / (2) 기존 목록 선택 (Auth/Bearer 공통)
+# NAMESPACE 생성 또는 목록 선택
 change_namespace() {
     local sdir="$1"
     source "$sdir/config/env.sh"
 
     printf '현재 NAMESPACE: %b%s%b\n' "${LIGHT_MAGENTA}" "${NAMESPACE:-"(empty)"}" "${NC}"
     echo ""
-    echo "   (1) 새로 생성"
-    echo "   (2) 기존 목록에서 선택"
+    echo -e "   ${CYAN}[1]${NC} 새로 생성"
+    echo -e "   ${CYAN}[2]${NC} 기존 목록에서 선택"
     echo ""
     echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
     echo ""
 
     local choice
-    read -r -p "   ✏️ 선택 [1/2] > " choice
-    _step_input_handle "$choice" || return $?
-    if [[ -z "$choice" ]]; then
-        _print_keep_message "NAMESPACE를"
-        sleep 3
-        return 0
-    fi
-
-    case "$choice" in
-        1)
-            echo ""
-            _change_namespace_create "$sdir" || return $?
-            ;;
-        2)
-            echo ""
-            _change_namespace_select_from_list "$sdir" || return $?
-            ;;
-        *)
-            echo -e "   ${RED}❌ 1 또는 2를 입력하세요.${NC}"
+    while true; do
+        read -r -p "   ✏️ 선택 [1/2] > " choice
+        _step_input_handle "$choice" || return $?
+        if [[ -z "$choice" ]]; then
+            _print_keep_message "NAMESPACE를"
             sleep 2
             return 0
-            ;;
-    esac
-    sleep 3
+        fi
+        case "$choice" in
+            1)
+                echo ""
+                _change_namespace_create "$sdir" || return $?
+                break
+                ;;
+            2)
+                echo ""
+                _change_namespace_select_from_list "$sdir" || return $?
+                break
+                ;;
+            *)
+                echo -e "   ${RED}❌ 1 또는 2를 입력하세요.${NC}"
+                ;;
+        esac
+    done
+
+    sleep 2
 }
 
-# Auth: AUTH_COOKIE / Bearer: ACCESS_TOKEN 수동 입력 (포털 변수명 통일)
+# 토큰·쿠키 입력 (0=유지, 1=신규, 2/3=이전/취소)
+_vl_env_token_prompt_and_read() {
+    local var_label="$1" current_val="$2" prompt_hint="$3" keep_label="$4"
+    local preview="$(_secret_preview_line "$current_val")"
+    [[ -z "$current_val" ]] && preview="(empty)"
+    printf '현재 %s: %b%s%b\n' "$var_label" "${LIGHT_MAGENTA}" "$preview" "${NC}"
+    echo ""
+    read -r -p "   ✏️ 새로운 ${var_label} 입력${prompt_hint} > " _vl_new_token
+    _step_input_handle "$_vl_new_token" || return $?
+    if [[ -z "$_vl_new_token" ]]; then
+        _print_keep_message "$keep_label"
+        sleep 2
+        return 0
+    fi
+    return 1
+}
+
+# AUTH_COOKIE 또는 ACCESS_TOKEN 입력
 change_token() {
-    local sdir="$1"
+    local sdir="$1" _tok_rc=0
+    source "$sdir/config/env.sh"
+
     if [[ "$ENVIRONMENT" == "Auth" ]]; then
+        declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
+        _vl_env_token_prompt_and_read "AUTH_COOKIE" "${AUTH_COOKIE:-}" "(ex. _oauth2_proxy=xxx )" "AUTH_COOKIE를"
+        _tok_rc=$?
+        [[ "$_tok_rc" -eq 0 || "$_tok_rc" -eq 2 || "$_tok_rc" -eq 3 ]] && return "$_tok_rc"
+        export AUTH_COOKIE="$_vl_new_token"
+        awk -v v="$_vl_new_token" '
+            /^export TOKEN=/ { next }
+            /^export AUTH_COOKIE=/ { print "export AUTH_COOKIE=\"" v "\""; h=1; next }
+            { print }
+            END { if (h != 1) print "export AUTH_COOKIE=\"" v "\"" }
+        ' "$sdir/config/env.sh" > "$sdir/config/env.sh.tmp" && mv "$sdir/config/env.sh.tmp" "$sdir/config/env.sh"
+        echo -e "\n${GREEN}✅ AUTH_COOKIE가 변경되었습니다.${NC} : $_vl_new_token"
+        log_execution "AUTH_COOKIE 변경" "AUTH_COOKIE 변경 완료"
+        _print_env_saved_message
         source "$sdir/config/env.sh"
         declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
-        local ck_preview
-        ck_preview="$(_secret_preview_line "${AUTH_COOKIE:-}")"
-        [[ -z "${AUTH_COOKIE:-}" ]] && ck_preview="(empty)"
-        printf '현재 AUTH_COOKIE: %b%s%b\n' "${LIGHT_MAGENTA}" "${ck_preview}" "${NC}"
-        echo ""
-        read -r -p "   ✏️ 새로운 AUTH_COOKIE 입력(ex. _oauth2_proxy=xxx ) > " new_token
-        _step_input_handle "$new_token" || return $?
-        if [[ -z "$new_token" ]]; then
-            _print_keep_message "AUTH_COOKIE를"
-            sleep 2
-            return 0
-        fi
-        if [[ -n "$new_token" ]]; then
-            export AUTH_COOKIE="$new_token"
-            awk -v v="$new_token" '
-                /^export TOKEN=/ { next }
-                /^export AUTH_COOKIE=/ { print "export AUTH_COOKIE=\"" v "\""; h=1; next }
-                { print }
-                END { if (h != 1) print "export AUTH_COOKIE=\"" v "\"" }
-            ' "$sdir/config/env.sh" > "$sdir/config/env.sh.tmp" && mv "$sdir/config/env.sh.tmp" "$sdir/config/env.sh"
-            echo -e "\n${GREEN}✅ AUTH_COOKIE가 변경되었습니다.${NC} : $new_token"
-            log_execution "AUTH_COOKIE 변경" "AUTH_COOKIE 변경 완료"
-            _print_env_saved_message
-            source "$sdir/config/env.sh"
-            declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
-        fi
     elif [[ "$ENVIRONMENT" == "Bearer" ]]; then
-        source "$sdir/config/env.sh"
         local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
-        local bearer_preview
-        bearer_preview="$(_secret_preview_line "$_jwt")"
-        [[ -z "$_jwt" ]] && bearer_preview="(empty)"
-        printf '현재 ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "${bearer_preview}" "${NC}"
-        echo ""
-        read -r -p "   ✏️ 새로운 ACCESS_TOKEN 입력(ex. eyJhbGciOiJIUzI1NiIsIn.... ) > " new_bearer
-        _step_input_handle "$new_bearer" || return $?
-        if [[ -z "$new_bearer" ]]; then
-            _print_keep_message "ACCESS_TOKEN을"
-            sleep 2
-            return 0
-        fi
-        if [[ -n "$new_bearer" ]]; then
-            local jwt_value="$new_bearer"
-            export ACCESS_TOKEN="$jwt_value"
-            if grep -q '^export ACCESS_TOKEN=' "$sdir/config/env.sh"; then
-                update_env_var_impl "ACCESS_TOKEN" "$jwt_value" "$sdir/config/env.sh"
-            else
-                echo "export ACCESS_TOKEN=\"$jwt_value\"" >> "$sdir/config/env.sh"
-            fi
-            echo -e "${GREEN}✅ ACCESS_TOKEN이 변경되었습니다.${NC} : $new_bearer"
-            local bearer_preview_after
-            bearer_preview_after="$(_secret_preview_line "$ACCESS_TOKEN")"
-            printf '현재 ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "${bearer_preview_after}" "${NC}"
-            log_execution "ACCESS_TOKEN 변경" "ACCESS_TOKEN 변경 완료"
-            _print_env_saved_message
-            source "$sdir/config/env.sh"
-        fi
+        _vl_env_token_prompt_and_read "ACCESS_TOKEN" "$_jwt" "(ex. eyJhbGciOiJIUzI1NiIsIn.... )" "ACCESS_TOKEN을"
+        _tok_rc=$?
+        [[ "$_tok_rc" -eq 0 || "$_tok_rc" -eq 2 || "$_tok_rc" -eq 3 ]] && return "$_tok_rc"
+        export ACCESS_TOKEN="$_vl_new_token"
+        _vl_env_upsert "ACCESS_TOKEN" "$_vl_new_token" "$sdir/config/env.sh"
+        echo -e "${GREEN}✅ ACCESS_TOKEN이 변경되었습니다.${NC} : $_vl_new_token"
+        printf '현재 ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$ACCESS_TOKEN")" "${NC}"
+        log_execution "ACCESS_TOKEN 변경" "ACCESS_TOKEN 변경 완료"
+        _print_env_saved_message
+        source "$sdir/config/env.sh"
     else
         echo -e "${YELLOW}⚠️ 현재 환경에서는 AUTH_COOKIE/ACCESS_TOKEN을 변경할 수 없습니다. (Auth/Bearer만 지원)${NC}"
     fi
     sleep 3
 }
 
-# env.sh 에 X_PROVIDER_ID / X_PROVIDER_NAME 저장
-_vl_env_save_provider() {
-    local sdir="$1"
-    local pid="$2"
-    local pname="$3"
-
-    export X_PROVIDER_ID="$pid"
-    update_env_var_impl "X_PROVIDER_ID" "$pid" "$sdir/config/env.sh"
-    export X_PROVIDER_NAME="$pname"
-    if grep -q '^export X_PROVIDER_NAME=' "$sdir/config/env.sh"; then
-        update_env_var_impl "X_PROVIDER_NAME" "$pname" "$sdir/config/env.sh"
-    else
-        echo "export X_PROVIDER_NAME=\"$pname\"" >> "$sdir/config/env.sh"
-    fi
-}
-
-# GET /management/clusters → 목록 선택 → X_PROVIDER_* 저장 (Auth/Bearer 공통)
-# 반환: 0 성공/유지, 2 이전, 3 취소, 1 API 실패(호출측에서 수동 입력으로 폴백)
+# 클러스터 목록 선택·X_PROVIDER 저장
 _change_provider_from_cluster_list() {
     local sdir="$1"
 
@@ -741,24 +731,14 @@ _change_provider_from_cluster_list() {
         echo -e "${YELLOW}⚠️ 클러스터 목록 파싱 불가${NC}"
         return 1
     fi
-
-    local __pr_mark="${PROJECT_ROOT+x}"
-    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
-    export PROJECT_ROOT="$sdir"
-    # shellcheck source=/dev/null
-    source "$sdir/scripts/common/vl_http.sh"
-    if [[ -n "$__pr_mark" ]]; then
-        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
-    else
-        unset PROJECT_ROOT
-    fi
+    _vl_env_ensure_http "$sdir" || return 1
 
     if ! declare -f api_get_v2_with_status >/dev/null 2>&1; then
         echo -e "${YELLOW}⚠️ 클러스터 목록 조회 불가${NC}"
         return 1
     fi
 
-    echo -e "   ${CYAN}→ 클러스터 목록 조회 중...${NC}\n"
+    echo -e "   ${CYAN}⏳ 클러스터 목록 조회 중...${NC}\n"
     export VL_HTTP_OMIT_PROVIDER_HEADERS=1
     local resp
     resp=$(api_get_v2_with_status "/management/clusters" "클러스터 목록 조회 (환경 설정)") || true
@@ -855,7 +835,17 @@ _change_provider_from_cluster_list() {
     done
 }
 
-# Auth/Bearer 공통: 클러스터 API 목록 선택 (실패 시 수동 폴백)
+# 스케줄 가능 노드 집계
+_vl_env_record_schedulable_node() {
+    local nname="$1" worker_nodes_json="$2"
+    local -n _nc="$3" _fs="$4"
+    ((_nc++)) || true
+    if [[ -z "$_fs" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
+        _fs="$nname"
+    fi
+}
+
+# 클러스터 선택 및 노드 자동 설정
 change_provider_id() {
     local sdir="$1"
     source "$sdir/config/env.sh"
@@ -886,11 +876,7 @@ change_provider_id() {
         _step_input_handle "$new_provider_name" || return $?
         if [[ -n "$new_provider_name" ]]; then
             export X_PROVIDER_NAME="$new_provider_name"
-            if grep -q '^export X_PROVIDER_NAME=' "$sdir/config/env.sh"; then
-                update_env_var_impl "X_PROVIDER_NAME" "$new_provider_name" "$sdir/config/env.sh"
-            else
-                echo "export X_PROVIDER_NAME=\"$new_provider_name\"" >> "$sdir/config/env.sh"
-            fi
+            _vl_env_upsert "X_PROVIDER_NAME" "$new_provider_name" "$sdir/config/env.sh"
             echo -e "${GREEN}✅ X_PROVIDER_NAME가 변경되었습니다:${NC} $X_PROVIDER_NAME"
             log_execution "X_PROVIDER_NAME 변경" "X_PROVIDER_NAME를 $new_provider_name로 변경"
         else
@@ -898,21 +884,10 @@ change_provider_id() {
         fi
     fi
     if [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
-        local __saved_BEARER_TOKEN="$BEARER_TOKEN"
-        local __pr_mark="${PROJECT_ROOT+x}"
-        local __saved_PROJECT_ROOT="$PROJECT_ROOT"
-        export PROJECT_ROOT="$sdir"
-        # shellcheck source=/dev/null
-        source "$sdir/scripts/common/vl_http.sh"
-        if [[ -n "$__pr_mark" ]]; then
-            export PROJECT_ROOT="$__saved_PROJECT_ROOT"
-        else
-            unset PROJECT_ROOT
-        fi
-        if [[ "$ENVIRONMENT" == "Auth" ]]; then
-            export BEARER_TOKEN=""
-        fi
-        local resp=$(api_get_with_status "/multi-cluster/nodes" "4-1. worker_node_name (get)")
+        local __saved_BEARER_TOKEN="${BEARER_TOKEN:-}"
+        _vl_env_ensure_http "$sdir" || true
+        local resp
+        resp=$(api_get_with_status "/multi-cluster/nodes" "4-1. worker_node_name (get)")
         parse_api_response "$resp"
         if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$API_PARSE_RESPONSE_BODY" | jq -e . >/dev/null 2>&1; then
             local nodes_json
@@ -922,31 +897,23 @@ change_provider_id() {
                 elif .list then .list
                 elif .items then .items
                 else [] end')
-            # NODE_NUM: 전체 노드(control-plane 포함)를 대상으로 GET /nodes/{name} 후 NoSchedule taint 가 없는 노드만 집계
-            local all_target_nodes_json
+            local all_target_nodes_json worker_nodes_json
             all_target_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
                 if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end')
-            local worker_nodes_json
             worker_nodes_json=$(echo "$nodes_json" | jq --arg pid "${X_PROVIDER_ID:-}" '
                 [.[] | select((.role // "") != "control-plane")]
                 | if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end')
-            local node_count=0
-            local first_schedulable=""
-            local nname
+            local node_count=0 first_schedulable="" nname
             while IFS= read -r nname; do
                 [[ -z "$nname" ]] && continue
-                local detail_resp
+                local detail_resp has_noschedule
                 detail_resp=$(api_get_with_status "/nodes/${nname}" "NODE_NUM: node detail ($nname)" 2>/dev/null) || true
                 parse_api_response "$detail_resp"
                 if [[ ! "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
                     echo -e "${YELLOW}⚠️ 노드 상세 조회 실패: $nname (HTTP ${API_PARSE_HTTP_CODE:-?}) → taint 미검사, 스케줄 가능으로 간주${NC}" >&2
-                    ((node_count++)) || true
-                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
-                        first_schedulable="$nname"
-                    fi
+                    _vl_env_record_schedulable_node "$nname" "$worker_nodes_json" node_count first_schedulable
                     continue
                 fi
-                local has_noschedule
                 has_noschedule=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '
                     ((.data.data // .data // {}) | .spec.taints // [])
                     | map((.effect // "") | ascii_downcase)
@@ -954,27 +921,17 @@ change_provider_id() {
                 ' 2>/dev/null)
                 if [[ -z "$has_noschedule" ]]; then
                     echo -e "${YELLOW}⚠️ 노드 $nname taint 파싱 실패 → 스케줄 가능으로 간주${NC}" >&2
-                    ((node_count++)) || true
-                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
-                        first_schedulable="$nname"
-                    fi
+                    _vl_env_record_schedulable_node "$nname" "$worker_nodes_json" node_count first_schedulable
                     continue
                 fi
                 if [[ "$has_noschedule" != "true" ]]; then
-                    ((node_count++)) || true
-                    if [[ -z "$first_schedulable" ]] && echo "$worker_nodes_json" | jq -e --arg n "$nname" 'any(.[]; (.name // "") == $n)' >/dev/null 2>&1; then
-                        first_schedulable="$nname"
-                    fi
+                    _vl_env_record_schedulable_node "$nname" "$worker_nodes_json" node_count first_schedulable
                 fi
             done <<< "$(echo "$all_target_nodes_json" | jq -r '.[] | .name // empty')"
             [[ -z "$node_count" || "$node_count" -lt 0 ]] && node_count=0
             if [[ "$node_count" -ge 0 ]]; then
                 export NODE_NUM="$node_count"
-                if grep -qE '^[[:space:]]*export[[:space:]]+NODE_NUM=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "NODE_NUM" "$node_count" "$sdir/config/env.sh"
-                else
-                    echo "export NODE_NUM=\"$node_count\"" >> "$sdir/config/env.sh"
-                fi
+                _vl_env_upsert "NODE_NUM" "$node_count" "$sdir/config/env.sh"
                 echo -e "\n${GREEN}✅ NODE_NUM 자동 설정:${NC} $NODE_NUM (전체 노드 중 NoSchedule taint가 없는 노드 수)" >&2
             fi
             local selected_worker_name="$first_schedulable"
@@ -986,16 +943,10 @@ change_provider_id() {
                 [[ -n "$selected_worker_name" ]] && echo -e "${YELLOW}ℹ️ control-plane이 아닌 노드 없음 → 첫 번째 노드 사용: $selected_worker_name${NC}" >&2
             fi
             if [[ -n "$selected_worker_name" ]]; then
-                before=$(cat "$sdir/config/env.sh")
                 local prev_worker_name
                 prev_worker_name=$(grep -E '^[[:space:]]*export[[:space:]]+WorkerNodeName=' "$sdir/config/env.sh" | sed -E 's/^[[:space:]]*export[[:space:]]+WorkerNodeName=\"?([^\"]*)\"?.*/\1/' | tail -1)
                 export WorkerNodeName="$selected_worker_name"
-                if grep -qE '^[[:space:]]*export[[:space:]]+WorkerNodeName=' "$sdir/config/env.sh"; then
-                    update_env_var_impl "WorkerNodeName" "$selected_worker_name" "$sdir/config/env.sh"
-                else
-                    echo "export WorkerNodeName=\"$selected_worker_name\"" >> "$sdir/config/env.sh"
-                fi
-                after=$(cat "$sdir/config/env.sh")
+                _vl_env_upsert "WorkerNodeName" "$selected_worker_name" "$sdir/config/env.sh"
                 echo -e "\n${GREEN}✅ WORKER_NODE_NAME 자동 설정:${NC} $WorkerNodeName"
                 echo -e "\n>> 이전 값: ${prev_worker_name:-"(없음)"} → 새 값: $selected_worker_name"
             else
@@ -1019,8 +970,7 @@ change_provider_id() {
     sleep 5
 }
 
-
-# IMAGE_A(레지스트리 + nginx-golden 접미 보정)
+# IMAGE_REPO(IMAGE_A) 변경
 change_image_repo() {
     local sdir="$1"
     printf '현재 IMAGE_REPO: %b%s%b\n' "${LIGHT_MAGENTA}" "$IMAGE_A" "${NC}"
@@ -1034,7 +984,7 @@ change_image_repo() {
         if [[ "$processed_image_name" != *"$suffix"* ]]; then
             processed_image_name="$processed_image_name$suffix"
         fi
-        export IMAGE_A="$new_image_name"
+        export IMAGE_A="$processed_image_name"
         update_env_var_impl "IMAGE_A" "$processed_image_name" "$sdir/config/env.sh"
         echo -e "\n${GREEN}✅ IMAGE_REPO가 변경되었습니다:${NC} $IMAGE_A"
         _print_env_saved_message
@@ -1046,18 +996,22 @@ change_image_repo() {
     sleep 3
 }
 
-# 요약 한 줄 ($1=키, $2=값; 비어 있으면 (not set))
+# --- 요약 ---
+
+_VL_ENV_SUMMARY_KEY_WIDTH=17
+
+# 요약 한 줄 (빈 값=(not set))
 _vl_env_summary_line() {
     local _key="$1"
     local _val="${2:-}"
     if [[ -z "$_val" ]]; then
-        echo -e "   • ${_key}: ${YELLOW}(not set)${NC}"
+        printf '   • %-*s: %b%s%b\n' "$_VL_ENV_SUMMARY_KEY_WIDTH" "$_key" "${YELLOW}" "(not set)" "${NC}"
     else
-        echo -e "   • ${_key}: ${LIGHT_MAGENTA}${_val}${NC}"
+        printf '   • %-*s: %b%s%b\n' "$_VL_ENV_SUMMARY_KEY_WIDTH" "$_key" "${LIGHT_MAGENTA}" "$_val" "${NC}"
     fi
 }
 
-# 현재 env 요약 블록 (마법사 각 화면·완료 화면)
+# 현재 환경변수 요약 블록
 _print_current_env_block() {
     declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
     echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-}") ｜ 환경 설정"
@@ -1066,36 +1020,76 @@ _print_current_env_block() {
     echo ""
 
     _vl_env_summary_line "DOMAIN" "${DOMAIN:-}"
-    _vl_env_summary_line "NAMESPACE" "${NAMESPACE:-}"
-    _vl_env_summary_line "IMAGE_A" "${IMAGE_A:-}"
     _vl_env_summary_line "USER_ID" "${USER_ID:-}"
     _vl_env_summary_line "USER_EMAIL" "${USER_EMAIL:-}"
-    _vl_env_summary_line "X_PROVIDER_ID" "${X_PROVIDER_ID:-}"
-    _vl_env_summary_line "X_PROVIDER_NAME" "${X_PROVIDER_NAME:-}"
+    local _cluster_disp=""
+    if [[ -n "${X_PROVIDER_NAME:-}" && -n "${X_PROVIDER_ID:-}" ]]; then
+        _cluster_disp="${X_PROVIDER_NAME} (${X_PROVIDER_ID})"
+    elif [[ -n "${X_PROVIDER_NAME:-}" ]]; then
+        _cluster_disp="${X_PROVIDER_NAME}"
+    elif [[ -n "${X_PROVIDER_ID:-}" ]]; then
+        _cluster_disp="(${X_PROVIDER_ID})"
+    fi
+    _vl_env_summary_line "CLUSTER" "$_cluster_disp"
+    _vl_env_summary_line "NAMESPACE" "${NAMESPACE:-}"
+    _vl_env_summary_line "IMAGE_A" "${IMAGE_A:-}"
 
     if [[ "${ENVIRONMENT:-}" == "Bearer" ]]; then
         local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
         if [[ -z "$_jwt" ]]; then
-            echo -e "   • ACCESS_TOKEN: ${YELLOW}(not set)${NC}"
+            _vl_env_summary_line "ACCESS_TOKEN" ""
         else
-            # JWT에 백슬래시 등이 있으면 echo -e가 깨질 수 있어 printf 사용
-            printf '   • ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$_jwt")" "${NC}"
+            _vl_env_summary_line "ACCESS_TOKEN" "$(_secret_preview_line "$_jwt")"
         fi
     else
         local _ac="${AUTH_COOKIE:-${TOKEN:-}}"
         if [[ -z "$_ac" ]]; then
-            echo -e "   • AUTH_COOKIE: ${YELLOW}(not set)${NC}"
+            _vl_env_summary_line "AUTH_COOKIE" ""
         else
-            printf '   • AUTH_COOKIE: %b%s%b\n' "${LIGHT_MAGENTA}" "$(_secret_preview_line "$_ac")" "${NC}"
+            _vl_env_summary_line "AUTH_COOKIE" "$(_secret_preview_line "$_ac")"
         fi
     fi
     echo ""
-    echo "----------------------------------------------------------------------------------------------------"
+    ui_divider thin
     echo ""
 }
 
-# DOMAIN부터 순차 마법사 (Enter 유지 / b 이전 / q 취소·종료)
-# 반환: 2 = 첫 단계에서 b(호출측이 이전 메뉴로)
+# 마법사 단계 제목
+_vl_env_step_title() {
+    case "$1" in
+        token)    echo "AUTH_COOKIE (Auth)" ;;
+        user)     echo "USER_ID / USER_EMAIL / Password" ;;
+        provider) echo "클러스터 선택" ;;
+        namespace) echo "NAMESPACE" ;;
+        image)    echo "IMAGE_REPO" ;;
+    esac
+}
+
+# 마법사 단계 1건 실행
+_vl_env_run_wizard_step() {
+    local sdir="$1" total_steps="$2" step_num="$3" step_key="$4"
+    local step_ret=0
+
+    case "$step_key" in
+        domain)
+            change_domain "$sdir" "$total_steps" || step_ret=$?
+            ;;
+        token|user|provider|namespace|image)
+            echo -e "📝 [${step_num}/${total_steps}] ${BLUE}$(_vl_env_step_title "$step_key")${NC}"
+            echo ""
+            case "$step_key" in
+                token)     change_token "$sdir" || step_ret=$? ;;
+                user)      change_user_and_password "$sdir" || step_ret=$? ;;
+                provider)  change_provider_id "$sdir" || step_ret=$? ;;
+                namespace) change_namespace "$sdir" || step_ret=$? ;;
+                image)     change_image_repo "$sdir" || step_ret=$? ;;
+            esac
+            ;;
+    esac
+    return "$step_ret"
+}
+
+# DOMAIN부터 순차 환경 설정 마법사
 env_settings_menu() {
     local sdir="${PROJECT_ROOT:-$SCRIPT_DIR}"
     if [[ -z "$sdir" ]]; then
@@ -1117,74 +1111,24 @@ env_settings_menu() {
 
     log_execution "환경 설정 변경" "환경 설정 순차 진행 (Domain부터)"
 
-    local total_steps
-    [[ "$ENVIRONMENT" == "Auth" ]] && total_steps=6 || total_steps=5
+    local -a step_keys
+    if [[ "$ENVIRONMENT" == "Auth" ]]; then
+        step_keys=(domain token user provider namespace image)
+    else
+        step_keys=(domain user provider namespace image)
+    fi
+    local total_steps=${#step_keys[@]}
     local current_step=1
 
     while [[ "$current_step" -le "$total_steps" ]]; do
         [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
-        clear
-        if declare -f print_header &>/dev/null 2>&1; then
-            print_header
-        fi
+        _vl_env_wizard_clear
+        _vl_env_print_header
         _print_current_env_block
         _print_env_wizard_preamble
 
         local step_ret=0
-        case "$current_step" in
-            1)
-                change_domain "$sdir" "$total_steps" || step_ret=$?
-                ;;
-            2)
-                if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [2/$total_steps] ${BLUE}AUTH_COOKIE (Auth)${NC}"
-                    echo ""
-                    change_token "$sdir" || step_ret=$?
-                else
-                    echo -e "📝 [2/$total_steps] ${BLUE}USER_ID / USER_EMAIL / Password${NC}"
-                    echo ""
-                    change_user_and_password "$sdir" || step_ret=$?
-                fi
-                ;;
-            3)
-                if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [3/$total_steps] ${BLUE}USER_ID / USER_EMAIL / Password${NC}"
-                    echo ""
-                    change_user_and_password "$sdir" || step_ret=$?
-                else
-                    echo -e "📝 [3/$total_steps] ${BLUE}클러스터 선택 (X_PROVIDER_ID / NAME)${NC}"
-                    echo ""
-                    change_provider_id "$sdir" || step_ret=$?
-                fi
-                ;;
-            4)
-                if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [4/$total_steps] ${BLUE}클러스터 선택 (X_PROVIDER_ID / NAME)${NC}"
-                    echo ""
-                    change_provider_id "$sdir" || step_ret=$?
-                else
-                    echo -e "📝 [4/$total_steps] ${BLUE}NAMESPACE${NC}"
-                    echo ""
-                    change_namespace "$sdir" || step_ret=$?
-                fi
-                ;;
-            5)
-                if [[ "$ENVIRONMENT" == "Auth" ]]; then
-                    echo -e "📝 [5/$total_steps] ${BLUE}NAMESPACE${NC}"
-                    echo ""
-                    change_namespace "$sdir" || step_ret=$?
-                else
-                    echo -e "📝 [5/$total_steps] ${BLUE}IMAGE_REPO${NC}"
-                    echo ""
-                    change_image_repo "$sdir" || step_ret=$?
-                fi
-                ;;
-            6)
-                echo -e "📝 [6/$total_steps] ${BLUE}IMAGE_REPO${NC}"
-                echo ""
-                change_image_repo "$sdir" || step_ret=$?
-                ;;
-        esac
+        _vl_env_run_wizard_step "$sdir" "$total_steps" "$current_step" "${step_keys[$((current_step - 1))]}" || step_ret=$?
 
         [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
 
@@ -1192,8 +1136,7 @@ env_settings_menu() {
             if [[ "$current_step" -gt 1 ]]; then
                 current_step=$((current_step - 1))
             else
-                # 1단계 DOMAIN에서 b → 호출측으로(return 2); 호출측에서 헤더 재출력
-                clear
+                _vl_env_wizard_clear
                 return 2
             fi
         elif [[ "$step_ret" -eq 3 ]]; then
@@ -1204,11 +1147,9 @@ env_settings_menu() {
         fi
     done
 
-    clear
-    if declare -f print_header &>/dev/null 2>&1; then
-        print_header
-    fi
+    _vl_env_wizard_clear
+    _vl_env_print_header
     _print_current_env_block
     echo -e "${GREEN}✅ 환경 설정이 완료되었습니다.${NC}"
-    sleep 2
+    sleep 3
 }
