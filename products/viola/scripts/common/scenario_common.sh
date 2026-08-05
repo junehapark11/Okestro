@@ -153,35 +153,44 @@ delete_single_resource() {
     local resource_type="$1"
     local resource_name="$2"
     local step_name="${3:-$resource_type 삭제}"
+    local quiet="${VL_DELETE_QUIET:-}"
 
     if [[ -z "$resource_name" ]]; then
-        echo -e "${RED}❌ $resource_type 이름이 지정되지 않았습니다.${NC}"
+        [[ "$quiet" != "1" ]] && echo -e "${RED}❌ $resource_type 이름이 지정되지 않았습니다.${NC}"
         return 1
     fi
 
     local api_endpoint
     api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
     if [[ -z "$api_endpoint" ]]; then
-        echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
+        [[ "$quiet" != "1" ]] && echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
         return 1
     fi
 
-    [[ "${VL_LOG_ENABLED:-}" != "1" ]] && echo -e "${YELLOW}🗑️ $step_name: $resource_name${NC}"
+    if [[ "$quiet" != "1" ]]; then
+        [[ "${VL_LOG_ENABLED:-}" != "1" ]] && echo -e "${YELLOW}🗑️ $step_name: $resource_name${NC}"
+    else
+        # 📋 step 헤더 생략 (호출측 테이블 출력용)
+        export VL_LOG_STEP_OPEN_DONE="1"
+    fi
     start_step_timer_once "$step_name"
 
     if [[ "$resource_type" == "PVC" ]]; then
-        echo "  >> PVC 삭제 전 30초 대기..."
+        [[ "$quiet" != "1" ]] && echo "  >> PVC 삭제 전 30초 대기..."
         sleep 30
     elif [[ "$resource_type" == "PV" ]]; then
-        echo "  >> PV 삭제 전 30초 대기..."
+        [[ "$quiet" != "1" ]] && echo "  >> PV 삭제 전 30초 대기..."
         sleep 30
     fi
 
     local timestamp_step
     timestamp_step=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+    local _prev_api_quiet="${VL_API_PRINT_QUIET:-}"
+    [[ "$quiet" == "1" ]] && export VL_API_PRINT_QUIET="1"
     export VL_CLEANUP_TREAT_NOT_FOUND_AS_OK=1
     if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
         unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
+        [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
         return 0
     fi
@@ -194,9 +203,11 @@ delete_single_resource() {
     if [[ "$resource_type" == "PV" || "$resource_type" == "PVC" ]]; then
         if [[ "$resource_type" == "PV" && "$delete_message" == *"Bound"* ]] || \
            [[ "$resource_type" == "PVC" && ("$delete_message" == *"Terminating"* || "$delete_message" == *"in use"*) ]]; then
-            echo "  >> 15초 대기 후 재시도..."
+            [[ "$quiet" != "1" ]] && echo "  >> 15초 대기 후 재시도..."
+            [[ "$quiet" == "1" ]] && echo "     ⏳ 15초 대기 후 재시도..."
             sleep 15
             if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
+                [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
                 record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
                 return 0
             fi
@@ -205,9 +216,11 @@ delete_single_resource() {
         fi
     fi
 
+    [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
+
     # 클러스터에 없음(HTTP 400 + Resource not found 등) — cleanup/delete 에서는 성공으로 간주
     if [[ "$delete_message" == *"Resource not found"* ]]; then
-        [[ "${VL_LOG_ENABLED:-}" == "1" ]] && echo -e "  ${YELLOW}⏭️ 이미 삭제됨: ${resource_type} (${resource_name})${NC}"
+        [[ "$quiet" != "1" && "${VL_LOG_ENABLED:-}" == "1" ]] && echo -e "  ${YELLOW}⏭️ 이미 삭제됨: ${resource_type} (${resource_name})${NC}"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${delete_http_code:-404}" "" "$timestamp_step"
         return 0
     fi
@@ -244,13 +257,16 @@ delete_multi_cluster_with_body() {
     local response_body="$API_PARSE_RESPONSE_BODY"
 
     export LAST_HTTP_CODE="$http_code"
+    [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
     if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
         print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, ${resource_name} 삭제 완료"
+        unset VL_API_RESOURCE_NAME
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         return 0
     fi
 
     handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
+    unset VL_API_RESOURCE_NAME
     record_failure "$step_name" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}"
     record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_FAILURE_MESSAGE:-$response_body}" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     return 1

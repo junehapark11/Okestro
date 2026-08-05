@@ -297,7 +297,7 @@ change_user_and_password() {
             echo ""
             echo -e "${YELLOW}⚠️ USER_ID가 변경되면 새 계정에 맞는 PASSWORD 입력이 필요합니다.${NC}"
             echo ""
-            echo "   >> [참고] 개발자 도구 켠 상태 > 로그인 > Network > issue API > Payload > password 값"
+            echo "   ℹ️ F12 > 로그인 > Network의 로그인 요청(issue/session 등) Payload에서 password 값을 입력"
             echo ""
             local new_password=""
             while true; do

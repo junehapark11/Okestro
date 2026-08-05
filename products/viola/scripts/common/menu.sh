@@ -155,13 +155,11 @@ _vl_menu_normalize_input() {
 	printf '%s' "$c"
 }
 
-# Enter 대기 후 메인 메뉴
+# Enter 대기 후 복귀 (메뉴 재표시는 menu_loop의 show_menu에 위임)
 _vl_menu_pause_show() {
 	echo ""
 	echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"
 	read -r
-	clear
-	show_menu
 }
 
 # 솔루션 버전 조회
@@ -327,7 +325,7 @@ select_scenario_action() {
 		case "$action_choice" in
 			1) run_scenario_create "$scenario_number" "$scenario_name"; break ;;
 			2) run_scenario_delete "$scenario_number" "$scenario_name"; break ;;
-			0) clear; show_menu; return 0 ;;
+			0) return 0 ;;
 		esac
 	done
 }

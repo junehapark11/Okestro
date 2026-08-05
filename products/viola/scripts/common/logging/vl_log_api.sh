@@ -48,10 +48,12 @@ _vl_log_api_extract_message() {
 
 _vl_log_api_emit_failure_block() {
 	local http_code="${1:-}" result_code="${2:-}" success="${3:-}" message="${4:-}"
+	local resource_name="${VL_API_RESOURCE_NAME:-}"
 	echo "  📄 실패 결과:"
 	[[ -n "$http_code" ]] && _vl_log_api_kv_line "HTTP" "$http_code"
-	[[ -n "$success" && "$success" != "unknown" ]] && _vl_log_api_kv_line "success" "$success"
 	[[ -n "$result_code" && "$result_code" != "unknown" ]] && _vl_log_api_kv_line "resultCode" "$result_code"
+	[[ -n "$resource_name" ]] && _vl_log_api_kv_line "name" "$resource_name"
+	[[ -n "$success" && "$success" != "unknown" ]] && _vl_log_api_kv_line "success" "$success"
 	_vl_log_api_kv_line "message" "$(_vl_log_api_extract_message "$message")"
 }
 
@@ -65,6 +67,9 @@ vl_log_print_api_success() {
 	local block_title
 
 	unset -v step_line
+	if [[ "${VL_API_PRINT_QUIET:-}" == "1" ]]; then
+		return 0
+	fi
 	block_title="$(viola_api_success_block_title "$header_label")"
 
 	if [[ "${VIOLA_API_SUCCESS_STYLE:-kv}" == "arrow" ]] && declare -f viola_print_api_success_arrow &>/dev/null; then
@@ -88,6 +93,12 @@ vl_log_handle_api_failure() {
 
 	unset -v method_label
 	viola_parse_api_failure "$http_code" "$response_body"
+	export LAST_FAILURE_HTTP_CODE="$http_code"
+	export LAST_FAILURE_MESSAGE="$VIOLA_FAIL_RAW_MESSAGE"
+	if [[ "${VL_API_PRINT_QUIET:-}" == "1" ]]; then
+		export VL_LOG_API_FAIL_SUMMARY_DONE="1"
+		return 0
+	fi
 
 	_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
 	if [[ -n "$step_name" ]]; then
@@ -98,8 +109,6 @@ vl_log_handle_api_failure() {
 		fi
 	fi
 	export VL_LOG_API_FAIL_SUMMARY_DONE="1"
-	export LAST_FAILURE_HTTP_CODE="$http_code"
-	export LAST_FAILURE_MESSAGE="$VIOLA_FAIL_RAW_MESSAGE"
 }
 
 vl_log_echo_step_line() {

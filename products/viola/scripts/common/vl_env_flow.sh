@@ -105,25 +105,21 @@ _vl_flow_missing_cred_to_wizard() {
 	_vl_flow_run_env_wizard "$mode" || true
 }
 
-# 기존 설정 유지/변경 메뉴 ($1=Auth|Bearer, $2=비밀 라벨)
+# 기존 설정 유지/변경 메뉴 ($1=Auth|Bearer, $2=비밀 라벨 — 호환용, 요약은 _print_current_env_block 사용)
 # 반환: 0=완료, 2=인증 선택으로 복귀(ENVIRONMENT unset)
 _vl_flow_keep_settings_menu() {
-	local mode="$1" secret_label="$2"
-	local choice preview esm_ret secret_val
+	local mode="$1"
+	local choice esm_ret
 
 	while true; do
-		if [[ "$mode" == "Auth" ]]; then
-			secret_val="${AUTH_COOKIE:-}"
-		else
-			secret_val="${ACCESS_TOKEN:-$BEARER_TOKEN}"
-		fi
 		clear
 		_vl_flow_print_header
-		echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-$mode}") ｜ 환경 설정"
-		echo ""
-		preview=$(preview_secret "$secret_val")
-		printf '   - %s: %b%s%b\n' "$secret_label" "${LIGHT_MAGENTA}" "$preview" "${NC}"
-		echo ""
+		if declare -f _print_current_env_block >/dev/null 2>&1; then
+			_print_current_env_block
+		else
+			echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-$mode}") ｜ 환경 설정"
+			echo ""
+		fi
 		echo -e "  ${CYAN}[1]${NC} 새로운 설정 적용"
 		echo -e "  ${CYAN}[2]${NC} 기존 설정 유지"
 		echo ""

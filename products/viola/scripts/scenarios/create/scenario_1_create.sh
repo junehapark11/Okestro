@@ -1,40 +1,50 @@
 #!/bin/bash
 # =============================================================================
-# K8s API 자동화 - 시나리오 1: 기본 리소스 생성 및 배포 자동화
+# 시나리오 1: 기본 리소스 생성·배포 및 스케줄 백업/복원
+# 실행 순서: 1~13(리소스) → 14(INT-VLA-080 백업) → 15(삭제) → 16(INT-VLA-081 복원)
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
+TEMPLATE_DIR="$PROJECT_ROOT/templates/s1"
 
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 
-s1_record_step_result() {
-    if declare -f _vl_log_orig_record_step_result >/dev/null 2>&1; then
-        _vl_log_orig_record_step_result "$@"
-    else
-        record_step_result "$@"
-    fi
-    local step_name="$1"
-    local success="$2"
-    if [[ "$success" == "true" ]]; then
-        vl_log_step_pass "$step_name"
-    elif [[ "$success" == "false" ]]; then
-        vl_log_step_fail "$step_name" "${4:-}" "${5:-}"
-    fi
-}
-
+# -----------------------------------------------------------------------------
+# 공통 헬퍼
+# -----------------------------------------------------------------------------
 _s1_ts() { date '+%Y-%m-%d %H:%M:%S.%3N'; }
 
 _s1_norm_err() {
     local msg="$1" default="$2"
-    if [[ -z "$msg" || "$msg" == "null" ]]; then
-        echo "$default"
+    [[ -z "$msg" || "$msg" == "null" ]] && msg="$default"
+    printf '%s' "$msg"
+}
+
+_s1_http_or_dash() {
+    local v="${1:-}"
+    [[ -n "$v" && "$v" != "-" ]] && printf '%s' "$v" || printf '%s' "-"
+}
+
+# $6=quiet(1이면 ✅/❌ 콘솔 생략). ts는 내부에서 갱신.
+_s1_record() {
+    local step_name="$1" success="$2" duration="$3" http_code="$4" detail="${5:-}" quiet="${6:-0}"
+    if declare -f _vl_log_orig_record_step_result >/dev/null 2>&1; then
+        _vl_log_orig_record_step_result "$step_name" "$success" "$duration" "$http_code" "$detail" "$(_s1_ts)"
     else
-        echo "$msg"
+        record_step_result "$step_name" "$success" "$duration" "$http_code" "$detail" "$(_s1_ts)"
+    fi
+    [[ "$quiet" == "1" ]] && return 0
+    if [[ "$success" == "true" ]]; then
+        vl_log_step_pass "$step_name"
+    elif [[ "$success" == "false" ]]; then
+        vl_log_step_fail "$step_name" "$http_code" "$detail"
     fi
 }
+
+_s1_record_silent() { _s1_record "$1" "$2" "$3" "$4" "${5:-}" 1; }
 
 _s1_finish_phase() {
     local -n _ssc_ref="$1"
@@ -49,24 +59,32 @@ _s1_finish_phase() {
     vl_log_phase_sep
 }
 
-# POST 단계 — 반환 0=성공
-# $8: bump_success (1=success_count++), $9: bump_failure (1=failure_count++ on fail)
+_s1_skip_phase() {
+    local num="$1" title="$2" msg="$3"
+    ((failure_count++))
+    record_failure "$title" "SKIP" "$msg"
+    _s1_record "$title" "false" "0" "SKIP" "$msg"
+    vl_log_phase_fail "$num" "$msg"
+    vl_log_phase_sep
+}
+
+# POST — bump_success($7), bump_failure($8), payload_override($9)
 _s1_do_post() {
     local step_name="$1" endpoint="$2" template="$3"
     local resource_type="$4" resource_name="$5" default_err="$6"
-    local bump_success="${7:-0}" bump_failure="${8:-1}"
+    local bump_success="${7:-0}" bump_failure="${8:-1}" payload_override="${9:-}"
 
     vl_log_step_begin "$step_name"
-    local payload
-    payload=$(envsubst < "$TEMPLATE_DIR/$template")
-    local ts
-    ts=$(_s1_ts)
-    local http_code="" err_msg="" ok=false
+    local payload http_code err_msg
+    if [[ -n "$payload_override" ]]; then
+        payload="$payload_override"
+    else
+        payload=$(envsubst < "$TEMPLATE_DIR/$template")
+    fi
 
     if call_api_post_with_parsing "$endpoint" "$payload" "$step_name" "$resource_type" "$resource_name"; then
-        ok=true
         http_code="$LAST_HTTP_CODE"
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" ""
         [[ "$bump_success" == "1" ]] && ((success_count++))
         return 0
     fi
@@ -75,43 +93,42 @@ _s1_do_post() {
     err_msg=$(_s1_norm_err "$LAST_FAILURE_MESSAGE" "$default_err")
     [[ "$bump_failure" == "1" ]] && ((failure_count++))
     record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$err_msg"
-    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_RESPONSE_BODY:-$err_msg}" "$ts"
+    _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "${LAST_RESPONSE_BODY:-$err_msg}"
     return 1
 }
 
-# GET + verify 콜백 — S1_GET_* 전역 설정
-# $4: bump_failure, $5: failure_step, $6: wait_secs, $7: wait_msg
+# GET + verify — bump_failure($4), failure_step($5), wait_secs($6), wait_msg($7)
+# skip_begin($8)=1 이면 begin/wait 헤더를 호출하지 않음 (post_get에서 이미 연 경우)
 _s1_do_get() {
     local step_name="$1" endpoint="$2" verify_fn="$3"
-    local bump_failure="${4:-0}" failure_step="${5:-}"
-    local wait_secs="${6:-0}" wait_msg="${7:-확인 대기 중...}"
-    [[ -z "$failure_step" ]] && failure_step="$step_name"
+    local bump_failure="${4:-0}" failure_step="${5:-$step_name}"
+    local wait_secs="${6:-0}" wait_msg="${7:-확인 대기 중...}" skip_begin="${8:-0}"
 
     S1_GET_OK=false
     S1_GET_HTTP_CODE=""
     S1_GET_BODY=""
 
-    if [[ "$wait_secs" -gt 0 ]]; then
-        vl_log_step_open_wait "$step_name" "$wait_msg" "$wait_secs"
-    else
-        vl_log_step_begin "$step_name"
+    if [[ "$skip_begin" != "1" ]]; then
+        if [[ "$wait_secs" -gt 0 ]]; then
+            vl_log_step_open_wait "$step_name" "$wait_msg" "$wait_secs"
+        else
+            vl_log_step_begin "$step_name"
+        fi
     fi
 
-    local ts
-    ts=$(_s1_ts)
     local get_response
     get_response=$(api_get_with_status "$endpoint" "$step_name")
     parse_api_response "$get_response"
     S1_GET_HTTP_CODE="$API_PARSE_HTTP_CODE"
     S1_GET_BODY="$API_PARSE_RESPONSE_BODY"
 
-    if api_response_body_success "$S1_GET_BODY"; then
-        if "$verify_fn" "$S1_GET_BODY"; then
-            S1_GET_OK=true
-            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$S1_GET_HTTP_CODE" "" "$ts"
-            return 0
-        fi
-    else
+    if api_response_body_success "$S1_GET_BODY" && "$verify_fn" "$S1_GET_BODY"; then
+        S1_GET_OK=true
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$S1_GET_HTTP_CODE" ""
+        return 0
+    fi
+
+    if ! api_response_body_success "$S1_GET_BODY"; then
         echo "  ❌ GET 실패: HTTP $S1_GET_HTTP_CODE"
     fi
 
@@ -120,11 +137,11 @@ _s1_do_get() {
     [[ -z "$err_msg" ]] && err_msg="$S1_GET_BODY"
     record_failure "$failure_step" "$S1_GET_HTTP_CODE" "$err_msg"
     [[ "$bump_failure" == "1" ]] && ((failure_count++))
-    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$S1_GET_HTTP_CODE" "$S1_GET_BODY" "$ts"
+    _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$S1_GET_HTTP_CODE" "$S1_GET_BODY"
     return 1
 }
 
-# POST+GET 페이즈 (타입 B: GET 실패 시 failure_count++, 타입 C: GET 실패 시 failure_count 없음)
+# POST+GET 페이즈 (GET은 POST 실패와 무관하게 실행)
 _s1_post_get_phase() {
     local -n _ssc_ref="$1"
     local phase_num="$2" phase_header="$3"
@@ -140,104 +157,45 @@ _s1_post_get_phase() {
     ((step_count++))
 
     local post_ok=false get_ok=false
-    local shared_ts
-    shared_ts=$(_s1_ts)
-
-    vl_log_step_begin "$post_step"
-    local payload http_code err_msg
-    payload=$(envsubst < "$TEMPLATE_DIR/$post_template")
-    if call_api_post_with_parsing "$post_endpoint" "$payload" "$post_step" "$post_rtype" "$post_rname"; then
-        post_ok=true
-        http_code="$LAST_HTTP_CODE"
-        s1_record_step_result "$post_step" "true" "$(end_step_timer "$post_step")" "$http_code" "" "$shared_ts"
-    else
-        http_code="$LAST_FAILURE_HTTP_CODE"
-        err_msg=$(_s1_norm_err "$LAST_FAILURE_MESSAGE" "$post_err")
-        ((failure_count++))
-        record_failure "$post_step" "$LAST_FAILURE_HTTP_CODE" "$err_msg"
-        s1_record_step_result "$post_step" "false" "$(end_step_timer "$post_step")" "$http_code" "$err_msg" "$shared_ts"
-    fi
+    _s1_do_post "$post_step" "$post_endpoint" "$post_template" "$post_rtype" "$post_rname" "$post_err" 0 1 && post_ok=true
 
     echo ""
+    [[ "$get_count_step" == "1" ]] && ((step_count++))
     if [[ "$get_wait" -gt 0 ]]; then
         vl_log_step_open_wait "$get_step" "$get_wait_msg" "$get_wait"
     else
-        [[ "$get_count_step" == "1" ]] && ((step_count++))
         vl_log_step_begin "$get_step"
     fi
-    [[ "$get_count_step" == "1" && "$get_wait" -gt 0 ]] && ((step_count++))
 
-    local get_response
-    get_response=$(api_get_with_status "$get_endpoint" "$get_step")
-    parse_api_response "$get_response"
-    local get_http="$API_PARSE_HTTP_CODE" get_body="$API_PARSE_RESPONSE_BODY"
+    local fail_name="${get_failure_step:-$get_step}"
+    [[ "$phase_num" == "1" || "$phase_num" == "2" ]] && fail_name="${get_step} (GET)"
 
-    if api_response_body_success "$get_body"; then
-        echo ""
-        if "$get_verify_fn" "$get_body"; then
-            get_ok=true
-            local rec_http="$get_http" rec_ts
-            rec_ts=$(_s1_ts)
-            [[ "$get_bump_failure" == "0" ]] && rec_http="200"
-            [[ "$get_bump_failure" == "1" ]] && rec_ts="$shared_ts"
-            s1_record_step_result "$get_step" "true" "$(end_step_timer "$get_step")" "$rec_http" "" "$rec_ts"
-        fi
-    else
-        echo "  ❌ GET 실패: HTTP $get_http"
+    if _s1_do_get "$get_step" "$get_endpoint" "$get_verify_fn" "$get_bump_failure" "$fail_name" 0 "" 1; then
+        get_ok=true
     fi
 
-    if [[ "$get_ok" != true ]]; then
-        local gerr rec_ts
-        gerr=$(echo "$get_body" | jq -r '.message // empty' 2>/dev/null)
-        local fail_name="${get_failure_step:-$get_step}"
-        [[ "$phase_num" == "1" || "$phase_num" == "2" ]] && fail_name="${get_step} (GET)"
-        record_failure "$fail_name" "$get_http" "$gerr"
-        [[ "$get_bump_failure" == "1" ]] && ((failure_count++))
-        rec_ts=$(_s1_ts)
-        [[ "$get_bump_failure" == "1" ]] && rec_ts="$shared_ts"
-        s1_record_step_result "$get_step" "false" "$(end_step_timer "$get_step")" "$get_http" "$get_body" "$rec_ts"
-    fi
-
-    if [[ "$post_ok" == true && "$get_ok" == true ]]; then
-        ((success_count++))
-    fi
-
+    [[ "$post_ok" == true && "$get_ok" == true ]] && ((success_count++))
     local phase_ok=false
     [[ "$post_ok" == true && "$get_ok" == true ]] && phase_ok=true
     _s1_finish_phase "$1" "$phase_num" "$phase_ok" "$pass_msg" "$fail_msg"
 }
 
-TEMPLATE_DIR="$PROJECT_ROOT/templates/s1"
-
-# =============================================================================
-# 14~16단계: 스케줄 백업·복원 (templates/s1/schedule_backup*.json)
-# - 삭제: scripts/scenarios/delete/scenario_1_delete.sh (delete_backup_* 함수)
-# =============================================================================
-
 # -----------------------------------------------------------------------------
-# 응답 파싱/출력
+# 스케줄 백업·복원 응답 출력
 # -----------------------------------------------------------------------------
+_s1_jq_ok() { command -v jq >/dev/null 2>&1 && echo "$1" | jq -e . >/dev/null 2>&1; }
+
 _s1_bk_get_backup_status_from_body() {
     local body="$1"
-    if command -v jq >/dev/null 2>&1 && echo "$body" | jq -e . >/dev/null 2>&1; then
-        echo "$body" | jq -r '
-            .data.backupDetail.status //
-            .data.status //
-            .status //
-            .data.backup.status //
-            .data.backupDetailList[0].status //
-            "-"' 2>/dev/null
-        return 0
-    fi
-    echo ""
+    _s1_jq_ok "$body" || { echo ""; return 0; }
+    echo "$body" | jq -r '
+        .data.backupDetail.status // .data.status // .status //
+        .data.backup.status // .data.backupDetailList[0].status // "-"' 2>/dev/null
 }
 
 _s1_bk_print_backup_detail_from_body() {
     local body="$1"
-    if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
-        echo "$body"
-        return 0
-    fi
+    _s1_jq_ok "$body" || { echo "$body"; return 0; }
     echo "  🧾 Backup Name: \"$(echo "$body" | jq -r '.data.backupDetail.name // "-"' 2>/dev/null)\""
     echo "  📍 Status: \"$(echo "$body" | jq -r '.data.backupDetail.status // "-"' 2>/dev/null)\""
     echo "  📦 Type: \"$(echo "$body" | jq -r '.data.backupDetail.type // "-"' 2>/dev/null)\""
@@ -246,10 +204,7 @@ _s1_bk_print_backup_detail_from_body() {
 
 _s1_bk_print_restore_create_detail_from_body() {
     local body="$1"
-    if ! command -v jq >/dev/null 2>&1 || ! echo "$body" | jq -e . >/dev/null 2>&1; then
-        echo "$body"
-        return 0
-    fi
+    _s1_jq_ok "$body" || { echo "$body"; return 0; }
     echo ""
     echo "    📄 restoreName: \"$(echo "$body" | jq -r '.data.restoreName // .data.name // "-"' 2>/dev/null)\""
     echo "    🎯 target: \"$(echo "$body" | jq -r '.data.target | if type=="array" then join(", ") else tostring end // "-"' 2>/dev/null)\""
@@ -257,16 +212,107 @@ _s1_bk_print_restore_create_detail_from_body() {
 
 _s1_bk_print_restore_list_item_detail() {
     local item_json="$1"
-    if ! command -v jq >/dev/null 2>&1 || ! echo "$item_json" | jq -e . >/dev/null 2>&1; then
-        echo "$item_json"
-        return 0
-    fi
+    _s1_jq_ok "$item_json" || { echo "$item_json"; return 0; }
     echo "  📄 restoreName: \"$(echo "$item_json" | jq -r '.restoreName // "-"' 2>/dev/null)\""
     echo "  📍 status: \"$(echo "$item_json" | jq -r '.status // "-"' 2>/dev/null)\""
 }
 
 # -----------------------------------------------------------------------------
-# 15단계: 백업 확인 후 1~13단계에서 생성한 K8s 리소스 삭제
+# 리소스 표 / 15 삭제 / 16-3 복원 확인
+# -----------------------------------------------------------------------------
+_s1_resource_table_header() {
+    echo "  ${1} (${2}종)"
+    printf '     %-3s %-20s %-48s %-5s %s\n' "#" "Type" "Name" "HTTP" "결과"
+    printf '     %-3s %-20s %-48s %-5s %s\n' "---" "----" "----" "----" "----"
+}
+
+_s1_resource_table_row() {
+    printf '     %-3s %-20s %-48s %-5s %s\n' "$1" "$2" "${3:--}" "$(_s1_http_or_dash "$4")" "$5"
+}
+
+_s1_print_created_resources_summary() {
+    echo "  📦 생성된 리소스"
+    printf '     %-22s %s\n' "Type" "Name"
+    printf '     %-22s %s\n' "----" "----"
+    local row
+    for row in \
+        "ConfigMap:$CONFIGMAP_NAME" \
+        "Secret:$SECRET_NAME" \
+        "PVC:$PVC_NAME" \
+        "PV:$PV_NAME" \
+        "ServiceAccount:$SERVICEACCOUNT_NAME" \
+        "Role:$ROLE_NAME" \
+        "RoleBinding:$ROLEBINDING_NAME" \
+        "ResourceQuota:$RESOURCEQUOTA_NAME" \
+        "Deployment:$DEPLOYMENT_NAME" \
+        "ClusterRole:$CLUSTERROLE_NAME" \
+        "ClusterRoleBinding:$CLUSTERROLEBINDING_NAME" \
+        "Schedule Backup:${S1_SCHEDULE_BACKUP_NAME:-$resource_prefix-schedule}" \
+        "Schedule Backup File:${S1_SCHEDULE_BACKUP_FILE_NAME:-N/A}"
+    do
+        printf '     %-22s %s\n' "${row%%:*}" "${row#*:}"
+    done
+}
+
+# nameref로 http/result 반환. 성공 시 0
+_s1_delete_one_resource() {
+    local step_name="$1" resource_type="$2" resource_name="$3"
+    local -n _http_ref="$4" _result_ref="$5"
+
+    if [[ -z "$resource_name" ]]; then
+        record_failure "$step_name" "422" "리소스 이름이 정의되지 않음"
+        _s1_record_silent "$step_name" "false" "0" "422" "리소스 이름 미정의"
+        _http_ref="422"; _result_ref="FAIL"
+        return 1
+    fi
+
+    local api_endpoint
+    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    if [[ -z "$api_endpoint" ]]; then
+        record_failure "$step_name" "422" "지원하지 않는 리소스 타입"
+        _s1_record_silent "$step_name" "false" "0" "422" "지원하지 않는 리소스 타입"
+        _http_ref="422"; _result_ref="FAIL"
+        return 1
+    fi
+
+    local check_response check_success
+    check_response=$(api_get_with_status "$api_endpoint" "$resource_type 존재 확인")
+    parse_api_response "$check_response"
+    check_success=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.success // empty' 2>/dev/null)
+
+    if [[ "$check_success" != "true" ]]; then
+        local error_message
+        error_message=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.message // empty' 2>/dev/null)
+        [[ -z "$error_message" || "$error_message" == "null" ]] && error_message="$resource_type가 존재하지 않음"
+        _http_ref="$(_s1_http_or_dash "$API_PARSE_HTTP_CODE")"
+        record_failure "$step_name" "$API_PARSE_HTTP_CODE" "$error_message"
+        _s1_record_silent "$step_name" "false" "0" "$API_PARSE_HTTP_CODE" "$error_message"
+        _result_ref="FAIL"
+        return 1
+    fi
+
+    # PVC/PV: delete_single_resource 내부에서 30초 대기 (quiet — 콘솔 문구 없음)
+    local waited=""
+    [[ "$resource_type" == "PVC" || "$resource_type" == "PV" ]] && waited=" (대기 30s)"
+
+    if delete_single_resource "$resource_type" "$resource_name"; then
+        _http_ref="${LAST_HTTP_CODE:-200}"
+        [[ -z "$_http_ref" || "$_http_ref" == "-" ]] && _http_ref="200"
+        _s1_record_silent "$step_name" "true" "0" "$_http_ref" ""
+        _result_ref="OK${waited}"
+        return 0
+    fi
+
+    _http_ref="$(_s1_http_or_dash "${LAST_FAILURE_HTTP_CODE:-}")"
+    record_failure "$step_name" "$_http_ref" "${LAST_FAILURE_MESSAGE:-삭제 실패}"
+    _s1_record_silent "$step_name" "false" "0" "$_http_ref" "${LAST_FAILURE_MESSAGE:-}"
+    _result_ref="FAIL${waited}"
+    return 1
+}
+
+# -----------------------------------------------------------------------------
+# 15. 백업 확인 후 K8s 리소스 삭제 (1~13단계 생성분)
+#     TC 매핑 없음 — 의존성 역순 삭제 (ClusterRoleBinding → ConfigMap)
 # -----------------------------------------------------------------------------
 s1_run_delete_k8s_after_backup_stage() {
     local -a resources=(
@@ -282,71 +328,32 @@ s1_run_delete_k8s_after_backup_stage() {
         "Secret:${SECRET_NAME}"
         "ConfigMap:${CONFIGMAP_NAME}"
     )
-    local ok=true
-    local sub=0
+    local ok=true sub=0 total=${#resources[@]}
+
+    _s1_resource_table_header "🗑️ 삭제 진행 (의존성 역순)" "$total"
+    export VL_DELETE_QUIET=1
+
     for resource_info in "${resources[@]}"; do
-        local resource_type="${resource_info%%:*}"
-        local resource_name="${resource_info##*:}"
-        ((sub++))
-        ((step_count++))
+        local resource_type="${resource_info%%:*}" resource_name="${resource_info##*:}"
+        ((sub++)); ((step_count++))
         local step_name="15-${sub}. ${resource_type} 삭제 (delete)"
-        vl_log_step_begin "$step_name"
+        local row_http="-" row_result="FAIL"
 
-        if [[ -z "$resource_name" ]]; then
-            record_failure "$step_name" "422" "리소스 이름이 정의되지 않음"
-            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "리소스 이름 미정의" "$(_s1_ts)"
-            echo "  ❌ $resource_type: 이름이 정의되지 않음"
-            ok=false
-            echo ""
-            continue
-        fi
-
-        local api_endpoint
-        api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-        if [[ -z "$api_endpoint" ]]; then
-            record_failure "$step_name" "422" "지원하지 않는 리소스 타입"
-            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "지원하지 않는 리소스 타입" "$(_s1_ts)"
-            echo "  ❌ 지원하지 않는 리소스 타입: $resource_type"
-            ok=false
-            echo ""
-            continue
-        fi
-
-        local check_response
-        check_response=$(api_get_with_status "$api_endpoint" "$resource_type 존재 확인")
-        parse_api_response "$check_response"
-        local check_success
-        check_success=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.success // empty' 2>/dev/null)
-
-        if [[ "$check_success" == "true" ]]; then
-            echo "  🗑️ $resource_type 삭제 중: $resource_name"
-            if delete_single_resource "$resource_type" "$resource_name"; then
-                s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$(_s1_ts)"
-            else
-                record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-                s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(_s1_ts)"
-                echo "  ❌ $step_name 실패"
-                ok=false
-            fi
-        else
-            local error_message
-            error_message=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.message // empty' 2>/dev/null)
-            [[ -z "$error_message" || "$error_message" == "null" ]] && error_message="$resource_type가 존재하지 않음"
-            record_failure "$step_name" "$API_PARSE_HTTP_CODE" "$error_message"
-            s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "$error_message" "$(_s1_ts)"
-            echo "  ❌ $resource_type가 존재하지 않음: $resource_name"
-            ok=false
-        fi
-        echo ""
+        _s1_delete_one_resource "$step_name" "$resource_type" "$resource_name" row_http row_result || ok=false
+        _s1_resource_table_row "$sub" "$resource_type" "${resource_name:--}" "$row_http" "$row_result"
     done
+
+    unset VL_DELETE_QUIET VL_API_PRINT_QUIET
+    echo ""
     [[ "$ok" == true ]]
 }
 
 # -----------------------------------------------------------------------------
-# 복원 후 핵심 리소스 GET 확인
+# 16-3. [AT-VLA-S01-036] 복원 리소스 확인 (GET)
+#     (INT-VLA-081) 백업파일 확인 및 복원 확인 — 하위 검증
 # -----------------------------------------------------------------------------
 s1_verify_restored_k8s_resources() {
-    local ok=true
+    local ok=true sub=0
     local -a checks=(
         "ConfigMap:${CONFIGMAP_NAME}"
         "Secret:${SECRET_NAME}"
@@ -359,93 +366,94 @@ s1_verify_restored_k8s_resources() {
         "ClusterRole:${CLUSTERROLE_NAME}"
         "ClusterRoleBinding:${CLUSTERROLEBINDING_NAME}"
     )
+    _s1_resource_table_header "🔍 복원 리소스 확인" "${#checks[@]}"
+
     for item in "${checks[@]}"; do
-        local label="${item%%:*}"
-        local name="${item##*:}"
+        local label="${item%%:*}" name="${item##*:}"
+        ((sub++))
+        local row_http="-" row_result="FAIL"
+
         if [[ -z "$name" ]]; then
-            echo "  ❌ $label 복원 확인 실패: 이름 미정의"
+            _s1_resource_table_row "$sub" "$label" "-" "422" "FAIL"
             ok=false
             continue
         fi
         local endpoint
         endpoint=$(get_delete_endpoint "$label" "$name") || true
         if [[ -z "$endpoint" ]]; then
-            echo "  ❌ $label 복원 확인 실패: 지원하지 않는 리소스 타입"
+            _s1_resource_table_row "$sub" "$label" "$name" "422" "FAIL"
             ok=false
             continue
         fi
-        local resp
+        local resp success
         resp=$(api_get_with_status "$endpoint" "복원 리소스 확인 ($label)")
         parse_api_response "$resp"
-        local success
         success=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '.success // empty' 2>/dev/null)
+        row_http="$(_s1_http_or_dash "$API_PARSE_HTTP_CODE")"
         if [[ "$API_PARSE_HTTP_CODE" == "200" && "$success" == "true" ]]; then
-            echo "  ✅ $label 복원 확인: $name"
+            row_result="OK"
         else
-            echo "  ❌ $label 복원 확인 실패: $name"
             ok=false
         fi
+        _s1_resource_table_row "$sub" "$label" "$name" "$row_http" "$row_result"
     done
+    echo ""
     [[ "$ok" == true ]]
 }
 
 # -----------------------------------------------------------------------------
-# 14단계: 스케줄 백업 생성·대기·백업 파일 확인
+# 14. (INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인
+#     14-1. [AT-VLA-S01-030] 스케줄 백업 생성 (POST)
+#     14-2. [AT-VLA-S01-031] 스케줄 백업 확인 (GET)
+#     14-3. 스케줄 실행 대기 (wait, TC 없음)
+#     14-4. [AT-VLA-S01-032] 백업파일 확인 (GET)
 # -----------------------------------------------------------------------------
 s1_run_schedule_backup_flow() {
     local schedule_name="$1"
     local wait_secs="${2:-200}"
-    local stage_ok=true
 
     ((step_count++))
     local step_name="14-1. [AT-VLA-S01-030] 스케줄 백업 생성 (post)"
     vl_log_step_begin "$step_name"
-    local schedule_ahead_min="${S1_SCHEDULE_AHEAD_MIN:-3}"
-    local next_min
+
+    local schedule_ahead_min="${S1_SCHEDULE_AHEAD_MIN:-3}" next_min
     next_min=$(date -d "+${schedule_ahead_min} minutes" +%M 2>/dev/null)
     if [[ -z "$next_min" ]]; then
         local now_min=$((10#$(date +%M)))
         next_min=$(( (now_min + schedule_ahead_min + 1) % 60 ))
     fi
-    # cron 분 필드: 1~9는 01~09가 아닌 1~9로 전달
     next_min=$((10#${next_min}))
 
-    local backup_schedule="${next_min} * * * *"
-    local body_sch
+    local backup_schedule="${next_min} * * * *" body_sch
     body_sch=$(SCHEDULE_BACKUP_NAME="$schedule_name" NAMESPACE="$NAMESPACE" BACKUP_SCHEDULE="$backup_schedule" \
         envsubst < "$TEMPLATE_DIR/schedule_backup.json")
     if call_api_post_with_parsing "/management/backup-schedules" "$body_sch" "$step_name" "S1_SCHEDULE_BACKUP_NAME" "$schedule_name"; then
         rewrite_resource_id "S1_SCHEDULE_BACKUP_NAME" "$schedule_name"
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(_s1_ts)"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" ""
     else
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(_s1_ts)"
-        stage_ok=false
+        _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
+        return 1
     fi
 
     echo ""
-    [[ "$stage_ok" != true ]] && return 1
-
     ((step_count++))
     step_name="14-2. [AT-VLA-S01-031] 스케줄 백업 확인 (get)"
     vl_log_step_begin "$step_name"
     sleep 3
-    local sch_resp
+    local sch_resp sch_item f_status status_lc
     sch_resp=$(api_get_with_status "/management/backup-schedules" "$step_name")
     parse_api_response "$sch_resp"
-    local sch_item
     sch_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg n "$schedule_name" '.data.scheduleList[]? | select(.name==$n)' 2>/dev/null)
     [[ -z "$sch_item" || "$sch_item" == "null" ]] && \
         sch_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg n "$schedule_name" '.data[]? | select(.name==$n)' 2>/dev/null)
-    local f_status
     f_status=$(echo "$sch_item" | jq -r '.status // "-"' 2>/dev/null)
-    local status_lc
     status_lc=$(echo "$f_status" | tr '[:upper:]' '[:lower:]')
     if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ && -n "$sch_item" && "$status_lc" == "enabled" ]]; then
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(_s1_ts)"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" ""
     else
         record_failure "$step_name" "$API_PARSE_HTTP_CODE" "schedule status: ${f_status:-Unknown}"
-        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "status: ${f_status:-Unknown}" "$(_s1_ts)"
+        _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "status: ${f_status:-Unknown}"
         return 1
     fi
 
@@ -453,7 +461,7 @@ s1_run_schedule_backup_flow() {
     ((step_count++))
     step_name="14-3. 스케줄 실행 대기 ${wait_secs}초 (wait)"
     vl_log_step_open_wait "$step_name" "${wait_secs}초 대기합니다.." "$wait_secs"
-    s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(_s1_ts)"
+    _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "200" ""
 
     echo ""
     ((step_count++))
@@ -466,44 +474,41 @@ s1_run_schedule_backup_flow() {
         parse_api_response "$list_resp"
         found_name=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r --arg p "$resource_prefix" \
             '((.data // []) | map(select(.name?|startswith($p+"-schedule-"))) | sort_by(.creationDateTime // .startTimestamp // "") | last | .name) // empty' 2>/dev/null)
-        if [[ -n "$found_name" && "$found_name" != "null" ]]; then
-            break
-        fi
+        [[ -n "$found_name" && "$found_name" != "null" ]] && break
         ((find_attempt++))
         echo "  >> 스케줄 백업 파일 대기중... (${find_attempt}/${max_find_attempts})"
         sleep 20
     done
     if [[ -z "$found_name" || "$found_name" == "null" ]]; then
         record_failure "$step_name" "$API_PARSE_HTTP_CODE" "스케줄 백업 파일 미발견"
-        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "schedule backup not found" "$(_s1_ts)"
+        _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "schedule backup not found"
         return 1
     fi
     export S1_SCHEDULE_BACKUP_FILE_NAME="$found_name"
     rewrite_resource_id "S1_SCHEDULE_BACKUP_FILE_NAME" "$S1_SCHEDULE_BACKUP_FILE_NAME"
     printf "  ✅ 스케줄 백업 파일 발견: %s\n" "$S1_SCHEDULE_BACKUP_FILE_NAME"
 
-    local clean_name
+    local clean_name st st_lc resp
     clean_name=$(echo "$S1_SCHEDULE_BACKUP_FILE_NAME" | tr -d '\r')
-    local endpoint="/management/backups/${clean_name}?backupType=Namespace"
-    local resp
-    resp=$(api_get_with_status "$endpoint" "$step_name")
+    resp=$(api_get_with_status "/management/backups/${clean_name}?backupType=Namespace" "$step_name")
     parse_api_response "$resp"
-    local st
     st=$(_s1_bk_get_backup_status_from_body "$API_PARSE_RESPONSE_BODY")
-    local st_lc
     st_lc=$(echo "$st" | tr '[:upper:]' '[:lower:]')
     if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ && "$st_lc" == "completed" ]]; then
         _s1_bk_print_backup_detail_from_body "$API_PARSE_RESPONSE_BODY"
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "" "$(_s1_ts)"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" ""
         return 0
     fi
     record_failure "$step_name" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}"
-    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}" "$(_s1_ts)"
+    _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$API_PARSE_HTTP_CODE" "backup status: ${st:-Unknown}"
     return 1
 }
 
 # -----------------------------------------------------------------------------
-# 16단계: 스케줄 백업 파일로 네임스페이스 복원 (15단계에서 리소스 삭제 완료 후 호출)
+# 16. (INT-VLA-081) 백업파일 확인 및 복원 확인
+#     16-1. [AT-VLA-S01-034] 복원 요청 (POST)
+#     16-2. [AT-VLA-S01-035] 복원 상태 확인 (GET)
+#     16-3. [AT-VLA-S01-036] 복원 리소스 확인 (GET) → s1_verify_restored_k8s_resources
 # -----------------------------------------------------------------------------
 s1_run_schedule_restore_flow() {
     local backup_file_name="$1"
@@ -515,17 +520,16 @@ s1_run_schedule_restore_flow() {
     body_restore=$(SCHEDULE_BACKUP_RESTORE_NAME="$backup_file_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
         envsubst < "$TEMPLATE_DIR/schedule_backup_restore.json")
     if call_api_post_with_parsing "/management/restores" "$body_restore" "$step_name"; then
-        local post_body="$LAST_RESPONSE_BODY"
-        if command -v jq >/dev/null 2>&1 && echo "$post_body" | jq -e . >/dev/null 2>&1; then
-            local restore_name_from_post
+        local post_body="$LAST_RESPONSE_BODY" restore_name_from_post
+        if _s1_jq_ok "$post_body"; then
             restore_name_from_post=$(echo "$post_body" | jq -r '.data.restoreName // .data.name // empty' 2>/dev/null)
             [[ -n "$restore_name_from_post" && "$restore_name_from_post" != "null" ]] && export RESTORE_NAME="$restore_name_from_post"
         fi
         _s1_bk_print_restore_create_detail_from_body "$post_body"
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" "" "$(_s1_ts)"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$LAST_HTTP_CODE" ""
     else
         record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(_s1_ts)"
+        _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
         return 1
     fi
 
@@ -534,24 +538,21 @@ s1_run_schedule_restore_flow() {
     step_name="16-2. [AT-VLA-S01-035] 백업파일 확인 및 복원 확인 (get)"
     vl_log_step_begin "$step_name"
     sleep 5
-    local max_retries=3 attempt=0 was_completed=false last_code="" last_body="" g_status=""
+    local max_retries=3 attempt=0 was_completed=false last_code="" g_status=""
     while :; do
-        local g_resp
+        local g_resp matched_item="" g_status_lower
         g_resp=$(api_get_with_status "/management/restores" "$step_name")
         parse_api_response "$g_resp"
         last_code="$API_PARSE_HTTP_CODE"
-        last_body="$API_PARSE_RESPONSE_BODY"
-        local matched_item=""
         if command -v jq >/dev/null 2>&1; then
-            matched_item=$(echo "$last_body" | jq -c --arg rn "$RESTORE_NAME" '.data[]? | select(.restoreName==$rn)' 2>/dev/null)
+            matched_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg rn "$RESTORE_NAME" '.data[]? | select(.restoreName==$rn)' 2>/dev/null)
         fi
         g_status=""
         [[ -n "$matched_item" ]] && g_status=$(echo "$matched_item" | jq -r '.status // ""' 2>/dev/null)
-        local g_status_lower
         g_status_lower=$(echo "$g_status" | tr '[:upper:]' '[:lower:]')
         if [[ "$last_code" =~ ^(200|201|202)$ && -n "$g_status" && "$g_status_lower" == "completed" ]]; then
             _s1_bk_print_restore_list_item_detail "$matched_item"
-            s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$last_code" "" "$(_s1_ts)"
+            _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "$last_code" ""
             was_completed=true
             break
         fi
@@ -565,7 +566,7 @@ s1_run_schedule_restore_flow() {
     done
     if [[ "$was_completed" != true ]]; then
         record_failure "$step_name" "$last_code" "restore status: ${g_status:-Unknown}"
-        s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "restore status: ${g_status:-Unknown}" "$(_s1_ts)"
+        _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "$last_code" "restore status: ${g_status:-Unknown}"
         return 1
     fi
 
@@ -579,18 +580,15 @@ s1_run_schedule_restore_flow() {
         s1_freeze_k8s_resource_ids
         rewrite_resource_id "S1_BACKUP_CYCLE_DONE" "true"
         export S1_BACKUP_CYCLE_DONE="true"
-        s1_record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "200" "" "$(_s1_ts)"
+        _s1_record "$step_name" "true" "$(end_step_timer "$step_name")" "200" ""
         return 0
     fi
     record_failure "$step_name" "500" "복원 리소스 확인 실패"
-    s1_record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "500" "복원 리소스 확인 실패" "$(_s1_ts)"
+    _s1_record "$step_name" "false" "$(end_step_timer "$step_name")" "500" "복원 리소스 확인 실패"
     return 1
 }
 
-# =============================================================================
-# 기본 리소스 생성 및 배포 자동화 시나리오
-# =============================================================================
-
+# 메인
 scenario_1_basic_resources_create() {
     local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원"
     start_scenario_common "$scenario_name" "scenario_1_create" "create"
@@ -621,7 +619,7 @@ scenario_1_basic_resources_create() {
     local stage_count=16
     local stage_success_count=0
 
-    # 1. ConfigMap
+    # 1. (INT-VLA-001) ConfigMap — [AT-VLA-S01-001] POST / [AT-VLA-S01-002] GET
     _s1_post_get_phase stage_success_count "1" "1.(INT-VLA-001) Configmap 생성 및 환경변수 값 적용" \
         "1-1. [AT-VLA-S01-001] ConfigMap 생성 (POST)" "/namespaces/$NAMESPACE/configmaps" "configmap.json" \
         "CONFIGMAP" "$CONFIGMAP_NAME" "ConfigMap 생성 실패" \
@@ -629,7 +627,7 @@ scenario_1_basic_resources_create() {
         "ConfigMap 생성 및 확인 성공!" "ConfigMap 생성 또는 확인 실패" \
         2 "ConfigMap 확인 대기 중..." 1
 
-    # 2. Secret
+    # 2. (INT-VLA-002) Secret — [AT-VLA-S01-003] POST / [AT-VLA-S01-004] GET
     _s1_post_get_phase stage_success_count "2" "2.(INT-VLA-002) secret 생성 및 환경변수 값 적용" \
         "2-1. [AT-VLA-S01-003] Secret 생성 (POST)" "/namespaces/$NAMESPACE/secrets" "k8s_secret.json" \
         "SECRET" "$SECRET_NAME" "Secret 생성 실패" \
@@ -637,7 +635,7 @@ scenario_1_basic_resources_create() {
         "Secret 생성 및 확인 성공!" "Secret 생성 또는 확인 실패" \
         2 "Secret 확인 대기 중..." 1
 
-    # 3. PVC
+    # 3. (INT-VLA-003) PVC — [AT-VLA-S01-005] POST
     vl_log_phase_header "3.(INT-VLA-003) pvc 생성"
     ((step_count++))
     local step3_ok=false
@@ -647,7 +645,7 @@ scenario_1_basic_resources_create() {
     fi
     _s1_finish_phase stage_success_count "3" "$step3_ok" "PVC 생성 성공!" "PVC 생성 실패"
 
-    # 4. PV
+    # 4. (INT-VLA-004) PV — [AT-VLA-S01-006] POST
     vl_log_phase_header "4.(INT-VLA-004) pv 생성"
     ((step_count++))
     local step4_ok=false
@@ -657,20 +655,17 @@ scenario_1_basic_resources_create() {
     fi
     _s1_finish_phase stage_success_count "4" "$step4_ok" "PV 생성 성공!" "PV 생성 실패"
 
-    # 5. PV/PVC Bound
+    # 5. (INT-VLA-005) PV/PVC Bound — [AT-VLA-S01-007] GET
     vl_log_phase_header "5.(INT-VLA-005) pv/pvc 바운딩 확인"
     ((step_count++))
     local step5_name="5-1. [AT-VLA-S01-007] PV/PVC 바인딩 확인 (GET)"
     vl_log_step_open "$step5_name"
     vl_log_wait "PV/PVC Bound 상태 확인을 위해 20초 대기 중..."
-    echo "    -> PV와 PVC가 서로 연결되는데 시간이 필요합니다."
     sleep 20
     start_step_timer "$step5_name"
-    local step5_ts pv_http pvc_http step5_ok=false
-    step5_ts=$(_s1_ts)
-    export VL_LOG_AUTO_STEP_PASS=0
-
+    local pv_http pvc_http step5_ok=false
     local pv_resp pvc_resp pv_bound_ok=false pvc_bound_ok=false
+
     pv_resp=$(api_get_with_status "/persistentvolumes/$PV_NAME" "$step5_name")
     parse_api_response "$pv_resp"
     pv_http="$API_PARSE_HTTP_CODE"
@@ -697,7 +692,7 @@ scenario_1_basic_resources_create() {
     if [[ "$pv_bound_ok" == true && "$pvc_bound_ok" == true ]]; then
         step5_ok=true
         ((success_count++))
-        s1_record_step_result "$step5_name" "true" "$(end_step_timer "$step5_name")" "$pv_http" "" "$step5_ts"
+        _s1_record "$step5_name" "true" "$(end_step_timer "$step5_name")" "$pv_http" ""
     else
         vl_log_wait "PV/PVC가 아직 Bound되지 않아 10초 더 대기"
         sleep 10
@@ -715,41 +710,40 @@ scenario_1_basic_resources_create() {
         if [[ "$pv_bound_ok" == true && "$pvc_bound_ok" == true ]]; then
             step5_ok=true
             ((success_count++))
-            s1_record_step_result "$step5_name" "true" "$(end_step_timer "$step5_name")" "$pv_http" "" "$step5_ts"
+            _s1_record "$step5_name" "true" "$(end_step_timer "$step5_name")" "$pv_http" ""
         else
             ((failure_count++))
             local step5_err="PV/PVC가 아직 Bound되지 않음 (재확인 실패)" fail_http="$pv_http"
-            [[ "$pv_bound_ok" != true ]] && fail_http="$pv_http" || fail_http="$pvc_http"
+            [[ "$pv_bound_ok" == true ]] && fail_http="$pvc_http"
             record_failure "$step5_name" "$fail_http" "$step5_err"
-            s1_record_step_result "$step5_name" "false" "$(end_step_timer "$step5_name")" "$fail_http" "$step5_err" "$step5_ts"
+            _s1_record "$step5_name" "false" "$(end_step_timer "$step5_name")" "$fail_http" "$step5_err"
             echo "  ⚠️  PV/PVC가 아직 Bound되지 않았습니다. (재확인 실패)"
         fi
     fi
-    unset VL_LOG_AUTO_STEP_PASS
     _s1_finish_phase stage_success_count "5" "$step5_ok" "PV/PVC 바운딩 확인 성공!" "PV/PVC 바운딩 확인 실패"
 
-    # 6. ServiceAccount
+    # 6. (INT-VLA-006) ServiceAccount — [AT-VLA-S01-008] POST / [AT-VLA-S01-009] GET
     _s1_post_get_phase stage_success_count "6" "6.(INT-VLA-006) service account 생성" \
         "6-1. [AT-VLA-S01-008] Service Account 생성 (POST)" "/namespaces/$NAMESPACE/serviceaccounts" "serviceaccount.json" \
         "SERVICEACCOUNT" "$SERVICEACCOUNT_NAME" "ServiceAccount 생성 실패" \
         "6-2. [AT-VLA-S01-009] Service Account 확인 (GET)" "/namespaces/$NAMESPACE/serviceaccounts/$SERVICEACCOUNT_NAME" "verify_serviceaccount_from_body" \
         "Service Account 생성 및 확인 성공!" "Service Account 생성 또는 확인 실패"
 
-    # 7. Role
+    # 7. (INT-VLA-007) Role — [AT-VLA-S01-010] POST / [AT-VLA-S01-011] GET
     _s1_post_get_phase stage_success_count "7" "7.(INT-VLA-007) role 생성" \
         "7-1. [AT-VLA-S01-010] Role 생성 (POST)" "/namespaces/$NAMESPACE/roles" "role.json" \
         "ROLE" "$ROLE_NAME" "Role 생성 실패" \
         "7-2. [AT-VLA-S01-011] Role 확인 (GET)" "/namespaces/$NAMESPACE/roles/$ROLE_NAME" "verify_role_from_body" \
         "Role 생성 및 확인 성공!" "Role 생성 또는 확인 실패"
 
-    # 8. RoleBinding
+    # 8. (INT-VLA-008) RoleBinding — [AT-VLA-S01-012] POST / [AT-VLA-S01-013] GET
     _s1_post_get_phase stage_success_count "8" "8.(INT-VLA-008) role binding 생성" \
         "8-1. [AT-VLA-S01-012] Role Binding 생성 (POST)" "/namespaces/$NAMESPACE/rolebindings" "rolebinding.json" \
         "ROLEBINDING" "$ROLEBINDING_NAME" "RoleBinding 생성 실패" \
         "8-2. [AT-VLA-S01-013] Role Binding 확인 (GET)" "/namespaces/$NAMESPACE/rolebindings/$ROLEBINDING_NAME" "verify_rolebinding_from_body" \
         "Role Binding 생성 및 확인 성공!" "Role Binding 생성 또는 확인 실패"
 
-    # 9. ResourceQuota
+    # 9. (INT-VLA-009) ResourceQuota — [AT-VLA-S01-014] POST/GET
     vl_log_phase_header "9.(INT-VLA-009) 리소스 쿼터 설정"
     local step9_1_ok=false step9_2_ok=false
     ((step_count++))
@@ -769,31 +763,16 @@ scenario_1_basic_resources_create() {
     [[ "$step9_1_ok" == true && "$step9_2_ok" == true ]] && step9_ok=true
     _s1_finish_phase stage_success_count "9" "$step9_ok" "Resource Quota 설정 성공!" "Resource Quota 설정 또는 확인 실패"
 
-    # 10. Deployment
+    # 10. (INT-VLA-010) Deployment — [AT-VLA-S01-015] POST / [AT-VLA-S01-016] GET
     vl_log_phase_header "10.(INT-VLA-010) nginx deployment 에 pv, pvc & configmap, secret &serviceaccount 적용 및 배포"
     local step10_1_ok=false step10_2_ok=false
     ((step_count++))
-    vl_log_step_begin "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)"
-    local deployment_data ts10 http10
+    local deployment_data
     deployment_data=$(envsubst < "$TEMPLATE_DIR/deployment.json")
     deployment_data=$(echo "$deployment_data" | jq '.value.spec.replicas = (.value.spec.replicas | tonumber)' 2>/dev/null || echo "$deployment_data")
-    ts10=$(_s1_ts)
-    if call_api_post_with_parsing "/namespaces/$NAMESPACE/deployments" "$deployment_data" \
-        "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)" "DEPLOYMENT" "$DEPLOYMENT_NAME"; then
-        step10_1_ok=true
-        ((success_count++))
-        http10="$LAST_HTTP_CODE"
-        s1_record_step_result "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)" "true" \
-            "$(end_step_timer "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)")" "$http10" "" "$ts10"
-    else
-        ((failure_count++))
-        http10="$LAST_FAILURE_HTTP_CODE"
-        local err10
-        err10=$(_s1_norm_err "$LAST_FAILURE_MESSAGE" "Deployment 생성 실패")
-        record_failure "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)" "$LAST_FAILURE_HTTP_CODE" "$err10"
-        s1_record_step_result "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)" "false" \
-            "$(end_step_timer "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)")" "$http10" "${LAST_RESPONSE_BODY:-$err10}" "$ts10"
-    fi
+    _s1_do_post "10-1. [AT-VLA-S01-015] nginx deployment 생성 (POST)" \
+        "/namespaces/$NAMESPACE/deployments" "deployment.json" "DEPLOYMENT" "$DEPLOYMENT_NAME" \
+        "Deployment 생성 실패" 1 1 "$deployment_data" && step10_1_ok=true
     if [[ "$step10_1_ok" == true ]]; then
         ((step_count++))
         if _s1_do_get "10-2. [AT-VLA-S01-016] 배포된 Deployment 확인 (GET)" \
@@ -806,19 +785,17 @@ scenario_1_basic_resources_create() {
     [[ "$step10_1_ok" == true && "$step10_2_ok" == true ]] && step10_ok=true
     _s1_finish_phase stage_success_count "10" "$step10_ok" "Deployment 생성 및 확인 성공!" "Deployment 생성 또는 확인 실패"
 
-    # 11. Pod / Quota check
+    # 11. (INT-VLA-011) Pod/Quota — [AT-VLA-S01-017][AT-VLA-S01-018] GET
     vl_log_phase_header "11.(INT-VLA-011) nginx deployment 에 리소스 쿼터 확인"
     ((step_count++))
     local step11_name="11-1. [AT-VLA-S01-017][AT-VLA-S01-018] Deployment 파드 및 리소스쿼터 확인 (GET)"
     vl_log_step_open_wait "$step11_name" "pod running을 위해 10초 대기합니다.." 10
-    local step11_ts get11_ok=false http11 body11
-    step11_ts=$(_s1_ts)
+    local get11_ok=false http11 body11 step11_fail_msg=""
     local get11_resp
     get11_resp=$(api_get_with_status "/multi-cluster/pods" "$step11_name")
     parse_api_response "$get11_resp"
     http11="$API_PARSE_HTTP_CODE"
     body11="$API_PARSE_RESPONSE_BODY"
-    local step11_fail_msg=""
 
     if api_response_body_success "$body11"; then
         local pods deployment_pods deployment_pod_count expected_pod_count
@@ -867,7 +844,7 @@ scenario_1_basic_resources_create() {
     fi
 
     if [[ "$get11_ok" == true ]]; then
-        s1_record_step_result "$step11_name" "true" "$(end_step_timer "$step11_name")" "$http11" "" "$step11_ts"
+        _s1_record "$step11_name" "true" "$(end_step_timer "$step11_name")" "$http11" ""
         ((success_count++))
     else
         if [[ -n "$step11_fail_msg" ]]; then
@@ -880,18 +857,18 @@ scenario_1_basic_resources_create() {
             record_failure "$step11_name" "$http11" "$(echo "$body11" | jq -r '.message // empty' 2>/dev/null)"
             echo "  ❌ $step11_name 실패"
         fi
-        s1_record_step_result "$step11_name" "false" "$(end_step_timer "$step11_name")" "$http11" "$body11" "$step11_ts"
+        _s1_record "$step11_name" "false" "$(end_step_timer "$step11_name")" "$http11" "$body11"
     fi
     _s1_finish_phase stage_success_count "11" "$get11_ok" "리소스 쿼터 및 파드 확인 성공!" "리소스 쿼터 또는 파드 확인 실패"
 
-    # 12. ClusterRole
+    # 12. (INT-VLA-019) ClusterRole — [AT-VLA-S01-025] POST / [AT-VLA-S01-026] GET
     _s1_post_get_phase stage_success_count "12" "12.(INT-VLA-019) cluster role 생성" \
         "12-1. [AT-VLA-S01-025] Cluster Role 생성 (POST)" "/clusterroles" "clusterrole.json" \
         "CLUSTERROLE" "$CLUSTERROLE_NAME" "ClusterRole 생성 실패" \
         "12-2. [AT-VLA-S01-026] Cluster Role 확인 (GET)" "/clusterroles/$CLUSTERROLE_NAME" "verify_clusterrole_from_body" \
         "Cluster Role 생성 및 확인 성공!" "Cluster Role 생성 또는 확인 실패"
 
-    # 13. ClusterRoleBinding (GET 단계도 step_count++)
+    # 13. (INT-VLA-020) ClusterRoleBinding — [AT-VLA-S01-027] POST / [AT-VLA-S01-028] GET
     _s1_post_get_phase stage_success_count "13" "13.(INT-VLA-020) cluster role binding 생성" \
         "13-1. [AT-VLA-S01-027] Cluster Role Binding 생성 (POST)" "/clusterrolebindings" "clusterrolebinding.json" \
         "CLUSTERROLEBINDING" "$CLUSTERROLEBINDING_NAME" "ClusterRoleBinding 생성 실패" \
@@ -899,7 +876,7 @@ scenario_1_basic_resources_create() {
         "Cluster Role Binding 생성 및 확인 성공!" "Cluster Role Binding 생성 또는 확인 실패" \
         0 "" 0 "" 1
 
-    # 14. Schedule backup
+    # 14. (INT-VLA-080) 스케줄 백업 — [AT-VLA-S01-030][AT-VLA-S01-031][AT-VLA-S01-032]
     vl_log_phase_header "14.(INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인"
     echo ""
     export S1_SCHEDULE_BACKUP_NAME="${resource_prefix}-schedule"
@@ -916,8 +893,8 @@ scenario_1_basic_resources_create() {
     fi
     vl_log_phase_sep
 
-    # 15. Delete after backup
-    vl_log_phase_header "15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)"
+    # 15. 백업 후 K8s 삭제 (TC 없음)
+    vl_log_phase_header "15. 백업 확인 후 K8s 리소스 삭제 (1~13단계 생성분)"
     echo ""
     local stage15_ok=false
     if [[ "$stage14_ok" == true ]]; then
@@ -929,32 +906,24 @@ scenario_1_basic_resources_create() {
             ((failure_count++))
             vl_log_phase_fail "15" "기존 K8s 리소스 삭제 실패"
         fi
+        vl_log_phase_sep
     else
-        ((failure_count++))
-        local step15_skip_name="15. 백업 확인 후 기존 K8s 리소스 삭제 (1~13단계)"
-        local step15_skip_msg="14단계 실패로 건너뜀"
-        record_failure "$step15_skip_name" "SKIP" "$step15_skip_msg"
-        s1_record_step_result "$step15_skip_name" "false" "0" "SKIP" "$step15_skip_msg" "$(_s1_ts)"
-        vl_log_phase_fail "15" "14단계 실패로 건너뜀"
+        _s1_skip_phase "15" "15. 백업 확인 후 K8s 리소스 삭제 (1~13단계 생성분)" "14단계 실패로 건너뜀"
     fi
-    vl_log_phase_sep
 
-    # 16. Restore
+    # 16. (INT-VLA-081) 복원 — [AT-VLA-S01-034][AT-VLA-S01-035][AT-VLA-S01-036]
     vl_log_phase_header "16.(INT-VLA-081) 백업파일 확인 및 복원 확인"
     echo ""
-    local stage16_ok=false
     if [[ "$stage14_ok" == true && "$stage15_ok" == true && -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
         if s1_run_schedule_restore_flow "$S1_SCHEDULE_BACKUP_FILE_NAME"; then
-            stage16_ok=true
             ((stage_success_count++))
             vl_log_phase_pass "16" "백업파일 확인 및 복원 확인 성공!"
         else
             ((failure_count++))
             vl_log_phase_fail "16" "백업파일 확인 및 복원 확인 실패"
         fi
+        vl_log_phase_sep
     else
-        ((failure_count++))
-        local step16_skip_name="16.(INT-VLA-081) 백업파일 확인 및 복원 확인"
         local step16_skip_msg="14·15단계 실패 또는 백업 파일 미확인"
         if [[ "$stage14_ok" != true ]]; then
             step16_skip_msg="14단계 실패로 건너뜀"
@@ -963,11 +932,8 @@ scenario_1_basic_resources_create() {
         elif [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
             step16_skip_msg="백업 파일 미확인"
         fi
-        record_failure "$step16_skip_name" "SKIP" "$step16_skip_msg"
-        s1_record_step_result "$step16_skip_name" "false" "0" "SKIP" "$step16_skip_msg" "$(_s1_ts)"
-        vl_log_phase_fail "16" "$step16_skip_msg"
+        _s1_skip_phase "16" "16.(INT-VLA-081) 백업파일 확인 및 복원 확인" "$step16_skip_msg"
     fi
-    vl_log_phase_sep
 
     local duration
     duration=$(end_scenario_timer "$scenario_name")
@@ -975,20 +941,7 @@ scenario_1_basic_resources_create() {
 
     echo ""
     ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
-    echo "✅생성된 리소스들:"
-    echo "     * ConfigMap: $CONFIGMAP_NAME"
-    echo "     * Secret: $SECRET_NAME"
-    echo "     * PVC: $PVC_NAME"
-    echo "     * PV: $PV_NAME"
-    echo "     * ServiceAccount: $SERVICEACCOUNT_NAME"
-    echo "     * Role: $ROLE_NAME"
-    echo "     * RoleBinding: $ROLEBINDING_NAME"
-    echo "     * ResourceQuota: $RESOURCEQUOTA_NAME"
-    echo "     * Deployment: $DEPLOYMENT_NAME"
-    echo "     * ClusterRole: $CLUSTERROLE_NAME"
-    echo "     * ClusterRoleBinding: $CLUSTERROLEBINDING_NAME"
-    echo "     * Schedule Backup: ${S1_SCHEDULE_BACKUP_NAME:-$resource_prefix-schedule}"
-    echo "     * Schedule Backup File: ${S1_SCHEDULE_BACKUP_FILE_NAME:-N/A}"
+    _s1_print_created_resources_summary
 
     print_scenario_result "$scenario_name" "$duration" "$stage_count" "$stage_success_count" "$stage_failure_count"
 

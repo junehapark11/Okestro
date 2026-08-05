@@ -287,6 +287,7 @@ viola_print_api_success_arrow() {
     local http_code="$2"
     local response_body="$3"
     local fallback_line="$4"
+    local resource_name="${VL_API_RESOURCE_NAME:-}"
 
     if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
         local success result_code message
@@ -294,7 +295,11 @@ viola_print_api_success_arrow() {
         result_code=$(echo "$response_body" | jq -r '.resultCode // "unknown"')
         message=$(echo "$response_body" | jq -r '.message // "unknown"')
         echo "  $block_title"
-        echo "  → HTTP $http_code, success=$success, resultCode=$result_code"
+        if [[ -n "$resource_name" ]]; then
+            echo "  → HTTP $http_code, resultCode=$result_code, name=$resource_name, success=$success"
+        else
+            echo "  → HTTP $http_code, resultCode=$result_code, success=$success"
+        fi
         echo "  → message=$message"
     else
         echo "  $fallback_line"
@@ -302,11 +307,13 @@ viola_print_api_success_arrow() {
 }
 
 # 성공 응답 KV 블록 (vl_log·print_api_success 공통)
+# 순서: HTTP → resultCode → name(요청명, 선택) → success → message  (Contrabass HTTP/returnCode/Name 정렬)
 viola_print_api_success_kv() {
     local block_title="$1"
     local http_code="$2"
     local response_body="$3"
     local fallback_line="$4"
+    local resource_name="${VL_API_RESOURCE_NAME:-}"
 
     if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
         local success result_code message
@@ -315,8 +322,9 @@ viola_print_api_success_kv() {
         message=$(echo "$response_body" | jq -r '.message // "unknown"')
         echo "  $block_title"
         viola_api_kv_line "HTTP" "$http_code"
-        viola_api_kv_line "success" "$success"
         viola_api_kv_line "resultCode" "$result_code"
+        [[ -n "$resource_name" ]] && viola_api_kv_line "name" "$resource_name"
+        viola_api_kv_line "success" "$success"
         viola_api_kv_line "message" "$message"
     else
         echo "  $fallback_line"
@@ -331,6 +339,10 @@ print_api_success() {
     local response_body="$3"
     local fallback_line="$4"
     local step_line="${5:-}"
+    # VL_API_PRINT_QUIET=1: 콘솔 KV 생략 (LAST_HTTP_CODE 등은 호출측에서 이미 설정)
+    if [[ "${VL_API_PRINT_QUIET:-}" == "1" ]]; then
+        return 0
+    fi
     if [[ -n "$step_line" && "${VL_LOG_ENABLED:-}" != "1" ]]; then
         echo "  $step_line"
     fi
@@ -354,21 +366,26 @@ handle_api_failure() {
     local response_body="$2"
     local method_label="$3"
     local step_name="${4:-}"
+    viola_parse_api_failure "$http_code" "$response_body"
+    export LAST_FAILURE_HTTP_CODE="$http_code"
+    export LAST_FAILURE_MESSAGE="$VIOLA_FAIL_RAW_MESSAGE"
+    # VL_API_PRINT_QUIET=1: 콘솔 실패 블록 생략 (LAST_FAILURE_* 는 위에서 설정)
+    if [[ "${VL_API_PRINT_QUIET:-}" == "1" ]]; then
+        return 0
+    fi
     if [[ -n "$step_name" ]]; then
         echo "  $step_name"
     fi
-    viola_parse_api_failure "$http_code" "$response_body"
     local display_msg
     display_msg=$(viola_normalize_failure_message "$VIOLA_FAIL_RAW_MESSAGE")
+    local resource_name="${VL_API_RESOURCE_NAME:-}"
     if [[ "$VIOLA_FAIL_SUCCESS" != "unknown" || "$VIOLA_FAIL_RESULT_CODE" != "unknown" ]]; then
         echo "  ❌ ${method_label} 실패:"
-        echo "    → HTTP $http_code, success=$VIOLA_FAIL_SUCCESS, resultCode=$VIOLA_FAIL_RESULT_CODE"
+        echo "    → HTTP $http_code, resultCode=$VIOLA_FAIL_RESULT_CODE${resource_name:+, name=$resource_name}, success=$VIOLA_FAIL_SUCCESS"
         echo "    → message=$display_msg"
     else
-        echo "  ❌ ${method_label} 실패: HTTP $http_code, $display_msg"
+        echo "  ❌ ${method_label} 실패: HTTP $http_code${resource_name:+, name=$resource_name}, $display_msg"
     fi
-    export LAST_FAILURE_HTTP_CODE="$http_code"
-    export LAST_FAILURE_MESSAGE="$VIOLA_FAIL_RAW_MESSAGE"
 }
 
 # =============================================================================
@@ -612,11 +629,15 @@ call_api_post_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
+        [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
         print_api_success "📮 POST 결과:" "$http_code" "$response_body" "📮 POST 성공: HTTP $http_code, $response_body" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
+        [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
         handle_api_failure "$http_code" "$response_body" "POST" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 1
     fi
 }
@@ -642,11 +663,15 @@ call_api_post_multipart_with_parsing() {
                 save_resource_id "$resource_type" "$resource_name"
             fi
         fi
+        [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
         print_api_success "📮 POST(multipart) 결과:" "$http_code" "$response_body" "📮 POST(multipart) 성공: HTTP $http_code, $response_body" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 0
     else
         export LAST_RESPONSE_BODY="$response_body"
+        [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
         handle_api_failure "$http_code" "$response_body" "POST(multipart)" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 1
     fi
 }
@@ -686,11 +711,14 @@ call_api_delete_with_parsing() {
     local response_body="$API_PARSE_RESPONSE_BODY"
     export LAST_HTTP_CODE="$http_code"
     # HTTP 코드에 따라 성공/실패 판단 (200, 204만 성공 - DELETE API의 일반적인 응답)
+    [[ -n "$resource_name" ]] && export VL_API_RESOURCE_NAME="$resource_name"
     if [[ "$http_code" =~ ^(200|204)$ ]]; then
         print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, $resource_name 삭제 완료" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 0
     else
         handle_api_failure "$http_code" "$response_body" "DELETE" "$step_name"
+        unset VL_API_RESOURCE_NAME
         return 1
     fi
 }
