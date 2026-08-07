@@ -171,7 +171,6 @@ create_cinder_resources() {
 
     case "$rc" in
       0)
-        export CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
         cb_step_pass_here
         return 0
         ;;
@@ -238,8 +237,9 @@ create_cinder_resources() {
 
     case "$rc_poll" in
       0)
-        cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-          "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}"
+        cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+          "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+          "Name" "${volume_name:-}" "ID" "$vol_id"
         return 0
         ;;
       3)
@@ -525,9 +525,7 @@ create_cinder_resources() {
 
     st=$(_cb_cinder_status_from_wait_final "$instance_id") || st=""
     if [[ "$st" == "ACTIVE" ]]; then
-      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
       return 0
     fi
 
@@ -735,12 +733,19 @@ create_cinder_resources() {
 
     while IFS= read -r vol_id; do
       [[ -z "$vol_id" || "$vol_id" == "null" ]] && continue
-      if ! vol_resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vol_id" 2>/dev/null); then
-        failed_volume_id="$vol_id"
-        break
-      fi
-      vol_rc=$(safe_jq '.returnCode // empty' "$vol_resp")
-      if [[ -z "$vol_resp" ]] || { [[ -n "$vol_rc" ]] && ! cb_step_rc_ok "$vol_rc"; }; then
+      local attempt=0 fetch_ok=0
+      while ((attempt < 3)); do
+        attempt=$((attempt + 1))
+        if vol_resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vol_id" 2>/dev/null); then
+          vol_rc=$(safe_jq '.returnCode // empty' "$vol_resp")
+          if [[ -n "$vol_resp" ]] && { [[ -z "$vol_rc" ]] || cb_step_rc_ok "$vol_rc"; }; then
+            fetch_ok=1
+            break
+          fi
+        fi
+        ((attempt < 3)) && sleep 2
+      done
+      if [[ "$fetch_ok" != "1" ]]; then
         failed_volume_id="$vol_id"
         break
       fi
@@ -1471,11 +1476,12 @@ create_cinder_resources() {
     _cb_cinder_emit_active_summary_table
   fi
   export CB_STEP_SKIP_TRY_STEP_HEADER=1
+  export _CB_PASS_BATCH_CONTINUOUS=1
   try_step "INT-CON-038" "Cinder용 인스턴스 1 ACTIVE 확인" wait_cinder_instance1_active
   try_step "INT-CON-038" "Cinder용 인스턴스 2 ACTIVE 확인" wait_cinder_instance2_active
   try_step "INT-CON-040" "볼륨 스냅샷 인스턴스 ACTIVE 확인" wait_cinder_instance_active
   try_step "INT-CON-041" "QoS 인스턴스 ACTIVE 확인" wait_qos_instance_active
-  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  unset CB_STEP_SKIP_TRY_STEP_HEADER _CB_PASS_BATCH_CONTINUOUS 2>/dev/null || true
   ui_divider thin --color light_blue
   echo ""
 

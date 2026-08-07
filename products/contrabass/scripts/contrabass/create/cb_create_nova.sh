@@ -247,7 +247,7 @@ _cb_nova_control_post_then_poll() {
   return_code=$(safe_jq '.returnCode // empty' "$resp")
   if cb_step_rc_ok "$return_code"; then
     echo "   ✔  요청 성공 (HTTP ${http})"
-    echo ""
+    export _CB_LINE_ENDED_WITH_NEWLINE=1
     check_instance_status "$server_id" "$target_mode" "$wait_label"
     return $?
   fi
@@ -736,9 +736,7 @@ create_nova_resources() {
 
     st=$(_cb_nova_status_from_wait_final "$instance_id") || st=""
     if [[ "$st" == "ACTIVE" ]]; then
-      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
       return 0
     fi
 
@@ -1024,6 +1022,85 @@ create_nova_resources() {
       "${TIMEOUT_VM_RESIZE:-2000}"
   }
 
+  # 추가 STATIC 포트가 대상 인스턴스에 연결될 때까지 상세 GET으로 확인.
+  _cb_nova_wait_port_attached() {
+    local port_id="$1" server_id="$2" max_sec="${3:-${TIMEOUT_DEFAULT:-300}}"
+    local interval attempts i elapsed=0 rem resp http auth_status auth_code
+    local actual_port_id device_id device_owner port_status mac_address ip_address force
+
+    interval="$(_cb_poll_interval_sec)"
+    attempts="$(_cb_timeout_to_poll_attempts "$max_sec" "$interval")"
+    export CB_STEP_POLL_PROGRESS_INDENT=7
+    _cb_step_poll_print_header 0 "인스턴스 네트워크 연결 확인" "$max_sec" "$interval" "${INSTANCE_NAME1:-}"
+    cb_step_poll_progress_init "$max_sec"
+
+    CB_NOVA_ATTACH_VERIFY_HTTP="?"
+    CB_NOVA_ATTACH_PORT_STATUS=""
+    CB_NOVA_ATTACH_DEVICE_ID=""
+    CB_NOVA_ATTACH_DEVICE_OWNER=""
+    CB_NOVA_ATTACH_MAC=""
+    CB_NOVA_ATTACH_IP=""
+
+    for ((i = 1; i <= attempts; i++)); do
+      force=0
+      while true; do
+        _cb_step_poll_maybe_sync_curl_auth "$force" || true
+        resp=""
+        export CB_STEP_SERVER_POLL_QUIET=1
+        cb_step_safe_curl_into resp "" "${CURL_OPTS[@]}" -X GET "$DOMAIN/network/ports/$port_id" || true
+        unset CB_STEP_SERVER_POLL_QUIET 2>/dev/null || true
+        http="${SAFE_CURL_HTTP_CODE:-?}"
+        auth_status=$(safe_jq '.data.status // .status // .returnMessage // .data.message // empty' "$resp")
+        auth_code=$(safe_jq '.returnCode // empty' "$resp")
+        if ((force == 0)) && { \
+             [[ "$http" == "401" || "$http" == "403" ]] || \
+             { [[ -n "$auth_status" && "$auth_status" != "null" ]] && \
+               _cb_step_poll_status_needs_auth_retry "$auth_status"; } || \
+             { [[ -n "$auth_code" && "$auth_code" != "null" ]] && \
+               _cb_step_poll_status_needs_auth_retry "RC:$auth_code"; }; \
+           }; then
+          force=1
+          continue
+        fi
+        break
+      done
+
+      actual_port_id=$(safe_jq '.data.port.id // .data.id // empty' "$resp")
+      device_id=$(safe_jq '.data.port.deviceId // .data.deviceId // empty' "$resp")
+      device_owner=$(safe_jq '.data.port.deviceOwner // .data.deviceOwner // empty' "$resp")
+      port_status=$(safe_jq '.data.port.status // .data.status // empty' "$resp")
+      mac_address=$(safe_jq '.data.port.macAddress // .data.macAddress // empty' "$resp")
+      ip_address=$(safe_jq '.data.port.fixedIps[0].ipAddress // .data.fixedIps[0].ipAddress // empty' "$resp")
+
+      CB_NOVA_ATTACH_VERIFY_HTTP="$http"
+      CB_NOVA_ATTACH_PORT_STATUS="$port_status"
+      CB_NOVA_ATTACH_DEVICE_ID="$device_id"
+      CB_NOVA_ATTACH_DEVICE_OWNER="$device_owner"
+      CB_NOVA_ATTACH_MAC="$mac_address"
+      CB_NOVA_ATTACH_IP="$ip_address"
+
+      if [[ "$http" == 2* && "$actual_port_id" == "$port_id" && \
+            "$device_id" == "$server_id" && "$device_owner" == compute:* ]]; then
+        _cb_step_emit_poll_target_reached "ATTACHED" "$elapsed"
+        unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+        return 0
+      fi
+
+      rem=$((max_sec - elapsed)); ((rem < 0)) && rem=0
+      cb_step_poll_progress_maybe_emit "$rem" "waiting" "$elapsed"
+      if ((i < attempts)); then
+        cb_step_poll_sleep_or_skip "$interval" || {
+          unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+          return 130
+        }
+        elapsed=$((elapsed + interval))
+      fi
+    done
+
+    unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+    return 1
+  }
+
   # 12. INT-CON-022 — 인스턴스 1에 네트워크 추가 (추가 STATIC 포트 연결)
   attach_network_to_instance1() {
     if [[ -z "$ADDITIONAL_PORT_ID" ]]; then
@@ -1033,26 +1110,59 @@ create_nova_resources() {
       return 1
     fi
 
-    local resp
-    cb_step_safe_curl_into resp "인스턴스 1에 네트워크 추가" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/os-interface" -d '{
+    local resp request_http request_code request_msg request_ok=0 verify_rc
+    if cb_step_safe_curl_into resp "인스턴스 1에 네트워크 추가" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers/$NOVA1_INSTANCE1_ID/os-interface" -d '{
       "interfaceAttachment": {
         "portId": "'"$ADDITIONAL_PORT_ID"'"
       }
-    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+    }'; then
+      request_ok=1
+    fi
+    request_http="${SAFE_CURL_HTTP_CODE:-?}"
+    request_code=$(safe_jq '.returnCode // empty' "$resp")
+    request_msg=$(safe_jq '.message // .data.message // .returnMessage // empty' "$resp")
+    if [[ "$request_ok" == "1" ]] && ! cb_step_rc_ok "$request_code"; then
+      request_ok=0
+    fi
 
-    local return_code msg
-    return_code=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    local mac_address=$(safe_jq '.data.interfaceAttachment.macAddr' "$resp")
-    local ip_address=$(safe_jq '.data.interfaceAttachment.fixedIps[0].ipAddress' "$resp")
-
-    if cb_step_rc_ok "$return_code"; then
-      cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
-        "Name" "${INSTANCE_NAME1:-}" "ID" "${NOVA1_INSTANCE1_ID:-}" \
-        "Port ID" "${ADDITIONAL_PORT_ID:-}" "MAC" "${mac_address:-?}" "IP" "${ip_address:-?}"
+    _cb_nova_wait_port_attached "$ADDITIONAL_PORT_ID" "$NOVA1_INSTANCE1_ID" "${TIMEOUT_DEFAULT:-300}"
+    verify_rc=$?
+    if [[ "$verify_rc" == "0" ]]; then
+      local http_display="$request_http"
+      if [[ "$request_ok" != "1" ]]; then
+        http_display="${request_http} (사후 연결 확인)"
+      fi
+      local -a result_pairs=(
+        "HTTP" "$http_display"
+        "returnCode" "${request_code:-200}"
+        "Name" "${INSTANCE_NAME1:-}"
+        "ID" "${NOVA1_INSTANCE1_ID:-}"
+        "Port ID" "${ADDITIONAL_PORT_ID:-}"
+        "IP" "${CB_NOVA_ATTACH_IP:-}"
+      )
+      cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" "${result_pairs[@]}"
       return 0
     fi
-    cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$return_code" "$msg"
+
+    if [[ "$verify_rc" == "130" ]]; then
+      return 1
+    fi
+    if [[ "$request_ok" == "1" ]]; then
+      cb_step_fail_validate_here \
+        "Message" "네트워크 추가 응답은 성공했지만 포트 연결이 확인되지 않았습니다." \
+        "Port ID" "$ADDITIONAL_PORT_ID" \
+        "Expected deviceId" "$NOVA1_INSTANCE1_ID" \
+        "Actual deviceId" "${CB_NOVA_ATTACH_DEVICE_ID:-—}" \
+        "Device owner" "${CB_NOVA_ATTACH_DEVICE_OWNER:-—}"
+      return 1
+    fi
+    cb_step_fail_reason_here "네트워크 연결 요청 실패 및 사후 확인 실패" \
+      "HTTP" "$request_http" \
+      "returnCode" "${request_code:-?}" \
+      "Message" "${request_msg:-COMMON_BAD_REQUEST}" \
+      "PortID" "$ADDITIONAL_PORT_ID" \
+      "ExpectedDeviceId" "$NOVA1_INSTANCE1_ID" \
+      "ActualDeviceId" "${CB_NOVA_ATTACH_DEVICE_ID:-—}"
     return 1
   }
 
@@ -1369,11 +1479,8 @@ create_nova_resources() {
       if ! $JQ_CMD -r '.data[]? | "   - " + (.hostname // .id // "?")' <<<"$resp" 2>/dev/null; then
         echo "   (list parse failed)"
       fi
-      echo ""
     fi
-    CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
     cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-    unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
     return 0
   }
 
@@ -1413,7 +1520,6 @@ create_nova_resources() {
   # 27. INT-CON-027 — 배치 그룹에 인스턴스 생성 및 Anti-affinity 정책 검증
   create_instance_in_batch_group() {
     if [[ -z "$BATCH_GROUP_ID" ]]; then
-      CB_STEP_ERROR_SUPPRESS_LEADING_BLANK=1
       _cb_nova_fail_missing_prereq \
         "배치 그룹 ID(BATCH_GROUP_ID) 없음" \
         "배치 그룹 생성 단계를 먼저 실행하세요."
@@ -1421,7 +1527,6 @@ create_nova_resources() {
     fi
 
     if [[ -z "$HOSTS_COUNT" || "$HOSTS_COUNT" -eq 0 ]]; then
-      CB_STEP_ERROR_SUPPRESS_LEADING_BLANK=1
       cb_step_fail_validate_here \
         "Message" "호스트 개수가 0입니다." \
         "Action" "Compute Host 상태 및 Hypervisor 조회 결과를 확인하세요."
@@ -1447,11 +1552,13 @@ create_nova_resources() {
 
     # Anti-affinity 검증 결과 KV 블록 출력
     _cb_nova_emit_batch_verify_result() {
-      echo "📄 확인 결과"
+      local heading="${1:-📄 확인 결과}"
+      echo "$heading"
       printf '   %-*s : %s\n' 20 "API Accepted" "$total_created"
       printf '   %-*s : %s\n' 20 "API Rejected" "$api_rejected"
       printf '   %-*s : %s\n' 20 "ACTIVE" "$active_count"
-      printf '   %-*s : %s\n' 20 "Not ACTIVE" "$non_active_count"
+      printf '   %-*s : %s\n' 20 "ERROR" "$error_count"
+      printf '   %-*s : %s\n' 20 "Unsettled" "$unsettled_count"
     }
 
     # 배치 인스턴스 1대 생성 요청 ($1=순번, $2=표시용 전체 수)
@@ -1545,7 +1652,8 @@ create_nova_resources() {
     # ids 에는 BATCH_ALL_INSTANCE_IDS 만 유지 (루프 중 persist).
     local total_created=${#BATCH_INSTANCE_IDS[@]}
     local active_count=0
-    local non_active_count=0
+    local error_count=0
+    local unsettled_count=0
     local batch_ids_csv=""
 
     if [[ $total_created -gt 0 ]]; then
@@ -1560,19 +1668,13 @@ create_nova_resources() {
         "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
         "$(_cb_poll_interval_sec)"
       active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+      error_count="${CB_WAIT_FAILURE_COUNT:-0}"
     fi
 
-    if [[ $active_count -ne $HOSTS_COUNT ]]; then
-      non_active_count=$((HOSTS_COUNT - active_count))
-      [[ $non_active_count -lt 0 ]] && non_active_count=0
-      # Phase 1 기준으로 Accepted/Rejected 집계 표시
-      total_created=${#BATCH_INSTANCE_IDS[@]}
-      _cb_nova_emit_batch_verify_result
-      cb_step_fail_validate_here \
-        "Message" "Anti-affinity 호스트 채우기 실패 (기대 ACTIVE: ${HOSTS_COUNT}, 실제 ACTIVE: ${active_count})" \
-        "Action" "Compute Host 구성/용량과 Anti-affinity 스케줄 가능 여부를 확인하세요."
-      return 1
-    fi
+    unsettled_count=$((total_created - active_count - error_count))
+    [[ $unsettled_count -lt 0 ]] && unsettled_count=0
+    _cb_nova_emit_batch_verify_result "📄 1차 확인 결과"
+    echo ""
 
     # Phase 2: 초과 1대 생성 후 차단 검증
     echo "▶ Anti-affinity 초과 인스턴스 검증 (${instances_to_create}번째)"
@@ -1582,7 +1684,8 @@ create_nova_resources() {
 
     total_created=${#BATCH_INSTANCE_IDS[@]}
     active_count=0
-    non_active_count=0
+    error_count=0
+    unsettled_count=0
 
     if [[ $total_created -gt 0 ]]; then
       batch_ids_csv=$(IFS=','; echo "${BATCH_INSTANCE_IDS[*]}")
@@ -1596,20 +1699,23 @@ create_nova_resources() {
         "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
         "$(_cb_poll_interval_sec)"
       active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+      error_count="${CB_WAIT_FAILURE_COUNT:-0}"
     fi
 
-    # 생성 요청 전체 중 ACTIVE에 도달하지 못한 수(API 거부 포함)
-    non_active_count=$((instances_to_create - active_count))
+    unsettled_count=$((total_created - active_count - error_count))
+    [[ $unsettled_count -lt 0 ]] && unsettled_count=0
 
-    if [[ $active_count -eq $HOSTS_COUNT && $non_active_count -eq 1 ]]; then
-      _cb_nova_emit_batch_verify_result
+    if [[ $total_created -eq $instances_to_create && $api_rejected -eq 0 && \
+          $active_count -eq $HOSTS_COUNT && $error_count -eq 1 && \
+          $unsettled_count -eq 0 ]]; then
+      _cb_nova_emit_batch_verify_result "📄 최종 확인 결과"
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
       return 0
     fi
 
-    _cb_nova_emit_batch_verify_result
+    _cb_nova_emit_batch_verify_result "📄 최종 확인 결과"
     cb_step_fail_validate_here \
-      "Message" "Anti-affinity 초과 인스턴스 검증 실패 (기대 ACTIVE: ${HOSTS_COUNT} / Not ACTIVE: 1, 실제 ACTIVE: ${active_count} / Not ACTIVE: ${non_active_count})" \
+      "Message" "Anti-affinity 초과 인스턴스 검증 실패 (기대 Accepted: ${instances_to_create} / Rejected: 0 / ACTIVE: ${HOSTS_COUNT} / ERROR: 1 / Unsettled: 0, 실제 Accepted: ${total_created} / Rejected: ${api_rejected} / ACTIVE: ${active_count} / ERROR: ${error_count} / Unsettled: ${unsettled_count})" \
       "Action" "Anti-affinity 정책과 Compute Host 구성을 확인하세요."
     return 1
   }
@@ -1665,18 +1771,17 @@ create_nova_resources() {
     ((control_total++))
     _cb_nova_record_control_step "Soft Reboot" \
       _nova_reboot_soft_or_hard "$NOVA1_INSTANCE1_ID" "SOFT" "soft"
-    echo ""
 
+    echo ""
     echo "• [2/3] Hard Reboot"
     ((control_total++))
     _cb_nova_record_control_step "Hard Reboot" \
       _nova_reboot_soft_or_hard "$NOVA1_INSTANCE1_ID" "HARD" "hard"
-    echo ""
 
+    echo ""
     echo "• [3/3] Shutdown"
     ((control_total++))
     _cb_nova_record_control_step "Shutdown" _shutdown_instance "$NOVA1_INSTANCE1_ID"
-    echo ""
 
     if (( control_fail > 0 )); then
       local _failed_list
@@ -1827,11 +1932,11 @@ create_nova_resources() {
   if [[ "${_NOVA_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]]; then
     _cb_nova_emit_active_summary_table
   fi
-  export CB_STEP_SKIP_TRY_STEP_HEADER=1
+  export CB_STEP_SKIP_TRY_STEP_HEADER=1 _CB_PASS_BATCH_CONTINUOUS=1
   try_step "INT-CON-014" "인스턴스 1 ACTIVE 확인" wait_instance1_active
   try_step "INT-CON-015 · INT-CON-018" "인스턴스 2 ACTIVE 확인" wait_instance2_active
   try_step "INT-CON-021" "인스턴스 3 ACTIVE 확인" wait_instance3_active
-  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  unset CB_STEP_SKIP_TRY_STEP_HEADER _CB_PASS_BATCH_CONTINUOUS 2>/dev/null || true
   ui_divider thin --color light_blue
   echo ""
 

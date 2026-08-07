@@ -429,7 +429,6 @@ cb_ids_print_delete_target_block() {
   else
     echo "🎯 삭제 대상(${block_label}): 없음"
   fi
-  echo ""
 }
 
 # delete guard — ids 해당 섹션 없으면 중단 ($1=title $2=marker $3=hint $4=ids_file)

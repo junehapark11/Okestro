@@ -21,6 +21,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -68,7 +69,7 @@ _cinder_del_batch_verify() {
   return 0
 }
 
-# compute 서버 배치 DELETE + 단건 GET 확인 (max 30s)
+# compute 서버 배치 DELETE + 단건 GET 확인
 _cinder_del_compute_server() {
   local id="$1" name="${2:-}" skip_var="$3"
   shift 3
@@ -76,7 +77,7 @@ _cinder_del_compute_server() {
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   local get_url="$DOMAIN/compute/servers/$id"
-  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_SHORT:-30}"
+  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}"
 
   _cinder_del_batch_verify "$id" "$name" "$skip_var" "$url" "$data" "$get_url" "$max_sec" "${id_vars[@]}"
 }
@@ -155,7 +156,7 @@ del_cinder_volume_upload_image() {
   local url="$DOMAIN/compute/images"
   local data="{\"imageIds\":[\"$id\"]}"
   local get_url="$DOMAIN/compute/images/$id"
-  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_SHORT:-30}"
+  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}"
 
   _cinder_del_batch_verify "$id" "$name" "CINDER_VOLUME_UPLOAD_IMAGE_ID" \
     "$url" "$data" "$get_url" "$max_sec" \
@@ -283,7 +284,7 @@ del_cinder_qos_volume_type() {
   local url="$DOMAIN/block-storage/volumes/volume-type"
   local data="{\"volumeTypeIds\":[\"$tid\"]}"
   local get_url="$DOMAIN/block-storage/volumes/volume-type/$tid"
-  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_SHORT:-30}"
+  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}"
 
   _cinder_del_batch_verify "$tid" "$name" "CINDER_QOS_VOLUME_TYPE_ID" \
     "$url" "$data" "$get_url" "$max_sec" \
@@ -297,7 +298,7 @@ del_cinder_shared_volume_type() {
   local url="$DOMAIN/block-storage/volumes/volume-type"
   local data="{\"volumeTypeIds\":[\"$tid\"]}"
   local get_url="$DOMAIN/block-storage/volumes/volume-type/$tid"
-  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_SHORT:-30}"
+  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}"
 
   _cinder_del_batch_verify "$tid" "$name" "CINDER_VOLUME_TYPE_ID" \
     "$url" "$data" "$get_url" "$max_sec" \
@@ -311,7 +312,7 @@ del_cinder_volume_qos() {
   local url="$DOMAIN/block-storage/volumes/volume-type-qos"
   local data="{\"qosIds\":[\"$qid\"]}"
   local get_url="$DOMAIN/block-storage/volumes/volume-type-qos/$qid"
-  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_SHORT:-30}"
+  local max_sec="${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}"
 
   _cinder_del_batch_verify "$qid" "$name" "CINDER_QOS_ID" \
     "$url" "$data" "$get_url" "$max_sec" \

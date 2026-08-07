@@ -22,6 +22,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -40,7 +41,7 @@ _cb_swift_deleted_resource_line() {
   fi
 }
 
-# compute 서버 배치 DELETE · 성공 시 ids 정리 · 10초 대기
+# compute 서버 배치 DELETE · 상세 GET 제거 확인 후 ids 정리
 _cb_swift_del_compute_server() {
   local id="$1" name="${2:-}" skip_var="$3"
   shift 3
@@ -54,13 +55,11 @@ _cb_swift_del_compute_server() {
   local url="$DOMAIN/compute/servers"
   local data="{\"serverIds\":[\"$id\"],\"migGpuServerIds\":[],\"projectId\":\"$PROJECT_ID\"}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$id" "Name" "ID"; }
-  if _cb_delete_batch_delete "$url" "$data"; then
+  if _cb_delete_batch_and_verify_by_id "$url" "$data" "$DOMAIN/compute/servers/$id" \
+      "${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}" "$name"; then
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
-    echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
-    sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
-    echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -86,7 +85,8 @@ _cb_swift_del_volume_batch() {
   local url="$DOMAIN/block-storage/volumes"
   local data="{\"volumeIds\":[\"$vid\"]}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$vid" "Name" "ID"; }
-  if _cb_delete_batch_delete "$url" "$data"; then
+  if _cb_delete_batch_and_verify_by_id "$url" "$data" "$DOMAIN/block-storage/volumes/$vid" \
+      "${TIMEOUT_VOLUME_ACTIVE:-600}" "$name"; then
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
@@ -97,7 +97,7 @@ _cb_swift_del_volume_batch() {
   return 1
 }
 
-# 백업·스케줄 배치 DELETE (선행 안정화 대기 optional)
+# 백업·스케줄 배치 DELETE 후 목록에서 ID 부재 확인
 _cb_swift_del_backup_batch() {
   local url="$1" data="$2" name="${3:-}" bid="${4:-}" skip_var="$5" pre_wait="${6:-0}"
   shift 6
@@ -113,7 +113,22 @@ _cb_swift_del_backup_batch() {
   fi
 
   CB_DELETE_RESOURCE_LINE_FN() { _cb_swift_deleted_resource_line "" "$name" "$bid" "Name" "ID"; }
-  if _cb_delete_batch_delete "$url" "$data"; then
+  if _cb_delete_batch_delete_no_pass "$url" "$data"; then
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" != "1" ]]; then
+      _cb_delete_emit_delete_result_kv
+      local ids_json list_url
+      ids_json=$(printf '%s' "$bid" | ${JQ_CMD:-jq} -R '[.]')
+      case "$url" in
+        */backups-schedule) list_url="$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID&size=2000&page=0" ;;
+        *) list_url="$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID&size=2000&page=0" ;;
+      esac
+      if ! cb_delete_wait_ids_gone_from_list "$list_url" "$ids_json" \
+          "${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}" "" 1 \
+          "${CB_TRY_STEP_TITLE:-백업}"; then
+        return 1
+      fi
+      _cb_delete_emit_verify_pass "리소스 제거 확인됨"
+    fi
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}" "${id_vars[@]}"
     fi
@@ -200,8 +215,6 @@ delete_swift_manual_backup() {
     return 0
   fi
 
-  cb_step_countdown_sleep_seconds "${TIMEOUT_DELETE_SETTLE_VM:-10}" "리소스 삭제 후 안정화 대기"
-
   child_ids="$(_cb_swift_child_backup_ids_json "$bid")"
   if [[ -n "$child_ids" && "$child_ids" != "[]" ]]; then
     echo "ℹ️  종속 증분 백업 선삭제: $child_ids"
@@ -210,7 +223,14 @@ delete_swift_manual_backup() {
       return 1
     fi
     unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
-    sleep "${TIMEOUT_DELETE_SETTLE:-3}"
+    _cb_delete_emit_delete_result_kv
+    if ! cb_delete_wait_ids_gone_from_list \
+        "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID&size=2000&page=0" "$child_ids" \
+        "${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}" "" 1 \
+        "증분 자식 백업"; then
+      return 1
+    fi
+    _cb_delete_emit_verify_pass "증분 자식 백업 제거 확인됨"
   fi
 
   _cb_swift_del_backup_batch \

@@ -22,6 +22,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -38,6 +39,19 @@ _cb_prec_deleted_resource_line() {
   if [[ -n "$_v2" && "$_v2" != "null" && "$_v2" != "${_v1:-}" ]]; then
     cb_delete_result_pair "$_l2" "$_v2"
   fi
+}
+
+_cb_prec_batch_verify_and_clear() {
+  local del_url="$1" del_data="$2" get_url="$3"
+  shift 3
+  if _cb_delete_batch_and_verify_by_id "$del_url" "$del_data" "$get_url" \
+      "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" ""; then
+    (($# > 0)) && cb_ids_remove_from_latest_section "$IDS_FILE" \
+      "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" "$@"
+    return 0
+  fi
+  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+  return 1
 }
 
 # 1. INT-CON-057 - Static Route 삭제
@@ -66,7 +80,20 @@ del_static_route_from_router() {
     [[ -n "${ROUTER_NAME:-}" && "${ROUTER_NAME}" != "null" ]] && cb_delete_result_pair "Name" "${ROUTER_NAME}"
     cb_delete_result_pair "ID" "${_rid}"
   }
-  if _cb_delete_put_ok "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" "$data"; then
+  if cb_delete_wait_route_absent "$DOMAIN/network/routers/$ROUTER_ID" \
+      "100.100.100.100/24" "$STATIC_PORT_IP" 1 1 0 "Static Route"; then
+    cb_step_skip_resource_not_found_here "Destination: 100.100.100.100/24"
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    return 0
+  fi
+  if _cb_delete_put_ok_no_pass "$DOMAIN/network/routers/${ROUTER_ID}/remove-extraroutes" "$data"; then
+    [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
+    _cb_delete_emit_delete_result_kv
+    cb_delete_wait_route_absent "$DOMAIN/network/routers/$ROUTER_ID" \
+      "100.100.100.100/24" "$STATIC_PORT_IP" \
+      "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
+      "Static Route" || return 1
+    _cb_delete_emit_verify_pass "Static Route 제거 확인됨"
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -81,12 +108,9 @@ del_volume_group() {
   fi
   local _vn="${VOLUME_GROUP_NAME:-}" _vi="${VOLUME_GROUP_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group" "$_vn" "$_vi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-groups" "{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" VOLUME_GROUP_ID VOLUME_GROUP_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/block-storage/volume-groups" \
+    "{\"volumeGroupIds\":[\"$VOLUME_GROUP_ID\"]}" "$DOMAIN/block-storage/volume-groups/$VOLUME_GROUP_ID" \
+    VOLUME_GROUP_ID VOLUME_GROUP_NAME
 }
 
 # 3. INT-CON-057 - Volume Group Type 삭제
@@ -97,12 +121,10 @@ del_volume_group_type() {
   fi
   local _vn="${VOLUME_GROUP_TYPE_NAME:-}" _vi="${VOLUME_GROUP_TYPE_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Volume Group Type" "$_vn" "$_vi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/block-storage/volume-group-types" "{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/block-storage/volume-group-types" \
+    "{\"volumeGroupTypeIds\":[\"$VOLUME_GROUP_TYPE_ID\"]}" \
+    "$DOMAIN/block-storage/volume-group-types/$VOLUME_GROUP_TYPE_ID" \
+    VOLUME_GROUP_TYPE_ID VOLUME_GROUP_TYPE_NAME
 }
 
 # 4. INT-CON-057 - Volume Type 삭제 (사전조건 생성, QA만·CUSTOMER 위저드 타입 제외)
@@ -115,12 +137,9 @@ del_qa_volume_type_or_skip() {
   CB_DELETE_RESOURCE_LINE_FN() {
     _cb_prec_deleted_resource_line "QA Volume Type" "${QA_VOLUME_TYPE_NAME:-}" "$_id" "Name" "ID"
   }
-  if _cb_delete_batch_delete "$DOMAIN/block-storage/volumes/volume-type" "{\"volumeTypeIds\":[\"$_id\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/block-storage/volumes/volume-type" \
+    "{\"volumeTypeIds\":[\"$_id\"]}" "$DOMAIN/block-storage/volumes/volume-type/$_id" \
+    QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
 }
 
 # 5. INT-CON-057 - Keypair 삭제
@@ -131,12 +150,11 @@ del_keypair() {
   fi
   local _kn="${KEYPAIR_NAME:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "" "$_kn" "" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/compute/keypairs" "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}"; then
+  if _cb_prec_batch_verify_and_clear "$DOMAIN/compute/keypairs" \
+      "{\"keypairNames\":[\"$KEYPAIR_NAME\"]}" "$DOMAIN/compute/keypairs/$KEYPAIR_NAME" KEYPAIR_NAME; then
     rm -f "./${KEYPAIR_NAME}.pem"
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" KEYPAIR_NAME
     return 0
   fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
   return 1
 }
 
@@ -148,12 +166,8 @@ del_flavor() {
   fi
   local _fn="${FLAVOR_NAME:-}" _fi="${FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Flavor" "$_fn" "$_fi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" FLAVOR_ID FLAVOR_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$FLAVOR_ID\"]}" \
+    "$DOMAIN/compute/flavors/$FLAVOR_ID" FLAVOR_ID FLAVOR_NAME
 }
 
 # 7. INT-CON-057 - Migration Flavor 삭제
@@ -164,12 +178,8 @@ del_mig_flavor() {
   fi
   local _fn="${MIG_FLAVOR_NAME:-}" _fi="${MIG_FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Migration Flavor" "$_fn" "$_fi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" MIG_FLAVOR_ID MIG_FLAVOR_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$MIG_FLAVOR_ID\"]}" \
+    "$DOMAIN/compute/flavors/$MIG_FLAVOR_ID" MIG_FLAVOR_ID MIG_FLAVOR_NAME
 }
 
 # 8. INT-CON-057 - Non-Stop Flavor 삭제
@@ -180,12 +190,8 @@ del_nonstop_flavor() {
   fi
   local _fn="${NONSTOP_FLAVOR_NAME:-}" _fi="${NONSTOP_FLAVOR_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Non-Stop Flavor" "$_fn" "$_fi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/compute/flavors" "{\"flavorIds\":[\"$NONSTOP_FLAVOR_ID\"]}" \
+    "$DOMAIN/compute/flavors/$NONSTOP_FLAVOR_ID" NONSTOP_FLAVOR_ID NONSTOP_FLAVOR_NAME
 }
 
 # 9. INT-CON-057 - STATIC Port 삭제
@@ -199,12 +205,8 @@ del_static_port() {
     _cb_prec_deleted_resource_line "" "$_pn" "$_pi" "Name" "ID"
     [[ -n "${_px:-}" && "${_px}" != "null" ]] && cb_delete_result_pair "IP" "$_px"
   }
-  if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$PORT_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" PORT_ID PORT_NAME STATIC_PORT_IP
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/network/ports" "{\"portIds\":[\"$PORT_ID\"]}" \
+    "$DOMAIN/network/ports/$PORT_ID" PORT_ID PORT_NAME STATIC_PORT_IP
 }
 
 # 10. INT-CON-057 - 추가 STATIC Port 삭제
@@ -215,21 +217,19 @@ del_additional_static_port() {
   fi
   local _pn="${ADDITIONAL_PORT_NAME:-}" _pi="${ADDITIONAL_PORT_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "추가 STATIC Port" "$_pn" "$_pi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/ports" "{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/network/ports" "{\"portIds\":[\"$ADDITIONAL_PORT_ID\"]}" \
+    "$DOMAIN/network/ports/$ADDITIONAL_PORT_ID" ADDITIONAL_PORT_ID ADDITIONAL_PORT_NAME
 }
 
 # 11. INT-CON-057 - Router STATIC Interface 제거
 del_router_static_interface() {
   if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    CB_PREC_STATIC_INTERFACE_CONFIRMED=1
     cb_step_skip_missing_id_here "ROUTER_ID" "Router STATIC Interface 제거 생략"
     return 0
   fi
   if [[ -z "${STATIC_SUBNET_ID:-}" || "$STATIC_SUBNET_ID" == "null" ]]; then
+    CB_PREC_STATIC_INTERFACE_CONFIRMED=1
     cb_step_skip_missing_id_here "STATIC_SUBNET_ID" "Router STATIC Interface 제거 생략"
     return 0
   fi
@@ -237,7 +237,23 @@ del_router_static_interface() {
   CB_DELETE_RESOURCE_LINE_FN() {
     _cb_prec_deleted_resource_line "Router interface (STATIC subnet)" "$_sn" "$_si" "Name" "ID"
   }
-  if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$STATIC_SUBNET_ID\"}"; then
+  local ports_url="$DOMAIN/network/ports?routerId=$ROUTER_ID&size=2000&page=0"
+  if _cb_delete_put_ok_no_pass "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$STATIC_SUBNET_ID\"}"; then
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]]; then
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      CB_PREC_STATIC_INTERFACE_CONFIRMED=1
+      return 0
+    fi
+    _cb_delete_emit_delete_result_kv
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    if ! cb_delete_wait_router_interface_absent \
+        "$ports_url" "$ROUTER_ID" "$STATIC_SUBNET_ID" \
+        "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
+        "Router STATIC Interface"; then
+      return 1
+    fi
+    _cb_delete_emit_verify_pass "Router STATIC Interface 제거 확인됨"
+    CB_PREC_STATIC_INTERFACE_CONFIRMED=1
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -247,10 +263,12 @@ del_router_static_interface() {
 # 12. INT-CON-057 - Router DHCP Interface 제거
 del_router_dhcp_interface() {
   if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    CB_PREC_DHCP_INTERFACE_CONFIRMED=1
     cb_step_skip_missing_id_here "ROUTER_ID" "Router DHCP Interface 제거 생략"
     return 0
   fi
   if [[ -z "${DHCP_SUBNET_ID:-}" || "$DHCP_SUBNET_ID" == "null" ]]; then
+    CB_PREC_DHCP_INTERFACE_CONFIRMED=1
     cb_step_skip_missing_id_here "DHCP_SUBNET_ID" "Router DHCP Interface 제거 생략"
     return 0
   fi
@@ -258,7 +276,23 @@ del_router_dhcp_interface() {
   CB_DELETE_RESOURCE_LINE_FN() {
     _cb_prec_deleted_resource_line "Router interface (DHCP subnet)" "$_sn" "$_si" "Name" "ID"
   }
-  if _cb_delete_put_ok "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$DHCP_SUBNET_ID\"}"; then
+  local ports_url="$DOMAIN/network/ports?routerId=$ROUTER_ID&size=2000&page=0"
+  if _cb_delete_put_ok_no_pass "$DOMAIN/network/routers/$ROUTER_ID/remove-router-interface" "{\"subnetId\":\"$DHCP_SUBNET_ID\"}"; then
+    if [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]]; then
+      unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+      CB_PREC_DHCP_INTERFACE_CONFIRMED=1
+      return 0
+    fi
+    _cb_delete_emit_delete_result_kv
+    unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
+    if ! cb_delete_wait_router_interface_absent \
+        "$ports_url" "$ROUTER_ID" "$DHCP_SUBNET_ID" \
+        "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
+        "Router DHCP Interface"; then
+      return 1
+    fi
+    _cb_delete_emit_verify_pass "Router DHCP Interface 제거 확인됨"
+    CB_PREC_DHCP_INTERFACE_CONFIRMED=1
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -268,13 +302,21 @@ del_router_dhcp_interface() {
 # 13. INT-CON-057 - Router 삭제
 del_router() {
   if [[ -z "${ROUTER_ID:-}" || "$ROUTER_ID" == "null" ]]; then
+    CB_PREC_ROUTER_CONFIRMED=1
     cb_step_skip_missing_id_here "ROUTER_ID" "Router 삭제 생략"
+    return 0
+  fi
+  if [[ "${CB_PREC_STATIC_INTERFACE_CONFIRMED:-0}" != "1" || \
+        "${CB_PREC_DHCP_INTERFACE_CONFIRMED:-0}" != "1" ]]; then
+    cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" \
+      "Note" "Router Interface 제거 미확인"
     return 0
   fi
   local _rn="${ROUTER_NAME:-}" _ri="${ROUTER_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Router" "$_rn" "$_ri" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" ROUTER_ID ROUTER_NAME
+  if _cb_prec_batch_verify_and_clear "$DOMAIN/network/routers" "{\"routerIds\":[\"$ROUTER_ID\"]}" \
+      "$DOMAIN/network/routers/$ROUTER_ID" ROUTER_ID ROUTER_NAME; then
+    CB_PREC_ROUTER_CONFIRMED=1
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -284,13 +326,19 @@ del_router() {
 # 14. INT-CON-057 - DHCP Subnet 삭제
 del_dhcp_subnet() {
   if [[ -z "${DHCP_SUBNET_ID:-}" || "$DHCP_SUBNET_ID" == "null" ]]; then
+    CB_PREC_DHCP_SUBNET_CONFIRMED=1
     cb_step_skip_missing_id_here "DHCP_SUBNET_ID"
+    return 0
+  fi
+  if [[ "${CB_PREC_ROUTER_CONFIRMED:-0}" != "1" ]]; then
+    cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" "Note" "Router 삭제 미확인"
     return 0
   fi
   local _sn="${DHCP_SUBNET_NAME:-}" _si="${DHCP_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Subnet" "$_sn" "$_si" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" DHCP_SUBNET_ID DHCP_SUBNET_NAME
+  if _cb_prec_batch_verify_and_clear "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$DHCP_SUBNET_ID\"]}" \
+      "$DOMAIN/network/subnets/$DHCP_SUBNET_ID" DHCP_SUBNET_ID DHCP_SUBNET_NAME; then
+    CB_PREC_DHCP_SUBNET_CONFIRMED=1
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -300,13 +348,19 @@ del_dhcp_subnet() {
 # 15. INT-CON-057 - STATIC Subnet 삭제
 del_static_subnet() {
   if [[ -z "${STATIC_SUBNET_ID:-}" || "$STATIC_SUBNET_ID" == "null" ]]; then
+    CB_PREC_STATIC_SUBNET_CONFIRMED=1
     cb_step_skip_missing_id_here "STATIC_SUBNET_ID"
+    return 0
+  fi
+  if [[ "${CB_PREC_ROUTER_CONFIRMED:-0}" != "1" ]]; then
+    cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" "Note" "Router 삭제 미확인"
     return 0
   fi
   local _sn="${STATIC_SUBNET_NAME:-}" _si="${STATIC_SUBNET_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Subnet" "$_sn" "$_si" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" STATIC_SUBNET_ID STATIC_SUBNET_NAME
+  if _cb_prec_batch_verify_and_clear "$DOMAIN/network/subnets" "{\"subnetIds\":[\"$STATIC_SUBNET_ID\"]}" \
+      "$DOMAIN/network/subnets/$STATIC_SUBNET_ID" STATIC_SUBNET_ID STATIC_SUBNET_NAME; then
+    CB_PREC_STATIC_SUBNET_CONFIRMED=1
     return 0
   fi
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
@@ -319,14 +373,14 @@ del_dhcp_network() {
     cb_step_skip_missing_id_here "DHCP_NETWORK_ID"
     return 0
   fi
-  local _nn="${DHCP_NETWORK_NAME:-}" _ni="${DHCP_NETWORK_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" DHCP_NETWORK_ID DHCP_NETWORK_NAME
+  if [[ "${CB_PREC_DHCP_SUBNET_CONFIRMED:-0}" != "1" ]]; then
+    cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" "Note" "DHCP Subnet 삭제 미확인"
     return 0
   fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  local _nn="${DHCP_NETWORK_NAME:-}" _ni="${DHCP_NETWORK_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "DHCP Network" "$_nn" "$_ni" "Name" "ID"; }
+  _cb_prec_batch_verify_and_clear "$DOMAIN/network/networks" "{\"networkIds\":[\"$DHCP_NETWORK_ID\"]}" \
+    "$DOMAIN/network/networks/$DHCP_NETWORK_ID" DHCP_NETWORK_ID DHCP_NETWORK_NAME
 }
 
 # 17. INT-CON-057 - STATIC Network 삭제
@@ -335,14 +389,14 @@ del_static_network() {
     cb_step_skip_missing_id_here "STATIC_NETWORK_ID"
     return 0
   fi
-  local _nn="${STATIC_NETWORK_NAME:-}" _ni="${STATIC_NETWORK_ID:-}"
-  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/networks" "{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" STATIC_NETWORK_ID STATIC_NETWORK_NAME
+  if [[ "${CB_PREC_STATIC_SUBNET_CONFIRMED:-0}" != "1" ]]; then
+    cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" "Note" "STATIC Subnet 삭제 미확인"
     return 0
   fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  local _nn="${STATIC_NETWORK_NAME:-}" _ni="${STATIC_NETWORK_ID:-}"
+  CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "STATIC Network" "$_nn" "$_ni" "Name" "ID"; }
+  _cb_prec_batch_verify_and_clear "$DOMAIN/network/networks" "{\"networkIds\":[\"$STATIC_NETWORK_ID\"]}" \
+    "$DOMAIN/network/networks/$STATIC_NETWORK_ID" STATIC_NETWORK_ID STATIC_NETWORK_NAME
 }
 
 # 18. INT-CON-057 - Security Group 삭제
@@ -353,12 +407,8 @@ del_security_group() {
   fi
   local _gn="${SG_NAME:-}" _gi="${SG_ID:-}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_prec_deleted_resource_line "Security Group" "$_gn" "$_gi" "Name" "ID"; }
-  if _cb_delete_batch_delete "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "{\"securityGroupIds\":[\"$SG_ID\"]}"; then
-    cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_PRECONDITIONS}" SG_ID SG_NAME
-    return 0
-  fi
-  unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
-  return 1
+  _cb_prec_batch_verify_and_clear "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" \
+    "{\"securityGroupIds\":[\"$SG_ID\"]}" "$DOMAIN/network/security-groups/$SG_ID" SG_ID SG_NAME
 }
 
 # 로그·try_step 삭제·ids 정리·요약·Enter(배치 시 조건부).
@@ -395,6 +445,12 @@ delete_preconditions_resources() {
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin preconditions-delete || return $?
   fi
+
+  local CB_PREC_STATIC_INTERFACE_CONFIRMED=0
+  local CB_PREC_DHCP_INTERFACE_CONFIRMED=0
+  local CB_PREC_ROUTER_CONFIRMED=0
+  local CB_PREC_DHCP_SUBNET_CONFIRMED=0
+  local CB_PREC_STATIC_SUBNET_CONFIRMED=0
 
   try_step "INT-CON-057" "Static Route 삭제" del_static_route_from_router
   try_step "INT-CON-057" "Volume Group 삭제" del_volume_group

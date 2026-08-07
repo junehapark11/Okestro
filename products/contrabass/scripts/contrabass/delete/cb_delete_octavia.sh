@@ -23,6 +23,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -122,30 +123,32 @@ _cb_octavia_deleted_resource_line() {
   fi
 }
 
-# 배치 DELETE 공통 — $6=1 이면 인스턴스 삭제 후 10초 대기
+# 배치 DELETE 공통 — DELETE 접수 후 상세 GET에서 제거 확인
 _cb_octavia_del_batch() {
   local url="$1" data="$2" rid="$3" name="${4:-}" skip_var="$5" instance_wait="${6:-0}"
   shift 6
   local -a id_vars=("$@")
-  local _rc=1
+  local get_url max_sec _rc=1
 
   if [[ -z "$rid" || "$rid" == "null" ]]; then
     cb_step_skip_missing_id_here "$skip_var"
     return 0
   fi
 
+  case "$url" in
+    */compute/servers) get_url="$DOMAIN/compute/servers/$rid" ;;
+    */load-balancer/loadbalancers) get_url="$DOMAIN/load-balancer/loadbalancers/$rid" ;;
+    *) cb_step_fail_validate_here "삭제 확인 URL을 결정할 수 없습니다." "URL: $url"; return 1 ;;
+  esac
+  max_sec="${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}"
   CB_DELETE_RESOURCE_LINE_FN() { _cb_octavia_deleted_resource_line "" "$name" "$rid" "Name" "ID"; }
-  if _cb_delete_batch_delete "$url" "$data"; then
+  if _cb_delete_batch_and_verify_by_id "$url" "$data" "$get_url" "$max_sec" "$name"; then
     if ((${#id_vars[@]} > 0)); then
       cb_ids_remove_from_latest_section "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}" "${id_vars[@]}"
     fi
-    if [[ "$instance_wait" == 1 ]]; then
-      echo -n "⏳ 인스턴스 삭제 반영 대기 중..."
-      sleep "${TIMEOUT_DELETE_SETTLE_VM:-10}"
-      echo " (${TIMEOUT_DELETE_SETTLE_VM:-10}초 대기 완료)"
-    fi
     _rc=0
   fi
+  : "$instance_wait"
   unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
   return "$_rc"
 }

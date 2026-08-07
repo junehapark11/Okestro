@@ -393,9 +393,7 @@ create_barbican_resources() {
 
     st=$(_cb_barbican_status_from_wait_final "$instance_id") || st=""
     if [[ "$st" == "ACTIVE" ]]; then
-      CB_STEP_PASS_SUPPRESS_LEADING_BLANK=1
       cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
-      unset CB_STEP_PASS_SUPPRESS_LEADING_BLANK 2>/dev/null || true
       return 0
     fi
 
@@ -571,10 +569,10 @@ create_barbican_resources() {
   if [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]]; then
     _cb_barbican_emit_active_summary_table
   fi
-  export CB_STEP_SKIP_TRY_STEP_HEADER=1
+  export CB_STEP_SKIP_TRY_STEP_HEADER=1 _CB_PASS_BATCH_CONTINUOUS=1
   try_step "INT-CON-051" "Barbican 인스턴스 1 ACTIVE 확인" wait_barbican_instance1_active
   try_step "INT-CON-051" "Barbican 인스턴스 2 ACTIVE 확인" wait_barbican_instance2_active
-  unset CB_STEP_SKIP_TRY_STEP_HEADER 2>/dev/null || true
+  unset CB_STEP_SKIP_TRY_STEP_HEADER _CB_PASS_BATCH_CONTINUOUS 2>/dev/null || true
   ui_divider thin --color light_blue
   echo ""
 

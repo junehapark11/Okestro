@@ -25,6 +25,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 [[ -f "$CB_COMMON_DIR/cb_step_report.inc.sh" ]] && source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+[[ -f "$CB_COMMON_DIR/cb_delete_verify.inc.sh" ]] && source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 # shellcheck source=/dev/null
 [[ -f "$CB_COMMON_DIR/cb_try_step.inc.sh" ]] && source "$CB_COMMON_DIR/cb_try_step.inc.sh"
 
@@ -397,95 +398,12 @@ _cb_delete_all_emit_batch_outcome() {
 
 # GET이 not-found/404가 될 때까지 조용히 폴링 (콘솔 출력 없음)
 _cb_delete_all_wait_resource_deleted() {
-  local url="$1"
-  local timeout="${2:-${TIMEOUT_DEFAULT:-300}}"
-  local interval="${3:-5}"
-  local attempts=$(( (timeout + interval - 1) / interval ))
-  local i body http_code
-  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
-
-  [[ "$attempts" -lt 1 ]] && attempts=1
-  export CB_STEP_SERVER_POLL_QUIET=1
-  for ((i = 1; i <= attempts; i++)); do
-    if declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
-      TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token || true
-    fi
-    body=""
-    _cb_delete_all_http body "" "${CURL_OPTS[@]}" -X GET "$url"
-    http_code="${SAFE_CURL_HTTP_CODE:-}"
-    if [[ "$http_code" == "404" ]] || \
-       { declare -f _cb_step_response_is_resource_not_found >/dev/null 2>&1 && \
-         _cb_step_response_is_resource_not_found "$http_code" "$body"; }; then
-      [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
-      return 0
-    fi
-    (( i < attempts )) || break
-    if declare -f cb_sleep_or_skip >/dev/null 2>&1; then
-      cb_sleep_or_skip "$interval" || break
-    else
-      sleep "$interval"
-    fi
-  done
-  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
-  return 1
+  cb_delete_wait_resource_deleted "$1" "${2:-${TIMEOUT_DEFAULT:-300}}" "${3:-5}" 0 "리소스"
 }
 
 # 목록 재조회: 대상 ID가 모두 사라질 때까지 폴링 (콘솔 출력 없음)
 _cb_delete_all_wait_ids_gone_from_list() {
-  local list_endpoint="$1"
-  local ids_json="$2"
-  local timeout="${3:-${TIMEOUT_DEFAULT:-300}}"
-  local interval="${4:-5}"
-  local attempts=$(( (timeout + interval - 1) / interval ))
-  local i resp remaining
-  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
-
-  [[ "$ids_json" == "[]" || -z "$ids_json" ]] && return 0
-  [[ "$attempts" -lt 1 ]] && attempts=1
-  export CB_STEP_SERVER_POLL_QUIET=1
-  for ((i = 1; i <= attempts; i++)); do
-    if declare -f cb_ensure_token_and_curl_opts >/dev/null 2>&1; then
-      TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token || true
-    fi
-    resp=""
-    _cb_delete_all_http resp "" "${CURL_OPTS[@]}" -X GET "$list_endpoint"
-    remaining=$(printf "%s" "${resp:-{}}" | $JQ_CMD -r --argjson want "$ids_json" '
-      def values:
-        [
-          .data?,
-          .data.content?,
-          .data.items?,
-          .data.list?,
-          .data.backups?,
-          .data.schedules?,
-          .items?,
-          .content?,
-          .
-        ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
-      [
-        values
-        | (
-            .id // .uuid // .backup.id // .schedule.id // empty
-          | tostring
-        )
-        | select(. != "" and . != "null")
-      ] as $have
-      | [ $want[] | tostring | . as $w | select(($have | index($w)) != null) ]
-      | .[]
-    ' 2>/dev/null || true)
-    if [[ -z "${remaining//[$'\t\r\n ']/}" ]]; then
-      [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
-      return 0
-    fi
-    (( i < attempts )) || break
-    if declare -f cb_sleep_or_skip >/dev/null 2>&1; then
-      cb_sleep_or_skip "$interval" || break
-    else
-      sleep "$interval"
-    fi
-  done
-  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
-  return 1
+  cb_delete_wait_ids_gone_from_list "$1" "$2" "${3:-${TIMEOUT_DEFAULT:-300}}" "${4:-5}" 0 "리소스"
 }
 
 # 비동기 배치: ⏳ 1회 → ID별 GET 또는 목록 재조회 → ✔/✖ (중간 elapsed 없음)

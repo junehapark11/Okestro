@@ -131,5 +131,17 @@ cb_ensure_token_and_curl_opts() {
   return 0
 }
 
+# TOKEN_ENV_FILE mtime 변경 시 조건부 CURL_OPTS 재로드
+cb_sync_auth_state_if_changed() {
+  local env_file="${TOKEN_ENV_FILE:-${ENV_FILE:-}}"
+  [[ ! -f "$env_file" ]] && return 0
+  local mtime
+  mtime=$(stat -c %Y "$env_file" 2>/dev/null || stat -f %m "$env_file" 2>/dev/null || echo "0")
+  if [[ "$mtime" -gt "${_LAST_TOKEN_ENV_MTIME:-0}" ]]; then
+    cb_reload_env_and_curl_opts
+    _LAST_TOKEN_ENV_MTIME="$mtime"
+  fi
+}
+
 export CB_COMMON_LOADED="true"
 fi

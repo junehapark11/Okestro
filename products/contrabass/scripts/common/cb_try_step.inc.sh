@@ -83,10 +83,12 @@ try_step() {
     unset CB_STEP_SKIP_LEADING_DIVIDER
     echo "📦 [$_cb_try_step_lbl] $step_title"
     ui_divider thin
+    export _CB_LINE_ENDED_WITH_NEWLINE=1
   else
     ui_divider thin
     echo "📦 [$_cb_try_step_lbl] $step_title"
     ui_divider thin
+    export _CB_LINE_ENDED_WITH_NEWLINE=1
   fi
   ((total++))
 
@@ -185,5 +187,7 @@ try_step() {
   fi
   _cb_try_step_invoke_tc_report_hook "$tc_id" "$step_title" "$_cb_try_step_st" "$_tc_report_note"
 
-  echo ""
+  if [[ "${CB_STEP_SKIP_TRY_STEP_HEADER:-}" != "1" ]]; then
+    echo ""
+  fi
 }
