@@ -691,3 +691,17 @@ _cb_delete_batch_and_verify_by_id() {
   _cb_step_poll_delete_by_id_absent "$get_url" "$max_sec" "$resource_title" "$name" || return 1
   _cb_delete_emit_verify_pass "${CB_DELETE_VERIFY_RESULT_MSG:-리소스 제거 확인됨}"
 }
+
+# 중간 PASS 뱃지 없이 📄 확인 결과 상자만 출력
+_cb_delete_emit_verify_result_box() {
+  local result_msg="${1:-증분 자식 백업 제거 확인됨}"
+  local http="${SAFE_CURL_HTTP_CODE:-?}" http_disp
+
+  case "$http" in
+    404) http_disp="404 (Not Found — 삭제 확인, 정상)" ;;
+    2*)  http_disp="$http (응답에 대상 리소스 없음)" ;;
+    *)   http_disp="$http" ;;
+  esac
+
+  _cb_step_emit_kv_block "📄 확인 결과" 20 "HTTP" "$http_disp" "Result" "$result_msg"
+}

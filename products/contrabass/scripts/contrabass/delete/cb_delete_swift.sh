@@ -139,7 +139,7 @@ _cb_swift_del_backup_batch() {
   return 1
 }
 
-# parentId == seed 인 증분 백업 ID를 JSON 배열로 반환 (없으면 [])
+# parentId == seed 또는 auto-backup- / 동일 volumeId 인 증분 백업 ID를 JSON 배열로 반환 (없으면 [])
 _cb_swift_child_backup_ids_json() {
   local seed_id="$1"
   local list_url resp
@@ -152,21 +152,82 @@ _cb_swift_child_backup_ids_json() {
   [[ -n "$resp" ]] || { printf '%s' '[]'; return 0; }
 
   printf "%s" "$resp" | ${JQ_CMD:-jq} -c --arg seed "$seed_id" '
-    [
-      (
-        [.data?, .data.content?, .data.items?, .data.list?, .data.backups?, .items?, .content?, .]
-        | .[]? | if type == "array" then .[] elif type == "object" then . else empty end
-      )
-      | . as $item
-      | ($item.id // $item.uuid // $item.backup.id // empty) as $id
-      | select($id != null and ($id|tostring) != "" and ($id|tostring) != "null")
-      | (
-          $item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // ""
-          | tostring | if . == "null" then "" else . end
-        ) as $parent
-      | select($parent == $seed)
-      | ($id|tostring)
-    ]
+    def values:
+      [
+        .data?, .data.content?, .data.items?, .data.list?, .data.backups?, .items?, .content?, .
+      ] | .[]? | if type == "array" then .[] elif type == "object" then . else empty end;
+
+    def backup_rows:
+      [ values
+        | . as $item
+        | ($item.id // $item.uuid // $item.backup.id // empty) as $id
+        | select($id != null and ($id|tostring) != "" and ($id|tostring) != "null")
+        | {
+            id: ($id|tostring),
+            name: ($item.name // $item.displayName // $item.backupName // $item.backup.name // "" | tostring),
+            parentId: (
+              $item.parentId // $item.parent_id // $item.backup.parentId // $item.backup.parent_id // $item.backupParentId // $item.backup_parent_id // ""
+              | if . == null then "" else (.|tostring) end
+              | if . == "null" then "" else . end
+            ),
+            volumeId: (
+              $item.volumeId // $item.volume_id // $item.backup.volumeId // $item.backup.volume_id // ""
+              | if . == null then "" else (.|tostring) end
+              | if . == "null" then "" else . end
+            )
+          }
+      ];
+
+    def expand($all; $seed_id):
+      def step($s):
+        ($s + [
+          $all[]
+          | . as $b
+          | select($b.parentId != "" and (($s | index($b.parentId)) != null))
+          | $b.id
+        ] | unique);
+      def loop($s; $n):
+        if $n <= 0 then $s
+        else
+          (step($s)) as $ns
+          | if ($ns|length) == ($s|length) then $s else loop($ns; $n - 1) end
+        end;
+      loop([$seed_id]; ($all|length) + 1);
+
+    def depth_of($all; $set; $id):
+      def go($cur; $seen):
+        (($all | map(select(.id == $cur)) | .[0] // null) as $b
+        | if $b == null then 0
+          elif ($b.parentId == "" or ($set | index($b.parentId)) == null) then 0
+          elif ($seen | index($b.parentId)) != null then 0
+          else 1 + go($b.parentId; ($seen + [$cur]))
+          end);
+      go($id; []);
+
+    backup_rows as $all
+    | (($all | map(select(.id == $seed) | .volumeId) | .[0] // "") | tostring) as $seed_vid
+    | (expand($all; $seed)) as $tree_ids
+    | (
+        $tree_ids + [
+          $all[]
+          | . as $b
+          | select(
+              ($seed_vid != "" and $b.volumeId == $seed_vid and (($b.name | startswith("auto-backup-")) or ($b.parentId != "")))
+              and (($tree_ids | index($b.id)) == null)
+            )
+          | $b.id
+        ] | unique
+      ) as $all_rel_ids
+    | ($all_rel_ids | map(select(. != $seed))) as $children
+    | if ($children | length) == 0 then []
+      else
+        [ $children[]
+          | . as $cid
+          | { id: $cid, d: depth_of($all; $all_rel_ids; $cid) }
+        ]
+        | sort_by(-.d)
+        | map(.id)
+      end
   ' 2>/dev/null || printf '%s' '[]'
 }
 
@@ -215,6 +276,12 @@ delete_swift_manual_backup() {
     return 0
   fi
 
+  # 혹시 미삭제된 백업 스케줄이 있다면 먼저 제거
+  if [[ -n "${SWIFT_BACKUP_SCHEDULE_ID:-}" && "${SWIFT_BACKUP_SCHEDULE_ID:-}" != "null" ]]; then
+    _cb_delete_batch_delete_no_pass "$DOMAIN/block-storage/volumes/backups-schedule" "{\"scheduleIds\":[\"${SWIFT_BACKUP_SCHEDULE_ID}\"]}" 2>/dev/null || true
+    unset SWIFT_BACKUP_SCHEDULE_ID 2>/dev/null || true
+  fi
+
   child_ids="$(_cb_swift_child_backup_ids_json "$bid")"
   if [[ -n "$child_ids" && "$child_ids" != "[]" ]]; then
     echo "ℹ️  종속 증분 백업 선삭제: $child_ids"
@@ -225,12 +292,12 @@ delete_swift_manual_backup() {
     unset CB_TRY_STEP_IS_SKIP 2>/dev/null || true
     _cb_delete_emit_delete_result_kv
     if ! cb_delete_wait_ids_gone_from_list \
-        "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID&size=2000&page=0" "$child_ids" \
+        "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID" "$child_ids" \
         "${CB_DELETE_VERIFY_MAX_SEC_ASYNC:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-300}}" "" 1 \
         "증분 자식 백업"; then
       return 1
     fi
-    _cb_delete_emit_verify_pass "증분 자식 백업 제거 확인됨"
+    _cb_delete_emit_verify_result_box "증분 자식 백업 제거 확인됨"
   fi
 
   _cb_swift_del_backup_batch \
@@ -282,7 +349,7 @@ delete_swift_resources() {
   try_step "INT-CON-057" "복원된 인스턴스 삭제" delete_swift_restored_instance
   try_step "INT-CON-057" "Swift 원본 인스턴스 삭제" delete_swift_instance
   try_step "INT-CON-057" "복원된 볼륨 삭제" delete_swift_restored_volume
-  try_step "INT-CON-057" "볼륨 백업 삭제 (수동·증분)" delete_swift_manual_backup
+  try_step "INT-CON-057" "볼륨 백업 삭제 (수동 백업)" delete_swift_manual_backup
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_SWIFT}"
 
