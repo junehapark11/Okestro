@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass Keystone — 쿼터 테스트용 리소스 삭제 (INT-CON-046)
+# Contrabass Keystone — 쿼터 테스트용 리소스 삭제 (INT-CON-057)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -70,7 +70,7 @@ delete_keystone_resources() {
     return 1
   }
 
-  # INT-CON-046 — 쿼터 테스트 인스턴스 삭제 (배치 API)
+  # 1. INT-CON-057 — 쿼터 테스트 인스턴스 삭제 (배치 API)
   delete_quota_instances() {
     local -a ids=()
     local instance_data custom_curl_opts
@@ -123,7 +123,7 @@ delete_keystone_resources() {
     return 1
   }
 
-  # INT-CON-046 — 쿼터 테스트 보안 그룹 삭제
+  # 2. INT-CON-057 — 쿼터 테스트 보안 그룹 삭제
   delete_quota_security_group() {
     local sg_data custom_curl_opts
     local _gn="${QUOTA_SG_NAME:-}" _gi="${QUOTA_SG_ID:-}"
@@ -164,61 +164,12 @@ delete_keystone_resources() {
     return 1
   }
 
-  # INT-CON-046 — 프로젝트 삭제 전 잔여 인스턴스 없음 확인
-  verify_quota_instances_gone() {
-    local resp custom_curl_opts rc msg instance_count
-    local -i _lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
-
-    if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
-      cb_step_skip_missing_id_here "QUOTA_PROJECT_ID" "확인 생략"
-      return 0
-    fi
-
-    if [[ "${CB_KEYSTONE_INSTANCES_DELETE_CONFIRMED:-0}" == "1" ]]; then
-      cb_step_skip_here "Cause" "삭제 단계에서 확인 완료" "Action" "중복 조회 생략" \
-        "Note" "쿼터 테스트 인스턴스 제거 확인됨"
-      return 0
-    fi
-
-    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
-      return 1
-    fi
-    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-인스턴스 삭제 확인}" "${custom_curl_opts[@]}" -X GET \
-      "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
-      cb_step_fail_after_safe_curl "$resp"
-      return 1
-    fi
-
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-
-    instance_count=$(safe_jq 'if (.data | type) == "array" then (.data | length) elif (.servers | type) == "array" then (.servers | length) else 0 end' "$resp")
-
-    echo "📄 조회 결과"
-    printf '   %-*s : %s\n' "$_lw" "returnCode" "${rc:-—}"
-    printf '   %-*s : %s\n' "$_lw" "projectId" "$QUOTA_PROJECT_ID"
-    printf '   %-*s : %s\n' "$_lw" "instance_count" "$instance_count"
-    echo ""
-
-    if [[ ${instance_count:-0} -eq 0 ]]; then
-      CB_KEYSTONE_INSTANCES_DELETE_CONFIRMED=1
-      cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-        "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-        "Result" "잔여 인스턴스 없음"
-      return 0
-    fi
-    cb_step_fail_validate_here "인스턴스가 아직 남아 있음" "instance_count: ${instance_count:-?}"
-    return 1
-  }
-
-  # INT-CON-046 — 쿼터 테스트 프로젝트 삭제 (기본 PROJECT_ID 스코프 CURL_OPTS)
+  # 3. INT-CON-057 — 쿼터 테스트 프로젝트 삭제 (잔여 인스턴스 확인 후 DELETE)
   delete_quota_project() {
     local resp data code succ failc msg
+    local custom_curl_opts rc instance_count
     local _pn="${QUOTA_PROJECT_NAME:-}" _pi="${QUOTA_PROJECT_ID:-}"
+    local -i _lw="${CB_STEP_RESULT_LABEL_WIDTH:-20}"
 
     if [[ -z "${QUOTA_PROJECT_ID:-}" ]]; then
       cb_step_skip_missing_id_here "QUOTA_PROJECT_ID"
@@ -229,6 +180,32 @@ delete_keystone_resources() {
       cb_step_skip_here "Cause" "선행 삭제 미확인" "Action" "종속 리소스 삭제 생략" \
         "Note" "쿼터 테스트 인스턴스 또는 보안 그룹 삭제 미확인"
       return 0
+    fi
+
+    # 프로젝트 DELETE 전제 — 해당 프로젝트에 잔여 인스턴스 없음
+    if ! _cb_keystone_curl_opts_quota_project custom_curl_opts; then
+      return 1
+    fi
+    if ! cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-쿼터 테스트용 프로젝트 삭제}" "${custom_curl_opts[@]}" -X GET \
+      "$DOMAIN/compute/servers?projectId=$QUOTA_PROJECT_ID&size=2000&page=0"; then
+      cb_step_fail_after_safe_curl "$resp"
+      return 1
+    fi
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      return 1
+    fi
+    instance_count=$(safe_jq 'if (.data | type) == "array" then (.data | length) elif (.servers | type) == "array" then (.servers | length) else 0 end' "$resp")
+
+    echo "🔎 프로젝트 삭제 전 잔여 리소스 확인"
+    printf '   %-*s : %s\n' "$_lw" "인스턴스" "${instance_count:-0}"
+    echo ""
+
+    if [[ ${instance_count:-0} -ne 0 ]]; then
+      cb_step_fail_validate_here "인스턴스가 아직 남아 있음" "instance_count: ${instance_count:-?}"
+      return 1
     fi
 
     CB_DELETE_RESOURCE_LINE_FN() {
@@ -260,10 +237,8 @@ delete_keystone_resources() {
       _CB_DELETE_LAST_RC="${code:-200}"
       export _CB_DELETE_LAST_HTTP _CB_DELETE_LAST_RC
       _cb_delete_emit_delete_result_kv
-      local project_ids_json
-      project_ids_json=$(printf '%s' "$QUOTA_PROJECT_ID" | $JQ_CMD -R '[.]')
-      if ! cb_delete_wait_ids_gone_from_list \
-          "$DOMAIN/identity/projects?providerId=$PROVIDER_ID&size=2000&page=0" "$project_ids_json" \
+      if ! cb_delete_wait_resource_deleted \
+          "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID?providerId=$PROVIDER_ID" \
           "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
           "쿼터 테스트 프로젝트"; then
         return 1
@@ -277,7 +252,7 @@ delete_keystone_resources() {
     return 1
   }
 
-  # INT-CON-046 — try_step 실행 (순서·의존성 고정)
+  # INT-CON-057 — try_step 실행 (순서·의존성 고정)
   echo "▶ ${CB_BATCH_DELETE_RESOURCES:+[배치] }Keystone 쿼터 테스트 리소스 삭제 — cb_delete_keystone.sh"
   ui_divider thick
   echo ""
@@ -291,7 +266,6 @@ delete_keystone_resources() {
   local CB_KEYSTONE_SG_DELETE_CONFIRMED=0
   try_step "INT-CON-057" "쿼터 테스트 인스턴스 삭제" delete_quota_instances
   try_step "INT-CON-057" "쿼터 테스트 보안 그룹 삭제" delete_quota_security_group
-  try_step "INT-CON-057" "인스턴스 삭제 확인" verify_quota_instances_gone
   try_step "INT-CON-057" "쿼터 테스트용 프로젝트 삭제" delete_quota_project
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_KEYSTONE}"

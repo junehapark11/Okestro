@@ -26,18 +26,17 @@ CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
-# Barbican 시나리오: try_step·tee 로그·ids.contrabass.env(단계 성공 시 append)
+# Barbican 시나리오: try_step · tee 로그 · ids.contrabass.env(단계 성공 시 append)
 create_barbican_resources() {
   local script_start_time="${1:-$(date +%s)}"
   local run_started_compact
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
-  local TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+  local TIMESTAMP
+  TIMESTAMP=$(date +%Y%m%d_%H%M%S)
   local LOG_FILE="${LOG_ROOT}/contrabass/create/cb_create_barbican_${TIMESTAMP}.log"
 
   mkdir -p "$(dirname "$LOG_FILE")"
   cb_step_log_init "$LOG_FILE"
-
-  # fd 3·4: 원래 stdout·stderr 보관 — TC 리포트 프롬프트·FAIL 오류 블록(stderr)도 로그에 기록
   cb_step_log_open "$LOG_FILE" stderr
 
   local total=0 success=0 fail=0 skip=0
@@ -47,6 +46,10 @@ create_barbican_resources() {
   if declare -F cb_tc_report_begin >/dev/null 2>&1; then
     cb_tc_report_begin barbican || return $?
   fi
+
+  # 같은 세션 재실행 시 이전 일괄 대기 결과 재사용 방지
+  unset _BARBICAN_BATCH_ACTIVE_WAIT_DONE CB_WAIT_FINAL_STATUSES \
+    CB_WAIT_SUCCESS_COUNT CB_WAIT_FAILURE_COUNT 2>/dev/null || true
 
   local CERT_FILE="$_ROOT/config/certs/server.pfx"
 
@@ -75,7 +78,6 @@ create_barbican_resources() {
   }
 
   local _cb_barbican_ids_header_done=0
-  # ids.contrabass.env에 성공 스텝 변수만 append
   _cb_barbican_append_ids_exports() {
     cb_append_ids_exports_incremental \
       "Barbican 리소스 (단계 성공 시 기록)" \
@@ -83,6 +85,7 @@ create_barbican_resources() {
       "$@"
   }
 
+  # DHCP 인스턴스 POST → id/name 설정 · ids append
   _barbican_post_dhcp_server() {
     local id_var="$1" name_var="$2" id_fail_msg="$3"
     local -n out_id=$id_var out_name=$name_var
@@ -149,46 +152,24 @@ create_barbican_resources() {
     return 0
   }
 
+  # GET /compute/servers/{id} — 응답을 nameref에, returnCode 검증
   _barbican_get_server() {
     local -n _out_resp=$1
-    local _instance_id="$2" _curl_label="${3:-}"
-    local _resp _rc _msg
+    local _instance_id="$2"
+    local _resp _rc
 
-    cb_step_safe_curl_into _resp "$_curl_label" "${CURL_OPTS[@]}" \
+    cb_step_safe_curl_into _resp "" "${CURL_OPTS[@]}" \
       -X GET "$DOMAIN/compute/servers/$_instance_id" \
       || { cb_step_fail_after_safe_curl "$_resp"; return 1; }
 
     _rc=$(safe_jq '.returnCode // empty' "$_resp")
-    _msg=$(safe_jq '.message // .data.message // empty' "$_resp")
     if [[ -n "$_rc" ]] && ! cb_step_rc_ok "$_rc"; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$_rc" "$_msg"
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$_rc" \
+        "$(safe_jq '.message // .data.message // empty' "$_resp")"
       return 1
     fi
     _out_resp="$_resp"
     return 0
-  }
-
-  _barbican_extract_lb_id_from_resp() {
-    local resp="$1" out_var="$2"
-    local rc msg lb_id
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      return 1
-    fi
-    lb_id=$(safe_jq '.data.loadbalancer.id // .data.id // .loadbalancer.id // .id' "$resp")
-    if [[ -z "$lb_id" || "$lb_id" == "null" ]]; then
-      cb_step_fail_validate_here "로드밸런서 ID 없음 또는 null"
-      return 1
-    fi
-    printf -v "$out_var" '%s' "$lb_id"
-    return 0
-  }
-
-  # GET loadbalancer status / ACTIVE 대기 — common cb_step_poll_lb_until_ready
-  _barbican_wait_lb_active() {
-    cb_step_poll_lb_until_ready "$1" "${2:-로드밸런서 ACTIVE}" "${3:-0}"
   }
 
   # 1. INT-CON-051 — 로컬 인증서 파일 확인
@@ -216,7 +197,7 @@ create_barbican_resources() {
     local expiration_date resp return_code secret_ref secret_id
     local curl_cmd="${CURL_PATH:-curl}"
     local -a multipart_opts
-    local http_response http_code http_body curl_stderr="" stderr_file="" curl_rc=0
+    local http_response http_code http_body curl_stderr="" stderr_file curl_rc=0
 
     if [[ "$(uname)" == "Darwin" ]]; then
       expiration_date=$(date -v+1y -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -d "+1 year" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)
@@ -225,8 +206,7 @@ create_barbican_resources() {
     fi
 
     multipart_opts=(
-      -X POST
-      -k
+      -X POST -k
       -H "X-Project-Id: $PROJECT_ID"
       -H "X-Provider-Id: $PROVIDER_ID"
     )
@@ -236,20 +216,17 @@ create_barbican_resources() {
       multipart_opts+=(-H "Cookie: $AUTH_COOKIE")
     fi
     multipart_opts+=(
-      -F "file=@$CERT_FILE"
-      -F "name=$BARBICAN_SECRET_NAME"
-      -F "expiration=$expiration_date"
+      -F "file=@${CERT_FILE}"
+      -F "name=${BARBICAN_SECRET_NAME}"
+      -F "expiration=${expiration_date}"
     )
 
-    stderr_file=$(mktemp 2>/dev/null) || stderr_file=""
-    if [[ -n "$stderr_file" ]]; then
-      http_response=$($curl_cmd -s -L -w "\n%{http_code}" "${multipart_opts[@]}" \
-        "$DOMAIN/key-manager/secret/file" 2>"$stderr_file") || curl_rc=$?
+    stderr_file=$(mktemp 2>/dev/null) || stderr_file="/dev/null"
+    http_response=$($curl_cmd -s -L -w "\n%{http_code}" "${multipart_opts[@]}" \
+      "$DOMAIN/key-manager/secret/file" 2>"$stderr_file") || curl_rc=$?
+    if [[ "$stderr_file" != /dev/null ]]; then
       [[ -s "$stderr_file" ]] && curl_stderr=$(<"$stderr_file")
       rm -f "$stderr_file" 2>/dev/null || true
-    else
-      http_response=$($curl_cmd -s -L -w "\n%{http_code}" "${multipart_opts[@]}" \
-        "$DOMAIN/key-manager/secret/file" 2>/dev/null) || curl_rc=$?
     fi
 
     http_code=$(printf '%s' "$http_response" | tail -n1)
@@ -296,22 +273,22 @@ create_barbican_resources() {
       "Barbican 인스턴스 1 ID 없음 또는 null"
   }
 
-  # 5. INT-CON-051 — Barbican 인스턴스 2 생성 (DHCP)
+  # 4. INT-CON-051 — Barbican 인스턴스 2 생성 (DHCP)
   create_barbican_instance2() {
     _barbican_post_dhcp_server BARBICAN_INSTANCE2_ID BARBICAN_INSTANCE2_NAME \
       "Barbican 인스턴스 2 ID 없음 또는 null"
   }
 
-  # INT-CON-051 — Barbican 인스턴스 1·2 일괄 POST (Cinder 패턴; try_step은 create_all_barbican_instances에서 호출)
+  # 인스턴스 1·2 일괄 POST (try_step은 여기서 호출)
   create_all_barbican_instances() {
     try_step "INT-CON-051" "Barbican 인스턴스 1 생성 (DHCP)" create_barbican_instance1 || return 1
     try_step "INT-CON-051" "Barbican 인스턴스 2 생성 (DHCP)" create_barbican_instance2 || return 1
   }
 
+  # CB_WAIT_FINAL_STATUSES(id:status;) → status
   _cb_barbican_status_from_wait_final() {
-    local want_id="$1" entry
+    local want_id="$1" entry _saved_ifs="$IFS"
     [[ -z "${CB_WAIT_FINAL_STATUSES:-}" || -z "$want_id" ]] && return 1
-    local _saved_ifs="$IFS"
     IFS=';'
     for entry in $CB_WAIT_FINAL_STATUSES; do
       [[ -z "$entry" ]] && continue
@@ -325,10 +302,11 @@ create_barbican_resources() {
     return 1
   }
 
+  # 인스턴스 2대 ACTIVE 일괄 poll — 세션당 1회
   _cb_barbican_run_batch_active_wait_once() {
     [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" == "1" ]] && return 0
 
-    local _id batch_ids_csv batch_timeout interval
+    local _id
     for _id in "$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE2_ID"; do
       if [[ -z "$_id" || "$_id" == "null" ]]; then
         cb_step_fail_validate_here "일괄 ACTIVE 확인: 인스턴스 ID 없음" \
@@ -337,36 +315,25 @@ create_barbican_resources() {
       fi
     done
 
-    if ! declare -F cb_wait_resources_settled >/dev/null 2>&1; then
-      cb_step_fail_validate_here "cb_wait_resources_settled 없음" \
-        "cb_step_report.inc.sh 로드 및 cb_common 선행 확인"
-      return 1
-    fi
-
-    batch_ids_csv="$BARBICAN_INSTANCE1_ID,$BARBICAN_INSTANCE2_ID"
-    batch_timeout="${TIMEOUT_VM_BATCH_ACTIVE:-600}"
-    interval="$(_cb_poll_interval_sec)"
-
     cb_wait_resources_settled \
       "Barbican 인스턴스 2대" \
-      "$batch_ids_csv" \
+      "$BARBICAN_INSTANCE1_ID,$BARBICAN_INSTANCE2_ID" \
       "$DOMAIN/compute/servers/%s" \
       ".data.server.status" \
       "ACTIVE" \
       "ERROR" \
-      "$batch_timeout" \
-      "$interval"
+      "${TIMEOUT_VM_BATCH_ACTIVE:-600}" \
+      "$(_cb_poll_interval_sec)"
 
     _BARBICAN_BATCH_ACTIVE_WAIT_DONE=1
     return 0
   }
 
-  # 일괄 ACTIVE poll 결과 요약 표 출력
   _cb_barbican_emit_active_summary_table() {
     local -a _roles=("INST1" "INST2")
     local -a _ids=("$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE2_ID")
     local -a _names=("$BARBICAN_INSTANCE1_NAME" "$BARBICAN_INSTANCE2_NAME")
-    local i st active_count="${CB_WAIT_SUCCESS_COUNT:-0}"
+    local i st
 
     echo "📄 ACTIVE 확인 결과"
     printf '   %-4s %-8s %-34s %s\n' "#" "Role" "Name" "Status"
@@ -375,19 +342,16 @@ create_barbican_resources() {
       [[ -z "$st" ]] && st="?"
       printf '   %-4s %-8s %-34s %s\n' "$((i + 1))" "${_roles[$i]}" "${_names[$i]:-?}" "$st"
     done
-    printf '   %-4s %-8s %s\n' "" "Summary" "${active_count}/2 ACTIVE"
+    printf '   %-4s %-8s %s\n' "" "Summary" "${CB_WAIT_SUCCESS_COUNT:-0}/2 ACTIVE"
     echo ""
   }
 
-  # 일괄 poll 결과 기준 인스턴스 ACTIVE 판정
   _cb_barbican_assert_instance_active() {
-    local instance_id="$1" instance_name="$2"
-    local st
+    local instance_id="$1" instance_name="$2" st
 
     if [[ "${_BARBICAN_BATCH_ACTIVE_WAIT_DONE:-}" != "1" ]]; then
-      cb_step_fail_validate_here \
-        "Message" "일괄 ACTIVE 확인 — poll 미완료" \
-        "Action" "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요."
+      cb_step_fail_validate_here "일괄 ACTIVE 확인 — poll 미완료" \
+        "앞 단계(일괄 ACTIVE 대기) 성공 여부를 확인하세요."
       return 1
     fi
 
@@ -397,14 +361,12 @@ create_barbican_resources() {
       return 0
     fi
 
-    cb_step_fail_validate_here \
-      "Message" "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
-      "Note" "Status: ${st:-?} | Details: ${CB_WAIT_FINAL_STATUSES:-}" \
-      "Action" "인스턴스 상태 및 생성 로그를 확인하세요."
+    cb_step_fail_validate_here "인스턴스 ACTIVE 확인 실패 (Name: ${instance_name:-?})" \
+      "Status: ${st:-?} | Details: ${CB_WAIT_FINAL_STATUSES:-}"
     return 1
   }
 
-  # 4. INT-CON-051 — Barbican 인스턴스 1 ACTIVE 확인 (일괄 poll 후 TC 독립 AT)
+  # 5. INT-CON-051 — Barbican 인스턴스 1 ACTIVE 확인
   wait_barbican_instance1_active() {
     _cb_barbican_assert_instance_active "$BARBICAN_INSTANCE1_ID" "$BARBICAN_INSTANCE1_NAME"
   }
@@ -422,13 +384,11 @@ create_barbican_resources() {
       return 1
     fi
 
-    local resp1 resp2
-
-    _barbican_get_server resp1 "$BARBICAN_INSTANCE1_ID" "" || return 1
-    BARBICAN_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp1")
-
-    _barbican_get_server resp2 "$BARBICAN_INSTANCE2_ID" "" || return 1
-    BARBICAN_INSTANCE2_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp2")
+    local resp
+    _barbican_get_server resp "$BARBICAN_INSTANCE1_ID" || return 1
+    BARBICAN_INSTANCE1_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp")
+    _barbican_get_server resp "$BARBICAN_INSTANCE2_ID" || return 1
+    BARBICAN_INSTANCE2_IP=$(safe_jq '.data.server.network.addresses[0].addr' "$resp")
 
     if [[ -n "$BARBICAN_INSTANCE1_IP" && "$BARBICAN_INSTANCE1_IP" != "null" ]] && \
        [[ -n "$BARBICAN_INSTANCE2_IP" && "$BARBICAN_INSTANCE2_IP" != "null" ]]; then
@@ -440,7 +400,7 @@ create_barbican_resources() {
     return 1
   }
 
-  # 8. INT-CON-051 — SSL 로드밸런서 생성 (TERMINATED_HTTPS)
+  # 7. INT-CON-051 — SSL 로드밸런서 생성 (TERMINATED_HTTPS)
   create_barbican_load_balancer() {
     if [[ -z "$BARBICAN_SECRET_REF" || "$BARBICAN_SECRET_REF" == "null" ]]; then
       cb_step_fail_validate_here "SSL 인증서 Secret Ref 없음 — 업로드 단계를 확인하세요."
@@ -452,7 +412,7 @@ create_barbican_resources() {
       return 1
     fi
 
-    local resp rc
+    local resp rc msg lb_id
     cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-load balancer create}" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/load-balancer/loadbalancers" -d '{
       "loadBalancerCreateRequest": {
@@ -533,10 +493,21 @@ create_barbican_resources() {
       }
     }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
-    _barbican_extract_lb_id_from_resp "$resp" BARBICAN_LOAD_BALANCER_ID || return 1
-    _barbican_wait_lb_active "$BARBICAN_LOAD_BALANCER_ID" "SSL 로드밸런서 ACTIVE 대기" 1 || return 1
-
     rc=$(safe_jq '.returnCode // empty' "$resp")
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+      cb_step_fail_return_code_here "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+      return 1
+    fi
+    lb_id=$(safe_jq '.data.loadbalancer.id // .data.id // .loadbalancer.id // .id' "$resp")
+    if [[ -z "$lb_id" || "$lb_id" == "null" ]]; then
+      cb_step_fail_validate_here "로드밸런서 ID 없음 또는 null"
+      return 1
+    fi
+    BARBICAN_LOAD_BALANCER_ID="$lb_id"
+
+    cb_step_poll_lb_until_ready "$BARBICAN_LOAD_BALANCER_ID" "SSL 로드밸런서 ACTIVE 대기" 1 || return 1
+
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Name" "$BARBICAN_LB_NAME" "ID" "$BARBICAN_LOAD_BALANCER_ID"
@@ -552,17 +523,16 @@ create_barbican_resources() {
   try_step "INT-CON-051" "로컬 인증서 파일 확인" check_local_certificate
   try_step "INT-CON-051" "SSL 인증서 업로드 (Barbican)" upload_ssl_certificate
 
-  # Barbican 인스턴스 2대 생성 요청 일괄 실행
   ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 생성] Barbican 인스턴스 2대 생성 요청 (POST)${NC:-}"
   echo ""
   ui_divider thin
   export CB_STEP_SKIP_LEADING_DIVIDER=1
   create_all_barbican_instances
+  unset CB_STEP_SKIP_LEADING_DIVIDER 2>/dev/null || true
   ui_divider thin --color light_blue
   echo ""
 
-  # 2대 ACTIVE 일괄 대기 후 인스턴스별 TC 확인
   ui_divider thin --color light_blue
   echo -e "${LIGHT_BLUE:-}${BOLD:-}🚀 [일괄 대기] Barbican 인스턴스 2대 ACTIVE 상태 확인 (GET)${NC:-}"
   _cb_barbican_run_batch_active_wait_once
@@ -586,8 +556,6 @@ create_barbican_resources() {
   cb_step_log_finish_with_summary "$script_start_time" "$run_started_compact" "$CB_CREATE_TITLE_BARBICAN" \
     "$total" "$success" "$fail" "$skip" "${failed_steps[@]}"
 
-  if [[ $fail -gt 0 ]]; then
-    return 1
-  fi
+  (( fail > 0 )) && return 1
   return 0
 }

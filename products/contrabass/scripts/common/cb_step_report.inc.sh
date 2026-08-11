@@ -1672,7 +1672,7 @@ cb_wait_resources_settled() {
   done
 
   if [[ -t 0 ]]; then
-    echo "⏳ $label 상태 대기 중 (최대 ${timeout}초)... [Skip: Enter]"
+    echo "⏳ $label 상태 대기 중 (최대 ${timeout}초)... [Enter] 건너뛰기"
   else
     echo "⏳ $label 상태 대기 중 (최대 ${timeout}초)..."
   fi

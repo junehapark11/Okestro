@@ -141,7 +141,7 @@ _cinder_del_snapshot() {
     "$url" "$data" "$get_url" "$max_sec" "${id_vars[@]}"
 }
 
-# 1. INT-CON-059 — 볼륨 업로드 이미지 인스턴스 삭제
+# 1. INT-CON-057 — 볼륨 업로드 이미지 인스턴스 삭제
 del_cinder_vol_upload_image_instance() {
   _cinder_del_compute_server \
     "${CINDER_INSTANCE_FROM_VOL_IMAGE_ID:-}" "${CINDER_INSTANCE_FROM_VOL_IMAGE_NAME:-}" \
@@ -149,7 +149,15 @@ del_cinder_vol_upload_image_instance() {
     CINDER_INSTANCE_FROM_VOL_IMAGE_ID CINDER_INSTANCE_FROM_VOL_IMAGE_NAME
 }
 
-# 2. INT-CON-059 — 볼륨에서 생성한 커스텀 이미지 삭제
+# 2. INT-CON-057 — OS 이미지 기반 볼륨 삭제
+del_cinder_os_image_volume() {
+  _cinder_del_volume_after_available \
+    "${CINDER_OS_IMAGE_VOLUME_ID:-}" "${CINDER_OS_IMAGE_VOLUME_NAME:-}" \
+    "CINDER_OS_IMAGE_VOLUME_ID" \
+    CINDER_OS_IMAGE_VOLUME_ID CINDER_OS_IMAGE_VOLUME_NAME
+}
+
+# 3. INT-CON-057 — 볼륨에서 생성한 커스텀 이미지 삭제
 del_cinder_volume_upload_image() {
   local id="${CINDER_VOLUME_UPLOAD_IMAGE_ID:-}"
   local name="${CINDER_VOLUME_UPLOAD_IMAGE_NAME:-}"
@@ -161,14 +169,6 @@ del_cinder_volume_upload_image() {
   _cinder_del_batch_verify "$id" "$name" "CINDER_VOLUME_UPLOAD_IMAGE_ID" \
     "$url" "$data" "$get_url" "$max_sec" \
     CINDER_VOLUME_UPLOAD_IMAGE_ID CINDER_VOLUME_UPLOAD_IMAGE_NAME
-}
-
-# 3. INT-CON-059 — OS 이미지 기반 볼륨 삭제
-del_cinder_os_image_volume() {
-  _cinder_del_volume_after_available \
-    "${CINDER_OS_IMAGE_VOLUME_ID:-}" "${CINDER_OS_IMAGE_VOLUME_NAME:-}" \
-    "CINDER_OS_IMAGE_VOLUME_ID" \
-    CINDER_OS_IMAGE_VOLUME_ID CINDER_OS_IMAGE_VOLUME_NAME
 }
 
 # 4. INT-CON-057 — Cinder 볼륨 스냅샷 인스턴스 삭제
@@ -251,7 +251,7 @@ del_cinder_shared_volume() {
     SHARED_VOLUME_FOR_INSTANCES_ID SHARED_VOLUME_FOR_INSTANCES_NAME
 }
 
-# 14. INT-CON-058 — 스냅샷으로 생성한 볼륨 (빈볼륨 시나리오) 삭제
+# 14. INT-CON-057 — 스냅샷으로 생성한 볼륨 (빈볼륨 시나리오) 삭제
 del_cinder_volume_from_empty_snapshot() {
   _cinder_del_volume_after_available \
     "${CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID:-}" "${CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME:-}" \
@@ -259,7 +259,7 @@ del_cinder_volume_from_empty_snapshot() {
     CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_ID CINDER_VOLUME_FROM_EMPTY_SNAPSHOT_NAME
 }
 
-# 15. INT-CON-058 — 빈 볼륨 스냅샷 (빈볼륨 시나리오) 삭제
+# 15. INT-CON-057 — 빈 볼륨 스냅샷 (빈볼륨 시나리오) 삭제
 del_cinder_empty_vol_snapshot() {
   local sid="${CINDER_EMPTY_VOL_SNAPSHOT_ID:-}"
   _cinder_del_snapshot \
@@ -269,7 +269,7 @@ del_cinder_empty_vol_snapshot() {
     CINDER_EMPTY_VOL_SNAPSHOT_ID CINDER_EMPTY_VOL_SNAPSHOT_NAME
 }
 
-# 16. INT-CON-058 — 빈 볼륨 (빈볼륨 시나리오) 삭제
+# 16. INT-CON-057 — 빈 볼륨 (빈볼륨 시나리오) 삭제
 del_cinder_empty_volume() {
   _cinder_del_volume_after_available \
     "${CINDER_EMPTY_VOLUME_ID:-}" "${CINDER_EMPTY_VOLUME_NAME:-}" \
@@ -355,9 +355,9 @@ delete_cinder_resources() {
 
   export CB_DELETE_VERIFY_FAIL_HINT="${CB_DELETE_VERIFY_FAIL_HINT:-삭제 반영이 지연될 수 있습니다. 포털에서 리소스 상태를 확인하세요.}"
 
-  try_step "INT-CON-059" "볼륨 업로드 이미지 인스턴스 삭제" del_cinder_vol_upload_image_instance
-  try_step "INT-CON-059" "OS 이미지 기반 볼륨 삭제" del_cinder_os_image_volume
-  try_step "INT-CON-059" "볼륨에서 생성한 커스텀 이미지 삭제" del_cinder_volume_upload_image
+  try_step "INT-CON-057" "볼륨 업로드 이미지 인스턴스 삭제" del_cinder_vol_upload_image_instance
+  try_step "INT-CON-057" "OS 이미지 기반 볼륨 삭제" del_cinder_os_image_volume
+  try_step "INT-CON-057" "볼륨에서 생성한 커스텀 이미지 삭제" del_cinder_volume_upload_image
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 인스턴스 삭제" del_cinder_vol_snap_instance
   try_step "INT-CON-057" "Cinder 볼륨 스냅샷 삭제" del_cinder_volume_snapshot
   try_step "INT-CON-057" "QoS 인스턴스 삭제" del_cinder_qos_instance
@@ -369,9 +369,9 @@ delete_cinder_resources() {
   try_step "INT-CON-057" "QoS 볼륨 삭제" del_cinder_qos_volume
   try_step "INT-CON-057" "공유 가능 볼륨 (인스턴스 연결용) 삭제" del_cinder_shared_volume
 
-  try_step "INT-CON-058" "스냅샷으로 생성한 볼륨 (빈볼륨 시나리오) 삭제" del_cinder_volume_from_empty_snapshot
-  try_step "INT-CON-058" "빈 볼륨 스냅샷 (빈볼륨 시나리오) 삭제" del_cinder_empty_vol_snapshot
-  try_step "INT-CON-058" "빈 볼륨 (빈볼륨 시나리오) 삭제" del_cinder_empty_volume
+  try_step "INT-CON-057" "스냅샷으로 생성한 볼륨 (빈볼륨 시나리오) 삭제" del_cinder_volume_from_empty_snapshot
+  try_step "INT-CON-057" "빈 볼륨 스냅샷 (빈볼륨 시나리오) 삭제" del_cinder_empty_vol_snapshot
+  try_step "INT-CON-057" "빈 볼륨 (빈볼륨 시나리오) 삭제" del_cinder_empty_volume
   try_step "INT-CON-057" "Cinder QoS 볼륨 타입 삭제" del_cinder_qos_volume_type
   try_step "INT-CON-057" "Cinder 공유 가능 볼륨 타입 삭제" del_cinder_shared_volume_type
   try_step "INT-CON-057" "Cinder 볼륨 QoS 삭제" del_cinder_volume_qos

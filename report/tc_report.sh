@@ -16,22 +16,28 @@ tc_report_prompt_environment() {
     local _default="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
     local _in=""
     local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default} / q=취소): "
-    echo ""
-    if [[ -t 0 ]]; then
+    if [[ -r /dev/tty ]]; then
+        # tee stdout과 분리 — 프롬프트·입력을 같은 줄에 유지
         unset TC_REPORT_ENVIRONMENT
+        printf '\n%s' "$_prompt" >/dev/tty
+        IFS= read -r _in </dev/tty || _in=""
+    elif [[ -t 0 ]]; then
+        unset TC_REPORT_ENVIRONMENT
+        echo ""
         read -rp "$_prompt" _in || _in=""
-        if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
-            echo ""
-            echo "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
-            echo ""
-            unset TC_REPORT_ENVIRONMENT
-            return 2
-        fi
-        export TC_REPORT_ENVIRONMENT="${_in:-$_default}"
     else
         [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] && return 0
         export TC_REPORT_ENVIRONMENT="$_default"
+        return 0
     fi
+    if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
+        echo ""
+        echo "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
+        echo ""
+        unset TC_REPORT_ENVIRONMENT
+        return 2
+    fi
+    export TC_REPORT_ENVIRONMENT="${_in:-$_default}"
     echo ""
 }
 
@@ -109,12 +115,19 @@ tc_report_init() {
         fi
         TC_REPORT_RUN_DIR="$base/$scen_safe/$run_id"
     fi
-    mkdir -p "$TC_REPORT_RUN_DIR" || return 1
+    mkdir -p "$TC_REPORT_RUN_DIR" || {
+        echo "tc_report_init: run 디렉터리 생성 실패: $TC_REPORT_RUN_DIR" >&2
+        return 1
+    }
 
     export TC_REPORT_RUN_DIR
     tc_report_apply_default_artifact_paths || return 1
 
-    printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV"
+    if ! printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV"; then
+        echo "tc_report_init: raw TSV 쓰기 실패: $TC_REPORT_RAW_TSV" >&2
+        return 1
+    fi
+    export TC_REPORT_RAW_TSV
     return 0
 }
 
@@ -138,8 +151,12 @@ tc_report_append_raw() {
 }
 
 tc_report_write_final() {
-    if [[ -z "${TC_REPORT_RAW_TSV:-}" || ! -f "$TC_REPORT_RAW_TSV" ]]; then
+    if [[ -z "${TC_REPORT_RAW_TSV:-}" ]]; then
         echo "tc_report_write_final: tc_report_init 을 먼저 호출하세요." >&2
+        return 1
+    fi
+    if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
+        echo "tc_report_write_final: raw TSV 없음: $TC_REPORT_RAW_TSV" >&2
         return 1
     fi
 

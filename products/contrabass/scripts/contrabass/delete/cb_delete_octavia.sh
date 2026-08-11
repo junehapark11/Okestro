@@ -94,8 +94,8 @@ _cb_octavia_preflight_load_balancers_for_delete() {
       _mark="✗"
     fi
     printf '   [%d/%d] %s (%s) %s\n' "$((i + 1))" "$_n" "${_lb_labels[i]}" "${_lb_names[i]}" "$_mark"
-    printf '           ID: %s\n' "${_lb_ids[i]}"
-    printf '           Status: %s\n' "${_lb_status[i]}"
+    printf '      ID: %s\n' "${_lb_ids[i]}"
+    printf '      Status: %s\n' "${_lb_status[i]}"
   done
   echo ""
 

@@ -170,7 +170,7 @@ create_swift_resources() {
     esac
   }
 
-  # 01. INT-CON-043 — Swift 백업용 인스턴스 생성
+  # 1. INT-CON-043 — Swift 백업용 인스턴스 생성
   create_swift_instance() {
     local resp rc msg
     cb_step_safe_curl_into resp "Swift 백업용 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
@@ -229,7 +229,7 @@ create_swift_resources() {
     return 1
   }
 
-  # 02. INT-CON-043 — Swift 백업용 인스턴스 ACTIVE 확인
+  # 2. INT-CON-043 — Swift 백업용 인스턴스 ACTIVE 확인
   wait_swift_instance_active() {
     cb_confirm_server_active \
       "$SWIFT_INSTANCE_ID" \
@@ -240,7 +240,7 @@ create_swift_resources() {
       0
   }
 
-  # 03. INT-CON-044 — 볼륨 증분백업 스케줄링 생성
+  # 3. INT-CON-044 — 볼륨 증분백업 스케줄링 생성
   create_volume_backup_schedule() {
     if [[ -z "$SWIFT_VOLUME_ID" || "$SWIFT_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음 — 볼륨 ID resolve를 확인하세요."
@@ -310,7 +310,7 @@ create_swift_resources() {
     return 1
   }
 
-  # 05. INT-CON-044 — 볼륨 백업 생성
+  # 4. INT-CON-044 — 볼륨 백업 생성
   create_volume_backup() {
     if [[ -z "$SWIFT_VOLUME_ID" || "$SWIFT_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_VOLUME_ID 없음 — 볼륨 ID resolve를 확인하세요."
@@ -348,7 +348,7 @@ create_swift_resources() {
     return 1
   }
 
-  # 06. INT-CON-044 — 볼륨 백업 AVAILABLE 대기
+  # 5. INT-CON-044 — 볼륨 백업 AVAILABLE 대기
   wait_backup_available() {
     if [[ -z "$SWIFT_BACKUP_ID" || "$SWIFT_BACKUP_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_BACKUP_ID 없음"
@@ -357,7 +357,7 @@ create_swift_resources() {
     _swift_poll_backup_until_available "$SWIFT_BACKUP_ID" "$SWIFT_BACKUP_NAME"
   }
 
-  # 07. INT-CON-043 — 볼륨 백업 복원
+  # 6. INT-CON-043 — 볼륨 백업 복원
   restore_volume_backup() {
     if [[ -z "$SWIFT_BACKUP_ID" || "$SWIFT_BACKUP_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_BACKUP_ID 없음"
@@ -396,7 +396,7 @@ create_swift_resources() {
     return 1
   }
 
-  # 08. INT-CON-043 — 복원된 볼륨 AVAILABLE 대기
+  # 7. INT-CON-043 — 복원된 볼륨 AVAILABLE 대기
   wait_restored_volume_available() {
     if [[ -z "$SWIFT_RESTORED_VOLUME_ID" || "$SWIFT_RESTORED_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_RESTORED_VOLUME_ID 없음"
@@ -405,7 +405,7 @@ create_swift_resources() {
     _swift_poll_volume_until_available "$SWIFT_RESTORED_VOLUME_ID" "$SWIFT_RESTORED_VOLUME_NAME"
   }
 
-  # 09. INT-CON-043 — 복원된 볼륨으로 인스턴스 생성
+  # 8. INT-CON-043 — 복원된 볼륨으로 인스턴스 생성
   create_instance_from_restored_volume() {
     if [[ -z "$SWIFT_RESTORED_VOLUME_ID" || "$SWIFT_RESTORED_VOLUME_ID" == "null" ]]; then
       cb_step_fail_validate_here "SWIFT_RESTORED_VOLUME_ID 없음"
@@ -467,7 +467,7 @@ create_swift_resources() {
     return 1
   }
 
-  # 09. INT-CON-043 — 복원된 인스턴스 ACTIVE 확인
+  # 9. INT-CON-043 — 복원된 인스턴스 ACTIVE 확인
   wait_restored_instance_active() {
     cb_confirm_server_active \
       "$SWIFT_RESTORED_INSTANCE_ID" \

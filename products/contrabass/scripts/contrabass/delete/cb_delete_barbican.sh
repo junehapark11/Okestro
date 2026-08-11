@@ -71,8 +71,8 @@ _cb_barbican_preflight_load_balancer_for_delete() {
     _mark="✗"
   fi
   printf '   [1/1] SSL LB (%s) %s\n' "${BARBICAN_LB_NAME:-?}" "$_mark"
-  printf '           ID: %s\n' "$BARBICAN_LOAD_BALANCER_ID"
-  printf '           Status: %s\n' "$st"
+  printf '      ID: %s\n' "$BARBICAN_LOAD_BALANCER_ID"
+  printf '      Status: %s\n' "$st"
   echo ""
 
   if ! _cb_step_lb_status_is_ready "$st"; then

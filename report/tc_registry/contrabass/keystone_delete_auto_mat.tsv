@@ -1,5 +1,4 @@
 automation_id	tc_id	tc_name
 AT-CON-KEY-007	INT-CON-057	쿼터 테스트 인스턴스 삭제 (DELETE)
 AT-CON-KEY-008	INT-CON-057	쿼터 테스트 보안 그룹 삭제 (DELETE)
-AT-CON-KEY-009	INT-CON-057	인스턴스 삭제 확인 (GET)
-AT-CON-KEY-010	INT-CON-057	쿼터 테스트용 프로젝트 삭제 (DELETE)
+AT-CON-KEY-009	INT-CON-057	쿼터 테스트용 프로젝트 삭제 (DELETE)
