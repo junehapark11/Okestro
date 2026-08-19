@@ -55,7 +55,6 @@ _ceph_svc_create_one() {
   cb_step_emit_create_result_kv "$tc" "$title" \
     "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
     "ID" "$svc_id" "Name" "$svc_name"
-  echo ""
 
   if ! ceph_wait_service_daemons_running "$svc_name" \
       "${CEPH_SERVICE_RUNNING_WAIT_MAX:-${CEPH_MGMT_RUNNING_WAIT_MAX:-72}}" \

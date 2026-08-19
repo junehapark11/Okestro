@@ -336,7 +336,6 @@ ceph_step_poll_create_list_verify() {
       unset CEPH_CREATE_VERIFY_FAIL_HINT 2>/dev/null || true
       export CEPH_CREATE_VERIFY_FAIL_NO_HINT=1
     fi
-    echo ""
     _ceph_step_poll_list_until present "$@"
   )
 }
@@ -627,7 +626,7 @@ ceph_fail_service_running_wait() {
       "${_kv[@]}"
   else
     cb_step_fail_validate "$tc" "$title" \
-      "${wait_label} 서비스 running 미확인 (최종: ${CEPH_SERVICE_LAST_DAEMON_POLL_STATUS:-?}, ${CEPH_SERVICE_RUNNING_POLL_MAX_SEC:-?}초 타임아웃)" \
+      "Message: ${wait_label} 서비스 running 미확인 (최종: ${CEPH_SERVICE_LAST_DAEMON_POLL_STATUS:-?}, ${CEPH_SERVICE_RUNNING_POLL_MAX_SEC:-?}초 타임아웃)" \
       "${_kv[@]}"
   fi
   return 1

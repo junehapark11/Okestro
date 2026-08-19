@@ -1,14 +1,154 @@
 #!/bin/bash
 # Viola create 시나리오 — GET 응답 본문 파싱·출력·verify 콜백
 
-if [[ "${VL_GET_RESOURCE_DETAILS_LOADED:-}" == "true" ]]; then
-	return 0 2>/dev/null || exit 0
-fi
-export VL_GET_RESOURCE_DETAILS_LOADED="true"
+# 메뉴 셸에 이전 버전이 남아 있어도 항상 최신 함수로 다시 정의한다.
+VL_GET_RESOURCE_DETAILS_LOADED="true"
+
+# GET 결과 KV — POST 결과와 동일 들여쓰기 (스페이스 5, 라벨 폭 20)
+vl_get_kv_line() {
+	local label="$1" value="$2"
+	[[ -z "$value" || "$value" == "null" ]] && return 0
+	if declare -f viola_api_kv_line &>/dev/null; then
+		viola_api_kv_line "$label" "$value"
+	else
+		printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "$label" "$value"
+	fi
+}
 
 vl_get_resource_detail_sep() {
 	printf '   %s\n' '──────────────────────────────────'
 }
+
+_vl_jq_has() { [[ -n "$1" && "$1" != "null" ]]; }
+
+_vl_jq_join() { echo "$1" | jq -r 'join(", ")' 2>/dev/null; }
+
+_vl_echo_get() { echo "  📄 GET 결과"; }
+
+_vl_note_if_all_empty() {
+	local note="$1"; shift
+	local v
+	for v in "$@"; do
+		_vl_jq_has "$v" && return 0
+	done
+	vl_get_kv_line "note" "$note"
+}
+
+_vl_dash() { printf '%*s' "$1" '' | tr ' ' '-'; }
+
+_vl_max_len() {
+	local w="$1"; shift
+	local s
+	for s in "$@"; do
+		(( ${#s} > w )) && w=${#s}
+	done
+	printf '%s' "$w"
+}
+
+# stderr 테이블: (width value)... last_unpadded
+_vl_table_row() {
+	local fmt="" w v
+	local -a vals=()
+	while (( $# > 1 )); do
+		w="$1"; v="$2"; shift 2
+		fmt+='%-*s '
+		vals+=("$w" "$v")
+	done
+	printf "     ${fmt}%s\n" "${vals[@]}" "$1" >&2
+}
+
+_vl_lines_to_array() {
+	local -n _vl_arr=$1
+	local src="$2"
+	_vl_arr=()
+	[[ -z "$src" ]] && return 0
+	local line
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		[[ -n "$line" && "$line" != "null" ]] && _vl_arr+=("$line")
+	done <<< "$src"
+}
+
+_vl_data_field() {
+	local body="$1" name="$2" field="$3" default="${4:--}"
+	local v
+	v=$(echo "$body" | jq -r --arg n "$name" --arg f "$field" \
+		'.data[] | select(.name==$n) | .[$f] // empty' 2>/dev/null)
+	_vl_jq_has "$v" && printf '%s' "$v" || printf '%s' "$default"
+}
+
+_vl_emit_check() {
+	printf "%s|%s|%s" "$1" "$2" "$3"
+	[[ $# -ge 4 ]] && printf "|%s" "$4"
+}
+
+api_response_body_success() {
+	[[ "$(echo "$1" | jq -r '.success // empty' 2>/dev/null)" == "true" ]]
+}
+
+vl_jq_pick_data() {
+	local body="$1" key="$2"
+	echo "$body" | jq -r "
+		.data.data.data.${key} // .data.data.${key} //
+		.result.data.${key} // .data.${key} // .value.data.${key} // empty" 2>/dev/null
+}
+
+vl_jq_meta_from_body() {
+	local body="$1" field="$2"
+	echo "$body" | jq -r "
+		.data.data.data.metadata.${field} // .data.data.metadata.${field} //
+		.result.data.metadata.${field} // .data.metadata.${field} // empty" 2>/dev/null
+}
+
+print_verbs() {
+	local verbs="$1"
+	_vl_jq_has "$verbs" || return 0
+	vl_get_kv_line "verbs" "$(_vl_jq_join "$verbs")"
+}
+
+_pv_phase_from_body() {
+	echo "$1" | jq -r '.data.data.data.status.phase // .data.data.status.phase // .result.data.status.phase // empty' 2>/dev/null
+}
+
+# check_* stdout 파싱 — VL_CHECK_OK, VL_CHECK_HTTP, VL_CHECK_BODY, VL_CHECK_EXTRA
+vl_capture_check_output() {
+	local field_count="${1:-3}"
+	shift
+	local fn="$1"
+	shift
+	local result first_line
+	result=$("$fn" "$@")
+	first_line=$(echo "$result" | head -1)
+	VL_CHECK_OK=$(echo "$first_line" | cut -d'|' -f1 | tr -d ' \n\r')
+	VL_CHECK_HTTP=$(echo "$first_line" | cut -d'|' -f2 | tr -d ' \n\r')
+	if [[ "$field_count" == "4" ]]; then
+		VL_CHECK_EXTRA=$(echo "$first_line" | cut -d'|' -f4 | tr -d ' \n\r')
+		VL_CHECK_BODY=$(echo "$result" | cut -d'|' -f3-)
+	else
+		VL_CHECK_EXTRA=""
+		VL_CHECK_BODY=$(echo "$result" | cut -d'|' -f3-)
+	fi
+}
+
+_vl_verify_named_from_body() {
+	local body="$1" fallback="$2" missing_msg="$3"
+	_vl_echo_get
+	if ! api_response_body_success "$body"; then
+		viola_api_kv_line "message" "$missing_msg"
+		return 1
+	fi
+	local name
+	name=$(vl_jq_meta_from_body "$body" "name")
+	[[ -z "$name" || "$name" == "null" ]] && name="$fallback"
+	if [[ -z "$name" || "$name" == "null" ]]; then
+		viola_api_kv_line "message" "$missing_msg"
+		return 1
+	fi
+	viola_api_kv_line "name" "$name"
+}
+
+# -----------------------------------------------------------------------------
+# GET 상세 출력 (시나리오 3~11)
+# -----------------------------------------------------------------------------
 
 print_deployment_details_from_body() {
 	local response_body="$1"
@@ -305,15 +445,13 @@ find_pod_json_for_deployment() {
 	local pods_json="$1"
 	local deployment_name="$2"
 	local app_label_fallback="${3:-}"
-	if [[ -n "$app_label_fallback" ]]; then
-		echo "$pods_json" | jq -c --arg n "$deployment_name" --arg app "$app_label_fallback" \
-			'.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n or .labels.app? == $app or .metadata.labels.app? == $app))' \
-			2>/dev/null | head -1
-	else
-		echo "$pods_json" | jq -c --arg n "$deployment_name" \
-			'.[] | select((.owner[]? | tostring | contains($n)) or (.labels[]? | tostring | contains($n)) or (.labels.app? == $n or .metadata.labels.app? == $n))' \
-			2>/dev/null | head -1
-	fi
+	echo "$pods_json" | jq -c --arg n "$deployment_name" --arg app "$app_label_fallback" '
+		.[] | select(
+			(.owner[]? | tostring | contains($n)) or
+			(.labels[]? | tostring | contains($n)) or
+			(.labels.app? == $n or .metadata.labels.app? == $n) or
+			($app != "" and (.labels.app? == $app or .metadata.labels.app? == $app))
+		)' 2>/dev/null | head -1
 }
 
 print_secret_tls_details_from_body() {
@@ -402,200 +540,115 @@ print_networkpolicy_details_from_items() {
 }
 
 # -----------------------------------------------------------------------------
-# Viola API 응답 본문 jq 헬퍼
-# -----------------------------------------------------------------------------
-
-api_response_body_success() {
-	[[ "$(echo "$1" | jq -r '.success // empty' 2>/dev/null)" == "true" ]]
-}
-
-vl_jq_pick_data() {
-	local body="$1" key="$2"
-	echo "$body" | jq -r "
-		.data.data.data.${key} // .data.data.${key} //
-		.result.data.${key} // .data.${key} // .value.data.${key} // empty" 2>/dev/null
-}
-
-vl_jq_meta_from_body() {
-	local body="$1" field="$2"
-	echo "$body" | jq -r "
-		.data.data.data.metadata.${field} // .data.data.metadata.${field} //
-		.result.data.metadata.${field} // .data.metadata.${field} // empty" 2>/dev/null
-}
-
-# -----------------------------------------------------------------------------
-# RBAC verbs 출력 (Role / ClusterRole)
-# style: role (기본) | cluster
-# -----------------------------------------------------------------------------
-
-print_verbs() {
-	local verbs="$1" style="${2:-role}"
-	[[ -z "$verbs" || "$verbs" == "null" ]] && return 0
-
-	local indent header_line=false
-	case "$style" in
-		cluster)
-			header_line=true
-			indent="          "
-			;;
-		*)
-			indent="       "
-			;;
-	esac
-
-	[[ "$header_line" == true ]] && echo "        🔒 권한 :"
-
-	echo "$verbs" | jq -r '.[]' 2>/dev/null | while IFS= read -r verb; do
-		[[ -z "$verb" || "$verb" == "null" ]] && continue
-		local desc
-		case "$verb" in
-			get)              desc="개별 리소스 조회 권한" ;;
-			watch)            desc="리소스 변경 감시 권한" ;;
-			list)             desc="리소스 목록 조회 권한" ;;
-			create)           desc="리소스 생성 권한" ;;
-			update)           desc="리소스 수정 권한" ;;
-			patch)            desc="리소스 부분 수정 권한" ;;
-			delete)           desc="리소스 삭제 권한" ;;
-			deletecollection) desc="리소스 일괄 삭제 권한" ;;
-			*)                desc="" ;;
-		esac
-		if [[ "$style" == "cluster" ]]; then
-			if [[ -n "$desc" ]]; then
-				echo "${indent}🔒 ${verb}: ${desc}"
-			else
-				echo "${indent}🔒 ${verb}"
-			fi
-		else
-			if [[ -n "$desc" ]]; then
-				echo "${indent}🔒 권한: ${verb} ▶ ${desc}"
-			else
-				echo "${indent}🔒 권한: ${verb}"
-			fi
-		fi
-	done
-}
-
-# -----------------------------------------------------------------------------
-# GET verify 콜백 (시나리오 create 공통)
+# GET verify 콜백 (시나리오 1)
 # -----------------------------------------------------------------------------
 
 verify_configmap_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> ConfigMap 확인 완료 "
-	echo "    📋 ConfigMap Data:"
+	_vl_echo_get
 	local app_config app_url
 	app_config=$(vl_jq_pick_data "$body" "APP_CONFIG")
 	app_url=$(vl_jq_pick_data "$body" "APP_URL")
-	[[ -n "$app_config" && "$app_config" != "null" ]] && echo "      ✅ APP_CONFIG: $app_config"
-	[[ -n "$app_url" && "$app_url" != "null" ]] && echo "      ✅ APP_URL: $app_url"
-	if [[ -z "$app_config" || "$app_config" == "null" ]] && [[ -z "$app_url" || "$app_url" == "null" ]]; then
-		echo "      ⚠️  ConfigMap에 data를 찾을 수 없습니다."
-	fi
+	vl_get_kv_line "APP_CONFIG" "$app_config"
+	vl_get_kv_line "APP_URL" "$app_url"
+	_vl_note_if_all_empty "ConfigMap에 data를 찾을 수 없습니다." "$app_config" "$app_url"
 	return 0
 }
 
 verify_secret_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Secret 확인 완료 "
-	echo "    🔐 Secret Data:"
+	_vl_echo_get
 	local username password
 	username=$(vl_jq_pick_data "$body" "username")
 	password=$(vl_jq_pick_data "$body" "password")
-	if [[ -n "$username" && "$username" != "null" ]]; then
-		echo "      ✅ \"username\": \"$username\" (decoded: $(echo "$username" | base64 -d 2>/dev/null || echo "디코딩 실패"))"
-	fi
-	if [[ -n "$password" && "$password" != "null" ]]; then
-		echo "      ✅ \"password\": \"$password\" (decoded: $(echo "$password" | base64 -d 2>/dev/null || echo "디코딩 실패"))"
-	fi
-	if [[ -z "$username" || "$username" == "null" ]] && [[ -z "$password" || "$password" == "null" ]]; then
-		echo "      ⚠️  Secret에 data를 찾을 수 없습니다."
-	fi
+	_vl_jq_has "$username" && vl_get_kv_line "username" "$username (decoded: $(echo "$username" | base64 -d 2>/dev/null || echo "디코딩 실패"))"
+	_vl_jq_has "$password" && vl_get_kv_line "password" "$password (decoded: $(echo "$password" | base64 -d 2>/dev/null || echo "디코딩 실패"))"
+	_vl_note_if_all_empty "Secret에 data를 찾을 수 없습니다." "$username" "$password"
 	return 0
 }
 
 verify_serviceaccount_from_body() {
 	local body="$1"
-	echo ""
-	echo "  📥 Service Account GET 성공 -> Service Account 확인 완료 "
-	echo "    👤 Service Account 정보:"
+	_vl_echo_get
 	local kind account_name namespace
 	kind=$(echo "$body" | jq -r '.data.data.data.kind // .data.data.kind // .result.data.kind // empty' 2>/dev/null)
 	account_name=$(vl_jq_meta_from_body "$body" "name")
 	namespace=$(vl_jq_meta_from_body "$body" "namespace")
-	[[ -n "$kind" && "$kind" != "null" ]] && echo "      📦 kind: \"$kind\""
-	[[ -n "$account_name" && "$account_name" != "null" ]] && echo "      🆔 Account_name: \"$account_name\""
-	[[ -n "$namespace" && "$namespace" != "null" ]] && echo "      🌐 namespace: \"$namespace\""
-	if [[ -z "$kind" || "$kind" == "null" ]] && [[ -z "$account_name" || "$account_name" == "null" ]] && [[ -z "$namespace" || "$namespace" == "null" ]]; then
-		echo "      ⚠️  Service Account 정보를 찾을 수 없습니다."
-	fi
+	vl_get_kv_line "kind" "$kind"
+	vl_get_kv_line "Account_name" "$account_name"
+	vl_get_kv_line "namespace" "$namespace"
+	_vl_note_if_all_empty "Service Account 정보를 찾을 수 없습니다." "$kind" "$account_name" "$namespace"
 	return 0
 }
 
 verify_role_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Role 확인 완료 "
-	echo "    🎯 Role 정보:"
+	_vl_echo_get
 	local role_name namespace resources verbs resources_str
 	role_name=$(vl_jq_meta_from_body "$body" "name")
 	namespace=$(vl_jq_meta_from_body "$body" "namespace")
-	[[ -n "$role_name" && "$role_name" != "null" ]] && echo "      🎯 Role Name: $role_name"
-	[[ -n "$namespace" && "$namespace" != "null" ]] && echo "      🌐 namespace: \"$namespace\""
+	vl_get_kv_line "Role Name" "$role_name"
+	vl_get_kv_line "namespace" "$namespace"
 	resources=$(echo "$body" | jq -r '.data.data.rules[0].resources // empty' 2>/dev/null)
-	if [[ -n "$resources" && "$resources" != "null" ]]; then
-		resources_str=$(echo "$resources" | jq -r 'join(", ")' 2>/dev/null)
-		[[ -n "$resources_str" && "$resources_str" != "null" ]] && echo "      📦 Resources: $resources_str"
+	if _vl_jq_has "$resources"; then
+		resources_str=$(_vl_jq_join "$resources")
+		vl_get_kv_line "Resources" "$resources_str"
 	fi
 	verbs=$(echo "$body" | jq -r '.data.data.rules[0].verbs // empty' 2>/dev/null)
 	print_verbs "$verbs"
-	if [[ -z "$role_name" || "$role_name" == "null" ]] && [[ -z "$resources" || "$resources" == "null" ]] && [[ -z "$verbs" || "$verbs" == "null" ]]; then
-		echo "      ⚠️  Role 정보를 찾을 수 없습니다."
-	fi
+	_vl_note_if_all_empty "Role 정보를 찾을 수 없습니다." "$role_name" "$resources" "$verbs"
 	return 0
 }
 
 verify_rolebinding_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Role Binding 확인 완료 "
-	echo "    🔗 Role Binding 정보:"
+	_vl_echo_get
 	local rb_name namespace linked_role linked_sa
 	rb_name=$(vl_jq_meta_from_body "$body" "name")
 	namespace=$(vl_jq_meta_from_body "$body" "namespace")
 	linked_role=$(echo "$body" | jq -r '.data.data.data.roleRef.name // .data.data.roleRef.name // .result.data.roleRef.name // empty' 2>/dev/null)
 	linked_sa=$(echo "$body" | jq -r '.data.data.data.subjects[0].name // .data.data.subjects[0].name // .result.data.subjects[0].name // empty' 2>/dev/null)
-	[[ -n "$rb_name" && "$rb_name" != "null" && -n "$namespace" && "$namespace" != "null" ]] && \
-		echo "      🔒 RoleBinding: '$rb_name' @ '$namespace'"
-	[[ -n "$linked_role" && "$linked_role" != "null" ]] && echo "      🔧 연동된 Role: Role '$linked_role'"
-	[[ -n "$linked_sa" && "$linked_sa" != "null" ]] && echo "      👥 연동된 ServiceAccount: $linked_sa"
-	if [[ -z "$rb_name" || "$rb_name" == "null" ]] && [[ -z "$linked_role" || "$linked_role" == "null" ]] && [[ -z "$linked_sa" || "$linked_sa" == "null" ]]; then
-		echo "      ⚠️  Role Binding 정보를 찾을 수 없습니다."
-	fi
+	vl_get_kv_line "RoleBinding" "$rb_name"
+	vl_get_kv_line "namespace" "$namespace"
+	vl_get_kv_line "Role" "$linked_role"
+	vl_get_kv_line "ServiceAccount" "$linked_sa"
+	_vl_note_if_all_empty "Role Binding 정보를 찾을 수 없습니다." "$rb_name" "$linked_role" "$linked_sa"
 	return 0
 }
 
 verify_resourcequota_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Resource Quota 확인 완료 "
+	_vl_echo_get
 	local rq_name rq_namespace
 	rq_name=$(echo "$body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
 	rq_namespace=$(echo "$body" | jq -r '.data.data.metadata.namespace // empty' 2>/dev/null)
-	[[ -n "$rq_name" && "$rq_name" != "null" ]] && echo "    이름: $rq_name"
-	[[ -n "$rq_namespace" && "$rq_namespace" != "null" ]] && echo "    Namespace: $rq_namespace"
-	echo "    spec:"
-	echo "$body" | jq -r '.data.data.spec | to_entries[] | "      \(.key):", (.value | to_entries[] | "        \(.key): \(.value)")' 2>/dev/null
-	echo "    status:"
-	echo "$body" | jq -r '.data.data.status | to_entries[] | "      \(.key):", (.value | to_entries[] | "        \(.key): \(.value)")' 2>/dev/null
+	vl_get_kv_line "name" "$rq_name"
+	vl_get_kv_line "Namespace" "$rq_namespace"
+	echo "$body" | jq -r '
+		(.data.data.spec // {}) | to_entries[] |
+		"spec.\(.key)" as $k |
+		(.value | if type=="object" then to_entries[] | "\($k).\(.key)\t\(.value)" else "\($k)\t\(.)" end)
+	' 2>/dev/null | while IFS=$'\t' read -r k v; do
+		vl_get_kv_line "$k" "$v"
+	done
+	echo "$body" | jq -r '
+		(.data.data.status // {}) | to_entries[] |
+		"status.\(.key)" as $k |
+		(.value | if type=="object" then to_entries[] | "\($k).\(.key)\t\(.value)" else "\($k)\t\(.)" end)
+	' 2>/dev/null | while IFS=$'\t' read -r k v; do
+		vl_get_kv_line "$k" "$v"
+	done
 	return 0
 }
 
 verify_deployment_from_body() {
 	local body="$1"
-	echo "  📥 Deployment GET 성공 -> Deployment 확인 완료 "
-	print_deployment_details_from_body "$body" "1"
+	_vl_echo_get
 	local deployment_name namespace
 	deployment_name=$(echo "$body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
 	namespace=$(echo "$body" | jq -r '.data.data.metadata.namespace // empty' 2>/dev/null)
-	[[ -n "$deployment_name" && "$deployment_name" != "null" && -n "$namespace" && "$namespace" != "null" ]] && \
-		echo "      🚀 Deployment: $deployment_name @ $namespace"
+	vl_get_kv_line "Deployment" "$deployment_name"
+	vl_get_kv_line "namespace" "$namespace"
 	local replicas_requested replicas_ready replicas_available replicas_updated replicas_unavailable
 	replicas_requested=$(echo "$body" | jq -r '.data.data.spec.replicas // empty' 2>/dev/null)
 	replicas_ready=$(echo "$body" | jq -r '.data.data.status.readyReplicas // 0' 2>/dev/null)
@@ -603,183 +656,149 @@ verify_deployment_from_body() {
 	replicas_updated=$(echo "$body" | jq -r '.data.data.status.updatedReplicas // 0' 2>/dev/null)
 	replicas_unavailable=$(echo "$body" | jq -r '.data.data.status.unavailableReplicas // 0' 2>/dev/null)
 	if [[ -n "$replicas_requested" && "$replicas_requested" != "null" ]]; then
-		echo "      📊 Replicas:"
-		echo "        >> 요청: $replicas_requested"
-		echo "        >> 준비: $replicas_ready, 가용: $replicas_available, 업데이트 완료: $replicas_updated "
-		echo "        >> 사용 불가: $replicas_unavailable"
+		vl_get_kv_line "replicas.requested" "$replicas_requested"
+		vl_get_kv_line "replicas.ready" "$replicas_ready"
+		vl_get_kv_line "replicas.available" "$replicas_available"
+		vl_get_kv_line "replicas.updated" "$replicas_updated"
+		vl_get_kv_line "replicas.unavailable" "$replicas_unavailable"
 	fi
-	echo ""
 	local env_vars env_from serviceaccount node_selector volumes volume_mounts
 	env_vars=$(echo "$body" | jq -r '.data.data.spec.template.spec.containers[0].env // empty' 2>/dev/null)
-	if [[ -n "$env_vars" && "$env_vars" != "null" ]]; then
-		echo "      🔧 [Env Variables]"
-		echo "$env_vars" | jq -r '.[] | "         - ConfigMap(\"\(.valueFrom.configMapKeyRef.name)\", key=\"\(.valueFrom.configMapKeyRef.key)\")"' 2>/dev/null
+	if _vl_jq_has "$env_vars"; then
+		local env_str
+		env_str=$(echo "$env_vars" | jq -r '[.[] | select(.valueFrom.configMapKeyRef) | "\(.valueFrom.configMapKeyRef.name)/\(.valueFrom.configMapKeyRef.key)"] | join(", ")' 2>/dev/null)
+		vl_get_kv_line "env.ConfigMap" "$env_str"
 	fi
 	env_from=$(echo "$body" | jq -r '.data.data.spec.template.spec.containers[0].envFrom // empty' 2>/dev/null)
-	if [[ -n "$env_from" && "$env_from" != "null" ]]; then
-		echo "      📋 [envFrom]"
-		echo "$env_from" | jq -r '.[] | "        - Secret: \(.secretRef.name)"' 2>/dev/null
+	if _vl_jq_has "$env_from"; then
+		local env_from_str
+		env_from_str=$(echo "$env_from" | jq -r '[.[] | select(.secretRef) | .secretRef.name] | join(", ")' 2>/dev/null)
+		vl_get_kv_line "envFrom.Secret" "$env_from_str"
 	fi
-	echo ""
 	serviceaccount=$(echo "$body" | jq -r '.data.data.spec.template.spec.serviceAccountName // empty' 2>/dev/null)
-	[[ -n "$serviceaccount" && "$serviceaccount" != "null" ]] && echo "      👤 ServiceAccount: $serviceaccount"
+	vl_get_kv_line "ServiceAccount" "$serviceaccount"
 	node_selector=$(echo "$body" | jq -r '.data.data.spec.template.spec.nodeSelector // empty' 2>/dev/null)
-	if [[ -n "$node_selector" && "$node_selector" != "null" ]]; then
-		echo "      🎯 NodeSelector:"
-		echo "$node_selector" | jq -r 'to_entries[] | "        \(.key): \(.value)"' 2>/dev/null
+	if _vl_jq_has "$node_selector"; then
+		local ns_str
+		ns_str=$(echo "$node_selector" | jq -r 'to_entries | map("\(.key)=\(.value)") | join(", ")' 2>/dev/null)
+		vl_get_kv_line "NodeSelector" "$ns_str"
 	fi
-	echo ""
 	volumes=$(echo "$body" | jq -r '.data.data.spec.template.spec.volumes // empty' 2>/dev/null)
-	if [[ -n "$volumes" && "$volumes" != "null" ]]; then
-		echo "      💾 PVC Usage:"
-		echo "$volumes" | jq -r '.[] | select(.persistentVolumeClaim) | "        PVC \(.persistentVolumeClaim.claimName) <- Volume \(.name)"' 2>/dev/null
+	if _vl_jq_has "$volumes"; then
+		local pvc_str
+		pvc_str=$(echo "$volumes" | jq -r '[.[] | select(.persistentVolumeClaim) | "\(.persistentVolumeClaim.claimName) <- \(.name)"] | join(", ")' 2>/dev/null)
+		vl_get_kv_line "PVC" "$pvc_str"
 	fi
 	volume_mounts=$(echo "$body" | jq -r '.data.data.spec.template.spec.containers[0].volumeMounts // empty' 2>/dev/null)
-	if [[ -n "$volume_mounts" && "$volume_mounts" != "null" ]]; then
-		echo "      📁 Volume Mounts:"
-		echo "$volume_mounts" | jq -r '.[] | "        > volume name: \(.name) <- mountPath: \(.mountPath)"' 2>/dev/null
+	if _vl_jq_has "$volume_mounts"; then
+		local mount_str
+		mount_str=$(echo "$volume_mounts" | jq -r '[.[] | "\(.name) <- \(.mountPath)"] | join(", ")' 2>/dev/null)
+		vl_get_kv_line "VolumeMounts" "$mount_str"
 	fi
 	return 0
 }
 
 verify_clusterrole_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Cluster Role 확인 완료 "
-	echo "    🔧 Cluster Role 정보:"
+	_vl_echo_get
 	local clusterrole_name rules rule_count i
 	clusterrole_name=$(echo "$body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
-	[[ -n "$clusterrole_name" && "$clusterrole_name" != "null" ]] && echo "      🔧 ClusterRole: $clusterrole_name"
+	vl_get_kv_line "ClusterRole" "$clusterrole_name"
 	rules=$(echo "$body" | jq -r '.data.data.rules // empty' 2>/dev/null)
-	if [[ -n "$rules" && "$rules" != "null" ]]; then
+	if _vl_jq_has "$rules"; then
 		rule_count=$(echo "$rules" | jq 'length' 2>/dev/null)
 		for ((i=0; i<rule_count; i++)); do
-			echo "      📋 [Rule #$((i+1))]"
-			local api_groups resources verbs api_groups_str resources_str
+			local api_groups resources verbs n
+			n=$((i + 1))
 			api_groups=$(echo "$rules" | jq -r ".[$i].apiGroups // empty" 2>/dev/null)
-			if [[ -n "$api_groups" && "$api_groups" != "null" ]]; then
-				api_groups_str=$(echo "$api_groups" | jq -r 'join(", ")' 2>/dev/null)
-				[[ -n "$api_groups_str" && "$api_groups_str" != "null" ]] && echo "        📦 API Group: $api_groups_str"
+			if _vl_jq_has "$api_groups"; then
+				vl_get_kv_line "rule.${n}.apiGroups" "$(_vl_jq_join "$api_groups")"
 			fi
 			resources=$(echo "$rules" | jq -r ".[$i].resources // empty" 2>/dev/null)
-			if [[ -n "$resources" && "$resources" != "null" ]]; then
-				resources_str=$(echo "$resources" | jq -r 'join(", ")' 2>/dev/null)
-				[[ -n "$resources_str" && "$resources_str" != "null" ]] && echo "        📦 Resources: $resources_str"
+			if _vl_jq_has "$resources"; then
+				vl_get_kv_line "rule.${n}.resources" "$(_vl_jq_join "$resources")"
 			fi
 			verbs=$(echo "$rules" | jq -r ".[$i].verbs // empty" 2>/dev/null)
-			print_verbs "$verbs" cluster
+			if _vl_jq_has "$verbs"; then
+				vl_get_kv_line "rule.${n}.verbs" "$(_vl_jq_join "$verbs")"
+			fi
 		done
 	else
-		echo "      ⚠️  Cluster Role 규칙을 찾을 수 없습니다."
+		vl_get_kv_line "note" "Cluster Role 규칙을 찾을 수 없습니다."
 	fi
 	return 0
 }
 
 verify_clusterrolebinding_from_body() {
 	local body="$1"
-	echo "  📥 GET 성공 -> Cluster Role Binding 확인 완료 "
-	echo "    🔗 Cluster Role Binding 정보:"
+	_vl_echo_get
 	local crb_name linked_cr linked_sa
 	crb_name=$(echo "$body" | jq -r '.data.data.metadata.name // empty' 2>/dev/null)
 	linked_cr=$(echo "$body" | jq -r '.data.data.roleRef.name // empty' 2>/dev/null)
 	linked_sa=$(echo "$body" | jq -r '.data.data.subjects[0].name // empty' 2>/dev/null)
-	[[ -n "$crb_name" && "$crb_name" != "null" ]] && echo "      🔒 RoleBinding: '$crb_name'"
-	[[ -n "$linked_cr" && "$linked_cr" != "null" ]] && echo "      🔧 연동된 Role: ClusterRole '$linked_cr'"
-	[[ -n "$linked_sa" && "$linked_sa" != "null" ]] && echo "      👥 연동된 ServiceAccount: $linked_sa"
-	if [[ -z "$crb_name" || "$crb_name" == "null" ]] && [[ -z "$linked_cr" || "$linked_cr" == "null" ]] && [[ -z "$linked_sa" || "$linked_sa" == "null" ]]; then
-		echo "      ⚠️  Cluster Role Binding 정보를 찾을 수 없습니다."
-	fi
+	vl_get_kv_line "RoleBinding" "$crb_name"
+	vl_get_kv_line "ClusterRole" "$linked_cr"
+	vl_get_kv_line "ServiceAccount" "$linked_sa"
+	_vl_note_if_all_empty "Cluster Role Binding 정보를 찾을 수 없습니다." "$crb_name" "$linked_cr" "$linked_sa"
 	return 0
 }
 
 # PV/PVC bound 판정 — VL_BOUND_OK=true/false, verbose=1 이면 상세 출력
 evaluate_pv_pvc_bound_from_body() {
 	local body="$1" kind="$2" verbose="${3:-1}"
+	local prefix="PV"
+	[[ "$kind" == "pv" ]] || prefix="PVC"
 	VL_BOUND_OK=false
-	if ! api_response_body_success "$body"; then
-		return 1
-	fi
+	api_response_body_success "$body" || return 1
+	[[ "$verbose" == "1" ]] && _vl_echo_get
 	local phase ref_val
-	phase=$(echo "$body" | jq -r '.data.data.data.status.phase // .data.data.status.phase // .result.data.status.phase // empty' 2>/dev/null)
+	phase=$(_pv_phase_from_body "$body")
 	if [[ "$kind" == "pv" ]]; then
 		ref_val=$(echo "$body" | jq -r '.data.data.data.spec.claimRef.name // .data.data.spec.claimRef.name // .result.data.spec.claimRef.name // empty' 2>/dev/null)
-		[[ "$verbose" == "1" ]] && echo "  📥 PV GET 성공 -> PV 확인 완료 " && echo "    💾 PV 상태 확인:"
 	else
 		ref_val=$(echo "$body" | jq -r '.data.data.data.spec.volumeName // .data.data.spec.volumeName // .result.data.spec.volumeName // empty' 2>/dev/null)
-		[[ "$verbose" == "1" ]] && echo "  📥 PVC GET 성공 -> PVC 확인 완료 " && echo "    💾 PVC 상태 확인:"
 	fi
-	if [[ -n "$phase" && "$phase" != "null" ]]; then
-		[[ "$verbose" == "1" ]] && echo "      ✅ ${kind^^} Status: $phase"
-		if [[ "$phase" == "Bound" && -n "$ref_val" && "$ref_val" != "null" ]]; then
-			[[ "$verbose" == "1" ]] && echo "      ✅ ${kind^^}가 $( [[ "$kind" == "pv" ]] && echo "PVC" || echo "PV" )와 Bound됨: $ref_val"
-			VL_BOUND_OK=true
-			return 0
-		fi
-		[[ "$verbose" == "1" ]] && echo "      ⚠️  ${kind^^}가 아직 Bound되지 않음 (Status: $phase)"
-	else
-		[[ "$verbose" == "1" ]] && echo "      ⚠️  ${kind^^} 상태 정보를 찾을 수 없습니다."
-	fi
-	return 1
-}
-
-# -----------------------------------------------------------------------------
-# 시나리오2 PV / CronJob / DaemonSet / StatefulSet verify
-# -----------------------------------------------------------------------------
-
-_pv_phase_from_body() {
-	echo "$1" | jq -r '.data.data.data.status.phase // .data.data.status.phase // .result.data.status.phase // empty' 2>/dev/null
-}
-
-verify_pv_exists_from_body() {
-	local body="$1" pv_name="${2:-}"
-	if api_response_body_success "$body"; then
-		[[ -n "$pv_name" ]] && echo "    ✅ PV 생성 확인 완료: $pv_name"
-		return 0
-	fi
-	return 1
-}
-
-evaluate_pv_available_from_body() {
-	local body="$1" label="${2:-PV}"
-	VL_PV_AVAILABLE_OK=false
-	if ! api_response_body_success "$body"; then
-		echo "      ⚠️  ${label} 상태 확인 실패"
+	if ! _vl_jq_has "$phase"; then
+		[[ "$verbose" == "1" ]] && vl_get_kv_line "note" "${prefix} 상태 정보를 찾을 수 없습니다."
 		return 1
 	fi
-	local phase
-	phase=$(_pv_phase_from_body "$body")
-	if [[ "$phase" == "Available" ]]; then
-		echo "      ✅ ${label} 상태: $phase"
-		VL_PV_AVAILABLE_OK=true
+	[[ "$verbose" == "1" ]] && vl_get_kv_line "${prefix} status" "$phase"
+	if [[ "$phase" == "Bound" ]] && _vl_jq_has "$ref_val"; then
+		[[ "$verbose" == "1" ]] && vl_get_kv_line "${prefix} bound" "$ref_val"
+		VL_BOUND_OK=true
 		return 0
 	fi
-	echo "      ⚠️  ${label} 상태: ${phase:-Unknown} (Available 대기 중)"
+	[[ "$verbose" == "1" ]] && vl_get_kv_line "note" "${prefix}가 아직 Bound되지 않음 (Status: $phase)"
 	return 1
 }
+
+# -----------------------------------------------------------------------------
+# 시나리오2 CronJob / DaemonSet / StatefulSet
+# -----------------------------------------------------------------------------
 
 print_cronjob_details_from_body() {
 	local body="$1"
-	local cronjob_name namespace schedule container_name image command args command_str args_str
-	echo "    CronJob 정보 파싱 결과:"
+	local cronjob_name namespace schedule container_name image command args command_str
 	cronjob_name=$(vl_jq_meta_from_body "$body" "name")
-	[[ -n "$cronjob_name" && "$cronjob_name" != "null" ]] && echo "      📌 CronJob 이름: $cronjob_name"
+	_vl_jq_has "$cronjob_name" && viola_api_kv_line "name" "$cronjob_name"
 	namespace=$(vl_jq_meta_from_body "$body" "namespace")
-	[[ -n "$namespace" && "$namespace" != "null" ]] && echo "      📦 Namespace: $namespace"
+	_vl_jq_has "$namespace" && viola_api_kv_line "namespace" "$namespace"
 	schedule=$(echo "$body" | jq -r '.data.data.spec.schedule // empty' 2>/dev/null)
-	[[ -n "$schedule" && "$schedule" != "null" ]] && echo "      ⏰ Schedule: $schedule"
+	_vl_jq_has "$schedule" && viola_api_kv_line "schedule" "$schedule"
 	container_name=$(echo "$body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].name // empty' 2>/dev/null)
-	[[ -n "$container_name" && "$container_name" != "null" ]] && echo "      🐳 컨테이너 이름: $container_name"
+	_vl_jq_has "$container_name" && viola_api_kv_line "container" "$container_name"
 	image=$(echo "$body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].image // empty' 2>/dev/null)
-	[[ -n "$image" && "$image" != "null" ]] && echo "      🖼️ 이미지: $image"
+	_vl_jq_has "$image" && viola_api_kv_line "image" "$image"
 	command=$(echo "$body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].command // empty' 2>/dev/null)
-	if [[ -n "$command" && "$command" != "null" ]]; then
+	if _vl_jq_has "$command"; then
 		command_str=$(echo "$command" | jq -r 'join(" ")' 2>/dev/null)
-		[[ -n "$command_str" && "$command_str" != "null" ]] && echo "      🔧 명령어: $command_str"
-	elif [[ -z "$command" || "$command" == "null" ]]; then
-		args=$(echo "$body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].args // empty' 2>/dev/null)
-		if [[ -n "$args" && "$args" != "null" ]]; then
-			args_str=$(echo "$args" | jq -r 'join(" ")' 2>/dev/null)
-			[[ -n "$args_str" && "$args_str" != "null" ]] && echo "      🔧 명령어: $args_str"
-		fi
+		_vl_jq_has "$command_str" && viola_api_kv_line "command" "$command_str"
+		return 0
+	fi
+	args=$(echo "$body" | jq -r '.data.data.spec.jobTemplate.spec.template.spec.containers[0].args // empty' 2>/dev/null)
+	if _vl_jq_has "$args"; then
+		command_str=$(echo "$args" | jq -r 'join(" ")' 2>/dev/null)
+		_vl_jq_has "$command_str" && viola_api_kv_line "command" "$command_str"
 	fi
 }
 
@@ -787,31 +806,21 @@ verify_cronjob_from_body() {
 	local body="$1"
 	local name
 	name=$(vl_jq_meta_from_body "$body" "name")
-	[[ -z "$name" || "$name" == "null" ]] && return 1
-	echo ""
-	echo "    ✅ CronJob 생성 확인 완료: $name"
+	_vl_jq_has "$name" || return 1
+	_vl_echo_get
 	print_cronjob_details_from_body "$body"
-	return 0
 }
 
 verify_daemonset_from_body() {
-	local body="$1" ds_name="${2:-}"
-	api_response_body_success "$body" || return 1
-	echo "    ✅ DaemonSet 생성 확인 완료: ${ds_name:-$(vl_jq_meta_from_body "$body" name)}"
-	return 0
+	_vl_verify_named_from_body "$1" "${2:-}" "DaemonSet을 찾을 수 없습니다"
 }
 
 verify_statefulset_from_body() {
-	local body="$1" sts_name="${2:-}"
-	api_response_body_success "$body" || return 1
-	echo "    ✅ StatefulSet 생성 확인 완료: ${sts_name:-$(vl_jq_meta_from_body "$body" name)}"
-	return 0
+	_vl_verify_named_from_body "$1" "${2:-}" "StatefulSet을 찾을 수 없습니다"
 }
 
-# multi-cluster nodes 목록 JSON (배열)
 _viol_nodes_array_from_body() {
-	local body="$1"
-	echo "$body" | jq -c '
+	echo "$1" | jq -c '
 		if (.data and (.data|type=="array")) then .data
 		elif (.data and .data.list) then .data.list
 		elif .list then .list
@@ -819,47 +828,14 @@ _viol_nodes_array_from_body() {
 		else [] end' 2>/dev/null
 }
 
-_viol_worker_nodes_json() {
-	local nodes_json="$1"
-	echo "$nodes_json" | jq -c --arg pid "${X_PROVIDER_ID:-}" '
-		[.[] | select((.role // "") != "control-plane")]
-		| if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end' 2>/dev/null
+_viol_provider_nodes_json() {
+	echo "$1" | jq -c --arg pid "${X_PROVIDER_ID:-}" '
+		if $pid != "" then [.[] | select((.providerId // .provider_id // "") == "" or (.providerId // .provider_id) == $pid)] else . end' 2>/dev/null
 }
 
-# Worker 노드 수 (DaemonSet NODE_NUM)
-viol_resolve_worker_node_count() {
-	local step_label="${1:-시나리오2 NODE_NUM: nodes}"
-	local count=""
-	if command -v kubectl >/dev/null 2>&1; then
-		count=$(kubectl get nodes \
-			-l '!node-role.kubernetes.io/control-plane' \
-			-l '!node-role.kubernetes.io/master' \
-			--no-headers 2>/dev/null | wc -l | tr -d '[:space:]')
-	fi
-	if [[ -n "$count" && "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
-		echo "$count"
-		return 0
-	fi
-	if ! command -v jq >/dev/null 2>&1 || ! declare -F api_get_with_status >/dev/null 2>&1; then
-		return 1
-	fi
-	local resp
-	resp=$(api_get_with_status "/multi-cluster/nodes" "$step_label")
-	parse_api_response "$resp"
-	if [[ ! "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
-		return 1
-	fi
-	count=$(echo "$(_viol_worker_nodes_json "$(_viol_nodes_array_from_body "$API_PARSE_RESPONSE_BODY")")" | jq -r 'length' 2>/dev/null)
-	if [[ -n "$count" && "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
-		echo "$count"
-		return 0
-	fi
-	return 1
-}
-
-# NoSchedule taint 없는 Worker 노드 수 (DaemonSet 기대 Pod 수)
+# NoSchedule taint 없는 노드 수 (마스터 포함, DaemonSet 기대 Pod 수)
 viol_count_nodes_without_noschedule_taint() {
-	local step_label="${1:-[AT-VLA-S02-016] DaemonSet 기대 파드 수 (NoSchedule 미적용 Worker 노드)}"
+	local step_label="${1:-[AT-VLA-S02-016] DaemonSet 기대 파드 수 (NoSchedule 미적용 노드)}"
 	local resp
 	resp=$(api_get_with_status "/multi-cluster/nodes" "$step_label")
 	parse_api_response "$resp"
@@ -868,8 +844,8 @@ viol_count_nodes_without_noschedule_taint() {
 	fi
 	local body="$API_PARSE_RESPONSE_BODY"
 	echo "$body" | jq -e . >/dev/null 2>&1 || return 1
-	local worker_target_nodes_json
-	worker_target_nodes_json=$(_viol_worker_nodes_json "$(_viol_nodes_array_from_body "$body")")
+	local target_nodes_json
+	target_nodes_json=$(_viol_provider_nodes_json "$(_viol_nodes_array_from_body "$body")")
 	local node_count=0 nname
 	while IFS= read -r nname; do
 		[[ -z "$nname" ]] && continue
@@ -893,369 +869,283 @@ viol_count_nodes_without_noschedule_taint() {
 		if [[ "$has_noschedule" != "true" ]]; then
 			((node_count++)) || true
 		fi
-	done <<< "$(echo "$worker_target_nodes_json" | jq -r '.[] | .name // empty')"
+	done <<< "$(echo "$target_nodes_json" | jq -r '.[] | .name // empty')"
 	[[ -z "$node_count" || "$node_count" -lt 0 ]] && node_count=0
 	echo "$node_count"
 	return 0
 }
 
-# check_* stdout 파싱 — VL_CHECK_OK, VL_CHECK_HTTP, VL_CHECK_BODY, VL_CHECK_EXTRA(optional)
-vl_capture_check_output() {
-	local field_count="${1:-3}"
-	shift
-	local fn="$1"
-	shift
-	local result first_line
-	result=$("$fn" "$@")
-	first_line=$(echo "$result" | head -1)
-	VL_CHECK_OK=$(echo "$first_line" | cut -d'|' -f1 | tr -d ' \n\r')
-	VL_CHECK_HTTP=$(echo "$first_line" | cut -d'|' -f2 | tr -d ' \n\r')
-	if [[ "$field_count" == "4" ]]; then
-		VL_CHECK_EXTRA=$(echo "$first_line" | cut -d'|' -f4 | tr -d ' \n\r')
-		VL_CHECK_BODY=$(echo "$result" | cut -d'|' -f3-)
-	else
-		VL_CHECK_EXTRA=""
-		VL_CHECK_BODY=$(echo "$result" | cut -d'|' -f3-)
-	fi
-}
-
 # -----------------------------------------------------------------------------
 # 시나리오2 워크로드 검증 (Pod / Job / CronJob Job / StatefulSet PVC)
-# - stdout: success|http_code|body(|pvc_names) — 로그는 stderr
+# stdout: success|http_code|body(|pvc_names) — 로그는 stderr
 # -----------------------------------------------------------------------------
+
+_vl_check_get_fail() {
+	local count_label="$1" expected="$2" http="$3" fail_msg="$4"
+	echo "  📄 GET 결과" >&2
+	viola_api_kv_line "$count_label" "0/${expected:-0}" >&2
+	echo "" >&2
+	viola_api_kv_line "message" "$fail_msg" >&2
+}
+
+_vl_counts_ok() {
+	local got="$1" expected="$2" matched="$3"
+	if [[ -n "$expected" ]]; then
+		[[ "$got" -eq "$expected" && "$matched" -eq "$expected" ]]
+	else
+		[[ "$got" -gt 0 && "$matched" -eq "$got" ]]
+	fi
+}
 
 check_pods_by_owner() {
 	local step_name="$1"
 	local owner_pattern="$2"
 	local expected_count="$3"
-	local description="$4"
 	local expected_status_regex="$5"
+	local show_node=0
+	[[ "${6:-}" == "with_node" ]] && show_node=1
 
 	local pods_response
 	pods_response=$(api_get_with_status "/multi-cluster/pods" "$step_name")
 	parse_api_response "$pods_response"
 	local pods_http_code="$API_PARSE_HTTP_CODE"
 	local pods_response_body="$API_PARSE_RESPONSE_BODY"
-	local pods_success_field
-	pods_success_field=$(echo "$pods_response_body" | jq -r '.success // empty' 2>/dev/null)
-
 	local check_success=false
 
-	if [[ "$pods_success_field" == "true" ]]; then
-		echo "  📥 Pods GET 성공 -> Pod 목록 확인 완료" >&2
-
-		local owner_pods
-		owner_pods=$(echo "$pods_response_body" | jq -r '.data[] | select(.owner[] | contains("'$owner_pattern'")) | .name' 2>/dev/null)
-
-		if [[ -n "$owner_pods" ]]; then
-			local pod_count
-			pod_count=$(echo "$owner_pods" | wc -l)
-			echo "    📦 $description 수: $pod_count" >&2
-
-			if [[ -n "$expected_count" ]]; then
-				if [[ "$pod_count" -eq "$expected_count" ]]; then
-					echo "    ✅ Pod 개수 검증 성공: $pod_count개 (기대값: $expected_count개)" >&2
-					check_success=true
-				else
-					echo "    Pod 개수 검증 실패: $pod_count개 (기대값: $expected_count개)" >&2
-					check_success=false
-				fi
-			else
-				check_success=true
-			fi
-
-			echo "    📦 Pod 목록:" >&2
-			echo "$owner_pods" | while IFS= read -r pod_name; do
-				if [[ -n "$pod_name" ]]; then
-					local pod_status pod_node pod_start_time
-					pod_status=$(echo "$pods_response_body" | jq -r '.data[] | select(.name=="'$pod_name'") | .status // "Unknown"' 2>/dev/null)
-					pod_node=$(echo "$pods_response_body" | jq -r '.data[] | select(.name=="'$pod_name'") | .nodeName // "N/A"' 2>/dev/null)
-					pod_start_time=$(echo "$pods_response_body" | jq -r '.data[] | select(.name=="'$pod_name'") | .createdTimeStamp // "N/A"' 2>/dev/null)
-
-					case "$pod_status" in
-						"Running"|"Succeeded"|"Completed")
-							echo "      🟢 $pod_name (Status: $pod_status, Node: $pod_node, 완료시간: $pod_start_time)" >&2
-							;;
-						"Failed"|"StartError"|"CrashLoopBackOff")
-							echo "      🔴 $pod_name (Status: $pod_status, Node: $pod_node, 완료시간: $pod_start_time)" >&2
-							;;
-						"Pending")
-							echo "      🟡 $pod_name (Status: $pod_status, Node: $pod_node, 완료시간: $pod_start_time)" >&2
-							;;
-						*)
-							echo "      ⚪ $pod_name (Status: $pod_status, Node: $pod_node, 완료시간: $pod_start_time)" >&2
-							;;
-					esac
-				fi
-			done
-
-			if [[ -n "$expected_status_regex" ]]; then
-				local status_total=0 status_match=0 st
-				while IFS= read -r pod_name; do
-					[[ -z "$pod_name" ]] && continue
-					st=$(echo "$pods_response_body" | jq -r '.data[] | select(.name=="'$pod_name'") | .status // "Unknown"' 2>/dev/null)
-					((status_total++))
-					if [[ "$st" =~ ^($expected_status_regex)$ ]]; then
-						((status_match++))
-					fi
-				done <<< "$owner_pods"
-				echo "" >&2
-				echo "    📊 상태 검증: 매칭 $status_match/$status_total (허용: $expected_status_regex)" >&2
-				if [[ -n "$expected_count" ]]; then
-					if [[ "$status_match" -ne "$expected_count" ]]; then
-						echo "    상태 검증 실패: status_match($status_match) != expected_count($expected_count)" >&2
-						check_success=false
-					fi
-				else
-					if [[ "$status_match" -ne "$status_total" ]]; then
-						echo "    상태 검증 실패: status_match($status_match) != status_total($status_total)" >&2
-						check_success=false
-					fi
-				fi
-			fi
-		else
-			echo "    ⚠️  $description을 찾을 수 없습니다." >&2
-			check_success=false
-		fi
-	else
-		echo "  Pods GET 실패: HTTP $pods_http_code" >&2
-		check_success=false
+	if ! api_response_body_success "$pods_response_body"; then
+		_vl_check_get_fail "Pod Count" "$expected_count" "$pods_http_code" "Pods GET 실패: HTTP $pods_http_code"
+		_vl_emit_check "$check_success" "$pods_http_code" "$pods_response_body"
+		return 0
 	fi
 
-	printf "%s|%s|%s" "$check_success" "$pods_http_code" "$pods_response_body"
+	local owner_pods
+	owner_pods=$(echo "$pods_response_body" | jq -r --arg p "$owner_pattern" \
+		'.data[] | select((.owner // [])[] | contains($p)) | .name' 2>/dev/null)
+	local -a _pod_array=()
+	_vl_lines_to_array _pod_array "$owner_pods"
+	local pod_count=${#_pod_array[@]}
+	echo "  📄 GET 결과" >&2
+	viola_api_kv_line "Pod Count" "${pod_count}/${expected_count:-$pod_count}" >&2
+	echo "" >&2
+
+	local _idx_col_w=3 _status_col_w=11 _result_col_w=8
+	local _pod_col_w _node_col_w
+	_pod_col_w=$(_vl_max_len 8 "Pod Name" "${_pod_array[@]}")
+	_node_col_w=4
+	local pod_name pod_node
+	if [[ "$show_node" -eq 1 ]]; then
+		for pod_name in "${_pod_array[@]}"; do
+			pod_node=$(_vl_data_field "$pods_response_body" "$pod_name" "nodeName" "-")
+			(( ${#pod_node} > _node_col_w )) && _node_col_w=${#pod_node}
+		done
+		_vl_table_row "$_idx_col_w" "#" "$_pod_col_w" "Pod Name" "$_node_col_w" "Node" \
+			"$_status_col_w" "Status" "$_result_col_w" "Result" "Created Time"
+		_vl_table_row "$_idx_col_w" "---" "$_pod_col_w" "$(_vl_dash "$_pod_col_w")" \
+			"$_node_col_w" "$(_vl_dash "$_node_col_w")" "$_status_col_w" "$(_vl_dash "$_status_col_w")" \
+			"$_result_col_w" "$(_vl_dash "$_result_col_w")" "--------------------"
+	else
+		_vl_table_row "$_idx_col_w" "#" "$_pod_col_w" "Pod Name" \
+			"$_status_col_w" "Status" "$_result_col_w" "Result" "Created Time"
+		_vl_table_row "$_idx_col_w" "---" "$_pod_col_w" "$(_vl_dash "$_pod_col_w")" \
+			"$_status_col_w" "$(_vl_dash "$_status_col_w")" \
+			"$_result_col_w" "$(_vl_dash "$_result_col_w")" "--------------------"
+	fi
+
+	local status_match=0 _idx=1 pod_status pod_start_time pod_result
+	for pod_name in "${_pod_array[@]}"; do
+		pod_status=$(_vl_data_field "$pods_response_body" "$pod_name" "status" "Unknown")
+		pod_start_time=$(_vl_data_field "$pods_response_body" "$pod_name" "createdTimeStamp" "-")
+		pod_result="FAIL"
+		if [[ -z "$expected_status_regex" || "$pod_status" =~ ^($expected_status_regex)$ ]]; then
+			pod_result="PASS"
+			((status_match++))
+		fi
+		if [[ "$show_node" -eq 1 ]]; then
+			pod_node=$(_vl_data_field "$pods_response_body" "$pod_name" "nodeName" "-")
+			_vl_table_row "$_idx_col_w" "$_idx" "$_pod_col_w" "$pod_name" "$_node_col_w" "$pod_node" \
+				"$_status_col_w" "$pod_status" "$_result_col_w" "$pod_result" "$pod_start_time"
+		else
+			_vl_table_row "$_idx_col_w" "$_idx" "$_pod_col_w" "$pod_name" \
+				"$_status_col_w" "$pod_status" "$_result_col_w" "$pod_result" "$pod_start_time"
+		fi
+		((_idx++))
+	done
+
+	_vl_counts_ok "$pod_count" "$expected_count" "$status_match" && check_success=true
+	_vl_emit_check "$check_success" "$pods_http_code" "$pods_response_body"
 }
 
 check_job_by_label() {
-	local step_name="$1"
-	local label_pattern="$2"
-	local description="$3"
-
-	echo "  🔍 $description 확인 중..." >&2
+	local step_name="$1" label_pattern="$2"
 	local jobs_response
 	jobs_response=$(api_get_with_status "/multi-cluster/jobs" "$step_name")
 	parse_api_response "$jobs_response"
 	local jobs_http_code="$API_PARSE_HTTP_CODE"
 	local jobs_response_body="$API_PARSE_RESPONSE_BODY"
-	local jobs_success_field
-	jobs_success_field=$(echo "$jobs_response_body" | jq -r '.success // empty' 2>/dev/null)
-
 	local check_success=false
+	echo "  📄 GET 결과" >&2
 
-	if [[ "$jobs_success_field" == "true" ]]; then
-		echo "  📥 Jobs GET 성공 -> Job 목록 확인 완료" >&2
-
-		local target_job
-		target_job=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$label_pattern'")) | .name' 2>/dev/null)
-
-		if [[ -n "$target_job" ]]; then
+	if api_response_body_success "$jobs_response_body"; then
+		local job_json job_name namespace status
+		job_json=$(echo "$jobs_response_body" | jq -c --arg p "$label_pattern" \
+			'.data[] | select((.labels // [])[] | contains($p))' 2>/dev/null | head -1)
+		job_name=$(echo "$job_json" | jq -r '.name // empty' 2>/dev/null)
+		if _vl_jq_has "$job_name"; then
 			check_success=true
-			echo "      Job 정보:" >&2
-
-			local job_name namespace status
-			job_name=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$label_pattern'")) | .name' 2>/dev/null | head -1 2>/dev/null)
-			namespace=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$label_pattern'")) | .namespace' 2>/dev/null | head -1 2>/dev/null)
-			status=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$label_pattern'")) | .status' 2>/dev/null | head -1 2>/dev/null)
-
-			if [[ -n "$job_name" && "$job_name" != "null" ]]; then
-				echo "        📌 이름: $job_name" >&2
-				echo "        📦 네임스페이스: $namespace" >&2
-				echo "        📊 상태: $status" >&2
-			fi
+			namespace=$(echo "$job_json" | jq -r '.namespace // "-"' 2>/dev/null)
+			status=$(echo "$job_json" | jq -r '.status // "-"' 2>/dev/null)
+			viola_api_kv_line "name" "$job_name" >&2
+			viola_api_kv_line "namespace" "${namespace:--}" >&2
+			viola_api_kv_line "status" "${status:--}" >&2
 		else
-			echo "      ⚠️  Job 생성 확인 실패" >&2
-			check_success=false
+			viola_api_kv_line "message" "Job을 찾을 수 없습니다" >&2
 		fi
 	else
-		echo "      ⚠️  Job 생성 확인 실패" >&2
-		check_success=false
+		viola_api_kv_line "message" "Jobs GET 실패: HTTP $jobs_http_code" >&2
 	fi
+	_vl_emit_check "$check_success" "$jobs_http_code" "$jobs_response_body"
+}
 
-	printf "%s|%s|%s" "$check_success" "$jobs_http_code" "$jobs_response_body"
+_vl_cronjob_job_status() {
+	local body="$1"
+	local succeeded failed active
+	succeeded=$(echo "$body" | jq -r '(.data.data.status.succeeded // 0)' 2>/dev/null)
+	failed=$(echo "$body" | jq -r '(.data.data.status.failed // 0)' 2>/dev/null)
+	active=$(echo "$body" | jq -r '(.data.data.status.active // 0)' 2>/dev/null)
+	[[ "$succeeded" =~ ^[0-9]+$ ]] || succeeded=0
+	[[ "$failed" =~ ^[0-9]+$ ]] || failed=0
+	[[ "$active" =~ ^[0-9]+$ ]] || active=0
+	if (( succeeded >= 1 )); then
+		printf '%s' "Complete"
+	elif (( failed >= 1 )); then
+		printf '%s' "Failed"
+	elif (( active >= 1 )); then
+		printf '%s' "Running"
+	else
+		echo "$body" | jq -r '
+			[.data.data.status.conditions[]? | select(.status == "True") | .type] |
+			if index("Failed") != null then "Failed"
+			elif index("Complete") != null then "Complete"
+			elif index("Suspended") != null then "Suspended"
+			else "Unknown" end' 2>/dev/null
+	fi
 }
 
 check_cronjob_jobs() {
-	local step_name="$1"
-	local cronjob_pattern="$2"
-	local expected_count="$3"
-
-	echo "  🔍 CronJob에 의해 생성된 Job 확인 중..." >&2
-	echo "" >&2
-
+	local step_name="$1" cronjob_pattern="$2" expected_count="$3"
 	local jobs_response
 	jobs_response=$(api_get_with_status "/multi-cluster/jobs" "$step_name")
 	parse_api_response "$jobs_response"
 	local jobs_http_code="$API_PARSE_HTTP_CODE"
 	local jobs_response_body="$API_PARSE_RESPONSE_BODY"
-	local jobs_success_field
-	jobs_success_field=$(echo "$jobs_response_body" | jq -r '.success // empty' 2>/dev/null)
-
 	local check_success=false
 
-	if [[ "$jobs_success_field" == "true" ]]; then
-		echo "  📥 Jobs GET 성공 -> Job 목록 확인 완료" >&2
-
-		local cronjob_jobs
-		cronjob_jobs=$(echo "$jobs_response_body" | jq -r '.data[] | select(.labels[] | contains("'$cronjob_pattern'")) | .name' 2>/dev/null | sort -u)
-
-		if [[ -n "$cronjob_jobs" ]]; then
-			local job_array=() job_name
-			while IFS= read -r job_name; do
-				if [[ -n "$job_name" && "$job_name" != "null" ]]; then
-					job_array+=("$job_name")
-				fi
-			done <<< "$cronjob_jobs"
-
-			local job_count=${#job_array[@]}
-			echo "    CronJob에 의해 생성된 Job 수: $job_count" >&2
-
-			local complete_count=0 failed_count=0
-			echo "" >&2
-			echo "    Job 목록:" >&2
-			for job_name in "${job_array[@]}"; do
-				if [[ -n "$job_name" ]]; then
-					local job_status_response job_status_body job_status
-					local succeeded failed active job_completion_time
-					job_status_response=$(api_get_with_status "/namespaces/$NAMESPACE/jobs/$job_name" "Job 상태 확인")
-					parse_api_response "$job_status_response"
-					job_status_body="$API_PARSE_RESPONSE_BODY"
-					succeeded=$(echo "$job_status_body" | jq -r '(.data.data.status.succeeded // 0)' 2>/dev/null)
-					failed=$(echo "$job_status_body" | jq -r '(.data.data.status.failed // 0)' 2>/dev/null)
-					active=$(echo "$job_status_body" | jq -r '(.data.data.status.active // 0)' 2>/dev/null)
-					[[ "$succeeded" =~ ^[0-9]+$ ]] || succeeded=0
-					[[ "$failed" =~ ^[0-9]+$ ]] || failed=0
-					[[ "$active" =~ ^[0-9]+$ ]] || active=0
-					job_status="Unknown"
-					if (( succeeded >= 1 )); then
-						job_status="Complete"
-					elif (( failed >= 1 )); then
-						job_status="Failed"
-					elif (( active >= 1 )); then
-						job_status="Running"
-					else
-						job_status=$(echo "$job_status_body" | jq -r '
-						  [.data.data.status.conditions[]? | select(.status == "True") | .type] |
-						  if index("Failed") != null then "Failed"
-						  elif index("Complete") != null then "Complete"
-						  elif index("Suspended") != null then "Suspended"
-						  else "Unknown" end' 2>/dev/null)
-					fi
-
-					job_completion_time=$(echo "$job_status_body" | jq -r '.data.data.status.completionTime // "N/A"' 2>/dev/null)
-
-					case "$job_status" in
-						"Complete"|"Succeeded")
-							echo "      🟢 $job_name (Status: $job_status, 완료시간: $job_completion_time)" >&2
-							((complete_count++))
-							;;
-						"Failed")
-							echo "      🔴 $job_name (Status: $job_status, 완료시간: $job_completion_time)" >&2
-							((failed_count++))
-							;;
-						"Running")
-							echo "      🟢 $job_name (Status: $job_status)" >&2
-							((complete_count++))
-							;;
-						*)
-							echo "      ⚪ $job_name (Status: $job_status)" >&2
-							;;
-					esac
-				fi
-			done
-
-			echo "" >&2
-			echo "    📊 Job 상태 검증: (Succeeded|Complete|Running) $complete_count/$job_count, Failed $failed_count" >&2
-			if [[ "$job_count" -eq "$expected_count" && "$failed_count" -eq 0 && "$complete_count" -eq "$expected_count" ]]; then
-				echo "      ✅ Job 상태 검증 성공: 모두 Succeeded/Complete/Running" >&2
-				check_success=true
-			else
-				echo "      Job 상태 검증 실패: 개수/상태 불일치" >&2
-				check_success=false
-			fi
-		else
-			echo "    ⚠️  CronJob에 의해 생성된 Job을 찾을 수 없습니다." >&2
-			check_success=false
-		fi
-	else
-		echo "  Jobs GET 실패: HTTP $jobs_http_code" >&2
-		check_success=false
+	echo "  📄 확인 결과" >&2
+	if ! api_response_body_success "$jobs_response_body"; then
+		viola_api_kv_line "Job Count" "0" >&2
+		echo "" >&2
+		viola_api_kv_line "message" "Jobs GET 실패: HTTP $jobs_http_code" >&2
+		_vl_emit_check "$check_success" "$jobs_http_code" "$jobs_response_body"
+		return 0
 	fi
 
-	printf "%s|%s|%s" "$check_success" "$jobs_http_code" "$jobs_response_body"
+	local cronjob_jobs
+	cronjob_jobs=$(echo "$jobs_response_body" | jq -r --arg p "$cronjob_pattern" \
+		'.data[] | select((.labels // [])[] | contains($p)) | .name' 2>/dev/null | sort -u)
+	local -a job_array=()
+	_vl_lines_to_array job_array "$cronjob_jobs"
+	local job_count=${#job_array[@]}
+	viola_api_kv_line "Job Count" "$job_count" >&2
+	echo "" >&2
+
+	local _idx_col_w=3 _status_col_w=11 _result_col_w=8
+	local _job_col_w
+	_job_col_w=$(_vl_max_len 8 "Job Name" "${job_array[@]}")
+	_vl_table_row "$_idx_col_w" "#" "$_job_col_w" "Job Name" \
+		"$_status_col_w" "Status" "$_result_col_w" "Result" "Completion Time"
+	_vl_table_row "$_idx_col_w" "---" "$_job_col_w" "$(_vl_dash "$_job_col_w")" \
+		"$_status_col_w" "$(_vl_dash "$_status_col_w")" \
+		"$_result_col_w" "$(_vl_dash "$_result_col_w")" "--------------------"
+
+	local complete_count=0 failed_count=0 _idx=1 job_name job_status job_result
+	local job_status_response job_status_body job_completion_time _completion_disp
+	for job_name in "${job_array[@]}"; do
+		job_status_response=$(api_get_with_status "/namespaces/$NAMESPACE/jobs/$job_name" "Job 상태 확인")
+		parse_api_response "$job_status_response"
+		job_status_body="$API_PARSE_RESPONSE_BODY"
+		job_status=$(_vl_cronjob_job_status "$job_status_body")
+		job_completion_time=$(echo "$job_status_body" | jq -r '.data.data.status.completionTime // "N/A"' 2>/dev/null)
+		_completion_disp="-"
+		[[ "$job_completion_time" != "N/A" && -n "$job_completion_time" ]] && _completion_disp="$job_completion_time"
+		job_result="FAIL"
+		case "$job_status" in
+			Complete|Succeeded|Running)
+				job_result="PASS"
+				((complete_count++))
+				;;
+			Failed)
+				((failed_count++))
+				;;
+		esac
+		_vl_table_row "$_idx_col_w" "$_idx" "$_job_col_w" "$job_name" \
+			"$_status_col_w" "$job_status" "$_result_col_w" "$job_result" "$_completion_disp"
+		((_idx++))
+	done
+
+	[[ "$job_count" -eq "$expected_count" && "$failed_count" -eq 0 && "$complete_count" -eq "$expected_count" ]] && check_success=true
+	_vl_emit_check "$check_success" "$jobs_http_code" "$jobs_response_body"
 }
 
 check_statefulset_pvcs() {
-	local step_name="$1"
-	local statefulset_pattern="$2"
+	local step_name="$1" statefulset_pattern="$2" expected_count="${3:-2}"
 	local pvc_names=""
-
-	echo "  🔍 StatefulSet에 의해 생성된 PVC 확인 중..." >&2
 	local pvcs_response
 	pvcs_response=$(api_get_with_status "/multi-cluster/persistentvolumeclaims" "$step_name")
 	parse_api_response "$pvcs_response"
 	local pvcs_http_code="$API_PARSE_HTTP_CODE"
 	local pvcs_response_body="$API_PARSE_RESPONSE_BODY"
-	local pvcs_success_field
-	pvcs_success_field=$(echo "$pvcs_response_body" | jq -r '.success // empty' 2>/dev/null)
-
 	local check_success=false
 
-	if [[ "$pvcs_success_field" == "true" ]]; then
-		echo "  📥 PVCs GET 성공 -> PVC 목록 확인 완료" >&2
-
-		local statefulset_pvcs
-		statefulset_pvcs=$(echo "$pvcs_response_body" | jq -r '.data[] | select(.name | contains("'$statefulset_pattern'")) | .name' 2>/dev/null)
-
-		if [[ -n "$statefulset_pvcs" ]]; then
-			local pvc_count
-			pvc_count=$(echo "$statefulset_pvcs" | wc -l)
-			echo "    📦 StatefulSet에 의해 생성된 PVC 수: $pvc_count" >&2
-
-			pvc_names=$(echo "$statefulset_pvcs" | tr '\n' ',' | sed 's/,$//')
-
-			local bound_count=0 total_count=0 pvc_name
-			echo "    📦 PVC 목록:" >&2
-			while IFS= read -r pvc_name; do
-				if [[ -n "$pvc_name" ]]; then
-					((total_count++))
-					local pvc_status pvc_volume_name pvc_capacity
-					pvc_status=$(echo "$pvcs_response_body" | jq -r '.data[] | select(.name=="'$pvc_name'") | .status' 2>/dev/null)
-					pvc_volume_name=$(echo "$pvcs_response_body" | jq -r '.data[] | select(.name=="'$pvc_name'") | .volumeName // "N/A"' 2>/dev/null)
-					pvc_capacity=$(echo "$pvcs_response_body" | jq -r '.data[] | select(.name=="'$pvc_name'") | .capacity.storage // "N/A"' 2>/dev/null)
-
-					case "$pvc_status" in
-						"Bound")
-							echo "      🟢 $pvc_name (Status: $pvc_status, Volume: $pvc_volume_name, Capacity: $pvc_capacity)" >&2
-							((bound_count++))
-							;;
-						"Pending")
-							echo "      🟡 $pvc_name (Status: $pvc_status, Volume: $pvc_volume_name, Capacity: $pvc_capacity)" >&2
-							;;
-						"Failed")
-							echo "      🔴 $pvc_name (Status: $pvc_status, Volume: $pvc_volume_name, Capacity: $pvc_capacity)" >&2
-							;;
-						*)
-							echo "      ⚪ $pvc_name (Status: $pvc_status, Volume: $pvc_volume_name, Capacity: $pvc_capacity)" >&2
-							;;
-					esac
-				fi
-			done <<< "$statefulset_pvcs"
-
-			echo "    📊 PVC 상태 검증: Bound $bound_count/$total_count" >&2
-			if [[ "$bound_count" -eq "$total_count" && "$total_count" -gt 0 ]]; then
-				echo "      ✅ PVC 상태 검증 성공: 모두 Bound 상태" >&2
-				check_success=true
-			else
-				echo "      PVC 상태 검증 실패: 일부가 Bound 상태가 아님" >&2
-				check_success=false
-			fi
-		else
-			echo "    ⚠️  StatefulSet에 의해 생성된 PVC를 찾을 수 없습니다."
-			check_success=false
-		fi
-	else
-		echo "  PVCs GET 실패: HTTP $pvcs_http_code"
-		check_success=false
+	if ! api_response_body_success "$pvcs_response_body"; then
+		_vl_check_get_fail "PVC Count" "$expected_count" "$pvcs_http_code" "PVCs GET 실패: HTTP $pvcs_http_code"
+		_vl_emit_check "$check_success" "$pvcs_http_code" "$pvcs_response_body" "$pvc_names"
+		return 0
 	fi
 
-	printf "%s|%s|%s|%s" "$check_success" "$pvcs_http_code" "$pvcs_response_body" "$pvc_names"
+	local statefulset_pvcs
+	statefulset_pvcs=$(echo "$pvcs_response_body" | jq -r --arg p "$statefulset_pattern" \
+		'.data[] | select(.name | contains($p)) | .name' 2>/dev/null)
+	local -a _pvc_array=()
+	_vl_lines_to_array _pvc_array "$statefulset_pvcs"
+	local pvc_count=${#_pvc_array[@]}
+	echo "  📄 GET 결과" >&2
+	viola_api_kv_line "PVC Count" "${pvc_count}/${expected_count:-$pvc_count}" >&2
+	echo "" >&2
+
+	local _idx_col_w=3 _status_col_w=11 _result_col_w=8
+	local _pvc_col_w
+	_pvc_col_w=$(_vl_max_len 8 "PVC Name" "${_pvc_array[@]}")
+	_vl_table_row "$_idx_col_w" "#" "$_pvc_col_w" "PVC Name" \
+		"$_status_col_w" "Status" "$_result_col_w" "Result" "Volume"
+	_vl_table_row "$_idx_col_w" "---" "$_pvc_col_w" "$(_vl_dash "$_pvc_col_w")" \
+		"$_status_col_w" "$(_vl_dash "$_status_col_w")" \
+		"$_result_col_w" "$(_vl_dash "$_result_col_w")" "--------------------"
+
+	local bound_count=0 _idx=1 pvc_name pvc_status pvc_volume pvc_result
+	for pvc_name in "${_pvc_array[@]}"; do
+		pvc_status=$(_vl_data_field "$pvcs_response_body" "$pvc_name" "status" "Unknown")
+		pvc_volume=$(_vl_data_field "$pvcs_response_body" "$pvc_name" "volumeName" "-")
+		pvc_result="FAIL"
+		if [[ "$pvc_status" == "Bound" ]]; then
+			pvc_result="PASS"
+			((bound_count++))
+		fi
+		_vl_table_row "$_idx_col_w" "$_idx" "$_pvc_col_w" "$pvc_name" \
+			"$_status_col_w" "$pvc_status" "$_result_col_w" "$pvc_result" "$pvc_volume"
+		((_idx++))
+		pvc_names="${pvc_names:+$pvc_names,}$pvc_name"
+	done
+
+	_vl_counts_ok "$pvc_count" "$expected_count" "$bound_count" && check_success=true
+	_vl_emit_check "$check_success" "$pvcs_http_code" "$pvcs_response_body" "$pvc_names"
 }

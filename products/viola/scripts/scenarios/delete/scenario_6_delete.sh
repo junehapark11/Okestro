@@ -108,7 +108,7 @@ scenario_6_service_mesh_delete() {
 			((failure_count++))
 			record_failure "$rtype 삭제" "422" "리소스 이름이 정의되지 않음: $rtype"
 			echo -e "\n ${RED}❌ ${idx}단계 $rtype: 이름이 정의되지 않음${NC}\n"
-			ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+			ui_divider thin
 			echo ""
 			return
 		fi

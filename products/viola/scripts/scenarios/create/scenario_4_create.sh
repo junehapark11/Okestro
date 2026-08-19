@@ -270,7 +270,7 @@ scenario_4_autoscaling_create() {
 	scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+	ui_divider thin
 	echo "✅ 생성된 리소스들:"
 	echo " * Deployment: $DEPLOYMENT_NAME"
 	echo " * HPA: $HPA_NAME"

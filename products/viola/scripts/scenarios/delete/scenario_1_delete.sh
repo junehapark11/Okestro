@@ -52,51 +52,52 @@ scenario_1_delete_resources() {
     local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원 - 삭제"
     start_scenario_common "$scenario_name" "scenario_1_delete" "delete"
 
-    # 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 📊 TC 줄 출력 (TC_REPORT_CONSOLE_ONLY)
-    if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-        export TC_REPORT_CONSOLE_ONLY=1
-        unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
-    else
-        unset TC_REPORT_CONSOLE_ONLY
-    fi
+    unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
+        TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-    # ids.env 파일에서 리소스 ID 로드
     if ! load_resource_ids; then
         echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
-    
+
     vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
-    # 백업/스케줄 리소스 먼저 삭제 (ids.env: S1_* 키 — K8s 이름과 분리)
-    if [[ -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
-        ((step_count++))
-        local step_bk_file="[AT-VLA-S01-050] Schedule Backup File 삭제"
-        vl_log_step_begin "$step_bk_file"
+    local phase_num=0
+
+    # 생성에서 백업 파일을 못 찾아도 단계는 출력한다. 이름이 없으면 삭제 대상 없음.
+    ((phase_num++)); ((step_count++))
+    local step_bk_file="Schedule Backup File 삭제"
+    vl_log_phase_header "${phase_num}. Schedule Backup File 삭제"
+    echo ""
+    if [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
+        vl_log_delete_skip_missing_ids "$step_bk_file"
+    else
+        export VL_LOG_STEP_OPEN_DONE=1
         if delete_backup_multi_cluster "$S1_SCHEDULE_BACKUP_FILE_NAME" "true" "$step_bk_file"; then
             ((success_count++))
-            vl_log_delete_step_pass "$step_bk_file"
+            vl_log_step_pass "${step_bk_file} 완료"
         else
             ((failure_count++))
             vl_log_delete_step_fail "$step_bk_file"
         fi
-    vl_log_phase_sep
     fi
-    if [[ -n "${S1_SCHEDULE_BACKUP_NAME:-}" ]]; then
-        ((step_count++))
-        local step_bk_sch="[AT-VLA-S01-049] BackupSchedule 삭제"
-        vl_log_step_begin "$step_bk_sch"
+    ((phase_num++)); ((step_count++))
+    local step_bk_sch="Backup Schedule 삭제"
+    vl_log_phase_header "${phase_num}. Backup Schedule 삭제"
+    echo ""
+    if [[ -z "${S1_SCHEDULE_BACKUP_NAME:-}" ]]; then
+        vl_log_delete_skip_missing_ids "$step_bk_sch"
+    else
+        export VL_LOG_STEP_OPEN_DONE=1
         if delete_backup_schedule_multi_cluster "$S1_SCHEDULE_BACKUP_NAME" "$step_bk_sch"; then
             ((success_count++))
-            vl_log_delete_step_pass "$step_bk_sch"
+            vl_log_step_pass "${step_bk_sch} 완료"
         else
             ((failure_count++))
             vl_log_delete_step_fail "$step_bk_sch"
         fi
-    vl_log_phase_sep
     fi
-    
-    # 삭제할 리소스 목록 정의 (역순으로 삭제 - 의존성 고려)
+
     local resources_to_delete=(
         "ClusterRoleBinding:$CLUSTERROLEBINDING_NAME"
         "ClusterRole:$CLUSTERROLE_NAME"
@@ -110,105 +111,89 @@ scenario_1_delete_resources() {
         "Secret:$SECRET_NAME"
         "ConfigMap:$CONFIGMAP_NAME"
     )
-    
-    # 리소스 삭제 실행 (각 리소스: GET 존재 확인 → DELETE)
-    local delete_idx=0
+
+    local resource_info
     for resource_info in "${resources_to_delete[@]}"; do
-        ((delete_idx++))
         local resource_type="${resource_info%%:*}"
         local resource_name="${resource_info##*:}"
-
-        local at_num=""
         local res_label=""
         case "$resource_type" in
-            ClusterRoleBinding) at_num="048"; res_label="Cluster Role Binding" ;;
-            ClusterRole)        at_num="047"; res_label="Cluster Role" ;;
-            Deployment)         at_num="046"; res_label="Deployment" ;;
-            ResourceQuota)      at_num="044"; res_label="Resource Quota" ;;
-            RoleBinding)        at_num="045"; res_label="Role Binding" ;;
-            Role)               at_num="043"; res_label="Role" ;;
-            ServiceAccount)     at_num="042"; res_label="Service Account" ;;
-            PVC)                at_num="040"; res_label="PVC" ;;
-            PV)                 at_num="041"; res_label="PV" ;;
-            Secret)             at_num="039"; res_label="Secret" ;;
-            ConfigMap)          at_num="038"; res_label="ConfigMap" ;;
-            *)                  at_num="000"; res_label="$resource_type" ;;
+            ClusterRoleBinding) res_label="Cluster Role Binding" ;;
+            ClusterRole)        res_label="Cluster Role" ;;
+            Deployment)         res_label="Deployment" ;;
+            ResourceQuota)      res_label="Resource Quota" ;;
+            RoleBinding)        res_label="Role Binding" ;;
+            Role)               res_label="Role" ;;
+            ServiceAccount)     res_label="Service Account" ;;
+            PVC)                res_label="PVC" ;;
+            PV)                 res_label="PV" ;;
+            Secret)             res_label="Secret" ;;
+            ConfigMap)          res_label="ConfigMap" ;;
+            *)                  res_label="$resource_type" ;;
         esac
-        local at_id="AT-VLA-S01-$at_num"
-        local tc_id=""
-        if viola_tc_lookup_at "$at_id"; then
-            tc_id="$VIOLA_TC_LOOKUP_TC_ID"
-        fi
-        local tc_paren=""
-        [[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
-        local step_get="${delete_idx}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
-        local step_delete="${delete_idx}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
 
-        vl_log_delete_phase_header "$delete_idx" "$res_label"
-        
-        # 리소스 이름이 비어있으면 실패로 처리
+        ((phase_num++))
+        local step_delete="${res_label} 삭제"
+
+        vl_log_phase_header "${phase_num}. ${res_label} 삭제"
+        echo ""
+
+        ((step_count++))
         if [[ -z "$resource_name" ]]; then
-            ((failure_count++))
-            local error_message="리소스 이름이 정의되지 않음"
-            record_failure "$resource_type 삭제" "422" "$error_message"
-            echo -e "${RED}❌ $resource_type: 이름이 정의되지 않음${NC}"
+            vl_log_delete_skip_missing_ids "$step_delete"
             continue
         fi
-        
-        # 리소스 존재 확인
-        ((step_count++))
 
         local api_endpoint
         api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
         if [[ -z "$api_endpoint" ]]; then
             ((failure_count++))
-            record_failure "$resource_type 삭제" "422" "지원하지 않는 리소스 타입"
-            echo -e "${RED}❌ 지원하지 않는 리소스 타입: $resource_type${NC}"
+            record_failure "$step_delete" "422" "지원하지 않는 리소스 타입"
+            vl_log_step_fail "$step_delete" "422" "지원하지 않는 리소스 타입"
             continue
         fi
 
-        # 리소스 존재 확인 (실제 API 호출)
-        local timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        start_step_timer "$step_get"
-        local check_response=$(api_get_with_status "$api_endpoint" "$step_get")
+        export VL_LOG_STEP_OPEN_DONE=1
+        start_step_timer "$step_delete"
+        local timestamp_get
+        timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+        local check_response check_http_code check_response_body check_success_field
+        check_response=$(api_get_with_status "$api_endpoint" "$step_delete")
         parse_api_response "$check_response"
-        local check_http_code="$API_PARSE_HTTP_CODE"
-        local check_response_body="$API_PARSE_RESPONSE_BODY"
-        local check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
-        
+        check_http_code="$API_PARSE_HTTP_CODE"
+        check_response_body="$API_PARSE_RESPONSE_BODY"
+        check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
+
         if [[ "$check_success_field" == "true" ]]; then
-            vl_log_delete_get_ok "$step_get" "$res_label"
-            record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$check_http_code" "" "$timestamp_get"
-            vl_log_delete_delete_begin "$step_delete"
+            record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$check_http_code" "" "$timestamp_get"
+            export VL_LOG_STEP_OPEN_DONE=1
             if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
                 ((success_count++))
-                vl_log_delete_delete_ok "$step_delete" "$res_label" "$resource_name"
+                vl_log_step_pass "${step_delete} 완료"
             else
                 ((failure_count++))
                 vl_log_delete_delete_fail "$step_delete" "$res_label" "$resource_name"
             fi
         else
             ((failure_count++))
-            record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$check_http_code" "$check_response_body" "$timestamp_get"
-            local error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
+            record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$check_http_code" "$check_response_body" "$timestamp_get"
+            local error_message
+            error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
             if [[ -z "$error_message" || "$error_message" == "null" ]]; then
                 error_message="$resource_type가 존재하지 않음"
             fi
-            record_failure "$step_get" "$check_http_code" "$error_message"
-            vl_log_delete_get_fail "$step_get" "$check_http_code" "$check_response_body" "$resource_type" "$resource_name"
+            record_failure "$step_delete" "$check_http_code" "$error_message"
+            vl_log_step_fail "$step_delete" "$check_http_code" "$check_response_body"
         fi
-        
-    vl_log_phase_sep
     done
-    
-    # 시나리오 결과 기록
-    local duration=$(end_scenario_timer "$scenario_name")
 
-    print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count"
+    local duration
+    duration=$(end_scenario_timer "$scenario_name")
+
+    print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count" "$skip_count"
 
     local _success=0
     [[ $failure_count -eq 0 ]] && _success=1
 
-    unset TC_REPORT_CONSOLE_ONLY
     finish_scenario_with_logging "$scenario_name" "$_success" 1
 } 

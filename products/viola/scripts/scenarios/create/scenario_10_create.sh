@@ -139,15 +139,15 @@ scen10_ensure_cluster_api_headers() {
 	fi
 }
 
-# IMAGE_A → IMAGE_REPO (경로·태그 제거, 예: .../library/nginx-golden:v1.1 → harbor.okestro.cloud)
+# IMAGE_A → IMAGE_REPO (경로·태그 제거, 예: .../library/nginx-golden:v1.2 → harbor.okestro.cloud)
 scen10_set_image_repo_from_image_a() {
 	local _image_a="${IMAGE_A:-}"
 	if [[ -z "$_image_a" ]]; then
 		export IMAGE_REPO=""
 		return 1
 	fi
-	if [[ "$_image_a" == */library/nginx-golden:v1.1 ]]; then
-		export IMAGE_REPO="${_image_a%/library/nginx-golden:v1.1}"
+	if [[ "$_image_a" == */library/nginx-golden:* ]]; then
+		export IMAGE_REPO="${_image_a%%/library/nginx-golden:*}"
 	else
 		export IMAGE_REPO="${_image_a%%/*}"
 	fi
@@ -267,12 +267,11 @@ scen10_print_container_log_from_body() {
 # 시나리오 10 Create: GPU 클러스터 구축 사전 확인
 # =============================================================================
 scenario_10_confirm_gpu_cluster_prereq() {
-	local _div_w="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 	echo ""
-	ui_divider thin --color cyan "$_div_w"
+	ui_divider thin --color cyan
 	echo -e "${CYAN}[사전 확인] 시나리오 10 — GPU 클러스터${NC}"
 	echo -e "${CYAN} 본 시나리오는 GPU cluster 가 구축되어야 진행할 수 있습니다.${NC}"
-	ui_divider thin --color cyan "$_div_w"
+	ui_divider thin --color cyan
 	echo ""
 	echo "  ① GPU cluster가 구축되어 있나요?"
 	read -r -p "      → y/n: " _gpu_q

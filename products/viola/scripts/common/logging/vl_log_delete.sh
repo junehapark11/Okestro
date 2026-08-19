@@ -1,33 +1,53 @@
 #!/bin/bash
 # Viola delete 시나리오 공통 화면 포맷
 
-if [[ "${VL_LOG_DELETE_LOADED:-}" == "true" ]] && declare -f vl_log_delete_delete_ok &>/dev/null; then
-	return 0 2>/dev/null || exit 0
-fi
+# 메뉴 셸에 이전 버전이 남아 있어도 항상 최신 함수로 다시 정의한다.
 VL_LOG_DELETE_LOADED="true"
 
 vl_log_delete_show_target() {
 	local scenario_name="${1:-}" prefix="${2:-}"
+	local w="${VIOLA_API_KV_LABEL_WIDTH:-20}"
 	echo ""
-	echo "▶ 삭제 대상"
-	printf '  • %-18s : %s\n' "시나리오" "$scenario_name"
-	printf '  • %-18s : %s\n' "리소스 접두사" "$prefix"
-	if declare -f _vl_log_phase_divider &>/dev/null; then
-		_vl_log_phase_divider
-	elif declare -f ui_divider &>/dev/null; then
-		ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+	echo "🎯 삭제 대상"
+	[[ -n "$scenario_name" ]] && printf '   • %-*s : %s\n' "$w" "Scenario" "$scenario_name"
+	[[ -n "$prefix" ]] && printf '   • %-*s : %s\n' "$w" "Resource prefix" "$prefix"
+}
+
+# ids.env에 이름이 없어 삭제할 대상이 없을 때 — PASS/FAIL이 아니라 SKIP
+# $1=단계 표시명 (예: Schedule Backup File 삭제)
+vl_log_delete_skip_missing_ids() {
+	local step_name="${1:-삭제}"
+	local msg="ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
+	echo "  📄 확인 결과"
+	if declare -f viola_api_kv_line &>/dev/null; then
+		viola_api_kv_line "message" "$msg"
+	else
+		printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "message" "$msg"
 	fi
 	echo ""
+	vl_log_step_skip "$step_name"
+	((skip_count++)) || true
 }
 
+# $3=INT-VLA-xxx 이면 Create와 같은 "N.(INT) 제목" 페이즈 헤더
 vl_log_delete_phase_header() {
-	vl_log_phase_header "${1}단계: ${2} 삭제"
+	local num="$1" label="$2" int_id="${3:-}"
+	if [[ -n "$int_id" ]]; then
+		vl_log_phase_header "${num}.(${int_id}) ${label} 삭제"
+	else
+		vl_log_phase_header "${num}단계: ${label} 삭제"
+	fi
 }
 
+# $3=http $4=body $5=resource_name (없으면 제목+PASS만)
 vl_log_delete_get_ok() {
-	local step_get="${1:-}" res_label="${2:-}"
-	# GET step 은 start_step_timer/vl_log_step_begin 으로 이미 📋 출력됨
-	echo "  📥 GET 성공 → ${res_label} 삭제 전 존재 확인 완료"
+	local step_get="${1:-}" http="${3:-}" body="${4:-}" name="${5:-}"
+	echo "  📄 GET 결과"
+	[[ -n "$http" ]] && vl_get_kv_line "HTTP" "$http"
+	[[ -n "$name" ]] && vl_get_kv_line "name" "$name"
+	if [[ -n "$body" ]] && command -v jq >/dev/null 2>&1; then
+		vl_get_kv_line "success" "$(echo "$body" | jq -r '.success // empty' 2>/dev/null)"
+	fi
 	echo ""
 	vl_log_step_pass "$step_get"
 	echo ""
@@ -35,47 +55,32 @@ vl_log_delete_get_ok() {
 
 vl_log_delete_get_fail() {
 	local step_get="${1:-}" http_code="${2:-}" body="${3:-}"
-	local resource_type="${4:-}" resource_name="${5:-}"
-	echo ""
 	vl_log_step_fail "$step_get" "$http_code" "$body"
-	echo ""
-	echo -e "  ${RED}→ ${resource_type}가 존재하지 않음: ${resource_name}${NC}"
 }
 
-# DELETE/GET 서브스텝 pass·fail — TC·API 블록과 ✅ 사이 개행 (S03 delete 로그 기준)
 vl_log_delete_step_pass() {
-	echo ""
 	vl_log_step_pass "${1:-}"
 }
 
 vl_log_delete_step_fail() {
-	echo ""
 	vl_log_step_fail "$@"
 }
 
-# DELETE 호출 전 — S03: ──── 📋 step → DELETE KV
 vl_log_delete_delete_begin() {
 	vl_log_step_begin "${1:-}"
 }
 
 vl_log_delete_delete_ok() {
-	local step_delete="${1:-}" res_label="${2:-}" resource_name="${3:-}"
-	echo ""
-	vl_log_step_pass "$step_delete"
-	echo ""
-	echo -e "  ${GREEN}→ ${res_label} 삭제 완료: ${resource_name}${NC}"
+	vl_log_step_pass "${1:-}"
 }
 
 vl_log_delete_delete_fail() {
-	local step_delete="${1:-}" res_label="${2:-}" resource_name="${3:-}"
-	echo ""
+	local step_delete="${1:-}"
 	if [[ "${VL_LOG_API_FAIL_SUMMARY_DONE:-}" == "1" ]]; then
 		unset VL_LOG_API_FAIL_SUMMARY_DONE
 	else
 		vl_log_step_fail "$step_delete"
 	fi
-	echo ""
-	echo -e "  ${RED}→ ${res_label} 삭제 실패: ${resource_name}${NC}"
 }
 
 # S9/S11 등 — 단일 display 로 GET(선택) + DELETE (combined step)

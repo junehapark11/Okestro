@@ -61,6 +61,7 @@ start_scenario_common() {
     step_count=0
     success_count=0
     failure_count=0
+    skip_count=0
     failed_steps=()
     failed_http_codes=()
     failed_messages=()
@@ -176,11 +177,25 @@ delete_single_resource() {
     start_step_timer_once "$step_name"
 
     if [[ "$resource_type" == "PVC" ]]; then
-        [[ "$quiet" != "1" ]] && echo "  >> PVC 삭제 전 30초 대기..."
+        if [[ "$quiet" != "1" ]]; then
+            if declare -f vl_log_wait >/dev/null 2>&1; then
+                vl_log_wait "PVC 삭제 대기 중... (30초)"
+            else
+                echo "  >> PVC 삭제 전 30초 대기..."
+            fi
+        fi
         sleep 30
+        [[ "$quiet" != "1" ]] && echo ""
     elif [[ "$resource_type" == "PV" ]]; then
-        [[ "$quiet" != "1" ]] && echo "  >> PV 삭제 전 30초 대기..."
+        if [[ "$quiet" != "1" ]]; then
+            if declare -f vl_log_wait >/dev/null 2>&1; then
+                vl_log_wait "PV 삭제 대기 중... (30초)"
+            else
+                echo "  >> PV 삭제 전 30초 대기..."
+            fi
+        fi
         sleep 30
+        [[ "$quiet" != "1" ]] && echo ""
     fi
 
     local timestamp_step
@@ -203,7 +218,14 @@ delete_single_resource() {
     if [[ "$resource_type" == "PV" || "$resource_type" == "PVC" ]]; then
         if [[ "$resource_type" == "PV" && "$delete_message" == *"Bound"* ]] || \
            [[ "$resource_type" == "PVC" && ("$delete_message" == *"Terminating"* || "$delete_message" == *"in use"*) ]]; then
-            [[ "$quiet" != "1" ]] && echo "  >> 15초 대기 후 재시도..."
+            [[ "$quiet" != "1" ]] && {
+                if declare -f vl_log_wait >/dev/null 2>&1; then
+                    vl_log_wait "15초 대기 후 재시도..."
+                    echo ""
+                else
+                    echo "  >> 15초 대기 후 재시도..."
+                fi
+            }
             [[ "$quiet" == "1" ]] && echo "     ⏳ 15초 대기 후 재시도..."
             sleep 15
             if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
@@ -284,6 +306,8 @@ print_scenario_result() {
     local step_count="$3"
     local success_count="$4"
     local failure_count="$5"
+    local skip_disp="${6-}"
+    [[ -z "$skip_disp" ]] && skip_disp="${skip_count:-0}"
 
     local duration_int=${duration%.*}
     [[ -z "$duration_int" ]] && duration_int=0
@@ -291,22 +315,23 @@ print_scenario_result() {
     local seconds=$((duration_int % 60))
     local time_display=""
     if [[ $minutes -gt 0 ]]; then
-        time_display="${minutes}분 ${seconds}초"
+        time_display=$(printf '%d분 %02d초' "$minutes" "$seconds")
     else
-        time_display="${seconds}초"
+        time_display=$(printf '%d초' "$seconds")
     fi
 
     echo ""
-    ui_divider double
+    ui_divider thick
     echo -e "${BLUE}📊 $scenario_name 결과:${NC}"
-    echo "   - 총 단계: $step_count"
-    echo "   - 성공: $success_count"
-    echo "   - 실패: $failure_count"
-    echo "   - 소요시간: $time_display"
+    ui_divider thick
+    echo ""
+    echo "📈 수행 결과"
+    echo -e "   Total ${step_count}  |  PASS ${success_count}  |  FAIL ${failure_count}  |  SKIP ${skip_disp}"
+    printf '   Duration  : %s\n' "$time_display"
 
     if [[ "${failure_count:-0}" -gt 0 ]]; then
         echo ""
-        echo -e "${RED}❌ 실패한 단계 상세 정보:${NC}"
+        echo -e "${RED}❌ 실패 단계 상세${NC}"
         if [[ "${VL_LOG_ENABLED:-}" == "1" ]] && declare -f vl_log_print_scenario_failed_details &>/dev/null; then
             vl_log_print_scenario_failed_details
         else
@@ -321,6 +346,8 @@ print_scenario_result() {
                 fi
             done
         fi
+        echo ""
+        echo -e "${YELLOW}💡 VIOLA UI 화면에서 실패 항목을 다시 확인해주세요.${NC}"
     fi
     echo ""
 }
@@ -334,10 +361,6 @@ finish_scenario_with_logging() {
     local ids_env_remove="${3:-0}"
 
     if [[ "$success" -eq 0 ]]; then
-        echo -e "${RED}❌ $scenario_name 실패${NC}"
-        echo ""
-        echo -e "${YELLOW}💡 viola UI 화면에서 다시 확인해주세요${NC}"
-        echo ""
         ui_divider double
         end_logging
         return 1
@@ -349,20 +372,20 @@ finish_scenario_with_logging() {
     if [[ "$ids_env_remove" -ne 0 ]]; then
         local ids_env_file="$PROJECT_ROOT/config/ids/ids.env"
         if [[ -f "$ids_env_file" ]]; then
-            echo -e "${BLUE}🗑️ 리소스 ID 파일 삭제: $ids_env_file${NC}"
-            rm -f "$ids_env_file"
-            if [[ $? -eq 0 ]]; then
-                echo -e "${GREEN}✅ 리소스 ID 파일 삭제 완료${NC}"
+            if rm -f "$ids_env_file"; then
+                echo -e "${GREEN}✅ ids.env 삭제 완료${NC}"
             else
-                echo -e "${YELLOW}⚠️ 리소스 ID 파일 삭제 실패${NC}"
+                echo -e "${YELLOW}⚠️ ids.env 삭제 실패${NC}"
             fi
+            echo "   $ids_env_file"
         else
-            echo -e "${YELLOW}⚠️ 리소스 ID 파일이 존재하지 않음: $ids_env_file${NC}"
+            echo -e "${YELLOW}⚠️ ids.env 없음${NC}"
+            echo "   $ids_env_file"
         fi
         echo ""
     fi
 
-    ui_divider double
+    ui_divider thick
     end_logging
     return 0
 }

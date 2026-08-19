@@ -1,15 +1,21 @@
 #!/bin/bash
 # Viola 시나리오 로그·화면 포맷 진입점 (lib/logger.sh 는 변경하지 않음)
 
+_VL_LOG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # VL_LOG_LOADED 는 export 하지 않음 — 메뉴 셸에서 시나리오 source 후 bash 서브셸(all delete 등)이
 # 플래그만 상속받고 함수는 없어 vl_log_step_begin: command not found 가 나는 문제 방지
 if [[ "${VL_LOG_LOADED:-}" == "true" ]] && declare -f vl_log_step_begin &>/dev/null; then
+	# shellcheck source=/dev/null
+	source "${_VL_LOG_DIR}/vl_log_format.sh"
+	# shellcheck source=/dev/null
+	source "${_VL_LOG_DIR}/vl_log_delete.sh"
+	declare -f vl_log_hook_api_printers &>/dev/null && vl_log_hook_api_printers
+	unset _VL_LOG_DIR
 	return 0 2>/dev/null || exit 0
 fi
 VL_LOG_LOADED="true"
 export VL_LOG_ENABLED="1"
-
-_VL_LOG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ -z "${LIB_ROOT:-}" && -n "${PROJECT_ROOT:-}" ]]; then
 	LIB_ROOT="$(cd "${PROJECT_ROOT}/../../lib" 2>/dev/null && pwd)"
@@ -19,9 +25,6 @@ if [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/ui.sh" ]] && ! declare -f ui_divider
 	source "${LIB_ROOT}/ui.sh"
 fi
 export UI_DIVIDER_STYLE="${UI_DIVIDER_STYLE:-thin}"
-# 시나리오 create/delete 로그·화면 구분선 너비 통일 (ui_divider 기본 120 과 vl_log 대단계 100 불일치 방지)
-export VL_LOG_PHASE_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
-export UI_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH}"
 
 # shellcheck source=/dev/null
 source "${_VL_LOG_DIR}/vl_log_format.sh"

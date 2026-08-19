@@ -802,7 +802,7 @@ _change_provider_from_cluster_list() {
             "${c_names[$i]}" \
             "${c_gpu[$i]}" \
             "${c_status[$i]}" \
-            "${c_pids[$i]:-"(없음)"}"
+            "${c_pids[$i]:-"-"}"
     done
     echo ""
     echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[번호]${NC}: 클러스터 선택  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
@@ -978,7 +978,7 @@ change_image_repo() {
     read -r -p "   ✏️ 새로운 IMAGE_REPO 입력(ex: bqa.harbor.okestro.cloud) > " new_image_name
     _step_input_handle "$new_image_name" || return $?
     if [[ -n "$new_image_name" ]]; then
-        local suffix="/library/nginx-golden:v1.1"
+        local suffix="/library/nginx-golden:v1.2"
         local processed_image_name="$new_image_name"
         processed_image_name="${processed_image_name%/}"
         if [[ "$processed_image_name" != *"$suffix"* ]]; then

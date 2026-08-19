@@ -130,6 +130,7 @@ create_cluster_resources() {
     local tc="${CB_TRY_STEP_TC_ID:-}" title="${CB_TRY_STEP_TITLE:-}"
     local resp rc msg
 
+    echo ""
     if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/cluster/pool?provider=$PROVIDER_ID" -d "$payload"; then
       _ceph_cluster_fail_pool_create_curl "$tc" "$title" "$resp" "$pool_kind"

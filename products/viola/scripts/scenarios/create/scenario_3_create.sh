@@ -578,7 +578,7 @@ scenario_3_network_resources_create() {
 	scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+	ui_divider thin
 	echo "✅ 생성된 리소스들:"
 	echo " * Deployment1: $DEPLOYMENT_1_NAME"
 	echo " * Deployment2: $DEPLOYMENT_2_NAME"

@@ -1,12 +1,8 @@
 #!/bin/bash
 # Viola 시나리오 실행 화면 포맷 (단계·페이즈·TC pass/fail 한 줄)
 
-if [[ "${VL_LOG_FORMAT_LOADED:-}" == "true" ]] && declare -f vl_log_step_begin &>/dev/null; then
-	return 0 2>/dev/null || exit 0
-fi
+# 메뉴 셸에 이전 버전이 남아 있어도 항상 최신 함수로 다시 정의한다.
 VL_LOG_FORMAT_LOADED="true"
-
-export VL_LOG_PHASE_DIVIDER_WIDTH="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
 
 _vl_log_ensure_tc_id_map() {
 	declare -f viola_tc_lookup_at &>/dev/null && return 0
@@ -30,9 +26,13 @@ _vl_log_ensure_tc_id_map() {
 	source "$_map"
 }
 
-# step_name → VL_LOG_STEP_AT, VL_LOG_STEP_INT, VL_LOG_STEP_TITLE
+# step_name → VL_LOG_STEP_KIND(sub|phase), VL_LOG_STEP_AT, VL_LOG_STEP_INT, VL_LOG_STEP_TITLE
+# 제목 기준:
+#   소단계(N-M.) → N-M. 소단계 제목
+#   대단계(소단계 없음) → N. TC명 ([AT]/(INT) 접두만 제거)
 _vl_log_parse_step_ids() {
 	local step_name="${1:-}"
+	VL_LOG_STEP_KIND="phase"
 	VL_LOG_STEP_AT=""
 	VL_LOG_STEP_INT=""
 	VL_LOG_STEP_TITLE=""
@@ -46,9 +46,14 @@ _vl_log_parse_step_ids() {
 		VL_LOG_STEP_INT="${BASH_REMATCH[1]}"
 	fi
 
-	local rest="$step_name"
-	if [[ "$rest" =~ ^[0-9]+-[0-9]+\.[[:space:]]*(.*)$ ]]; then
-		rest="${BASH_REMATCH[1]}"
+	local rest="$step_name" num_prefix=""
+	if [[ "$rest" =~ ^([0-9]+-[0-9]+\.)[[:space:]]*(.*)$ ]]; then
+		VL_LOG_STEP_KIND="sub"
+		num_prefix="${BASH_REMATCH[1]} "
+		rest="${BASH_REMATCH[2]}"
+	elif [[ "$rest" =~ ^([0-9]+\.)[[:space:]]*(.*)$ ]]; then
+		num_prefix="${BASH_REMATCH[1]} "
+		rest="${BASH_REMATCH[2]}"
 	fi
 	while [[ "$rest" =~ ^\([A-Z0-9_-]+\)[[:space:]]*(.*)$ ]]; do
 		rest="${BASH_REMATCH[1]}"
@@ -56,24 +61,46 @@ _vl_log_parse_step_ids() {
 	while [[ "$rest" =~ ^\[[A-Z0-9_-]+\][[:space:]]*(.*)$ ]]; do
 		rest="${BASH_REMATCH[1]}"
 	done
-	VL_LOG_STEP_TITLE="$rest"
+	VL_LOG_STEP_TITLE="${num_prefix}${rest}"
 
+	# 소단계: INT만 TSV에서 보강. 제목은 소단계 문구를 유지한다.
+	[[ "$VL_LOG_STEP_KIND" == "sub" ]] || return 0
+	[[ -n "$VL_LOG_STEP_AT" && -z "$VL_LOG_STEP_INT" ]] || return 0
 	_vl_log_ensure_tc_id_map || return 0
-	if [[ -n "$VL_LOG_STEP_AT" ]] && viola_tc_lookup_at "$VL_LOG_STEP_AT" "$step_name"; then
+	if viola_tc_lookup_at "$VL_LOG_STEP_AT" "$step_name"; then
 		VL_LOG_STEP_INT="${VIOLA_TC_LOOKUP_TC_ID}"
-		VL_LOG_STEP_TITLE="${VIOLA_TC_LOOKUP_TC_NAME}"
 	fi
 }
 
-# 소단계 pass/fail — step_name 앞에 PASS/FAIL 라벨 (예: ✅ PASS | 1-1. [AT-VLA-S03-001] Deployment 생성 1 (post))
+# 소단계 PASS 식별자 — AT가 있으면 AT만, 없으면 N-M, 둘 다 없으면 step_name
+# lookup 함수는 호출하지 않음 (TC 리포트 전역값 보존)
+_vl_log_step_pass_token() {
+	local step_name="${1:-}"
+	if [[ "$step_name" =~ (AT-VLA-[A-Z0-9]+-[0-9]+) ]]; then
+		printf '%s' "${BASH_REMATCH[1]}"
+		return 0
+	fi
+	if [[ "$step_name" =~ ^([0-9]+-[0-9]+) ]]; then
+		printf '%s' "${BASH_REMATCH[1]}"
+		return 0
+	fi
+	printf '%s' "${step_name:-?}"
+}
+
+# 소단계 PASS — 헤더에 제목이 있으므로 식별자만
 _vl_log_emit_step_pass_line() {
 	local step_name="${1:-}"
-	printf '  ✅ PASS | %s\n' "${step_name:-?}"
+	printf '  ✅ PASS | %s\n' "$(_vl_log_step_pass_token "$step_name")"
 }
 
 _vl_log_emit_step_fail_line() {
 	local step_name="${1:-}"
-	printf '  ❌ FAIL | %s\n' "${step_name:-?}"
+	printf '  ❌ FAIL | %s\n' "$(_vl_log_step_pass_token "$step_name")"
+}
+
+_vl_log_emit_step_skip_line() {
+	local step_name="${1:-}"
+	printf '  ⚠️ SKIP | %s\n' "$(_vl_log_step_pass_token "$step_name")"
 }
 
 # 대단계 헤더 제목 → VL_LOG_PHASE_INT, VL_LOG_PHASE_TITLE
@@ -103,12 +130,25 @@ _vl_log_parse_phase_title() {
 
 _vl_log_emit_phase_pass_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	printf '  ✅ PASS | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
+	if [[ -n "$VL_LOG_PHASE_INT" ]]; then
+		printf '  ✅ PASS | %s | %s\n' "$VL_LOG_PHASE_INT" "${VL_LOG_PHASE_TITLE:-?}"
+	else
+		printf '  ✅ PASS | %s\n' "${VL_LOG_PHASE_TITLE:-?}"
+	fi
 }
 
 _vl_log_emit_phase_fail_line() {
 	_vl_log_parse_phase_title "${1:-}"
 	printf '  ❌ FAIL | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
+}
+
+_vl_log_emit_phase_skip_line() {
+	_vl_log_parse_phase_title "${1:-}"
+	if [[ -n "$VL_LOG_PHASE_INT" ]]; then
+		printf '  ⚠️ SKIP | %s | %s\n' "$VL_LOG_PHASE_INT" "${VL_LOG_PHASE_TITLE:-?}"
+	else
+		printf '  ⚠️ SKIP | %s\n' "${VL_LOG_PHASE_TITLE:-?}"
+	fi
 }
 
 _vl_log_format_fail_reason() {
@@ -123,8 +163,11 @@ _vl_log_format_fail_reason() {
 _vl_log_should_skip_failed_summary_step() {
 	local step_name="${1:-}"
 	[[ "$step_name" =~ ^[0-9]+단계: ]] && return 0
-	# Viola 소단계 (예: 4-1. gpu-burn container 로그 조회) — 요약에 표시
+	# 소단계
 	[[ "$step_name" =~ ^[0-9]+-[0-9]+\. ]] && return 1
+	# 대단계 TC (INT) 또는 삭제 단계
+	[[ "$step_name" =~ INT-VLA- ]] && return 1
+	[[ "$step_name" =~ 삭제 ]] && return 1
 	[[ ! "$step_name" =~ AT-VLA- ]] && return 0
 	if [[ "$step_name" =~ \[AT-VLA[^\]]+\][[:space:]].*[[:space:]]-[[:space:]][^[:space:]]+ ]]; then
 		return 0
@@ -138,12 +181,11 @@ vl_log_print_scenario_failed_details() {
 		step_name="${failed_steps[$i]}"
 		http_code="${failed_http_codes[$i]}"
 		message="${failed_messages[$i]}"
-		_vl_log_should_skip_failed_summary_step "$step_name" && continue
-		_vl_log_parse_step_ids "$step_name"
-		printf '   - %s | %s | %s | %s\n' \
-			"${VL_LOG_STEP_INT:--}" \
-			"${VL_LOG_STEP_AT:--}" \
-			"${VL_LOG_STEP_TITLE:-$step_name}" \
+		if [[ "$http_code" != "SKIP" ]]; then
+			_vl_log_should_skip_failed_summary_step "$step_name" && continue
+		fi
+		printf '   - %s | %s\n' \
+			"$step_name" \
 			"$(_vl_log_format_fail_reason "$http_code" "$message")"
 		shown=$((shown + 1))
 	done
@@ -151,45 +193,39 @@ vl_log_print_scenario_failed_details() {
 }
 
 _vl_log_phase_divider() {
-	# 대단계: ASCII '-' 100자 (thin). ui.sh 스타일/색상과 무관하게 고정.
-	local w="${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
-	local s="" i
-	for ((i = 0; i < w; i++)); do s+='-'; done
-	printf '%s\n' "$s"
+	ui_divider thin
 }
 
-# 대단계 사이 구분 (create/delete 공통) — thin + 전체 너비
-vl_log_phase_sep() {
-	echo ""
-	_vl_log_phase_divider
-	echo ""
-}
+# header가 위·아래 thin을 그리므로 no-op (호출부 호환)
+vl_log_phase_sep() { :; }
 
 vl_log_phase_header() {
-	local title="${1:-}"
-	local divider_mode="${2:-divider}"
+	local title="${1:-}" divider_mode="${2:-divider}"
 	export VL_LOG_CURRENT_PHASE_TITLE="$title"
 	echo ""
 	if [[ "${VL_LOG_PHASE_STYLE:-modern}" == "legacy" ]]; then
 		echo "📋 ${title}"
-	else
-		echo "▶ ${title}"
-		[[ "$divider_mode" != "no_divider" ]] && _vl_log_phase_divider
+		return 0
 	fi
+	[[ "$divider_mode" != "no_divider" ]] && _vl_log_phase_divider
+	echo "📦 ${title}"
+	[[ "$divider_mode" != "no_divider" ]] && _vl_log_phase_divider
 }
 
 vl_log_step_open() {
 	local step_name="${1:-}"
 	echo ""
-	echo "📋 ${step_name}"
+	echo "${step_name}"
 	export VL_LOG_STEP_OPEN_DONE="1"
 }
 
 # 대기 메시지 (S03 1-4 패턴의 ⏳ 단계)
+# 다음 블로킹 GET/sleep 전에 한 줄이 보이게 stdout을 flush
 vl_log_wait() {
 	local msg="${1:-}"
 	[[ -n "$msg" ]] || return 0
 	printf '  ⏳ %s\n' "$msg"
+	awk 'BEGIN { fflush(); exit }' </dev/null 2>/dev/null || true
 }
 
 # S03 표준: 📋 + start_step_timer (POST/GET 즉시 실행)
@@ -209,6 +245,7 @@ vl_log_step_open_wait() {
 	if [[ -n "$wait_secs" && "$wait_secs" =~ ^[0-9]+$ && "$wait_secs" -gt 0 ]]; then
 		sleep "$wait_secs"
 	fi
+	[[ -n "$wait_msg" ]] && echo ""
 	start_step_timer "$step_name"
 }
 
@@ -236,10 +273,15 @@ vl_log_step_fail() {
 	if declare -f _vl_log_api_emit_failure_block &>/dev/null; then
 		_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
 	else
-		[[ -n "$http_code" ]] && echo "  📄 실패 결과:" && echo "     HTTP : $http_code"
+		[[ -n "$http_code" ]] && echo "  📄 실패 결과" && echo "     HTTP : $http_code"
 		[[ -n "$VIOLA_FAIL_RAW_MESSAGE" ]] && echo "     message : $VIOLA_FAIL_RAW_MESSAGE"
+		echo ""
 	fi
 	_vl_log_emit_step_fail_line "$step_name"
+}
+
+vl_log_step_skip() {
+	_vl_log_emit_step_skip_line "${1:-}"
 }
 
 # 대단계 요약만 PASS | INT | tcname (vl_log_phase_header 제목 기준)
@@ -253,4 +295,10 @@ vl_log_phase_fail() {
 	unset -v phase_no message
 	echo ""
 	_vl_log_emit_phase_fail_line "${VL_LOG_CURRENT_PHASE_TITLE:-}"
+}
+
+vl_log_phase_skip() {
+	unset -v phase_no message
+	echo ""
+	_vl_log_emit_phase_skip_line "${VL_LOG_CURRENT_PHASE_TITLE:-}"
 }

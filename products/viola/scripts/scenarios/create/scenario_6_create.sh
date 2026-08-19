@@ -649,7 +649,7 @@ scenario_6_service_mesh_create() {
 	scenario_duration=$(end_scenario_timer "$scenario_name")
 
 	echo ""
-	ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+	ui_divider thin
 	echo "✅ 생성된 리소스들:"
 	echo "  - ConfigMap(v1): $CONFIG_1_NAME"
 	echo "  - ConfigMap(v2): $CONFIG_2_NAME"

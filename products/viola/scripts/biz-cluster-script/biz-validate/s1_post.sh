@@ -193,8 +193,8 @@ find_replacement_running_pod() {
   fi
 }
 
-# 1. (BQA-T158) nginx deployment 에 pv, pvc 적용 확인 — AT-VLA-S01-019
-echo "📋 1. (INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인"
+# 1. (BQA-T158) Nginx Deployment에 PV, PVC 적용 확인 — AT-VLA-S01-019
+echo "📋 1. (INT-VLA-012) [AT-VLA-S01-019] Nginx Deployment에 PV, PVC 적용 확인"
 
 PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.items[*].metadata.name}'))
 if [ "${#PODS[@]}" -lt 2 ]; then
@@ -227,10 +227,10 @@ echo "     - $test_txt2"
 echo ""
 
 if [[ "$test_txt1" == "$test_txt2" ]]; then
-  echo "(INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인: PASS"
+  echo "(INT-VLA-012) [AT-VLA-S01-019] Nginx Deployment에 PV, PVC 적용 확인: PASS"
   viola_tc_report_append_post "AT-VLA-S01-019" "PASS" ""
 else
-  echo "(INT-VLA-012) [AT-VLA-S01-019] nginx deployment 에 pv, pvc 적용 확인: FAIL"
+  echo "(INT-VLA-012) [AT-VLA-S01-019] Nginx Deployment에 PV, PVC 적용 확인: FAIL"
   viola_tc_report_append_post "AT-VLA-S01-019" "FAIL" "pv/pvc 공유 파일 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -240,8 +240,8 @@ echo ""
 ui_divider light
 echo ""
 
-# 2. (BQA-T159) nginx deployment 에 secret, configmap 적용 확인 — AT-VLA-S01-020
-echo "2. (INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인"
+# 2. (BQA-T159) Nginx Deployment에 Secret, ConfigMap 적용 확인 — AT-VLA-S01-020
+echo "2. (INT-VLA-013) [AT-VLA-S01-020] Nginx Deployment에 Secret, ConfigMap 적용 확인"
 
 POD_NAME="$POD1"
 
@@ -284,10 +284,10 @@ res_sec_2=$(compare_value "password" "$ACT_PASSWORD" "$PASSWORD_EXPECTED" | tr -
 echo ""
 
 if [[ "$res_cfg_1" == "PASS" && "$res_cfg_2" == "PASS" && "$res_sec_1" == "PASS" && "$res_sec_2" == "PASS" ]]; then
-  echo "(INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인: PASS"
+  echo "(INT-VLA-013) [AT-VLA-S01-020] Nginx Deployment에 Secret, ConfigMap 적용 확인: PASS"
   viola_tc_report_append_post "AT-VLA-S01-020" "PASS" ""
 else
-  echo "(INT-VLA-013) [AT-VLA-S01-020] nginx deployment 에 secret, configmap 적용 확인: FAIL"
+  echo "(INT-VLA-013) [AT-VLA-S01-020] Nginx Deployment에 Secret, ConfigMap 적용 확인: FAIL"
   viola_tc_report_append_post "AT-VLA-S01-020" "FAIL" "configmap/secret pod 환경변수 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -297,11 +297,11 @@ echo ""
 ui_divider light
 echo ""
 
-# 3. (BQA-T160) service  account 접근확인
-# 4. (BQA-T162) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+# 3. (BQA-T160) Service Account 접근확인
+# 4. (BQA-T162) Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인"
 
-echo "3. (INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인"
-echo "4. (INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+echo "3. (INT-VLA-014) [AT-VLA-S01-021] Service Account 접근확인"
+echo "4. (INT-VLA-016) [AT-VLA-S01-023] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인"
 echo ""
 
 SERVICEACCOUNT="${SERVICEACCOUNT_NAME_COMPUTED:-$LABEL_VALUE}"
@@ -316,13 +316,13 @@ echo ">> pods 권한: get=$auth_get, watch=$auth_watch, list=$auth_list"
 echo ""
 
 if [[ "$auth_get" == "yes" && "$auth_watch" == "yes" && "$auth_list" == "yes" ]]; then
-  echo "(INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인 : PASS"
-  echo "(INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-014) [AT-VLA-S01-021] Service Account 접근확인 : PASS"
+  echo "(INT-VLA-016) [AT-VLA-S01-023] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인: PASS"
   viola_tc_report_append_post "AT-VLA-S01-021" "PASS" ""
   viola_tc_report_append_post "AT-VLA-S01-023" "PASS" ""
 else
-  echo "(INT-VLA-014) [AT-VLA-S01-021] service  account 접근확인 : FAIL"
-  echo "(INT-VLA-016) [AT-VLA-S01-023] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-014) [AT-VLA-S01-021] Service Account 접근확인 : FAIL"
+  echo "(INT-VLA-016) [AT-VLA-S01-023] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인: FAIL"
   viola_tc_report_append_post "AT-VLA-S01-021" "FAIL" "sa pod 권한"
   viola_tc_report_append_post "AT-VLA-S01-023" "FAIL" "sa pod 권한"
   echo ""
@@ -333,8 +333,8 @@ echo ""
 ui_divider light
 echo ""
 
-# 5. (BQA-T161) role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인 — AT-VLA-S01-022
-echo "5. (INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인"
+# 5. (BQA-T161) Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인 — AT-VLA-S01-022
+echo "5. (INT-VLA-015) [AT-VLA-S01-022] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인"
 echo ""
 
 auth_get2=$( kubectl auth can-i get deploy --as=system:serviceaccount:$NAMESPACE:$SERVICEACCOUNT --namespace=$NAMESPACE)
@@ -345,10 +345,10 @@ echo ">> service account($SERVICEACCOUNT)가 $NAMESPACE 내의 deployment에 대
 echo ">> deploy 권한: get=$auth_get2, watch=$auth_watch2, list=$auth_list2" #no no no가 나와야함
 echo ""
 if [[ "$auth_get2" == "no" && "$auth_watch2" == "no" && "$auth_list2" == "no" ]]; then
-  echo "(INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: PASS"
+  echo "(INT-VLA-015) [AT-VLA-S01-022] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인: PASS"
   viola_tc_report_append_post "AT-VLA-S01-022" "PASS" ""
 else
-  echo "(INT-VLA-015) [AT-VLA-S01-022] role, role binding 확인 - service account가 가지지 않는 deployment 에 대해서 deployment 조회가 되는지 권한 확인: FAIL"
+  echo "(INT-VLA-015) [AT-VLA-S01-022] Role, Role Binding 확인 - Service Account가 가지지 않는 Deployment에 대해서 Deployment 조회가 되는지 권한 확인: FAIL"
   viola_tc_report_append_post "AT-VLA-S01-022" "FAIL" "deploy 권한 기대와 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -358,8 +358,8 @@ echo ""
 ui_divider light
 echo ""
 
-# 6. (BQA-T163) auto healing 확인 — AT-VLA-S01-024
-echo "6. (INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 "
+# 6. (BQA-T163) Auto Healing 확인 — AT-VLA-S01-024
+echo "6. (INT-VLA-017) [AT-VLA-S01-024] Auto Healing 확인 "
 echo ""
 
 result_1="fail"
@@ -371,7 +371,7 @@ OLD_PODS=($( kubectl get pod -n "$NAMESPACE" -l "$LABEL_FULL" -o jsonpath='{.ite
 OLD_COUNT=${#OLD_PODS[@]}
 if [ "$OLD_COUNT" -lt 2 ]; then
   echo "FAIL: 삭제할 기존 Pod가 2개 미만입니다. (현재: $OLD_COUNT)"
-  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] Auto Healing 확인 : FAIL"
   viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "기존 Pod 2개 미만"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -411,7 +411,7 @@ done
 if [[ "$result_1" != "pass" ]]; then
   echo " 6.1 auto healing 에 의한 새로운 pod 생성 확인: FAIL (Running 상태의 교체 Pod 2개 미발견, 현재: ${REPL_COUNT})"
   echo ""
-  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] Auto Healing 확인 : FAIL"
   viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "새 Running Pod 미발견"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -481,10 +481,10 @@ fi
 
 echo ""
 if [[ "$result_1" == "pass" && "$result_2" == "pass" && "$result_3" == "pass" && "$result_4" == "pass" ]]; then
-  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : PASS"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] Auto Healing 확인 : PASS"
   viola_tc_report_append_post "AT-VLA-S01-024" "PASS" ""
 else
-  echo "(INT-VLA-017) [AT-VLA-S01-024] auto healing 확인 : FAIL"
+  echo "(INT-VLA-017) [AT-VLA-S01-024] Auto Healing 확인 : FAIL"
   viola_tc_report_append_post "AT-VLA-S01-024" "FAIL" "auto healing 부분 실패"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"
@@ -494,8 +494,8 @@ echo ""
 ui_divider light
 echo ""
 
-# 7. (BQA-T167) service account에 cluster role, cluster role binding 적용 확인 — AT-VLA-S01-029
-echo "7. (INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인"
+# 7. (BQA-T167) Service Account에 Cluster Role, Cluster Role Binding 적용 확인 — AT-VLA-S01-029
+echo "7. (INT-VLA-021) [AT-VLA-S01-029] Service Account에 Cluster Role, Cluster Role Binding 적용 확인"
 
 echo " 7.1. 임시 네임스페이스 생성"
 NAMESPACE2="bqa-test-namespace"
@@ -512,10 +512,10 @@ auth_list3=$( kubectl auth can-i list pods --as=system:serviceaccount:$NAMESPACE
 echo ">> pods(@$NAMESPACE2) 권한: get=$auth_get3, watch=$auth_watch3, list=$auth_list3"
 
 if [[ "$auth_get3" == "yes" && "$auth_watch3" == "no" && "$auth_list3" == "yes" ]]; then
-  echo "(INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인: PASS"
+  echo "(INT-VLA-021) [AT-VLA-S01-029] Service Account에 Cluster Role, Cluster Role Binding 적용 확인: PASS"
   viola_tc_report_append_post "AT-VLA-S01-029" "PASS" ""
 else
-  echo "(INT-VLA-021) [AT-VLA-S01-029] service account에 cluster role, cluster role binding 적용 확인: FAIL"
+  echo "(INT-VLA-021) [AT-VLA-S01-029] Service Account에 Cluster Role, Cluster Role Binding 적용 확인: FAIL"
   viola_tc_report_append_post "AT-VLA-S01-029" "FAIL" "다른 ns pod 권한 기대와 불일치"
   echo ""
   echo "❌ scen1. 기본 리소스 생성 및 배포 자동화 Fail"

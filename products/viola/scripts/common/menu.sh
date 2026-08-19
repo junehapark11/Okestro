@@ -214,7 +214,6 @@ _vl_print_test_env_info() {
 _vl_menu_enter_scenario() {
 	local num="$1" title
 	title="$(vl_menu_scenario_title "$num")"
-	scen_header "$title"
 	select_scenario_action "$num" "$title"
 }
 
@@ -305,6 +304,7 @@ select_scenario_action() {
 	local scenario_number="$1" scenario_name="$2" action_choice
 
 	while true; do
+		scen_header "$scenario_name"
 		ui_divider thin
 		echo "👉 실행할 작업을 선택해주세요."
 		ui_divider thin
@@ -323,8 +323,8 @@ select_scenario_action() {
 			continue
 		fi
 		case "$action_choice" in
-			1) run_scenario_create "$scenario_number" "$scenario_name"; break ;;
-			2) run_scenario_delete "$scenario_number" "$scenario_name"; break ;;
+			1) run_scenario_create "$scenario_number" "$scenario_name" ;;
+			2) run_scenario_delete "$scenario_number" "$scenario_name" ;;
 			0) return 0 ;;
 		esac
 	done

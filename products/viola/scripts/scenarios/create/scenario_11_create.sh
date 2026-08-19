@@ -389,28 +389,27 @@ scen11_image_change_stage() {
 
 _s11_print_secret_data() {
   local body="$1"
-  echo "  📥 GET 성공 -> Secret 확인 완료"
-  echo "    🔐 Secret Data:"
+  echo "  📄 GET 결과"
   if command -v jq >/dev/null 2>&1; then
     while IFS=$'\t' read -r skey sval; do
       [[ -z "$skey" || "$skey" == "null" ]] && continue
       local dec
       dec=$(printf '%s' "$sval" | base64 --decode 2>/dev/null || printf '%s' "$sval" | base64 -d 2>/dev/null || true)
       [[ -z "$dec" ]] && dec="(decode 실패)"
-      echo "      ✅ \"$skey\": \"$sval\" (decoded: $dec)"
+      vl_get_kv_line "$skey" "$sval (decoded: $dec)"
     done < <(echo "$body" | jq -r '(.data.data.data // .data.data // {}) | to_entries[] | "\(.key)\t\(.value)"' 2>/dev/null)
   else
-    echo "      (jq 미설치 — Secret Data 상세 생략)"
+    vl_get_kv_line "note" "jq 미설치 — Secret Data 상세 생략"
   fi
 }
 
 _s11_print_configmap_summary() {
   local body="$1"
-  echo "  📥 GET 성공 -> ConfigMap 확인 완료"
+  echo "  📄 GET 결과"
   local cm_name
   cm_name=$(echo "$body" | jq -r '.data.data.metadata.name // .data.metadata.name // "-"' 2>/dev/null)
-  echo "    - metadata.name : $cm_name"
-  echo "    - data keys     : $(echo "$body" | jq -c '(.data.data.data // .data.data // {}) | keys' 2>/dev/null)"
+  vl_get_kv_line "metadata.name" "$cm_name"
+  vl_get_kv_line "data keys" "$(echo "$body" | jq -c '(.data.data.data // .data.data // {}) | keys' 2>/dev/null)"
 }
 
 _s11_print_service_summary() {
@@ -510,7 +509,7 @@ scenario_11_csi_mariadb_create() {
   local scenario_duration=$(end_scenario_timer "$scenario_name")
 
   echo ""
-  ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+  ui_divider thin
   echo "✅ 생성된 리소스들:"
   echo "  - STORAGE_CLASS_NAME    : $STORAGE_CLASS_NAME"
   echo "  - SECRET_NAME           : $SECRET_NAME"
@@ -520,7 +519,7 @@ scenario_11_csi_mariadb_create() {
   echo "  - STATEFULSET_NAME      : $STATEFULSET_NAME"
   echo "  - SQL_CHECK_JOB_NAME    : $SQL_CHECK_JOB_NAME "
   echo ""
-  ui_divider thin "${VL_LOG_PHASE_DIVIDER_WIDTH:-100}"
+  ui_divider thin
 
   print_scenario_result "$scenario_name" "$scenario_duration" "$total_stages" "$major_ok" "$failure_stages"
 

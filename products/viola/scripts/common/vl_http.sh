@@ -273,12 +273,17 @@ viola_api_kv_line() {
     printf '     %-*s : %s\n' "$w" "$label" "$value"
 }
 
-# "🗑️ DELETE 성공:" → "🗑️ DELETE 결과:"
+# "DELETE 성공" → "📄 DELETE 결과" (콜론 없음)
 viola_api_success_block_title() {
     local header_label="${1:-}"
     local title="${header_label%:}"
     title="${title//성공/결과}"
-    printf '%s:' "$title"
+    case "$title" in
+        *DELETE*) printf '%s' "📄 DELETE 결과" ;;
+        *GET*)    printf '%s' "📄 GET 결과" ;;
+        *PUT*)    printf '%s' "📄 PUT 결과" ;;
+        *)        printf '%s' "📄 POST 결과" ;;
+    esac
 }
 
 # 성공 응답 화살표 한 줄 형식 (S02 등 레거시 화면)
@@ -323,7 +328,17 @@ viola_print_api_success_kv() {
         echo "  $block_title"
         viola_api_kv_line "HTTP" "$http_code"
         viola_api_kv_line "resultCode" "$result_code"
-        [[ -n "$resource_name" ]] && viola_api_kv_line "name" "$resource_name"
+        if [[ -z "$resource_name" || "$resource_name" == "null" ]]; then
+            resource_name=$(echo "$response_body" | jq -r '.data.restoreName // .data.name // empty' 2>/dev/null)
+        fi
+        [[ -n "$resource_name" && "$resource_name" != "null" ]] && viola_api_kv_line "name" "$resource_name"
+        local extra_target
+        extra_target=$(echo "$response_body" | jq -r '
+            .data.target
+            | if . == null then empty
+              elif type == "array" then join(", ")
+              else tostring end' 2>/dev/null)
+        [[ -n "$extra_target" && "$extra_target" != "null" ]] && viola_api_kv_line "target" "$extra_target"
         viola_api_kv_line "success" "$success"
         viola_api_kv_line "message" "$message"
     else
@@ -455,41 +470,53 @@ get_bearer_jwt() {
 # =============================================================================
 
 # GET 요청 (상태 코드와 응답 모두 반환) — lib/http.sh 연동, 출력은 create/delete 로그 포맷(HTTP_CODE/TIME/body)
+# VL_HTTP_BASE_URL: v2 등 일시 base. ensure_valid_bearer_token → env.sh 재로드가 DOMAIN을 v1로 되돌리므로 DOMAIN을 바꾸지 않음.
 api_get_with_status() {
     local endpoint="$1" description="$2"
     ensure_valid_bearer_token
     _vl_http_set_base_opts
     _vl_http_set_headers
-    http_request "GET" "$DOMAIN$endpoint" ""
+    local base="${VL_HTTP_BASE_URL:-$DOMAIN}"
+    http_request "GET" "${base}${endpoint}" ""
     echo "HTTP_CODE:${HTTP_STATUS:-}"
     echo "TIME:${HTTP_TIME:-}"
     echo "${HTTP_BODY:-}"
     [[ "${HTTP_STATUS:-}" =~ ^(200|201|202)$ ]] && return 0 || return 1
 }
 
-# DOMAIN(.../v1/k8s) → v2 management API base (.../v2/k8s)
+# DOMAIN(.../v1/k8s) → v2 management API base (.../v2/k8s). /v1/viola 구간은 유지.
 viola_domain_v2() {
-    echo "${DOMAIN/\/v1\/k8s/\/v2\/k8s}"
+    local base="${DOMAIN:-}"
+    if [[ "$base" == */v1/k8s ]]; then
+        echo "${base%/v1/k8s}/v2/k8s"
+    else
+        echo "${base/\/v1\/k8s/\/v2\/k8s}"
+    fi
 }
 
-# v2 base로 GET (상태 코드·본문 반환) — /management/clusters 등
+_vl_http_with_v2_base() {
+    local saved_base="${VL_HTTP_BASE_URL:-}"
+    local rc=0
+    export VL_HTTP_BASE_URL="$(viola_domain_v2)"
+    "$@" || rc=$?
+    if [[ -n "$saved_base" ]]; then
+        export VL_HTTP_BASE_URL="$saved_base"
+    else
+        unset VL_HTTP_BASE_URL
+    fi
+    return "$rc"
+}
+
+# v2 base로 GET (상태 코드·본문 반환) — /management/clusters 등. DOMAIN(v1)은 그대로 둠.
 api_get_v2_with_status() {
     local endpoint="$1" description="$2"
-    local saved_domain="$DOMAIN"
-    export DOMAIN="$(viola_domain_v2)"
-    local resp
-    resp=$(api_get_with_status "$endpoint" "$description")
-    export DOMAIN="$saved_domain"
-    printf '%s' "$resp"
+    _vl_http_with_v2_base api_get_with_status "$endpoint" "$description"
 }
 
 # v2 base로 GET + 결과 파싱·화면 출력
 call_api_get_v2_with_parsing() {
     local endpoint="$1" step_name="$2"
-    local saved_domain="$DOMAIN"
-    export DOMAIN="$(viola_domain_v2)"
-    call_api_get_with_parsing "$endpoint" "$step_name"
-    export DOMAIN="$saved_domain"
+    _vl_http_with_v2_base call_api_get_with_parsing "$endpoint" "$step_name"
 }
 
 # api_get_with_status 등 출력 형식(HTTP_CODE:/TIME:/본문)을 파싱해 전역 변수에 담음.
@@ -722,3 +749,8 @@ call_api_delete_with_parsing() {
         return 1
     fi
 }
+
+# 시나리오가 이 파일을 다시 source 하면 print_api_success가 원본으로 덮임 → 훅 재적용
+if declare -f vl_log_hook_api_printers &>/dev/null; then
+	vl_log_hook_api_printers
+fi

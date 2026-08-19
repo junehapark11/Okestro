@@ -76,13 +76,11 @@ viola_tc_report_finish() {
     [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] || return 0
     declare -F tc_report_write_final >/dev/null 2>&1 || return 0
     if tc_report_write_final; then
-        if [[ -n "${CYAN:-}" && -n "${NC:-}" ]]; then
-            echo -e "\n ${CYAN}📊 TC 리포트 디렉터리: $TC_REPORT_RUN_DIR${NC}"
-            echo -e "${CYAN}   · $(basename "$TC_REPORT_API_CSV") / $(basename "$TC_REPORT_POST_CSV") / $(basename "$TC_REPORT_FINAL_CSV")${NC} \n"
-        else
-            echo ""
-            echo "📊 TC 리포트: ${TC_REPORT_RUN_DIR:-}"
-        fi
+        echo ""
+        echo "📊 TC 리포트 저장 완료"
+        echo "   ${TC_REPORT_RUN_DIR:-}"
+        echo "   · $(basename "${TC_REPORT_API_CSV:-}")  · $(basename "${TC_REPORT_POST_CSV:-}")  · $(basename "${TC_REPORT_FINAL_CSV:-}")"
+        echo ""
     fi
     unset VIOLA_TC_REPORT_ACTIVE
 }
