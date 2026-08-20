@@ -112,6 +112,8 @@ vl_log_handle_api_failure() {
 	fi
 
 	_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE" "$block_title"
+	export VL_LOG_API_FAIL_SUMMARY_DONE="1"
+	[[ "${VL_LOG_OMIT_API_STEP_FAIL:-}" == "1" ]] && return 0
 	if [[ -n "$step_name" ]]; then
 		if declare -f _vl_log_emit_step_fail_line &>/dev/null; then
 			_vl_log_emit_step_fail_line "$step_name"
@@ -119,7 +121,6 @@ vl_log_handle_api_failure() {
 			echo "  ❌ ${step_name}"
 		fi
 	fi
-	export VL_LOG_API_FAIL_SUMMARY_DONE="1"
 }
 
 vl_log_echo_step_line() {

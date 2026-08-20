@@ -326,7 +326,8 @@ print_scenario_result() {
     ui_divider thick
     echo ""
     echo "📈 수행 결과"
-    echo -e "   Total ${step_count}  |  PASS ${success_count}  |  FAIL ${failure_count}  |  SKIP ${skip_disp}"
+    printf '   Total %2d  |  PASS %2d  |  FAIL %2d  |  SKIP %2d\n' \
+        "${step_count:-0}" "${success_count:-0}" "${failure_count:-0}" "${skip_disp:-0}"
     printf '   Duration  : %s\n' "$time_display"
 
     if [[ "${failure_count:-0}" -gt 0 ]]; then

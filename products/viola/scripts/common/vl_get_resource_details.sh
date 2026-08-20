@@ -335,38 +335,35 @@ print_pod_details_simple() {
 	local app_label="$3"
 	local node="$4"
 	local status="$5"
-	local ready_disp="❌ NotReady"
-	if [[ "$status" == "Running" ]]; then
-		ready_disp="✅ Ready"
-	fi
-	echo "  * Pod"
-	echo "    🧩 Name        : ${name:-N/A}"
-	echo "    🌐 Pod IP      : ${ip:-N/A}"
-	echo "    🔖 Label(app)  : ${app_label:--}"
-	echo "    🖥️ Node        : ${node:-N/A}"
-	echo "    🧭 상태        : ${status:-Unknown}"
-	echo "    💡 준비 여부   : ${ready_disp}"
-	vl_get_resource_detail_sep
+	echo "  📄 GET 결과"
+	vl_get_kv_line "name" "${name:-}"
+	vl_get_kv_line "podIP" "${ip:-}"
+	vl_get_kv_line "node" "${node:-}"
+	vl_get_kv_line "label(app)" "${app_label:-}"
+	vl_get_kv_line "status" "${status:-}"
+	echo ""
 }
 
 # Pod JSON을 받아 IP/Label 보강 후 출력하고, 상태를 LAST_POD_STATUS에 기록
 print_pod_details_with_enrichment() {
 	local pod_json="$1"
-	local name ip node status app_label pod_detail pod_detail_body ip_d app_d
+	local name ip node status app_label pod_detail pod_detail_body ip_d app_d node_d
 	name=$(echo "$pod_json" | jq -r '.name // empty' 2>/dev/null)
 	ip=$(echo "$pod_json" | jq -r '.status.podIP // .podIP // .ip // "N/A"' 2>/dev/null)
 	node=$(echo "$pod_json" | jq -r '.nodeName // .spec.nodeName // .node // "N/A"' 2>/dev/null)
 	status=$(echo "$pod_json" | jq -r '.phase // .status // "Unknown"' 2>/dev/null)
 	app_label=$(echo "$pod_json" | jq -r '.labels.app // .metadata.labels.app // (try (.labels[]? | select(test("^app=.*")) | split("=")[1]) catch "") // "-"' 2>/dev/null | head -1)
 
-	if [[ "$ip" == "N/A" || -z "$ip" || "$ip" == "null" || "$app_label" == "-" || -z "$app_label" || "$app_label" == "null" ]]; then
+	if [[ "$ip" == "N/A" || -z "$ip" || "$ip" == "null" || "$app_label" == "-" || -z "$app_label" || "$app_label" == "null" || "$node" == "N/A" || -z "$node" || "$node" == "null" ]]; then
 		pod_detail=$(api_get_with_status "/namespaces/$NAMESPACE/pods/$name" "Pod 상세 조회")
 		parse_api_response "$pod_detail"
 		pod_detail_body="$API_PARSE_RESPONSE_BODY"
 		ip_d=$(echo "$pod_detail_body" | jq -r '.data.data.status.podIP // .data.status.podIP // .value.status.podIP // empty' 2>/dev/null)
 		app_d=$(echo "$pod_detail_body" | jq -r '.data.data.metadata.labels.app // .data.metadata.labels.app // .value.metadata.labels.app // empty' 2>/dev/null)
+		node_d=$(echo "$pod_detail_body" | jq -r '.data.data.spec.nodeName // .data.spec.nodeName // .data.nodeName // .value.spec.nodeName // empty' 2>/dev/null)
 		[[ -n "$ip_d" && "$ip_d" != "null" ]] && ip="$ip_d"
 		[[ -n "$app_d" && "$app_d" != "null" ]] && app_label="$app_d"
+		[[ -n "$node_d" && "$node_d" != "null" ]] && node="$node_d"
 	fi
 
 	print_pod_details_simple "$name" "$ip" "$app_label" "$node" "$status"
