@@ -72,12 +72,18 @@ _vl_log_parse_step_ids() {
 	fi
 }
 
-# 소단계 PASS 식별자 — AT가 있으면 AT만, 없으면 N-M, 둘 다 없으면 step_name
+# 소단계 PASS 식별자 — AT가 있으면 AT 전체(", " 구분), 없으면 N-M, 둘 다 없으면 step_name
 # lookup 함수는 호출하지 않음 (TC 리포트 전역값 보존)
 _vl_log_step_pass_token() {
 	local step_name="${1:-}"
-	if [[ "$step_name" =~ (AT-VLA-[A-Z0-9]+-[0-9]+) ]]; then
-		printf '%s' "${BASH_REMATCH[1]}"
+	local rest="$step_name" ats="" at
+	while [[ "$rest" =~ (AT-VLA-[A-Z0-9]+-[0-9]+) ]]; do
+		at="${BASH_REMATCH[1]}"
+		[[ ", ${ats}," == *", ${at},"* ]] || ats="${ats:+${ats}, }${at}"
+		rest="${rest#*"$at"}"
+	done
+	if [[ -n "$ats" ]]; then
+		printf '%s' "$ats"
 		return 0
 	fi
 	if [[ "$step_name" =~ ^([0-9]+-[0-9]+) ]]; then

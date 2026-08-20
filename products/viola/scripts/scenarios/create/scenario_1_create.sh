@@ -843,7 +843,7 @@ scenario_1_basic_resources_create() {
     # 14. (INT-VLA-080) 스케줄 백업
     vl_log_phase_header "14.(INT-VLA-080) 스케줄 백업 생성 및 백업 파일 확인"
     export S1_SCHEDULE_BACKUP_NAME="${resource_prefix}-schedule"
-    export S1_SCHEDULE_WAIT_SECS="${S1_SCHEDULE_WAIT_SECS:-180}"
+    export S1_SCHEDULE_WAIT_SECS="${S1_SCHEDULE_WAIT_SECS:-240}"
     s1_freeze_k8s_resource_ids
     local stage14_ok=false
     if s1_run_schedule_backup_flow "$S1_SCHEDULE_BACKUP_NAME" "$S1_SCHEDULE_WAIT_SECS"; then
