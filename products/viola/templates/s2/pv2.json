@@ -8,7 +8,7 @@
        },
        "spec":{
           "volumeMode":"Filesystem",
-          "persistentVolumeReclaimPolicy":"Retain",
+          "persistentVolumeReclaimPolicy":"Retain", 
           "capacity":{
              "storage":"$STORAGE_SIZE"
           },

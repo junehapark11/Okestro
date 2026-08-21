@@ -1093,6 +1093,22 @@ check_cronjob_jobs() {
 	_vl_emit_check "$check_success" "$jobs_http_code" "$jobs_response_body"
 }
 
+# PVC 의 PV 이름 — 목록 항목의 필드명이 엔드포인트마다 달라 없을 수 있어, 그때는 단건 GET 으로 조회
+_vl_pvc_volume_name() {
+	local body="$1" pvc_name="$2" step_name="$3" v resp
+	v=$(echo "$body" | jq -r --arg n "$pvc_name" \
+		'.data[] | select(.name==$n) | (.persistentVolume // .volumeName // .spec.volumeName // empty)' 2>/dev/null)
+	if ! _vl_jq_has "$v"; then
+		resp=$(api_get_with_status "/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name" "$step_name")
+		parse_api_response "$resp"
+		v=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r '
+			.data.data.data.spec.volumeName // .data.data.spec.volumeName //
+			.result.data.spec.volumeName // .data.data.persistentVolume //
+			.data.persistentVolume // empty' 2>/dev/null)
+	fi
+	_vl_jq_has "$v" && printf '%s' "$v" || printf '%s' "-"
+}
+
 check_statefulset_pvcs() {
 	local step_name="$1" statefulset_pattern="$2" expected_count="${3:-2}"
 	local pvc_names=""
@@ -1131,7 +1147,7 @@ check_statefulset_pvcs() {
 	local bound_count=0 _idx=1 pvc_name pvc_status pvc_volume pvc_result
 	for pvc_name in "${_pvc_array[@]}"; do
 		pvc_status=$(_vl_data_field "$pvcs_response_body" "$pvc_name" "status" "Unknown")
-		pvc_volume=$(_vl_data_field "$pvcs_response_body" "$pvc_name" "volumeName" "-")
+		pvc_volume=$(_vl_pvc_volume_name "$pvcs_response_body" "$pvc_name" "$step_name")
 		pvc_result="FAIL"
 		if [[ "$pvc_status" == "Bound" ]]; then
 			pvc_result="PASS"

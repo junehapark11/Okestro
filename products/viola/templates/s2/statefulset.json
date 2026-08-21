@@ -21,15 +21,20 @@
                     }
                 },
                 "spec":{
+                    "nodeSelector":{
+                        "kubernetes.io/hostname":"$WORKER_NODE_NAME"
+                    },
                     "containers":[
                         {
                             "name":"$CONTAINER_NAME",
                             "image":"$IMAGE",
-                            "command":[
+                            "command": [
                                 "/bin/sh",
-                                "-c",
-                                "while true; do sleep 30; done"
-                            ],
+                                "-c"
+                              ],
+                              "args": [
+                                "echo \"Hello from $(hostname)\" > $MOUNT_PATH/test.txt && while true; do sleep 30; done"
+                              ],
                             "volumeMounts":[
                                 {
                                     "name":"$STATEFULSET_NAME",

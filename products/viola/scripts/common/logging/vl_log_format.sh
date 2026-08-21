@@ -109,16 +109,21 @@ _vl_log_emit_step_skip_line() {
 	printf '  ⚠️ SKIP | %s\n' "$(_vl_log_step_pass_token "$step_name")"
 }
 
-# 대단계 헤더 제목 → VL_LOG_PHASE_INT, VL_LOG_PHASE_TITLE
+# 대단계 헤더 제목 → VL_LOG_PHASE_INT(첫 번째), VL_LOG_PHASE_INTS(전체), VL_LOG_PHASE_TITLE
 # 예: 1.(INT-VLA-031) nginx deployment 생성  /  6.(INT-VLA-040, INT-VLA-041) networkpolicy …
 _vl_log_parse_phase_title() {
 	local title="${1:-${VL_LOG_CURRENT_PHASE_TITLE:-}}"
 	VL_LOG_PHASE_INT=""
+	VL_LOG_PHASE_INTS=()
 	VL_LOG_PHASE_TITLE=""
 	[[ -n "$title" ]] || return 1
-	if [[ "$title" =~ (INT-VLA-[0-9]{3}) ]]; then
-		VL_LOG_PHASE_INT="${BASH_REMATCH[1]}"
-	fi
+	local rest_int="$title" int
+	while [[ "$rest_int" =~ (INT-VLA-[0-9]{3}) ]]; do
+		int="${BASH_REMATCH[1]}"
+		rest_int="${rest_int#*"$int"}"
+		[[ " ${VL_LOG_PHASE_INTS[*]:-} " == *" $int "* ]] || VL_LOG_PHASE_INTS+=("$int")
+	done
+	[[ ${#VL_LOG_PHASE_INTS[@]} -gt 0 ]] && VL_LOG_PHASE_INT="${VL_LOG_PHASE_INTS[0]}"
 	# N.(INT-…) tcname — sed 로 괄호 블록 제거 (변수 regex + BASH_REMATCH[2] 는 일부 bash 에서 빈 값)
 	if command -v sed >/dev/null 2>&1; then
 		VL_LOG_PHASE_TITLE=$(printf '%s' "$title" | sed -E 's/^[0-9]+\.\([^)]*\)[[:space:]]*//')
@@ -134,10 +139,18 @@ _vl_log_parse_phase_title() {
 	[[ -n "$VL_LOG_PHASE_TITLE" ]] || VL_LOG_PHASE_TITLE="$title"
 }
 
+# INT ID 가 여러 개인 대단계는 ID 마다 한 줄
+_vl_log_emit_phase_int_lines() {
+	local mark="${1:-}" int
+	for int in "${VL_LOG_PHASE_INTS[@]}"; do
+		printf '  %s | %s | %s\n' "$mark" "$int" "${VL_LOG_PHASE_TITLE:-?}"
+	done
+}
+
 _vl_log_emit_phase_pass_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	if [[ -n "$VL_LOG_PHASE_INT" ]]; then
-		printf '  ✅ PASS | %s | %s\n' "$VL_LOG_PHASE_INT" "${VL_LOG_PHASE_TITLE:-?}"
+	if [[ ${#VL_LOG_PHASE_INTS[@]} -gt 0 ]]; then
+		_vl_log_emit_phase_int_lines "✅ PASS"
 	else
 		printf '  ✅ PASS | %s\n' "${VL_LOG_PHASE_TITLE:-?}"
 	fi
@@ -145,13 +158,17 @@ _vl_log_emit_phase_pass_line() {
 
 _vl_log_emit_phase_fail_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	printf '  ❌ FAIL | %s | %s\n' "${VL_LOG_PHASE_INT:--}" "${VL_LOG_PHASE_TITLE:-?}"
+	if [[ ${#VL_LOG_PHASE_INTS[@]} -gt 0 ]]; then
+		_vl_log_emit_phase_int_lines "❌ FAIL"
+	else
+		printf '  ❌ FAIL | - | %s\n' "${VL_LOG_PHASE_TITLE:-?}"
+	fi
 }
 
 _vl_log_emit_phase_skip_line() {
 	_vl_log_parse_phase_title "${1:-}"
-	if [[ -n "$VL_LOG_PHASE_INT" ]]; then
-		printf '  ⚠️ SKIP | %s | %s\n' "$VL_LOG_PHASE_INT" "${VL_LOG_PHASE_TITLE:-?}"
+	if [[ ${#VL_LOG_PHASE_INTS[@]} -gt 0 ]]; then
+		_vl_log_emit_phase_int_lines "⚠️ SKIP"
 	else
 		printf '  ⚠️ SKIP | %s\n' "${VL_LOG_PHASE_TITLE:-?}"
 	fi

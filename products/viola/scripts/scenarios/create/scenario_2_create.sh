@@ -429,6 +429,7 @@ scenario_2_batch_jobs_create() {
 	export DAEMONSET_NAME="$resource_prefix-daemonset"
 	export STATEFULSET_NAME="$resource_prefix-statefulset"
 	export IMAGE="$IMAGE_A"
+	export WORKER_NODE_NAME="$WorkerNodeName"
 
 	local stage_count=9
 	local stage_success_count=0
