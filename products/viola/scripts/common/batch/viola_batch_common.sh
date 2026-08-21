@@ -391,7 +391,7 @@ viola_batch_patch_create_interactive() {
 		9)
 			scenario_9_confirm_helm_prereq() {
 				[[ "${VIOLA_BATCH_S9_HELM_OK:-}" == "1" ]] || return 1
-				echo -e "  ${GREEN:-}✓ Helm · Harbor 사전 확인 완료 (배치 사전 확인)${NC:-}"
+				echo -e "  ${GREEN:-}✅ 사전 확인 완료 (배치 사전 확인)${NC:-}"
 			}
 			scen9_select_storageclass() {
 				unset STORAGE_CLASS_NAME S9_USE_STATIC_PVC
@@ -403,9 +403,6 @@ viola_batch_patch_create_interactive() {
 				fi
 				return 1
 			}
-			viola_batch_read_queue_clear
-			viola_batch_read_queue_push "y"
-			viola_batch_read_wrapper_enable
 			;;
 		10)
 			scenario_10_confirm_gpu_cluster_prereq() {

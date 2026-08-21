@@ -36,8 +36,8 @@ _s3d_fail() {
 
 # GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
 _s3d_one() {
-	local res_label="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local title="${res_label} 삭제"
+	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
+	local title="$tc_title"
 	local step_delete="[${at_id}] ${title}"
 	local api_endpoint check_response check_http_code check_response_body ts msg
 
@@ -105,24 +105,24 @@ scenario_3_network_resources_delete() {
 	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
 	local phase_num=0
-	# label:type:name:AT:INT — 의존성 역순
+	# tc_title:type:name:AT:INT — 의존성 역순
 	local item
 	for item in \
-		"NetworkPolicy(Ingress):NetworkPolicy(Ingress):$NETWORK_POLICY_INGRESS_NAME:AT-VLA-S03-031:INT-VLA-040" \
-		"NetworkPolicy(Egress):NetworkPolicy(Egress):$NETWORK_POLICY_EGRESS_NAME:AT-VLA-S03-032:INT-VLA-041" \
-		"Ingress:Ingress:$INGRESS_NAME:AT-VLA-S03-028:INT-VLA-036" \
-		"Service(NodePort) 1:Service:$SERVICE_1_NAME:AT-VLA-S03-026:INT-VLA-032" \
-		"Service(NodePort) 2:Service:$SERVICE_2_NAME:AT-VLA-S03-026:INT-VLA-032" \
-		"Service(NodePort) 3:Service:$SERVICE_3_NAME:AT-VLA-S03-030:INT-VLA-039" \
-		"Deployment 1:Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S03-025:INT-VLA-031" \
-		"Deployment 2:Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S03-025:INT-VLA-031" \
-		"Deployment 3:Deployment:$DEPLOYMENT_3_NAME:AT-VLA-S03-029:INT-VLA-039" \
-		"TLS Secret:Secret:$SECRET_NAME:AT-VLA-S03-027:INT-VLA-035"
+		"NetworkPolicy(Ingress) 삭제 (DELETE):NetworkPolicy(Ingress):$NETWORK_POLICY_INGRESS_NAME:AT-VLA-S03-031:INT-VLA-040" \
+		"NetworkPolicy(Egress) 삭제 (DELETE):NetworkPolicy(Egress):$NETWORK_POLICY_EGRESS_NAME:AT-VLA-S03-032:INT-VLA-041" \
+		"Ingress 삭제 (DELETE):Ingress:$INGRESS_NAME:AT-VLA-S03-028:INT-VLA-036" \
+		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_1_NAME:AT-VLA-S03-026:INT-VLA-032" \
+		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_2_NAME:AT-VLA-S03-026:INT-VLA-032" \
+		"검증용 Service(NodePort) 삭제 (DELETE):Service:$SERVICE_3_NAME:AT-VLA-S03-030:INT-VLA-039" \
+		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S03-025:INT-VLA-031" \
+		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S03-025:INT-VLA-031" \
+		"검증용 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_3_NAME:AT-VLA-S03-029:INT-VLA-039" \
+		"TLS Secret 삭제 (DELETE):Secret:$SECRET_NAME:AT-VLA-S03-027:INT-VLA-035"
 	do
-		local res_label resource_type resource_name at_id int_id
-		IFS=':' read -r res_label resource_type resource_name at_id int_id <<< "$item"
+		local tc_title resource_type resource_name at_id int_id
+		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
 		((phase_num++))
-		_s3d_one "$res_label" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		_s3d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 	done
 
 	local duration _success=0

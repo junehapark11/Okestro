@@ -138,9 +138,9 @@ scenario_4_autoscaling_delete() {
 	local phase_num=0 item
 	# tc_title:type:name:AT:INT — 의존성 역순 (HPA → CriticalPoint → Deployment)
 	for item in \
-		"HPA 리소스 생성 (DELETE):HorizontalPodAutoscaler:$HPA_NAME:AT-VLA-S04-012:INT-VLA-046" \
-		"임계치 설정 (DELETE):CriticalPoint:$CRITICAL_POINT_NAME:AT-VLA-S04-011:INT-VLA-045" \
-		"HPA 대상 Deployment 생성 (DELETE):Deployment:$DEPLOYMENT_NAME:AT-VLA-S04-013:INT-VLA-047"
+		"HPA 리소스 삭제 (DELETE):HorizontalPodAutoscaler:$HPA_NAME:AT-VLA-S04-012:INT-VLA-046" \
+		"임계치 삭제 (DELETE):CriticalPoint:$CRITICAL_POINT_NAME:AT-VLA-S04-011:INT-VLA-045" \
+		"HPA 대상 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_NAME:AT-VLA-S04-013:INT-VLA-047"
 	do
 		local tc_title resource_type resource_name at_id int_id
 		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"

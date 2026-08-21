@@ -1,62 +1,246 @@
 #!/bin/bash
 # =============================================================================
-# K8s API 자동화 - 시나리오 6: 서비스 메시 구성 및 연결 확인  - 리소스 삭제
+# 시나리오 6: 서비스 메시 구성 및 연결 확인 - 리소스 삭제
 # =============================================================================
 
-# 스크립트 디렉토리 찾기
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$(dirname "$SCRIPT_DIR")/../.." && pwd)"
 
-# 공통 스크립트 로드
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 
-# 템플릿 디렉토리 (all_scenarios_delete에서 source 해도 충돌 없도록 S7_ 유지)
 S6_TEMPLATE_DIR="${S6_TEMPLATE_DIR:-$PROJECT_ROOT/templates/s6}"
-TEMPLATE_DIR="$S6_TEMPLATE_DIR"
+S6_NS_ISTIO_WAIT_SEC="${S6_NS_ISTIO_WAIT_SEC:-3}"
 
-# =============================================================================
-# Namespace Istio 비활성화 (all_scenarios_delete에서도 재사용)
-# =============================================================================
-disable_namespace_istio_injection() {
-	export ISTIO_ENABLED="false"
-	local template_file="$S6_TEMPLATE_DIR/istio.json"
+# -----------------------------------------------------------------------------
+# Namespace Istio 비활성화 (all_scenarios_delete 재사용)
+# -----------------------------------------------------------------------------
+
+_s6d_build_istio_body() {
+	local enabled="${1:-false}"
+	local template_file="$S6_TEMPLATE_DIR/istio.json" body_raw body
 	if [[ ! -f "$template_file" ]]; then
-		echo "  ⚠️ Istio 템플릿 파일을 찾을 수 없습니다: $template_file"
+		echo "  ⚠️ Istio 템플릿 파일을 찾을 수 없습니다: $template_file" >&2
 		return 1
 	fi
-	local body_ns_istio_raw=$(ISTIO_ENABLED="$ISTIO_ENABLED" envsubst < "$template_file")
-	local body_ns_istio="$body_ns_istio_raw"
-	if command -v jq >/dev/null 2>&1 && echo "$body_ns_istio_raw" | jq -e . >/dev/null 2>&1; then
-		body_ns_istio=$(echo "$body_ns_istio_raw" | jq '.istio = ((.istio|tostring|ascii_downcase) == "true")')
+	body_raw=$(ISTIO_ENABLED="$enabled" envsubst < "$template_file")
+	body="$body_raw"
+	if command -v jq >/dev/null 2>&1 && echo "$body_raw" | jq -e . >/dev/null 2>&1; then
+		body=$(echo "$body_raw" | jq '.istio = ((.istio|tostring|ascii_downcase) == "true")')
 	fi
-	if call_api_post_with_parsing "/namespaces/$NAMESPACE/istio-injected" "$body_ns_istio" "Istio Injection 비활성화"; then
-		echo "  ✅ Namespace Istio Injection 비활성화 성공"
-		return 0
+	printf '%s' "$body"
+}
+
+disable_namespace_istio_injection() {
+	local step_name="${1:-Istio Injection 비활성화}" body
+	export ISTIO_ENABLED="false"
+	body=$(_s6d_build_istio_body "false") || return 1
+	call_api_post_with_parsing "/namespaces/$NAMESPACE/istio-injected" "$body" "$step_name"
+}
+
+# -----------------------------------------------------------------------------
+# Step 결과 · API
+# -----------------------------------------------------------------------------
+
+_s6d_line() {
+	local kind="$1" int_id="$2" at_id="$3" title="$4"
+	case "$kind" in
+		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+	esac
+}
+
+_s6d_skip() {
+	local int_id="$1" at_id="$2" title="$3" message="$4"
+	echo "  📄 확인 결과"
+	viola_api_kv_line "message" "$message"
+	echo ""
+	((skip_count++)) || true
+	_s6d_line SKIP "$int_id" "$at_id" "$title"
+}
+
+_s6d_pass() {
+	local step_name="$1" http_code="$2" ts="$3" int_id="$4" at_id="$5" title="$6"
+	record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
+	((success_count++))
+	_s6d_line PASS "$int_id" "$at_id" "$title"
+}
+
+_s6d_fail() {
+	local step_name="$1" http_code="$2" detail="$3" int_id="$4" at_id="$5" title="$6"
+	((failure_count++))
+	record_failure "$step_name" "$http_code" "$detail"
+	if [[ "${VL_LOG_API_FAIL_SUMMARY_DONE:-}" == "1" ]]; then
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
 	else
-		echo "  ⚠️ Namespace Istio Injection 비활성화 실패: HTTP $LAST_FAILURE_HTTP_CODE"
-		[[ -n "$LAST_FAILURE_MESSAGE" ]] && echo "    -> $LAST_FAILURE_MESSAGE"
-		return 1
+		viola_parse_api_failure "$http_code" "${detail:-}"
+		if declare -f _vl_log_api_emit_failure_block &>/dev/null; then
+			_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
+		fi
+	fi
+	_s6d_line FAIL "$int_id" "$at_id" "$title"
+}
+
+_s6d_step_fail() {
+	local step_name="$1" http_code="$2" detail="$3" ts="$4" int_id="$5" at_id="$6" title="$7"
+	record_failure "$step_name" "$http_code" "$detail"
+	record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$detail" "$ts"
+	((failure_count++))
+	unset VL_LOG_API_FAIL_SUMMARY_DONE
+	_s6d_line FAIL "$int_id" "$at_id" "$title"
+}
+
+_s6d_quiet_get() {
+	local endpoint="$1" label="$2"
+	local resp saved_quiet="${VL_API_PRINT_QUIET:-}"
+	VL_API_PRINT_QUIET=1
+	resp=$(api_get_with_status "$endpoint" "$label")
+	parse_api_response "$resp"
+	if [[ -n "$saved_quiet" ]]; then
+		VL_API_PRINT_QUIET="$saved_quiet"
+	else
+		unset VL_API_PRINT_QUIET
+	fi
+	S6D_GET_HTTP="$API_PARSE_HTTP_CODE"
+	S6D_GET_BODY="$API_PARSE_RESPONSE_BODY"
+}
+
+_s6d_empty_dash() {
+	local v="$1"
+	if [[ -n "$v" && "$v" != "null" ]]; then
+		printf '%s' "$v"
+	else
+		printf '-'
 	fi
 }
 
+# GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
+_s6d_one() {
+	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
+	local title="$tc_title"
+	local step_delete="[${at_id}] ${title}"
+	local api_endpoint ts
+
+	((step_count++))
+	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
+	echo ""
+
+	if [[ -z "$resource_name" ]]; then
+		_s6d_skip "$int_id" "$at_id" "$title" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
+		return 0
+	fi
+
+	api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+	if [[ -z "$api_endpoint" ]]; then
+		_s6d_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
+		return 1
+	fi
+
+	export VL_LOG_STEP_OPEN_DONE=1
+	start_step_timer "$step_delete"
+	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+	_s6d_quiet_get "$api_endpoint" "$step_delete"
+
+	if ! api_response_body_success "$S6D_GET_BODY"; then
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		end_step_timer "$step_delete" >/dev/null || true
+		_s6d_skip "$int_id" "$at_id" "$title" "조회된 리소스가 없어 삭제를 건너뜁니다."
+		return 0
+	fi
+
+	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$S6D_GET_HTTP" "" "$ts"
+	export VL_LOG_STEP_OPEN_DONE=1
+	if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
+		((success_count++))
+		_s6d_line PASS "$int_id" "$at_id" "$title"
+		return 0
+	fi
+	((failure_count++))
+	unset VL_LOG_API_FAIL_SUMMARY_DONE
+	_s6d_line FAIL "$int_id" "$at_id" "$title"
+	return 1
+}
+
+# -----------------------------------------------------------------------------
+# Istio 비활성화 · 확인
+# -----------------------------------------------------------------------------
+
+_s6d_istio_disable() {
+	local phase_no="$1"
+	local int_id="INT-VLA-082"
+	local title="Service Mesh 사전 설정 1 - Namespace Istio 비활성화"
+	local step_name="[${int_id}] ${title} (POST)"
+	local display="${title} (POST)" ts
+
+	((step_count++))
+	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
+	echo ""
+	export VL_LOG_STEP_OPEN_DONE=1
+	start_step_timer "$step_name"
+	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+	if disable_namespace_istio_injection "$step_name"; then
+		_s6d_pass "$step_name" "$LAST_HTTP_CODE" "$ts" "$int_id" "-" "$display"
+		return 0
+	fi
+	_s6d_step_fail "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts" "$int_id" "-" "$display"
+	return 1
+}
+
+_s6d_istio_verify() {
+	local phase_no="$1"
+	local int_id="INT-VLA-082"
+	local title="Service Mesh 사전 설정 1 - Namespace Istio 상태 확인"
+	local step_name="[${int_id}] ${title} (GET)"
+	local display="${title} (GET)"
+	local wait_sec="$S6_NS_ISTIO_WAIT_SEC"
+	local ns_name istio_injection istio_injection_lc ts
+
+	((step_count++))
+	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
+	echo "  ⏳ Namespace Istio 상태 확인 대기..."
+	[[ "$wait_sec" =~ ^[0-9]+$ && "$wait_sec" -gt 0 ]] && sleep "$wait_sec"
+	echo ""
+
+	export VL_LOG_STEP_OPEN_DONE=1
+	start_step_timer "$step_name"
+	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+	_s6d_quiet_get "/namespaces/$NAMESPACE" "$step_name"
+
+	ns_name=$(echo "$S6D_GET_BODY" | jq -r '.data.data.metadata.name // .data.metadata.name // .data.name // empty' 2>/dev/null)
+	[[ -z "$ns_name" || "$ns_name" == "null" ]] && ns_name="${NAMESPACE:-}"
+	istio_injection=$(echo "$S6D_GET_BODY" | jq -r '.data.data.metadata.labels["istio-injection"] // .data.metadata.labels["istio-injection"] // empty' 2>/dev/null)
+	istio_injection_lc=$(echo "${istio_injection:-}" | tr '[:upper:]' '[:lower:]')
+	[[ -z "$istio_injection" || "$istio_injection" == "null" ]] && istio_injection="disabled"
+
+	echo "  📄 GET 결과"
+	viola_api_kv_line "namespace" "$(_s6d_empty_dash "$ns_name")"
+	viola_api_kv_line "istioInjection" "$(_s6d_empty_dash "$istio_injection")"
+	echo ""
+
+	if api_response_body_success "$S6D_GET_BODY" && \
+		{ [[ -z "$istio_injection_lc" ]] || [[ "$istio_injection_lc" == "disabled" ]] || [[ "$istio_injection_lc" == "false" ]]; }; then
+		_s6d_pass "$step_name" "$S6D_GET_HTTP" "$ts" "$int_id" "-" "$display"
+		return 0
+	fi
+	_s6d_step_fail "$step_name" "$S6D_GET_HTTP" "Istio injection not disabled: ${istio_injection:-unknown}" \
+		"$ts" "$int_id" "-" "$display"
+	return 1
+}
+
 # =============================================================================
-# 시나리오 6 삭제 본문
+# 시나리오 6 삭제
 # =============================================================================
 
 scenario_6_service_mesh_delete() {
-	local scenario_name="6. 서비스 메시 구성 및 연결 확인  - 리소스 삭제 "
+	local scenario_name="6. 서비스 메시 구성 및 연결 확인 - 리소스 삭제"
 	start_scenario_common "$scenario_name" "scenario_6_delete" "delete"
+	export VL_LOG_OMIT_API_STEP_FAIL=1
 
-	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
-		export TC_REPORT_CONSOLE_ONLY=1
-		unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
-	else
-		unset TC_REPORT_CONSOLE_ONLY
-	fi
+	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
+		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	# 리소스 ID 로드
 	if ! load_resource_ids; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
@@ -64,190 +248,40 @@ scenario_6_service_mesh_delete() {
 
 	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
-	# 공통 변수
-	export NAMESPACE="$NAMESPACE"
-
-	# 로드된 리소스 이름 (create 가 CONFIGMAP_NAME/DEPLOYMENT_NAME 만 쓰던 구 ids.env 는 키가 비어 있음 → 접두사로 보강)
 	if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
 		CONFIG_1_NAME="${CONFIG_1_NAME:-$RESOURCE_PREFIX_NAME-config-v1}"
 		CONFIG_2_NAME="${CONFIG_2_NAME:-$RESOURCE_PREFIX_NAME-config-v2}"
 		DEPLOYMENT_1_NAME="${DEPLOYMENT_1_NAME:-$RESOURCE_PREFIX_NAME-deploy-v1}"
 		DEPLOYMENT_2_NAME="${DEPLOYMENT_2_NAME:-$RESOURCE_PREFIX_NAME-deploy-v2}"
 	fi
-	local config1_name="$CONFIG_1_NAME"
-	local config2_name="$CONFIG_2_NAME"
-	local deploy1_name="$DEPLOYMENT_1_NAME"
-	local deploy2_name="$DEPLOYMENT_2_NAME"
-	local service_name="$SERVICE_NAME"
-	local gateway_name="$GATEWAY_NAME"
-	local vs_name="$VIRTUAL_SERVICE_NAME"
-	local dr_name="$DESTINATION_RULE_NAME"
 
-	# 삭제 순서: VS -> DR -> GW -> SVC -> DEPLOY(2,1) -> CM(2,1) — AT는 s6_auto_mat.tsv DELETE 행과 정합
-	s6_delete_mesh_resource() {
-		local idx="$1" at_suffix="$2" res_label="$3" rtype="$4" name="$5" endpoint="$6" list_endpoint="${7:-}"
-		((step_count++))
+	local phase_num=0 item
+	# tc_title:type:name:AT:INT — 의존성 역순 (VS → DR → GW → SVC → Deployment → ConfigMap)
+	for item in \
+		"Service Mesh - VirtualService 삭제 (DELETE):VirtualService:$VIRTUAL_SERVICE_NAME:AT-VLA-S06-021:INT-VLA-087" \
+		"Service Mesh - 트래픽 정책 삭제 (DELETE):DestinationRule:$DESTINATION_RULE_NAME:AT-VLA-S06-022:INT-VLA-088" \
+		"Service Mesh - Gateway 삭제 (DELETE):Gateway:$GATEWAY_NAME:AT-VLA-S06-020:INT-VLA-086" \
+		"Service Mesh - Service 삭제 (DELETE):Service:$SERVICE_NAME:AT-VLA-S06-019:INT-VLA-085" \
+		"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S06-018:INT-VLA-084" \
+		"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S06-018:INT-VLA-084" \
+		"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_2_NAME:AT-VLA-S06-017:INT-VLA-083" \
+		"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_1_NAME:AT-VLA-S06-017:INT-VLA-083"
+	do
+		local tc_title resource_type resource_name at_id int_id
+		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
+		((phase_num++))
+		_s6d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+	done
 
-		local at_id="" tc_id="" tc_paren="" step_get="" step_delete=""
-		if [[ -n "$at_suffix" ]]; then
-			at_id="AT-VLA-S06-$at_suffix"
-			tc_id=""
-			if viola_tc_lookup_at "$at_id"; then
-				tc_id="$VIOLA_TC_LOOKUP_TC_ID"
-			fi
-			tc_paren=""
-			[[ -n "$tc_id" ]] && tc_paren="(${tc_id}) "
-			step_get="${idx}-1. ${tc_paren}[$at_id] ${res_label} 삭제 전 존재 확인 (GET)"
-			step_delete="${idx}-2. ${tc_paren}[$at_id] ${res_label} 삭제 (DELETE)"
-		else
-			step_get="${idx}-1. ${res_label} 삭제 전 존재 확인 (GET)"
-			step_delete="${idx}-2. ${res_label} 삭제 (DELETE)"
-		fi
+	((phase_num++))
+	_s6d_istio_disable "$phase_num"
+	((phase_num++))
+	_s6d_istio_verify "$phase_num"
 
-		if [[ -z "$name" ]]; then
-			((failure_count++))
-			record_failure "$rtype 삭제" "422" "리소스 이름이 정의되지 않음: $rtype"
-			echo -e "\n ${RED}❌ ${idx}단계 $rtype: 이름이 정의되지 않음${NC}\n"
-			ui_divider thin
-			echo ""
-			return
-		fi
-
-		vl_log_delete_phase_header "$idx" "$res_label"
-
-		local timestamp_get
-		timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-		start_step_timer "$step_get"
-		local exists=false
-		local code="" body="" ok=""
-
-		if [[ -n "$list_endpoint" ]]; then
-			local chk
-			chk=$(api_get_with_status "$list_endpoint" "$step_get")
-			parse_api_response "$chk"
-			code="$API_PARSE_HTTP_CODE"
-			body="$API_PARSE_RESPONSE_BODY"
-			ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-			if [[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]]; then
-				local hit
-				hit=$(echo "$body" | jq -r --arg n "$name" '.data[]? | select(.metadata.name==$n or .name==$n) | "hit"' 2>/dev/null)
-				[[ "$hit" == "hit" ]] && exists=true
-			fi
-		else
-			local chk
-			chk=$(api_get_with_status "$endpoint" "$step_get")
-			parse_api_response "$chk"
-			code="$API_PARSE_HTTP_CODE"
-			body="$API_PARSE_RESPONSE_BODY"
-			ok=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
-			[[ "$code" =~ ^(200|201|202)$ && "$ok" == "true" ]] && exists=true
-		fi
-
-		if [[ "$exists" == true ]]; then
-			vl_log_delete_get_ok "$step_get" "$res_label"
-			record_step_result "$step_get" "true" "$(end_step_timer "$step_get")" "$code" "" "$timestamp_get"
-
-			vl_log_delete_delete_begin "$step_delete"
-			local ts_del
-			ts_del=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-			if call_api_delete_with_parsing "$endpoint" "$step_delete" "$name"; then
-				record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$LAST_HTTP_CODE" "" "$ts_del"
-				((success_count++))
-				vl_log_delete_delete_ok "$step_delete" "$res_label" "$name"
-			else
-				record_failure "$step_delete" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
-				record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$ts_del"
-				((failure_count++))
-				vl_log_delete_delete_fail "$step_delete" "$res_label" "$name"
-			fi
-		else
-			((failure_count++))
-			record_step_result "$step_get" "false" "$(end_step_timer "$step_get")" "$code" "$body" "$timestamp_get"
-			local err_msg
-			err_msg=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
-			[[ -z "$err_msg" || "$err_msg" == "null" ]] && err_msg="$rtype가 존재하지 않음"
-			record_failure "$step_get" "$code" "$err_msg"
-			vl_log_delete_get_fail "$step_get" "$code" "$body" "$rtype" "$name"
-		fi
-    vl_log_phase_sep
-	}
-
-	echo ""
-
-	s6_delete_mesh_resource 1 021 "VirtualService" "VirtualService" "$vs_name" "/namespaces/$NAMESPACE/virtualservices/$vs_name" "/namespaces/$NAMESPACE/virtualservices"
-	s6_delete_mesh_resource 2 022 "DestinationRule" "DestinationRule" "$dr_name" "/namespaces/$NAMESPACE/destinationrules/$dr_name" "/namespaces/$NAMESPACE/destinationrules"
-	s6_delete_mesh_resource 3 020 "Gateway" "Gateway" "$gateway_name" "/namespaces/$NAMESPACE/gateways/$gateway_name" "/namespaces/$NAMESPACE/gateways"
-	s6_delete_mesh_resource 4 019 "Service" "Service" "$service_name" "/namespaces/$NAMESPACE/services/$service_name" ""
-	s6_delete_mesh_resource 5 018 "Deployment(v2)" "Deployment" "$deploy2_name" "/namespaces/$NAMESPACE/deployments/$deploy2_name" ""
-	s6_delete_mesh_resource 6 018 "Deployment(v1)" "Deployment" "$deploy1_name" "/namespaces/$NAMESPACE/deployments/$deploy1_name" ""
-	s6_delete_mesh_resource 7 017 "ConfigMap(v2)" "ConfigMap" "$config2_name" "/namespaces/$NAMESPACE/configmaps/$config2_name" ""
-	s6_delete_mesh_resource 8 017 "ConfigMap(v1)" "ConfigMap" "$config1_name" "/namespaces/$NAMESPACE/configmaps/$config1_name" ""
-
-	# 네임스페이스 Istio 비활성화 (공통 함수 재사용)
-	((step_count++))
-	local step_name="9. Namespace Istio 비활성화 (post)"
-	vl_log_step_begin "$step_name"
-	if disable_namespace_istio_injection; then
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_delete_step_pass "$step_name"
-		((success_count++))
-	else
-		record_failure "$step_name" "${LAST_FAILURE_HTTP_CODE:-}" "$LAST_FAILURE_MESSAGE"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_delete_step_fail "$step_name" "${LAST_FAILURE_HTTP_CODE:-}" "${LAST_FAILURE_MESSAGE:-}"
-		((failure_count++))
-	fi
-    vl_log_phase_sep
-	# 네임스페이스 Istio 상태 확인 (라벨이 false여야 함)
-	((step_count++))
-	step_name="10. Namespace Istio 상태 확인 (get)"
-	vl_log_step_open_wait "$step_name" "Namespace Istio 상태 확인 대기..." 3
-
-	call_api_get_with_parsing "/namespaces/$NAMESPACE" "$step_name"
-	echo ""
-	
-	local chk_code="$API_PARSE_HTTP_CODE"
-	local chk_body="$API_PARSE_RESPONSE_BODY"
-	local chk_ok=$(echo "$chk_body" | jq -r '.success // empty' 2>/dev/null)
-	
-	local ns_name=$(echo "$chk_body" | jq -r '.data.data.metadata.name // .data.metadata.name // .data.name // "-"' 2>/dev/null)
-	local istio_injection=$(echo "$chk_body" | jq -r '.data.data.metadata.labels["istio-injection"] // .data.metadata.labels["istio-injection"] // "-"' 2>/dev/null)
-	local istio_injection_lc=$(echo "${istio_injection:-"-"}" | tr '[:upper:]' '[:lower:]')
-
-	# 표시용: 라벨이 없거나 '-'이면 'disabled'로 표기
-	local istio_injection_display="$istio_injection"
-	if [[ -z "$istio_injection_display" || "$istio_injection_display" == "-" ]]; then
-		istio_injection_display="disabled"
-	fi
-
-	# 라벨이 false 면 성공 처리
-	if [[ "$chk_code" =~ ^(200|201|202)$ && "$chk_ok" == "true" && ( -z "$istio_injection_lc" || "$istio_injection_lc" == "-" || "$istio_injection_lc" == "false" ) ]]; then
-		echo "  ✔ Namespace Istio 비활성화 완료"
-		echo "   >> Namespace:  \"${ns_name:-\"-\"}\""
-		echo "   >> Istio Injection:  \"${istio_injection_display}\""
-		echo ""
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$chk_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_delete_step_pass "$step_name"
-		((success_count++))
-	else
-		echo "  ❌ Namespace Istio 비활성화 실패"
-		echo "   >> Namespace:  \"${ns_name:-\"-\"}\""
-		echo "   >> Istio Injection:  \"${istio_injection_display}\""
-		echo ""
-		record_failure "$step_name" "$chk_code" "$chk_body"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$chk_code" "$chk_body" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-		vl_log_delete_step_fail "$step_name" "$chk_code" "$chk_body"
-		((failure_count++))
-	fi
-    vl_log_phase_sep
-	# 요약 및 종료
-	local scenario_duration=$(end_scenario_timer "$scenario_name")
-
-	print_scenario_result "$scenario_name" "$scenario_duration" "$step_count" "$success_count" "$failure_count"
-
-	unset TC_REPORT_CONSOLE_ONLY
-
-	local _success=0
+	local duration _success=0
+	duration=$(end_scenario_timer "$scenario_name")
+	print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count" "$skip_count"
 	[[ $failure_count -eq 0 ]] && _success=1
+	unset VL_LOG_OMIT_API_STEP_FAIL
 	finish_scenario_with_logging "$scenario_name" "$_success" 1
 }

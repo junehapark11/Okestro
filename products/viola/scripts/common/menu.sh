@@ -162,6 +162,12 @@ _vl_menu_pause_show() {
 	read -r
 }
 
+# 잘못된 입력 안내·프롬프트 줄만 삭제 (메뉴 전체 재그리지 않음)
+_vl_menu_reprompt_clear() {
+	sleep 1
+	printf '\033[1A\033[2K\033[1A\033[2K'
+}
+
 # 솔루션 버전 조회
 _vl_fetch_solution_version_string() {
 	local v=""
@@ -314,14 +320,16 @@ select_scenario_action() {
 		echo -e " ${CYAN}[0]${NC} 뒤로가기"
 		echo ""
 
-		read -rp "Select> " action_choice
-		echo ""
-		action_choice="$(_vl_menu_normalize_input "$action_choice")"
-		if [[ ! "$action_choice" =~ ^[012]$ ]]; then
+		while true; do
+			read -rp "Select> " action_choice
+			action_choice="$(_vl_menu_normalize_input "$action_choice")"
+			if [[ "$action_choice" =~ ^[012]$ ]]; then
+				break
+			fi
 			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 0, 1, 2 중에서 입력해 주세요.${NC}"
-			sleep 1
-			continue
-		fi
+			_vl_menu_reprompt_clear
+		done
+		echo ""
 		case "$action_choice" in
 			1) run_scenario_create "$scenario_number" "$scenario_name" ;;
 			2) run_scenario_delete "$scenario_number" "$scenario_name" ;;
@@ -395,15 +403,17 @@ menu_loop() {
 	local choice _batch_rc _env_menu_back
 	while true; do
 		show_menu
-		read -rp "Select> " choice
-		echo ""
-		choice="$(_vl_menu_normalize_input "$choice")"
-		choice="${choice,,}"
-		if [[ ! "$choice" =~ ^(0|p|r|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
+		while true; do
+			read -rp "Select> " choice
+			choice="$(_vl_menu_normalize_input "$choice")"
+			choice="${choice,,}"
+			if [[ "$choice" =~ ^(0|p|r|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
+				break
+			fi
 			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, r, p, abn, b, 100–103)를 입력해 주세요.${NC}"
-			sleep 1
-			continue
-		fi
+			_vl_menu_reprompt_clear
+		done
+		echo ""
 		case "$choice" in
 			r)
 				if declare -f run_repo_wizard >/dev/null 2>&1; then

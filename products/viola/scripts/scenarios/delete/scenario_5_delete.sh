@@ -47,8 +47,8 @@ _s5d_fail() {
 
 # GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
 _s5d_one() {
-	local res_label="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local title="${res_label} 삭제"
+	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
+	local title="$tc_title"
 	local step_delete="[${at_id}] ${title}"
 	local api_endpoint check_response check_http_code check_response_body ts
 	local saved_quiet="${VL_API_PRINT_QUIET:-}"
@@ -136,19 +136,19 @@ scenario_5_vpa_autoscaling_delete() {
 	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
 	local phase_num=0 item
-	# label:type:name:AT:INT — 의존성 역순 (VPA → Deployment)
+	# tc_title:type:name:AT:INT — 의존성 역순 (VPA → Deployment)
 	for item in \
-		"VPA Auto:VerticalPodAutoscaler:$VPA_AUTO_NAME:AT-VLA-S05-026:INT-VLA-057" \
-		"VPA Initial:VerticalPodAutoscaler:$VPA_INITIAL_NAME:AT-VLA-S05-027:INT-VLA-066" \
-		"VPA Off:VerticalPodAutoscaler:$VPA_OFF_NAME:AT-VLA-S05-029:INT-VLA-071" \
-		"Deployment Auto:Deployment:$DEPLOYMENT_AUTO_NAME:AT-VLA-S05-025:INT-VLA-056" \
-		"Deployment Initial:Deployment:$DEPLOYMENT_INITIAL_NAME:AT-VLA-S05-028:INT-VLA-067" \
-		"Deployment Off:Deployment:$DEPLOYMENT_OFF_NAME:AT-VLA-S05-030:INT-VLA-072"
+		"VPA mode 설정 - Auto - VPA 리소스 삭제 (DELETE):VerticalPodAutoscaler:$VPA_AUTO_NAME:AT-VLA-S05-026:INT-VLA-057" \
+		"VPA mode 설정 - Initial 삭제 (DELETE):VerticalPodAutoscaler:$VPA_INITIAL_NAME:AT-VLA-S05-027:INT-VLA-066" \
+		"VPA mode 설정 - Off 삭제 (DELETE):VerticalPodAutoscaler:$VPA_OFF_NAME:AT-VLA-S05-029:INT-VLA-071" \
+		"VPA mode 설정 - Auto - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_AUTO_NAME:AT-VLA-S05-025:INT-VLA-056" \
+		"VPA mode 설정 - Initial - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_INITIAL_NAME:AT-VLA-S05-028:INT-VLA-067" \
+		"VPA mode 설정 - Off - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_OFF_NAME:AT-VLA-S05-030:INT-VLA-072"
 	do
-		local res_label resource_type resource_name at_id int_id
-		IFS=':' read -r res_label resource_type resource_name at_id int_id <<< "$item"
+		local tc_title resource_type resource_name at_id int_id
+		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
 		((phase_num++))
-		_s5d_one "$res_label" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		_s5d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 	done
 
 	local duration _success=0

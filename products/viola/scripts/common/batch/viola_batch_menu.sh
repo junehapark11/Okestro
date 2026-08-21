@@ -509,33 +509,45 @@ viola_batch_preflight_s9_storageclass() {
 viola_batch_preflight_s9() {
 	echo ""
 	ui_divider thin --color yellow 2>/dev/null || true
-	echo -e "${YELLOW:-}[사전 확인] 시나리오 9 — Helm · Harbor${NC:-}"
-	echo -e "${YELLOW:-} 본 시나리오는 Helm 차트(mariadb)가 Harbor에 등록되어 있어야 합니다.${NC:-}"
-	echo -e "${YELLOW:-} (고객사에 Helm 미도입 시 요구사항에서 Helm을 선택하지 마세요.)${NC:-}"
+	echo -e "${YELLOW:-}[사전 확인] 시나리오 9 - Helm / Harbor${NC:-}"
 	ui_divider thin --color yellow 2>/dev/null || true
 	echo ""
-
-	local _helm_q _push_q
-	echo "  ① Helm 차트(mariadb)가 Harbor에 등록·사용 가능합니까?"
-	read -r -p "      → y/n: " _helm_q </dev/tty || true
-	echo ""
-	echo "  ② Biz-Cluster에서 mariadb docker / helm chart 를 Harbor에 Push 했습니까?"
-	read -r -p "      → y/n: " _push_q </dev/tty || true
+	echo "  ℹ️ MariaDB 배포에 필요한 Harbor 등록 여부를 확인합니다."
+	echo -e "  ${YELLOW:-}(고객사에 Helm 미도입 시 요구사항에서 Helm을 선택하지 마세요.)${NC:-}"
 	echo ""
 
-	if ! viola_batch_is_yes "$_helm_q"; then
-		echo -e "${RED:-}❌ 사전 확인: Helm(Harbor) 사용 가능 여부가 y(또는 yes)여야 합니다.${NC:-}"
-		return 1
-	fi
+	local _push_q="" _push_norm=""
+	while true; do
+		read -r -p "  MariaDB Helm Chart와 이미지를 Harbor에 Push했나요? (y/n): " _push_q </dev/tty || true
+		_push_norm="$(viola_batch_normalize_yn "$_push_q")"
+		if [[ "$_push_norm" == "y" || "$_push_norm" == "yes" || "$_push_norm" == "n" || "$_push_norm" == "no" ]]; then
+			break
+		fi
+		echo -e "${YELLOW:-}  ⚠️ y 또는 n만 입력해 주세요.${NC:-}"
+		sleep 1
+		printf '\033[1A\033[2K\033[1A\033[2K'
+	done
+	echo ""
+
 	if ! viola_batch_is_yes "$_push_q"; then
-		echo -e "${RED:-}❌ 사전 확인: Harbor Push 완료(y) 후 다시 실행하세요.${NC:-}"
+		echo "  ❌ 사전 확인 실패"
+		if declare -f viola_api_kv_line &>/dev/null; then
+			viola_api_kv_line "message" "Harbor Push가 완료되지 않았습니다."
+			viola_api_kv_line "required" "charts/mariadb, library/mariadb"
+			viola_api_kv_line "action" "메뉴 [r] Docker/Helm Push를 수행한 후 다시 실행하세요."
+		else
+			printf '     %-*s : %s\n' 20 "message" "Harbor Push가 완료되지 않았습니다."
+			printf '     %-*s : %s\n' 20 "required" "charts/mariadb, library/mariadb"
+			printf '     %-*s : %s\n' 20 "action" "메뉴 [r] Docker/Helm Push를 수행한 후 다시 실행하세요."
+		fi
+		echo ""
 		return 1
 	fi
 
 	export VIOLA_BATCH_S9_HELM_OK=1
 	export VIOLA_BATCH_S9_HARBOR_PUSH_OK=1
 	export VIOLA_BATCH_S9_PREFLIGHT_DONE=1
-	echo -e "  ${GREEN:-}✓ S09 Helm · Harbor 사전 확인 완료${NC:-}"
+	echo -e "  ${GREEN:-}✅ 사전 확인 완료${NC:-}"
 	echo ""
 
 	if ! viola_batch_preflight_s9_storageclass; then
