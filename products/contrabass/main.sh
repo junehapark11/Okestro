@@ -151,7 +151,7 @@ _cb_contrabass_resource_wizard_step_header() {
   echo ""
   _cb_print_wizard_domain_line
   echo ""
-  echo "📊 진행률: [${n}/5]"
+  echo "📊 진행률: [${n}/7]"
   echo ""
   if declare -F ui_divider &>/dev/null; then
     ui_divider thin
@@ -175,13 +175,16 @@ _cb_contrabass_resource_wizard_step_header() {
   fi
 }
 
-# Prefix 위저드 [5/5]·[2/2] — clear + 헤더 + 가이드
+# Prefix 위저드 [7/7]·[2/2] — clear + 헤더 + 가이드
 _cb_contrabass_wizard_prefix_screen() {
   _cb_contrabass_select_screen
   _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
-  _cb_contrabass_resource_wizard_step_header "5" "리소스 이름 Prefix 설정" \
+  _cb_contrabass_resource_wizard_step_header "7" "리소스 이름 Prefix 설정" \
     --current-value "$(_cb_res_prefix_effective)"
   _cb_print_res_prefix_guides
+  if declare -F _cb_print_selected_resources_summary &>/dev/null; then
+    _cb_print_selected_resources_summary prefix 1
+  fi
 }
 
 _cb_ceph_wizard_prefix_screen() {
@@ -199,7 +202,7 @@ _cb_contrabass_select_screen() {
   print_header
 }
 
-# Contrabass 1/5~5/5 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·이전 단계, 3=API 오류→환경 설정, 4=볼륨타입 없음→프로젝트, 5=환경 설정 허브)
+# Contrabass 1/7~7/7 리소스 선택 위저드 (0=성공, 1=실패, 2=취소·이전 단계, 3=API 오류→환경 설정, 4=볼륨타입 없음→프로젝트, 5=환경 설정 허브)
 _run_contrabass_select_wizard() {
   # 위저드: cb_common(http·env) + 선택 스크립트; _cb_print_selected_resources_summary 는 cb_select_vol_type.inc.sh
   CB_SCRIPT_ROOT="$PROJECT_ROOT/scripts/contrabass"
@@ -216,8 +219,12 @@ _run_contrabass_select_wizard() {
   source "$CB_MENU_DIR/cb_select_image.sh"
   # shellcheck source=/dev/null
   source "$CB_MENU_DIR/cb_select_vol_type.inc.sh"
+  # shellcheck source=/dev/null
+  source "$CB_MENU_DIR/cb_select_az.inc.sh"
+  # shellcheck source=/dev/null
+  source "$CB_MENU_DIR/cb_select_backend.inc.sh"
 
-  local pvr=0 prc=0 img_rc=0 vt_rc=0 prefix_rc=0
+  local pvr=0 prc=0 img_rc=0 vt_rc=0 az_rc=0 bk_rc=0 prefix_rc=0
   while true; do
     _cb_contrabass_select_screen
     _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
@@ -243,9 +250,11 @@ _run_contrabass_select_wizard() {
     echo "→ env.sh에 PROVIDER_ID, PROVIDER_NAME, BF_PROVIDER_ID 반영됨"
     echo ""
 
-    # 볼륨 타입 [b] → 이미지만, Prefix [b] → 볼륨 타입만 (프로젝트부터 재시작 방지)
+    # 스토리지 백엔드 [b] → 가용성 존만, Prefix [b] → 스토리지 백엔드만 (프로젝트부터 재시작 방지)
     local _cb_wizard_skip_project=0
     local _cb_wizard_skip_to_vol_type=0
+    local _cb_wizard_skip_to_az=0
+    local _cb_wizard_skip_to_backend=0
     while true; do
       if [[ $_cb_wizard_skip_project -eq 0 ]]; then
         _cb_contrabass_select_screen
@@ -277,7 +286,7 @@ _run_contrabass_select_wizard() {
         _cb_wizard_skip_project=0
       fi
 
-      if [[ $_cb_wizard_skip_to_vol_type -eq 0 ]]; then
+      if [[ $_cb_wizard_skip_to_vol_type -eq 0 && $_cb_wizard_skip_to_az -eq 0 && $_cb_wizard_skip_to_backend -eq 0 ]]; then
       _cb_contrabass_select_screen
       _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
       _cb_contrabass_resource_wizard_step_header "3" "이미지 선택" --yellow-guides \
@@ -309,13 +318,14 @@ _run_contrabass_select_wizard() {
         _cb_wizard_skip_to_vol_type=0
       fi
 
+      if [[ $_cb_wizard_skip_to_az -eq 0 && $_cb_wizard_skip_to_backend -eq 0 ]]; then
       export SCRIPT_DIR="$PROJECT_ROOT/scripts/contrabass"
       : "${JQ_CMD:=jq}"
 
       _cb_contrabass_select_screen
       _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
       _cb_contrabass_resource_wizard_step_header "4" "볼륨 타입 선택" --yellow-guides \
-        "⚠️ 고객 지정 볼륨 타입을 사용해야 하는 경우에만 선택합니다." \
+        "⚠️ 기존 볼륨 타입을 사용해야 하는 경우에만 선택합니다." \
         "그렇지 않으면 [n] 또는 Enter로 미지정할 수 있습니다." \
         "미지정 시 사전조건에서 생성된 볼륨 타입(QA)이 자동 사용됩니다."
       select_volume_type_for_instances
@@ -354,12 +364,81 @@ _run_contrabass_select_wizard() {
         source "$ENV_FILE"
       fi
       echo ""
+      else
+        _cb_wizard_skip_to_az=0
+      fi
 
-      _cb_prompt_res_prefix_to_env "볼륨 타입 선택으로 돌아가기" "_cb_contrabass_wizard_prefix_screen"
+      if [[ $_cb_wizard_skip_to_backend -eq 0 ]]; then
+      _cb_contrabass_select_screen
+      _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+      _cb_contrabass_resource_wizard_step_header "5" "가용성 존 선택" --yellow-guides \
+        "⚠️ 특정 가용성 존(AZ)을 지정할 수 있습니다." \
+        "기본값 [1] 또는 Enter 선택 시 OpenStack 스케줄러가 자동으로 배치합니다."
+      select_availability_zone_for_instances
+      az_rc=$?
+      if [[ $az_rc -eq 4 ]]; then
+        _cb_wizard_skip_project=1
+        _cb_wizard_skip_to_vol_type=1
+        continue
+      fi
+      if [[ $az_rc -eq 5 || $az_rc -eq 3 ]]; then
+        break 2
+      fi
+      if [[ $az_rc -ne 0 ]]; then
+        echo "❌ 가용성 존 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      if [[ -n "${AVAILABILITY_ZONE:-}" && "$AVAILABILITY_ZONE" != "null" ]]; then
+        _write_env_vars_flush AVAILABILITY_ZONE "$AVAILABILITY_ZONE"
+        echo "→ env.sh에 AVAILABILITY_ZONE 반영됨 ($AVAILABILITY_ZONE)"
+      else
+        _upsert_env_var_in_file "$ENV_FILE" "AVAILABILITY_ZONE" "" "false" || return 1
+        # shellcheck source=/dev/null
+        source "$ENV_FILE"
+      fi
+      echo ""
+      else
+        _cb_wizard_skip_to_backend=0
+      fi
+
+      _cb_contrabass_select_screen
+      _env_setup_breadcrumb_line "CONTRABASS" "테스트 환경" "${CONTRABASS_AUTH_MODE:-}"
+      _cb_contrabass_resource_wizard_step_header "6" "스토리지 백엔드 선택" --yellow-guides \
+        "⚠️ 자동화가 생성하는 QA·Multiattach·QoS 볼륨 타입의 백엔드를 지정합니다." \
+        "백엔드를 지정하지 않으면 볼륨 생성 시 사용 가능한 백엔드에 자동 배치됩니다."
+      select_storage_backend_for_instances
+      bk_rc=$?
+      if [[ $bk_rc -eq 4 ]]; then
+        _cb_wizard_skip_project=1
+        _cb_wizard_skip_to_az=1
+        continue
+      fi
+      if [[ $bk_rc -eq 5 || $bk_rc -eq 3 ]]; then
+        break 2
+      fi
+      if [[ $bk_rc -ne 0 ]]; then
+        echo "❌ 스토리지 백엔드 선택이 필요합니다."
+        read -rp "Press Enter to continue..." _
+        _abort_contrabass_after_token_daemon
+        break 2
+      fi
+      if [[ -n "${STORAGE_BACKEND_NAME:-}" && "$STORAGE_BACKEND_NAME" != "null" ]]; then
+        _write_env_vars_flush STORAGE_BACKEND_NAME "$STORAGE_BACKEND_NAME"
+        echo "→ env.sh에 STORAGE_BACKEND_NAME 반영됨 ($STORAGE_BACKEND_NAME)"
+      else
+        _upsert_env_var_in_file "$ENV_FILE" "STORAGE_BACKEND_NAME" "" "false" || return 1
+        # shellcheck source=/dev/null
+        source "$ENV_FILE"
+      fi
+      echo ""
+
+      _cb_prompt_res_prefix_to_env "스토리지 백엔드 선택으로 돌아가기" "_cb_contrabass_wizard_prefix_screen"
       prefix_rc=$?
       if [[ $prefix_rc -eq 2 ]]; then
         _cb_wizard_skip_project=1
-        _cb_wizard_skip_to_vol_type=1
+        _cb_wizard_skip_to_backend=1
         continue
       fi
       if [[ $prefix_rc -eq 5 ]]; then
@@ -375,13 +454,13 @@ _run_contrabass_select_wizard() {
     break
   done
 
-  if [[ $pvr -eq 2 || ${prc:-0} -eq 5 || ${img_rc:-0} -eq 5 || ${vt_rc:-0} -eq 5 || ${prefix_rc:-0} -eq 5 ]]; then
+  if [[ $pvr -eq 2 || ${prc:-0} -eq 5 || ${img_rc:-0} -eq 5 || ${vt_rc:-0} -eq 5 || ${az_rc:-0} -eq 5 || ${bk_rc:-0} -eq 5 || ${prefix_rc:-0} -eq 5 ]]; then
     return 2
   fi
-  if [[ $pvr -eq 3 || ${prc:-0} -eq 3 || ${img_rc:-0} -eq 3 || ${vt_rc:-0} -eq 3 ]]; then
+  if [[ $pvr -eq 3 || ${prc:-0} -eq 3 || ${img_rc:-0} -eq 3 || ${vt_rc:-0} -eq 3 || ${az_rc:-0} -eq 3 || ${bk_rc:-0} -eq 3 ]]; then
     return 2
   fi
-  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
+  if [[ $pvr -ne 0 || ${prc:-1} -ne 0 || ${img_rc:-1} -ne 0 || ${vt_rc:-1} -ne 0 || ${az_rc:-1} -ne 0 || ${bk_rc:-1} -ne 0 || ${prefix_rc:-0} -ne 0 ]]; then
     return 1
   fi
   return 0

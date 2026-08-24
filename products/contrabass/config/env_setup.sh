@@ -730,14 +730,24 @@ _cb_show_contrabass_resource_summary() {
   local max_label_len=8
   local -a _res_labels=("PROVIDER")
 
-  if [[ "$phase" == "image" || "$phase" == "volume" ]]; then
+  if [[ "$phase" == "image" || "$phase" == "volume_type" || "$phase" == "availability_zone" || \
+        "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]]; then
     _res_labels+=("PROJECT")
   fi
-  if [[ "$phase" == "volume" ]] && [[ -n "${IMAGE_ID:-}" ]]; then
+  if [[ "$phase" == "volume_type" || "$phase" == "availability_zone" || \
+        "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]] && \
+     [[ -n "${IMAGE_ID:-}" ]]; then
     _res_labels+=("IMAGE")
   fi
-  if [[ "$phase" == "volume" && "$with_vol_type" == "1" ]]; then
+  if [[ "$phase" == "availability_zone" || "$phase" == "storage_backend" || \
+        "$phase" == "prefix" || "$phase" == "volume" ]] && [[ "$with_vol_type" == "1" ]]; then
     _res_labels+=("CUSTOMER_VOL_TYPE")
+  fi
+  if [[ "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]]; then
+    _res_labels+=("AVAILABILITY_ZONE")
+  fi
+  if [[ "$phase" == "prefix" || "$phase" == "volume" ]]; then
+    _res_labels+=("STORAGE_BACKEND")
   fi
   if [[ "$phase" == "volume" ]]; then
     _res_labels+=("PREFIX")
@@ -752,17 +762,39 @@ _cb_show_contrabass_resource_summary() {
     echo "📌 선택된 리소스"
   fi
   _cb_echo_resource_line "PROVIDER" "${PROVIDER_NAME:-}" "${PROVIDER_ID:-}" "$pad" "$max_label_len"
-  if [[ "$phase" == "image" || "$phase" == "volume" ]]; then
+  if [[ "$phase" == "image" || "$phase" == "volume_type" || "$phase" == "availability_zone" || \
+        "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]]; then
     _cb_echo_resource_line "PROJECT" "${PROJECT_NAME:-}" "${PROJECT_ID:-}" "$pad" "$max_label_len"
   fi
-  if [[ "$phase" == "volume" ]] && [[ -n "${IMAGE_ID:-}" ]]; then
+  if [[ "$phase" == "volume_type" || "$phase" == "availability_zone" || \
+        "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]] && \
+     [[ -n "${IMAGE_ID:-}" ]]; then
     _cb_echo_resource_line "IMAGE" "${IMAGE_NAME:-}" "${IMAGE_ID}" "$pad" "$max_label_len"
   fi
-  if [[ "$phase" == "volume" && "$with_vol_type" == "1" ]]; then
+  if [[ "$phase" == "availability_zone" || "$phase" == "storage_backend" || \
+        "$phase" == "prefix" || "$phase" == "volume" ]] && [[ "$with_vol_type" == "1" ]]; then
     if [[ -n "${CUSTOMER_VOL_TYPE_ID:-}" && "$CUSTOMER_VOL_TYPE_ID" != "null" ]]; then
       _cb_echo_resource_line "CUSTOMER_VOL_TYPE" "${CUSTOMER_VOL_TYPE_NAME:-}" "${CUSTOMER_VOL_TYPE_ID}" "$pad" "$max_label_len"
     else
       printf '%s• %-*s : (미지정 — 사전조건 QA 볼륨 타입 사용)\n' "$pad" "$max_label_len" "CUSTOMER_VOL_TYPE"
+    fi
+  fi
+  if [[ "$phase" == "storage_backend" || "$phase" == "prefix" || "$phase" == "volume" ]]; then
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "$AVAILABILITY_ZONE" != "null" ]]; then
+      : "${PURPLE:=}" "${NC:=}"
+      printf '%s• %-*s : ' "$pad" "$max_label_len" "AVAILABILITY_ZONE"
+      echo -e "${PURPLE}${AVAILABILITY_ZONE}${NC}"
+    else
+      printf '%s• %-*s : (자동선택 — OpenStack 스케줄러 자동 배치)\n' "$pad" "$max_label_len" "AVAILABILITY_ZONE"
+    fi
+  fi
+  if [[ "$phase" == "prefix" || "$phase" == "volume" ]]; then
+    if [[ -n "${STORAGE_BACKEND_NAME:-}" && "$STORAGE_BACKEND_NAME" != "null" ]]; then
+      : "${PURPLE:=}" "${NC:=}"
+      printf '%s• %-*s : ' "$pad" "$max_label_len" "STORAGE_BACKEND"
+      echo -e "${PURPLE}${STORAGE_BACKEND_NAME}${NC}"
+    else
+      printf '%s• %-*s : (미지정)\n' "$pad" "$max_label_len" "STORAGE_BACKEND"
     fi
   fi
   if [[ "$phase" == "volume" ]]; then
@@ -1355,7 +1387,7 @@ _show_current_env_contrabass_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE PREFIX; do
+  for _lbl in PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE AVAILABILITY_ZONE STORAGE_BACKEND PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1382,6 +1414,8 @@ _show_current_env_contrabass_tiered() {
     _show_env_resource_name_line "$max_var_len" "PROJECT" "${PROJECT_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "IMAGE" "${IMAGE_NAME:-}"
     _show_env_resource_name_line "$max_var_len" "CUSTOMER_VOL_TYPE" "${CUSTOMER_VOL_TYPE_NAME:-}"
+    _show_env_resource_name_line "$max_var_len" "AVAILABILITY_ZONE" "${AVAILABILITY_ZONE:-자동선택}"
+    _show_env_resource_name_line "$max_var_len" "STORAGE_BACKEND" "${STORAGE_BACKEND_NAME:-미지정}"
     _show_env_resource_name_line "$max_var_len" "PREFIX" "$(_cb_res_prefix_effective)"
   )
 }

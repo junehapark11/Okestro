@@ -53,6 +53,9 @@ _CB_VT_INC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _CB_VT_OK_SLEEP=1.5
 # shellcheck source=/dev/null
 source "$_CB_VT_INC_DIR/cb_select_http.inc.sh"
+_CB_VT_COMMON_DIR="$(cd "$_CB_VT_INC_DIR/../../common" && pwd)"
+# shellcheck source=/dev/null
+source "$_CB_VT_COMMON_DIR/cb_storage_backend.inc.sh"
 
 # env.sh 재로드 (위저드 PROVIDER/PROJECT 유지)
 _cb_select_vt_maybe_reload_env() {
@@ -65,18 +68,6 @@ _cb_select_vt_maybe_reload_env() {
   source "$envf"
   [[ -n "$_sp" ]] && export PROVIDER_ID="$_sp"
   [[ -n "$_sj" ]] && export PROJECT_ID="$_sj"
-}
-
-# API 본문에서 볼륨 타입 배열 JSON 추출
-_cb_vt_extract_arr_json() {
-  echo "$1" | $JQ_CMD -c '
-    if (.data | type == "array") then .data
-    elif (.data.volumeTypes | type == "array") then .data.volumeTypes
-    elif (.data.list | type == "array") then .data.list
-    elif (.data.volumeType != null) then [.data.volumeType]
-    elif (.content | type == "array") then .content
-    else [] end
-  ' 2>/dev/null
 }
 
 # CUSTOMER_VOL_TYPE_* 비우고 QA 사용 안내
@@ -123,22 +114,21 @@ _cb_vt_prompt_empty_list() {
 
 # 볼륨 타입 선택 (0 성공, 1 실패, 2→이미지, 3→환경, 4→프로젝트, 5→환경)
 select_volume_type_for_instances() {
-  local vt_resp arr_json sorted_json count
+  local arr_json sorted_json count
   local -a vt_ids=()
   local -a vt_names=()
   local vt_cookie
-  local last_http_body="" _vt_api_fail_resp="" _vt_curl_fail=""
 
   # 배치: env 볼륨 타입만 검증
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]]; then
     if [[ -n "${CUSTOMER_VOL_TYPE_ID:-}" && "$CUSTOMER_VOL_TYPE_ID" != "null" ]]; then
       export CUSTOMER_VOL_TYPE_NAME="${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID}"
-      echo "[BATCH] CUSTOMER_VOL_TYPE_ID: 지정됨 (고객 볼륨 타입 사용)"
+      echo "[BATCH] 선택한 볼륨 타입: 지정됨"
       echo "        ${CUSTOMER_VOL_TYPE_NAME:-$CUSTOMER_VOL_TYPE_ID} ($CUSTOMER_VOL_TYPE_ID)"
       return 0
     fi
     if [[ -n "${QA_VOLUME_TYPE_ID:-}" && "$QA_VOLUME_TYPE_ID" != "null" ]]; then
-      echo "[BATCH] CUSTOMER_VOL_TYPE_ID: 미지정 (사전조건(QA) 볼륨 타입 사용)"
+      echo "[BATCH] 선택한 볼륨 타입: 미지정 (사전조건 QA 볼륨 타입 사용)"
       echo "        ${QA_VOLUME_TYPE_NAME:-$QA_VOLUME_TYPE_ID} ($QA_VOLUME_TYPE_ID)"
       return 0
     fi
@@ -162,65 +152,22 @@ select_volume_type_for_instances() {
   : "${BLUE:=}" "${CYAN:=}" "${NC:=}"
 
   if [[ "${CB_VT_SHOW_RESOURCE_SUMMARY:-1}" == "1" ]]; then
-    _cb_print_selected_resources_summary volume
+    _cb_print_selected_resources_summary volume_type
   fi
 
-  # volume-type API URL 순회
-  arr_json=""
-  for list_url in \
-    "${DOMAIN%/}/block-storage/volumes/volume-type?size=2000&page=0" \
-    "${DOMAIN%/}/block-storage/volumes/volume-type?projectId=${PROJECT_ID}&size=2000&page=0" \
-    "${DOMAIN%/}/block-storage/volumes/volume-type"
-  do
-    if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-      vt_resp=$(curl -ks -w "\n%{http_code}" -X GET "$list_url" \
-        -H "Content-Type: application/json" \
-        -H "Authorization: Bearer $ACCESS_TOKEN" \
-        -H "X-Project-Id: ${PROJECT_ID:-}" \
-        -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
-    else
-      vt_resp=$(curl -ks -w "\n%{http_code}" -X GET "$list_url" \
-        -H "Content-Type: application/json" \
-        -H "Cookie: $vt_cookie" \
-        -H "X-Project-Id: ${PROJECT_ID:-}" \
-        -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
+  if ! cb_storage_volume_types_fetch; then
+    if [[ "${CB_STORAGE_BACKEND_LOOKUP_HTTP:-}" =~ ^2[0-9][0-9]$ ]]; then
+      echo ""
+      echo "❌ Volume Type API 응답에서 목록을 해석할 수 없습니다."
+      echo ""
+      _cb_vt_read_prompt "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
+      return 3
     fi
-    if echo "$vt_resp" | grep -q "curl:"; then
-      _vt_curl_fail="$vt_resp"
-      continue
-    fi
-    local http_code="${vt_resp##*$'\n'}"
-    # 401/403 → return 3
-    if [[ "$http_code" == "401" || "$http_code" == "403" ]]; then
-      _cb_select_check_api_response vt_resp "$JQ_CMD" || return $?
-    fi
-    if [[ "$http_code" != "200" && "$http_code" != "201" ]]; then
-      _vt_api_fail_resp="$vt_resp"
-      continue
-    fi
-    vt_resp=$(echo "$vt_resp" | sed '$d')
-    last_http_body="$vt_resp"
-    arr_json=$(_cb_vt_extract_arr_json "$vt_resp")
-    count=$(echo "$arr_json" | $JQ_CMD 'length' 2>/dev/null || echo "0")
-    if [[ -n "$count" && "$count" != "0" && "$arr_json" != "[]" && "$arr_json" != "null" ]]; then
-      break
-    fi
-  done
-
-  # API 전부 실패 시 오류 처리·return 3
-  if [[ -z "$last_http_body" ]]; then
-    if [[ -n "$_vt_api_fail_resp" ]]; then
-      _cb_select_check_api_response _vt_api_fail_resp "$JQ_CMD" || return $?
-    fi
-    if [[ -n "$_vt_curl_fail" ]]; then
-      _cb_select_check_api_response _vt_curl_fail "$JQ_CMD" || return $?
-    fi
-    echo ""
-    echo "❌ API 호출에 실패했습니다."
-    echo ""
-    read -rp "Enter를 누르면 환경 설정 메뉴로 돌아갑니다... " _
+    local api_resp="${CB_STORAGE_BACKEND_LOOKUP_RESPONSE:-}"$'\n'"${CB_STORAGE_BACKEND_LOOKUP_HTTP:-000}"
+    _cb_select_check_api_response api_resp "$JQ_CMD" || return $?
     return 3
   fi
+  arr_json="$CB_STORAGE_VOLUME_TYPES_JSON"
 
   # 이름 정렬·id/name 배열 구성
   [[ -z "$arr_json" || "$arr_json" == "null" ]] && arr_json='[]'
@@ -285,7 +232,7 @@ select_volume_type_for_instances() {
         ;;
       m|M)
         while true; do
-          read -rp "✏️  CUSTOMER_VOL_TYPE_ID (b: 취소) > " manual_id
+          read -rp "✏️  볼륨 타입 ID (b: 취소) > " manual_id
           case "$manual_id" in
             b|B)
               printf '\033[2A\033[J'
@@ -297,7 +244,7 @@ select_volume_type_for_instances() {
             return 0
           fi
           if ! is_valid_contrabass_resource_id "$manual_id"; then
-            echo "❌ CUSTOMER_VOL_TYPE_ID 형식이 올바르지 않습니다."
+            echo "❌ 볼륨 타입 ID 형식이 올바르지 않습니다."
             echo "   UUID 형식으로 입력하세요. (예: c135efc5-9ec4-44ad-9a8f-aa659e9c371e)"
             sleep 1.5
             printf '\033[3A\033[J'
