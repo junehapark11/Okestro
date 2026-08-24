@@ -284,7 +284,7 @@ upload_contrabass_image() {
         "diskFormat": "'"$UPLOAD_IMAGE_DISK_FORMAT"'",
         "os": "'"${UPLOAD_IMAGE_OS:-Ubuntu}"'",
         "osVersion": "0",
-        "minDisk": 5,
+        "minDisk": 0,
         "minRam": 0,
         "visibility": "public",
         "protected": false,
