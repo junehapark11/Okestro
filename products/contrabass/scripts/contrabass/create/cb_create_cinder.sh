@@ -20,6 +20,8 @@ else
 fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
+# shellcheck source=/dev/null
+source "$CB_COMMON_DIR/cb_storage_backend.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -260,6 +262,60 @@ create_cinder_resources() {
     esac
   }
 
+  _cb_az_json_pair() {
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      printf '"availabilityZone": "%s",' "$AVAILABILITY_ZONE"
+    fi
+  }
+
+  local _CB_CINDER_BACKEND_VALIDATED=0
+  _cinder_require_selected_backend() {
+    local backend_rc
+    [[ -z "${STORAGE_BACKEND_NAME:-}" || "${STORAGE_BACKEND_NAME}" == "null" ]] && return 0
+    [[ "$_CB_CINDER_BACKEND_VALIDATED" == "1" ]] && return 0
+    cb_storage_backend_exists "$STORAGE_BACKEND_NAME"
+    backend_rc=$?
+    case "$backend_rc" in
+      0)
+        _CB_CINDER_BACKEND_VALIDATED=1
+        return 0
+        ;;
+      1)
+        cb_step_fail_validate_here \
+          "Message" "선택한 스토리지 백엔드가 현재 스토리지 백엔드 목록에 없습니다: $STORAGE_BACKEND_NAME" \
+          "Action" "환경 설정에서 현재 존재하는 스토리지 백엔드를 다시 선택하세요."
+        ;;
+      *)
+        cb_step_fail_validate_here \
+          "Message" "스토리지 백엔드 목록 조회에 실패했습니다. (HTTP: ${CB_STORAGE_BACKEND_LOOKUP_HTTP:-?})" \
+          "Action" "인증 상태와 Volume Type 조회 API를 확인하세요."
+        ;;
+    esac
+    return 1
+  }
+
+  _cinder_verify_created_volume_type_backend() {
+    local volume_type_id="$1" backend_rc
+    [[ -z "${STORAGE_BACKEND_NAME:-}" || "${STORAGE_BACKEND_NAME}" == "null" ]] && return 0
+    cb_storage_backend_verify_volume_type "$volume_type_id" "$STORAGE_BACKEND_NAME"
+    backend_rc=$?
+    case "$backend_rc" in
+      0) return 0 ;;
+      1)
+        cb_step_fail_validate_here \
+          "Message" "Volume Type 백엔드 반영 불일치" \
+          "Expected" "$STORAGE_BACKEND_NAME" \
+          "Actual" "${CB_STORAGE_BACKEND_OBSERVED:-없음}"
+        ;;
+      *)
+        cb_step_fail_validate_here \
+          "Message" "생성된 Volume Type의 백엔드 확인에 실패했습니다." \
+          "HTTP" "${CB_STORAGE_BACKEND_LOOKUP_HTTP:-?}"
+        ;;
+    esac
+    return 1
+  }
+
   # 이미지 부트 DHCP 인스턴스 생성(POST) (5=configDrive, 6=osSchedulerHints 여부)
   _cinder_post_dhcp_server() {
     local id_var="$1" name_var="$2" req_name="$3" curl_label="$4"
@@ -272,6 +328,7 @@ create_cinder_resources() {
 
     cb_step_safe_curl_into resp "$curl_label" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$req_name"'",
         "description": "",
         "imageRef": "'"$IMAGE_ID"'",
@@ -340,7 +397,6 @@ create_cinder_resources() {
         "name": "'"$vol_name"'",
         "description": "",
         "ownerProjectId": "'"$PROJECT_ID"'",
-        "availabilityZone": "nova",
         "size": 10,
         "volumeTypeId": "'"$VOLUME_TYPE_ID"'"
       }
@@ -371,17 +427,27 @@ create_cinder_resources() {
 
   # INT-CON-038 — 공유 가능 볼륨 타입 생성
   create_cinder_shared_volume_type() {
-    local resp rc msg
-    cb_step_safe_curl_into resp "Cinder용 공유 가능 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
-      "volumeType": {
-        "name": "'"$CINDER_VOLUME_TYPE_NAME"'",
-        "description": "test",
-        "osVolumeTypeAccessIsPublic": true,
-        "extraSpecs": {
-          "multiattach": "<is> True"
+    local resp rc msg request_body
+    _cinder_require_selected_backend || return 1
+
+    request_body=$("${JQ_CMD:-jq}" -n \
+      --arg name "$CINDER_VOLUME_TYPE_NAME" \
+      --arg backend "${STORAGE_BACKEND_NAME:-}" '
+      {
+        volumeType: {
+          name: $name,
+          description: "test",
+          osVolumeTypeAccessIsPublic: true,
+          extraSpecs: ({multiattach: "<is> True"} +
+            (if $backend == "" then {} else {volume_backend_name: $backend} end))
         }
       }
-    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+    ') || {
+      cb_step_fail_validate_here "Message" "공유 가능 Volume Type 요청 JSON 생성 실패"
+      return 1
+    }
+
+    cb_step_safe_curl_into resp "Cinder용 공유 가능 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d "$request_body" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
@@ -400,11 +466,14 @@ create_cinder_resources() {
     fi
     CINDER_VOLUME_TYPE_ID="$volume_type_id"
     CINDER_VOLUME_TYPE_NAME="$volume_type_name"
+    _cb_cinder_append_ids_exports CINDER_VOLUME_TYPE_ID CINDER_VOLUME_TYPE_NAME
+
+    _cinder_verify_created_volume_type_backend "$CINDER_VOLUME_TYPE_ID" || return 1
 
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$CINDER_VOLUME_TYPE_NAME" "ID" "$volume_type_id" "multiattach" "${multiattach:-?}"
-    _cb_cinder_append_ids_exports CINDER_VOLUME_TYPE_ID CINDER_VOLUME_TYPE_NAME
+      "Name" "$CINDER_VOLUME_TYPE_NAME" "ID" "$volume_type_id" "multiattach" "${multiattach:-?}" \
+      "Storage Backend" "${STORAGE_BACKEND_NAME:-미지정}"
     return 0
   }
 
@@ -849,6 +918,7 @@ create_cinder_resources() {
     local resp rc msg
     cb_step_safe_curl_into resp "볼륨 스냅샷 기반 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$CINDER_VOL_SNAP_INSTANCE_NAME"'",
         "description": "",
         "flavorRef": "'"$FLAVOR_ID"'",
@@ -982,15 +1052,26 @@ create_cinder_resources() {
 
   # INT-CON-041 — QoS 볼륨 타입 생성
   create_cinder_qos_volume_type() {
-    local resp rc msg
-    cb_step_safe_curl_into resp "Cinder용 QoS 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
-      "volumeType": {
-        "name": "'"$CINDER_QOS_VOLUME_TYPE_NAME"'",
-        "description": "",
-        "osVolumeTypeAccessIsPublic": true,
-        "extraSpecs": {}
+    local resp rc msg request_body
+    _cinder_require_selected_backend || return 1
+
+    request_body=$("${JQ_CMD:-jq}" -n \
+      --arg name "$CINDER_QOS_VOLUME_TYPE_NAME" \
+      --arg backend "${STORAGE_BACKEND_NAME:-}" '
+      {
+        volumeType: {
+          name: $name,
+          description: "",
+          osVolumeTypeAccessIsPublic: true,
+          extraSpecs: (if $backend == "" then {} else {volume_backend_name: $backend} end)
+        }
       }
-    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+    ') || {
+      cb_step_fail_validate_here "Message" "QoS Volume Type 요청 JSON 생성 실패"
+      return 1
+    }
+
+    cb_step_safe_curl_into resp "Cinder용 QoS 볼륨 타입 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d "$request_body" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
@@ -1008,11 +1089,14 @@ create_cinder_resources() {
     fi
     CINDER_QOS_VOLUME_TYPE_ID="$volume_type_id"
     CINDER_QOS_VOLUME_TYPE_NAME="$volume_type_name"
+    _cb_cinder_append_ids_exports CINDER_QOS_VOLUME_TYPE_ID CINDER_QOS_VOLUME_TYPE_NAME
+
+    _cinder_verify_created_volume_type_backend "$CINDER_QOS_VOLUME_TYPE_ID" || return 1
 
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "${CINDER_QOS_VOLUME_TYPE_NAME:-}" "ID" "$volume_type_id"
-    _cb_cinder_append_ids_exports CINDER_QOS_VOLUME_TYPE_ID CINDER_QOS_VOLUME_TYPE_NAME
+      "Name" "${CINDER_QOS_VOLUME_TYPE_NAME:-}" "ID" "$volume_type_id" \
+      "Storage Backend" "${STORAGE_BACKEND_NAME:-미지정}"
     return 0
   }
 
@@ -1382,6 +1466,7 @@ create_cinder_resources() {
     local resp rc msg server_id server_name
     cb_step_safe_curl_into resp "볼륨 업로드 이미지로 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$CINDER_INSTANCE_FROM_VOL_IMAGE_NAME"'",
         "description": "",
         "imageRef": "'"$CINDER_VOLUME_UPLOAD_IMAGE_ID"'",

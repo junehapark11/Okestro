@@ -85,6 +85,12 @@ create_barbican_resources() {
       "$@"
   }
 
+  _cb_az_json_pair() {
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      printf '"availabilityZone": "%s",' "$AVAILABILITY_ZONE"
+    fi
+  }
+
   # DHCP 인스턴스 POST → id/name 설정 · ids append
   _barbican_post_dhcp_server() {
     local id_var="$1" name_var="$2" id_fail_msg="$3"
@@ -94,6 +100,7 @@ create_barbican_resources() {
 
     cb_step_safe_curl_into resp "${CB_TRY_STEP_TITLE:-server create}" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$req_name"'",
         "imageRef": "'"$IMAGE_ID"'",
         "flavorRef": "'"$FLAVOR_ID"'",

@@ -19,6 +19,8 @@ else
   unset -v _CB_LIB_UI
 fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
+# shellcheck source=/dev/null
+source "$CB_COMMON_DIR/cb_storage_backend.inc.sh"
 
 CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
 # shellcheck source=/dev/null
@@ -84,17 +86,45 @@ create_preconditions() {
   create_volume_type() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
     local title="${CB_TRY_STEP_TITLE:-Volume Type 생성}"
-    local resp rc msg
-    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d '{
-      "volumeType": {
-        "name":"'"$QA_VOLUME_TYPE_NAME"'",
-        "description":"test",
-        "osVolumeTypeAccessIsPublic":true,
-        "extraSpecs": {
-          "multiattach": "<is> True"
+    local resp rc msg request_body backend_rc
+    if [[ -n "${STORAGE_BACKEND_NAME:-}" && "${STORAGE_BACKEND_NAME}" != "null" ]]; then
+      cb_storage_backend_exists "$STORAGE_BACKEND_NAME"
+      backend_rc=$?
+      case "$backend_rc" in
+        0) ;;
+        1)
+          cb_step_fail_validate_here \
+            "Message" "선택한 스토리지 백엔드가 현재 스토리지 백엔드 목록에 없습니다: $STORAGE_BACKEND_NAME" \
+            "Action" "환경 설정에서 현재 존재하는 스토리지 백엔드를 다시 선택하세요."
+          return 1
+          ;;
+        *)
+          cb_step_fail_validate_here \
+            "Message" "스토리지 백엔드 목록 조회에 실패했습니다. (HTTP: ${CB_STORAGE_BACKEND_LOOKUP_HTTP:-?})" \
+            "Action" "인증 상태와 Volume Type 조회 API를 확인하세요."
+          return 1
+          ;;
+      esac
+    fi
+
+    request_body=$("${JQ_CMD:-jq}" -n \
+      --arg name "$QA_VOLUME_TYPE_NAME" \
+      --arg backend "${STORAGE_BACKEND_NAME:-}" '
+      {
+        volumeType: {
+          name: $name,
+          description: "test",
+          osVolumeTypeAccessIsPublic: true,
+          extraSpecs: ({multiattach: "<is> True"} +
+            (if $backend == "" then {} else {volume_backend_name: $backend} end))
         }
       }
-    }'; then
+    ') || {
+      cb_step_fail_validate_here "Message" "Volume Type 요청 JSON 생성 실패"
+      return 1
+    }
+
+    if ! cb_step_safe_curl_into resp "$title" "${CURL_OPTS[@]}" -X POST "$DOMAIN/block-storage/volumes/volume-type" -d "$request_body"; then
       cb_step_fail_after_safe_curl "$resp"
       return 1
     fi
@@ -110,9 +140,30 @@ create_preconditions() {
       cb_step_fail_validate "$tc" "$title" "응답에서 Volume Type ID를 찾을 수 없습니다" "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "returnCode: ${rc:-200}"
       return 1
     fi
-    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "Name" "$QA_VOLUME_TYPE_NAME" "ID" "$QA_VOLUME_TYPE_ID"
     _cb_prec_append_ids_exports QA_VOLUME_TYPE_ID QA_VOLUME_TYPE_NAME
+    if [[ -n "${STORAGE_BACKEND_NAME:-}" && "${STORAGE_BACKEND_NAME}" != "null" ]]; then
+      cb_storage_backend_verify_volume_type "$QA_VOLUME_TYPE_ID" "$STORAGE_BACKEND_NAME"
+      backend_rc=$?
+      case "$backend_rc" in
+        0) ;;
+        1)
+          cb_step_fail_validate_here \
+            "Message" "Volume Type 백엔드 반영 불일치" \
+            "Expected" "$STORAGE_BACKEND_NAME" \
+            "Actual" "${CB_STORAGE_BACKEND_OBSERVED:-없음}"
+          return 1
+          ;;
+        *)
+          cb_step_fail_validate_here \
+            "Message" "생성된 Volume Type의 백엔드 확인에 실패했습니다." \
+            "HTTP" "${CB_STORAGE_BACKEND_LOOKUP_HTTP:-?}"
+          return 1
+          ;;
+      esac
+    fi
+    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$QA_VOLUME_TYPE_NAME" "ID" "$QA_VOLUME_TYPE_ID" \
+      "Storage Backend" "${STORAGE_BACKEND_NAME:-미지정}"
     return 0
   }
 
@@ -721,7 +772,6 @@ create_preconditions() {
       "group": {
         "name": "'"$VOLUME_GROUP_NAME"'",
         "description": "",
-        "availabilityZone": "nova",
         "groupType": "'"$VOLUME_GROUP_TYPE_ID"'",
         "volumeTypes": ["'"$QA_VOLUME_TYPE_ID"'"]
       }

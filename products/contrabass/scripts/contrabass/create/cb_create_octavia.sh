@@ -88,6 +88,12 @@ create_octavia_resources() {
 
   # try_step 단계에서 호출하는 내부 헬퍼
 
+  _cb_az_json_pair() {
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      printf '"availabilityZone": "%s",' "$AVAILABILITY_ZONE"
+    fi
+  }
+
   # DHCP·이미지 부트 인스턴스 POST 공통 (userData 빈 문자열)
   _octavia_post_dhcp_server() {
     local id_var="$1" name_var="$2" req_name="$3" curl_label="$4" id_fail_msg="$5"
@@ -96,6 +102,7 @@ create_octavia_resources() {
 
     cb_step_safe_curl_into resp "$curl_label" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$req_name"'",
         "imageRef": "'"$IMAGE_ID"'",
         "flavorRef": "'"$FLAVOR_ID"'",

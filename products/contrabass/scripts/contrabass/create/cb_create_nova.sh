@@ -392,6 +392,12 @@ create_nova_resources() {
     return 1
   }
 
+  _cb_nova_az_json_pair() {
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      printf '"availabilityZone": "%s",' "$AVAILABILITY_ZONE"
+    fi
+  }
+
   # DHCP/NONSTOP 공통 부팅 인스턴스 생성
   _cb_nova_create_simple_boot_instance() {
     local curl_label="$1" name="$2" description="$3" role="$4"
@@ -400,6 +406,7 @@ create_nova_resources() {
 
     cb_step_safe_curl_into resp "$curl_label" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_nova_az_json_pair)"'
         "name": "'"$name"'",
         "description": "'"$description"'",
         "imageRef": "'"$IMAGE_ID"'",
@@ -544,6 +551,7 @@ create_nova_resources() {
     local resp
     cb_step_safe_curl_into resp "Instance 생성 (STATIC IP)" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_nova_az_json_pair)"'
         "name": "'"$INSTANCE_NAME2"'",
         "description": "자동화테스트",
         "imageRef": "",
@@ -1179,6 +1187,7 @@ create_nova_resources() {
     local resp
     cb_step_safe_curl_into resp "스냅샷으로부터 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_nova_az_json_pair)"'
         "name": "'"$SNAP_INSTANCE_NAME"'",
         "description": "",
         "imageRef": "",
@@ -1380,33 +1389,72 @@ create_nova_resources() {
 
   # 24. INT-CON-027 — 호스트 개수 조회
   get_compute_hosts_count() {
-    local resp
-    cb_step_safe_curl_into resp "호스트 개수 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/hypervisors/compute-hosts" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
-    local return_code msg
-    return_code=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
+    local resp return_code msg hosts_count=0
+    local is_az_mode=0 az_disp=""
 
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      is_az_mode=1
+      az_disp="$AVAILABILITY_ZONE"
+      local list_url="${DOMAIN%/}/compute/availability-zones?projectId=${PROJECT_ID}"
+      cb_step_safe_curl_into resp "AZ($az_disp) 호스트 개수 조회" \
+        "${CURL_OPTS[@]}" -X GET "$list_url" || {
+        cb_step_fail_after_safe_curl "$resp"
+        return 1
+      }
+      return_code=$(safe_jq '.returnCode // empty' "$resp")
+    else
+      cb_step_safe_curl_into resp "전체 호스트 개수 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/hypervisors/compute-hosts" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+      return_code=$(safe_jq '.returnCode // empty' "$resp")
+    fi
+
+    msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if ! _cb_nova_fail_unless_get_rc_200 "$return_code" "$msg"; then
       return 1
     fi
 
-    local hosts_count
-    hosts_count=$($JQ_CMD -r '.data | length' <<<"$resp" 2>/dev/null || echo "0")
+    local parsed_hosts=""
+    if [[ $is_az_mode -eq 1 ]]; then
+      parsed_hosts=$(echo "$resp" | $JQ_CMD -r '
+        (.data // .availabilityZoneInfo // .) | .[]?
+        | select(.zoneName == "'"$az_disp"'")
+        | .hosts | to_entries[]?
+        | select(.value.novaCompute != null and (.value.novaCompute.available == true or .value.novaCompute.active == true))
+        | .key
+      ' 2>/dev/null | grep -v '^$' || true)
+
+      if [[ -n "$parsed_hosts" ]]; then
+        hosts_count=$(echo "$parsed_hosts" | wc -l | tr -d ' ')
+      else
+        hosts_count=0
+      fi
+    else
+      hosts_count=$($JQ_CMD -r '.data | length' <<<"$resp" 2>/dev/null || echo "0")
+    fi
+
     [[ "$hosts_count" =~ ^[0-9]+$ ]] || hosts_count=0
 
     HOSTS_COUNT="$hosts_count"
+    local kv_az_label="Total"
+    [[ $is_az_mode -eq 1 ]] && kv_az_label="AZ ($az_disp)"
+
     _cb_step_emit_kv_block "📄 확인 결과" 20 \
       "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$return_code" \
+      "Scope" "$kv_az_label" \
       "Count" "$hosts_count"
+
     if (( hosts_count > 0 )); then
       echo ""
-      echo "   Hosts"
-      if ! $JQ_CMD -r '
-        .data[]? |
-        "   - " + ((.hostname // .host_name // .host // "?") | tostring) +
-        " (" + ((.id // .host_id // "?") | tostring) + ")"
-      ' <<<"$resp" 2>/dev/null; then
-        echo "   (list parse failed)"
+      echo "   Hosts ($kv_az_label)"
+      if [[ $is_az_mode -eq 1 ]]; then
+        echo "$parsed_hosts" | sed 's/^/   - /'
+      else
+        if ! $JQ_CMD -r '
+          .data[]? |
+          "   - " + ((.hostname // .host_name // .host // "?") | tostring) +
+          " (" + ((.id // .host_id // "?") | tostring) + ")"
+        ' <<<"$resp" 2>/dev/null; then
+          echo "   (list parse failed)"
+        fi
       fi
     fi
     cb_step_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}"
@@ -1536,6 +1584,7 @@ create_nova_resources() {
 
       cb_step_safe_curl_into resp "[$idx/$total_disp] 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
         "server": {
+          '"$(_cb_nova_az_json_pair)"'
           "name": "'"$BATCH_INSTANCE_NAME"'",
           "description": "",
           "imageRef": "",

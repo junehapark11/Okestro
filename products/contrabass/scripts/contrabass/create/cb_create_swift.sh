@@ -170,11 +170,18 @@ create_swift_resources() {
     esac
   }
 
-  # 1. INT-CON-043 — Swift 백업용 인스턴스 생성
+  _cb_az_json_pair() {
+    if [[ -n "${AVAILABILITY_ZONE:-}" && "${AVAILABILITY_ZONE}" != "null" ]]; then
+      printf '"availabilityZone": "%s",' "$AVAILABILITY_ZONE"
+    fi
+  }
+
+  # 01. INT-CON-043 — Swift 백업용 인스턴스 생성
   create_swift_instance() {
     local resp rc msg
     cb_step_safe_curl_into resp "Swift 백업용 인스턴스 생성" "${CURL_OPTS[@]}" -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$SWIFT_INSTANCE_NAME"'",
         "description": "Swift 볼륨 백업 스케줄링 테스트용 인스턴스",
         "imageRef": "'"$IMAGE_ID"'",
@@ -416,6 +423,7 @@ create_swift_resources() {
     cb_step_safe_curl_into resp "복원된 볼륨으로 인스턴스 생성" "${CURL_OPTS[@]}" \
       -X POST "$DOMAIN/compute/servers" -d '{
       "server": {
+        '"$(_cb_az_json_pair)"'
         "name": "'"$SWIFT_RESTORED_INSTANCE_NAME"'",
         "description": "복원된 볼륨으로부터 생성된 인스턴스",
         "flavorRef": "'"$FLAVOR_ID"'",
