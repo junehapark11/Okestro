@@ -58,6 +58,37 @@ _cb_img_upload_retry_hint() {
   echo ""
 }
 
+# curl --progress-bar 출력에서 마지막 전송 퍼센트(정수)를 추출
+_cb_img_upload_latest_percent() {
+  local progress_file="$1"
+  [[ -s "$progress_file" ]] || return 0
+  awk 'BEGIN { RS="\r" }
+    match($0, /[0-9]+([.][0-9]+)?%/) {
+      value=substr($0, RSTART, RLENGTH)
+      sub(/%$/, "", value)
+      percent=int(value)
+    }
+    END { if (percent != "") print percent }
+  ' "$progress_file" 2>/dev/null
+}
+
+# 진행률 문자열을 제외하고 curl 자체 오류만 추출
+_cb_img_upload_curl_error() {
+  local progress_file="$1"
+  [[ -s "$progress_file" ]] || return 0
+  tr '\r' '\n' < "$progress_file" 2>/dev/null | awk '/^curl: \([0-9]+\)/'
+}
+
+# 업로드 응답이 공통 인증 갱신 대상이면 0
+_cb_img_upload_auth_error() {
+  local http_code="${1:-}" return_code="${2:-}"
+  [[ "$http_code" == "401" || "$http_code" == "403" ]] && return 0
+  case "$return_code" in
+    401|403|603|604|612) return 0 ;;
+  esac
+  return 1
+}
+
 # config/image 파일 조회·선택 → UPLOAD_IMAGE_* 설정 (0=완료, 2=취소)
 _cb_select_image_file() {
   local -a files=()
@@ -327,99 +358,175 @@ upload_contrabass_image() {
       return 1
     fi
 
-    # CURL_OPTS에서 JSON Content-Type만 제외 (multipart boundary는 curl --form이 설정)
-    local -a up_opts=()
-    local _i=0 _n=${#CURL_OPTS[@]}
-    while ((_i < _n)); do
-      if [[ "${CURL_OPTS[$_i]}" == "-H" && "${CURL_OPTS[$((_i + 1))]:-}" =~ ^[Cc]ontent-[Tt]ype: ]]; then
-        _i=$((_i + 2))
-        continue
-      fi
-      up_opts+=("${CURL_OPTS[$_i]}")
-      _i=$((_i + 1))
-    done
-    ((${#up_opts[@]} == 0)) && up_opts=(-ks)
-    local _o _has_L=0
-    for _o in "${up_opts[@]}"; do
-      [[ "$_o" == "-L" || "$_o" == "--location" ]] && _has_L=1
-    done
-    ((_has_L == 0)) && up_opts+=(-L)
+    local _token_mode=1 _token_update_reported=0
+    if declare -F contrabass_cookie_auth_active >/dev/null 2>&1 && contrabass_cookie_auth_active; then
+      _token_mode=0
+    elif ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts refresh_or_issue; then
+      cb_step_fail_validate "$tc" "$title" "업로드용 토큰 갱신 실패" \
+        "파일 전송을 시작하지 않았습니다."
+      return 1
+    else
+      echo "🔐 업로드용 토큰 갱신 완료"
+      echo ""
+    fi
 
-    local resp rc msg http_code http_response curl_stderr=""
-    local _up_out _up_err _up_pid
-    local _up_interval="${CB_IMAGE_UPLOAD_TICK:-10}" _up_elapsed=0
-    local _saved_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL-}" _had_min_iv="${CB_STEP_POLL_LINE_MIN_INTERVAL+x}"
+    local resp rc msg http_code http_response curl_stderr="" curl_exit=0
+    local _up_out _up_err _up_pid _up_started _up_elapsed _up_percent _up_bucket _up_last_bucket
+    local _upload_token_before=""
+    local _attempt=1 _max_attempts=2 _i _n _o _has_L
+    local -a up_opts=()
 
     UPLOAD_IMAGE_FILE_UPLOADED=0
-    echo "⏳ 파일 업로드 중: $(basename "$UPLOAD_IMAGE_FILE") ($(_cb_human_size "$UPLOAD_IMAGE_FILE")) — 완료까지 대기"
+    while ((_attempt <= _max_attempts)); do
+      # 최신 인증 값에서 multipart 전용 옵션 구성 (boundary는 curl --form이 설정)
+      up_opts=()
+      _i=0
+      _n=${#CURL_OPTS[@]}
+      while ((_i < _n)); do
+        if [[ "${CURL_OPTS[$_i]}" == "-H" && "${CURL_OPTS[$((_i + 1))]:-}" =~ ^[Cc]ontent-[Tt]ype: ]]; then
+          _i=$((_i + 2))
+          continue
+        fi
+        up_opts+=("${CURL_OPTS[$_i]}")
+        _i=$((_i + 1))
+      done
+      ((${#up_opts[@]} == 0)) && up_opts=(-ks)
+      _has_L=0
+      for _o in "${up_opts[@]}"; do
+        [[ "$_o" == "-L" || "$_o" == "--location" ]] && _has_L=1
+      done
+      ((_has_L == 0)) && up_opts+=(-L)
+      up_opts+=(--no-silent --progress-bar)
 
-    _up_out=$(mktemp "${TMPDIR:-/tmp}/cb_img_upload.XXXXXX" 2>/dev/null) || {
-      cb_step_fail_validate "$tc" "$title" "임시 파일 생성 실패"
-      return 1
-    }
-    _up_err=$(mktemp 2>/dev/null) || _up_err=""
-    "${CURL_PATH:-curl}" "${up_opts[@]}" \
-      -X PUT "$DOMAIN/compute/images/${UPLOAD_IMAGE_ID}/file" \
-      --form "file=@${UPLOAD_IMAGE_FILE}" \
-      -w $'\n%{http_code}' >"$_up_out" 2>"${_up_err:-/dev/null}" &
-    _up_pid=$!
+      _up_out=$(mktemp "${TMPDIR:-/tmp}/cb_img_upload.XXXXXX" 2>/dev/null) || {
+        cb_step_fail_validate "$tc" "$title" "임시 파일 생성 실패"
+        return 1
+      }
+      _up_err=$(mktemp "${TMPDIR:-/tmp}/cb_img_upload_progress.XXXXXX" 2>/dev/null) || {
+        rm -f "$_up_out" 2>/dev/null || true
+        cb_step_fail_validate "$tc" "$title" "임시 파일 생성 실패"
+        return 1
+      }
 
-    export CB_STEP_POLL_LINE_MIN_INTERVAL="$_up_interval"
-    export CB_STEP_POLL_PROGRESS_INDENT="${CB_STEP_POLL_PROGRESS_INDENT:-7}"
-    cb_step_poll_progress_init 0
-    while kill -0 "$_up_pid" 2>/dev/null; do
-      sleep "$_up_interval"
-      _up_elapsed=$((_up_elapsed + _up_interval))
-      cb_step_poll_progress_maybe_emit 0 "업로드 중" "$_up_elapsed"
-    done
-    wait "$_up_pid" 2>/dev/null
-    if [[ -n "$_had_min_iv" ]]; then
-      export CB_STEP_POLL_LINE_MIN_INTERVAL="$_saved_min_iv"
-    else
-      unset CB_STEP_POLL_LINE_MIN_INTERVAL
-    fi
-    unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
-
-    http_response=$(<"$_up_out")
-    rm -f "$_up_out" 2>/dev/null || true
-    [[ -n "$_up_err" && -f "$_up_err" ]] && {
-      curl_stderr=$(<"$_up_err")
-      rm -f "$_up_err" 2>/dev/null || true
-    }
-    http_code=$(printf '%s' "$http_response" | tail -n1)
-    resp=$(printf '%s' "$http_response" | sed '$d')
-    export SAFE_CURL_HTTP_CODE="$http_code"
-
-    if ! [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
-      _cb_step_http_stderr_dump_failure "$title" "${http_code:-}" "$resp" "$curl_stderr"
-      cb_step_fail_after_safe_curl "$resp"
-      if [[ -z "$http_code" || "$http_code" == "000" || "$http_code" =~ ^(502|503|504)$ ]]; then
-        _cb_img_upload_retry_hint \
-          "서버와의 연결이 끊겼습니다 (HTTP ${http_code:-연결 실패})." \
-          "대용량 파일 업로드 중 서버(게이트웨이) 연결이 종료되었습니다."
+      _upload_token_before="${ACCESS_TOKEN:-}"
+      _up_started=$(date +%s)
+      _up_elapsed=0
+      _up_last_bucket=0
+      if ((_attempt > 1)); then
+        printf '⏳ 파일 업로드 재시도 중: %s (%s)\n' \
+          "$(basename "$UPLOAD_IMAGE_FILE")" "$(_cb_human_size "$UPLOAD_IMAGE_FILE")"
       else
-        _cb_img_upload_retry_hint \
-          "이미지 파일 업로드에 실패했습니다 (HTTP ${http_code:-?})." \
-          "응답이 정상(2xx)이 아니어서 업로드가 완료되지 않았습니다."
+        printf '⏳ 파일 업로드 중: %s (%s)\n' \
+          "$(basename "$UPLOAD_IMAGE_FILE")" "$(_cb_human_size "$UPLOAD_IMAGE_FILE")"
       fi
-      return 1
-    fi
+      printf '   %3d%% · %d초 경과\n' 0 0
 
-    _cb_step_emit_poll_target_reached "업로드 완료" "$_up_elapsed"
-    echo ""
-    rc=$(safe_jq '.returnCode // empty' "$resp")
-    msg=$(safe_jq '.message // .data.message // empty' "$resp")
-    if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
-      cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
-      _cb_img_upload_retry_hint "이미지 파일 업로드에 실패했습니다 (returnCode ${rc})."
-      return 1
-    fi
+      "${CURL_PATH:-curl}" "${up_opts[@]}" \
+        -X PUT "$DOMAIN/compute/images/${UPLOAD_IMAGE_ID}/file" \
+        --form "file=@${UPLOAD_IMAGE_FILE}" \
+        -w $'\n%{http_code}' >"$_up_out" 2>"$_up_err" &
+      _up_pid=$!
 
-    UPLOAD_IMAGE_FILE_UPLOADED=1
-    cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
-      "File" "$(basename "$UPLOAD_IMAGE_FILE")" "Image ID" "$UPLOAD_IMAGE_ID" \
-      "Result" "파일 업로드 완료"
-    return 0
+      while kill -0 "$_up_pid" 2>/dev/null; do
+        sleep 1
+        _up_elapsed=$(( $(date +%s) - _up_started ))
+        _up_percent=$(_cb_img_upload_latest_percent "$_up_err")
+        if [[ "$_up_percent" =~ ^[0-9]+$ ]]; then
+          _up_bucket=$(((_up_percent / 10) * 10))
+          if ((_up_bucket > _up_last_bucket && _up_bucket < 100)); then
+            printf '   %3d%% · %d초 경과\n' "$_up_bucket" "$_up_elapsed"
+            _up_last_bucket="$_up_bucket"
+          fi
+        fi
+      done
+      if wait "$_up_pid" 2>/dev/null; then
+        curl_exit=0
+      else
+        curl_exit=$?
+      fi
+      _up_elapsed=$(( $(date +%s) - _up_started ))
+      if ((curl_exit == 0)); then
+        printf '   %3d%% · %d초 경과\n' 100 "$_up_elapsed"
+      else
+        _up_percent=$(_cb_img_upload_latest_percent "$_up_err")
+        if [[ "$_up_percent" =~ ^[0-9]+$ ]]; then
+          _up_bucket=$(((_up_percent / 10) * 10))
+          if ((_up_bucket > _up_last_bucket && _up_bucket < 100)); then
+            printf '   %3d%% · %d초 경과\n' "$_up_bucket" "$_up_elapsed"
+          fi
+        fi
+      fi
+
+      http_response=$(<"$_up_out")
+      curl_stderr=$(_cb_img_upload_curl_error "$_up_err")
+      rm -f "$_up_out" "$_up_err" 2>/dev/null || true
+      http_code=$(printf '%s' "$http_response" | tail -n1)
+      resp=$(printf '%s' "$http_response" | sed '$d')
+      rc=$(safe_jq '.returnCode // empty' "$resp")
+      msg=$(safe_jq '.message // .data.message // empty' "$resp")
+      export SAFE_CURL_HTTP_CODE="$http_code"
+
+      if ((_token_mode)); then
+        cb_reload_env_and_curl_opts
+        if [[ -n "$_upload_token_before" && "${ACCESS_TOKEN:-}" != "$_upload_token_before" && \
+              "$_token_update_reported" == "0" ]]; then
+          echo ""
+          echo "🔐 업로드 중 백그라운드 토큰 갱신 확인"
+          echo "   새 토큰은 다음 API 요청부터 적용됩니다."
+          _token_update_reported=1
+        fi
+      fi
+
+      if ((_token_mode)) && _cb_img_upload_auth_error "$http_code" "$rc" && \
+          ((_attempt < _max_attempts)); then
+        if ! [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+          _cb_step_http_stderr_dump_failure "$title" "${http_code:-}" "$resp" "$curl_stderr"
+        fi
+        echo ""
+        echo "⚠️ 업로드 응답에서 인증 오류가 확인되었습니다."
+        echo "   HTTP: ${http_code:-?} | returnCode: ${rc:--}"
+        echo "🔄 토큰 갱신 후 파일 업로드를 한 번 재시도합니다."
+        echo ""
+        if ! TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts refresh_or_issue; then
+          cb_step_fail_validate "$tc" "$title" "업로드 재시도용 토큰 갱신 실패"
+          _cb_img_upload_retry_hint "이미지 파일 업로드에 실패했습니다 (인증 갱신 실패)."
+          return 1
+        fi
+        ((_attempt++))
+        continue
+      fi
+
+      if ((curl_exit != 0)) || ! [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+        _cb_step_http_stderr_dump_failure "$title" "${http_code:-}" "$resp" "$curl_stderr"
+        cb_step_fail_after_safe_curl "$resp"
+        if [[ -z "$http_code" || "$http_code" == "000" || "$http_code" =~ ^(502|503|504)$ ]]; then
+          _cb_img_upload_retry_hint \
+            "서버와의 연결이 끊겼습니다 (HTTP ${http_code:-연결 실패})." \
+            "대용량 파일 업로드 중 서버(게이트웨이) 연결이 종료되었습니다."
+        else
+          _cb_img_upload_retry_hint \
+            "이미지 파일 업로드에 실패했습니다 (HTTP ${http_code:-?})." \
+            "응답이 정상(2xx)이 아니어서 업로드가 완료되지 않았습니다."
+        fi
+        return 1
+      fi
+
+      if [[ -n "$rc" ]] && ! cb_step_rc_ok "$rc"; then
+        cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "$rc" "$msg"
+        _cb_img_upload_retry_hint "이미지 파일 업로드에 실패했습니다 (returnCode ${rc})."
+        return 1
+      fi
+
+      _cb_step_emit_poll_target_reached "업로드 완료" "$_up_elapsed"
+      echo ""
+      UPLOAD_IMAGE_FILE_UPLOADED=1
+      cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+        "File" "$(basename "$UPLOAD_IMAGE_FILE")" "Image ID" "$UPLOAD_IMAGE_ID" \
+        "Result" "파일 업로드 완료"
+      return 0
+    done
+
+    return 1
   }
 
   # 이미지 ACTIVE 상태 확인 (GET 폴링)
@@ -458,7 +565,11 @@ upload_contrabass_image() {
         _cb_step_emit_poll_target_reached "ACTIVE" "$elapsed"
         _cb_step_poll_maybe_sync_curl_auth 1 || true
         UPLOAD_IMAGE_READY=1
-        cb_step_pass_here
+        cb_step_emit_verify_result_pass "$tc" "$title" \
+          "Name" "$UPLOAD_IMAGE_NAME" \
+          "ID" "$UPLOAD_IMAGE_ID" \
+          "Status" "$status" \
+          "Result" "이미지 사용 가능"
         return 0
       fi
       if [[ "$lstatus" == "error" || "$lstatus" == "killed" || "$lstatus" == "deleted" ]]; then
