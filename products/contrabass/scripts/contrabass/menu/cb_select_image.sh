@@ -62,19 +62,9 @@ select_contrabass_image() {
   _cb_print_selected_resources_summary image
 
   local images_resp
-  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-    images_resp=$(curl -ks -w "\n%{http_code}" -X GET "$images_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -H "X-Project-Id: ${PROJECT_ID:-}" \
-      -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
-  else
-    images_resp=$(curl -ks -w "\n%{http_code}" -X GET "$images_url" \
-      -H "Content-Type: application/json" \
-      -H "Cookie: ${AUTH_COOKIE:-}" \
-      -H "X-Project-Id: ${PROJECT_ID:-}" \
-      -H "X-Provider-Id: ${PROVIDER_ID:-}" 2>&1)
-  fi
+  cb_common_auth_get_into images_resp "$images_url" \
+    -H "X-Project-Id: ${PROJECT_ID:-}" \
+    -H "X-Provider-Id: ${PROVIDER_ID:-}" || true
 
   _cb_select_check_api_response images_resp "$JQ_CMD"
   local _api_rc=$?

@@ -10,17 +10,8 @@ select_contrabass_provider() {
   local provider_url="${DOMAIN%/}/infra/provider"
 
   local provider_list_resp
-  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-    provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer $ACCESS_TOKEN" \
-      -H "X-Project-Id: ${PROJECT_ID:-}" 2>&1)
-  else
-    provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
-      -H "Content-Type: application/json" \
-      -H "Cookie: ${AUTH_COOKIE:-}" \
-      -H "X-Project-Id: ${PROJECT_ID:-}" 2>&1)
-  fi
+  cb_common_auth_get_into provider_list_resp "$provider_url" \
+    -H "X-Project-Id: ${PROJECT_ID:-}" || true
 
   _cb_select_check_api_response provider_list_resp "$JQ_CMD"
   local _api_rc=$?

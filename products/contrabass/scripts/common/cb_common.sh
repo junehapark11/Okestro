@@ -143,5 +143,45 @@ cb_sync_auth_state_if_changed() {
   fi
 }
 
+# 선택·조회용 인증 GET. 출력 변수에는 기존 형식(본문 + 개행 + HTTP 코드)을 저장한다.
+# 0=2xx, 1=HTTP 오류, 2=전송 오류. 401/403은 공통 토큰 갱신 후 한 번 재시도한다.
+cb_common_auth_get_into() {
+  local out_var="$1" url="$2"
+  shift 2
+  local curl_bin="${CURL_PATH:-curl}" http_response body http_code curl_rc attempt
+  local -a auth_headers=()
+
+  for attempt in 1 2; do
+    cb_sync_auth_state_if_changed
+    auth_headers=(-H "Content-Type: application/json")
+    if contrabass_use_bearer_auth; then
+      auth_headers+=(-H "Authorization: Bearer $ACCESS_TOKEN")
+    elif [[ -n "${AUTH_COOKIE:-}" ]]; then
+      auth_headers+=(-H "Cookie: $AUTH_COOKIE")
+    fi
+
+    http_response=$("$curl_bin" -ks -L -w "\n%{http_code}" -X GET "$url" \
+      "${auth_headers[@]}" "$@" 2>&1)
+    curl_rc=$?
+    http_code="${http_response##*$'\n'}"
+    body="${http_response%$'\n'*}"
+    CB_COMMON_HTTP_CODE="$http_code"
+    CB_COMMON_HTTP_BODY="$body"
+
+    if [[ $curl_rc -ne 0 ]]; then
+      printf -v "$out_var" '%s' "$http_response"
+      return 2
+    fi
+    if [[ $attempt -eq 1 && ( "$http_code" == "401" || "$http_code" == "403" ) ]] && \
+       cb_ensure_token_and_curl_opts refresh_or_issue; then
+      continue
+    fi
+    printf -v "$out_var" '%s' "$http_response"
+    [[ "$http_code" =~ ^2[0-9][0-9]$ ]] && return 0
+    return 1
+  done
+  return 1
+}
+
 export CB_COMMON_LOADED="true"
 fi

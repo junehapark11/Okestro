@@ -19,21 +19,15 @@ select_contrabass_project() {
   local projects_url="${DOMAIN%/}/provider/projects?page=0&size=2000"
   _cb_print_selected_resources_summary project
 
-  local curl_headers=(
+  local request_headers=(
     -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     -H "Accept: application/json, text/plain, */*"
-    -H "Content-Type: application/json"
     -H "X-Provider-Id: $PROVIDER_ID"
   )
-  [[ -n "${PROVIDER_NAME:-}" ]] && curl_headers+=(-H "X-Provider-Name: $PROVIDER_NAME")
-  if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
-    curl_headers+=(-H "Authorization: Bearer $ACCESS_TOKEN")
-  elif [[ -n "${AUTH_COOKIE:-}" ]]; then
-    curl_headers+=(-H "Cookie: ${AUTH_COOKIE:-}")
-  fi
+  [[ -n "${PROVIDER_NAME:-}" ]] && request_headers+=(-H "X-Provider-Name: $PROVIDER_NAME")
 
   local projects_resp
-  projects_resp=$(curl -ks -w "\n%{http_code}" -X GET "$projects_url" "${curl_headers[@]}" 2>&1)
+  cb_common_auth_get_into projects_resp "$projects_url" "${request_headers[@]}" || true
 
   _cb_select_check_api_response projects_resp "$JQ_CMD"
   local _api_rc=$?
