@@ -16,6 +16,7 @@ tc_report_prompt_environment() {
     local _default="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
     local _in=""
     local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default} / q=취소): "
+    unset _CB_PASS_BATCH_CONTINUOUS _CB_POLL_EMITTED_REACHED 2>/dev/null || true
     if [[ -r /dev/tty ]]; then
         # tee stdout과 분리 — 프롬프트·입력을 같은 줄에 유지
         unset TC_REPORT_ENVIRONMENT
@@ -38,7 +39,6 @@ tc_report_prompt_environment() {
         return 2
     fi
     export TC_REPORT_ENVIRONMENT="${_in:-$_default}"
-    echo ""
 }
 
 tc_report__repo_root() {
