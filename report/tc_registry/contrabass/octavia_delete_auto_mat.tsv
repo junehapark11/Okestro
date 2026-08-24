@@ -1,6 +1,6 @@
 automation_id	tc_id	tc_name
 AT-CON-OCT-009	INT-CON-057	Octavia 인스턴스 1 삭제 (LB 백엔드 1) (DELETE)
 AT-CON-OCT-010	INT-CON-057	Octavia 인스턴스 2 삭제 (LB 백엔드 2) (DELETE)
-AT-CON-OCT-011	INT-CON-057	임계치용 로드밸런서 삭제 (LB 2) (DELETE)
-AT-CON-OCT-012	INT-CON-057	로드밸런서 삭제 (분산처리 LB) (DELETE)
-AT-CON-OCT-013	INT-CON-057	Octavia 인스턴스 3 삭제 (임계치/스케일용) (DELETE)
+AT-CON-OCT-011	INT-CON-057	로드밸런서 삭제 (분산처리 LB) (DELETE)
+AT-CON-OCT-012	INT-CON-057	Octavia 인스턴스 3 삭제 (임계치/스케일용) (DELETE)
+AT-CON-OCT-013	INT-CON-057	임계치용 로드밸런서 삭제 (LB 2) (DELETE)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass Octavia 리소스 삭제 (LB ACTIVE preflight → inst1·2 → LB 2개 → inst3)
+# Contrabass Octavia 리소스 삭제 (LB 상태 확인 → inst1·2 → 분산 LB → inst3 → 임계치 LB)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -37,24 +37,11 @@ _cb_octavia_query_lb_status() {
   _cb_step_fetch_lb_status "$lb_id"
 }
 
-# LB ACTIVE 미충족 시 삭제 중단 안내 (preflight에서 조회·출력한 상태 목록 참조)
-_cb_octavia_abort_delete_lb_not_active() {
-  echo ""
-  ui_divider double
-  echo -e "${RED}⛔ Octavia 삭제를 중단합니다.${NC}"
-  ui_divider double
-  echo ""
-  echo "   원인: 삭제 대상 로드밸런서 중 ACTIVE 상태가 아닌 항목이 있음"
-  echo "   조치: 삭제 대상 로드밸런서가 모두 ACTIVE 상태가 된 후 재실행주세요"
-  echo ""
-  return 1
-}
-
-# 삭제 전 LB ACTIVE 확인 — 전건 조회·표시 후, 1건이라도 미충족 시 1
+# 삭제 전 LB 상태 확인 — ACTIVE/ONLINE이 아니어도 경고 후 삭제 진행
 _cb_octavia_preflight_load_balancers_for_delete() {
   local -a _lb_ids=() _lb_names=() _lb_labels=()
   local -a _lb_status=()
-  local _n=0 i st _fail=0 _mark
+  local _n=0 i st _has_warning=0 _mark
 
   if [[ -n "${LOAD_BALANCER_ID:-}" && "$LOAD_BALANCER_ID" != "null" ]]; then
     _lb_ids+=("$LOAD_BALANCER_ID")
@@ -75,23 +62,21 @@ _cb_octavia_preflight_load_balancers_for_delete() {
     return 0
   fi
 
-  echo "🔍 삭제 전 로드밸런서 ACTIVE 확인 (${_n}건)"
+  echo "🔍 삭제 전 로드밸런서 상태 확인 (${_n}건)"
   echo ""
 
   for ((i = 0; i < _n; i++)); do
     _cb_octavia_query_lb_status "${_lb_ids[i]}"
     st="${_CB_STEP_POLL_STATUS:-?}"
     _lb_status+=("$st")
-    if ! _cb_step_lb_status_is_ready "$st"; then
-      _fail=1
-    fi
+    _cb_step_lb_status_is_ready "$st" || _has_warning=1
   done
 
   for ((i = 0; i < _n; i++)); do
     if _cb_step_lb_status_is_ready "${_lb_status[i]}"; then
       _mark="✓"
     else
-      _mark="✗"
+      _mark="⚠"
     fi
     printf '   [%d/%d] %s (%s) %s\n' "$((i + 1))" "$_n" "${_lb_labels[i]}" "${_lb_names[i]}" "$_mark"
     printf '      ID: %s\n' "${_lb_ids[i]}"
@@ -99,12 +84,11 @@ _cb_octavia_preflight_load_balancers_for_delete() {
   done
   echo ""
 
-  if ((_fail)); then
-    _cb_octavia_abort_delete_lb_not_active
-    return 1
+  if ((_has_warning)); then
+    echo "⚠️ ACTIVE/ONLINE 상태가 아닌 로드밸런서가 있지만 삭제 요청을 계속합니다."
+  else
+    echo "✅ 삭제 대상 로드밸런서 상태 확인 완료 — 삭제 시나리오를 시작합니다."
   fi
-
-  echo "✅ 삭제 대상 로드밸런서 ACTIVE 확인 완료 — 삭제 시나리오를 시작합니다."
   echo ""
   _cb_step_poll_maybe_sync_curl_auth 1 || true
   return 0
@@ -173,7 +157,17 @@ delete_octavia_instance2() {
     OCTAVIA_INSTANCE2_ID OCTAVIA_INSTANCE2_NAME OCTAVIA_INSTANCE2_IP
 }
 
-# 3. INT-CON-057 — Octavia 인스턴스 3 삭제 (임계치/스케일용)
+# 3. INT-CON-057 — 분산처리 로드밸런서 삭제
+delete_octavia_dist_load_balancer() {
+  _cb_octavia_del_batch \
+    "$DOMAIN/load-balancer/loadbalancers" \
+    "{\"loadbalancerIds\":[\"${LOAD_BALANCER_ID}\"]}" \
+    "${LOAD_BALANCER_ID:-}" "${LB_NAME:-}" \
+    "LOAD_BALANCER_ID" 0 \
+    LOAD_BALANCER_ID LB_NAME
+}
+
+# 4. INT-CON-057 — Octavia 인스턴스 3 삭제 (임계치/스케일용)
 delete_octavia_instance3() {
   _cb_octavia_del_batch \
     "$DOMAIN/compute/servers" \
@@ -183,7 +177,7 @@ delete_octavia_instance3() {
     OCTAVIA_INSTANCE3_ID OCTAVIA_INSTANCE3_NAME OCTAVIA_INSTANCE3_IP
 }
 
-# 4. INT-CON-057 — 임계치용 로드밸런서 삭제 (LB 2, 생성 역순)
+# 5. INT-CON-057 — 임계치용 로드밸런서 삭제 (LB 2)
 delete_octavia_threshold_load_balancer() {
   _cb_octavia_del_batch \
     "$DOMAIN/load-balancer/loadbalancers" \
@@ -191,16 +185,6 @@ delete_octavia_threshold_load_balancer() {
     "${THRESHOLD_LOAD_BALANCER_ID:-}" "${LB_NAME2:-}" \
     "THRESHOLD_LOAD_BALANCER_ID" 0 \
     THRESHOLD_LOAD_BALANCER_ID LB_NAME2
-}
-
-# 5. INT-CON-057 — 분산처리 로드밸런서 삭제
-delete_octavia_dist_load_balancer() {
-  _cb_octavia_del_batch \
-    "$DOMAIN/load-balancer/loadbalancers" \
-    "{\"loadbalancerIds\":[\"${LOAD_BALANCER_ID}\"]}" \
-    "${LOAD_BALANCER_ID:-}" "${LB_NAME:-}" \
-    "LOAD_BALANCER_ID" 0 \
-    LOAD_BALANCER_ID LB_NAME
 }
 
 # Octavia 삭제 진입점 — tee 로그·try_step 집계·전체 성공 시 ids 섹션 정리
@@ -230,10 +214,7 @@ delete_octavia_resources() {
   echo ""
   cb_ids_print_delete_target_block "Octavia 블록" "${CB_IDS_SECTION_MARKER_OCTAVIA}" "$IDS_FILE"
 
-  if ! _cb_octavia_preflight_load_balancers_for_delete; then
-    cb_step_log_finish_on_abort
-    return 1
-  fi
+  _cb_octavia_preflight_load_balancers_for_delete
 
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
@@ -241,12 +222,12 @@ delete_octavia_resources() {
     cb_tc_report_begin octavia-delete || return $?
   fi
 
-  # INT-CON-057 — inst1·2 선삭제 → LB 삭제 → inst3 (3.0.4 의존성 순서; preflight 통과 후에만 실행)
+  # INT-CON-057 — inst1·2 → 분산 LB → inst3 → 임계치 LB
   try_step "INT-CON-057" "Octavia 인스턴스 1 삭제 (LB 백엔드 1)" delete_octavia_instance1
   try_step "INT-CON-057" "Octavia 인스턴스 2 삭제 (LB 백엔드 2)" delete_octavia_instance2
-  try_step "INT-CON-057" "임계치용 로드밸런서 삭제 (LB 2)" delete_octavia_threshold_load_balancer
   try_step "INT-CON-057" "로드밸런서 삭제 (분산처리 LB)" delete_octavia_dist_load_balancer
   try_step "INT-CON-057" "Octavia 인스턴스 3 삭제 (임계치/스케일용)" delete_octavia_instance3
+  try_step "INT-CON-057" "임계치용 로드밸런서 삭제 (LB 2)" delete_octavia_threshold_load_balancer
 
   cb_ids_cleanup_latest_section_if_empty "$IDS_FILE" "${CB_IDS_SECTION_MARKER_OCTAVIA}"
 

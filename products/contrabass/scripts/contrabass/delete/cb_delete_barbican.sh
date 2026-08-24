@@ -36,20 +36,7 @@ _cb_barbican_query_lb_status() {
   _cb_step_fetch_lb_status "$lb_id"
 }
 
-# LB ACTIVE 미충족 시 삭제 중단 안내
-_cb_barbican_abort_delete_lb_not_active() {
-  echo ""
-  ui_divider double
-  echo -e "${RED}⛔ Barbican 삭제를 중단합니다.${NC}"
-  ui_divider double
-  echo ""
-  echo "   원인: 삭제 대상 로드밸런서 중 ACTIVE 상태가 아닌 항목이 있음"
-  echo "   조치: 삭제 대상 로드밸런서가 모두 ACTIVE 상태가 된 후 재실행주세요"
-  echo ""
-  return 1
-}
-
-# 삭제 전 SSL LB ACTIVE 확인 — ID 없으면 통과(LB 단계 SKIP 가능)
+# 삭제 전 SSL LB 상태 확인 — ACTIVE/ONLINE이 아니어도 경고 후 삭제 진행
 _cb_barbican_preflight_load_balancer_for_delete() {
   local st _mark
 
@@ -59,7 +46,7 @@ _cb_barbican_preflight_load_balancer_for_delete() {
     return 0
   fi
 
-  echo "🔍 삭제 전 로드밸런서 ACTIVE 확인 (1건)"
+  echo "🔍 삭제 전 로드밸런서 상태 확인 (1건)"
   echo ""
 
   _cb_barbican_query_lb_status "$BARBICAN_LOAD_BALANCER_ID"
@@ -68,7 +55,7 @@ _cb_barbican_preflight_load_balancer_for_delete() {
   if _cb_step_lb_status_is_ready "$st"; then
     _mark="✓"
   else
-    _mark="✗"
+    _mark="⚠"
   fi
   printf '   [1/1] SSL LB (%s) %s\n' "${BARBICAN_LB_NAME:-?}" "$_mark"
   printf '      ID: %s\n' "$BARBICAN_LOAD_BALANCER_ID"
@@ -76,11 +63,10 @@ _cb_barbican_preflight_load_balancer_for_delete() {
   echo ""
 
   if ! _cb_step_lb_status_is_ready "$st"; then
-    _cb_barbican_abort_delete_lb_not_active
-    return 1
+    echo "⚠️ ACTIVE/ONLINE 상태가 아닌 로드밸런서가 있지만 삭제 요청을 계속합니다."
+  else
+    echo "✅ 삭제 대상 로드밸런서 상태 확인 완료 — 삭제 시나리오를 시작합니다."
   fi
-
-  echo "✅ 삭제 대상 로드밸런서 ACTIVE 확인 완료 — 삭제 시나리오를 시작합니다."
   echo ""
   _cb_step_poll_maybe_sync_curl_auth 1 || true
   return 0
@@ -214,10 +200,7 @@ delete_barbican_resources() {
   echo ""
   cb_ids_print_delete_target_block "Barbican 블록" "${CB_IDS_SECTION_MARKER_BARBICAN}" "$IDS_FILE"
 
-  if ! _cb_barbican_preflight_load_balancer_for_delete; then
-    cb_step_log_finish_on_abort
-    return 1
-  fi
+  _cb_barbican_preflight_load_balancer_for_delete
 
   # shellcheck source=/dev/null
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
@@ -227,7 +210,7 @@ delete_barbican_resources() {
 
   local CB_BARBICAN_LB_DELETE_CONFIRMED=0
 
-  # INT-CON-057 — try_step 실행 (순서·의존성 고정: VM → LB → Secret; preflight 통과 후에만 실행)
+  # INT-CON-057 — try_step 실행 (순서·의존성 고정: VM → LB → Secret)
   try_step "INT-CON-057" "Barbican 인스턴스 1 삭제" delete_barbican_instance1
   try_step "INT-CON-057" "Barbican 인스턴스 2 삭제" delete_barbican_instance2
   try_step "INT-CON-057" "SSL 로드밸런서 삭제" delete_barbican_load_balancer
