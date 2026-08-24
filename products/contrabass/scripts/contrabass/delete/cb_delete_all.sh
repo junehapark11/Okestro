@@ -1868,7 +1868,7 @@ remove_static_routes() {
     for ((p = 0; p < ${#static_port_ips[@]}; p++)); do
       port_ip="${static_port_ips[$p]}"
       [[ -z "$port_ip" || "$port_ip" == "null" ]] && continue
-      payload='{"router":{"routes":[{"destination":"100.100.100.100/24","nexthop":"'"$port_ip"'"}]}}'
+      payload='{"router":{"routes":[{"destination":"100.100.100.0/24","nexthop":"'"$port_ip"'"}]}}'
       target_desc="$router_name ($router_id) / nexthop=$port_ip"
       resp=""
       _cb_delete_all_http resp "라우터 정적경로 제거" "${CURL_OPTS[@]}" \

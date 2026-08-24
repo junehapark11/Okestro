@@ -69,20 +69,20 @@ del_static_route_from_router() {
   local data='{
     "router": {
       "routes": [{
-        "destination": "100.100.100.100/24",
+        "destination": "100.100.100.0/24",
         "nexthop": "'"${STATIC_PORT_IP}"'"
       }]
     }
   }'
   CB_DELETE_RESOURCE_LINE_FN() {
-    cb_delete_result_pair "Destination" "100.100.100.100/24"
+    cb_delete_result_pair "Destination" "100.100.100.0/24"
     cb_delete_result_pair "Nexthop" "${_nh}"
     [[ -n "${ROUTER_NAME:-}" && "${ROUTER_NAME}" != "null" ]] && cb_delete_result_pair "Name" "${ROUTER_NAME}"
     cb_delete_result_pair "ID" "${_rid}"
   }
   if cb_delete_wait_route_absent "$DOMAIN/network/routers/$ROUTER_ID" \
-      "100.100.100.100/24" "$STATIC_PORT_IP" 1 1 0 "Static Route"; then
-    cb_step_skip_resource_not_found_here "Destination: 100.100.100.100/24"
+      "100.100.100.0/24" "$STATIC_PORT_IP" 1 1 0 "Static Route"; then
+    cb_step_skip_resource_not_found_here "Destination: 100.100.100.0/24"
     unset -f CB_DELETE_RESOURCE_LINE_FN 2>/dev/null || true
     return 0
   fi
@@ -90,7 +90,7 @@ del_static_route_from_router() {
     [[ "${CB_TRY_STEP_IS_SKIP:-}" == "1" ]] && return 0
     _cb_delete_emit_delete_result_kv
     cb_delete_wait_route_absent "$DOMAIN/network/routers/$ROUTER_ID" \
-      "100.100.100.100/24" "$STATIC_PORT_IP" \
+      "100.100.100.0/24" "$STATIC_PORT_IP" \
       "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
       "Static Route" || return 1
     _cb_delete_emit_verify_pass "Static Route 제거 확인됨"

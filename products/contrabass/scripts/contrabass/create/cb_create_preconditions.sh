@@ -711,7 +711,7 @@ create_preconditions() {
       -X PUT "$DOMAIN/network/routers/${ROUTER_ID}/add-extraroutes" -d '{
         "router": {
           "routes": [{
-            "destination": "100.100.100.100/24",
+            "destination": "100.100.100.0/24",
             "nexthop": "'"$STATIC_PORT_IP"'"
           }]
         }
@@ -723,7 +723,7 @@ create_preconditions() {
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
     if cb_step_rc_ok "$code"; then
       cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "$code" \
-        "Destination" "100.100.100.100/24" "Nexthop" "$STATIC_PORT_IP"
+        "Destination" "100.100.100.0/24" "Nexthop" "$STATIC_PORT_IP"
       return 0
     fi
     cb_step_fail_return_code "$tc" "$title" "${SAFE_CURL_HTTP_CODE:-?}" "${code:-?}" "$msg"
