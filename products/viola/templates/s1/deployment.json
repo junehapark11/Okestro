@@ -36,6 +36,11 @@
                         {
                             "name":"$CONTAINER_NAME",
                             "image":"$IMAGE",
+                            "command": [
+                              "/bin/sh",
+                              "-c",
+                              "echo \"scen1. Hello from $(hostname)\" > $MOUNT_PATH/test.txt && exec tail -f /dev/null"
+                            ],
                             "env":[
                                 {
                                     "name":"APP_CONFIG",

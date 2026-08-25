@@ -16,7 +16,7 @@
                         {
                             "name": "$CONTAINER_NAME",
                             "image": "$IMAGE",
-                            "command": ["/bin/sh","-c","echo Hello from the kubernetes"]
+                            "command": ["/bin/sh","-c","echo Hello from the job-success"]
                         }
                     ],
                     "restartPolicy": "Never"
