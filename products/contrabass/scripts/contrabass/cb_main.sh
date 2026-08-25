@@ -211,14 +211,14 @@ contrabass_main() {
       echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴"
       _cb_print_current_env_contrabass
       ui_divider thin
-      echo " ▶  실행할 작업을 선택하세요."
+      echo "▶  실행할 작업을 선택하세요."
       ui_divider thin
       echo ""
-      echo " 📋 테스트 실행"
+      echo "📋 테스트 실행"
       echo -e "  ${CYAN}[1]${NC} 테스트 리소스 생성"
       echo -e "  ${CYAN}[2]${NC} 테스트 리소스 삭제"
       echo ""
-      echo " 🛠️ 관리 메뉴"
+      echo "🛠️ 관리 메뉴"
       echo -e "  ${CYAN}[21]${NC} 환경 설정"
       echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
       echo -e "  ${CYAN}[23]${NC} 저장된 리소스 ID 보기"
@@ -227,7 +227,7 @@ contrabass_main() {
       echo -e "  ${CYAN}[26]${NC} 잔여 리소스 삭제"
       echo -e "  ${CYAN}[27]${NC} 이미지 업로드"
       echo ""
-      echo " 🔙 이동"
+      echo "🔙 이동"
       echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
       echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
       echo ""

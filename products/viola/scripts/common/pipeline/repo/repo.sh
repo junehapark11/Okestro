@@ -1,5 +1,5 @@
 #!/bin/bash
-# Docker·Helm 이미지 Push 위자드 (메뉴 [r]) — Deploy→Biz 반입·해제·Harbor
+# Docker·Helm 이미지 Push 위자드 (메뉴 [i]) — Deploy→Biz 반입·해제·Harbor
 # pipeline-lib.sh · pipeline/ssh/ · repo/biz-unpack.sh 를 사용한다.
 
 __REPO_THIS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -473,7 +473,7 @@ _repo_wizard_run_push() {
 	return 0
 }
 
-# Docker·Helm 이미지 Push 진입점 (메뉴 [r])
+# Docker·Helm 이미지 Push 진입점 (메뉴 [i])
 run_repo_wizard() {
 	local root="${PROJECT_ROOT:-$PIPELINE_PROJECT_ROOT}"
 	if [[ -f "${root}/config/env.sh" ]]; then

@@ -125,10 +125,10 @@ _ceph_resource_submenu() {
   trap 'unset CEPH_MENU_OWNS_ENTER' RETURN
   local screen_label invalid_hint test_section_label
   if [[ "$mode" == create ]]; then
-    screen_label="리소스 생성"
+    screen_label="메인 메뉴 ｜ 리소스 생성"
     test_section_label="생성 테스트 실행"
   else
-    screen_label="리소스 삭제"
+    screen_label="메인 메뉴 ｜ 리소스 삭제"
     test_section_label="삭제 테스트 실행"
   fi
   invalid_hint="0, 1~5, 9, 21, 22~24"

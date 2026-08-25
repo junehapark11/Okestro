@@ -155,7 +155,7 @@ cb_service_profile_menu() {
   while true; do
     clear
     print_header
-    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 서비스 구성"
+    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴 ｜ 서비스 구성"
     if declare -f _cb_print_current_env_contrabass &>/dev/null; then
       _cb_print_current_env_contrabass
     fi

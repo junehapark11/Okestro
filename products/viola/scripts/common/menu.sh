@@ -103,8 +103,8 @@ vl_menu_scenario_title() {
 		6) echo "S06: 서비스 메시 구성" ;;
 		9) echo "S09: Helm 기반 MariaDB 배포/업그레이드/롤백" ;;
 		10) echo "S10: GPU Pod 부하 테스트" ;;
-		11) echo "S11: 고객사 CSI 기반 MariaDB 배포/업그레이드/롤백" ;;
-		abn) echo "비정상 dataset TC" ;;
+		11) echo "S11: CSI 기반 MariaDB 배포/업그레이드/롤백" ;;
+		abn) echo "비정상 데이터셋 TC" ;;
 		*) echo "" ;;
 	esac
 }
@@ -117,12 +117,13 @@ vl_menu_print_manual_scenarios_list_block() {
 	done
 }
 
-# 수동 시나리오 안내 박스
+# 수동 시나리오 안내 (메인 메뉴)
 vl_menu_print_manual_scenarios_notice() {
-	echo -e " ${YELLOW:-}⚠️  수동 확인 필요${NC:-} ${LIGHT_GRAY:-}(UI 확인 · 개별 수행 시나리오)${NC:-}"
-	vl_menu_box_top "수동 수행 시나리오"
-	vl_menu_print_manual_scenarios_list_block
-	vl_menu_box_bottom
+	local _n
+	echo -e "${YELLOW:-}⚠️ 수동 수행 시나리오${NC:-} ${LIGHT_GRAY:-}(UI 확인)${NC:-}"
+	for _n in "${VL_MENU_MANUAL_SCENARIOS[@]}"; do
+		echo "  $(vl_menu_manual_scenario_label "$_n")"
+	done
 }
 
 # 시나리오 번호·모드 → 스크립트·함수명
@@ -233,6 +234,8 @@ show_menu() {
 	echo ""
 	_vl_print_test_env_info
 	ui_divider thin
+	echo "▶  실행할 작업을 선택하세요."
+	ui_divider thin
 	echo ""
 	show_test_scenarios
 	show_batch_execution
@@ -240,51 +243,49 @@ show_menu() {
 	show_back_navigation
 }
 
-# 관리자 메뉴 출력
+# 관리 메뉴 출력
 show_admin_tools() {
-	echo "🛠️ 관리자 메뉴"
-	echo -e " ${CYAN}[100]${NC} 🔄 환경 재선택 (Auth / Bearer)"
-	echo -e " ${CYAN}[101]${NC} ⚙️ 환경 설정 변경"
-	echo -e " ${CYAN}[102]${NC} 📋 로그 조회"
-	echo -e " ${CYAN}[103]${NC} 🧹 잔여 리소스 전체 삭제"
+	echo "🛠️ 관리 메뉴"
+	echo -e "  ${CYAN}[100]${NC} 환경 재선택 (Auth / Bearer)"
+	echo -e "  ${CYAN}[101]${NC} 환경 설정"
+	echo -e "  ${CYAN}[102]${NC} 로그 조회"
+	echo -e "  ${CYAN}[103]${NC} 잔여 리소스 삭제"
 	echo ""
 }
 
 # 테스트 시나리오 목록 출력
 show_test_scenarios() {
-	echo "📝 테스트 시나리오"
+	echo "📋 테스트 시나리오"
+	echo -e "  ${CYAN}[i]${NC}  Docker/Helm 이미지 Push - 시나리오 수행 전 실행"
+	echo ""
+	echo -e "  ${CYAN}[1]${NC}  $(vl_menu_scenario_title 1)"
+	echo -e "  ${CYAN}[2]${NC}  $(vl_menu_scenario_title 2)"
+	echo -e "  ${CYAN}[3]${NC}  $(vl_menu_scenario_title 3)"
+	echo -e "  ${CYAN}[4]${NC}  $(vl_menu_scenario_title 4)"
+	echo -e "  ${CYAN}[5]${NC}  $(vl_menu_scenario_title 5)"
+	echo -e "  ${CYAN}[6]${NC}  $(vl_menu_scenario_title 6)"
+	echo -e "  ${CYAN}[9]${NC}  $(vl_menu_scenario_title 9)"
+	echo -e "  ${CYAN}[10]${NC} $(vl_menu_scenario_title 10)"
+	echo -e "  ${CYAN}[11]${NC} $(vl_menu_scenario_title 11)"
+	echo ""
+	echo -e "  ${CYAN}[p]${NC}  Scenario Post 검증 - 시나리오별 Create 후 실행"
+	echo -e "  ${CYAN}[a]${NC}  $(vl_menu_scenario_title abn)"
 	echo ""
 	vl_menu_print_manual_scenarios_notice
-	echo ""
-	echo -e " ${CYAN}[r]${NC}  Docker·Helm 이미지 push - 반드시 시나리오 수행 전 실행해주세요."
-	echo ""
-	echo -e " ${CYAN}[1]${NC}  $(vl_menu_scenario_title 1)"
-	echo -e " ${CYAN}[2]${NC}  $(vl_menu_scenario_title 2)"
-	echo -e " ${CYAN}[3]${NC}  $(vl_menu_scenario_title 3)"
-	echo -e " ${CYAN}[4]${NC}  $(vl_menu_scenario_title 4)"
-	echo -e " ${CYAN}[5]${NC}  $(vl_menu_scenario_title 5)"
-	echo -e " ${CYAN}[6]${NC}  $(vl_menu_scenario_title 6)"
-	echo -e " ${CYAN}[9]${NC}  $(vl_menu_scenario_title 9)"
-	echo -e " ${CYAN}[10]${NC} $(vl_menu_scenario_title 10)"
-	echo -e " ${CYAN}[11]${NC} $(vl_menu_scenario_title 11)"
-	echo ""
-	echo -e " ${CYAN}[abn]${NC} $(vl_menu_scenario_title abn)"
-	echo ""
-	echo -e " ${CYAN}[p]${NC}  Scenario Post 검증 - 시나리오 별 Create 후 실행해주세요."
 	echo ""
 }
 
 # 일괄 실행 메뉴 출력
 show_batch_execution() {
 	echo "🚀 일괄 실행"
-	echo -e " ${CYAN}[b]${NC} 시나리오 별 전체 일괄 실행 - create → post → delete"
+	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → Post → Delete"
 	echo ""
 }
 
 # 이동 메뉴 출력
 show_back_navigation() {
 	echo "🔙 이동"
-	echo -e " ${CYAN}[0]${NC} 제품 선택으로 나가기"
+	echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
 	echo ""
 }
 
@@ -296,10 +297,10 @@ scen_header() {
 	{
 		clear
 		declare -f print_header &>/dev/null 2>&1 && print_header
-		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 시나리오 실행"
+		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴 ｜ 시나리오 실행"
 		echo ""
 		_vl_print_test_env_info
-		echo -e "🎯 선택한 시나리오:"
+		echo "🎯 선택한 시나리오"
 		echo -e "  ${PURPLE}${scenario_name:-?}${NC}"
 		echo ""
 	} >"$_dest"
@@ -312,16 +313,17 @@ select_scenario_action() {
 	while true; do
 		scen_header "$scenario_name"
 		ui_divider thin
-		echo "👉 실행할 작업을 선택해주세요."
+		echo "▶  실행할 작업을 선택하세요."
 		ui_divider thin
-		echo -e " ${CYAN}[1]${NC} 리소스 생성 (Create)"
-		echo -e " ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
 		echo ""
-		echo -e " ${CYAN}[0]${NC} 뒤로가기"
+		echo -e "  ${CYAN}[1]${NC} 리소스 생성 (Create)"
+		echo -e "  ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
+		echo ""
+		echo -e "  ${CYAN}[0]${NC} 뒤로가기"
 		echo ""
 
 		while true; do
-			read -rp "Select> " action_choice
+			read -rp "Select > " action_choice
 			action_choice="$(_vl_menu_normalize_input "$action_choice")"
 			if [[ "$action_choice" =~ ^[012]$ ]]; then
 				break
@@ -404,22 +406,22 @@ menu_loop() {
 	while true; do
 		show_menu
 		while true; do
-			read -rp "Select> " choice
+			read -rp "Select > " choice
 			choice="$(_vl_menu_normalize_input "$choice")"
 			choice="${choice,,}"
-			if [[ "$choice" =~ ^(0|p|r|abn|b|100|101|102|103|10|11|12|[1-9])$ ]]; then
+			if [[ "$choice" =~ ^(0|p|i|a|20|100|101|102|103|10|11|12|[1-9])$ ]]; then
 				break
 			fi
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, r, p, abn, b, 100–103)를 입력해 주세요.${NC}"
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, i, a, p, 20, 100–103)를 입력해 주세요.${NC}"
 			_vl_menu_reprompt_clear
 		done
 		echo ""
 		case "$choice" in
-			r)
+			i)
 				if declare -f run_repo_wizard >/dev/null 2>&1; then
 					run_repo_wizard
 				else
-					echo -e "${RED}❌ Docker·Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요.${NC}"
+					echo -e "${RED}❌ Docker/Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요.${NC}"
 					read -rp "계속하려면 Enter..." _
 				fi
 				;;
@@ -436,8 +438,11 @@ menu_loop() {
 				export SUPPRESS_CLEANUP_MESSAGE=1
 				exit 0
 				;;
-			1 | 2 | 3 | 4 | 5 | 6 | 9 | 10 | 11 | abn)
+			1 | 2 | 3 | 4 | 5 | 6 | 9 | 10 | 11)
 				_vl_menu_enter_scenario "$choice"
+				;;
+			a)
+				_vl_menu_enter_scenario abn
 				;;
 			7)
 				scen_header "$(vl_menu_manual_scenario_label 7)"
@@ -469,7 +474,7 @@ menu_loop() {
 				echo ""
 				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
-			b)
+			20)
 				_batch_rc=0
 				if declare -f run_all_scenarios_create >/dev/null 2>&1; then
 					run_all_scenarios_create || _batch_rc=$?

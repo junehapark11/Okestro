@@ -251,7 +251,7 @@ _cb_upload_image_paint_header() {
   if declare -F ui_auth_context_label >/dev/null 2>&1; then
     env_label="$(ui_auth_context_label)"
   fi
-  echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: ${env_label} ｜ 이미지 업로드"
+  echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: ${env_label} ｜ 메인 메뉴 ｜ 이미지 업로드"
   if declare -F ui_divider >/dev/null 2>&1; then
     ui_divider thin
   fi

@@ -534,11 +534,11 @@ viola_batch_preflight_s9() {
 		if declare -f viola_api_kv_line &>/dev/null; then
 			viola_api_kv_line "message" "Harbor Push가 완료되지 않았습니다."
 			viola_api_kv_line "required" "charts/mariadb, library/mariadb"
-			viola_api_kv_line "action" "메뉴 [r] Docker/Helm Push를 수행한 후 다시 실행하세요."
+			viola_api_kv_line "action" "메뉴 [i] Docker/Helm Push를 수행한 후 다시 실행하세요."
 		else
 			printf '     %-*s : %s\n' 20 "message" "Harbor Push가 완료되지 않았습니다."
 			printf '     %-*s : %s\n' 20 "required" "charts/mariadb, library/mariadb"
-			printf '     %-*s : %s\n' 20 "action" "메뉴 [r] Docker/Helm Push를 수행한 후 다시 실행하세요."
+			printf '     %-*s : %s\n' 20 "action" "메뉴 [i] Docker/Helm Push를 수행한 후 다시 실행하세요."
 		fi
 		echo ""
 		return 1

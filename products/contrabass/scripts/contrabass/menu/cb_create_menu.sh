@@ -169,14 +169,14 @@ create_resources() {
   while true; do
     clear
     print_header
-    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 리소스 생성"
+    echo -e "📍 제품: ${PRODUCT:-CONTRABASS} ｜ 환경: $(ui_auth_context_label) ｜ 메인 메뉴 ｜ 리소스 생성"
     _cb_print_current_env_contrabass
     _cb_print_contrabass_test_guide create
     ui_divider thin
-    echo " ▶  실행할 작업을 선택하세요."
+    echo "▶  실행할 작업을 선택하세요."
     ui_divider thin
     echo ""
-    echo " 📋 생성 테스트 실행"
+    echo "📋 생성 테스트 실행"
     echo -e "  ${CYAN}[1]${NC} 사전조건 리소스 생성"
     echo -e "  ${CYAN}[2]${NC} Nova"
     echo -e "  ${CYAN}[3]${NC} Cinder"
@@ -185,17 +185,17 @@ create_resources() {
     echo -e "  ${CYAN}[6]${NC} Octavia"
     echo -e "  ${CYAN}[7]${NC} Barbican"
     echo ""
-    echo " 🚀 일괄 실행"
+    echo "🚀 일괄 실행"
     echo -e "  ${CYAN}[8]${NC} 생성 테스트 전체 실행"
     echo ""
-    echo " 🛠️ 관리 메뉴"
+    echo "🛠️ 관리 메뉴"
     echo -e "  ${CYAN}[21]${NC} 환경 설정"
     echo -e "  ${CYAN}[22]${NC} 서비스 구성 설정"
     echo -e "  ${CYAN}[23]${NC} 저장된 리소스 ID 보기"
     echo -e "  ${CYAN}[24]${NC} 리소스 ID 초기화"
     echo -e "  ${CYAN}[25]${NC} 로그 확인"
     echo ""
-    echo " 🔙 이동"
+    echo "🔙 이동"
     echo -e "  ${CYAN}[9]${NC} 이전 메뉴로 돌아가기"
     echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
     echo ""
