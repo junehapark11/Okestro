@@ -2,6 +2,7 @@ import {
   spawn,
 } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   readdirSync,
   readFileSync,
@@ -12,6 +13,7 @@ import {
   createInterface,
 } from 'node:readline/promises';
 import {
+  dirname,
   resolve,
 } from 'node:path';
 import {
@@ -32,7 +34,9 @@ import {
 
 const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
-const envPath = resolve(rootDir, '.env');
+const playwrightConfigPath = resolve(rootDir, 'playwright.config.ts');
+const envPath = resolve(dirname(playwrightConfigPath), '.env');
+const envTemplatePath = resolve(rootDir, 'common', '.env.template');
 const excludedConfigKeys = new Set([
   'SCRIPT_VERSION',
 ]);
@@ -49,6 +53,30 @@ const hiddenProducts = new Set([
  */
 const BACK = Symbol('back');
 const QUIT = Symbol('quit');
+
+async function ensureEnvFile() {
+  if (!existsSync(playwrightConfigPath)) {
+    throw new Error(
+      `❌ playwright.config.ts 파일을 찾을 수 없습니다: ${playwrightConfigPath}`,
+    );
+  }
+
+  if (existsSync(envPath)) {
+    return;
+  }
+
+  if (!existsSync(envTemplatePath)) {
+    throw new Error(
+      `❌ .env 템플릿을 찾을 수 없습니다: ${envTemplatePath}`,
+    );
+  }
+
+  copyFileSync(envTemplatePath, envPath);
+  stdout.write(
+    `✅ .env 파일이 없어 템플릿을 복사했습니다: ${envPath}\n`,
+  );
+  await sleep(2500);
+}
 
 function containsSpec(directory) {
   return readdirSync(directory).some(entry => {
@@ -506,6 +534,8 @@ function quit(input) {
 let input = createInput();
 
 try {
+  await ensureEnvFile();
+
   const products = listProducts(productDir);
 
   let env = loadEnvSections(envPath);
