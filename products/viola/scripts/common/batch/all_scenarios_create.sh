@@ -42,7 +42,13 @@ run_all_scenarios_create() {
 		return 1
 	fi
 
-	if ! pipeline_prompt_biz_ssh_settings "$root"; then
+	local _ssh_rc=0
+	pipeline_prompt_biz_ssh_settings "$root" || _ssh_rc=$?
+	if [[ "$_ssh_rc" -eq 2 ]]; then
+		echo -e "${YELLOW:-}⚠️ SSH 연결 정보 입력을 취소했습니다 — 일괄 실행을 중단합니다.${NC:-}"
+		return 2
+	fi
+	if [[ "$_ssh_rc" -ne 0 ]]; then
 		return 1
 	fi
 

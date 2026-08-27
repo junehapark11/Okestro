@@ -357,7 +357,13 @@ _vl_run_scenario_post_after_create() {
 
 	# 개별 시나리오는 sN_id.env 를 그대로 사용. config/ids/batch 는 일괄 실행([b]/[20])만 생성
 	viola_batch_ensure_pipeline || return 1
-	pipeline_prompt_biz_ssh_settings "$root" || return 1
+	local _ssh_rc=0
+	pipeline_prompt_biz_ssh_settings "$root" || _ssh_rc=$?
+	if [[ "$_ssh_rc" -eq 2 ]]; then
+		echo -e "${YELLOW}⚠️ Post 검증을 취소합니다.${NC}"
+		return 2
+	fi
+	[[ "$_ssh_rc" -ne 0 ]] && return "$_ssh_rc"
 
 	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
 		if declare -f viola_batch_prompt_tc_environment_once >/dev/null 2>&1; then
