@@ -1,11 +1,15 @@
 #!/bin/bash
-# Viola 일괄 실행 공통 — create→post→delete · manifest · ids · pipeline
+# Viola 일괄 실행 공통 — create→post→(S1 쿼터/S6 Istio 정리)→delete · manifest · ids · pipeline
 
 __VL_BATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VL_BATCH_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__VL_BATCH_DIR}/../../.." && pwd)}"
 
 # shellcheck disable=SC1091
 source "${__VL_BATCH_DIR}/viola_batch_menu.sh"
+if [[ -f "${VL_BATCH_PROJECT_ROOT}/scripts/common/resource_ids.sh" ]]; then
+	# shellcheck disable=SC1091
+	source "${VL_BATCH_PROJECT_ROOT}/scripts/common/resource_ids.sh"
+fi
 
 # --- read 래퍼 (배치 사전 확인 → create 대화형 대체) ---
 
@@ -251,20 +255,35 @@ viola_batch_manifest_append() {
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$phase" "$scen" "$status" "$reason" "$leaf" "$snap" >>"$manifest"
 }
 
-# ids.env → 시나리오 스냅샷
+# 시나리오 ID 파일 → 배치 스냅샷 (일괄 실행에서 init 한 뒤에만)
 viola_batch_snapshot_ids() {
-	local scen="$1" snap
+	local scen="$1" snap src run_dir
+	run_dir="$(viola_batch_run_dir)"
+	# 개별 시나리오 실행에서는 batch 폴더를 만들지 않음
+	[[ -d "$run_dir" ]] || return 1
 	snap="$(viola_batch_ids_snapshot_path "$scen")"
-	[[ -f "${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env" ]] || return 1
-	cp "${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env" "$snap"
+	if declare -f viola_ids_file >/dev/null 2>&1; then
+		src="$(viola_ids_file "$scen")"
+	else
+		src="${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env"
+	fi
+	[[ -f "$src" ]] || return 1
+	cp "$src" "$snap"
 }
 
-# 스냅샷 → ids.env 복원
+# 스냅샷 → 시나리오 ID 파일 복원
 viola_batch_restore_ids() {
-	local scen="$1" snap
+	local scen="$1" snap dest
 	snap="$(viola_batch_ids_snapshot_path "$scen")"
 	[[ -f "$snap" ]] || return 1
-	cp "$snap" "${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env"
+	if declare -f viola_ids_file >/dev/null 2>&1; then
+		dest="$(viola_ids_file "$scen")"
+	else
+		dest="${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env"
+	fi
+	mkdir -p "$(dirname "$dest")"
+	cp "$snap" "$dest"
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scen"
 }
 
 # --- TC leaf ---
@@ -296,16 +315,38 @@ viola_batch_tc_leaf_from_run_dir() {
 	esac
 }
 
-# ids 스냅샷의 TC_REPORT_RUN_DIR → leaf
-viola_batch_tc_leaf_from_ids_snapshot() {
-	local scen="$1" snap rd
-	snap="$(viola_batch_ids_snapshot_path "$scen")"
-	[[ -f "$snap" ]] || return 1
+# ids 파일의 TC_REPORT_RUN_DIR → leaf
+_viola_batch_tc_leaf_from_ids_file() {
+	local file="$1" rd
+	[[ -f "$file" ]] || return 1
 	rd="$(
-		grep -E '^export TC_REPORT_RUN_DIR=' "$snap" 2>/dev/null | tail -1 \
+		grep -E '^export TC_REPORT_RUN_DIR=' "$file" 2>/dev/null | tail -1 \
 			| sed -E 's/^export TC_REPORT_RUN_DIR="?([^"]*)"?/\1/'
 	)"
 	viola_batch_tc_leaf_from_run_dir "$rd"
+}
+
+# 스냅샷 → 시나리오 ID 파일 → 현재 환경 순으로 TC leaf 추출
+viola_batch_tc_leaf_from_ids_snapshot() {
+	local scen="$1" snap src
+	# 이전 일괄 실행 leftover 스냅샷이 개별 post 의 sN_id.env 를 덮지 않게
+	if [[ "${VIOLA_BATCH_CREATE:-}" == "1" ]]; then
+		snap="$(viola_batch_ids_snapshot_path "$scen")"
+		if _viola_batch_tc_leaf_from_ids_file "$snap"; then
+			return 0
+		fi
+	fi
+	if declare -f viola_ids_file >/dev/null 2>&1; then
+		src="$(viola_ids_file "$scen")"
+		if _viola_batch_tc_leaf_from_ids_file "$src"; then
+			return 0
+		fi
+	fi
+	if [[ -n "${TC_REPORT_RUN_DIR:-}" ]]; then
+		viola_batch_tc_leaf_from_run_dir "$TC_REPORT_RUN_DIR"
+		return $?
+	fi
+	return 1
 }
 
 # TC run 목록 출력
@@ -331,7 +372,9 @@ viola_batch_select_tc_leaf_for_post() {
 
 	ids_leaf="$(viola_batch_tc_leaf_from_ids_snapshot "$scen" 2>/dev/null || true)"
 	if [[ -z "$ids_leaf" ]]; then
-		echo -e "   ${YELLOW:-}ℹ️ post SKIP — ids 스냅샷에 TC_REPORT_RUN_DIR 없음 (create 미완료 또는 TC 리포트 미생성)${NC:-}" >&2
+		local _ids_hint="s${scen}_id.env"
+		declare -f viola_ids_basename >/dev/null 2>&1 && _ids_hint="$(viola_ids_basename "$scen")"
+		echo -e "   ${YELLOW:-}ℹ️ post SKIP — TC_REPORT_RUN_DIR 없음 (${_ids_hint} / 스냅샷 / 환경변수)${NC:-}" >&2
 		return 1
 	fi
 
@@ -463,6 +506,7 @@ viola_batch_invoke_scenario() {
 	fi
 
 	export VIOLA_BATCH_MODE=1
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scenario_number"
 	"$func_name"
 	_rc=$?
 	unset VIOLA_BATCH_MODE
@@ -470,6 +514,110 @@ viola_batch_invoke_scenario() {
 	[[ "$scenario_number" == "10" ]] && viola_batch_restore_base_ctx
 	[[ "$mode" == "create" && "$_read_was_active" != "1" ]] && viola_batch_read_wrapper_disable
 	return "$_rc"
+}
+
+# --- create+post 직후 부작용 정리 (S1 ResourceQuota / S6 Istio) ---
+
+# S6 Istio disable 헬퍼 로드 (함수만 재사용)
+viola_post_cleanup_ensure_helpers() {
+	local root="${VL_BATCH_PROJECT_ROOT:-${PROJECT_ROOT:-}}"
+	[[ -n "$root" ]] || return 1
+	if ! declare -f disable_namespace_istio_injection >/dev/null 2>&1; then
+		# shellcheck disable=SC1091
+		source "${root}/scripts/scenarios/delete/scenario_6_delete.sh" || return 1
+	fi
+}
+
+# 삭제 성공한 키만 sx_id.env 에서 제거
+_viola_post_cleanup_drop_id() {
+	local key="$1"
+	if declare -f remove_resource_id >/dev/null 2>&1; then
+		remove_resource_id "$key"
+		echo -e "   ${GREEN:-}✓ $(viola_ids_basename "${VIOLA_IDS_SCENARIO:-}") 에서 ${key} 제거${NC:-}"
+	fi
+}
+
+# S1: ResourceQuota만 정리 (스케줄 백업은 delete 스크립트에서 삭제)
+viola_post_cleanup_s1() {
+	local _rc=0
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario 1
+	if ! load_resource_ids 1; then
+		echo -e "   ${YELLOW:-}⚠️ S1 ID 파일 없음 — post 후 정리 건너뜀${NC:-}"
+		return 0
+	fi
+
+	if [[ -n "${RESOURCEQUOTA_NAME:-}" ]]; then
+		if delete_single_resource "ResourceQuota" "$RESOURCEQUOTA_NAME" "ResourceQuota 삭제 (post 후 정리)"; then
+			_viola_post_cleanup_drop_id "RESOURCEQUOTA_NAME"
+		else
+			echo -e "   ${YELLOW:-}⚠️ ResourceQuota 삭제 실패: ${RESOURCEQUOTA_NAME}${NC:-}"
+			_rc=1
+		fi
+	else
+		echo -e "   ${YELLOW:-}ℹ️ ResourceQuota 이름 없음 — 건너뜀${NC:-}"
+	fi
+	return "$_rc"
+}
+
+# S6: Namespace Istio injection 비활성화 (ids 키 없음)
+viola_post_cleanup_s6() {
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario 6
+	load_resource_ids 6 >/dev/null 2>&1 || true
+	viola_post_cleanup_ensure_helpers || return 1
+	if disable_namespace_istio_injection "Istio Injection 비활성화 (post 후 정리)"; then
+		echo -e "   ${GREEN:-}✓ Namespace Istio injection disabled${NC:-}"
+		return 0
+	fi
+	echo -e "   ${YELLOW:-}⚠️ Istio 비활성화 실패${NC:-}"
+	return 1
+}
+
+# create+post 직후 훅 (create/post 성패와 무관, S1·S6만)
+viola_post_cleanup_after_create() {
+	local scen="$1" _scen_ref _hook_rc=0
+	local _saved_disable _saved_raw _saved_run _saved_final _saved_api _saved_post
+	case "$scen" in
+		1 | 6) ;;
+		*) return 0 ;;
+	esac
+
+	_scen_ref="$(viola_batch_scenario_display_ref "$scen")"
+	echo ""
+	echo -e "${CYAN:-}━━ ${_scen_ref} — post 후 정리 ━━${NC:-}"
+
+	_saved_disable="${TC_REPORT_DISABLE:-}"
+	_saved_raw="${TC_REPORT_RAW_TSV:-}"
+	_saved_run="${TC_REPORT_RUN_DIR:-}"
+	_saved_final="${TC_REPORT_FINAL_CSV:-}"
+	_saved_api="${TC_REPORT_API_CSV:-}"
+	_saved_post="${TC_REPORT_POST_CSV:-}"
+	export TC_REPORT_DISABLE=1
+	unset TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
+
+	case "$scen" in
+		1) viola_post_cleanup_s1 || _hook_rc=$? ;;
+		6) viola_post_cleanup_s6 || _hook_rc=$? ;;
+	esac
+
+	if [[ -n "$_saved_disable" ]]; then
+		export TC_REPORT_DISABLE="$_saved_disable"
+	else
+		unset TC_REPORT_DISABLE
+	fi
+	[[ -n "$_saved_raw" ]] && export TC_REPORT_RAW_TSV="$_saved_raw"
+	[[ -n "$_saved_run" ]] && export TC_REPORT_RUN_DIR="$_saved_run"
+	[[ -n "$_saved_final" ]] && export TC_REPORT_FINAL_CSV="$_saved_final"
+	[[ -n "$_saved_api" ]] && export TC_REPORT_API_CSV="$_saved_api"
+	[[ -n "$_saved_post" ]] && export TC_REPORT_POST_CSV="$_saved_post"
+
+	if [[ "$_hook_rc" -eq 0 ]]; then
+		echo -e "${GREEN:-}✅ ${_scen_ref} post 후 정리 완료${NC:-}"
+		[[ -f "$(viola_batch_manifest_path)" ]] && viola_batch_manifest_append "cleanup" "$scen" "OK" "" "" ""
+	else
+		echo -e "${YELLOW:-}⚠️ ${_scen_ref} post 후 정리 일부 실패${NC:-}"
+		[[ -f "$(viola_batch_manifest_path)" ]] && viola_batch_manifest_append "cleanup" "$scen" "FAIL" "post_cleanup" "" ""
+	fi
+	return 0
 }
 
 # 시나리오 1건 create → post → delete (0=완료, 2=취소)
@@ -519,6 +667,11 @@ viola_batch_run_micro_cycle() {
 		viola_batch_manifest_append "post" "$scen" "SKIP" "post 없음" "" ""
 	fi
 
+	viola_post_cleanup_after_create "$scen"
+	if viola_batch_snapshot_ids "$scen"; then
+		snap="$(viola_batch_ids_snapshot_path "$scen")"
+	fi
+
 	echo ""
 	echo -e "${CYAN:-}━━ ${_scen_ref} — delete ━━${NC:-}"
 	viola_batch_restore_ids "$scen" 2>/dev/null || true
@@ -559,6 +712,7 @@ viola_batch_run_post() {
 	}
 
 	viola_batch_restore_ids "$scen" 2>/dev/null || true
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scen"
 	[[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] || export TC_REPORT_ENVIRONMENT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
 	export TC_REPORT_POST_ENV_FROM_CLI=1
 	export PIPELINE_TC_REPORT_SYNC_LEAF="$tc_leaf"

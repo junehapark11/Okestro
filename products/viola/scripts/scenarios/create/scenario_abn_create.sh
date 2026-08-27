@@ -741,9 +741,11 @@ scenario_90_abnormal_dataset_create() {
     ABN_RUN_SUFFIX=$(date '+%y%m%d%H%M')
     abn_export_resource_names "$ABN_RUN_SUFFIX"
 
-    # ids.env 만 사용 (기존 파일 백업 후 ABN 리소스 이름 전부 기록)
+    # s_abn_id.env 만 사용 (기존 파일 백업 후 ABN 리소스 이름 전부 기록)
+    viola_ids_use_scenario abn
     init_resource_ids
-    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
+    local ids_file
+    ids_file="$(viola_ids_file)"
     ui_divider double
     echo ""
 

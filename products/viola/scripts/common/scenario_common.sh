@@ -89,12 +89,19 @@ start_scenario_common() {
 # =============================================================================
 # Create 시나리오용 리소스 ID 초기화·접두사 생성·저장
 # - 호출 후 resource_prefix 가 전역으로 설정됨.
-# - scenario_name: 시나리오 표시 이름 (ids.env 에 저장)
+# - scenario_name: 시나리오 표시 이름 (sN_id.env 에 저장)
 # - resource_prefix_prefix: 리소스 접두사 앞부분 (예: bqa-s1 → bqa-s1-250305143012)
+# - scenario_number: 선택. 없으면 VIOLA_IDS_SCENARIO 또는 prefix 의 sN 에서 추론
 # =============================================================================
 start_create_scenario_resources() {
     local scenario_name="$1"
     local resource_prefix_prefix="$2"
+    local scenario_number="${3:-${VIOLA_IDS_SCENARIO:-}}"
+
+    if [[ -z "$scenario_number" && "$resource_prefix_prefix" =~ [Ss]([0-9]+)$ ]]; then
+        scenario_number="${BASH_REMATCH[1]}"
+    fi
+    [[ -n "$scenario_number" ]] && viola_ids_use_scenario "$scenario_number"
 
     init_resource_ids
     local timestamp
@@ -103,7 +110,7 @@ start_create_scenario_resources() {
 
     save_resource_id "SCENARIO_NAME" "$scenario_name"
     save_resource_id "RESOURCE_PREFIX" "$resource_prefix"
-    echo "" >> "$PROJECT_ROOT/config/ids/ids.env"
+    echo "" >> "$(viola_ids_file)"
     ui_divider double
     echo ""
 }
@@ -353,9 +360,9 @@ print_scenario_result() {
     echo ""
 }
 
-# 시나리오 종료: 실패/완료 메시지, (Delete 시) ids.env 삭제, end_logging, return 0/1
+# 시나리오 종료: 실패/완료 메시지, (Delete 시) 시나리오 ID 파일 삭제, end_logging, return 0/1
 # success: 0=실패, 비0=성공
-# ids_env_remove: 비0이면 성공 시 ids.env 파일 삭제 (Delete 전용)
+# ids_env_remove: 비0이면 성공 시 sN_id.env 파일 삭제 (Delete 전용)
 finish_scenario_with_logging() {
     local scenario_name="$1"
     local success="$2"
@@ -371,16 +378,18 @@ finish_scenario_with_logging() {
     echo ""
 
     if [[ "$ids_env_remove" -ne 0 ]]; then
-        local ids_env_file="$PROJECT_ROOT/config/ids/ids.env"
+        local ids_env_file ids_label
+        ids_env_file="$(viola_ids_file)"
+        ids_label="$(basename "$ids_env_file")"
         if [[ -f "$ids_env_file" ]]; then
             if rm -f "$ids_env_file"; then
-                echo -e "${GREEN}✅ ids.env 삭제 완료${NC}"
+                echo -e "${GREEN}✅ ${ids_label} 삭제 완료${NC}"
             else
-                echo -e "${YELLOW}⚠️ ids.env 삭제 실패${NC}"
+                echo -e "${YELLOW}⚠️ ${ids_label} 삭제 실패${NC}"
             fi
             echo "   $ids_env_file"
         else
-            echo -e "${YELLOW}⚠️ ids.env 없음${NC}"
+            echo -e "${YELLOW}⚠️ ${ids_label} 없음${NC}"
             echo "   $ids_env_file"
         fi
         echo ""

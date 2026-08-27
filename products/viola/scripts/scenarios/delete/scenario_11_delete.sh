@@ -347,7 +347,7 @@ scenario_11_csi_mariadb_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids; then
+	if ! load_resource_ids 11; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi

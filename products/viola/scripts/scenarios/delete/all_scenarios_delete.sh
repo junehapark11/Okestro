@@ -95,39 +95,45 @@ run_all_scenarios_delete() {
     declare -a failed_http_codes=()
     declare -a failed_messages=()
     
-    echo "📋 ids.env 에서 리소스 정보 수집 중..."
+    echo "📋 리소스 ID 파일에서 정보 수집 중..."
     
-    # ids.env 파일들에서 리소스 정보 수집 (전역 배열)
+    # sN_id.env · ids.env 및 backup 에서 리소스 정보 수집 (전역 배열)
     declare -a all_resources=()
     
-    local ids_env_path="config/ids/ids.env"
     local ids_context_path=""
+    local -a current_id_files=() backup_files=()
 
-    if [[ -f "$ids_env_path" ]]; then
-        ids_context_path="$ids_env_path"
-        echo "📁 현재 ids.env 를 삭제 대상으로 사용합니다."
-        collect_resources_from_file "$ids_env_path" "ids.env (현재 run)" "$log_file"
+    shopt -s nullglob
+    local _idf
+    for _idf in config/ids/s*_id.env config/ids/ids.env; do
+        [[ -f "$_idf" ]] && current_id_files+=("$_idf")
+    done
+    for _idf in config/ids/s*_id.env.backup.* config/ids/ids.env.backup.*; do
+        [[ -f "$_idf" ]] && backup_files+=("$_idf")
+    done
+    shopt -u nullglob
+
+    if [[ ${#current_id_files[@]} -gt 0 ]]; then
+        echo "📁 현재 시나리오 ID 파일 ${#current_id_files[@]} 개를 삭제 대상으로 사용합니다."
+        for _idf in "${current_id_files[@]}"; do
+            echo "   - $(basename "$_idf")"
+            collect_resources_from_file "$_idf" "$(basename "$_idf") (현재 run)" "$log_file"
+            ids_context_path="$_idf"
+        done
     fi
-
-    local -a backup_files=()
-    while IFS= read -r _bk; do
-        [[ -n "$_bk" ]] && backup_files+=("$_bk")
-    done < <(find config/ids -name "ids.env.backup.*" -type f 2>/dev/null | sort)
 
     if [[ ${#backup_files[@]} -gt 0 ]]; then
         echo "📁 backup 파일 ${#backup_files[@]} 개도 삭제 대상으로 함께 사용합니다."
-        local backup_file backup_timestamp
+        local backup_file
         for backup_file in "${backup_files[@]}"; do
-            backup_timestamp=$(basename "$backup_file" | sed 's/ids.env.backup.//')
-            echo "   - $(basename "$backup_file") (생성시간: $backup_timestamp)"
-            collect_resources_from_file "$backup_file" "ids.env.backup.${backup_timestamp} (이전 run)" "$log_file"
+            echo "   - $(basename "$backup_file")"
+            collect_resources_from_file "$backup_file" "$(basename "$backup_file") (이전 run)" "$log_file"
         done
-        # ids.env 가 없으면 가장 최근 backup 을 context(namespace/prefix) 소스로 사용
         [[ -z "$ids_context_path" ]] && ids_context_path="${backup_files[-1]}"
     fi
 
     if [[ -z "$ids_context_path" ]]; then
-        echo "📁 ids.env 및 backup 파일이 없습니다."
+        echo "📁 리소스 ID 파일 및 backup 이 없습니다."
     fi
     
     if [[ ${#all_resources[@]} -eq 0 ]]; then
@@ -140,7 +146,7 @@ run_all_scenarios_delete() {
         echo "   - 실패: 0"
         echo "   - 소요시간: 0초"
         echo ""
-        echo "💡 ids.env 파일이나 backup 파일에 삭제할 리소스 정보가 없습니다."
+        echo "💡 리소스 ID 파일이나 backup 파일에 삭제할 리소스 정보가 없습니다."
         echo "=================================================="
         end_logging
         return 0
@@ -771,50 +777,38 @@ delete_resource_from_k8s() {
     esac
 }
 
-# ids.env 파일들 정리
+# 시나리오 ID 파일들 정리
 cleanup_ids_files() {
     local log_file="$1"
     local ids_dir="config/ids"
-    
-    echo "🗑️ ids.env 파일들 정리 중..."
-    
-    if [[ -d "$ids_dir" ]]; then
-        # ids.env 파일 삭제
-        if [[ -f "$ids_dir/ids.env" ]]; then
-            echo "   - ids.env 파일 삭제 중..."
-            rm -f "$ids_dir/ids.env"
-            if [[ $? -eq 0 ]]; then
-                echo "   ✅ ids.env 파일 삭제 완료"
-            else
-                echo "   ⚠️ ids.env 파일 삭제 실패"
-            fi
-        else
-            echo "   - ids.env 파일이 없음"
-        fi
-        
-        # backup 파일들 삭제
-        local backup_count=0
-        for backup_file in "$ids_dir"/ids.env.backup.*; do
-            if [[ -f "$backup_file" ]]; then
-                local backup_name=$(basename "$backup_file")
-                echo "   - $backup_name 삭제 중..."
-                rm -f "$backup_file"
-                if [[ $? -eq 0 ]]; then
-                    echo "   ✅ $backup_name 삭제 완료"
-                    ((backup_count++))
-                else
-                    echo "   ⚠️ $backup_name 삭제 실패"
-                fi
-            fi
-        done
-        
-        if [[ $backup_count -eq 0 ]]; then
-            echo "   - backup 파일이 없음"
-        else
-            echo "   - 총 $backup_count 개의 backup 파일 삭제 완료"
-        fi
-    else
+    local removed=0 _idf _name
+
+    echo "🗑️ 리소스 ID 파일들 정리 중..."
+
+    if [[ ! -d "$ids_dir" ]]; then
         echo "   ⚠️ ids 디렉토리가 존재하지 않음: $ids_dir"
+        return 0
+    fi
+
+    shopt -s nullglob
+    for _idf in "$ids_dir"/s*_id.env "$ids_dir"/ids.env \
+        "$ids_dir"/s*_id.env.backup.* "$ids_dir"/ids.env.backup.*; do
+        [[ -f "$_idf" ]] || continue
+        _name="$(basename "$_idf")"
+        echo "   - $_name 삭제 중..."
+        if rm -f "$_idf"; then
+            echo "   ✅ $_name 삭제 완료"
+            ((removed++))
+        else
+            echo "   ⚠️ $_name 삭제 실패"
+        fi
+    done
+    shopt -u nullglob
+
+    if [[ "$removed" -eq 0 ]]; then
+        echo "   - 삭제할 리소스 ID 파일이 없음"
+    else
+        echo "   - 총 $removed 개의 ID 파일 삭제 완료"
     fi
 }
 

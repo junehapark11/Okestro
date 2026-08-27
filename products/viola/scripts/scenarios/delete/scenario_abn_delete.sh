@@ -112,7 +112,7 @@ scenario_90_abnormal_dataset_delete() {
     local scenario_name="비정상 dataset TC - 리소스 삭제"
     start_scenario_common "$scenario_name" "scenario_abn_delete" "delete"
 
-    if ! load_resource_ids; then
+    if ! load_resource_ids abn; then
         finish_scenario_with_logging "$scenario_name" 0 0
         return 1
     fi

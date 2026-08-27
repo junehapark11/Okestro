@@ -99,19 +99,45 @@ pipeline_biz_scp_deploy_env_sh() {
 	}
 }
 
-# Deploy ids.env → Biz config/ids/ids.env
+# Deploy 시나리오 ID 파일 경로 (s1_id.env → ids.env 폴백)
+pipeline_biz_resolve_deploy_ids_file() {
+	local root="$1"
+	local f base
+	if [[ -n "${VIOLA_IDS_FILE:-}" && -f "${VIOLA_IDS_FILE}" ]]; then
+		echo "$VIOLA_IDS_FILE"
+		return 0
+	fi
+	if declare -f viola_ids_file >/dev/null 2>&1; then
+		f="$(viola_ids_file)"
+		[[ -f "$f" ]] && echo "$f" && return 0
+	fi
+	if [[ -n "${VIOLA_IDS_SCENARIO:-}" ]]; then
+		case "${VIOLA_IDS_SCENARIO}" in
+			abn | 90 | ABN) base="s_abn_id.env" ;;
+			[0-9]*) base="s${VIOLA_IDS_SCENARIO}_id.env" ;;
+		esac
+		if [[ -n "$base" && -f "${root}/config/ids/${base}" ]]; then
+			echo "${root}/config/ids/${base}"
+			return 0
+		fi
+	fi
+	[[ -f "${root}/config/ids/ids.env" ]] && echo "${root}/config/ids/ids.env" && return 0
+	return 1
+}
+
+# Deploy sN_id.env → Biz config/ids/ (동일 파일명 + ids.env 호환 복사)
 # TC_REPORT_* / VIOLA_*_REPORT_* Deploy 절대경로를 Biz report leaf 경로로 치환해
 # 구버전 s1_post(ids.env 선 source)가 /mnt/c/... 로 mkdir 하지 않게 함
 pipeline_biz_scp_deploy_ids_env() {
 	local root="$1" remote_proj="$2"
-	local ids_file r_ids remote_au remote_reports tmp_ids
+	local ids_file r_ids remote_au remote_reports tmp_ids ids_base
 	local line key val leaf stamp rewritten=0
 
-	ids_file="${root}/config/ids/ids.env"
-	[[ -f "$ids_file" ]] || {
-		echo -e "   ${YELLOW:-}⚠️ Deploy 측 ids.env 없음 — post 는 kubectl 탐색에 의존합니다: $ids_file${NC:-}" >&2
+	if ! ids_file="$(pipeline_biz_resolve_deploy_ids_file "$root")"; then
+		echo -e "   ${YELLOW:-}⚠️ Deploy 측 리소스 ID 파일 없음 — post 는 kubectl 탐색에 의존합니다${NC:-}" >&2
 		return 0
-	}
+	fi
+	ids_base="$(basename "$ids_file")"
 	command -v scp >/dev/null 2>&1 || {
 		echo -e "   ${RED:-}❌ scp 가 없습니다.${NC:-}" >&2
 		return 1
@@ -156,13 +182,18 @@ pipeline_biz_scp_deploy_ids_env() {
 
 	r_ids="${remote_proj}/config/ids"
 	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_ids")" || return 1
-	_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/ids.env" || {
-		echo -e "   ${RED:-}❌ ids.env scp 실패${NC:-}" >&2
+	_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/${ids_base}" || {
+		echo -e "   ${RED:-}❌ ${ids_base} scp 실패${NC:-}" >&2
 		return 1
 	}
+	if [[ "$ids_base" != "ids.env" ]]; then
+		_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/ids.env" || {
+			echo -e "   ${YELLOW:-}⚠️ ids.env 호환 복사 실패 — ${ids_base} 만 동기화됨${NC:-}" >&2
+		}
+	fi
 	if [[ "$rewritten" -eq 1 ]]; then
-		echo -e "   ${GREEN:-}✅ ids.env → ${r_ids}/ids.env (TC 경로를 Biz report 로 변환)${NC:-}"
+		echo -e "   ${GREEN:-}✅ ${ids_base} → ${r_ids}/${ids_base} (TC 경로를 Biz report 로 변환)${NC:-}"
 	else
-		echo -e "   ${GREEN:-}✅ ids.env → ${r_ids}/ids.env${NC:-}"
+		echo -e "   ${GREEN:-}✅ ${ids_base} → ${r_ids}/${ids_base}${NC:-}"
 	fi
 }

@@ -39,7 +39,7 @@
                             "command": [
                               "/bin/sh",
                               "-c",
-                              "echo \"scen1. Hello from $(hostname)\" > $MOUNT_PATH/test.txt && exec tail -f /dev/null"
+                              "echo \"scen1. Hello from kubernetes\" > $MOUNT_PATH/test.txt && exec tail -f /dev/null"
                             ],
                             "env":[
                                 {

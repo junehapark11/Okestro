@@ -241,7 +241,7 @@ scenario_6_service_mesh_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids; then
+	if ! load_resource_ids 6; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
@@ -273,10 +273,11 @@ scenario_6_service_mesh_delete() {
 		_s6d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 	done
 
-	((phase_num++))
-	_s6d_istio_disable "$phase_num"
-	((phase_num++))
-	_s6d_istio_verify "$phase_num"
+	# create+post 훅(viola_post_cleanup_s6)에서 Istio 를 이미 비활성화함.
+	# ((phase_num++))
+	# _s6d_istio_disable "$phase_num"
+	# ((phase_num++))
+	# _s6d_istio_verify "$phase_num"
 
 	local duration _success=0
 	duration=$(end_scenario_timer "$scenario_name")

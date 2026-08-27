@@ -58,7 +58,7 @@ pipeline_step_post_script() {
 	au_root="$(cd "$root/../.." && pwd)"
 	local_reports="${au_root}/report/product-result/viola"
 
-	echo -e "\n   ${CYAN}━━ Deploy → Biz: ids.env 동기화 ━━${NC}"
+	echo -e "\n   ${CYAN}━━ Deploy → Biz: 리소스 ID 파일 동기화 ━━${NC}"
 	pipeline_biz_scp_deploy_ids_env "$root" "$remote_proj" || return 1
 
 	local qr qns post_path remote_export="" remote_line
@@ -179,6 +179,7 @@ _post_wizard_run() {
 		fi
 
 		local post_f
+		declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scen_num"
 		post_f="$(get_scenario_post_script "$scen_num")"
 		if [[ -z "$post_f" ]]; then
 			echo -e "${RED}❌ 지원하지 않는 시나리오 번호입니다: ${scen_num}${NC}"

@@ -1,7 +1,7 @@
 [
     {
         "providerId": "$X_PROVIDER_ID",
-        "name": "$SCHEDULE_BACKUP_RESTORE_NAME",
+        "name": "$S1_SCHEDULE_BACKUP_FILE_NAME",
         "type": "Namespace",
         "userId": "$USER_ID",
         "userEmail": "$USER_EMAIL"

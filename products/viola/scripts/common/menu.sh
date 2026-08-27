@@ -316,7 +316,7 @@ select_scenario_action() {
 		echo "▶  실행할 작업을 선택하세요."
 		ui_divider thin
 		echo ""
-		echo -e "  ${CYAN}[1]${NC} 리소스 생성 (Create)"
+		echo -e "  ${CYAN}[1]${NC} 리소스 생성 + Post 검증 (Create → Post)"
 		echo -e "  ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
 		echo ""
 		echo -e "  ${CYAN}[0]${NC} 뒤로가기"
@@ -340,9 +340,56 @@ select_scenario_action() {
 	done
 }
 
+# Create 직후 Post 검증 (post 지원 시나리오만, 일괄 실행과 동일 pipeline)
+_vl_run_scenario_post_after_create() {
+	local scenario_number="$1"
+	local root="${PROJECT_ROOT:-$__MENU_ROOT}" _tc_leaf _post_rc=0
+
+	if ! declare -f viola_batch_has_post >/dev/null 2>&1; then
+		local _batch_common="${__MENU_ROOT}/scripts/common/batch/viola_batch_common.sh"
+		[[ -f "$_batch_common" ]] && source "$_batch_common"
+	fi
+	viola_batch_has_post "$scenario_number" || return 0
+
+	echo ""
+	echo -e "${CYAN}━━ 시나리오 #${scenario_number} — Post 검증 ━━${NC}"
+	echo ""
+
+	# 개별 시나리오는 sN_id.env 를 그대로 사용. config/ids/batch 는 일괄 실행([b]/[20])만 생성
+	viola_batch_ensure_pipeline || return 1
+	pipeline_prompt_biz_ssh_settings "$root" || return 1
+
+	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+		if declare -f viola_batch_prompt_tc_environment_once >/dev/null 2>&1; then
+			viola_batch_prompt_tc_environment_once || return 1
+		else
+			local _tc_env=""
+			read -r -p "   ➜ TC 리포트 실행 환경(망) — Biz 기준 (예: 운영망, 개발망 / Enter=내부망) > " _tc_env
+			[[ -n "${_tc_env// }" ]] && export TC_REPORT_ENVIRONMENT="$_tc_env"
+			export TC_REPORT_ENVIRONMENT="${TC_REPORT_ENVIRONMENT:-내부망}"
+		fi
+	fi
+
+	if ! viola_batch_select_tc_leaf_for_post "$scenario_number" _tc_leaf; then
+		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다 — create TC run 폴더를 찾을 수 없습니다.${NC}"
+		return 0
+	fi
+
+	viola_batch_run_post "$scenario_number" "$_tc_leaf" || _post_rc=$?
+	declare -f _pipeline_ssh_session_end >/dev/null 2>&1 && _pipeline_ssh_session_end
+
+	if [[ "$_post_rc" -eq 0 ]]; then
+		echo -e "${GREEN}✅ 시나리오 #${scenario_number} Post 검증 완료${NC}"
+	else
+		echo -e "${RED}❌ 시나리오 #${scenario_number} Post 검증 실패${NC}"
+	fi
+	return "$_post_rc"
+}
+
 # 시나리오 실행 공통
 _run_scenario() {
 	local scenario_number="$1" scenario_name="$2" mode="$3" verb_ok="$4" verb_fail="$5"
+	local skip_pause="${6:-0}"
 	local pair script_name func_name script_path _run_rc
 
 	pair="$(get_scenario_script_and_func "$scenario_number" "$mode")"
@@ -373,6 +420,7 @@ _run_scenario() {
 		_vl_menu_pause_show
 		return 1
 	fi
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scenario_number"
 	"$func_name"
 	_run_rc=$?
 	if [[ "$_run_rc" -eq 2 ]]; then
@@ -382,15 +430,47 @@ _run_scenario() {
 	else
 		echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"
 	fi
-	[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return "$_run_rc"
+	[[ "${VIOLA_BATCH_MODE:-}" == "1" || "$skip_pause" == "1" ]] && return "$_run_rc"
 	_vl_menu_pause_show
 }
 
-# 시나리오 Create 실행
+# 시나리오 Create 실행 (+ post 지원 시 Create → Post)
 run_scenario_create() {
-	echo -e "${GREEN}🚀 $2 - 리소스 생성 시작${NC}"
+	local scenario_number="$1" scenario_name="$2"
+	local _create_rc=0 _post_rc=0 _has_post=0 _skip_pause=0
+
+	if declare -f viola_batch_has_post >/dev/null 2>&1 && viola_batch_has_post "$scenario_number"; then
+		_has_post=1
+		_skip_pause=1
+	fi
+
+	echo -e "${GREEN}🚀 $scenario_name - 리소스 생성 시작${NC}"
 	echo ""
-	_run_scenario "$1" "$2" "create" "생성 완료" "생성 실패"
+	_run_scenario "$scenario_number" "$scenario_name" "create" "생성 완료" "생성 실패" "$_skip_pause" || _create_rc=$?
+	[[ "$_create_rc" -eq 2 ]] && return 2
+
+	if [[ "$_has_post" -eq 1 ]]; then
+		_vl_run_scenario_post_after_create "$scenario_number" || _post_rc=$?
+		[[ "$_create_rc" -ne 0 && "$_post_rc" -eq 0 ]] \
+			&& echo -e "${YELLOW}⚠️ create API 실패 있음 — post 단계는 완료했습니다.${NC}"
+	fi
+
+	# S1 ResourceQuota / S6 Istio — create·post 성패와 무관하게 정리
+	if [[ "$scenario_number" == "1" || "$scenario_number" == "6" ]]; then
+		if ! declare -f viola_post_cleanup_after_create >/dev/null 2>&1; then
+			local _batch_common="${__MENU_ROOT}/scripts/common/batch/viola_batch_common.sh"
+			[[ -f "$_batch_common" ]] && source "$_batch_common"
+		fi
+		declare -f viola_post_cleanup_after_create >/dev/null 2>&1 \
+			&& viola_post_cleanup_after_create "$scenario_number"
+	fi
+
+	if [[ "$_has_post" -eq 1 ]]; then
+		_vl_menu_pause_show
+		[[ "$_post_rc" -ne 0 ]] && return "$_post_rc"
+	fi
+
+	return "$_create_rc"
 }
 
 # 시나리오 Delete 실행

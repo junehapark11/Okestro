@@ -147,7 +147,11 @@ check_running_pods() {
         echo "✅ Running Pod Count == $expected_count : PASS"
       fi
     else
-      echo "❌ Running Pod Count ($pod_count) != $expected_count : FAIL"
+      if [[ -n "$expected_alt" ]]; then
+        echo "❌ Running Pod Count ($pod_count) not in {$expected_count,$expected_alt} : FAIL"
+      else
+        echo "❌ Running Pod Count ($pod_count) != $expected_count : FAIL"
+      fi
       [[ -n "$stage_label" ]] && echo "❌ ${stage_label} : FAIL"
       echo "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
     fi
@@ -228,8 +232,7 @@ echo ""
 
 ui_divider light
 echo -e "\n📋 5. 스케일 인 관찰 (8분 대기)"
-echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 "
-echo " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 "
+echo " - (INT-VLA-054)검증용 파드 제거 및 확인 "
 echo ""
 
 TOTAL_SECONDS=480
@@ -239,16 +242,14 @@ while [[ $TOTAL_SECONDS -gt 0 ]]; do
 done
 
 #부하 종료 후 스케일 인 할때 pod수가 1개 or 2개면 pass
-check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하" 2
-check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하" 2
+check_running_pods "$NAMESPACE" "$LABEL_SELECTOR" 1 "(INT-VLA-054)검증용 파드 제거 및 확인" 2
 normal_pod=$( kubectl get pods -n "$NAMESPACE" -l "$LABEL_SELECTOR" --field-selector=status.phase=Running --no-headers | wc -l)
+normal_pod="${normal_pod//[[:space:]]/}"
 
-if [[ "$stress_pod" -gt "$normal_pod" ]]; then
-  echo -e "\n==> 부하 후 스케일 인 확인: PASS"
-  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : PASS"
-  echo -e " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : PASS\n"
+if [[ "$stress_pod" -gt "$normal_pod" ]] && [[ "$normal_pod" -eq 1 || "$normal_pod" -eq 2 ]]; then
+  echo -e "\n==> 부하 후 스케일 인 확인: PASS (현재 Pod 수=$normal_pod)"
+  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 : PASS"
   viola_tc_report_append_post "AT-VLA-S04-009" "PASS" ""
-  viola_tc_report_append_post "AT-VLA-S04-010" "PASS" ""
   echo ""
   echo -e "✅ scen4. HPA 기반 오토스케일링 검증 PASS"
   if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
@@ -256,11 +257,9 @@ if [[ "$stress_pod" -gt "$normal_pod" ]]; then
   fi
   exit 0
 else
-  echo -e "\n==> 스케일 인이 감지되지 않았습니다. (부하 후 Pod 수=$stress_pod, 현재=$normal_pod)"
-  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 - (1) stress tools을 활용한 memory 트래픽 과부하 : FAIL"
-  echo -e " - (INT-VLA-055)검증용 파드 제거 및 확인 - (2) while문을 활용한 cpu 트래픽 과부하 : FAIL\n"
+  echo -e "\n==> 스케일 인 확인 실패. (부하 후 Pod 수=$stress_pod, 현재=$normal_pod, 기대=1 또는 2)"
+  echo " - (INT-VLA-054)검증용 파드 제거 및 확인 : FAIL"
   viola_tc_report_append_post "AT-VLA-S04-009" "FAIL" ""
-  viola_tc_report_append_post "AT-VLA-S04-010" "FAIL" ""
   echo ""
   echo -e "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
 fi

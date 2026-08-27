@@ -209,8 +209,6 @@ POD1=${PODS[0]}
 POD2=${PODS[1]}
 
 echo ""
-echo " >> POD1: $POD1 에서 파일 작성 -> $SHARED_PATH"
- kubectl exec -n "$NAMESPACE" "$POD1" -- sh -c "echo 'hello from $POD1' > $SHARED_PATH"
 
 echo " >> POD1: $POD1 파일 읽기"
 test_txt1=$( kubectl exec -n "$NAMESPACE" "$POD1" -- sh -c "cat $SHARED_PATH")

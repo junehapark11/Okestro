@@ -226,7 +226,7 @@ scenario_10_gpu_pod_load_delete() {
 	local scenario_name="10. GPU 사용 Pod 부하 확인 - 리소스 삭제"
 	start_scenario_common "$scenario_name" "scenario_10_delete" "delete"
 
-	if ! load_resource_ids; then
+	if ! load_resource_ids 10; then
 		end_scenario_timer "$scenario_name" >/dev/null
 		finish_scenario_with_logging "$scenario_name" 0 1
 		return 1

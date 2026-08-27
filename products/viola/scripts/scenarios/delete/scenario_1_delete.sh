@@ -55,7 +55,7 @@ scenario_1_delete_resources() {
     unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
         TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-    if ! load_resource_ids; then
+    if ! load_resource_ids 1; then
         echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
@@ -102,7 +102,7 @@ scenario_1_delete_resources() {
         "ClusterRoleBinding:$CLUSTERROLEBINDING_NAME"
         "ClusterRole:$CLUSTERROLE_NAME"
         "Deployment:$DEPLOYMENT_NAME"
-        "ResourceQuota:$RESOURCEQUOTA_NAME"
+        # "ResourceQuota:$RESOURCEQUOTA_NAME"  # create+post 훅에서 이미 삭제
         "RoleBinding:$ROLEBINDING_NAME"
         "Role:$ROLE_NAME"
         "ServiceAccount:$SERVICEACCOUNT_NAME"

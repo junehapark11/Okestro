@@ -9,6 +9,61 @@ PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_RI_DIR}/../.." && pwd)}"
 unset _RI_DIR
 
 # =============================================================================
+# 리소스 ID 파일 경로 (시나리오별 s1_id.env — 백업도 시나리오 구분)
+# =============================================================================
+
+# 시나리오 번호 → 파일명 (1 → s1_id.env, abn → s_abn_id.env)
+viola_ids_basename() {
+    local scen="${1:-${VIOLA_IDS_SCENARIO:-}}"
+    case "$scen" in
+        abn | 90 | ABN) echo "s_abn_id.env" ;;
+        [0-9]*) echo "s${scen}_id.env" ;;
+        *) echo "ids.env" ;;
+    esac
+}
+
+viola_ids_dir() {
+    echo "${PROJECT_ROOT}/config/ids"
+}
+
+# 시나리오 ID 파일 절대경로. 인자 있으면 해당 시나리오, 없으면 현재(VIOLA_IDS_FILE) 사용
+viola_ids_file() {
+    local scen="${1:-}"
+    if [[ -n "$scen" ]]; then
+        echo "$(viola_ids_dir)/$(viola_ids_basename "$scen")"
+        return 0
+    fi
+    if [[ -n "${VIOLA_IDS_FILE:-}" ]]; then
+        echo "$VIOLA_IDS_FILE"
+        return 0
+    fi
+    echo "$(viola_ids_dir)/$(viola_ids_basename)"
+}
+
+# 이후 save/load/init 가 쓸 시나리오 ID 파일 고정
+viola_ids_use_scenario() {
+    local scen="$1"
+    [[ -n "$scen" ]] || return 1
+    export VIOLA_IDS_SCENARIO="$scen"
+    export VIOLA_IDS_FILE="$(viola_ids_dir)/$(viola_ids_basename "$scen")"
+}
+
+# 로드용: 시나리오 파일 → 구 ids.env 폴백
+viola_ids_resolve_existing() {
+    local preferred
+    preferred="$(viola_ids_file "${1:-}")"
+    if [[ -f "$preferred" ]]; then
+        echo "$preferred"
+        return 0
+    fi
+    if [[ -f "$(viola_ids_dir)/ids.env" ]]; then
+        echo "$(viola_ids_dir)/ids.env"
+        return 0
+    fi
+    return 1
+}
+
+# =============================================================================
 # 리소스 ID 관리 함수
 # =============================================================================
 
@@ -24,11 +79,12 @@ _resource_ids_var_name() {
     fi
 }
 
-# ids.env 에서 특정 export 키 한 줄을 갱신 (동일 키 중복 방지)
+# 시나리오 ID 파일에서 특정 export 키 한 줄을 갱신 (동일 키 중복 방지)
 rewrite_resource_id() {
     local resource_type="$1"
     local resource_name="$2"
-    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
+    local ids_file
+    ids_file="$(viola_ids_file)"
 
     local variable_name
     variable_name="$(_resource_ids_var_name "$resource_type")"
@@ -45,6 +101,20 @@ rewrite_resource_id() {
     else
         echo "$line" >> "$ids_file"
     fi
+}
+
+# 시나리오 ID 파일에서 특정 export 키 한 줄만 제거 (파일의 나머지 키는 유지)
+remove_resource_id() {
+    local resource_type="$1"
+    local ids_file variable_name
+    ids_file="$(viola_ids_file)"
+    variable_name="$(_resource_ids_var_name "$resource_type")"
+
+    if [[ -f "$ids_file" ]]; then
+        grep -v "^export ${variable_name}=" "$ids_file" > "${ids_file}.tmp" 2>/dev/null || true
+        mv "${ids_file}.tmp" "$ids_file"
+    fi
+    unset "$variable_name" 2>/dev/null || true
 }
 
 # 시나리오1 K8s 리소스 이름을 ids.env 에 고정 (백업 API 저장 시 덮어쓰기 방지)
@@ -67,7 +137,8 @@ s1_freeze_k8s_resource_ids() {
 save_resource_id() {
     local resource_type="$1"
     local resource_name="$2"
-    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
+    local ids_file
+    ids_file="$(viola_ids_file)"
     
     local variable_name
     variable_name="$(_resource_ids_var_name "$resource_type")"
@@ -80,27 +151,28 @@ save_resource_id() {
     echo "$line" >> "$ids_file"
 }
 
-# 리소스 ID 파일 초기화
+# 리소스 ID 파일 초기화 ($1=시나리오 번호, 생략 시 VIOLA_IDS_SCENARIO)
 init_resource_ids() {
-    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
-    
-    # config/ids 디렉토리가 없으면 생성
-    mkdir -p "$PROJECT_ROOT/config/ids"
-    
-    # 기존 파일 백업 (있다면)
+    local scen="${1:-${VIOLA_IDS_SCENARIO:-}}"
+    local ids_file ids_dir
+    [[ -n "$scen" ]] && viola_ids_use_scenario "$scen"
+    ids_file="$(viola_ids_file)"
+    ids_dir="$(viola_ids_dir)"
+
+    mkdir -p "$ids_dir"
+
     if [[ -f "$ids_file" ]]; then
         mv "$ids_file" "${ids_file}.backup.$(date +%y%m%d%H%M%S)"
     fi
-    
-    # 새 파일 생성
+
     cat > "$ids_file" << EOF
 # =============================================================================
-# 생성된 리소스 ID 목록
+# 생성된 리소스 ID 목록 ($(basename "$ids_file"))
 # 생성 시간: $(date '+%Y-%m-%d %H:%M:%S')
 # =============================================================================
 
 EOF
-    
+
     echo ""
     echo "📁 리소스 ID 파일 초기화: $ids_file"
 }
@@ -111,8 +183,9 @@ add_pvc_names_to_ids() {
     local resource_prefix="$2"
 
     if [[ -n "$pvc_names" ]]; then
-        local ids_file="$PROJECT_ROOT/config/ids/ids.env"
-        mkdir -p "$PROJECT_ROOT/config/ids"
+        local ids_file
+        ids_file="$(viola_ids_file)"
+        mkdir -p "$(viola_ids_dir)"
 
         IFS=',' read -ra pvc_array <<< "$pvc_names"
 
@@ -136,18 +209,20 @@ add_pvc_names_to_ids() {
     fi
 }
 
-# ids.env 파일 로드 함수
+# 시나리오 ID 파일 로드 ($1=시나리오 번호, 생략 시 VIOLA_IDS_SCENARIO → ids.env 폴백)
 load_resource_ids() {
-    local ids_file="$PROJECT_ROOT/config/ids/ids.env"
-    
-    if [[ ! -f "$ids_file" ]]; then
-        echo -e "${RED}❌ ids.env 파일을 찾을 수 없습니다: $ids_file${NC}"
-        echo -e "${YELLOW}💡 먼저 리소스를 생성해주세요.${NC}"
+    local scen="${1:-${VIOLA_IDS_SCENARIO:-}}"
+    local ids_file
+    [[ -n "$scen" ]] && viola_ids_use_scenario "$scen"
+    if ! ids_file="$(viola_ids_resolve_existing "$scen")"; then
+        echo -e "${RED}❌ 리소스 ID 파일을 찾을 수 없습니다: $(viola_ids_file)${NC}"
+        echo -e "${YELLOW}💡 먼저 해당 시나리오 리소스를 생성해주세요.${NC}"
         return 1
     fi
-    
+
     echo ""
     echo -e "${GREEN}📁 리소스 ID 파일 로드: $ids_file${NC}"
+    # shellcheck disable=SC1090
     source "$ids_file"
     return 0
 }

@@ -28,9 +28,23 @@ biz_common_source_ids_env() {
     _pinned=1
   fi
 
-  if [[ -f "$PROJECT_ROOT/config/ids/ids.env" ]]; then
+  local _ids_file="" _ids_dir="${PROJECT_ROOT}/config/ids"
+  if [[ -n "${VIOLA_IDS_FILE:-}" && -f "${VIOLA_IDS_FILE}" ]]; then
+    _ids_file="$VIOLA_IDS_FILE"
+  elif declare -f viola_ids_resolve_existing >/dev/null 2>&1 && _ids_file="$(viola_ids_resolve_existing "${VIOLA_IDS_SCENARIO:-}")"; then
+    :
+  elif [[ -n "${VIOLA_IDS_SCENARIO:-}" ]]; then
+    case "${VIOLA_IDS_SCENARIO}" in
+      abn | 90 | ABN) [[ -f "${_ids_dir}/s_abn_id.env" ]] && _ids_file="${_ids_dir}/s_abn_id.env" ;;
+      [0-9]*) [[ -f "${_ids_dir}/s${VIOLA_IDS_SCENARIO}_id.env" ]] && _ids_file="${_ids_dir}/s${VIOLA_IDS_SCENARIO}_id.env" ;;
+    esac
+  fi
+  if [[ -z "$_ids_file" && -f "${_ids_dir}/ids.env" ]]; then
+    _ids_file="${_ids_dir}/ids.env"
+  fi
+  if [[ -n "$_ids_file" ]]; then
     # shellcheck source=/dev/null
-    source "$PROJECT_ROOT/config/ids/ids.env"
+    source "$_ids_file"
   fi
 
   if [[ "$_pinned" -eq 1 ]]; then

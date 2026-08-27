@@ -32,7 +32,11 @@ viola_tc_report__write_ids_env() {
     local ids_file="${2:-}"
     [[ -n "${TC_REPORT_RAW_TSV:-}" ]] || return 0
     if [[ -z "$ids_file" && -n "${PROJECT_ROOT:-}" ]]; then
-        ids_file="$PROJECT_ROOT/config/ids/ids.env"
+        if declare -f viola_ids_file >/dev/null 2>&1; then
+            ids_file="$(viola_ids_file)"
+        else
+            ids_file="$PROJECT_ROOT/config/ids/ids.env"
+        fi
     fi
     [[ -n "$ids_file" ]] || return 0
     {

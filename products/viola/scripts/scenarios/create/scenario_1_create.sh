@@ -571,11 +571,46 @@ s1_run_schedule_restore_flow() {
     return 1
 }
 
+# 이전 S1 잔여 안내 ([b] 뒤로가기 → return 2, [c] 계속)
+s1_confirm_prior_run_notice() {
+    [[ "${VIOLA_BATCH_MODE:-}" == "1" || "${VIOLA_BATCH_CREATE:-}" == "1" ]] && return 0
+
+    local _choice
+    echo ""
+    if declare -f ui_divider >/dev/null 2>&1; then
+        ui_divider thin --color yellow
+    fi
+    echo -e "${YELLOW}[안내] 시나리오 1 수행 전 확인${NC}"
+    if declare -f ui_divider >/dev/null 2>&1; then
+        ui_divider thin --color yellow
+    fi
+    echo ""
+    echo "  ⚠️이전에 시나리오 1을 수행한 적이 있으싶니까?"
+    echo "     ▶ 1번 이상 scen 1을 수행한 적이 있으신 분은 scen 1 Delete OR Delete All 을 먼저 수행한 뒤 다시 실행해 주세요."
+    echo ""
+    echo -e "  ${CYAN}[c]${NC} 계속 진행하기"
+    echo -e "  ${CYAN}[b]${NC} 뒤로가기"
+    echo ""
+    while true; do
+        read -r -p "선택 (c / b) > " _choice
+        _choice="${_choice//[[:space:]]/}"
+        _choice="${_choice,,}"
+        case "$_choice" in
+            c) echo ""; return 0 ;;
+            b) echo ""; return 2 ;;
+            *)
+                echo -e "${YELLOW}⚠️ c 또는 b 를 입력해 주세요.${NC}"
+                ;;
+        esac
+    done
+}
+
 # -----------------------------------------------------------------------------
 # 메인
 # -----------------------------------------------------------------------------
 scenario_1_basic_resources_create() {
     local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원"
+    s1_confirm_prior_run_notice || return $?
     start_scenario_common "$scenario_name" "scenario_1_create" "create"
     start_create_scenario_resources "$scenario_name" "bqa-s1"
 
@@ -853,18 +888,21 @@ scenario_1_basic_resources_create() {
     fi
     _s1_finish_phase stage_success_count "14" "$stage14_ok" "스케줄 백업 생성 및 파일 확인 성공!" "스케줄 백업 생성 또는 파일 확인 실패"
 
-    # 15. 백업 후 K8s 삭제
-    vl_log_phase_header "15. 백업 확인 후 K8s 리소스 삭제 (1~13단계 생성분)"
+    # 15. (INT-VLA-081) 복원 전 K8s 삭제 — AT-VLA-S01-033 (서브삭제는 AT 없음)
+    vl_log_phase_header "15.(INT-VLA-081) 백업파일 확인 및 복원 확인 삭제"
     local stage15_ok=false
+    local step15_name="15. [AT-VLA-S01-033] 백업파일 확인 및 복원 확인 삭제 (DELETE)"
     if [[ "$stage14_ok" == true ]]; then
         if s1_run_delete_k8s_after_backup_stage; then
             stage15_ok=true
+            _s1_record "$step15_name" "true" "0" "200" ""
         else
             ((failure_count++))
+            _s1_record "$step15_name" "false" "0" "500" "기존 K8s 리소스 삭제 실패"
         fi
         _s1_finish_phase stage_success_count "15" "$stage15_ok" "기존 K8s 리소스 삭제 성공!" "기존 K8s 리소스 삭제 실패"
     else
-        _s1_skip_phase "15" "15. 백업 확인 후 K8s 리소스 삭제 (1~13단계 생성분)" "14단계 실패로 건너뜀"
+        _s1_skip_phase "15" "$step15_name" "14단계 실패로 건너뜀"
     fi
 
     # 16. (INT-VLA-081) 복원
