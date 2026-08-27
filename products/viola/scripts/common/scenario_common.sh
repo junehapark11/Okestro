@@ -83,6 +83,7 @@ start_scenario_common() {
     else
         echo -e "${BLUE}🗑️ $scenario_name 시작${NC}"
     fi
+    SCENARIO_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
     start_scenario_timer "$scenario_name"
 }
 
@@ -306,7 +307,7 @@ delete_multi_cluster_with_body() {
 # - failed_steps, failed_http_codes, failed_messages 는 호출 전에 채워져 있어야 함.
 # =============================================================================
 
-# 시나리오 결과 요약 출력: 소요시간 계산 + "총 단계/성공/실패/소요시간" + 실패 시 상세 목록 (단순 포맷)
+# 시나리오 결과 요약 출력 (Contrabass cb_step_emit_summary 와 동일 레이아웃)
 print_scenario_result() {
     local scenario_name="$1"
     local duration="$2"
@@ -317,46 +318,67 @@ print_scenario_result() {
     [[ -z "$skip_disp" ]] && skip_disp="${skip_count:-0}"
 
     local duration_int=${duration%.*}
-    [[ -z "$duration_int" ]] && duration_int=0
-    local minutes=$((duration_int / 60))
+    [[ -z "$duration_int" || ! "$duration_int" =~ ^[0-9]+$ ]] && duration_int=0
+    local hours=$((duration_int / 3600))
+    local minutes=$(((duration_int % 3600) / 60))
     local seconds=$((duration_int % 60))
-    local time_display=""
-    if [[ $minutes -gt 0 ]]; then
-        time_display=$(printf '%d분 %02d초' "$minutes" "$seconds")
-    else
-        time_display=$(printf '%d초' "$seconds")
+    local started_at="${SCENARIO_STARTED_AT:-$(date '+%Y-%m-%d %H:%M:%S')}"
+
+    local -i _kw=0
+    local _lab
+    for _lab in "Scenario" "Started at" "Duration"; do
+        [[ ${#_lab} -gt _kw ]] && _kw=${#_lab}
+    done
+
+    # 요약 블록 안에 TC 경로를 넣기 위해 먼저 저장(조용히). 이후 finish 호출은 no-op.
+    if declare -F viola_tc_report_finish >/dev/null 2>&1; then
+        VIOLA_TC_REPORT_QUIET=1 viola_tc_report_finish
     fi
 
     echo ""
     ui_divider thick
-    echo -e "${BLUE}📊 $scenario_name 결과:${NC}"
+    echo "📊 VIOLA 자동화 테스트 결과"
     ui_divider thick
     echo ""
-    echo "📈 수행 결과"
-    printf '   Total %2d  |  PASS %2d  |  FAIL %2d  |  SKIP %2d\n' \
-        "${step_count:-0}" "${success_count:-0}" "${failure_count:-0}" "${skip_disp:-0}"
-    printf '   Duration  : %s\n' "$time_display"
+    echo "📋 테스트 정보"
+    : "${BLUE:=}" "${NC:=}"
+    printf '   %-*s : %b%s%b\n' "$_kw" "Scenario" "$BLUE" "$scenario_name" "$NC"
+    printf '   %-*s : %s\n' "$_kw" "Started at" "$started_at"
+    printf '   %-*s : %02d:%02d:%02d\n' "$_kw" "Duration" "$hours" "$minutes" "$seconds"
+    echo ""
+    echo "📈 실행 결과"
+    : "${GREEN:=}" "${RED:=}" "${YELLOW:=}" "${NC:=}"
+    echo -e "   Total ${step_count:-0}  |  PASS ${GREEN}${success_count:-0}${NC}  |  FAIL ${RED}${failure_count:-0}${NC}  |  SKIP ${YELLOW}${skip_disp:-0}${NC}"
 
     if [[ "${failure_count:-0}" -gt 0 ]]; then
         echo ""
-        echo -e "${RED}❌ 실패 단계 상세${NC}"
+        echo "❌ 실패 항목"
         if [[ "${VL_LOG_ENABLED:-}" == "1" ]] && declare -f vl_log_print_scenario_failed_details &>/dev/null; then
             vl_log_print_scenario_failed_details
         else
+            local i step_name http_code message
             for i in "${!failed_steps[@]}"; do
-                local step_name="${failed_steps[$i]}"
-                local http_code="${failed_http_codes[$i]}"
-                local message="${failed_messages[$i]}"
+                step_name="${failed_steps[$i]}"
+                http_code="${failed_http_codes[$i]}"
+                message="${failed_messages[$i]}"
+                printf '   - %s\n' "$step_name"
                 if [[ -n "$message" && "$message" != "null" ]]; then
-                    echo "   - $step_name: HTTP $http_code - $message"
+                    printf '     HTTP %s | %s\n' "$http_code" "$message"
                 else
-                    echo "   - $step_name: HTTP $http_code"
+                    printf '     HTTP %s\n' "$http_code"
                 fi
             done
         fi
         echo ""
         echo -e "${YELLOW}💡 VIOLA UI 화면에서 실패 항목을 다시 확인해주세요.${NC}"
     fi
+
+    if [[ -n "${VIOLA_TC_REPORT_SAVED_DIR:-}" ]] && declare -F viola_tc_report_print_saved >/dev/null 2>&1; then
+        echo ""
+        viola_tc_report_print_saved
+    fi
+    echo ""
+    ui_divider thick
     echo ""
 }
 

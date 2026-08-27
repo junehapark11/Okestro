@@ -177,7 +177,7 @@ _vl_log_emit_phase_skip_line() {
 _vl_log_format_fail_reason() {
 	local http_code="${1:-?}" message="${2:-}"
 	if [[ -n "$message" && "$message" != "null" ]]; then
-		printf 'HTTP %s - %s' "$http_code" "$message"
+		printf 'HTTP %s | %s' "$http_code" "$message"
 	else
 		printf 'HTTP %s' "$http_code"
 	fi
@@ -207,9 +207,8 @@ vl_log_print_scenario_failed_details() {
 		if [[ "$http_code" != "SKIP" ]]; then
 			_vl_log_should_skip_failed_summary_step "$step_name" && continue
 		fi
-		printf '   - %s | %s\n' \
-			"$step_name" \
-			"$(_vl_log_format_fail_reason "$http_code" "$message")"
+		printf '   - %s\n' "$step_name"
+		printf '     %s\n' "$(_vl_log_format_fail_reason "$http_code" "$message")"
 		shown=$((shown + 1))
 	done
 	[[ "$shown" -eq 0 ]] && echo "   (표시할 실패 단계 없음)"

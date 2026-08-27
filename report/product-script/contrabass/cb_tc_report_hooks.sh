@@ -30,7 +30,7 @@ _cb_tc_report_source_lib || true
 # 시나리오 시작 — $1=폴더명(예: nova, barbican-delete), raw TSV 생성
 cb_tc_report_begin() {
   local scenario_key="${1:-preconditions}"
-  unset CB_TC_REPORT_ACTIVE
+  unset CB_TC_REPORT_ACTIVE CB_TC_REPORT_SAVED_DIR
   [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
   _cb_tc_report_source_lib || {
     echo "⚠️  TC 리포트: report/tc_report.sh 로드 실패 — 건너뜁니다." >&2
@@ -62,20 +62,31 @@ cb_tc_report_begin() {
   return 0
 }
 
-# 시나리오 종료 — raw TSV 를 api/final CSV 로 변환 후 저장 경로 출력
+# 시나리오 종료 — raw TSV 를 api/final CSV 로 변환. 저장 문구는 요약 블록에서 출력
 cb_tc_report_finish() {
   [[ "${CB_TC_REPORT_ACTIVE:-0}" != "1" ]] && return 0
+  unset CB_TC_REPORT_SAVED_DIR
   declare -F tc_report_write_final >/dev/null 2>&1 || {
     unset CB_TC_REPORT_ACTIVE
     return 0
   }
   if tc_report_write_final; then
-    echo ""
-    echo "📊 TC 리포트: ${TC_REPORT_RUN_DIR:-}"
+    export CB_TC_REPORT_SAVED_DIR="${TC_REPORT_RUN_DIR:-}"
   else
     echo "⚠️  TC 리포트: final CSV 생성 실패 (raw: ${TC_REPORT_RAW_TSV:-})" >&2
   fi
   unset CB_TC_REPORT_ACTIVE
+}
+
+# 테스트 결과 요약 하단 — 디렉터리와 run ID 를 나눠 출력
+cb_tc_report_print_saved() {
+  local dir="${CB_TC_REPORT_SAVED_DIR:-}"
+  unset CB_TC_REPORT_SAVED_DIR
+  [[ -n "$dir" ]] || return 0
+  dir="${dir%/}"
+  echo "📄 TC 리포트 저장 완료"
+  echo "   ${dir%/*}/"
+  echo "   ${dir##*/}"
 }
 
 # try_step 한 건 — 레지스트리에서 AT ID 를 찾아 raw TSV 에 PASS/FAIL 기록

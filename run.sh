@@ -90,18 +90,19 @@ trap '[[ "${RUN_CLEANUP_DONE:-false}" != "true" ]] && cleanup_on_exit' EXIT
 while true; do
   clear
   UI_TARGET_PRODUCT="PRODUCT_MENU" print_header
-  echo "📍 메인 메뉴 ｜ 솔루션을 선택하세요"
+  echo "📍 메인 메뉴 ｜ 실행 항목 선택"
   echo ""
+  echo -e "  ${BLUE}──${NC} 테스트 실행"
   echo -e "  ${CYAN}[1]${NC} CONTRABASS"
   echo -e "  ${CYAN}[2]${NC} VIOLA"
   echo ""
-  echo -e "  ${CYAN}[r]${NC} Report Merge"
+  echo -e "  ${BLUE}──${NC} 테스트 결과"
+  echo -e "  ${CYAN}[3]${NC} 결과서 생성"
   echo ""
   echo -e "  ${CYAN}[0]${NC} 종료하기"
   echo ""
   read -rp "Select > " choice
   choice="${choice//[[:space:]]/}"
-  [[ "$choice" == "ｒ" || "$choice" == "Ｒ" ]] && choice="r"
 
   case "$choice" in
     1)
@@ -112,7 +113,7 @@ while true; do
     2)
       run_product_main "$SCRIPT_DIR/products/viola/main.sh" || exit "$?"
       ;;
-    r|R)
+    3)
       if [[ -f "$SCRIPT_DIR/report/report_merge.sh" ]]; then
         # shellcheck source=/dev/null
         source "$SCRIPT_DIR/report/report_merge.sh"

@@ -62,7 +62,7 @@ viola_tc_report__write_ids_env() {
 viola_tc_report_begin() {
     local scenario_key="${1:-unknown}"
     local ids_file="${2:-}"
-    unset VIOLA_TC_REPORT_ACTIVE
+    unset VIOLA_TC_REPORT_ACTIVE VIOLA_TC_REPORT_SAVED_DIR VIOLA_TC_REPORT_FINISH_DONE
     [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
     export TC_REPORT_PRODUCT=viola
     viola_tc_report_prompt_run_network || return $?
@@ -75,17 +75,33 @@ viola_tc_report_begin() {
     return 0
 }
 
-# create 시나리오 종료 — raw TSV → CSV, 경로 출력
+# 테스트 결과 요약 하단 — TC run 디렉터리 출력 (print_scenario_result / 조기 종료용)
+viola_tc_report_print_saved() {
+    local dir="${VIOLA_TC_REPORT_SAVED_DIR:-}"
+    unset VIOLA_TC_REPORT_SAVED_DIR
+    [[ -n "$dir" ]] || return 0
+    dir="${dir%/}"
+    echo "📄 TC 리포트 저장 완료"
+    echo "   ${dir}"
+}
+
+# create 시나리오 종료 — raw TSV → CSV.
+# VIOLA_TC_REPORT_QUIET=1 이면 출력 생략(요약 블록에서 print_saved 호출).
 viola_tc_report_finish() {
+    local quiet="${VIOLA_TC_REPORT_QUIET:-0}"
+    unset VIOLA_TC_REPORT_QUIET
+    [[ "${VIOLA_TC_REPORT_FINISH_DONE:-0}" == "1" ]] && return 0
     [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] || return 0
     declare -F tc_report_write_final >/dev/null 2>&1 || return 0
     if tc_report_write_final; then
-        echo ""
-        echo "📊 TC 리포트 저장 완료"
-        echo "   ${TC_REPORT_RUN_DIR:-}"
-        echo "   · $(basename "${TC_REPORT_API_CSV:-}")  · $(basename "${TC_REPORT_POST_CSV:-}")  · $(basename "${TC_REPORT_FINAL_CSV:-}")"
-        echo ""
+        export VIOLA_TC_REPORT_SAVED_DIR="${TC_REPORT_RUN_DIR:-}"
+        if [[ "$quiet" != "1" ]]; then
+            echo ""
+            viola_tc_report_print_saved
+            echo ""
+        fi
     fi
+    export VIOLA_TC_REPORT_FINISH_DONE=1
     unset VIOLA_TC_REPORT_ACTIVE
 }
 

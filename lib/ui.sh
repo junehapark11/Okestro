@@ -6,7 +6,8 @@ if [[ "${LIB_UI_LOADED:-}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 export LIB_UI_LOADED="true"
-export AUTHOR_TEAM="${AUTHOR_TEAM:-BQA Team}"
+export AUTHOR_TEAM="${AUTHOR_TEAM:-클라우드SRE팀 | 사업QA파트}"
+export UI_PROVIDER="${UI_PROVIDER:-OKESTRO}"
 
 # lib/VERSION 첫 줄 → SCRIPT_VERSION
 _ui_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -89,11 +90,12 @@ _ui_divider_char_for_style() {
   esac
 }
 
-# 가로 구분선 (스타일·너비·--color)
+# 가로 구분선 (스타일·너비·--color·--label)
 ui_divider() {
   local use_color=false
   local w=""
   local call_style=""
+  local label=""
   local ansi_var nv
   ansi_var=$(_ui_color_var_from_token "${UI_DIVIDER_COLOR:-blue}")
   [[ -z "$ansi_var" ]] && ansi_var=BLUE
@@ -109,6 +111,15 @@ ui_divider() {
         use_color=true
         nv=$(_ui_color_var_from_token "${1#*=}")
         [[ -n "$nv" ]] && ansi_var="$nv"
+        shift
+        ;;
+      --label)
+        shift
+        label="${1:-}"
+        [[ $# -gt 0 ]] && shift
+        ;;
+      --label=*)
+        label="${1#*=}"
         shift
         ;;
       thin|ascii) call_style=thin; shift ;;
@@ -133,6 +144,10 @@ ui_divider() {
   fi
   local s="" i
   for ((i = 0; i < w; i++)); do s+="$c"; done
+  if [[ -n "$label" ]]; then
+    local prefix="${c}${c}[ ${label} ]"
+    s="${prefix}${s:${#prefix}}"
+  fi
   if [[ "$use_color" == true ]]; then
     echo -e "${!ansi_var}${s}${NC}"
   else
@@ -196,19 +211,45 @@ print_header() {
   local sub_header="${UI_SUB_HEADER:-$(_ui_sub_header_for_product)}"
   local version="${SCRIPT_VERSION:-}"
   local author="${AUTHOR_TEAM:-}"
+  local provider="${UI_PROVIDER:-OKESTRO}"
   local target_display="${target}"
+  local version_display=""
   [[ -z "$target" || "$target" == "PRODUCT_MENU" ]] && target_display="-"
+  [[ -n "$version" ]] && version_display="  /  v${version#v}"
+
+  # echo ""
+  # echo ""
+  # ui_divider double --color
+  # echo -e "  💻 ${BLUE}${suite}${NC}"
+  # echo ""
+  # [[ -n "$supported" ]] && echo -e "  📦 Supported Products : ${supported}"
+  # echo -e "  🎯 Target Product     : ${BOLD}${LIGHT_CYAN}${target_display}${NC}"
+  # [[ -n "$version" ]]    && echo -e "  🔖 Script Version     : ${version}"
+  # [[ -n "$author" ]]     && echo -e "  🔧 Maintained by      : ${author}"
+  # ui_divider double --color
+
+  # echo ""
+  # echo ""
+  # ui_divider thick --color blue --label "💻 ${suite}"
+  # echo ""
+  # [[ -n "$supported" ]] && echo -e "  📦 Supported Products : ${supported}"
+  # echo -e "  🎯 Target Product     : ${BOLD}${LIGHT_CYAN}${target_display}${NC}"
+  # [[ -n "$version" ]]    && echo -e "  🔖 Tool Version       : ${version}"
+  # [[ -n "$author" ]]     && echo -e "  🔧 Maintained by      : ${author}"
+  # ui_divider thick --color blue
 
   echo ""
   echo ""
-  ui_divider double --color
-  echo -e "  💻 ${BLUE}${suite}${NC}"
+  ui_divider thick --color blue
+  echo -e "  💻 ${BLUE}${suite^^}${version_display}${NC}"
+  ui_divider thick --color blue
   echo ""
-  [[ -n "$supported" ]] && echo -e "  📦 Supported Products : ${supported}"
-  echo -e "  🎯 Target Product     : ${BOLD}${LIGHT_CYAN}${target_display}${NC}"
-  [[ -n "$version" ]]    && echo -e "  📃 Script Version     : ${version}"
-  [[ -n "$author" ]]     && echo -e "  👨🏻‍💻 Maintained by      : ${author}"
-  ui_divider double --color
+  [[ -n "$supported" ]] && echo -e "  📦 Products        ${supported}"
+  echo -e "  🎯 Target          ${BOLD}${LIGHT_CYAN}${target_display}${NC}"
+  [[ -n "$provider" ]]  && echo -e "  🏢 Provider        ${provider}"
+  [[ -n "$author" ]]    && echo -e "  🔧 Maintainer      ${author}"
+  echo ""
+  ui_divider thick --color blue
   [[ -n "$sub_header" ]] && echo -e "\n  ${CYAN}▸ ${sub_header}${NC}\n"
   echo ""
 }

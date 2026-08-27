@@ -80,6 +80,12 @@ cb_step_log_open() {
 # tee 종료·stdout/stderr 복원
 cb_step_log_restore_stdout() {
   trap - INT TERM 2>/dev/null || true
+  # 요약 없이 조기 종료된 경우에도 TC 리포트 저장 문구를 남긴다
+  if [[ -n "${CB_TC_REPORT_SAVED_DIR:-}" ]] && declare -F cb_tc_report_print_saved >/dev/null 2>&1; then
+    echo ""
+    cb_tc_report_print_saved
+    echo ""
+  fi
   [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" != "1" ]] && return 0
 
   local log_file="${CB_STEP_LOG_FILE:-}"
@@ -121,7 +127,7 @@ cb_step_read_prompt() {
 # Enter 대기 (배치 중 생략 — 배치는 cb_batch_result_emit 에서 Enter)
 _cb_step_pause_for_menu() {
   local prompt="${1:-Press Enter to continue... }"
-  [[ "${CB_STEP_LOG_TEE_ACTIVE:-}" == "1" ]] && cb_step_log_restore_stdout
+  cb_step_log_restore_stdout
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" || "${CB_BATCH_DELETE_RESOURCES:-}" == "1" ]]; then
     return 0
   fi
@@ -208,6 +214,10 @@ cb_step_emit_summary() {
     for step in "${failed_steps[@]}"; do
       printf '   - %s\n' "$step"
     done
+  fi
+  if [[ -n "${CB_TC_REPORT_SAVED_DIR:-}" ]] && declare -F cb_tc_report_print_saved >/dev/null 2>&1; then
+    echo ""
+    cb_tc_report_print_saved
   fi
   echo ""
 }
