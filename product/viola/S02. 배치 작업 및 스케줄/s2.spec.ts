@@ -22,14 +22,14 @@ import {
   expectTableNameCount,
   expectVolumeBound,
   runPodTerminalCommand,
-} from '../utils';
+} from '../viola-common/utils';
 
 test.use({
   ignoreHTTPSErrors: true,
 });
 
 test(
-  'Viola S2',
+  'Viola S2. 배치 작업 및 스케줄',
   async ({ page }, testInfo) => {
     test.setTimeout(420_000); // 시나리오 수행 시 소요되는 시간 설정
 

@@ -22,9 +22,10 @@ import {
   openTopPodByNamespace,
   runPodTerminalCommand,
   scrollPodTerminalToTop,
-} from '../utils';
+} from '../viola-common/utils';
 
 import {
+  createResourceQuota,
   openMinioBucket,
   openMinioFolder,
   openMinioWeb,
@@ -35,9 +36,39 @@ test.use({
 });
 
 test(
-  'Viola S1',
+  'Viola S1. 기본 리소스 생성·배포 및 스케줄 백업/복원',
   async ({ page }, testInfo) => {
     test.setTimeout(420_000); // 시나리오 수행 시 소요되는 시간 설정(해당 부분 없으면 playwright 기본 30초로 설정됨)
+
+    await runStep(
+      'INT-VLA-009 | ResourceQuota 생성',
+      async () => {
+        await openMenuGroup(
+          page,
+          '기본 설정',
+        );
+        await openMenuGroup(
+          page,
+          '클러스터 관리',
+        );
+        await clickMenuItem(
+          page,
+          '리소스 쿼터 설정',
+        );
+
+        await createResourceQuota(page);
+        await page.waitForTimeout(3_000);  
+
+        await searchByKeyword(page, '-quota');
+        await clickTableName(page, 'bqa-s1-quota');
+
+        await captureStep(
+          page,
+          testInfo,
+          '09-resource-quota',
+        );
+      },
+    );
 
     await runStep(
       'INT-VLA-017 | Auto Healing 확인',
@@ -61,15 +92,17 @@ test(
           name: 'bqa-s1-*-deployment-*',
         });
 
+        await page.waitForTimeout(5_000);  
+
         await captureStep(
           page,
           testInfo,
           '17-delete-pod',
-        ); 
-        await page.waitForTimeout(20_000);  
-        await reloadPage(page);
+        );         
 
-        await page.waitForTimeout(5_000);  
+        await page.waitForTimeout(30_000);  //pod가 다시 running 상태가 되기까지의 대략적으로 걸리는 시간
+        await reloadPage(page);
+        await page.waitForTimeout(3_000);  
 
         await captureStep(
           page,
@@ -104,7 +137,7 @@ test(
       },
     );
 
-    await runStep(
+    await runStep( 
       'INT-VLA-011 |  Nginx Deployment 에 리소스 쿼터 확인',
       async () => {
         await clickMenuItem(
@@ -511,32 +544,12 @@ test(
     );
 
     await runStep(
-      'INT-VLA-009 | ResourceQuota 생성',
+      'INT-VLA-081 | 백업 확인',
       async () => {
         await openMenuGroup(
           page,
           '클러스터 관리',
         );
-        await clickMenuItem(
-          page,
-          '리소스 쿼터 설정',
-        );
-
-        await searchByKeyword(page, '-quota');
-
-        await clickTableName(page, 'bqa-s1-*-quota');
-
-        await captureStep(
-          page,
-          testInfo,
-          '09-resource-quota',
-        );
-      },
-    );
-
-    await runStep(
-      'INT-VLA-081 | 백업 확인',
-      async () => {
         await clickMenuItem(
           page,
           '백업',
@@ -598,6 +611,19 @@ test(
           testInfo,
           '80-schedule',
         );
+      },
+    );
+
+    await runStep(
+      ' | ',
+      async () => {
+        await clickMenuItem(
+          page,
+          '리소스 쿼터 설정',
+        );
+        await deleteTableRowsByNamespace(page, {
+          name: 'bqa-s1-quota',
+        });
       },
     );
 

@@ -1,4 +1,17 @@
-[utils.ts]
+Viola 시나리오는 `s1/`, `s2/`, `s4/`에 있고, 공통 함수는 `viola-common/`에 둡니다.
+
+```
+product/viola/
+  README.md
+  viola-common/
+    utils.ts      시나리오 공통 함수
+    s4-s5.ts      s4/s5에서 쓰는 함수
+  s1/s1.spec.ts, s1.ts
+  s2/s2.spec.ts
+  s4/s4.spec.ts
+```
+
+[viola-common/utils.ts]
 1. getNamespace - `.env`의 NAMESPACE 값을 읽음
 2. toNamePattern - 이름에 `*`가 있으면 정규식으로 변환
 3. namespaceTableRows - NAMESPACE(및 이름)에 맞는 테이블 행 반환
@@ -16,3 +29,18 @@
 15. waitForTerminalIdle - 터미널 출력이 더 이상 변하지 않을 때까지 대기
 16. runPodTerminalCommand - 파드 터미널에서 명령 실행 (선택: 출력 대기)
 17. scrollPodTerminalToTop - 터미널 스크롤을 맨 위로 올림
+
+[viola-common/s4-s5.ts]
+1. expectHpaScaleStatusTrue - HPA 상태 정보에서 AbleToScale, ScalingActive가 TRUE인지 확인
+2. clickTableNameWithCpu - 이름에 맞는 행 중 CPU가 0이 아닌 파드를 클릭 (여러 개면 CPU가 가장 큰 행)
+3. getClusterName - `.env`의 CLUSTER_NAME 값을 읽음
+4. selectDashboardClusterOrScroll - 대시보드에서 지정한 탭(기본값: `.env`의 CLUSTER_NAME)이 선택돼 있는지 확인하고, 아니면 선택 / 맞으면 화면을 한 번 내림
+5. openNotification - 사이드바 알림 메뉴를 클릭하고 알림 팝오버가 열릴 때까지 기다림
+
+[s1/s1.ts]
+1. getMinioConfig - MinIO URL/계정/버킷 설정을 읽음
+2. dismissMinioLicense - MinIO 라이선스 안내를 닫음
+3. openMinioWeb - MinIO 웹에 로그인
+4. createResourceQuota - YAML로 ResourceQuota 생성
+5. openMinioBucket - MinIO 버킷을 염
+6. openMinioFolder - MinIO 폴더를 염

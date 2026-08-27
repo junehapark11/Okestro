@@ -366,21 +366,35 @@ async function select(
   choices,
   options = {},
 ) {
-  printSelectMenu(choices, options);
+  const paint = () => {
+    options.redraw?.();
+    printSelectMenu(choices, options);
+  };
 
-  const answer = (await input.question('Select> ')).trim();
+  paint();
 
-  if (options.backLabel && answer === '0') {
-    return BACK;
+  while (true) {
+    const answer = (await input.question('Select> ')).trim();
+
+    if (options.backLabel && answer === '0') {
+      return BACK;
+    }
+
+    const choice = choices[Number(answer) - 1];
+
+    if (choice) {
+      return choice;
+    }
+
+    stdout.write(
+      `\n${color.red}❌ 잘못된 선택입니다: ${answer}${color.reset}\n`,
+    );
+    stdout.write(
+      `${color.yellow}다시 입력해 주세요.${color.reset}\n`,
+    );
+    await sleep(3000);
+    paint();
   }
-
-  const choice = choices[Number(answer) - 1];
-
-  if (!choice) {
-    throw new Error(`❌ 잘못된 선택입니다: ${answer}`);
-  }
-
-  return choice;
 }
 
 async function confirmEnvSection(
@@ -397,7 +411,6 @@ async function confirmEnvSection(
       env.sections,
       sectionNames,
     );
-    displayEnvSection(contextLabel, sectionValues);
 
     const action = await select(
       input,
@@ -405,7 +418,16 @@ async function confirmEnvSection(
         '새로운 설정 적용',
         '기존 설정 유지',
       ],
-      selectOptions,
+      {
+        ...selectOptions,
+        redraw: () => {
+          redraw?.();
+          displayEnvSection(
+            contextLabel,
+            sectionValues,
+          );
+        },
+      },
     );
 
     if (action === BACK) {
@@ -434,7 +456,7 @@ async function confirmEnvSection(
           ],
           selectOptions,
         );
-        stdout.write('Select> 1\n');
+        stdout.write('Select > 1\n');
       },
     );
 
@@ -555,8 +577,6 @@ try {
   };
 
   while (true) {
-    showTitle();
-
     const commonEnv = await confirmEnvSection(
       input,
       '환경 설정\n',
@@ -576,15 +596,16 @@ try {
     env = commonEnv;
 
     while (true) {
-      showTitle();
-
-      stdout.write(`\n▶ 제품 선택\n`);
       product = await select(
         input,
         products,
         {
           showDivider: false,
           backLabel: '이전 메뉴로 돌아가기',
+          redraw: () => {
+            showTitle();
+            stdout.write(`\n▶ 제품 선택\n`);
+          },
         },
       );
 
@@ -593,8 +614,6 @@ try {
       }
 
       while (true) {
-        showTitle();
-
         const productEnv = await confirmEnvSection(
           input,
           `${product.toUpperCase()} 환경 설정\n`,
@@ -627,8 +646,6 @@ try {
         const scenarios = directoriesWithSpecs(productPath);
 
         while (true) {
-          showTitle();
-          stdout.write(`\n▶ 시나리오 선택\n`);
           const scenario = await select(
             input,
             ['전체', ...scenarios],
@@ -636,6 +653,10 @@ try {
               showDivider: false,
               backLabel: '이전 메뉴로 돌아가기',
               backPosition: 'top',
+              redraw: () => {
+                showTitle();
+                stdout.write(`\n▶ 시나리오 선택\n`);
+              },
             },
           );
 

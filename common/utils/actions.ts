@@ -277,12 +277,7 @@ export async function waitForMainText(
 }
 
 /*
- * 왼쪽 사이드바 메뉴를 클릭하고,
- * 본문에 같은 제목이 나타날 때까지 기다립니다.
- *
- * mainText를 넘기면 본문 대기 문구를
- * 메뉴명과 다르게 지정할 수 있고,
- * false면 본문 대기를 건너뜁니다.
+ * 왼쪽 사이드바 메뉴를 클릭하고 본문에 같은 제목이 나타날 때까지 기다립니다.
  */
 export async function clickMenuItem(
   page: Page,
@@ -406,17 +401,19 @@ export function globToRegExp(
  * 테이블에서 이름과 맞는 행의 링크(버튼)를 클릭합니다.
  *
  * `*-net-st-*`처럼 * 와일드카드를 쓸 수 있습니다.
+ * which가 `last`이면 맞는 행 중 맨 아래를 클릭합니다.
  */
 export async function clickTableName(
   page: Page,
   name: string | RegExp,
+  which: 'first' | 'last' = 'first',
 ) {
   const pattern =
     typeof name === 'string' && name.includes('*')
       ? globToRegExp(name)
       : name;
 
-  const control = page
+  const buttons = page
     .locator(
       'tbody.ant-table-tbody tr.ant-table-row',
     )
@@ -427,12 +424,15 @@ export async function clickTableName(
     })
     .getByRole('button', {
       name: pattern,
-    })
-    .first();
+    });
+  const control = which === 'last'
+    ? buttons.last()
+    : buttons.first();
 
   await expect(control).toBeVisible({
     timeout: UI_TIMEOUT,
   });
+  await control.scrollIntoViewIfNeeded();
   await control.click();
 }
 

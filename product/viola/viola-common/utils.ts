@@ -11,11 +11,11 @@ import {
   UI_TIMEOUT,
   clickTab,
   globToRegExp,
-} from '../../common/utils/actions';
+} from '../../../common/utils/actions';
 
 import {
   reportArtifactPath,
-} from '../../common/utils/screenshot';
+} from '../../../common/utils/screenshot';
 
 /* .env의 NAMESPACE 값을 읽습니다. */
 export function getNamespace() {
@@ -73,11 +73,11 @@ export function namespaceTableRows(
   return rows;
 }
 
-/* NAMESPACE와 이름 패턴에 맞는 행을 확인합니다. count를 넘기면 개수까지, 생략하면 1개 이상인지만 봅니다. status가 있으면 상태도 맞춥니다. */
+/* NAMESPACE와 이름 패턴에 맞는 행을 확인합니다. count를 넘기면 개수까지, [min, max]면 그 구간인지, 생략하면 1개 이상인지만 봅니다. status가 있으면 상태도 맞춥니다. */
 export async function expectTableNameCount(
   page: Page,
   name: string | RegExp,
-  count: number,
+  count: number | readonly [number, number],
   status?: string | RegExp,
 ): Promise<void>;
 export async function expectTableNameCount(
@@ -88,15 +88,23 @@ export async function expectTableNameCount(
 export async function expectTableNameCount(
   page: Page,
   name: string | RegExp,
-  countOrStatus?: number | string | RegExp,
+  countOrStatus?:
+    | number
+    | readonly [number, number]
+    | string
+    | RegExp,
   status?: string | RegExp,
 ) {
+  const isRange = Array.isArray(countOrStatus);
   const count =
     typeof countOrStatus === 'number'
       ? countOrStatus
       : undefined;
+  const range = isRange
+    ? countOrStatus
+    : undefined;
   const resolvedStatus =
-    typeof countOrStatus === 'number'
+    typeof countOrStatus === 'number' || isRange
       ? status
       : countOrStatus;
 
@@ -113,7 +121,7 @@ export async function expectTableNameCount(
     });
   }
 
-  if (count === undefined) {
+  if (count === undefined && range === undefined) {
     const target = resolvedStatus
       ? `네임스페이스 "${namespace}", 이름 "${String(name)}", 상태 "${String(resolvedStatus)}"에 해당하는 행이 없습니다`
       : `네임스페이스 "${namespace}", 이름 "${String(name)}"에 해당하는 행이 없습니다`;
@@ -122,6 +130,29 @@ export async function expectTableNameCount(
       rows.first(),
       target,
     ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    return;
+  }
+
+  if (range) {
+    const [min, max] = range;
+    const target = resolvedStatus
+      ? `네임스페이스 "${namespace}", 이름 "${String(name)}", 상태 "${String(resolvedStatus)}"에 해당하는 행이 ${min}~${max}개가 아닙니다`
+      : `네임스페이스 "${namespace}", 이름 "${String(name)}"에 해당하는 행이 ${min}~${max}개가 아닙니다`;
+
+    await expect(async () => {
+      const actual = await rows.count();
+
+      expect(
+        actual,
+        target,
+      ).toBeGreaterThanOrEqual(min);
+      expect(
+        actual,
+        target,
+      ).toBeLessThanOrEqual(max);
+    }).toPass({
       timeout: UI_TIMEOUT,
     });
     return;
@@ -349,17 +380,19 @@ export async function deleteTopTableRows(
   await confirmDeleteSelection(page);
 }
 
-/* NAMESPACE에 해당하는 행을 모두 선택하고 삭제합니다. name이 있으면 해당 파드만 삭제합니다. */
+/* NAMESPACE에 해당하는 행을 선택하고 삭제합니다. name이 있으면 해당 파드만, limit이 있으면 그 개수만큼만 삭제합니다. */
 export async function deleteTableRowsByNamespace(
   page: Page,
   options?: {
     namespace?: string;
     name?: string | RegExp;
+    limit?: number;
   },
 ) {
   const namespace =
     options?.namespace ?? getNamespace();
   const name = options?.name;
+  const limit = options?.limit;
   const rows = namespaceTableRows(
     page,
     namespace,
@@ -378,8 +411,11 @@ export async function deleteTableRowsByNamespace(
   });
 
   const count = await rows.count();
+  const deleteCount = limit == null
+    ? count
+    : Math.min(count, limit);
 
-  for (let index = 0; index < count; index++) {
+  for (let index = 0; index < deleteCount; index++) {
     const checkbox = rows
       .nth(index)
       .locator(
@@ -641,7 +677,7 @@ export async function runPodTerminalCommand(
   await terminalInput.focus();
 
   await page.keyboard.type(command, {
-    delay: 40,
+    delay: 50,
   });
   await page.keyboard.press('Enter');
 
