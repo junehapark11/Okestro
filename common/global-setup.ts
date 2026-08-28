@@ -23,6 +23,13 @@ export const AUTH_STATE_PATH = resolve(
 export default async function globalSetup(
   config: FullConfig,
 ) {
+  if (process.env.PW_SKIP_GLOBAL_AUTH === '1') {
+    console.log(
+      '[global-setup] Contrabass는 시나리오 브라우저에서 직접 로그인합니다.',
+    );
+    return;
+  }
+
   const project = config.projects[0];
   const browser = await chromium.launch(
     project.use.launchOptions,

@@ -445,7 +445,7 @@ export async function clickTableName(
 export async function runStep(
   title: string,
   body: () => Promise<void>,
-) {
+): Promise<boolean> {
   const testInfo = test.info();
 
   try {
@@ -454,6 +454,7 @@ export async function runStep(
       ...parseStepTitle(title),
       result: 'pass',
     });
+    return true;
   } catch (error) {
     const reason =
       error instanceof Error
@@ -473,6 +474,7 @@ export async function runStep(
     expect
       .soft(false, `${title}\n${reason}`)
       .toBe(true);
+    return false;
   }
 }
 

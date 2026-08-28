@@ -1,0 +1,237 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+export const getTimestampString = () => {
+  const d = new Date();
+  const yy = String(d.getFullYear()).slice(-2);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  const sec = String(d.getSeconds()).padStart(2, '0');
+  return `${yy}${mm}${dd}${hh}${min}${sec}`;
+};
+
+// 필수 환경 변수가 지정되지 않았을 경우 명시적 오류 발생
+const getRequiredEnv = (key: string): string => {
+  const val = process.env[key];
+  if (!val) {
+    throw new Error(`[환경 변수 오류] 필수 환경 변수 "${key}"가 .env 또는 시스템에 설정되지 않았습니다.`);
+  }
+  return val;
+};
+
+const getRequiredTrimmedEnv = (key: string): string => {
+  const value = getRequiredEnv(key).trim();
+  if (!value) throw new Error(`[환경 변수 오류] 필수 환경 변수 "${key}"는 공백일 수 없습니다.`);
+  return value;
+};
+
+export const TEST_ENV = {
+  loginUrl: new URL('/login', getRequiredEnv('BASE_URL')).toString(),
+  username: getRequiredEnv('USERNAME'),
+  password: getRequiredEnv('PASSWORD'),
+  otpCode: process.env.BF_EMAIL_CODE || '123456',
+  providerName: process.env.TEST_PROVIDER_NAME?.trim() || undefined,
+  resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'gw-',
+  projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
+  imageName: getRequiredEnv('TEST_IMAGE_NAME'),
+  storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
+  sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
+};
+
+/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMMSS) */
+export function generateResourceName(type: string): string {
+  const prefix = TEST_ENV.resourcePrefix.endsWith('-') ? TEST_ENV.resourcePrefix : `${TEST_ENV.resourcePrefix}-`;
+  return `${prefix}${type}-${getTimestampString()}`;
+}
+
+/** 사전조건 시나리오가 생성·재사용하는 ids.env 변수명 */
+export const IDS_KEYS = {
+  PROJECT_NAME: 'PW_PROJECT_NAME',
+  KEYPAIR_NAME: 'PW_KEYPAIR_NAME',
+  IMPORTED_KEYPAIR_NAME: 'PW_IMPORTED_KEYPAIR_NAME',
+  FLAVOR_NAME: 'PW_FLAVOR_NAME',
+  MIG_FLAVOR_NAME: 'PW_MIG_FLAVOR_NAME',
+  NONSTOP_FLAVOR_NAME: 'PW_NONSTOP_FLAVOR_NAME',
+  RESIZE_FLAVOR_NAME: 'PW_RESIZE_FLAVOR_NAME',
+
+  DHCP_NETWORK_NAME: 'PW_DHCP_NETWORK_NAME',
+  STATIC_NETWORK_NAME: 'PW_STATIC_NETWORK_NAME',
+  DHCP_SUBNET_NAME: 'PW_DHCP_SUBNET_NAME',
+  STATIC_SUBNET_NAME: 'PW_STATIC_SUBNET_NAME',
+  SEGMENT_NAME: 'PW_SEGMENT_NAME',
+  SUBNET_NAME: 'PW_SUBNET_NAME',
+  SUBNET_CIDR: 'PW_SUBNET_CIDR',
+
+  SG_NAME: 'PW_SG_NAME',
+  ROUTER_NAME: 'PW_ROUTER_NAME',
+  STATIC_PORT_NAME: 'PW_STATIC_PORT_NAME',
+  ADDITIONAL_PORT_NAME: 'PW_ADDITIONAL_PORT_NAME',
+
+  VOLUME_TYPE_NAME: 'PW_VOLUME_TYPE_NAME',
+  QA_VOLUME_TYPE_NAME: 'PW_QA_VOLUME_TYPE_NAME',
+  VOLUME_GROUP_TYPE_NAME: 'PW_VOLUME_GROUP_TYPE_NAME',
+  VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
+} as const;
+
+const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');
+const LEGACY_JSON_FILE = path.join(__dirname, 'created_resources.json');
+
+function ensureIdsFile(): void {
+  fs.mkdirSync(path.dirname(IDS_FILE), { recursive: true });
+  if (fs.existsSync(IDS_FILE)) return;
+  const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(temporary, [
+    '# Playwright E2E resource names',
+    '# Auto-generated — do not edit during suite runs',
+    '',
+  ].join('\n'), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  try {
+    if (!fs.existsSync(IDS_FILE)) fs.renameSync(temporary, IDS_FILE);
+  } finally {
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+  }
+}
+
+/** created_resources.json 키 → ids.env 변수명 */
+const LEGACY_KEY_MAP: Record<string, string> = {
+  projectName: IDS_KEYS.PROJECT_NAME,
+  flavorName: IDS_KEYS.FLAVOR_NAME,
+  segmentName: IDS_KEYS.SEGMENT_NAME,
+  subnetName: IDS_KEYS.SUBNET_NAME,
+  subnetCidr: IDS_KEYS.SUBNET_CIDR,
+  sgName: IDS_KEYS.SG_NAME,
+  resizeFlavorName: IDS_KEYS.RESIZE_FLAVOR_NAME,
+};
+
+function resolveEnvKey(key: string): string {
+  return LEGACY_KEY_MAP[key] ?? key;
+}
+
+function shellQuote(value: string): string {
+  if (/^[a-zA-Z0-9_./:-]+$/.test(value)) {
+    return value;
+  }
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function parseIdsEnv(content: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of content.split('\n')) {
+    const match = line.match(/^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    result[match[1]] = value;
+  }
+  return result;
+}
+
+function readIdsEnvData(): Record<string, string> {
+  ensureIdsFile();
+  migrateFromJsonIfNeeded();
+  if (!fs.existsSync(IDS_FILE)) {
+    return {};
+  }
+  return parseIdsEnv(fs.readFileSync(IDS_FILE, 'utf8'));
+}
+
+function writeIdsEnvData(data: Record<string, string>): void {
+  ensureIdsFile();
+  const header = [
+    '# Playwright E2E created resource names',
+    '# Auto-managed — do not edit manually during suite runs',
+    '',
+  ].join('\n');
+  const lines = Object.entries(data)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}`);
+  const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(temporary, `${header}${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporary, IDS_FILE);
+}
+
+function migrateFromJsonIfNeeded(): void {
+  if (fs.existsSync(IDS_FILE) || !fs.existsSync(LEGACY_JSON_FILE)) {
+    return;
+  }
+  try {
+    const json = JSON.parse(fs.readFileSync(LEGACY_JSON_FILE, 'utf8')) as Record<string, unknown>;
+    const data: Record<string, string> = {};
+    for (const [key, value] of Object.entries(json)) {
+      data[resolveEnvKey(key)] = String(value);
+    }
+    if (Object.keys(data).length > 0) {
+      writeIdsEnvData(data);
+      console.log('[ids.env] Migrated values from created_resources.json');
+    }
+  } catch {
+    // ignore corrupt legacy file
+  }
+}
+
+/** 전체 suite 시작 시 또는 완전 삭제 시 ids.env 초기화 */
+export function clearIdsEnv(): void {
+  ensureIdsFile();
+  const content = [
+    '# Playwright E2E resource names',
+    `# Cleared at ${new Date().toISOString()}`,
+    '',
+  ].join('\n');
+  const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporary, IDS_FILE);
+  console.log(`[ids.env] Cleared: ${IDS_FILE}`);
+}
+
+/** 특정 리소스 삭제 시 ids.env에서 해당 키 제거 */
+export function removeIdsEnv(key: string): void {
+  const envKey = resolveEnvKey(key);
+  const data = readIdsEnvData();
+  if (envKey in data) {
+    delete data[envKey];
+    writeIdsEnvData(data);
+    console.log(`[ids.env] Removed key: ${envKey}`);
+  }
+}
+
+export function saveIdsEnv(key: string, value: string): void {
+  const envKey = resolveEnvKey(key);
+  const data = readIdsEnvData();
+  data[envKey] = String(value);
+  writeIdsEnvData(data);
+  console.log(`[ids.env] ${envKey}=${value}`);
+}
+
+export function getIdsEnv(key: string): string | undefined {
+  const envKey = resolveEnvKey(key);
+  const data = readIdsEnvData();
+  return data[envKey];
+}
+
+export function requireIdsEnv(key: string): string {
+  const envKey = resolveEnvKey(key);
+  const value = getIdsEnv(key);
+  if (!value) {
+    throw new Error(
+      `[ids.env] Required variable not found: ${envKey}. Run the prerequisite scenario first.`,
+    );
+  }
+  return value;
+}
+
+/** @deprecated saveIdsEnv 사용 권장 */
+export function saveCreatedResource(key: string, value: unknown): void {
+  saveIdsEnv(key, String(value));
+}
+
+/** @deprecated getIdsEnv 사용 권장 */
+export function getCreatedResource(key: string): string | undefined {
+  return getIdsEnv(key);
+}

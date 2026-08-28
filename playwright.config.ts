@@ -1,9 +1,22 @@
 import 'dotenv/config';
 import { defineConfig } from '@playwright/test';
 
+const now = new Date();
+const runId = process.env.PW_RUN_ID || [
+  now.getFullYear(),
+  String(now.getMonth() + 1).padStart(2, '0'),
+  String(now.getDate()).padStart(2, '0'),
+  '-',
+  String(now.getHours()).padStart(2, '0'),
+  String(now.getMinutes()).padStart(2, '0'),
+  String(now.getSeconds()).padStart(2, '0'),
+  '-',
+  process.pid,
+].join('');
+
 export default defineConfig({
   testDir: './product',
-  outputDir: './report/test-results',
+  outputDir: `./report/test-results/${runId}`,
   globalSetup: require.resolve('./common/global-setup'),
 
   reporter: [
@@ -11,7 +24,7 @@ export default defineConfig({
       'html',
       {
         open: 'never',
-        outputFolder: './report/product-report',
+        outputFolder: `./report/product-report/${runId}`,
       },
     ],
   ],
@@ -47,7 +60,28 @@ export default defineConfig({
     {
       name: 'chromium',
 
+      testIgnore: '**/contrabass/**/*.spec.ts',
+
       use: {
+        launchOptions: {
+          headless: false,
+          slowMo: 500,
+          args: ['--start-maximized'],
+        },
+      },
+    },
+    {
+      name: 'contrabass-chromium',
+
+      testMatch: '**/contrabass/**/*.spec.ts',
+
+      use: {
+        locale: 'ko-KR',
+        storageState: {
+          cookies: [],
+          origins: [],
+        },
+        trace: 'retain-on-failure',
         launchOptions: {
           headless: false,
           slowMo: 500,

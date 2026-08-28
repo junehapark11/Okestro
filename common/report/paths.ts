@@ -10,9 +10,29 @@ function scenarioReportParts(
     '\\',
     '/',
   );
+  const contrabassMatch = normalized.match(
+    /^(.*)\/product\/(contrabass)\/(create|delete)\/([^/]+)\/([^/]+)\.spec\.ts$/,
+  );
   const match = normalized.match(
     /^(.*)\/product\/([^/]+)\/([^/]+)\//,
   );
+
+  if (contrabassMatch) {
+    const scenario = contrabassMatch[5]
+      .replace(/^\d+_/, '');
+
+    return {
+      rootDir: normalize(contrabassMatch[1]),
+      product: contrabassMatch[2],
+      scenario,
+      reportParts: [
+        contrabassMatch[2],
+        contrabassMatch[3],
+        contrabassMatch[4],
+        scenario,
+      ],
+    };
+  }
 
   return {
     rootDir: match?.[1]
@@ -20,6 +40,10 @@ function scenarioReportParts(
       : process.cwd(),
     product: match?.[2] ?? 'unknown',
     scenario: match?.[3] ?? 'unknown',
+    reportParts: [
+      match?.[2] ?? 'unknown',
+      match?.[3] ?? 'unknown',
+    ],
   };
 }
 
@@ -32,15 +56,13 @@ export function scenarioReportDir(
 ) {
   const {
     rootDir,
-    product,
-    scenario,
+    reportParts,
   } = scenarioReportParts(testFile);
 
   return join(
     rootDir,
     'report',
-    product,
-    scenario,
+    ...reportParts,
   );
 }
 
@@ -63,15 +85,14 @@ export function stepsXlsxPath(
 ) {
   const {
     rootDir,
-    product,
+    reportParts,
     scenario,
   } = scenarioReportParts(testFile);
 
   return join(
     rootDir,
     'report',
-    product,
-    scenario,
+    ...reportParts,
     `${scenario}-${reportTimestamp(at)}.xlsx`,
   );
 }

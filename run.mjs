@@ -4,6 +4,7 @@ import {
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -37,6 +38,12 @@ const productDir = resolve(rootDir, 'product');
 const playwrightConfigPath = resolve(rootDir, 'playwright.config.ts');
 const envPath = resolve(dirname(playwrightConfigPath), '.env');
 const envTemplatePath = resolve(rootDir, 'common', '.env.template');
+const contrabassIdsPath = resolve(
+  rootDir,
+  '.playwright',
+  'contrabass',
+  'ids.env',
+);
 const excludedConfigKeys = new Set([
   'SCRIPT_VERSION',
 ]);
@@ -48,6 +55,20 @@ const productOrder = [
 const hiddenProducts = new Set([
   'bootfactory',
 ]);
+const contrabassFlows = [
+  { label: '생성', directory: 'create' },
+  { label: '삭제', directory: 'delete' },
+];
+const contrabassScenarioOrder = [
+  '01_preconditions',
+  '02_nova',
+  '03_cinder',
+  '04_swift',
+  '05_octavia',
+  '06_barbican',
+  '07_keystone',
+];
+const contrabassResourceInfoLabel = '저장된 리소스 정보 보기';
 /*
  * 메뉴/입력 단계에서 되돌아가기(0, b)와 종료(q)를 구분하는 신호입니다.
  */
@@ -127,6 +148,19 @@ function directoriesWithSpecs(directory) {
         && containsSpec(path);
     })
     .sort();
+}
+
+function contrabassScenarioDirectories(directory) {
+  const directories = readdirSync(directory)
+    .filter(name => statSync(resolve(directory, name)).isDirectory());
+  const known = contrabassScenarioOrder
+    .filter(name => directories.includes(name));
+  const additional = directories
+    .filter(name => !contrabassScenarioOrder.includes(name))
+    .filter(name => containsSpec(resolve(directory, name)))
+    .sort();
+
+  return [...known, ...additional];
 }
 
 function parseEnvSections(content) {
@@ -397,6 +431,84 @@ async function select(
   }
 }
 
+async function selectContrabassAction(input) {
+  stdout.write('\n▶ CONTRABASS 메뉴\n\n');
+  stdout.write('테스트 실행\n');
+  stdout.write('[1] 생성\n');
+  stdout.write('[2] 삭제\n\n');
+  stdout.write('관리 메뉴\n');
+  stdout.write(`[3] ${contrabassResourceInfoLabel}\n\n`);
+  stdout.write('[0] 이전 메뉴로 돌아가기\n\n');
+
+  const answer = (await input.question('Select> ')).trim();
+  if (answer === '0') return BACK;
+  if (answer === '1') return contrabassFlows[0];
+  if (answer === '2') return contrabassFlows[1];
+  if (answer === '3') return contrabassResourceInfoLabel;
+  throw new Error(`❌ 잘못된 선택입니다: ${answer}`);
+}
+
+async function showContrabassResourceInfo(input, showTitle) {
+  while (true) {
+    showTitle();
+    stdout.write('\n▶ 저장된 CONTRABASS 리소스 정보\n\n');
+    stdout.write(`📁 저장 파일\n${contrabassIdsPath}\n\n`);
+
+    const values = existsSync(contrabassIdsPath)
+      ? dotenv.parse(readFileSync(contrabassIdsPath, 'utf8'))
+      : {};
+    const entries = Object.entries(values)
+      .filter(([key]) => key.startsWith('PW_'));
+
+    if (entries.length === 0) {
+      stdout.write(`${color.dim}(저장된 리소스 정보 없음)${color.reset}\n`);
+    } else {
+      displayEnvValues(Object.fromEntries(entries));
+    }
+
+    stdout.write(`\n총 ${entries.length}개 항목이 저장되어 있습니다.\n`);
+    stdout.write(`${color.dim}※ 저장값은 자원명과 설정값이며 실제 UUID가 아닙니다.${color.reset}\n`);
+
+    const action = await select(
+      input,
+      ['ids.env 값 초기화'],
+      {
+        showDivider: true,
+        backLabel: '이전 메뉴로 돌아가기',
+      },
+    );
+    if (action === BACK) return;
+    if (action !== 'ids.env 값 초기화') continue;
+
+    if (entries.length === 0) {
+      stdout.write(`\n${color.dim}초기화할 값이 없습니다.${color.reset}\n`);
+      continue;
+    }
+
+    const confirm = await select(
+      input,
+      ['초기화 실행'],
+      {
+        showDivider: true,
+        backLabel: '취소',
+      },
+    );
+    if (confirm !== '초기화 실행') continue;
+
+    mkdirSync(dirname(contrabassIdsPath), { recursive: true });
+    writeFileSync(
+      contrabassIdsPath,
+      [
+        '# Playwright E2E resource names',
+        `# Cleared at ${new Date().toISOString()}`,
+        '',
+      ].join('\n'),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+    stdout.write(`\nids.env 값을 초기화했습니다.\n${contrabassIdsPath}\n`);
+  }
+}
+
 async function confirmEnvSection(
   input,
   contextLabel,
@@ -509,7 +621,7 @@ function waitForEnter() {
   });
 }
 
-function runPlaywright(target, values) {
+function runPlaywright(target, values, product) {
   return new Promise(done => {
     const command = resolve(
       rootDir,
@@ -519,15 +631,26 @@ function runPlaywright(target, values) {
         ? 'playwright.cmd'
         : 'playwright',
     );
+    const args = ['test', target];
+
+    if (product === 'contrabass') {
+      args.push(
+        '--project=contrabass-chromium',
+        '--workers=1',
+      );
+    }
+
     const testProcess = spawn(
       command,
-      ['test', target],
+      args,
       {
         cwd: rootDir,
         env: {
           ...process.env,
           ...values,
           DOTENV_CONFIG_PATH: envPath,
+          PW_SKIP_GLOBAL_AUTH:
+            product === 'contrabass' ? '1' : '',
         },
         stdio: 'inherit',
       },
@@ -620,7 +743,9 @@ try {
           [product],
           product.toUpperCase(),
           {
-            backLabel: '이전 단계로 돌아가기',
+            backLabel: product === 'contrabass'
+              ? '이전 메뉴로 돌아가기'
+              : '이전 단계로 돌아가기',
           },
           showTitle,
         );
@@ -643,49 +768,91 @@ try {
           );
         }
 
-        const scenarios = directoriesWithSpecs(productPath);
-
         while (true) {
-          const scenario = await select(
-            input,
-            ['전체', ...scenarios],
-            {
-              showDivider: false,
-              backLabel: '이전 메뉴로 돌아가기',
-              backPosition: 'top',
-              redraw: () => {
-                showTitle();
-                stdout.write(`\n▶ 시나리오 선택\n`);
-              },
-            },
-          );
+          let flow;
+          let scenarioPath = productPath;
+          let targetRoot = `product/${product}`;
 
-          if (scenario === BACK) {
-            break;
+          if (product === 'contrabass') {
+            showTitle();
+            const action = await selectContrabassAction(input);
+
+            if (action === BACK) break;
+            if (action === contrabassResourceInfoLabel) {
+              await showContrabassResourceInfo(input, showTitle);
+              continue;
+            }
+            flow = action;
+            scenarioPath = resolve(productPath, flow.directory);
+            targetRoot = `product/${product}/${flow.directory}`;
           }
 
-          const target = scenario === '전체'
-            ? `product/${product}`
-            : `product/${product}/${scenario}`;
+          const scenarios = product === 'contrabass'
+            ? contrabassScenarioDirectories(scenarioPath)
+            : directoriesWithSpecs(scenarioPath);
 
-          input.close();
+          while (true) {
+            const scenario = await select(
+              input,
+              ['전체', ...scenarios],
+              {
+                showDivider: false,
+                backLabel: '이전 메뉴로 돌아가기',
+                backPosition: 'top',
+                redraw: () => {
+                  showTitle();
+                  stdout.write(
+                    `\n▶ ${flow ? `${flow.label} 시나리오 선택` : '시나리오 선택'}\n`,
+                  );
+                },
+              },
+            );
 
-          stdout.write(`\n${line.double}\n`);
-          stdout.write(
-            `▶ 실행: ${color.cyan}${target}${color.reset}\n\n`,
-          );
+            if (scenario === BACK) break;
 
-          const exitCode = await runPlaywright(target, env.values);
-          const passed = exitCode === 0;
+            if (scenario !== '전체'
+              && !containsSpec(resolve(scenarioPath, scenario))) {
+              stdout.write(
+                `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+              );
+              await input.question('계속하려면 Enter를 누르세요...');
+              continue;
+            }
 
-          stdout.write('\n');
-          stdout.write(
-            passed
-              ? `${color.green}시나리오 수행 성공${color.reset}\n`
-              : `${color.red}시나리오 수행 실패${color.reset}\n`,
-          );
-          await waitForEnter();
-          input = createInput();
+            const targets = scenario === '전체' && flow?.directory === 'delete'
+              ? [...scenarios]
+                .filter(name => containsSpec(resolve(scenarioPath, name)))
+                .reverse()
+                .map(name => `${targetRoot}/${name}`)
+              : [scenario === '전체' ? targetRoot : `${targetRoot}/${scenario}`];
+
+            input.close();
+            let passed = true;
+
+            for (const target of targets) {
+              stdout.write(`\n${line.double}\n`);
+              stdout.write(
+                `▶ 실행: ${color.cyan}${target}${color.reset}\n\n`,
+              );
+              const exitCode = await runPlaywright(
+                target,
+                env.values,
+                product,
+              );
+              if (exitCode !== 0) passed = false;
+            }
+
+            stdout.write('\n');
+            stdout.write(
+              passed
+                ? `${color.green}시나리오 수행 성공${color.reset}\n`
+                : `${color.red}시나리오 수행 실패${color.reset}\n`,
+            );
+            await waitForEnter();
+            input = createInput();
+          }
+
+          if (product !== 'contrabass') break;
         }
       }
     }

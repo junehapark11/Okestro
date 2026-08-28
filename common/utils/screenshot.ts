@@ -24,19 +24,30 @@ export function reportArtifactPath(//screenshot 저장 경로 설정
     '\\',
     '/',
   );
+  const contrabassMatch = normalized.match(
+    /^(.*)\/product\/(contrabass)\/(create|delete)\/([^/]+)\/([^/]+)\.spec\.ts$/,
+  );
   const match = normalized.match(
     /^(.*)\/product\/([^/]+)\/([^/]+)\//,
   );
-  const segments = match
-    ? [match[2], match[3]]
-    : ['screenshots'];
+  const segments = contrabassMatch
+    ? [
+        contrabassMatch[2],
+        contrabassMatch[3],
+        contrabassMatch[4],
+        contrabassMatch[5].replace(/^\d+_/, ''),
+      ]
+    : match
+      ? [match[2], match[3]]
+      : ['screenshots'];
 
   /*
    * 실행 중인 스펙 파일 위치에서 프로젝트 루트를 읽습니다.
    * 다른 경로에서 실행해도 같은 곳에 모입니다.
    */
-  const rootDir = match?.[1]
-    ? normalize(match[1])
+  const rootMatch = contrabassMatch ?? match;
+  const rootDir = rootMatch?.[1]
+    ? normalize(rootMatch[1])
     : process.cwd();
 
   return join(
