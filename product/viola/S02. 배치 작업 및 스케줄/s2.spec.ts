@@ -1,10 +1,8 @@
 import {
   test,
-  expect,
 } from '../../../common/fixtures';
 
 import {
-  UI_TIMEOUT,
   captureStep,
   clickMenuItem,
   clickTab,

@@ -1,10 +1,8 @@
 import {
   test,
-  expect,
 } from '../../../common/fixtures';
 
 import {
-  UI_TIMEOUT,
   captureStep,
   clickMenuItem,
   clickTab,
@@ -16,12 +14,8 @@ import {
 } from '../../../common/utils/actions';
 
 import {
-  deleteTableRowsByNamespace,
   getNamespace,
-  openTopPodByNamespace,
-  expectStatusCountMatchesTotal,
   expectTableNameCount,
-  expectVolumeBound,
   runPodTerminalCommand,
 } from '../viola-common/utils';
 

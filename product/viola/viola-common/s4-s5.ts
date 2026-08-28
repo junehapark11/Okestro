@@ -13,7 +13,7 @@ const HPA_TRUE_TYPES = [
   'ScalingActive',
 ] as const;
 
-function hpaStatusRow(
+function scaleStatusRow(
   page: Page,
   type: string,
 ) {
@@ -31,12 +31,12 @@ function hpaStatusRow(
     .first();
 }
 
-/* HPA 상태 정보에서 AbleToScale, ScalingActive가 TRUE인지 확인합니다. */
-export async function expectHpaScaleStatusTrue(
+async function expectScaleTypesTrue(
   page: Page,
+  types: readonly string[],
 ) {
-  for (const type of HPA_TRUE_TYPES) {
-    const row = hpaStatusRow(
+  for (const type of types) {
+    const row = scaleStatusRow(
       page,
       type,
     );
@@ -58,6 +58,26 @@ export async function expectHpaScaleStatusTrue(
       },
     );
   }
+}
+
+/* HPA 상태 정보에서 AbleToScale, ScalingActive가 TRUE인지 확인합니다. */
+export async function expectHpaScaleStatusTrue(
+  page: Page,
+) {
+  await expectScaleTypesTrue(
+    page,
+    HPA_TRUE_TYPES,
+  );
+}
+
+/* VPA 상태 정보에서 RecommendationProvided가 TRUE인지 확인합니다. */
+export async function expectRecommendationProvidedTrue(
+  page: Page,
+) {
+  await expectScaleTypesTrue(
+    page,
+    ['RecommendationProvided'],
+  );
 }
 
 function toNamePattern(
@@ -270,4 +290,302 @@ export async function openNotification(
     timeout: UI_TIMEOUT,
   });
 }
+
+/* YAML 탭의 에디터를 내립니다. delta는 픽셀입니다. */
+export async function scrollYamlEditor(
+  page: Page,
+  delta = 680,
+) {
+  const editor = page
+    .locator('#editor')
+    .or(page.locator('.monaco-editor'))
+    .first();
+
+  await expect(
+    editor,
+    'YAML 에디터를 찾지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const moved = await editor.evaluate(
+    (root, amount) => {
+      const scroller = root.querySelector(
+        '.monaco-scrollable-element',
+      );
+
+      if (scroller instanceof HTMLElement) {
+        scroller.scrollTop += amount;
+        return true;
+      }
+
+      return false;
+    },
+    delta,
+  );
+
+  if (!moved) {
+    throw new Error('YAML 에디터를 스크롤하지 못했습니다');
+  }
+}
+
+/* 디플로이먼트 상세에서 수정으로 들어가 YAML replicas를 바꾸고 저장합니다. */
+export async function editDeploymentReplicas(
+  page: Page,
+  from = 1,
+  to = 2,
+) {
+  const headerEdit = page
+    .locator('.panel-header')
+    .getByRole('button', {
+      name: '수정',
+      exact: true,
+    });
+
+  await expect(
+    headerEdit,
+    '상세 화면의 수정 버튼을 찾지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await headerEdit.click();
+
+  const validate = page.getByRole('button', {
+    name: 'YAML 유효성 검사',
+    exact: true,
+  });
+
+  await expect(
+    validate,
+    '디플로이먼트 수정 화면이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const editor = page.locator('.monaco-editor').first();
+
+  await expect(editor).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  try {
+    await expect(async () => {
+      const ok = await page.evaluate(
+      ({ fromValue, toValue }) => {
+        const monaco = (
+          window as Window & {
+            monaco?: {
+              editor: {
+                getEditors?: () => {
+                  getDomNode?: () => HTMLElement | null;
+                  getValue?: () => string;
+                  setValue?: (next: string) => void;
+                  getScrollHeight?: () => number;
+                  setScrollTop?: (next: number) => void;
+                  getModel?: () => {
+                    getValue: () => string;
+                    setValue: (next: string) => void;
+                  } | null;
+                }[];
+                getModels?: () => {
+                  getValue: () => string;
+                  setValue: (next: string) => void;
+                }[];
+              };
+            };
+          }
+        ).monaco;
+
+        const replaceRootSpecReplicas = (
+          yaml: string,
+          fromValue: number,
+          toValue: number,
+        ) => {
+          const lines = yaml.split(/\r?\n/);
+          let inRootSpec = false;
+          let rootIndent = -1;
+
+          for (let index = 0; index < lines.length; index++) {
+            const line = lines[index];
+            const indent = (line.match(/^(\s*)/)?.[1] ?? '').length;
+            const trimmed = line.trim();
+
+            if (trimmed === 'spec:') {
+              if (indent <= 2) {
+                inRootSpec = true;
+                rootIndent = indent;
+              }
+
+              continue;
+            }
+
+            if (
+              inRootSpec
+              && trimmed !== ''
+              && indent <= rootIndent
+            ) {
+              inRootSpec = false;
+            }
+
+            if (
+              !inRootSpec
+              || indent <= rootIndent
+            ) {
+              continue;
+            }
+
+            if (trimmed.startsWith('template:')) {
+              break;
+            }
+
+            const match = trimmed.match(
+              /^replicas:\s*["']?(\d+)["']?/,
+            );
+
+            if (
+              !match
+              || Number(match[1]) !== fromValue
+            ) {
+              continue;
+            }
+
+            lines[index] = line.replace(
+              /replicas:\s*["']?\d+["']?/,
+              `replicas: ${toValue}`,
+            );
+            return lines.join('\n');
+          }
+
+          return null;
+        };
+
+        const editors = monaco?.editor.getEditors?.() ?? [];
+
+        for (const item of editors) {
+          const current =
+            item.getModel?.()?.getValue()
+            ?? item.getValue?.()
+            ?? '';
+          const next = replaceRootSpecReplicas(
+            current,
+            fromValue,
+            toValue,
+          );
+
+          if (!next) {
+            continue;
+          }
+
+          item.getModel?.()?.setValue(next);
+          item.setValue?.(next);
+          return true;
+        }
+
+        const models = monaco?.editor.getModels?.() ?? [];
+
+        for (const model of models) {
+          const next = replaceRootSpecReplicas(
+            model.getValue(),
+            fromValue,
+            toValue,
+          );
+
+          if (!next) {
+            continue;
+          }
+
+          model.setValue(next);
+          return true;
+        }
+
+        return false;
+      },
+      {
+        fromValue: from,
+        toValue: to,
+      },
+    );
+
+    expect(
+      ok,
+      `YAML spec 아래 replicas: ${from}을(를) 찾지 못했습니다`,
+    ).toBe(true);
+  }).toPass({
+    timeout: 8_000,
+  });
+  } catch {
+    const replicaLine = page
+      .locator('.monaco-editor .view-lines .view-line')
+      .filter({
+        hasText: new RegExp(
+          `replicas:\\s*${from}(?!\\d)`,
+        ),
+      })
+      .first();
+
+    await expect(
+      replicaLine,
+      `YAML spec 아래 replicas: ${from}을(를) 찾지 못했습니다`,
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await replicaLine.click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type(String(to));
+  }
+
+  await validate.click();
+
+  await expect(
+    page.getByText('The requested YAML can be updated.'),
+    'YAML 유효성 검사에 실패했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const submit = page
+    .getByRole('button', {
+      name: '수정',
+      exact: true,
+    })
+    .last();
+
+  await expect(submit).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await submit.click();
+
+  const confirmDialog = page
+    .getByRole('dialog')
+    .filter({
+      hasText: '알림',
+    })
+    .last();
+
+  await expect(
+    confirmDialog,
+    '수정 확인 알림이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const confirm = confirmDialog.getByRole(
+    'button',
+    {
+      name: '확인',
+      exact: true,
+    },
+  );
+
+  await expect(confirm).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await confirm.click();
+
+  await expect(confirmDialog).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+}
+
 

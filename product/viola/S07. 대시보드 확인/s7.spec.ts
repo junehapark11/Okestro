@@ -1,34 +1,14 @@
 import {
   test,
-  expect,
 } from '../../../common/fixtures';
 
 import {
-  UI_TIMEOUT,
   captureStep,
-  clickMenuItem,
-  clickTab,
-  clickTableName,
-  searchByKeyword,
   openMenuGroup,
-  reloadPage,
   runStep,
 } from '../../../common/utils/actions';
 
 import {
-  deleteTableRowsByNamespace,
-  getNamespace,
-  openTopPodByNamespace,
-  expectStatusCountMatchesTotal,
-  expectTableNameCount,
-  expectVolumeBound,
-  runPodTerminalCommand,
-} from '../viola-common/utils';
-
-import {
-  clickTableNameWithCpu,
-  expectHpaScaleStatusTrue,
-  openNotification,
   selectDashboardClusterOrScroll,
 } from '../viola-common/s4-s5';
 
