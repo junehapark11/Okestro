@@ -107,8 +107,13 @@ export async function openContrabassList(
 }
 
 export async function switchProject(page: Page, projectName: string): Promise<void> {
-  await page.goto('/contrabass/dashboard', { waitUntil: 'domcontentloaded' });
   const current = page.locator('.btn-navigator .name-sub').first();
+  if (
+    !new URL(page.url()).pathname.startsWith('/contrabass/')
+    || !await current.isVisible().catch(() => false)
+  ) {
+    await page.goto('/contrabass/dashboard', { waitUntil: 'domcontentloaded' });
+  }
   await waitForContrabassReady(page);
   if ((await current.innerText()).trim() === projectName) {
     return;

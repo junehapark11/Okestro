@@ -650,7 +650,9 @@ function runPlaywright(target, values, product) {
           ...values,
           DOTENV_CONFIG_PATH: envPath,
           PW_SKIP_GLOBAL_AUTH:
-            product === 'contrabass' ? '1' : '',
+            '',
+          PW_AUTH_PRODUCT:
+            product === 'contrabass' ? 'contrabass' : '',
         },
         stdio: 'inherit',
       },

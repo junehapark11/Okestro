@@ -77,10 +77,7 @@ export default defineConfig({
 
       use: {
         locale: 'ko-KR',
-        storageState: {
-          cookies: [],
-          origins: [],
-        },
+        storageState: './.playwright/auth/contrabass.json',
         trace: 'retain-on-failure',
         launchOptions: {
           headless: false,

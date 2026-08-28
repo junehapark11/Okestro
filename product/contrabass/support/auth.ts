@@ -24,16 +24,30 @@ type LoginOptions = {
 
 const START_SCREEN_PREREQUISITE_ERROR =
   '[Auth] 시작 화면 재설정이 필요합니다. INT_CON_001을 먼저 실행해 시작 화면을 설정하세요.';
+const SESSION_EXPIRED_ERROR =
+  '[Auth] Contrabass 인증 세션이 만료되었습니다. 테스트를 다시 실행해 로그인해 주세요.';
 
-async function openContrabassDashboard(page: Page, allowStartScreenReset: boolean): Promise<void> {
+async function openContrabassDashboard(
+  page: Page,
+  allowStartScreenReset: boolean,
+  requireStoredSession = false,
+): Promise<void> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     await page.goto('/contrabass/dashboard', { waitUntil: 'load' });
     const authenticatedUi = page.locator(AUTHENTICATED_UI_SELECTOR).first();
     const resetModal = getStartScreenResetDialog(page);
+    const loginInput = page.locator('input[name="username"]').first();
 
-    let destination: 'dashboard' | 'reset' | undefined;
+    let destination: 'dashboard' | 'reset' | 'login' | undefined;
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
+      if (
+        new URL(page.url()).pathname.includes('/login')
+        && await loginInput.isVisible().catch(() => false)
+      ) {
+        destination = 'login';
+        break;
+      }
       if (await resetModal.isVisible().catch(() => false)) {
         destination = 'reset';
         break;
@@ -49,6 +63,12 @@ async function openContrabassDashboard(page: Page, allowStartScreenReset: boolea
       throw new Error('[Auth] CONTRABASS 대시보드 또는 시작 화면 재설정 화면이 120초 안에 나타나지 않았습니다.');
     }
 
+    if (destination === 'login') {
+      throw new Error(requireStoredSession
+        ? SESSION_EXPIRED_ERROR
+        : '[Auth] 로그인 후 CONTRABASS 대시보드로 이동하지 못했습니다.');
+    }
+
     if (destination === 'dashboard') {
       await page.waitForURL(url => url.pathname.startsWith('/contrabass/'), { timeout: 60000 });
       await waitForContrabassReady(page);
@@ -61,6 +81,18 @@ async function openContrabassDashboard(page: Page, allowStartScreenReset: boolea
   }
 
   throw new Error('[Auth] 시작 화면을 저장한 후에도 CONTRABASS 대시보드에 진입하지 못했습니다.');
+}
+
+/** 저장된 인증 상태로 CONTRABASS 대시보드에 진입한다. */
+export async function openStoredContrabassSession(
+  page: Page,
+  options: LoginOptions = {},
+): Promise<void> {
+  await openContrabassDashboard(
+    page,
+    options.allowStartScreenReset ?? false,
+    true,
+  );
 }
 
 type ProviderOption = {

@@ -12,6 +12,7 @@ import {
 import {
   basename,
   dirname,
+  resolve,
 } from 'node:path';
 
 import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
@@ -20,7 +21,9 @@ import {
   saveScenarioVideo,
   takeScreenshot,
 } from '../../common/utils/screenshot';
-import { performLogin } from './support/auth';
+import { openStoredContrabassSession } from './support/auth';
+import { TEST_ENV } from './support/env';
+import { switchProject } from './utils';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
@@ -34,6 +37,11 @@ type BrowserCloseState = {
 };
 
 const browserCloseStates = new WeakMap<Page, BrowserCloseState>();
+const CONTRABASS_AUTH_STATE_PATH = resolve(
+  '.playwright',
+  'auth',
+  'contrabass.json',
+);
 
 function beginBrowserCloseMonitoring(page: Page): void {
   const state: BrowserCloseState = { active: true };
@@ -64,10 +72,15 @@ export const test = base.extend<ContrabassFixtures>({
   allowStartScreenReset: [true, { option: true }],
 
   page: [
-    async ({ page, allowStartScreenReset }, use) => {
+    async ({ page, allowStartScreenReset }, use, testInfo) => {
       beginBrowserCloseMonitoring(page);
       try {
-        await performLogin(page, { allowStartScreenReset });
+        await openStoredContrabassSession(page, {
+          allowStartScreenReset,
+        });
+        if (scenarioId(testInfo) !== 'INT_CON_001') {
+          await switchProject(page, TEST_ENV.projectName);
+        }
         await use(page);
       } catch (error) {
         if (endBrowserCloseMonitoring(page)) {
@@ -91,6 +104,23 @@ export const test = base.extend<ContrabassFixtures>({
       }
 
       const browserCloseReason = endBrowserCloseMonitoring(page);
+
+      if (
+        !executionError
+        && testInfo.errors.length === 0
+        && !page.isClosed()
+      ) {
+        try {
+          await page.context().storageState({
+            path: CONTRABASS_AUTH_STATE_PATH,
+          });
+        } catch (error) {
+          executionError = new Error(
+            '[Contrabass] 인증 및 프로젝트 선택 상태를 저장하지 못했습니다.',
+            { cause: error },
+          );
+        }
+      }
 
       try {
         if (!page.isClosed() && (testInfo.errors.length > 0 || executionError)) {

@@ -7,10 +7,10 @@
     "test": "node run.mjs",
     "test:direct": "playwright test",
     "test:contrabass:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/create/01_preconditions --project=contrabass-chromium --workers=1 --list --reporter=list",
-    "test:contrabass:preconditions": "PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/create/01_preconditions --project=contrabass-chromium --workers=1",
+    "test:contrabass:preconditions": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/create/01_preconditions --project=contrabass-chromium --workers=1",
     "test:contrabass:delete:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/01_preconditions --project=contrabass-chromium --workers=1 --list --reporter=list",
-    "test:contrabass:delete:preconditions": "PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/01_preconditions --project=contrabass-chromium --workers=1",
-    "test:contrabass:scenario": "sh -c 'test -n \"$1\" || { echo \"실행할 Contrabass .spec.ts 경로를 입력하세요.\"; exit 1; }; PW_SKIP_GLOBAL_AUTH=1 playwright test \"$@\" --project=contrabass-chromium --workers=1' --"
+    "test:contrabass:delete:preconditions": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/delete/01_preconditions --project=contrabass-chromium --workers=1",
+    "test:contrabass:scenario": "sh -c 'test -n \"$1\" || { echo \"실행할 Contrabass .spec.ts 경로를 입력하세요.\"; exit 1; }; PW_AUTH_PRODUCT=contrabass playwright test \"$@\" --project=contrabass-chromium --workers=1' --"
   },
   "keywords": [],
   "author": "",

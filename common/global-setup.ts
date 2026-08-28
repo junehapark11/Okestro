@@ -13,6 +13,9 @@ import {
 import {
   loginBootFactory,
 } from '../product/bootfactory/login';
+import {
+  performLogin,
+} from '../product/contrabass/support/auth';
 
 export const AUTH_STATE_PATH = resolve(
   '.playwright',
@@ -20,17 +23,27 @@ export const AUTH_STATE_PATH = resolve(
   'user.json',
 );
 
+export const CONTRABASS_AUTH_STATE_PATH = resolve(
+  '.playwright',
+  'auth',
+  'contrabass.json',
+);
+
 export default async function globalSetup(
   config: FullConfig,
 ) {
   if (process.env.PW_SKIP_GLOBAL_AUTH === '1') {
-    console.log(
-      '[global-setup] Contrabass는 시나리오 브라우저에서 직접 로그인합니다.',
-    );
+    console.log('[global-setup] 인증 설정을 건너뜁니다.');
     return;
   }
 
-  const project = config.projects[0];
+  const isContrabass =
+    process.env.PW_AUTH_PRODUCT === 'contrabass';
+  const project = isContrabass
+    ? config.projects.find(
+      candidate => candidate.name === 'contrabass-chromium',
+    ) ?? config.projects[0]
+    : config.projects[0];
   const browser = await chromium.launch(
     project.use.launchOptions,
   );
@@ -40,15 +53,26 @@ export default async function globalSetup(
       baseURL: project.use.baseURL,
       ignoreHTTPSErrors: true,
       viewport: project.use.viewport,
+      locale: project.use.locale,
     });
     const page = await context.newPage();
 
-    await loginBootFactory(page);
-    await mkdir(dirname(AUTH_STATE_PATH), {
+    if (isContrabass) {
+      await performLogin(page, {
+        allowStartScreenReset: true,
+      });
+    } else {
+      await loginBootFactory(page);
+    }
+
+    const authStatePath = isContrabass
+      ? CONTRABASS_AUTH_STATE_PATH
+      : AUTH_STATE_PATH;
+    await mkdir(dirname(authStatePath), {
       recursive: true,
     });
     await context.storageState({
-      path: AUTH_STATE_PATH,
+      path: authStatePath,
     });
   } finally {
     await browser.close();

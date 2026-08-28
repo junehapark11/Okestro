@@ -23,6 +23,7 @@ import {
   openContrabassList,
   openRowAction,
   submitCreateForm,
+  switchProject,
   waitForContrabassListReady,
   waitForCreateSurface,
 } from '../../utils';
@@ -107,4 +108,5 @@ export async function ensureProjectQuotaUnlimited(
   await expect(await numberInputByLabel(page, /^RAM\s*\*?$/, 'RAM를 입력해 주세요.')).toHaveValue('-1');
   await expect(await numberInputByLabel(page, /^볼륨\s*\*?$/, '볼륨을 입력해 주세요.')).toHaveValue('-1');
   await captureStep(page, testInfo, 'INT_CON_001-success');
+  await switchProject(page, projectName);
 }
