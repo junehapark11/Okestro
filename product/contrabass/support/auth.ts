@@ -185,26 +185,6 @@ async function selectProviderAllProjects(modal: Locator, option: ProviderOption)
   await expect(allProjectsRow.locator('input[type="radio"]').first()).toBeChecked({ timeout: 5000 });
 }
 
-/** 로그인 화면인지 판별 */
-export async function isLoginPage(page: Page): Promise<boolean> {
-  const loginInput = page.locator('input[name="username"]');
-  if (await loginInput.isVisible().catch(() => false)) {
-    return true;
-  }
-  const url = page.url();
-  return url.includes('/login');
-}
-
-/** 테스트 시작 시 세션 확인. 만료·미인증이면 재로그인 */
-export async function ensureAuthenticated(page: Page): Promise<void> {
-  if (await isLoginPage(page)) {
-    console.log('[Auth] Detected login page — logging in...');
-    await performLogin(page);
-  } else {
-    console.log('[Auth] Session active.');
-  }
-}
-
 /** ID / 비밀번호 / OTP 로그인 */
 export async function performLogin(page: Page, options: LoginOptions = {}): Promise<void> {
   const allowStartScreenReset = options.allowStartScreenReset ?? false;

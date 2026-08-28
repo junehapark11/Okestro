@@ -176,20 +176,6 @@ function migrateFromJsonIfNeeded(): void {
   }
 }
 
-/** 전체 suite 시작 시 또는 완전 삭제 시 ids.env 초기화 */
-export function clearIdsEnv(): void {
-  ensureIdsFile();
-  const content = [
-    '# Playwright E2E resource names',
-    `# Cleared at ${new Date().toISOString()}`,
-    '',
-  ].join('\n');
-  const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(temporary, IDS_FILE);
-  console.log(`[ids.env] Cleared: ${IDS_FILE}`);
-}
-
 /** 특정 리소스 삭제 시 ids.env에서 해당 키 제거 */
 export function removeIdsEnv(key: string): void {
   const envKey = resolveEnvKey(key);
@@ -224,14 +210,4 @@ export function requireIdsEnv(key: string): string {
     );
   }
   return value;
-}
-
-/** @deprecated saveIdsEnv 사용 권장 */
-export function saveCreatedResource(key: string, value: unknown): void {
-  saveIdsEnv(key, String(value));
-}
-
-/** @deprecated getIdsEnv 사용 권장 */
-export function getCreatedResource(key: string): string | undefined {
-  return getIdsEnv(key);
 }

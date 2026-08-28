@@ -2,14 +2,12 @@ import type { Page } from '@playwright/test';
 
 import { test, expect } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
-import { ContrabassApi, extractId } from '../../support/contrabass-api';
 import { getIdsEnv, removeIdsEnv, requireIdsEnv, IDS_KEYS } from '../../support/env';
 import {
   deleteDetailTabResource,
   deleteListResource,
   detachRouterNonHaInterfaces,
   switchProject,
-  waitForContrabassReady,
   type DeleteResourceOptions,
 } from '../../utils';
 
@@ -150,44 +148,19 @@ async function deletePreconditionResources(page: Page): Promise<void> {
     }
   }
 
-  // 7~8. 해당 그룹 타입을 참조하는 모든 볼륨 그룹을 UI로 삭제한 후 그룹 타입 삭제
+  // 7~8. ids.env에 기록된 볼륨 그룹을 UI로 삭제한 후 그룹 타입 삭제
   const volumeGroupTypeName = getIdsEnv(IDS_KEYS.VOLUME_GROUP_TYPE_NAME);
-  const volumeGroupNames = new Set<string>();
   const trackedVolumeGroupName = getIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME);
-  if (trackedVolumeGroupName) volumeGroupNames.add(trackedVolumeGroupName);
-  let volumeGroupsDiscovered = true;
-  if (volumeGroupTypeName) {
-    volumeGroupsDiscovered = await cleanup(`볼륨 그룹 타입 "${volumeGroupTypeName}" 의존성 조회`, async () => {
-      await page.goto('/contrabass/storage/volume-group', { waitUntil: 'domcontentloaded' });
-      await waitForContrabassReady(page, projectName);
-      const api = await ContrabassApi.fromPage(page);
-      const groupType = await api.findByName('/block-storage/volume-group-types', volumeGroupTypeName);
-      const groupTypeId = extractId(groupType, volumeGroupTypeName);
-      const groups = await api.findAllByField(
-        '/block-storage/volume-groups',
-        ['groupType', 'groupTypeId', 'volumeGroupTypeId'],
-        groupTypeId,
-      );
-      for (const group of groups) {
-        if (typeof group.name === 'string' && group.name) volumeGroupNames.add(group.name);
-      }
-    });
-  }
-  let volumeGroupsDeleted = volumeGroupsDiscovered;
-  for (const name of volumeGroupNames) {
-    const deleted = await cleanupList(
-      '볼륨 그룹',
-      '/contrabass/storage/volume-group',
-      name,
-      name === trackedVolumeGroupName ? [IDS_KEYS.VOLUME_GROUP_NAME] : [],
-      {
-        confirmationCheckbox: /볼륨 그룹에 포함된 모든 볼륨.*함께 삭제|Delete all volumes.*volume group/i,
-      },
-    );
-    volumeGroupsDeleted = deleted && volumeGroupsDeleted;
-  }
-  if (volumeGroupsDeleted) {
-    removeIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME);
+  const volumeGroupDeleted = await cleanupList(
+    '볼륨 그룹',
+    '/contrabass/storage/volume-group',
+    trackedVolumeGroupName,
+    [IDS_KEYS.VOLUME_GROUP_NAME],
+    {
+      confirmationCheckbox: /볼륨 그룹에 포함된 모든 볼륨.*함께 삭제|Delete all volumes.*volume group/i,
+    },
+  );
+  if (volumeGroupDeleted) {
     await cleanupList('볼륨 그룹 타입', '/contrabass/initialization/volume-group-type', volumeGroupTypeName, [IDS_KEYS.VOLUME_GROUP_TYPE_NAME]);
   } else if (volumeGroupTypeName) {
     await skipForDependency(`볼륨 그룹 타입 "${volumeGroupTypeName}"`, '볼륨 그룹');
