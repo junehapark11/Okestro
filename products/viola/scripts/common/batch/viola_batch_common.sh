@@ -255,11 +255,11 @@ viola_batch_manifest_append() {
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$phase" "$scen" "$status" "$reason" "$leaf" "$snap" >>"$manifest"
 }
 
-# 시나리오 ID 파일 → 배치 스냅샷 (일괄 실행에서 init 한 뒤에만)
+# 시나리오 ID 파일 → 배치 스냅샷 (일괄 실행 [20]에서 init 한 뒤에만)
 viola_batch_snapshot_ids() {
 	local scen="$1" snap src run_dir
+	[[ "${VIOLA_BATCH_CREATE:-}" == "1" ]] || return 1
 	run_dir="$(viola_batch_run_dir)"
-	# 개별 시나리오 실행에서는 batch 폴더를 만들지 않음
 	[[ -d "$run_dir" ]] || return 1
 	snap="$(viola_batch_ids_snapshot_path "$scen")"
 	if declare -f viola_ids_file >/dev/null 2>&1; then
@@ -271,9 +271,10 @@ viola_batch_snapshot_ids() {
 	cp "$src" "$snap"
 }
 
-# 스냅샷 → 시나리오 ID 파일 복원
+# 스냅샷 → 시나리오 ID 파일 복원 (일괄 실행만)
 viola_batch_restore_ids() {
 	local scen="$1" snap dest
+	[[ "${VIOLA_BATCH_CREATE:-}" == "1" ]] || return 1
 	snap="$(viola_batch_ids_snapshot_path "$scen")"
 	[[ -f "$snap" ]] || return 1
 	if declare -f viola_ids_file >/dev/null 2>&1; then
@@ -540,21 +541,57 @@ _viola_post_cleanup_drop_id() {
 # S1: ResourceQuota만 정리 (스케줄 백업은 delete 스크립트에서 삭제)
 viola_post_cleanup_s1() {
 	local _rc=0
+	local int_id="INT-VLA-009" at_id="AT-VLA-S01-044"
+	local title="리소스 쿼터 삭제 (DELETE)"
+	local step_name="[${at_id}] ${title}"
+	local _omit="${VL_LOG_OMIT_API_STEP_FAIL:-}" _auto="${VL_LOG_AUTO_STEP_PASS:-}"
+
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario 1
 	if ! load_resource_ids 1; then
 		echo -e "   ${YELLOW:-}⚠️ S1 ID 파일 없음 — post 후 정리 건너뜀${NC:-}"
 		return 0
 	fi
 
-	if [[ -n "${RESOURCEQUOTA_NAME:-}" ]]; then
-		if delete_single_resource "ResourceQuota" "$RESOURCEQUOTA_NAME" "ResourceQuota 삭제 (post 후 정리)"; then
-			_viola_post_cleanup_drop_id "RESOURCEQUOTA_NAME"
+	if declare -f vl_log_phase_header >/dev/null 2>&1; then
+		vl_log_phase_header "1.(${int_id}) ${title}"
+		echo ""
+	fi
+
+	export VL_LOG_OMIT_API_STEP_FAIL=1
+	export VL_LOG_AUTO_STEP_PASS=0
+
+	if [[ -z "${RESOURCEQUOTA_NAME:-}" ]]; then
+		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
+			echo "  📄 확인 결과"
+			declare -f viola_api_kv_line >/dev/null 2>&1 && viola_api_kv_line "message" "ids.env에 ResourceQuota 이름이 없어 삭제를 건너뜁니다."
+			echo ""
+			vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
 		else
-			echo -e "   ${YELLOW:-}⚠️ ResourceQuota 삭제 실패: ${RESOURCEQUOTA_NAME}${NC:-}"
-			_rc=1
+			echo -e "   ${YELLOW:-}ℹ️ ResourceQuota 이름 없음 — 건너뜀${NC:-}"
+		fi
+	elif delete_single_resource "ResourceQuota" "$RESOURCEQUOTA_NAME" "$step_name"; then
+		_viola_post_cleanup_drop_id "RESOURCEQUOTA_NAME"
+		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
+			vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
 		fi
 	else
-		echo -e "   ${YELLOW:-}ℹ️ ResourceQuota 이름 없음 — 건너뜀${NC:-}"
+		_rc=1
+		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
+			vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+		else
+			echo -e "   ${YELLOW:-}⚠️ ResourceQuota 삭제 실패: ${RESOURCEQUOTA_NAME}${NC:-}"
+		fi
+	fi
+
+	if [[ -n "$_omit" ]]; then
+		export VL_LOG_OMIT_API_STEP_FAIL="$_omit"
+	else
+		unset VL_LOG_OMIT_API_STEP_FAIL
+	fi
+	if [[ -n "$_auto" ]]; then
+		export VL_LOG_AUTO_STEP_PASS="$_auto"
+	else
+		unset VL_LOG_AUTO_STEP_PASS
 	fi
 	return "$_rc"
 }
@@ -711,7 +748,7 @@ viola_batch_run_post() {
 		return 1
 	}
 
-	viola_batch_restore_ids "$scen" 2>/dev/null || true
+	[[ "${VIOLA_BATCH_CREATE:-}" == "1" ]] && viola_batch_restore_ids "$scen" 2>/dev/null || true
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scen"
 	[[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] || export TC_REPORT_ENVIRONMENT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
 	export TC_REPORT_POST_ENV_FROM_CLI=1

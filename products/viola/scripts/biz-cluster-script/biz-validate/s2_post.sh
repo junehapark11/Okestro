@@ -283,9 +283,9 @@ fi
 
 collect_job_pods "$NAMESPACE" "$JOB_SUCCESS_NAME"
 OLD_PODS=("${PODS[@]}"); OLD_POD_COUNT=$POD_COUNT
-print_cronjob_pod_logs "$NAMESPACE" "Hello from the kubernetes"
+print_cronjob_pod_logs "$NAMESPACE" "Hello from the job-success"
 if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
-  echo "✅ Pod 로그에 'Hello from the kubernetes' 메시지 존재!"
+  echo "✅ Pod 로그에 'Hello from the job-success' 메시지 존재!"
   echo "✅ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : PASS"
   viola_tc_report_append_post "AT-VLA-S02-009" "PASS" ""
 else
@@ -433,9 +433,8 @@ if [[ ${#SS_PODS[@]} -lt 2 ]]; then
 fi
 
 POD1=${SS_PODS[0]}
-echo -e "\n>> POD1($POD1) 에서 파일 작성 후 파드 재기동"
 
-# 공유 파일 경로 결정
+# 공유 파일 경로 결정 (재기동 전/후 cat 보다 먼저 설정)
 if [[ -n "$SHARED_FILE_ARG" ]]; then
   SHARED_PATH="$SHARED_FILE_ARG"
 else
@@ -444,9 +443,9 @@ else
   SHARED_PATH="${MOUNT_PATH%/}/test.txt"
 fi
 
- kubectl exec -n "$NAMESPACE" "$POD1" -- bash -c "echo 'hello from $POD1' > $SHARED_PATH"
 test_txt1=$( kubectl exec -n "$NAMESPACE" "$POD1" -- cat "$SHARED_PATH" 2>/dev/null)
-echo "  >>>> 작성된 파일 내용: $test_txt1"
+echo "  >>>> POD1($POD1) 파드 재기동 전 파일 내용 확인: $test_txt1"
+echo -e "\n>> POD1($POD1) 파드 재기동"
 
 echo -e "\n++ 15초 대기..."
  kubectl delete pod "$POD1" -n "$NAMESPACE"

@@ -580,7 +580,7 @@ viola_tc_report_append_post "AT-VLA-S05-015" "PASS" ""
 echo ""
 ui_divider light
 
-echo -e "\n-5) (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
+echo -e "\n-5) (INT-VLA-070) vpa mode 설정 - initial ) 신규 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_INITIAL_NAME" 2
 sleep 20
 
@@ -597,7 +597,7 @@ echo ""
 printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\n" "$container" "$cpu_req" "$mem_req" "$mem_req_mi"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_B" "$NAMESPACE" "$INIT_NAME"
 
-echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS\n"
+echo -e "\n ✅ (INT-VLA-070) vpa mode 설정 - initial ) 신규 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS\n"
 viola_tc_report_append_post "AT-VLA-S05-016" "PASS" ""
 echo ""
 ui_divider light
@@ -706,7 +706,7 @@ viola_tc_report_append_post "AT-VLA-S05-023" "PASS" ""
 echo ""
 ui_divider light
 
-echo -e "\n-5) (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
+echo -e "\n-5) (INT-VLA-075) vpa mode 설정 - Off) 신규 생성된 pod에 vpa의 recommand 값이 적용되는지 확인"
 scale_deployment "$NAMESPACE" "$DEPLOYMENT_OFF_NAME" 2
 sleep 20
 
@@ -723,7 +723,7 @@ echo ""
 printf ">>컨테이너 : %-10s\n  CPU Request: %-6s | Memory Request: %-8s (%s)\n" "$container" "$cpu_req" "$mem_req" "$mem_req_mi"
 compare_request_to_target "$cpu_after" "$mem_after" "$NEW_POD_C" "$NAMESPACE" "$OFF_NAME"
 
-echo -e "\n ✅ (INT-VLA-075) vpa mode 설정 - Off) replica 수를 늘려서 새로 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
+echo -e "\n ✅ (INT-VLA-075) vpa mode 설정 - Off) 신규 생성된 pod에 vpa의 recommand 값이 적용되는지 확인 : PASS"
 viola_tc_report_append_post "AT-VLA-S05-024" "PASS" ""
 echo ""
 ui_divider light

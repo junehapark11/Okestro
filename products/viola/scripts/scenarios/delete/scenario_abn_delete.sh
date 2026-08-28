@@ -77,6 +77,7 @@ _abn_delete_hpa_step() {
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "404" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
         vl_log_delete_step_pass "$step_name"
         ((success_count++))
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "HorizontalPodAutoscaler" "$hpa_name"
         vl_log_phase_sep
         return 0
     fi

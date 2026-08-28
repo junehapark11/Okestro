@@ -415,6 +415,8 @@ s1_run_delete_k8s_after_backup_stage() {
 
     _s1_resource_table_header "🗑️ 삭제 진행 (의존성 역순)" "$total"
     export VL_DELETE_QUIET=1
+    # 클러스터 리소스만 삭제. s1_id.env·이름 변수는 16-3 복원 확인용으로 유지
+    export VIOLA_IDS_SKIP_DROP=1
 
     for resource_info in "${resources[@]}"; do
         local resource_type="${resource_info%%:*}" resource_name="${resource_info##*:}"
@@ -425,7 +427,8 @@ s1_run_delete_k8s_after_backup_stage() {
         _s1_resource_table_row "$sub" "$resource_type" "${resource_name:--}" "$row_http" "$row_result"
     done
 
-    unset VL_DELETE_QUIET VL_API_PRINT_QUIET
+    unset VL_DELETE_QUIET VL_API_PRINT_QUIET VIOLA_IDS_SKIP_DROP
+    s1_freeze_k8s_resource_ids
     echo ""
     [[ "$ok" == true ]]
 }

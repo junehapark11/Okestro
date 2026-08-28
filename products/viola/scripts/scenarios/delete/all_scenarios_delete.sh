@@ -85,6 +85,7 @@ run_all_scenarios_delete() {
     
     echo "🗑️ 잔여 리소스 전체 삭제 시작..."
     echo ""
+    export VIOLA_IDS_DROP_ALL=1
     
     local total_resources=0
     local success_count=0
@@ -261,6 +262,8 @@ run_all_scenarios_delete() {
         
         if delete_resource_from_k8s "$resource_type" "$resource_name" "$step_name"; then
             ((success_count++))
+            declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+                && drop_ids_entry_for_resource "$resource_type" "$resource_name"
             vl_log_delete_delete_ok "$step_name" "$resource_type" "$resource_name"
         else
             ((failure_count++))
@@ -329,6 +332,7 @@ run_all_scenarios_delete() {
     # ids.env 파일들 정리
     echo "🗑️ 리소스 ID 파일들 정리 중..."
     cleanup_ids_files "$log_file"
+    unset VIOLA_IDS_DROP_ALL
     
     # 로깅 종료
     end_logging
@@ -635,12 +639,22 @@ collect_resources_from_file() {
         elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_ID)=([0-9]+) ]]; then
             variable_name="${BASH_REMATCH[1]}"
             resource_name="${BASH_REMATCH[2]}"
+        elif [[ "$line" =~ ^export[[:space:]]+(ABN_[A-Z0-9_]+)=\"([^\"]+)\" ]]; then
+            variable_name="${BASH_REMATCH[1]}"
+            resource_name="${BASH_REMATCH[2]}"
+        elif [[ "$line" =~ ^export[[:space:]]+(S1_SCHEDULE_BACKUP(_FILE)?_NAME)=\"([^\"]+)\" ]]; then
+            variable_name="${BASH_REMATCH[1]}"
+            resource_name="${BASH_REMATCH[3]}"
         else
             continue
         fi
         
         # 리소스 타입 추출 및 변환
         local resource_type=""
+        if declare -f _viola_ids_k8s_type_for_var >/dev/null 2>&1; then
+            resource_type="$(_viola_ids_k8s_type_for_var "$variable_name")"
+        fi
+        if [[ -z "$resource_type" ]]; then
         case "$variable_name" in
             "CONFIGMAP_NAME"|"CONFIG_1_NAME"|"CONFIG_2_NAME") resource_type="ConfigMap" ;;
             "SECRET_NAME") resource_type="Secret" ;;
@@ -680,6 +694,7 @@ collect_resources_from_file() {
             "NAMESPACE"|"NAMESPACE_NAME") resource_type="Namespace" ;;
             *) continue ;; # 지원하지 않는 리소스 타입은 건너뛰기
         esac
+        fi
         
         if [[ -n "$resource_type" ]]; then
             # 리소스 정보를 배열에 추가 (형식: "리소스타입:리소스이름|출처")
@@ -777,11 +792,11 @@ delete_resource_from_k8s() {
     esac
 }
 
-# 시나리오 ID 파일들 정리
+# 시나리오 ID 파일들 정리 — 삭제 실패한 리소스 키는 유지
 cleanup_ids_files() {
     local log_file="$1"
     local ids_dir="config/ids"
-    local removed=0 _idf _name
+    local removed=0 kept=0 _idf _name
 
     echo "🗑️ 리소스 ID 파일들 정리 중..."
 
@@ -795,6 +810,14 @@ cleanup_ids_files() {
         "$ids_dir"/s*_id.env.backup.* "$ids_dir"/ids.env.backup.*; do
         [[ -f "$_idf" ]] || continue
         _name="$(basename "$_idf")"
+        if declare -f viola_ids_has_remaining_resources >/dev/null 2>&1 \
+            && viola_ids_has_remaining_resources "$_idf"; then
+            echo "   ⚠️ $_name — 삭제 실패한 리소스 ID를 유지합니다."
+            declare -f viola_ids_print_remaining_resources >/dev/null 2>&1 \
+                && viola_ids_print_remaining_resources "$_idf"
+            ((kept++))
+            continue
+        fi
         echo "   - $_name 삭제 중..."
         if rm -f "$_idf"; then
             echo "   ✅ $_name 삭제 완료"
@@ -805,10 +828,10 @@ cleanup_ids_files() {
     done
     shopt -u nullglob
 
-    if [[ "$removed" -eq 0 ]]; then
+    if [[ "$removed" -eq 0 && "$kept" -eq 0 ]]; then
         echo "   - 삭제할 리소스 ID 파일이 없음"
     else
-        echo "   - 총 $removed 개의 ID 파일 삭제 완료"
+        echo "   - ID 파일 삭제: $removed 개, 실패 항목 유지: $kept 개"
     fi
 }
 

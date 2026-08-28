@@ -31,8 +31,13 @@ NR == 1 { next }
         api_n++
         api_rows[api_n] = product SUBSEP tc_id SUBSEP automation_id SUBSEP tc_name SUBSEP environment SUBSEP result SUBSEP note
     } else if (phase == "post") {
-        post_n++
-        post_rows[post_n] = product SUBSEP tc_id SUBSEP automation_id SUBSEP tc_name SUBSEP environment SUBSEP result SUBSEP note
+        # post 재실행 시 동일 AT 는 마지막 결과만 유지
+        pkey = (automation_id != "" ? automation_id : tc_id SUBSEP NR)
+        if (!(pkey in post_idx)) {
+            post_n++
+            post_idx[pkey] = post_n
+        }
+        post_rows[post_idx[pkey]] = product SUBSEP tc_id SUBSEP automation_id SUBSEP tc_name SUBSEP environment SUBSEP result SUBSEP note
     }
 
     if (!(tc_id in tc_first_name) || tc_first_name[tc_id] == "")
@@ -42,24 +47,13 @@ NR == 1 { next }
     if (!(tc_id in tc_first_product) || tc_first_product[tc_id] == "")
         tc_first_product[tc_id] = product
 
-    if (result == "FAIL") {
-        tc_any_fail[tc_id] = 1
-        if (note != "") {
-            if (tc_fail_notes[tc_id] != "")
-                tc_fail_notes[tc_id] = tc_fail_notes[tc_id] "\n" note
-            else
-                tc_fail_notes[tc_id] = note
-        }
-        # final: 실패한 스텝의 tc_name 사용 (접미사는 final_tc_name_strip_suffix 에서 제거)
-        if (!(tc_id in tc_fail_name) || tc_fail_name[tc_id] == "")
-            tc_fail_name[tc_id] = tc_name
-        if (automation_id != "") {
-            if (tc_fail_ats[tc_id] != "")
-                tc_fail_ats[tc_id] = tc_fail_ats[tc_id] "\n" automation_id
-            else
-                tc_fail_ats[tc_id] = automation_id
-        }
-    }
+    # final: phase+AT 단위 최신 행만 반영 (이전 post FAIL 이 재실행 PASS 를 덮지 않음)
+    step_key = phase SUBSEP (automation_id != "" ? automation_id : "__row_" NR)
+    latest_tc[step_key] = tc_id
+    latest_at[step_key] = automation_id
+    latest_name[step_key] = tc_name
+    latest_res[step_key] = result
+    latest_note[step_key] = note
 }
 
 # 항상 따옴표로 감싸기 — tc_name 등에 쉼표가 있어도 엑셀에서 컬럼이 밀리지 않음
@@ -95,6 +89,27 @@ END {
     for (j = 1; j <= post_n; j++) {
         split(post_rows[j], p, SUBSEP)
         printf "%d,%s,%s,%s,%s,%s,%s,%s\n", j, csv_field(p[1]), csv_field(p[2]), csv_field(p[3]), csv_field(p[4]), csv_field(p[5]), csv_field(p[6]), csv_field(p[7]) >> post_path
+    }
+
+    for (sk in latest_tc) {
+        tid = latest_tc[sk]
+        if (latest_res[sk] != "FAIL")
+            continue
+        tc_any_fail[tid] = 1
+        if (latest_note[sk] != "") {
+            if (tc_fail_notes[tid] != "")
+                tc_fail_notes[tid] = tc_fail_notes[tid] "\n" latest_note[sk]
+            else
+                tc_fail_notes[tid] = latest_note[sk]
+        }
+        if (!(tid in tc_fail_name) || tc_fail_name[tid] == "")
+            tc_fail_name[tid] = latest_name[sk]
+        if (latest_at[sk] != "") {
+            if (tc_fail_ats[tid] != "")
+                tc_fail_ats[tid] = tc_fail_ats[tid] "\n" latest_at[sk]
+            else
+                tc_fail_ats[tid] = latest_at[sk]
+        }
     }
 
     printf "NO,product,tc_id,automation_id,tc_name,environment,result,Note\n" > final_path

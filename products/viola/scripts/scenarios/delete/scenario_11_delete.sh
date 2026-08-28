@@ -18,14 +18,7 @@ S11_SC_PVC_WAIT_SEC="${S11_SC_PVC_WAIT_SEC:-30}"
 # Step 결과 · API
 # -----------------------------------------------------------------------------
 
-_s11d_line() {
-	local kind="$1" int_id="$2" at_id="$3" title="$4"
-	case "$kind" in
-		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-	esac
-}
+_s11d_line() { vl_log_delete_tc_line "$@"; }
 
 _s11d_confirm() {
 	echo "  📄 확인 결과"
@@ -87,52 +80,8 @@ _s11d_name() {
 	fi
 }
 
-# GET(무음) → DELETE → PASS/FAIL/SKIP | INT | AT | 제목
 _s11d_one() {
-	local title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local step_delete="[${at_id}] ${title}"
-	local api_endpoint ts
-
-	((step_count++))
-	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
-	echo ""
-
-	if [[ -z "$resource_name" ]]; then
-		_s11d_skip "$int_id" "$at_id" "$title" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-	if [[ -z "$api_endpoint" ]]; then
-		_s11d_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
-		return 1
-	fi
-
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_delete"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	_s11d_quiet_get "$api_endpoint" "$step_delete"
-
-	if ! api_response_body_success "$S11D_GET_BODY"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		end_step_timer "$step_delete" >/dev/null || true
-		_s11d_skip "$int_id" "$at_id" "$title" "조회된 리소스가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$S11D_GET_HTTP" "" "$ts"
-	export VL_LOG_STEP_OPEN_DONE=1
-
-	if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-		((success_count++))
-		_s11d_line PASS "$int_id" "$at_id" "$title"
-		return 0
-	fi
-
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	_s11d_line FAIL "$int_id" "$at_id" "$title"
-	return 1
+	vl_log_delete_tc_one "$@"
 }
 
 # -----------------------------------------------------------------------------
@@ -194,6 +143,7 @@ _s11d_sub_delete() {
 	if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$ts"
 		((success_count++))
+		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
 		unset VL_API_RESOURCE_NAME
 		return 0
 	fi

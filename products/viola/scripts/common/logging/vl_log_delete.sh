@@ -148,6 +148,128 @@ vl_log_delete_resource_step() {
 	fi
 }
 
+# PASS/FAIL/SKIP | INT | AT | 제목 (시나리오 5 삭제와 동일 포맷)
+vl_log_delete_tc_line() {
+	local kind="$1" int_id="$2" at_id="$3" title="$4"
+	case "$kind" in
+		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
+	esac
+}
+
+vl_log_delete_tc_fail() {
+	local step_name="$1" http_code="$2" detail="$3" int_id="$4" at_id="$5" title="$6"
+	((failure_count++))
+	record_failure "$step_name" "$http_code" "$detail"
+	if [[ "${VL_LOG_API_FAIL_SUMMARY_DONE:-}" == "1" ]]; then
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+	else
+		viola_parse_api_failure "$http_code" "${detail:-}"
+		if declare -f _vl_log_api_emit_failure_block &>/dev/null; then
+			_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
+		fi
+	fi
+	vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+}
+
+# GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
+# $7=커스텀 삭제 함수(name, step). 엔드포인트가 없으면 GET 생략(백업 등).
+# $8=GET 엔드포인트 오버라이드 (카탈로그 등)
+vl_log_delete_tc_one() {
+	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
+	local custom_fn="${7:-}"
+	local api_endpoint="${8:-}"
+	local title="$tc_title"
+	# create 요약과 동일: "N. [AT-…] 제목"
+	local step_delete="${phase_no}. [${at_id}] ${title}"
+	local check_response check_http_code check_response_body ts deleted=0
+	local saved_quiet="${VL_API_PRINT_QUIET:-}"
+
+	((step_count++))
+	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
+	echo ""
+
+	if [[ -z "$resource_name" ]]; then
+		echo "  📄 확인 결과"
+		viola_api_kv_line "message" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
+		echo ""
+		((skip_count++)) || true
+		vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
+		return 0
+	fi
+
+	if [[ -z "$api_endpoint" ]]; then
+		api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+	fi
+
+	# 엔드포인트 없는 커스텀 삭제(스케줄 백업 등) — GET 없이 바로 삭제
+	if [[ -n "$custom_fn" && -z "$api_endpoint" ]]; then
+		export VL_LOG_STEP_OPEN_DONE=1
+		if "$custom_fn" "$resource_name" "$step_delete"; then
+			((success_count++))
+			vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
+			return 0
+		fi
+		((failure_count++))
+		record_failure "$step_delete" "${LAST_FAILURE_HTTP_CODE:-${LAST_HTTP_CODE:-}}" \
+			"${LAST_FAILURE_MESSAGE:-삭제 실패}"
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+		return 1
+	fi
+
+	if [[ -z "$api_endpoint" ]]; then
+		vl_log_delete_tc_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
+		return 1
+	fi
+
+	export VL_LOG_STEP_OPEN_DONE=1
+	start_step_timer "$step_delete"
+	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
+	VL_API_PRINT_QUIET=1
+	check_response=$(api_get_with_status "$api_endpoint" "$step_delete")
+	parse_api_response "$check_response"
+	if [[ -n "$saved_quiet" ]]; then
+		VL_API_PRINT_QUIET="$saved_quiet"
+	else
+		unset VL_API_PRINT_QUIET
+	fi
+	check_http_code="$API_PARSE_HTTP_CODE"
+	check_response_body="$API_PARSE_RESPONSE_BODY"
+
+	if ! api_response_body_success "$check_response_body"; then
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		end_step_timer "$step_delete" >/dev/null || true
+		echo "  📄 확인 결과"
+		viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
+		echo ""
+		((skip_count++)) || true
+		vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
+		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
+		return 0
+	fi
+
+	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$check_http_code" "" "$ts"
+	export VL_LOG_STEP_OPEN_DONE=1
+	if [[ -n "$custom_fn" ]]; then
+		"$custom_fn" "$resource_name" "$step_delete" && deleted=1
+	elif delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
+		deleted=1
+	fi
+	if [[ "$deleted" -eq 1 ]]; then
+		((success_count++))
+		vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
+		return 0
+	fi
+	((failure_count++))
+	record_failure "$step_delete" "${LAST_FAILURE_HTTP_CODE:-${LAST_HTTP_CODE:-}}" \
+		"${LAST_FAILURE_MESSAGE:-삭제 실패}"
+	unset VL_LOG_API_FAIL_SUMMARY_DONE
+	vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+	return 1
+}
+
 # 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 TC 줄 출력
 viola_delete_tc_console_only_setup() {
 	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
@@ -161,6 +283,12 @@ viola_delete_tc_console_only_setup() {
 # vl_log_delete_resource_step 호출 후 success_count 증가 여부 반환 (0=성공)
 viola_delete_step_tracked() {
 	local _b=$success_count
+	local resource_type="${2:-}" resource_name="${3:-}"
 	vl_log_delete_resource_step "$@"
-	(( success_count > _b ))
+	if (( success_count > _b )); then
+		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+			&& drop_ids_entry_for_resource "$resource_type" "$resource_name"
+		return 0
+	fi
+	return 1
 }

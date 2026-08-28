@@ -21,105 +21,6 @@ delete_hpa_multi_cluster() {
 	delete_multi_cluster_with_body "/multi-cluster/horizontalpodautoscalers" "$body_json" "$step_name" "$hpa_name" "HPA"
 }
 
-_s4d_line() {
-	local kind="$1" int_id="$2" at_id="$3" title="$4"
-	case "$kind" in
-		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-	esac
-}
-
-_s4d_fail() {
-	local step_name="$1" http_code="$2" detail="$3" int_id="$4" at_id="$5" title="$6"
-	((failure_count++))
-	record_failure "$step_name" "$http_code" "$detail"
-	if [[ "${VL_LOG_API_FAIL_SUMMARY_DONE:-}" == "1" ]]; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-	else
-		viola_parse_api_failure "$http_code" "${detail:-}"
-		if declare -f _vl_log_api_emit_failure_block &>/dev/null; then
-			_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
-		fi
-	fi
-	_s4d_line FAIL "$int_id" "$at_id" "$title"
-}
-
-# GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
-_s4d_one() {
-	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local title="$tc_title"
-	local step_delete="[${at_id}] ${title}"
-	local api_endpoint check_response check_http_code check_response_body ts
-	local saved_quiet="${VL_API_PRINT_QUIET:-}"
-
-	((step_count++))
-	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
-	echo ""
-
-	if [[ -z "$resource_name" ]]; then
-		echo "  📄 확인 결과"
-		viola_api_kv_line "message" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
-		echo ""
-		((skip_count++)) || true
-		_s4d_line SKIP "$int_id" "$at_id" "$title"
-		return 0
-	fi
-
-	if [[ "$resource_type" == "HorizontalPodAutoscaler" ]]; then
-		api_endpoint="/namespaces/$NAMESPACE/horizontalpodautoscalers/$resource_name"
-	else
-		api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-	fi
-	if [[ -z "$api_endpoint" ]]; then
-		_s4d_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
-		return 1
-	fi
-
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_delete"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	VL_API_PRINT_QUIET=1
-	check_response=$(api_get_with_status "$api_endpoint" "$step_delete")
-	parse_api_response "$check_response"
-	if [[ -n "$saved_quiet" ]]; then
-		VL_API_PRINT_QUIET="$saved_quiet"
-	else
-		unset VL_API_PRINT_QUIET
-	fi
-	check_http_code="$API_PARSE_HTTP_CODE"
-	check_response_body="$API_PARSE_RESPONSE_BODY"
-
-	if ! api_response_body_success "$check_response_body"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		end_step_timer "$step_delete" >/dev/null || true
-		echo "  📄 확인 결과"
-		viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
-		echo ""
-		((skip_count++)) || true
-		_s4d_line SKIP "$int_id" "$at_id" "$title"
-		return 0
-	fi
-
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$check_http_code" "" "$ts"
-	export VL_LOG_STEP_OPEN_DONE=1
-	if [[ "$resource_type" == "HorizontalPodAutoscaler" ]]; then
-		if delete_hpa_multi_cluster "$resource_name" "$step_delete"; then
-			((success_count++))
-			_s4d_line PASS "$int_id" "$at_id" "$title"
-			return 0
-		fi
-	elif delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-		((success_count++))
-		_s4d_line PASS "$int_id" "$at_id" "$title"
-		return 0
-	fi
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	_s4d_line FAIL "$int_id" "$at_id" "$title"
-	return 1
-}
-
 scenario_4_autoscaling_delete() {
 	local scenario_name="4. HPA 기반 오토스케일링 검증 - 리소스 삭제"
 	start_scenario_common "$scenario_name" "scenario_4_delete" "delete"
@@ -135,17 +36,16 @@ scenario_4_autoscaling_delete() {
 
 	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
-	local phase_num=0 item
-	# tc_title:type:name:AT:INT — 의존성 역순 (HPA → CriticalPoint → Deployment)
+	local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
+	# tc_title:type:name:AT:INT[:custom_fn] — 의존성 역순 (HPA → CriticalPoint → Deployment)
 	for item in \
-		"HPA 리소스 삭제 (DELETE):HorizontalPodAutoscaler:$HPA_NAME:AT-VLA-S04-011:INT-VLA-046" \
-		"임계치 삭제 (DELETE):CriticalPoint:$CRITICAL_POINT_NAME:AT-VLA-S04-010:INT-VLA-045" \
-		"HPA 대상 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_NAME:AT-VLA-S04-012:INT-VLA-047"
+		"HPA 리소스 삭제 (DELETE):HorizontalPodAutoscaler:${HPA_NAME:-}:AT-VLA-S04-011:INT-VLA-046:delete_hpa_multi_cluster" \
+		"임계치 삭제 (DELETE):CriticalPoint:${CRITICAL_POINT_NAME:-}:AT-VLA-S04-010:INT-VLA-045" \
+		"HPA 대상 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S04-012:INT-VLA-047"
 	do
-		local tc_title resource_type resource_name at_id int_id
-		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
+		IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
 		((phase_num++))
-		_s4d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
 	done
 
 	local duration _success=0

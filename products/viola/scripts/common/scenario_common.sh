@@ -149,6 +149,8 @@ get_delete_endpoint() {
         DestinationRule) echo "/namespaces/$NAMESPACE/destinationrules/$resource_name" ;;
         Pod) echo "/namespaces/$NAMESPACE/pods/$resource_name" ;;
         Namespace) echo "/namespaces/$resource_name" ;;
+        HorizontalPodAutoscaler) echo "/namespaces/$NAMESPACE/horizontalpodautoscalers/$resource_name" ;;
+        VerticalPodAutoscaler) echo "/namespaces/$NAMESPACE/verticalpodautoscalers/$resource_name" ;;
         *) return 1 ;;
     esac
     return 0
@@ -215,6 +217,7 @@ delete_single_resource() {
         unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
         [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
         return 0
     fi
     unset VL_CLEANUP_TREAT_NOT_FOUND_AS_OK
@@ -239,6 +242,7 @@ delete_single_resource() {
             if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
                 [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
                 record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
+                declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
                 return 0
             fi
             delete_http_code="$LAST_FAILURE_HTTP_CODE"
@@ -252,6 +256,7 @@ delete_single_resource() {
     if [[ "$delete_message" == *"Resource not found"* ]]; then
         [[ "$quiet" != "1" && "${VL_LOG_ENABLED:-}" == "1" ]] && echo -e "  ${YELLOW}⏭️ 이미 삭제됨: ${resource_type} (${resource_name})${NC}"
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${delete_http_code:-404}" "" "$timestamp_step"
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
         return 0
     fi
 
@@ -292,6 +297,7 @@ delete_multi_cluster_with_body() {
         print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code, ${resource_name} 삭제 완료"
         unset VL_API_RESOURCE_NAME
         record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_label" "$resource_name"
         return 0
     fi
 
@@ -382,15 +388,18 @@ print_scenario_result() {
     echo ""
 }
 
-# 시나리오 종료: 실패/완료 메시지, (Delete 시) 시나리오 ID 파일 삭제, end_logging, return 0/1
+# 시나리오 종료: 실패/완료 메시지, (Delete 시) 시나리오 ID 파일 정리, end_logging, return 0/1
 # success: 0=실패, 비0=성공
-# ids_env_remove: 비0이면 성공 시 sN_id.env 파일 삭제 (Delete 전용)
+# ids_env_remove: 비0이면 Delete 후처리 — 리소스 키가 없으면 파일 삭제, 삭제 실패 키는 유지
 finish_scenario_with_logging() {
     local scenario_name="$1"
     local success="$2"
     local ids_env_remove="${3:-0}"
 
     if [[ "$success" -eq 0 ]]; then
+        if [[ "$ids_env_remove" -ne 0 ]]; then
+            _viola_finish_prune_ids_file
+        fi
         ui_divider double
         end_logging
         return 1
@@ -400,26 +409,41 @@ finish_scenario_with_logging() {
     echo ""
 
     if [[ "$ids_env_remove" -ne 0 ]]; then
-        local ids_env_file ids_label
-        ids_env_file="$(viola_ids_file)"
-        ids_label="$(basename "$ids_env_file")"
-        if [[ -f "$ids_env_file" ]]; then
-            if rm -f "$ids_env_file"; then
-                echo -e "${GREEN}✅ ${ids_label} 삭제 완료${NC}"
-            else
-                echo -e "${YELLOW}⚠️ ${ids_label} 삭제 실패${NC}"
-            fi
-            echo "   $ids_env_file"
-        else
-            echo -e "${YELLOW}⚠️ ${ids_label} 없음${NC}"
-            echo "   $ids_env_file"
-        fi
-        echo ""
+        _viola_finish_prune_ids_file
     fi
 
     ui_divider thick
     end_logging
     return 0
+}
+
+# Delete 종료 시: 남은 리소스 키가 있으면 ids 유지, 없으면 파일 삭제
+_viola_finish_prune_ids_file() {
+    local ids_env_file ids_label
+    ids_env_file="$(viola_ids_file)"
+    ids_label="$(basename "$ids_env_file")"
+    if [[ ! -f "$ids_env_file" ]]; then
+        echo -e "${YELLOW}⚠️ ${ids_label} 없음${NC}"
+        echo "   $ids_env_file"
+        echo ""
+        return 0
+    fi
+    if declare -f viola_ids_has_remaining_resources >/dev/null 2>&1 \
+        && viola_ids_has_remaining_resources "$ids_env_file"; then
+        echo -e "${YELLOW}⚠️ 삭제 실패한 리소스 ID를 ${ids_label} 에 유지합니다.${NC}"
+        declare -f viola_ids_print_remaining_resources >/dev/null 2>&1 \
+            && viola_ids_print_remaining_resources "$ids_env_file"
+        echo "   $ids_env_file"
+        echo ""
+        return 0
+    fi
+    if rm -f "$ids_env_file"; then
+        echo -e "${GREEN}✅ ${ids_label} 삭제 완료${NC}"
+    else
+        echo -e "${YELLOW}⚠️ ${ids_label} 삭제 실패${NC}"
+    fi
+    echo "   $ids_env_file"
+    echo ""
 }
 
 # =============================================================================

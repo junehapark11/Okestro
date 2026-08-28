@@ -43,14 +43,7 @@ disable_namespace_istio_injection() {
 # Step 결과 · API
 # -----------------------------------------------------------------------------
 
-_s6d_line() {
-	local kind="$1" int_id="$2" at_id="$3" title="$4"
-	case "$kind" in
-		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-	esac
-}
+_s6d_line() { vl_log_delete_tc_line "$@"; }
 
 _s6d_skip() {
 	local int_id="$1" at_id="$2" title="$3" message="$4"
@@ -114,53 +107,6 @@ _s6d_empty_dash() {
 	else
 		printf '-'
 	fi
-}
-
-# GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
-_s6d_one() {
-	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local title="$tc_title"
-	local step_delete="[${at_id}] ${title}"
-	local api_endpoint ts
-
-	((step_count++))
-	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
-	echo ""
-
-	if [[ -z "$resource_name" ]]; then
-		_s6d_skip "$int_id" "$at_id" "$title" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-	if [[ -z "$api_endpoint" ]]; then
-		_s6d_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
-		return 1
-	fi
-
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_delete"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	_s6d_quiet_get "$api_endpoint" "$step_delete"
-
-	if ! api_response_body_success "$S6D_GET_BODY"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		end_step_timer "$step_delete" >/dev/null || true
-		_s6d_skip "$int_id" "$at_id" "$title" "조회된 리소스가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$S6D_GET_HTTP" "" "$ts"
-	export VL_LOG_STEP_OPEN_DONE=1
-	if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-		((success_count++))
-		_s6d_line PASS "$int_id" "$at_id" "$title"
-		return 0
-	fi
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	_s6d_line FAIL "$int_id" "$at_id" "$title"
-	return 1
 }
 
 # -----------------------------------------------------------------------------
@@ -270,7 +216,7 @@ scenario_6_service_mesh_delete() {
 		local tc_title resource_type resource_name at_id int_id
 		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
 		((phase_num++))
-		_s6d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 	done
 
 	# create+post 훅(viola_post_cleanup_s6)에서 Istio 를 이미 비활성화함.

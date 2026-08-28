@@ -117,6 +117,175 @@ remove_resource_id() {
     unset "$variable_name" 2>/dev/null || true
 }
 
+# ids export 변수 → k8s/API 리소스 타입 (메타·TC 키는 빈 문자열)
+_viola_ids_k8s_type_for_var() {
+    case "$1" in
+        CONFIGMAP_NAME | CONFIG_1_NAME | CONFIG_2_NAME) echo "ConfigMap" ;;
+        SECRET_NAME) echo "Secret" ;;
+        PVC_NAME | PVC1_NAME | PVC2_NAME) echo "PVC" ;;
+        PV_NAME | PV1_NAME | PV2_NAME) echo "PV" ;;
+        SERVICEACCOUNT_NAME) echo "ServiceAccount" ;;
+        ROLE_NAME) echo "Role" ;;
+        ROLEBINDING_NAME) echo "RoleBinding" ;;
+        RESOURCEQUOTA_NAME) echo "ResourceQuota" ;;
+        DEPLOYMENT_NAME | DEPLOYMENT_1_NAME | DEPLOYMENT_2_NAME | DEPLOYMENT_3_NAME | DEPLOYMENT_AUTO_NAME | DEPLOYMENT_INITIAL_NAME | DEPLOYMENT_OFF_NAME) echo "Deployment" ;;
+        CLUSTERROLE_NAME) echo "ClusterRole" ;;
+        CLUSTERROLEBINDING_NAME) echo "ClusterRoleBinding" ;;
+        CRONJOB_NAME) echo "CronJob" ;;
+        JOB_NAME | JOB1_NAME | JOB2_NAME | SQL_CHECK_JOB_NAME) echo "Job" ;;
+        DAEMONSET_NAME) echo "DaemonSet" ;;
+        STATEFULSET_NAME) echo "StatefulSet" ;;
+        SERVICE_NAME | SERVICE_1_NAME | SERVICE_2_NAME | SERVICE_3_NAME) echo "Service" ;;
+        INGRESS_NAME) echo "Ingress" ;;
+        NETWORK_POLICY_INGRESS_NAME | NETWORK_POLICY_EGRESS_NAME) echo "NetworkPolicy" ;;
+        HPA_NAME) echo "HorizontalPodAutoscaler" ;;
+        VPA_AUTO_NAME | VPA_INITIAL_NAME | VPA_OFF_NAME) echo "VerticalPodAutoscaler" ;;
+        CRITICAL_POINT_NAME) echo "CriticalPoint" ;;
+        BACKUP_NAME | SCHEDULE_BACKUP_RESTORE_NAME | S1_SCHEDULE_BACKUP_FILE_NAME) echo "Backup" ;;
+        SCHEDULE_BACKUP_NAME | S1_SCHEDULE_BACKUP_NAME) echo "BackupSchedule" ;;
+        GATEWAY_NAME) echo "Gateway" ;;
+        VIRTUAL_SERVICE_NAME) echo "VirtualService" ;;
+        DESTINATION_RULE_NAME) echo "DestinationRule" ;;
+        STORAGE_CLASS_NAME) echo "StorageClass" ;;
+        CATALOG_DEPLOYMENT_NAME | CATALOG_STATEFULSET_NAME) echo "CatalogDeploy" ;;
+        CATALOG_ID) echo "ServiceCatalog" ;;
+        POD_NAME) echo "Pod" ;;
+        NAMESPACE | NAMESPACE_NAME) echo "Namespace" ;;
+        ABN_DEPLOY_*) echo "Deployment" ;;
+        ABN_SVC_*) echo "Service" ;;
+        ABN_POD_*) echo "Pod" ;;
+        ABN_PVC_*) echo "PVC" ;;
+        ABN_PV_*) echo "PV" ;;
+        ABN_HPA_*) echo "HorizontalPodAutoscaler" ;;
+        ABN_CONFIGMAP_*) echo "ConfigMap" ;;
+        ABN_SECRET_*) echo "Secret" ;;
+        *) echo "" ;;
+    esac
+}
+
+# 삭제 API 타입 별칭과 ids 변수 매핑이 같은 리소스인지
+_viola_ids_var_matches_type() {
+    local var="$1" typ="$2" mapped
+    mapped="$(_viola_ids_k8s_type_for_var "$var")"
+    [[ -n "$mapped" ]] || return 1
+    [[ -z "$typ" || "$typ" == "$mapped" ]] && return 0
+    case "$typ" in
+        HPA) [[ "$mapped" == "HorizontalPodAutoscaler" ]] ;;
+        VPA) [[ "$mapped" == "VerticalPodAutoscaler" ]] ;;
+        NetworkPolicy | "NetworkPolicy(Ingress)" | "NetworkPolicy(Egress)") [[ "$mapped" == "NetworkPolicy" ]] ;;
+        CatalogStatefulset | CatalogDeploy) [[ "$mapped" == "CatalogDeploy" ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# 한 ids 파일에서 type+name 에 해당하는 export 줄만 제거 (실패 항목은 유지)
+_viola_ids_drop_entry_in_file() {
+    local resource_type="$1" resource_name="$2" ids_file="$3"
+    local line var val tmp dropped=0
+
+    [[ -n "$resource_name" && -f "$ids_file" ]] || return 0
+    tmp="${ids_file}.tmp.$$"
+    : >"$tmp" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        var=""
+        val=""
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
+            var="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
+            var="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+            val="${val%\"}"
+            val="${val#\"}"
+        fi
+        if [[ -n "$var" && "$val" == "$resource_name" ]] && _viola_ids_var_matches_type "$var" "$resource_type"; then
+            dropped=1
+            unset "$var" 2>/dev/null || true
+            continue
+        fi
+        printf '%s\n' "$line" >>"$tmp"
+    done <"$ids_file"
+    if [[ "$dropped" -eq 1 ]]; then
+        mv "$tmp" "$ids_file"
+    else
+        rm -f "$tmp"
+    fi
+    return 0
+}
+
+# config/ids 아래 현재·backup ids 파일 목록
+viola_ids_list_files() {
+    local ids_dir
+    ids_dir="$(viola_ids_dir)"
+    [[ -d "$ids_dir" ]] || return 0
+    shopt -s nullglob
+    local f
+    for f in "$ids_dir"/s*_id.env "$ids_dir"/ids.env \
+        "$ids_dir"/s*_id.env.backup.* "$ids_dir"/ids.env.backup.*; do
+        [[ -f "$f" ]] && printf '%s\n' "$f"
+    done
+    shopt -u nullglob
+}
+
+# 삭제 성공(또는 이미 없음)한 리소스의 ids 기록 제거
+# $1=타입 $2=이름 $3=파일(생략 시 VIOLA_IDS_DROP_FILE → 현재 시나리오 파일)
+# VIOLA_IDS_DROP_ALL=1 이면 config/ids 전체에서 동일 type+name 제거
+drop_ids_entry_for_resource() {
+    local resource_type="$1" resource_name="$2" ids_file="${3:-}"
+    local f
+    # 시나리오1 15단계: 복원 검증용으로 ids·셸 변수는 유지
+    [[ "${VIOLA_IDS_SKIP_DROP:-0}" == "1" ]] && return 0
+    [[ -n "$resource_name" ]] || return 0
+    if [[ "${VIOLA_IDS_DROP_ALL:-0}" == "1" ]]; then
+        while IFS= read -r f; do
+            [[ -n "$f" ]] && _viola_ids_drop_entry_in_file "$resource_type" "$resource_name" "$f"
+        done < <(viola_ids_list_files)
+        return 0
+    fi
+    if [[ -z "$ids_file" ]]; then
+        ids_file="${VIOLA_IDS_DROP_FILE:-}"
+    fi
+    if [[ -z "$ids_file" ]]; then
+        ids_file="$(viola_ids_file)"
+    fi
+    _viola_ids_drop_entry_in_file "$resource_type" "$resource_name" "$ids_file"
+}
+
+# ids 파일에 아직 k8s/API 리소스 키가 남아 있는지
+viola_ids_has_remaining_resources() {
+    local ids_file="${1:-$(viola_ids_file)}" line var mapped
+    [[ -f "$ids_file" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)= ]]; then
+            var="${BASH_REMATCH[1]}"
+            mapped="$(_viola_ids_k8s_type_for_var "$var")"
+            [[ -n "$mapped" ]] && return 0
+        fi
+    done <"$ids_file"
+    return 1
+}
+
+# 남은 리소스 키=값 한 줄씩 출력
+viola_ids_print_remaining_resources() {
+    local ids_file="${1:-$(viola_ids_file)}" line var val mapped
+    [[ -f "$ids_file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        var=""
+        val=""
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
+            var="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
+            var="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+        fi
+        [[ -n "$var" ]] || continue
+        mapped="$(_viola_ids_k8s_type_for_var "$var")"
+        [[ -n "$mapped" ]] || continue
+        echo "   - ${var}=${val}"
+    done <"$ids_file"
+}
+
 # 시나리오1 K8s 리소스 이름을 ids.env 에 고정 (백업 API 저장 시 덮어쓰기 방지)
 s1_freeze_k8s_resource_ids() {
     rewrite_resource_id "CONFIGMAP_NAME" "${CONFIGMAP_NAME:-}"

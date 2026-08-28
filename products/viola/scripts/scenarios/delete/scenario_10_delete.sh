@@ -62,14 +62,7 @@ scen10d_abort() {
 	return 1
 }
 
-scen10d_line() {
-	local kind="$1" int_id="$2" at_id="$3" title="$4"
-	case "$kind" in
-		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-	esac
-}
+scen10d_line() { vl_log_delete_tc_line "$@"; }
 
 scen10d_skip() {
 	local int_id="$1" at_id="$2" title="$3" message="$4"
@@ -95,70 +88,17 @@ scen10d_quiet_get() {
 	S10D_GET_BODY="$API_PARSE_RESPONSE_BODY"
 }
 
+_s10d_del_namespace() {
+	delete_s10_namespace_multi_cluster "$2"
+}
+
 # GET(quiet) → DELETE. PASS/FAIL/SKIP | INT | AT | 제목
-# return: 0=pass/skip, 1=fail
 scen10d_delete_one() {
 	local title="$1" at_id="$2" int_id="$3" phase_no="$4"
 	local resource_type="$5" resource_name="$6" get_endpoint="$7"
-	local step_delete="[${at_id}] ${title}"
-	local ts
-
-	((step_count++))
-	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
-	echo ""
-
-	if [[ -z "$resource_name" ]]; then
-		scen10d_skip "$int_id" "$at_id" "$title" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_delete"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	scen10d_quiet_get "$get_endpoint" "$step_delete"
-
-	if ! api_response_body_success "$S10D_GET_BODY"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		end_step_timer "$step_delete" >/dev/null || true
-		scen10d_skip "$int_id" "$at_id" "$title" "조회된 리소스가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" \
-		"$S10D_GET_HTTP" "" "$ts"
-	export VL_LOG_STEP_OPEN_DONE=1
-
-	local delete_ok=false
-	local saved_omit="${VL_LOG_OMIT_API_STEP_FAIL:-}"
-	export VL_LOG_OMIT_API_STEP_FAIL=1
-	case "$resource_type" in
-		Namespace)
-			if delete_s10_namespace_multi_cluster "$step_delete"; then
-				delete_ok=true
-			fi
-			;;
-		*)
-			if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-				delete_ok=true
-			fi
-			;;
-	esac
-	if [[ -n "$saved_omit" ]]; then
-		VL_LOG_OMIT_API_STEP_FAIL="$saved_omit"
-	else
-		unset VL_LOG_OMIT_API_STEP_FAIL
-	fi
-
-	if [[ "$delete_ok" == true ]]; then
-		((success_count++))
-		scen10d_line PASS "$int_id" "$at_id" "$title"
-		return 0
-	fi
-
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	scen10d_line FAIL "$int_id" "$at_id" "$title"
-	return 1
+	local custom_fn=""
+	[[ "$resource_type" == "Namespace" ]] && custom_fn=_s10d_del_namespace
+	vl_log_delete_tc_one "$title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_no" "$custom_fn" "$get_endpoint"
 }
 
 # GPU 클러스터 provider 헤더 (create와 동일 — token reload 후에도 유지)

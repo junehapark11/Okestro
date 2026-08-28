@@ -18,38 +18,7 @@ S9_SC_PVC_WAIT_SEC="${S9_SC_PVC_WAIT_SEC:-30}"
 # Step 결과 · API
 # -----------------------------------------------------------------------------
 
-_s9d_line() {
-	local kind="$1" int_id="$2" at_id="$3" title="$4"
-	case "$kind" in
-		PASS) printf '  ✅ PASS | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		FAIL) printf '  ❌ FAIL | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-		SKIP) printf '  ⚠️ SKIP | %s | %s | %s\n' "$int_id" "$at_id" "$title" ;;
-	esac
-}
-
-_s9d_skip() {
-	local int_id="$1" at_id="$2" title="$3" message="$4"
-	echo "  📄 확인 결과"
-	viola_api_kv_line "message" "$message"
-	echo ""
-	((skip_count++)) || true
-	_s9d_line SKIP "$int_id" "$at_id" "$title"
-}
-
-_s9d_fail() {
-	local step_name="$1" http_code="$2" detail="$3" int_id="$4" at_id="$5" title="$6"
-	((failure_count++))
-	record_failure "$step_name" "$http_code" "$detail"
-	if [[ "${VL_LOG_API_FAIL_SUMMARY_DONE:-}" == "1" ]]; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-	else
-		viola_parse_api_failure "$http_code" "${detail:-}"
-		if declare -f _vl_log_api_emit_failure_block &>/dev/null; then
-			_vl_log_api_emit_failure_block "$http_code" "$VIOLA_FAIL_RESULT_CODE" "$VIOLA_FAIL_SUCCESS" "$VIOLA_FAIL_RAW_MESSAGE"
-		fi
-	fi
-	_s9d_line FAIL "$int_id" "$at_id" "$title"
-}
+_s9d_line() { vl_log_delete_tc_line "$@"; }
 
 _s9d_quiet_get() {
 	local endpoint="$1" label="$2"
@@ -85,64 +54,26 @@ _s9d_delete_storageclass() {
 	delete_multi_cluster_with_body "/multi-cluster/storage-class" "$body_json" "$step_name" "$sc_name" "StorageClass"
 }
 
+_s9d_del_resolved() {
+	local name="$1" step="$2"
+	call_api_delete_with_parsing "${_S9D_RESOLVED_EP:-}" "$step" "$name" || return 1
+	declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "${_S9D_RESOLVED_TYPE:-}" "$name"
+	return 0
+}
+
 # GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
 _s9d_one() {
 	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
-	local title="$tc_title"
-	local step_delete="[${at_id}] ${title}"
-	local api_endpoint ts
-
-	((step_count++))
-	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
-	echo ""
-
-	if [[ -z "$resource_name" ]]; then
-		_s9d_skip "$int_id" "$at_id" "$title" "ids.env에 저장된 ID가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	api_endpoint=$(_s9d_resolve_endpoint "$resource_type" "$resource_name")
-	if [[ -z "$api_endpoint" ]]; then
-		_s9d_fail "$step_delete" "422" "지원하지 않는 리소스 타입" "$int_id" "$at_id" "$title"
-		return 1
-	fi
-
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_delete"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	_s9d_quiet_get "$api_endpoint" "$step_delete"
-
-	if ! api_response_body_success "$S9D_GET_BODY"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		end_step_timer "$step_delete" >/dev/null || true
-		_s9d_skip "$int_id" "$at_id" "$title" "조회된 리소스가 없어 삭제를 건너뜁니다."
-		return 0
-	fi
-
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$S9D_GET_HTTP" "" "$ts"
-	export VL_LOG_STEP_OPEN_DONE=1
-
+	local custom_fn="" api_endpoint=""
+	api_endpoint=$(_s9d_resolve_endpoint "$resource_type" "${resource_name:-}")
 	case "$resource_type" in
 		CatalogStatefulset|ServiceCatalog)
-			if call_api_delete_with_parsing "$api_endpoint" "$step_delete" "$resource_name"; then
-				((success_count++))
-				_s9d_line PASS "$int_id" "$at_id" "$title"
-				return 0
-			fi
-			;;
-		*)
-			if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-				((success_count++))
-				_s9d_line PASS "$int_id" "$at_id" "$title"
-				return 0
-			fi
+			custom_fn=_s9d_del_resolved
+			export _S9D_RESOLVED_EP="$api_endpoint"
+			export _S9D_RESOLVED_TYPE="$resource_type"
 			;;
 	esac
-
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	_s9d_line FAIL "$int_id" "$at_id" "$title"
-	return 1
+	vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_no" "$custom_fn" "$api_endpoint"
 }
 
 # -----------------------------------------------------------------------------
@@ -223,6 +154,7 @@ _s9d_sub_delete() {
 	if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
 		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$ts"
 		((success_count++))
+		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
 		unset VL_API_RESOURCE_NAME
 		return 0
 	fi

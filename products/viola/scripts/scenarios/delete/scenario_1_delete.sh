@@ -48,9 +48,18 @@ delete_backup_schedule_multi_cluster() {
 # - get_delete_endpoint, delete_single_resource 는 scenario_common.sh 제공
 # =============================================================================
 
+_s1d_del_backup_file() {
+    delete_backup_multi_cluster "$1" "true" "$2"
+}
+
+_s1d_del_backup_schedule() {
+    delete_backup_schedule_multi_cluster "$1" "$2"
+}
+
 scenario_1_delete_resources() {
     local scenario_name="1. 기본 리소스 생성·배포 및 스케줄 백업/복원 - 삭제"
     start_scenario_common "$scenario_name" "scenario_1_delete" "delete"
+    export VL_LOG_OMIT_API_STEP_FAIL=1
 
     unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
         TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
@@ -62,138 +71,31 @@ scenario_1_delete_resources() {
 
     vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
-    local phase_num=0
-
-    # 생성에서 백업 파일을 못 찾아도 단계는 출력한다. 이름이 없으면 삭제 대상 없음.
-    ((phase_num++)); ((step_count++))
-    local step_bk_file="Schedule Backup File 삭제"
-    vl_log_phase_header "${phase_num}. Schedule Backup File 삭제"
-    echo ""
-    if [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
-        vl_log_delete_skip_missing_ids "$step_bk_file"
-    else
-        export VL_LOG_STEP_OPEN_DONE=1
-        if delete_backup_multi_cluster "$S1_SCHEDULE_BACKUP_FILE_NAME" "true" "$step_bk_file"; then
-            ((success_count++))
-            vl_log_step_pass "${step_bk_file} 완료"
-        else
-            ((failure_count++))
-            vl_log_delete_step_fail "$step_bk_file"
-        fi
-    fi
-    ((phase_num++)); ((step_count++))
-    local step_bk_sch="Backup Schedule 삭제"
-    vl_log_phase_header "${phase_num}. Backup Schedule 삭제"
-    echo ""
-    if [[ -z "${S1_SCHEDULE_BACKUP_NAME:-}" ]]; then
-        vl_log_delete_skip_missing_ids "$step_bk_sch"
-    else
-        export VL_LOG_STEP_OPEN_DONE=1
-        if delete_backup_schedule_multi_cluster "$S1_SCHEDULE_BACKUP_NAME" "$step_bk_sch"; then
-            ((success_count++))
-            vl_log_step_pass "${step_bk_sch} 완료"
-        else
-            ((failure_count++))
-            vl_log_delete_step_fail "$step_bk_sch"
-        fi
-    fi
-
-    local resources_to_delete=(
-        "ClusterRoleBinding:$CLUSTERROLEBINDING_NAME"
-        "ClusterRole:$CLUSTERROLE_NAME"
-        "Deployment:$DEPLOYMENT_NAME"
-        # "ResourceQuota:$RESOURCEQUOTA_NAME"  # create+post 훅에서 이미 삭제
-        "RoleBinding:$ROLEBINDING_NAME"
-        "Role:$ROLE_NAME"
-        "ServiceAccount:$SERVICEACCOUNT_NAME"
-        "PVC:$PVC_NAME"
-        "PV:$PV_NAME"
-        "Secret:$SECRET_NAME"
-        "ConfigMap:$CONFIGMAP_NAME"
-    )
-
-    local resource_info
-    for resource_info in "${resources_to_delete[@]}"; do
-        local resource_type="${resource_info%%:*}"
-        local resource_name="${resource_info##*:}"
-        local res_label=""
-        case "$resource_type" in
-            ClusterRoleBinding) res_label="Cluster Role Binding" ;;
-            ClusterRole)        res_label="Cluster Role" ;;
-            Deployment)         res_label="Deployment" ;;
-            ResourceQuota)      res_label="Resource Quota" ;;
-            RoleBinding)        res_label="Role Binding" ;;
-            Role)               res_label="Role" ;;
-            ServiceAccount)     res_label="Service Account" ;;
-            PVC)                res_label="PVC" ;;
-            PV)                 res_label="PV" ;;
-            Secret)             res_label="Secret" ;;
-            ConfigMap)          res_label="ConfigMap" ;;
-            *)                  res_label="$resource_type" ;;
-        esac
-
+    local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
+    # tc_title:type:name:AT:INT[:custom_fn] — ResourceQuota 는 create+post 훅에서 이미 삭제
+    for item in \
+        "백업파일 확인 및 복원 확인 삭제 (DELETE):Backup:${S1_SCHEDULE_BACKUP_FILE_NAME:-}:AT-VLA-S01-050:INT-VLA-081:_s1d_del_backup_file" \
+        "스케줄 백업 삭제 (DELETE):BackupSchedule:${S1_SCHEDULE_BACKUP_NAME:-}:AT-VLA-S01-049:INT-VLA-080:_s1d_del_backup_schedule" \
+        "Cluster Role Binding 삭제 (DELETE):ClusterRoleBinding:${CLUSTERROLEBINDING_NAME:-}:AT-VLA-S01-048:INT-VLA-020" \
+        "Cluster Role 삭제 (DELETE):ClusterRole:${CLUSTERROLE_NAME:-}:AT-VLA-S01-047:INT-VLA-019" \
+        "Nginx Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S01-046:INT-VLA-010" \
+        "Role Binding 삭제 (DELETE):RoleBinding:${ROLEBINDING_NAME:-}:AT-VLA-S01-045:INT-VLA-008" \
+        "Role 삭제 (DELETE):Role:${ROLE_NAME:-}:AT-VLA-S01-043:INT-VLA-007" \
+        "Service Account 삭제 (DELETE):ServiceAccount:${SERVICEACCOUNT_NAME:-}:AT-VLA-S01-042:INT-VLA-006" \
+        "PVC 삭제 (DELETE):PVC:${PVC_NAME:-}:AT-VLA-S01-040:INT-VLA-003" \
+        "PV 삭제 (DELETE):PV:${PV_NAME:-}:AT-VLA-S01-041:INT-VLA-004" \
+        "Secret 삭제 (DELETE):Secret:${SECRET_NAME:-}:AT-VLA-S01-039:INT-VLA-002" \
+        "ConfigMap 삭제 (DELETE):ConfigMap:${CONFIGMAP_NAME:-}:AT-VLA-S01-038:INT-VLA-001"
+    do
+        IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
         ((phase_num++))
-        local step_delete="${res_label} 삭제"
-
-        vl_log_phase_header "${phase_num}. ${res_label} 삭제"
-        echo ""
-
-        ((step_count++))
-        if [[ -z "$resource_name" ]]; then
-            vl_log_delete_skip_missing_ids "$step_delete"
-            continue
-        fi
-
-        local api_endpoint
-        api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-        if [[ -z "$api_endpoint" ]]; then
-            ((failure_count++))
-            record_failure "$step_delete" "422" "지원하지 않는 리소스 타입"
-            vl_log_step_fail "$step_delete" "422" "지원하지 않는 리소스 타입"
-            continue
-        fi
-
-        export VL_LOG_STEP_OPEN_DONE=1
-        start_step_timer "$step_delete"
-        local timestamp_get
-        timestamp_get=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-        local check_response check_http_code check_response_body check_success_field
-        check_response=$(api_get_with_status "$api_endpoint" "$step_delete")
-        parse_api_response "$check_response"
-        check_http_code="$API_PARSE_HTTP_CODE"
-        check_response_body="$API_PARSE_RESPONSE_BODY"
-        check_success_field=$(echo "$check_response_body" | jq -r '.success // empty' 2>/dev/null)
-
-        if [[ "$check_success_field" == "true" ]]; then
-            record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$check_http_code" "" "$timestamp_get"
-            export VL_LOG_STEP_OPEN_DONE=1
-            if delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
-                ((success_count++))
-                vl_log_step_pass "${step_delete} 완료"
-            else
-                ((failure_count++))
-                vl_log_delete_delete_fail "$step_delete" "$res_label" "$resource_name"
-            fi
-        else
-            ((failure_count++))
-            record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" "$check_http_code" "$check_response_body" "$timestamp_get"
-            local error_message
-            error_message=$(echo "$check_response_body" | jq -r '.message // empty' 2>/dev/null)
-            if [[ -z "$error_message" || "$error_message" == "null" ]]; then
-                error_message="$resource_type가 존재하지 않음"
-            fi
-            record_failure "$step_delete" "$check_http_code" "$error_message"
-            vl_log_step_fail "$step_delete" "$check_http_code" "$check_response_body"
-        fi
+        vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
     done
 
-    local duration
+    local duration _success=0
     duration=$(end_scenario_timer "$scenario_name")
-
     print_scenario_result "$scenario_name" "$duration" "$step_count" "$success_count" "$failure_count" "$skip_count"
-
-    local _success=0
     [[ $failure_count -eq 0 ]] && _success=1
-
+    unset VL_LOG_OMIT_API_STEP_FAIL
     finish_scenario_with_logging "$scenario_name" "$_success" 1
 } 

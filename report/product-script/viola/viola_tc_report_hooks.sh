@@ -253,6 +253,22 @@ viola_tc_report__apply_run_dir_artifacts() {
     return 0
 }
 
+# post 재실행 시 이전 post 행을 제거하고 이번 결과만 남긴다 (API/create 행은 유지)
+viola_tc_report_reset_post_rows() {
+    [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
+    local tsv="${TC_REPORT_RAW_TSV:-}"
+    [[ -n "$tsv" && -f "$tsv" ]] || return 0
+    local tmp
+    tmp="$(mktemp "${TMPDIR:-/tmp}/tc_report_reset_post.XXXXXX")" || return 1
+    if awk -F'\t' 'NR == 1 || $1 != "post"' "$tsv" >"$tmp"; then
+        mv "$tmp" "$tsv" || { rm -f "$tmp"; return 1; }
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+    return 0
+}
+
 # Biz 등 다른 호스트에서 post 실행 시 ids.env 의 TSV 경로가 Deploy 절대경로로만 있으면 -f 검사 실패 → post 가 CSV 에 안 쌓임.
 # Deploy 경로(/mnt/c/...)는 mkdir 하지 않고 $base/<scenario>/<stamp> 로 remap 한다.
 # $1: scenario_key — 신규 run 시 <base>/<scenario_key>/<run_id>/ (run_id 는 TC_REPORT_RUN_ID·TIMESTAMP·date)
@@ -276,6 +292,7 @@ viola_tc_report_ensure_writable_raw_tsv() {
             export TC_REPORT_FINAL_CSV="${TC_REPORT_FINAL_CSV:-$TC_REPORT_RUN_DIR/final_result_${_st}.csv}"
             export TC_REPORT_API_CSV="${TC_REPORT_API_CSV:-$TC_REPORT_RUN_DIR/api_result_${_st}.csv}"
             export TC_REPORT_POST_CSV="${TC_REPORT_POST_CSV:-$TC_REPORT_RUN_DIR/post_result_${_st}.csv}"
+            viola_tc_report_reset_post_rows
             return 0
         fi
     fi
@@ -291,6 +308,7 @@ viola_tc_report_ensure_writable_raw_tsv() {
         if [[ -f "$mapped_tsv" ]]; then
             export TC_REPORT_RAW_TSV="$mapped_tsv"
             viola_tc_report__apply_run_dir_artifacts "$mapped" || return 1
+            viola_tc_report_reset_post_rows
             return 0
         fi
         if [[ -d "$mapped" ]] || mkdir -p "$mapped" 2>/dev/null; then
@@ -302,6 +320,8 @@ viola_tc_report_ensure_writable_raw_tsv() {
                     printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
                     echo "   ⚠️  TC 리포트: ids.env 의 Deploy 경로 TSV 가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
                     echo -e "       API(create) 단계가 비어 있습니다. 파이프라인에서 동일 run 폴더를 동기화한 뒤 post 를 다시 실행하세요. \n" >&2
+                else
+                    viola_tc_report_reset_post_rows
                 fi
                 return 0
             fi
@@ -317,6 +337,8 @@ viola_tc_report_ensure_writable_raw_tsv() {
                 printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV" || return 1
                 echo "   ⚠️  TC 리포트: ids.env 의 TSV 경로가 이 서버에 없어 $TC_REPORT_RUN_DIR 에 새 $(basename "$TC_REPORT_RAW_TSV") 를 만들었습니다." >&2
                 echo -e "       API(create) 단계가 비어 있습니다. Deploy 의 동일 run 폴더에서 raw TSV 를 복사한 뒤 post 를 다시 실행하면 통합됩니다. \n" >&2
+            else
+                viola_tc_report_reset_post_rows
             fi
             return 0
         fi
