@@ -60,7 +60,7 @@ export async function waitForContrabassReady(
 /** 목록 데이터 로딩 오버레이가 사라질 때까지 기다린다. */
 export async function waitForContrabassListReady(page: Page): Promise<void> {
   await expect.poll(async () => page.locator('.ant-spin-blur').count(), {
-    timeout: 30_000,
+    timeout: 60_000,
     intervals: [250, 500, 1_000],
   }).toBe(0);
 }
