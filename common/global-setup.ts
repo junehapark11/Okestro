@@ -13,9 +13,6 @@ import {
 import {
   loginBootFactory,
 } from '../product/bootfactory/login';
-import {
-  performLogin,
-} from '../product/contrabass/support/auth';
 
 export const AUTH_STATE_PATH = resolve(
   '.playwright',
@@ -58,6 +55,9 @@ export default async function globalSetup(
     const page = await context.newPage();
 
     if (isContrabass) {
+      const {
+        performLogin,
+      } = await import('../product/contrabass/support/auth.js');
       await performLogin(page, {
         allowStartScreenReset: true,
       });

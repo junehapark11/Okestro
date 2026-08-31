@@ -434,8 +434,10 @@ test(
           '30-statefulset-delete',
         );
 
+        await page.waitForTimeout(30_000); //재기동까지 30초 대기
         await reloadPage(page);
 
+        await searchByKeyword(page, '-statefulset');
         await clickTableName(
           page,
           'bqa-s2-*-statefulset-*',
