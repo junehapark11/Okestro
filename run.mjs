@@ -21,6 +21,9 @@ import {
   stdin,
   stdout,
 } from 'node:process';
+import {
+  chromium,
+} from '@playwright/test';
 import dotenv from 'dotenv';
 
 import {
@@ -32,6 +35,10 @@ import {
   printHeader,
   printSelectMenu,
 } from './common/utils/ui.mjs';
+import {
+  ContrabassResourceClient,
+  readBootFactoryAccessToken,
+} from './product/contrabass/support/api-response.mts';
 
 const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
@@ -69,6 +76,10 @@ const contrabassScenarioOrder = [
   '07_keystone',
 ];
 const contrabassResourceInfoLabel = '저장된 리소스 정보 보기';
+const contrabassApiConfigLabel = 'API 목록에서 설정';
+const directEnvConfigLabel = '직접 입력';
+const keepEnvConfigLabel = '기존 설정 유지';
+const bootFactoryLoginTimeout = 30_000;
 /*
  * 메뉴/입력 단계에서 되돌아가기(0, b)와 종료(q)를 구분하는 신호입니다.
  */
@@ -409,9 +420,24 @@ async function select(
 
   while (true) {
     const answer = (await input.question('Select> ')).trim();
+    const command = answer.toLowerCase();
 
-    if (options.backLabel && answer === '0') {
+    if (options.allowQuit && command === 'q') {
+      return QUIT;
+    }
+
+    if (
+      options.backLabel
+      && (
+        answer === '0'
+        || (options.allowBackCommand && command === 'b')
+      )
+    ) {
       return BACK;
+    }
+
+    if (answer === '' && options.defaultChoice) {
+      return options.defaultChoice;
     }
 
     const choice = choices[Number(answer) - 1];
@@ -428,6 +454,346 @@ async function select(
     );
     await sleep(3000);
     paint();
+  }
+}
+
+function contrabassResourceChoiceLabels(resources) {
+  const nameCounts = resources.reduce((counts, resource) => {
+    counts.set(resource.name, (counts.get(resource.name) ?? 0) + 1);
+    return counts;
+  }, new Map());
+
+  return resources.map(resource => (
+    nameCounts.get(resource.name) > 1
+      ? `${resource.name} (${resource.id})`
+      : resource.name
+  ));
+}
+
+function displayContrabassApiSelections(selections) {
+  const entries = [
+    ['공급자', selections.provider],
+    ['프로젝트', selections.project],
+    ['이미지', selections.image],
+    ['스토리지 프로토콜', selections.storageProtocol],
+  ].filter(([, resource]) => resource);
+
+  if (entries.length === 0) return;
+
+  stdout.write('\n📌 현재 선택\n\n');
+  for (const [label, resource] of entries) {
+    stdout.write(
+      `  • ${label.padEnd(12)} : ${color.magenta}${resource.name}${color.reset}\n`,
+    );
+  }
+}
+
+async function selectContrabassApiResource(
+  input,
+  resources,
+  {
+    title,
+    backLabel,
+    redraw,
+    selections,
+    currentValue,
+  },
+) {
+  if (resources.length === 0) {
+    throw new Error(
+      `[Contrabass 환경설정] 조회된 ${title} 항목이 없습니다. 대상 환경의 권한과 리소스를 확인해 주세요.`,
+    );
+  }
+
+  const labels = contrabassResourceChoiceLabels(resources);
+  const currentResourceIndex = resources.findIndex(resource => (
+    resource.id === currentValue || resource.name === currentValue
+  ));
+  const defaultChoice = currentResourceIndex >= 0
+    ? labels[currentResourceIndex]
+    : undefined;
+  const choice = await select(
+    input,
+    labels,
+    {
+      backLabel,
+      allowBackCommand: true,
+      allowQuit: true,
+      defaultChoice,
+      redraw: () => {
+        redraw?.();
+        stdout.write(`\n▶ ${title} 선택\n`);
+        displayContrabassApiSelections(selections);
+        printEnvPromptGuide(`CONTRABASS ${title}`);
+        stdout.write(
+          defaultChoice
+            ? `현재 ${title}: ${color.magenta}${resources[currentResourceIndex].name}${color.reset}\n`
+            : `현재 ${title}: ${color.dim}(API 목록에 현재값 없음)${color.reset}\n`,
+        );
+      },
+    },
+  );
+
+  if (choice === BACK || choice === QUIT) return choice;
+  return resources[labels.indexOf(choice)];
+}
+
+async function authenticateBootFactoryForResourceSetup(
+  page,
+  {
+    username,
+    password,
+    emailCode,
+  },
+) {
+  const missingVariables = [
+    !username && 'USERNAME',
+    !password && 'PASSWORD',
+  ].filter(Boolean);
+
+  if (missingVariables.length > 0) {
+    throw new Error(
+      `.env 파일에 다음 값을 설정해 주세요: ${missingVariables.join(', ')}`,
+    );
+  }
+
+  try {
+    await page.goto('/login', {
+      waitUntil: 'domcontentloaded',
+      timeout: bootFactoryLoginTimeout,
+    });
+  } catch (error) {
+    if (new URL(page.url()).pathname.includes('/login')) throw error;
+  }
+
+  if (!new URL(page.url()).pathname.includes('/login')) return;
+
+  const usernameInput = page.locator('input[name="username"]').first();
+  const passwordInput = page.locator('input[name="password"]').first();
+  await usernameInput.waitFor({
+    state: 'visible',
+    timeout: bootFactoryLoginTimeout,
+  });
+  await passwordInput.waitFor({
+    state: 'visible',
+    timeout: bootFactoryLoginTimeout,
+  });
+  await usernameInput.fill(username);
+  await passwordInput.fill(password);
+  await page
+    .locator(
+      'button[type="submit"], button:has-text("Login"), button:has-text("로그인")',
+    )
+    .first()
+    .click();
+
+  const otpInput = page
+    .locator(
+      'input[placeholder*="verification code"], input[placeholder*="인증"], input[placeholder*="otp"], input[placeholder*="OTP"]',
+    )
+    .first();
+  const passwordChangeText = page
+    .getByText('비밀번호 변경', { exact: true })
+    .first();
+
+  await Promise.race([
+    otpInput.waitFor({ state: 'visible', timeout: bootFactoryLoginTimeout }),
+    passwordChangeText.waitFor({
+      state: 'visible',
+      timeout: bootFactoryLoginTimeout,
+    }),
+    page.waitForFunction(
+      () => Boolean(window.localStorage.getItem('BF_AT')),
+      undefined,
+      { timeout: bootFactoryLoginTimeout },
+    ),
+    page.waitForURL(
+      url => !url.pathname.includes('/login'),
+      { timeout: bootFactoryLoginTimeout },
+    ),
+  ]).catch(() => {
+    throw new Error(
+      '[Contrabass 환경설정] BootFactory 로그인 결과를 확인하지 못했습니다.',
+    );
+  });
+
+  if (await passwordChangeText.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: '취소' }).first().click();
+    await otpInput.waitFor({
+      state: 'visible',
+      timeout: bootFactoryLoginTimeout,
+    });
+  }
+
+  if (await otpInput.isVisible().catch(() => false)) {
+    if (!emailCode) {
+      throw new Error(
+        '이메일 인증이 필요합니다. .env 파일에 BF_EMAIL_CODE를 설정해 주세요.',
+      );
+    }
+    await otpInput.fill(emailCode);
+    await otpInput.press('Enter');
+  }
+
+  await page.waitForFunction(
+    () => Boolean(window.localStorage.getItem('BF_AT')),
+    undefined,
+    { timeout: bootFactoryLoginTimeout },
+  );
+}
+
+async function configureContrabassFromApi(
+  input,
+  env,
+  redraw,
+) {
+  const browser = await chromium.launch({
+    headless: true,
+  });
+
+  try {
+    redraw?.();
+    stdout.write('\n▶ CONTRABASS API 환경설정\n\n');
+    stdout.write('🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
+
+    const context = await browser.newContext({
+      baseURL: env.values.BASE_URL,
+      ignoreHTTPSErrors: true,
+      locale: 'ko-KR',
+    });
+    const page = await context.newPage();
+    await authenticateBootFactoryForResourceSetup(page, {
+      username: env.values.USERNAME,
+      password: env.values.PASSWORD,
+      emailCode: env.values.BF_EMAIL_CODE,
+    });
+    const accessToken = await readBootFactoryAccessToken(page);
+    const resourceClient = new ContrabassResourceClient(
+      context.request,
+      accessToken,
+    );
+    const providers = await resourceClient.listProviders();
+
+    providerLoop: while (true) {
+      const selections = {};
+      const provider = await selectContrabassApiResource(
+        input,
+        providers,
+        {
+          title: '공급자',
+          backLabel: 'CONTRABASS 환경설정으로 돌아가기',
+          redraw,
+          selections,
+          currentValue: env.values.TEST_PROVIDER_NAME,
+        },
+      );
+      if (provider === QUIT) return QUIT;
+      if (provider === BACK) return BACK;
+      selections.provider = provider;
+
+      const projects = await resourceClient.listProjects(provider);
+
+      projectLoop: while (true) {
+        const project = await selectContrabassApiResource(
+          input,
+          projects,
+          {
+            title: '프로젝트',
+            backLabel: '공급자 선택으로 돌아가기',
+            redraw,
+            selections,
+            currentValue: env.values.TEST_PROJECT_NAME,
+          },
+        );
+        if (project === QUIT) return QUIT;
+        if (project === BACK) continue providerLoop;
+        selections.project = project;
+        delete selections.image;
+        delete selections.storageProtocol;
+
+        const images = await resourceClient.listImages(
+          provider,
+          project,
+        );
+
+        imageLoop: while (true) {
+          const image = await selectContrabassApiResource(
+            input,
+            images,
+            {
+              title: '이미지',
+              backLabel: '프로젝트 선택으로 돌아가기',
+              redraw,
+              selections,
+              currentValue: env.values.TEST_IMAGE_NAME,
+            },
+          );
+          if (image === QUIT) return QUIT;
+          if (image === BACK) {
+            delete selections.project;
+            delete selections.image;
+            delete selections.storageProtocol;
+            continue projectLoop;
+          }
+          selections.image = image;
+          delete selections.storageProtocol;
+
+          const storageProtocols = await resourceClient
+            .listStorageBackendProtocols(project);
+          const storageProtocolOptions = storageProtocols.map(protocol => ({
+            id: protocol,
+            name: protocol,
+          }));
+
+          storageProtocolLoop: while (true) {
+            const selectedStorageProtocol = await selectContrabassApiResource(
+              input,
+              storageProtocolOptions,
+              {
+                title: '스토리지 백엔드 프로토콜',
+                backLabel: '이미지 선택으로 돌아가기',
+                redraw,
+                selections,
+                currentValue: env.values.TEST_STORAGE_BACKEND_NAME,
+              },
+            );
+            if (selectedStorageProtocol === QUIT) return QUIT;
+            if (selectedStorageProtocol === BACK) {
+              delete selections.image;
+              delete selections.storageProtocol;
+              continue imageLoop;
+            }
+            selections.storageProtocol = selectedStorageProtocol;
+
+            const saveAction = await select(
+              input,
+              ['선택한 설정 저장'],
+              {
+                backLabel: '스토리지 백엔드 선택으로 돌아가기',
+                allowBackCommand: true,
+                allowQuit: true,
+                redraw: () => {
+                  redraw?.();
+                  stdout.write('\n▶ CONTRABASS API 환경설정 확인\n');
+                  displayContrabassApiSelections(selections);
+                },
+              },
+            );
+            if (saveAction === QUIT) return QUIT;
+            if (saveAction === BACK) continue storageProtocolLoop;
+
+            return {
+              TEST_PROVIDER_NAME: provider.name,
+              TEST_PROJECT_NAME: project.name,
+              TEST_IMAGE_NAME: image.name,
+              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.name,
+            };
+          }
+        }
+      }
+    }
+  } finally {
+    await browser.close();
   }
 }
 
@@ -516,6 +882,7 @@ async function confirmEnvSection(
   promptLabel,
   selectOptions = {},
   redraw,
+  configureFromApi,
 ) {
   while (true) {
     let env = loadEnvSections(envPath);
@@ -524,12 +891,20 @@ async function confirmEnvSection(
       sectionNames,
     );
 
+    const actions = configureFromApi
+      ? [
+        contrabassApiConfigLabel,
+        directEnvConfigLabel,
+        keepEnvConfigLabel,
+      ]
+      : [
+        '새로운 설정 적용',
+        keepEnvConfigLabel,
+      ];
+    const directActionNumber = configureFromApi ? 2 : 1;
     const action = await select(
       input,
-      [
-        '새로운 설정 적용',
-        '기존 설정 유지',
-      ],
+      actions,
       {
         ...selectOptions,
         redraw: () => {
@@ -546,31 +921,46 @@ async function confirmEnvSection(
       return BACK;
     }
 
-    if (action === '기존 설정 유지') {
+    if (action === keepEnvConfigLabel) {
       return env;
     }
 
-    const updates = await promptEnvUpdates(
-      input,
-      sectionValues,
-      promptLabel,
-      (currentValues, changedKeys) => {
+    let updates;
+    if (action === contrabassApiConfigLabel) {
+      try {
+        updates = await configureFromApi(
+          input,
+          env,
+          redraw,
+        );
+      } catch (error) {
         redraw?.();
-        displayEnvSection(
-          contextLabel,
-          currentValues,
-          changedKeys,
+        stdout.write(
+          `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
         );
-        printSelectMenu(
-          [
-            '새로운 설정 적용',
-            '기존 설정 유지',
-          ],
-          selectOptions,
-        );
-        stdout.write('Select > 1\n');
-      },
-    );
+        await input.question('계속하려면 Enter를 누르세요...');
+        continue;
+      }
+    } else {
+      updates = await promptEnvUpdates(
+        input,
+        sectionValues,
+        promptLabel,
+        (currentValues, changedKeys) => {
+          redraw?.();
+          displayEnvSection(
+            contextLabel,
+            currentValues,
+            changedKeys,
+          );
+          printSelectMenu(
+            actions,
+            selectOptions,
+          );
+          stdout.write(`Select > ${directActionNumber}\n`);
+        },
+      );
+    }
 
     if (updates === QUIT) {
       return QUIT;
@@ -750,6 +1140,9 @@ try {
               : '이전 단계로 돌아가기',
           },
           showTitle,
+          product === 'contrabass'
+            ? configureContrabassFromApi
+            : undefined,
         );
 
         if (productEnv === QUIT) {

@@ -6,7 +6,7 @@ import {
 } from '@playwright/test';
 
 import { searchByKeyword } from '../../common/utils/actions';
-import { isSuccessfulReturnCode } from './support/api-response';
+import { isSuccessfulReturnCode } from './support/api-response.mjs';
 
 export async function assertContrabassResponse(
   response: Response,

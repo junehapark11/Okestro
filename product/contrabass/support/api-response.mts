@@ -1,0 +1,351 @@
+import type {
+  APIRequestContext,
+  Page,
+} from '@playwright/test';
+
+const PAGE_SIZE = 2_000;
+
+type JsonRecord = Record<string, unknown>;
+
+export type ContrabassResourceOption = {
+  id: string;
+  name: string;
+};
+
+export function isSuccessfulReturnCode(value: unknown): boolean {
+  if (value === undefined) return true;
+
+  const normalized = typeof value === 'string' && value.trim() !== ''
+    ? Number(value)
+    : value;
+
+  return typeof normalized === 'number'
+    && Number.isInteger(normalized)
+    && (normalized === 0 || (normalized >= 200 && normalized < 300));
+}
+
+function asRecord(value: unknown): JsonRecord | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as JsonRecord
+    : undefined;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => (
+    typeof value === 'string' && value.trim() !== ''
+  ));
+}
+
+function uniqueResources(
+  resources: ContrabassResourceOption[],
+): ContrabassResourceOption[] {
+  const seen = new Set<string>();
+
+  return resources.filter(resource => {
+    if (seen.has(resource.id)) return false;
+    seen.add(resource.id);
+    return true;
+  });
+}
+
+function normalizeResource(
+  item: unknown,
+  idKeys: string[],
+  nameKeys: string[],
+): ContrabassResourceOption | undefined {
+  const record = asRecord(item);
+  if (!record) return undefined;
+
+  const id = firstNonEmptyString(
+    ...idKeys.map(key => record[key]),
+  );
+  if (!id) return undefined;
+
+  return {
+    id,
+    name: firstNonEmptyString(
+      ...nameKeys.map(key => record[key]),
+    ) ?? id,
+  };
+}
+
+export function parseProviders(payload: unknown): ContrabassResourceOption[] {
+  const payloadRecord = asRecord(payload);
+  const data = payloadRecord?.data;
+  let source: unknown[];
+
+  if (Array.isArray(data)) {
+    source = data;
+  } else if (Array.isArray(payload)) {
+    source = payload;
+  } else {
+    source = [data ?? payload];
+  }
+
+  return uniqueResources(
+    source
+      .map(item => normalizeResource(
+        item,
+        ['id', 'providerId', 'uuid'],
+        ['name', 'providerName', 'title'],
+      ))
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  );
+}
+
+export function parseProjects(
+  payload: unknown,
+  providerId: string,
+): ContrabassResourceOption[] {
+  const payloadRecord = asRecord(payload);
+  const data = payloadRecord?.data;
+  const firstDataRecord = asRecord(asArray(data)[0]);
+  const dataRecord = asRecord(data);
+  const providerBranches = [
+    ...asArray(firstDataRecord?.providers),
+    ...asArray(dataRecord?.providers),
+    ...asArray(payloadRecord?.providers),
+  ];
+  const selectedBranch = providerBranches.find(branch => {
+    const branchRecord = asRecord(branch);
+    return firstNonEmptyString(
+      branchRecord?.id,
+      branchRecord?.providerId,
+      branchRecord?.uuid,
+    ) === providerId;
+  });
+  const selectedBranchRecord = asRecord(selectedBranch);
+  const projects = selectedBranchRecord
+    ? [
+      ...asArray(selectedBranchRecord.children),
+      ...asArray(selectedBranchRecord.projects),
+    ]
+    : [];
+
+  return uniqueResources(
+    projects
+      .filter(item => asRecord(item)?.isProject !== false)
+      .map(item => normalizeResource(
+        item,
+        ['id', 'projectId', 'uuid'],
+        ['name', 'projectName', 'title'],
+      ))
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  );
+}
+
+function imageArray(payload: unknown): unknown[] {
+  const payloadRecord = asRecord(payload);
+  const data = payloadRecord?.data;
+  const dataRecord = asRecord(data);
+
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(dataRecord?.images)) return dataRecord.images;
+  if (Array.isArray(payloadRecord?.content)) return payloadRecord.content;
+  return asArray(payload);
+}
+
+export function parseImages(payload: unknown): ContrabassResourceOption[] {
+  return uniqueResources(
+    imageArray(payload)
+      .map(item => normalizeResource(
+        item,
+        ['id', 'uuid', 'imageId', 'image_id'],
+        ['name', 'displayName', 'imageName'],
+      ))
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  );
+}
+
+function storageBackendItems(payload: unknown): unknown[] {
+  const data = asRecord(payload)?.data;
+
+  if (Array.isArray(data)) return data;
+  if (asRecord(data)) return [data];
+  return asArray(payload);
+}
+
+function normalizeLegacyStorageProtocol(poolName: string): string {
+  const normalizedName = poolName.trim();
+
+  if (/(?:^|[^a-z0-9])ceph(?:[^a-z0-9]|$)/i.test(normalizedName)) {
+    return 'ceph';
+  }
+
+  return normalizedName;
+}
+
+export function parseStorageBackends(payload: unknown): string[] {
+  const dataItems = storageBackendItems(payload);
+  const explicitProtocols = dataItems.flatMap(item => {
+    const itemRecord = asRecord(item);
+    if (!itemRecord) return [];
+
+    return [
+      itemRecord.storageProtocol,
+      itemRecord.protocol,
+      ...asArray(itemRecord.storageProtocols),
+      ...asArray(itemRecord.pools).flatMap(pool => {
+        const poolRecord = asRecord(pool);
+        return [
+          poolRecord?.storageProtocol,
+          poolRecord?.protocol,
+        ];
+      }),
+    ];
+  }).filter((value): value is string => (
+    typeof value === 'string' && value.trim() !== ''
+  ));
+
+  if (explicitProtocols.length > 0) {
+    return [...new Set(
+      explicitProtocols.map(protocol => protocol.trim()),
+    )];
+  }
+
+  const legacyPoolNames = dataItems.flatMap(item => (
+    asArray(asRecord(item)?.pools).map(pool => asRecord(pool)?.name)
+  )).filter((value): value is string => (
+    typeof value === 'string' && value.trim() !== ''
+  ));
+
+  return [...new Set(
+    legacyPoolNames.map(normalizeLegacyStorageProtocol),
+  )];
+}
+
+function responseMessage(payload: unknown): string | undefined {
+  const payloadRecord = asRecord(payload);
+  if (!payloadRecord) return undefined;
+
+  return firstNonEmptyString(
+    payloadRecord.returnMessage,
+    payloadRecord.message,
+    payloadRecord.error,
+  );
+}
+
+export class ContrabassResourceClient {
+  readonly #requestContext: APIRequestContext;
+
+  readonly #baseHeaders: Record<string, string>;
+
+  constructor(requestContext: APIRequestContext, accessToken: string) {
+    if (!requestContext) {
+      throw new Error('[Contrabass API] API 요청 컨텍스트가 없습니다.');
+    }
+    if (accessToken.trim() === '') {
+      throw new Error('[Contrabass API] BootFactory ACCESS_TOKEN을 찾지 못했습니다.');
+    }
+
+    this.#requestContext = requestContext;
+    this.#baseHeaders = {
+      Accept: 'application/json, text/plain, */*',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    };
+  }
+
+  async #get(
+    path: string,
+    headers: Record<string, string> = {},
+  ): Promise<unknown> {
+    const response = await this.#requestContext.get(path, {
+      headers: {
+        ...this.#baseHeaders,
+        ...headers,
+      },
+    });
+    let payload: unknown;
+
+    try {
+      payload = await response.json() as unknown;
+    } catch {
+      throw new Error(
+        `[Contrabass API] JSON 응답을 읽지 못했습니다: GET ${path} (HTTP ${response.status()})`,
+      );
+    }
+
+    const message = responseMessage(payload);
+    if (!response.ok()) {
+      throw new Error(
+        `[Contrabass API] GET ${path} 요청 실패 (HTTP ${response.status()})${message ? `: ${message}` : ''}`,
+      );
+    }
+
+    const returnCode = asRecord(payload)?.returnCode;
+    if (!isSuccessfulReturnCode(returnCode)) {
+      throw new Error(
+        `[Contrabass API] GET ${path} returnCode 실패: ${String(returnCode)}${message ? ` (${message})` : ''}`,
+      );
+    }
+
+    return payload;
+  }
+
+  async listProviders(): Promise<ContrabassResourceOption[]> {
+    const payload = await this.#get(
+      '/v1/contrabass/admin/infra/provider',
+    );
+    return parseProviders(payload);
+  }
+
+  async listProjects(
+    provider: ContrabassResourceOption,
+  ): Promise<ContrabassResourceOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/provider/projects?page=0&size=${PAGE_SIZE}`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': provider.name,
+      },
+    );
+    return parseProjects(payload, provider.id);
+  }
+
+  async listImages(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<ContrabassResourceOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/compute/images?size=${PAGE_SIZE}&page=0`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': provider.name,
+        'X-Project-Id': project.id,
+        'X-Project-Name': project.name,
+      },
+    );
+    return parseImages(payload);
+  }
+
+  async listStorageBackendProtocols(
+    project: ContrabassResourceOption,
+  ): Promise<string[]> {
+    const payload = await this.#get(
+      '/v1/contrabass/admin/dashboard/compute/servers/hypervisor-storage-backend',
+      {
+        'X-Project-Id': project.id,
+      },
+    );
+    return parseStorageBackends(payload);
+  }
+}
+
+export async function readBootFactoryAccessToken(page: Page): Promise<string> {
+  const token = await page.evaluate(() => (
+    window.localStorage.getItem('BF_AT')
+  ));
+
+  if (!token) {
+    throw new Error(
+      '[Contrabass API] 로그인 후 localStorage에서 BF_AT 토큰을 찾지 못했습니다.',
+    );
+  }
+
+  return token;
+}

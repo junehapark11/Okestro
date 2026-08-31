@@ -63,18 +63,23 @@ export async function createVolumeType(
   const options = await storageBackendOptions(page);
   await expect(options.first()).toBeVisible({ timeout: 10_000 });
   const requested = TEST_ENV.storageBackendName?.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+  const availableOptions = (await options.allInnerTexts())
+    .map(option => option.trim());
+  const normalizedOptions = availableOptions
+    .map(option => option.replace(/\s+/g, ' ').toLocaleLowerCase());
   let selectedIndex = 0;
   if (requested) {
-    selectedIndex = -1;
-    for (let index = 0; index < await options.count(); index += 1) {
-      if ((await options.nth(index).innerText()).replace(/\s+/g, ' ').trim().toLocaleLowerCase() === requested) {
-        selectedIndex = index;
-        break;
-      }
+    selectedIndex = normalizedOptions.findIndex(option => option === requested);
+    if (selectedIndex === -1) {
+      selectedIndex = normalizedOptions.findIndex(option => option.includes(requested));
     }
-    if (selectedIndex === -1) selectedIndex = 0;
+    if (selectedIndex === -1) {
+      throw new Error(
+        `요청한 스토리지 백엔드 "${TEST_ENV.storageBackendName}"과 일치하는 옵션이 없습니다. 선택 가능: ${availableOptions.join(', ')}`,
+      );
+    }
   }
-  const selectedBackend = (await options.nth(selectedIndex).innerText()).trim();
+  const selectedBackend = availableOptions[selectedIndex];
   await options.nth(selectedIndex).click();
 
   await submitCreateForm(

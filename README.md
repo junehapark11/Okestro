@@ -140,6 +140,7 @@ await runStep('INT-VLA-017 | Auto Healing 확인', async () => { ... });
 | --- | --- |
 | `.ts` | 공통/보조 코드. Playwright가 테스트와 함께 불러 씀 |
 | `.spec.ts` | 실제 테스트. Playwright는 이 확장자만 테스트로 실행함 |
+| `.mts` | Node 런처가 직접 불러 쓰는 TypeScript ESM 보조 코드 |
 | `.mjs` | Node가 바로 실행하는 스크립트 (런처) |
 
 함수를 추가하거나 바꿨으면 해당 폴더 README에도 한 줄 적어 둡니다.

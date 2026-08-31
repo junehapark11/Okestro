@@ -17,6 +17,7 @@
   },
   "include": [
     "product/**/*.ts",
+    "product/**/*.mts",
     "common/**/*.ts",
     "playwright.config.ts"
   ]
