@@ -13,6 +13,8 @@ import {
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 
+const TC_TITLE = 'DELETE_PRECONDITION | 사전조건 생성 자원 UI 삭제 및 프로젝트 보존';
+
 const CLEANUP_KEYS: IdKey[] = [
   IDS_KEYS.VOLUME_GROUP_NAME,
   IDS_KEYS.VOLUME_GROUP_TYPE_NAME,
@@ -195,10 +197,10 @@ async function deletePreconditionResources(page: Page): Promise<void> {
 }
 
 test.describe('사전조건 생성 자원 UI 삭제', () => {
-  test('ids.env 자원을 의존성 역순으로 삭제하고 프로젝트는 보존', async ({ page }) => {
+  test(TC_TITLE, async ({ page }) => {
     test.setTimeout(30 * 60_000);
     await runStep(
-      'DELETE_PRECONDITION | 사전조건 생성 자원 UI 삭제 및 프로젝트 보존',
+      TC_TITLE,
       async () => {
         await deletePreconditionResources(page);
       },

@@ -76,7 +76,6 @@ async function openContrabassDashboard(
     }
 
     if (!allowStartScreenReset) throw new Error(START_SCREEN_PREREQUISITE_ERROR);
-    console.log(`[Auth] Start screen reset appeared during dashboard navigation (attempt ${attempt}/2).`);
     await configureStartScreenToContrabass(page);
   }
 
@@ -220,7 +219,6 @@ async function selectProviderAllProjects(modal: Locator, option: ProviderOption)
 /** ID / 비밀번호 / OTP 로그인 */
 export async function performLogin(page: Page, options: LoginOptions = {}): Promise<void> {
   const allowStartScreenReset = options.allowStartScreenReset ?? false;
-  console.log('[Auth] Connecting to login page...');
   try {
     await page.goto(TEST_ENV.loginUrl, { waitUntil: 'load' });
   } catch (error) {
@@ -228,13 +226,11 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
     if (!(error instanceof Error && error.message.includes('net::ERR_ABORTED') && redirectedFromLogin)) {
       throw error;
     }
-    console.log('[Auth] Login navigation was replaced by an authenticated redirect:', page.url());
   }
   // 이미 인증된 세션은 현재 시작 화면을 거치지 않고 즉시 CONTRABASS 진입을 시도한다.
   // 시작 화면 재설정 필요 여부는 openContrabassDashboard에서 확인한다.
   const currentUrl = page.url();
   if (!currentUrl.includes('/login') || await page.locator(AUTHENTICATED_UI_SELECTOR).first().isVisible().catch(() => false)) {
-    console.log('[Auth] Already authenticated on page:', currentUrl);
     await openContrabassDashboard(page, allowStartScreenReset);
     return;
   }
@@ -244,7 +240,6 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   await page.fill('input[name="username"]', TEST_ENV.username);
   await page.fill('input[name="password"]', TEST_ENV.password);
 
-  console.log('[Auth] Submitting credentials...');
   await page.click('button:has-text("Login"), button:has-text("로그인"), button[type="submit"]');
 
   const otpInput = page.locator(OTP_INPUT_SELECTOR).first();
@@ -259,23 +254,21 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   ]).catch(() => {});
 
   if (await passwordChangeText.isVisible().catch(() => false)) {
-    console.log('[Auth] Password change modal — clicking Cancel...');
     await page.locator('button:has-text("취소")').first().click();
     await expect(otpInput).toBeVisible({ timeout: 10000 });
   }
 
   if (await otpInput.isVisible().catch(() => false)) {
-    console.log('[Auth] Submitting OTP...');
     await otpInput.fill(TEST_ENV.otpCode);
     await otpInput.press('Enter');
     await page.waitForTimeout(3000);
-  } else if (
-    await mandatoryResetModal.isVisible().catch(() => false)
-    || !new URL(page.url()).pathname.includes('/login')
-  ) {
-    console.log('[Auth] OTP was not requested; continuing with the authenticated page.');
   } else {
-    throw new Error('[Auth] 로그인 후 OTP 또는 시작 화면 재설정 화면으로 전환되지 않았습니다.');
+    const authenticatedWithoutOtp =
+      await mandatoryResetModal.isVisible().catch(() => false)
+      || !new URL(page.url()).pathname.includes('/login');
+    if (!authenticatedWithoutOtp) {
+      throw new Error('[Auth] 로그인 후 OTP 또는 시작 화면 재설정 화면으로 전환되지 않았습니다.');
+    }
   }
 
   // 로그인 완료 직후 시작 화면 설정 검사 및 CONTRABASS 변경
@@ -286,7 +279,6 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
 
   // Contrabass 대시보드로 이동 보장
   await openContrabassDashboard(page, allowStartScreenReset);
-  console.log('[Auth] Logged into CONTRABASS successfully.');
 }
 
 /**
@@ -299,7 +291,6 @@ export async function configureStartScreenToContrabass(page: Page): Promise<void
   await resetModal.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
 
   if (!await resetModal.isVisible().catch(() => false)) {
-    console.log('[Auth] 필수 시작 화면 재설정 모달이 없습니다. 기존 설정을 유지합니다.');
     return;
   }
 
@@ -316,7 +307,6 @@ export async function configureStartScreenToContrabass(page: Page): Promise<void
 
   const selectedIndex = selectProviderByEnvironment(providers) ?? await promptProviderSelection(providers);
   const selectedProvider = providers[selectedIndex];
-  console.log(`[Auth] Selected provider: ${selectedProvider.label}`);
   await selectProviderAllProjects(resetModal, selectedProvider);
 
   const saveButton = resetModal.getByRole('button', { name: '저장', exact: true });
@@ -339,5 +329,4 @@ export async function configureStartScreenToContrabass(page: Page): Promise<void
     }
   }
   await expect(resetModal).toBeHidden({ timeout: 30000 });
-  console.log(`[Auth] ${selectedProvider.label}의 전체 프로젝트를 CONTRABASS 시작 화면으로 저장했습니다.`);
 }

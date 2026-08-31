@@ -169,7 +169,6 @@ function migrateFromJsonIfNeeded(): void {
     }
     if (Object.keys(data).length > 0) {
       writeIdsEnvData(data);
-      console.log('[ids.env] Migrated values from created_resources.json');
     }
   } catch {
     // ignore corrupt legacy file
@@ -183,7 +182,6 @@ export function removeIdsEnv(key: string): void {
   if (envKey in data) {
     delete data[envKey];
     writeIdsEnvData(data);
-    console.log(`[ids.env] Removed key: ${envKey}`);
   }
 }
 
@@ -192,7 +190,6 @@ export function saveIdsEnv(key: string, value: string): void {
   const data = readIdsEnvData();
   data[envKey] = String(value);
   writeIdsEnvData(data);
-  console.log(`[ids.env] ${envKey}=${value}`);
 }
 
 export function getIdsEnv(key: string): string | undefined {
