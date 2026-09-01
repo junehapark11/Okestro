@@ -504,7 +504,7 @@ print_networkpolicy_details_from_items() {
 	local egr_name egr_source egr_to egr_port egr_proto
 	ing=$(echo "$np_items" | jq -c --arg n "$ingress_name" '.[] | select(.metadata.name==$n)' 2>/dev/null)
 	if [[ -n "$ing" ]]; then
-		echo "  🔐 [Ingress Policy #1] ([AT-VLA-S03-019])"
+		echo "  🔐 [Ingress Policy #1] ([AT-VLA-S03-018])"
 		ing_name=$(echo "$ing" | jq -r '.metadata.name // empty' 2>/dev/null)
 		ing_target=$(echo "$ing" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
 		echo "   💬 Name: ${ing_name:-$ingress_name}"
@@ -520,7 +520,7 @@ print_networkpolicy_details_from_items() {
 	fi
 	egr=$(echo "$np_items" | jq -c --arg n "$egress_name" '.[] | select(.metadata.name==$n)' 2>/dev/null)
 	if [[ -n "$egr" ]]; then
-		echo "   🎀 [Egress Policy #1] ([AT-VLA-S03-021])"
+		echo "   🎀 [Egress Policy #1] ([AT-VLA-S03-020])"
 		egr_name=$(echo "$egr" | jq -r '.metadata.name // empty' 2>/dev/null)
 		egr_source=$(echo "$egr" | jq -c '.spec.podSelector.matchLabels // .spec.podSelector // {}' 2>/dev/null)
 		echo "   💬 Name: ${egr_name:-$egress_name}"

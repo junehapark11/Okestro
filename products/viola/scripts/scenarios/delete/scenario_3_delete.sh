@@ -29,16 +29,16 @@ scenario_3_network_resources_delete() {
 	# tc_title:type:name:AT:INT — 의존성 역순
 	local item
 	for item in \
-		"NetworkPolicy(Ingress) 삭제 (DELETE):NetworkPolicy(Ingress):$NETWORK_POLICY_INGRESS_NAME:AT-VLA-S03-031:INT-VLA-040" \
-		"NetworkPolicy(Egress) 삭제 (DELETE):NetworkPolicy(Egress):$NETWORK_POLICY_EGRESS_NAME:AT-VLA-S03-032:INT-VLA-041" \
-		"Ingress 삭제 (DELETE):Ingress:$INGRESS_NAME:AT-VLA-S03-028:INT-VLA-036" \
-		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_1_NAME:AT-VLA-S03-026:INT-VLA-032" \
-		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_2_NAME:AT-VLA-S03-026:INT-VLA-032" \
-		"검증용 Service(NodePort) 삭제 (DELETE):Service:$SERVICE_3_NAME:AT-VLA-S03-030:INT-VLA-039" \
-		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S03-025:INT-VLA-031" \
-		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S03-025:INT-VLA-031" \
-		"검증용 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_3_NAME:AT-VLA-S03-029:INT-VLA-039" \
-		"TLS Secret 삭제 (DELETE):Secret:$SECRET_NAME:AT-VLA-S03-027:INT-VLA-035"
+		"NetworkPolicy(Ingress) 삭제 (DELETE):NetworkPolicy(Ingress):$NETWORK_POLICY_INGRESS_NAME:AT-VLA-S03-030:INT-VLA-040" \
+		"NetworkPolicy(Egress) 삭제 (DELETE):NetworkPolicy(Egress):$NETWORK_POLICY_EGRESS_NAME:AT-VLA-S03-031:INT-VLA-041" \
+		"Ingress 삭제 (DELETE):Ingress:$INGRESS_NAME:AT-VLA-S03-027:INT-VLA-036" \
+		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_1_NAME:AT-VLA-S03-025:INT-VLA-032" \
+		"nginx Service(NodePort) 삭제 (DELETE):Service:$SERVICE_2_NAME:AT-VLA-S03-025:INT-VLA-032" \
+		"검증용 Service(NodePort) 삭제 (DELETE):Service:$SERVICE_3_NAME:AT-VLA-S03-029:INT-VLA-039" \
+		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S03-024:INT-VLA-031" \
+		"nginx Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S03-024:INT-VLA-031" \
+		"검증용 Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_3_NAME:AT-VLA-S03-028:INT-VLA-039" \
+		"TLS Secret 삭제 (DELETE):Secret:$SECRET_NAME:AT-VLA-S03-026:INT-VLA-035"
 	do
 		local tc_title resource_type resource_name at_id int_id
 		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"

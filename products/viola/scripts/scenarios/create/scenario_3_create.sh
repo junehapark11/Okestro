@@ -452,8 +452,8 @@ _s3_finalize_np_list_step() {
 	local step_name="$1" ok="$2" http_code="$3" err_msg="$4"
 	local ts pass19 pass21
 	ts=$(_s3_ts)
-	pass19="6-3. [AT-VLA-S03-019] NetworkPolicy 목록 확인 (GET)"
-	pass21="6-3. [AT-VLA-S03-021] NetworkPolicy 목록 확인 (GET)"
+	pass19="6-3. [AT-VLA-S03-018] NetworkPolicy 목록 확인 (GET)"
+	pass21="6-3. [AT-VLA-S03-020] NetworkPolicy 목록 확인 (GET)"
 	if [[ "$ok" == true ]]; then
 		_s3_record_step_only "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
 		vl_log_step_pass "$pass19"
@@ -765,22 +765,22 @@ scenario_3_network_resources_create() {
 
 	# 5. Deployment/Service 추가 생성 (NetworkPolicy 테스트용)
 	vl_log_phase_header "5.(INT-VLA-039) NetworkPolicy 테스트를 위한 Deployment, Network 추가 생성"
-	if _s3_do_post "5-1. [AT-VLA-S03-013] Deployment 생성 3 (POST)" "$post_deploy_ep" \
+	if _s3_do_post "5-1. [AT-VLA-S03-012] Deployment 생성 3 (POST)" "$post_deploy_ep" \
 		"$TEMPLATE_DIR/deployment3.json" "DEPLOYMENT_3" "$DEPLOYMENT_3_NAME"; then dep3_post=true
 	else dep3_fail_code="$S3_LAST_FAIL_CODE"; fi
 	echo ""
-	if _s3_do_get_verify "5-2. [AT-VLA-S03-014] Deployment 확인 (GET)" \
+	if _s3_do_get_verify "5-2. [AT-VLA-S03-013] Deployment 확인 (GET)" \
 		"/namespaces/$NAMESPACE/deployments/$DEPLOYMENT_3_NAME" "_s3_verify_deploy3_from_body"; then dep3_get=true; fi
 	echo ""
-	if _s3_do_get_verify "5-3. [AT-VLA-S03-015] Deployment 파드 확인 (GET)" \
+	if _s3_do_get_verify "5-3. [AT-VLA-S03-014] Deployment 파드 확인 (GET)" \
 		"/multi-cluster/pods" "_s3_verify_dep3_pod" "Deployment 3 파드 확인 실패" 10 \
 		"Pod가 Running 상태가 될 때까지 최대 10초 대기 중..."; then pod3_ok=true; fi
 	echo ""
-	if _s3_do_service_post "5-4. [AT-VLA-S03-016] Service(NodePort) 생성 3 (POST)" \
+	if _s3_do_service_post "5-4. [AT-VLA-S03-015] Service(NodePort) 생성 3 (POST)" \
 		"$TEMPLATE_DIR/service3.json" "SERVICE_3" "$SERVICE_3_NAME" "NODE_PORT_3"; then svc3_post=true
 	else svc3_fail_code="$S3_LAST_FAIL_CODE"; fi
 	echo ""
-	if _s3_do_get_verify "5-5. [AT-VLA-S03-017] Service 확인 (GET)" \
+	if _s3_do_get_verify "5-5. [AT-VLA-S03-016] Service 확인 (GET)" \
 		"/namespaces/$NAMESPACE/services/$SERVICE_3_NAME" "_s3_verify_service3_from_body"; then svc3_get=true; fi
 	echo ""
 	[[ "$dep3_post" == true && "$dep3_get" == true && "$pod3_ok" == true \
@@ -790,16 +790,16 @@ scenario_3_network_resources_create() {
 
 	# 6. NetworkPolicy 생성 및 목록 확인
 	vl_log_phase_header "6.(INT-VLA-040, INT-VLA-041) NetworkPolicy 생성 - Ingress, Egress 생성"
-	if _s3_do_post "6-1. [AT-VLA-S03-018] NetworkPolicy 생성 - Ingress 생성 (POST)" "$post_np_ep" \
+	if _s3_do_post "6-1. [AT-VLA-S03-017] NetworkPolicy 생성 - Ingress 생성 (POST)" "$post_np_ep" \
 		"$TEMPLATE_DIR/networkpolicy_ingress.json" "NETWORK_POLICY_INGRESS" "$NETWORK_POLICY_INGRESS_NAME"; then np_ing_post=true
 	else np_ing_fail_code="$S3_LAST_FAIL_CODE"; fi
 	echo ""
-	if _s3_do_post "6-2. [AT-VLA-S03-020] NetworkPolicy 생성 - Egress 생성 (POST)" "$post_np_ep" \
+	if _s3_do_post "6-2. [AT-VLA-S03-019] NetworkPolicy 생성 - Egress 생성 (POST)" "$post_np_ep" \
 		"$TEMPLATE_DIR/networkpolicy_egress.json" "NETWORK_POLICY_EGRESS" "$NETWORK_POLICY_EGRESS_NAME"; then np_egr_post=true
 	else np_egr_fail_code="$S3_LAST_FAIL_CODE"; fi
 	echo ""
 	((step_count++))
-	local step_np_get="6-3. [AT-VLA-S03-019] [AT-VLA-S03-021] NetworkPolicy 목록 확인 (GET)"
+	local step_np_get="6-3. [AT-VLA-S03-018] [AT-VLA-S03-020] NetworkPolicy 목록 확인 (GET)"
 	vl_log_step_begin "$step_np_get"
 	_s3_api_get "/namespaces/$NAMESPACE/networkpolicies" "$step_np_get"
 	if api_response_body_success "$S3_GET_BODY" && _s3_verify_networkpolicies "$S3_GET_BODY"; then

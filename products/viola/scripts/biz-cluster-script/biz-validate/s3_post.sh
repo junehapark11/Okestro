@@ -232,45 +232,6 @@ else
   print_and_check_title "Ingress(NodePort HTTP) 통신" "$TITLE_HTTP" "$TITLE_EXPECT"
   echo "✅ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : PASS"
   viola_tc_report_append_post "AT-VLA-S03-011" "PASS" ""
-
-  # 443 포트의 ingress-nginx-controller NodePort로 HTTPS 확인
-  ui_divider light
-  echo -e "\n📋 3. (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2"
-  echo "   - URL(HTTPS): https://$INGRESS_HOST:$HTTPS_NODEPORT"
-  echo "   - Warning : Curl https 확인 시, NodePort의 방화벽이 막혀있어 통신이 안될 수 있습니다."
-  echo "              - 통신 확인은 Bastion Host 에서 확인해주세요."
-  echo -e "              - Bastion Host 접속 > curl -k https://<cluster에 설정한 VIP> -H "Host: $INGRESS_HOST" \n"
-  echo ""
-
-  # (INT-VLA-038) / AT-VLA-S03-012 — HTTPS NodePort 검증은 Bastion 등 환경 의존으로 아래 블록에서 수행. 미수행 시에도 매트릭스에 행을 남김.
-  echo "📋 (INT-VLA-038) [AT-VLA-S03-012] Ingress HTTPS curl — 현장 포트 보안에 의해 현장 환경에서는 수행하지 않습니다. 리포트에 기록합니다."
-  viola_tc_report_append_post "AT-VLA-S03-012" "PASS" "HTTPS NodePort 검증 생략(현장 포트 보안에 의해 현장 환경에서는 수행하지 않습니다.)"
-
-  #HTTPS_NODEPORT=$( kubectl get svc ingress-nginx-controller -n ingress-nginx -o jsonpath='{.spec.ports[?(@.port==443)].nodePort}' 2>/dev/null)
-  #if [[ -n "$HTTPS_NODEPORT" ]]; then
-  #  echo "   - URL(HTTPS): https://$INGRESS_HOST:$HTTPS_NODEPORT"
-  #  echo ""
-
-  #  # hosts 주입 후 NodePort로 HTTP 확인
-  #   kubectl exec -n "$NAMESPACE" "$POD_B" -- bash -c "echo '$NODE_B_IP $INGRESS_HOST' >> /etc/hosts"
-  #  echo ">> POD_B /etc/hosts"
-  #  echo ""
-  #  
-  #   kubectl exec -n "$NAMESPACE" "$POD_B" -- cat /etc/hosts || true
-
-  #  TITLE_HTTPS=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s https://"$INGRESS_HOST":"$HTTPS_NODEPORT" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p' | tr -d '\r\n')
-  #  echo ""
-  #  print_and_check_title "Ingress HTTPS 통신" "$TITLE_HTTPS" "$TITLE_EXPECT"
-  #  echo "✅ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : PASS
-  #  viola_tc_report_append_post "AT-VLA-S03-012" "PASS" ""
-  #else
-  #  echo "❌ ingress-nginx-controller(443) NodePort 미발견"
-  #  echo "❌ (INT-VLA-038) 적용된 Ingress 테스트를 위한 curl 명령 실행 2 : FAIL"
-  #  viola_tc_report_append_post "AT-VLA-S03-012" "FAIL" "ingress 통신 실패"
-  #  echo ""
-  #  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-  #  exit 1
-  #fi
 fi
 
 ui_divider light
@@ -290,13 +251,13 @@ echo ""
 if [[ "$TITLE_C_TO_B" != "$TITLE_EXPECT" || "$TITLE_C_TO_A" != "$TITLE_EXPECT" ]]; then
   echo "❌ C → (A,B) 통신 FAIL (A='$TITLE_C_TO_A', B='$TITLE_C_TO_B')"
   echo "❌ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "C → (A,B) 통신 실패"
+  viola_tc_report_append_post "AT-VLA-S03-021" "FAIL" "C → (A,B) 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
 echo "✅ C → (A,B) 통신 PASS"
 echo "✅ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-022" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S03-021" "PASS" ""
 
 ui_divider light
 echo -e "\n - (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
@@ -314,7 +275,7 @@ echo ""
 if [[ "$TITLE_A_TO_B" != "$TITLE_EXPECT" ]]; then
   echo "❌ A → B 통신 FAIL: title='$TITLE_A_TO_B'"
   echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "A → B 통신 실패"
+  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "A → B 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
@@ -323,13 +284,13 @@ if [[ -n "$TITLE_A_TO_C" ]]; then
   echo "내용:"
   echo "$RESP_A_TO_C"
   echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "A → C 차단 실패"
+  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "A → C 차단 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
 echo "✅ A → B 허용 및 A → C 차단 PASS"
 echo "✅ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-023" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S03-022" "PASS" ""
 
 ui_divider light
 echo -e "\n - (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
@@ -347,7 +308,7 @@ echo ""
 if [[ "$TITLE_B_TO_C" != "$TITLE_EXPECT" ]]; then
   echo "❌ B → C 통신 FAIL: title='$TITLE_B_TO_C'"
   echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-024" "FAIL" "B → C 통신 실패"
+  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "B → C 통신 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
@@ -355,13 +316,13 @@ if [[ -n "$TITLE_B_TO_A" ]]; then
   echo "❌ B → A 차단 FAIL: 응답 존재"
   echo "내용:"; echo "$RESP_B_TO_A"
   echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-024" "FAIL" "B → A 차단 실패"
+  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "B → A 차단 실패"
   echo ""
   echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
 fi
 echo "✅ B → C 허용 및 B → A 차단 PASS"
 echo "✅ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-024" "PASS" ""
+viola_tc_report_append_post "AT-VLA-S03-023" "PASS" ""
 
 ui_divider light
 
