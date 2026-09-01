@@ -759,17 +759,13 @@ async function configureContrabassFromApi(
           selections.image = image;
           delete selections.storageProtocol;
 
-          const storageProtocols = await resourceClient
-            .listStorageBackendProtocols(project);
-          const storageProtocolOptions = storageProtocols.map(protocol => ({
-            id: protocol,
-            name: protocol,
-          }));
+          const storageBackendOptions = await resourceClient
+            .listStorageBackends(project);
 
           storageProtocolLoop: while (true) {
             const selectedStorageProtocol = await selectContrabassApiResource(
               input,
-              storageProtocolOptions,
+              storageBackendOptions,
               {
                 title: '스토리지 백엔드 프로토콜',
                 backLabel: '이미지 선택으로 돌아가기',
@@ -807,7 +803,7 @@ async function configureContrabassFromApi(
               TEST_PROVIDER_NAME: provider.name,
               TEST_PROJECT_NAME: project.name,
               TEST_IMAGE_NAME: image.name,
-              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.name,
+              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
             };
           }
         }

@@ -169,53 +169,31 @@ function storageBackendItems(payload: unknown): unknown[] {
   return asArray(payload);
 }
 
-function normalizeLegacyStorageProtocol(poolName: string): string {
-  const normalizedName = poolName.trim();
-
-  if (/(?:^|[^a-z0-9])ceph(?:[^a-z0-9]|$)/i.test(normalizedName)) {
-    return 'ceph';
-  }
-
-  return normalizedName;
-}
-
-export function parseStorageBackends(payload: unknown): string[] {
-  const dataItems = storageBackendItems(payload);
-  const explicitProtocols = dataItems.flatMap(item => {
+export function parseStorageBackends(
+  payload: unknown,
+): ContrabassResourceOption[] {
+  return storageBackendItems(payload).flatMap(item => {
     const itemRecord = asRecord(item);
     if (!itemRecord) return [];
 
-    return [
+    const capabilities = asRecord(itemRecord.capabilities);
+    const protocol = firstNonEmptyString(
+      capabilities?.storageProtocol,
       itemRecord.storageProtocol,
-      itemRecord.protocol,
-      ...asArray(itemRecord.storageProtocols),
-      ...asArray(itemRecord.pools).flatMap(pool => {
-        const poolRecord = asRecord(pool);
-        return [
-          poolRecord?.storageProtocol,
-          poolRecord?.protocol,
-        ];
-      }),
-    ];
-  }).filter((value): value is string => (
-    typeof value === 'string' && value.trim() !== ''
-  ));
+    );
+    if (!protocol) return [];
 
-  if (explicitProtocols.length > 0) {
-    return [...new Set(
-      explicitProtocols.map(protocol => protocol.trim()),
-    )];
-  }
-
-  const legacyPoolNames = dataItems.flatMap(item => (
-    asArray(asRecord(item)?.pools).map(pool => asRecord(pool)?.name)
-  )).filter((value): value is string => (
-    typeof value === 'string' && value.trim() !== ''
-  ));
-
-  return [...new Set(
-    legacyPoolNames.map(normalizeLegacyStorageProtocol),
-  )];
+    const volumeBackendName = firstNonEmptyString(
+      capabilities?.volumeBackendName,
+      itemRecord.volumeBackendName,
+    );
+    return [{
+      id: volumeBackendName ?? protocol,
+      name: volumeBackendName
+        ? `${protocol} : ${volumeBackendName}`
+        : protocol,
+    }];
+  });
 }
 
 function responseMessage(payload: unknown): string | undefined {
@@ -325,15 +303,14 @@ export class ContrabassResourceClient {
     return parseImages(payload);
   }
 
-  async listStorageBackendProtocols(
+  async listStorageBackends(
     project: ContrabassResourceOption,
-  ): Promise<string[]> {
+  ): Promise<ContrabassResourceOption[]> {
     const payload = await this.#get(
-      '/v1/contrabass/admin/dashboard/compute/servers/hypervisor-storage-backend',
+      `/v1/contrabass/admin/block-storage/storage-back-end?size=${PAGE_SIZE}&page=0`,
       {
         'X-Project-Id': project.id,
       },
-      180_000,
     );
     return parseStorageBackends(payload);
   }
