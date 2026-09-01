@@ -48,6 +48,7 @@ export function printSelectMenu(
     showDivider = true,
     backLabel,
     backPosition = 'bottom',
+    letterChoices = [],
   } = {},
 ) {
   if (showDivider) {
@@ -63,6 +64,13 @@ export function printSelectMenu(
   choices.forEach((choice, index) => {
     stdout.write(`[${index + 1}] ${choice}\n`);
   });
+
+  if (letterChoices.length > 0) {
+    stdout.write('\n');
+    for (const item of letterChoices) {
+      stdout.write(`[${item.key}] ${item.label}\n`);
+    }
+  }
 
   if (backLabel && backPosition !== 'top') {
     stdout.write(`\n[0] ${backLabel}\n`);

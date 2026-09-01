@@ -24,6 +24,7 @@ import {
   expectHpaScaleStatusTrue,
   openNotification,
   selectDashboardClusterOrScroll,
+  selectDashboardNamespace,
 } from '../viola-common/s4-s5';
 
 test.use({
@@ -210,6 +211,8 @@ test(
           '대시보드',
         );
         await selectDashboardClusterOrScroll(page);
+        await selectDashboardNamespace(page);
+        await page.waitForTimeout(5_000);  //그래프 로딩을 위한 5초 대기
         await captureStep(
           page,
           testInfo,
@@ -235,10 +238,7 @@ test(
         );
 
         await searchByKeyword(page, getNamespace());
-        await clickTableName(
-          page,
-          getNamespace(),
-        );
+        await clickTableName( page,getNamespace(), );
 
         await captureStep(
           page,

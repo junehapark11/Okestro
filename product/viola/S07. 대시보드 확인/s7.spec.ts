@@ -10,6 +10,7 @@ import {
 
 import {
   selectDashboardClusterOrScroll,
+  selectDashboardNamespace,
 } from '../viola-common/s4-s5';
 
 test.use({
@@ -33,7 +34,7 @@ test(
           '멀티클러스터 대시보드',
         );
 
-        await page.waitForTimeout(10_000);
+        await page.waitForTimeout(20_000);  //그래프 로딩을 위한 20초 대기
         await captureStep(
           page,
           testInfo,

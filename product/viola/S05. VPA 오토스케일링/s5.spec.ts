@@ -24,6 +24,7 @@ import {
   expectRecommendationProvidedTrue,
   scrollYamlEditor,
   selectDashboardClusterOrScroll,
+  selectDashboardNamespace,
 } from '../viola-common/s4-s5';
 
 test.use({
@@ -160,6 +161,7 @@ test(
 
         await openMenuGroup( page,'대시보드', );
         await selectDashboardClusterOrScroll(page);
+        await selectDashboardNamespace(page);
         await page.waitForTimeout(5_000);  //그래프 로딩을 위한 5초 대기
 
         await captureStep( page, testInfo, '60-dashboard-metric-auto',);
@@ -238,6 +240,7 @@ test(
 
         await openMenuGroup( page,'대시보드', );
         await selectDashboardClusterOrScroll(page);
+        await selectDashboardNamespace(page);
         await page.waitForTimeout(5_000);  //그래프 로딩을 위한 5초 대기
 
         await captureStep( page, testInfo, '65-dashboard-metric',);

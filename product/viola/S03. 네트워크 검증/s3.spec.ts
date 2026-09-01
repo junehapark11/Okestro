@@ -9,16 +9,10 @@ import {
   clickTableName,
   searchByKeyword,
   openMenuGroup,
-  reloadPage,
   runStep,
 } from '../../../common/utils/actions';
 
 import {
-  deleteTableRowsByNamespace,
-  downloadPodLog,
-  expectStatusCountMatchesTotal,
-  expectTableNameCount,
-  expectVolumeBound,
   runPodTerminalCommand,
   scrollPodTerminalToTop,
 } from '../viola-common/utils';

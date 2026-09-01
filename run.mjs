@@ -461,6 +461,14 @@ async function select(
       return options.defaultChoice;
     }
 
+    const letterChoice = options.letterChoices?.find(
+      item => item.key.toLowerCase() === command,
+    );
+
+    if (letterChoice) {
+      return letterChoice.value ?? letterChoice.label;
+    }
+
     const choice = choices[Number(answer) - 1];
 
     if (choice) {
@@ -1482,11 +1490,18 @@ try {
           while (true) {
             const scenario = await select(
               input,
-              ['전체', ...scenarios],
+              scenarios,
               {
                 showDivider: false,
                 backLabel: '이전 메뉴로 돌아가기',
                 backPosition: 'top',
+                letterChoices: [
+                  {
+                    key: 'a',
+                    label: '전체 시나리오 실행',
+                    value: '전체',
+                  },
+                ],
                 redraw: () => {
                   showTitle();
                   stdout.write(

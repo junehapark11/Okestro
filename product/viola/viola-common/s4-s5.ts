@@ -8,6 +8,10 @@ import {
   globToRegExp,
 } from '../../../common/utils/actions';
 
+import {
+  getNamespace,
+} from './utils';
+
 const HPA_TRUE_TYPES = [
   'AbleToScale',
   'ScalingActive',
@@ -257,6 +261,99 @@ export async function selectDashboardClusterOrScroll(
   ).toHaveAttribute(
     'aria-selected',
     'true',
+    {
+      timeout: UI_TIMEOUT,
+    },
+  );
+}
+
+/*
+ * 대시보드 네임스페이스별 리소스 현황에서
+ * .env NAMESPACE 값을 드롭다운으로 선택합니다.
+ */
+export async function selectDashboardNamespace(
+  page: Page,
+  namespace = getNamespace(),
+) {
+  const section = page
+    .locator('.section-wrap.namespace')
+    .first();
+
+  await expect(
+    section,
+    '네임스페이스별 리소스 현황 영역이 보이지 않습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await section.scrollIntoViewIfNeeded();
+
+  const select = section
+    .locator('.ant-select')
+    .first();
+  const selected = select
+    .locator('.ant-select-selection-item')
+    .first();
+
+  await expect(
+    select,
+    '네임스페이스 드롭다운이 보이지 않습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const current = (
+    (await selected.getAttribute('title'))
+    ?? (await selected.textContent())
+    ?? ''
+  ).trim();
+
+  if (current === namespace) {
+    return;
+  }
+
+  await select
+    .locator('.ant-select-selector')
+    .click();
+
+  const dropdown = page
+    .locator(
+      '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
+    )
+    .last();
+
+  await expect(
+    dropdown,
+    '네임스페이스 드롭다운이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const option = dropdown
+    .locator('.ant-select-item-option')
+    .filter({
+      has: page.getByText(
+        namespace,
+        {
+          exact: true,
+        },
+      ),
+    })
+    .first();
+
+  await expect(
+    option,
+    `네임스페이스 "${namespace}" 옵션이 보이지 않습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await option.click();
+
+  await expect(
+    selected,
+    `네임스페이스 "${namespace}"가 선택되지 않았습니다`,
+  ).toHaveAttribute(
+    'title',
+    namespace,
     {
       timeout: UI_TIMEOUT,
     },
