@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { selectLanguage } from '../../../common/utils/actions';
 import { TEST_ENV } from './env';
-import { isSuccessfulReturnCode } from './api-response.mjs';
+import { isSuccessfulReturnCode } from './api-response';
 import { waitForContrabassReady } from '../utils';
 
 const OTP_INPUT_SELECTOR =

@@ -13,7 +13,7 @@ import {
   captureStep,
   searchByKeyword,
 } from '../../common/utils/actions';
-import { isSuccessfulReturnCode } from './support/api-response.mjs';
+import { isSuccessfulReturnCode } from './support/api-response';
 import {
   IDS_KEYS,
   saveIdsEnv,
