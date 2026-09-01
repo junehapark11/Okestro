@@ -253,12 +253,14 @@ export class ContrabassResourceClient {
   async #get(
     path: string,
     headers: Record<string, string> = {},
+    timeout = 30_000,
   ): Promise<unknown> {
     const response = await this.#requestContext.get(path, {
       headers: {
         ...this.#baseHeaders,
         ...headers,
       },
+      timeout,
     });
     let payload: unknown;
 
@@ -331,6 +333,7 @@ export class ContrabassResourceClient {
       {
         'X-Project-Id': project.id,
       },
+      180_000,
     );
     return parseStorageBackends(payload);
   }
