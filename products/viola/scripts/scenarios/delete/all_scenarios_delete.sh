@@ -186,6 +186,8 @@ run_all_scenarios_delete() {
     local -a priority_5=()  # PVC, PV
     local -a priority_6=()  # StorageClass
     local -a priority_7=()  # Job
+    local -a priority_7b=() # Backup 파일 (스케줄보다 먼저 — S1 delete와 동일)
+    local -a priority_7c=() # BackupSchedule
     local -a priority_8=()  # 나머지 (Pod 등)
     local -a priority_9=()  # Namespace (가장 마지막)
     
@@ -213,6 +215,12 @@ run_all_scenarios_delete() {
             "Job")
                 priority_7+=("$resource_info")
                 ;;
+            "Backup")
+                priority_7b+=("$resource_info")
+                ;;
+            "BackupSchedule")
+                priority_7c+=("$resource_info")
+                ;;
             "Namespace")
                 priority_9+=("$resource_info")
                 ;;
@@ -223,7 +231,7 @@ run_all_scenarios_delete() {
     done
     
     # 우선순위에 따라 병합 (시나리오 9 삭제 순서와 동일, Namespace는 가장 마지막)
-    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_8[@]}" "${priority_9[@]}")
+    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_7b[@]}" "${priority_7c[@]}" "${priority_8[@]}" "${priority_9[@]}")
 
     # 리소스 삭제 실행
     echo ""

@@ -120,9 +120,9 @@ vl_menu_print_manual_scenarios_list_block() {
 # 수동 시나리오 안내 (메인 메뉴)
 vl_menu_print_manual_scenarios_notice() {
 	local _n
-	echo -e "${YELLOW:-}⚠️ 수동 수행 시나리오${NC:-} ${LIGHT_GRAY:-}(UI 확인)${NC:-}"
+	echo -e "  --${YELLOW:-}⚠️ 수동 수행 시나리오${NC:-} ${LIGHT_GRAY:-}(UI 확인)${NC:-}--"
 	for _n in "${VL_MENU_MANUAL_SCENARIOS[@]}"; do
-		echo "  $(vl_menu_manual_scenario_label "$_n")"
+		echo "    $(vl_menu_manual_scenario_label "$_n")"
 	done
 }
 

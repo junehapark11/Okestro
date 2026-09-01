@@ -24,7 +24,10 @@ delete_backup_multi_cluster() {
 
     local body_json=""
     if [[ "$use_schedule_restore" == "true" || "$use_schedule_restore" == "1" ]]; then
-        body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" SCHEDULE_BACKUP_RESTORE_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
+        body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" \
+            S1_SCHEDULE_BACKUP_FILE_NAME="$backup_name" \
+            SCHEDULE_BACKUP_RESTORE_NAME="$backup_name" \
+            USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
             envsubst < "$S1_BACKUP_TEMPLATE_DIR/schedule_backup_delete_backup.json")
     else
         body_json=$(X_PROVIDER_ID="$X_PROVIDER_ID" BACKUP_NAME="$backup_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
