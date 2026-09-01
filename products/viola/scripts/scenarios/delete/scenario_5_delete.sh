@@ -29,27 +29,27 @@ scenario_5_vpa_autoscaling_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids 5; then
+	_s5_delete_one_run() {
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+		local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
+		for item in \
+			"VPA mode 설정 - Auto - VPA 리소스 삭제 (DELETE):VerticalPodAutoscaler:${VPA_AUTO_NAME:-}:AT-VLA-S05-026:INT-VLA-057:delete_vpa_multi_cluster" \
+			"VPA mode 설정 - Initial 삭제 (DELETE):VerticalPodAutoscaler:${VPA_INITIAL_NAME:-}:AT-VLA-S05-027:INT-VLA-066:delete_vpa_multi_cluster" \
+			"VPA mode 설정 - Off 삭제 (DELETE):VerticalPodAutoscaler:${VPA_OFF_NAME:-}:AT-VLA-S05-029:INT-VLA-071:delete_vpa_multi_cluster" \
+			"VPA mode 설정 - Auto - Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_AUTO_NAME:-}:AT-VLA-S05-025:INT-VLA-056" \
+			"VPA mode 설정 - Initial - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_INITIAL_NAME:-}:AT-VLA-S05-028:INT-VLA-067" \
+			"VPA mode 설정 - Off - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_OFF_NAME:-}:AT-VLA-S05-030:INT-VLA-072"
+		do
+			IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
+			((phase_num++))
+			vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
+		done
+	}
+	if ! viola_ids_each_delete_run 5 _s5_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
-
-	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-	local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
-	# tc_title:type:name:AT:INT[:custom_fn] — 의존성 역순 (VPA → Deployment)
-	for item in \
-		"VPA mode 설정 - Auto - VPA 리소스 삭제 (DELETE):VerticalPodAutoscaler:${VPA_AUTO_NAME:-}:AT-VLA-S05-026:INT-VLA-057:delete_vpa_multi_cluster" \
-		"VPA mode 설정 - Initial 삭제 (DELETE):VerticalPodAutoscaler:${VPA_INITIAL_NAME:-}:AT-VLA-S05-027:INT-VLA-066:delete_vpa_multi_cluster" \
-		"VPA mode 설정 - Off 삭제 (DELETE):VerticalPodAutoscaler:${VPA_OFF_NAME:-}:AT-VLA-S05-029:INT-VLA-071:delete_vpa_multi_cluster" \
-		"VPA mode 설정 - Auto - Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_AUTO_NAME:-}:AT-VLA-S05-025:INT-VLA-056" \
-		"VPA mode 설정 - Initial - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_INITIAL_NAME:-}:AT-VLA-S05-028:INT-VLA-067" \
-		"VPA mode 설정 - Off - VPA와 연결될 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_OFF_NAME:-}:AT-VLA-S05-030:INT-VLA-072"
-	do
-		IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
-		((phase_num++))
-		vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
-	done
 
 	local duration _success=0
 	duration=$(end_scenario_timer "$scenario_name")

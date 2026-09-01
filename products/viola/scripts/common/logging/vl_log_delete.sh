@@ -83,6 +83,136 @@ vl_log_delete_delete_fail() {
 	fi
 }
 
+# -----------------------------------------------------------------------------
+# GET → DELETE → 확인 GET (없음) — 개별·all delete 공통
+# 없음: HTTP 404가 아니어도 .success != true / Resource not found 이면 삭제된 것으로 본다.
+# -----------------------------------------------------------------------------
+
+vl_delete_quiet_get() {
+	local endpoint="$1" label="${2:-GET}"
+	local resp saved_quiet="${VL_API_PRINT_QUIET:-}"
+	VL_API_PRINT_QUIET=1
+	resp=$(api_get_with_status "$endpoint" "$label")
+	parse_api_response "$resp"
+	if [[ -n "$saved_quiet" ]]; then
+		VL_API_PRINT_QUIET="$saved_quiet"
+	else
+		unset VL_API_PRINT_QUIET
+	fi
+	VL_DELETE_GET_HTTP="$API_PARSE_HTTP_CODE"
+	VL_DELETE_GET_BODY="$API_PARSE_RESPONSE_BODY"
+}
+
+# 0=없음(삭제됨), 1=아직 조회됨
+vl_delete_is_gone() {
+	local http="${1:-}" body="${2:-}"
+	local msg=""
+	if declare -f api_response_body_success >/dev/null 2>&1 \
+		&& api_response_body_success "$body"; then
+		return 1
+	fi
+	msg=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
+	if [[ "$http" =~ ^(200|201|202)$ && -z "$msg" ]]; then
+		# success 필드 없는 200 — 남아 있는 것으로 간주
+		return 1
+	fi
+	return 0
+}
+
+vl_delete_verify_max_sec() {
+	local resource_type="${1:-}"
+	case "$resource_type" in
+		PVC|PV|Namespace)
+			echo "${VL_DELETE_VERIFY_SLOW_SEC:-45}"
+			;;
+		Deployment|Pod|Job|StatefulSet|DaemonSet)
+			echo "${VL_DELETE_VERIFY_WORKLOAD_SEC:-30}"
+			;;
+		*)
+			echo "${VL_DELETE_VERIFY_SEC:-15}"
+			;;
+	esac
+}
+
+vl_delete_print_get_block() {
+	local kind="${1:-}" http="${2:-}" body="${3:-}" name="${4:-}"
+	local title="📄 GET 결과"
+	local success="" result_code="" message=""
+	[[ "$kind" == "verify" ]] && title="📄 GET 결과 (삭제 확인)"
+
+	if command -v jq >/dev/null 2>&1 && [[ -n "$body" ]] && echo "$body" | jq -e . >/dev/null 2>&1; then
+		success=$(echo "$body" | jq -r '.success // empty' 2>/dev/null)
+		result_code=$(echo "$body" | jq -r '.resultCode // empty' 2>/dev/null)
+		message=$(echo "$body" | jq -r '.message // empty' 2>/dev/null)
+		if [[ -z "$name" || "$name" == "null" ]]; then
+			name=$(echo "$body" | jq -r '.data.restoreName // .data.name // empty' 2>/dev/null)
+		fi
+	fi
+	[[ -z "$success" ]] && success="-"
+	[[ -z "$result_code" ]] && result_code="-"
+	[[ -z "$message" ]] && {
+		if [[ "$http" == "204" || "$http" == "404" ]]; then
+			message="리소스가 존재하지 않음"
+		else
+			message="-"
+		fi
+	}
+	[[ -z "$name" || "$name" == "null" ]] && name="-"
+
+	echo "  $title"
+	if declare -f viola_api_kv_line >/dev/null 2>&1; then
+		viola_api_kv_line "HTTP" "${http:--}"
+		viola_api_kv_line "resultCode" "$result_code"
+		viola_api_kv_line "name" "$name"
+		viola_api_kv_line "success" "$success"
+		viola_api_kv_line "message" "$message"
+	else
+		printf '     HTTP : %s\n' "${http:--}"
+		printf '     resultCode : %s\n' "$result_code"
+		printf '     name : %s\n' "$name"
+		printf '     success : %s\n' "$success"
+		printf '     message : %s\n' "$message"
+	fi
+	echo ""
+}
+
+# DELETE 이후 같은 GET 경로로 폴링. 0=없음 확인, 1=아직 남음. 엔드포인트 없으면 생략(0).
+vl_delete_verify_gone() {
+	local endpoint="$1" resource_type="${2:-}" resource_name="${3:-}"
+	local max_sec interval elapsed=0
+
+	[[ -n "$endpoint" ]] || return 0
+	max_sec="$(vl_delete_verify_max_sec "$resource_type")"
+	interval="${VL_DELETE_VERIFY_INTERVAL:-3}"
+	[[ "$interval" =~ ^[0-9]+$ && "$interval" -gt 0 ]] || interval=3
+	[[ "$max_sec" =~ ^[0-9]+$ ]] || max_sec=15
+
+	if declare -f vl_log_wait >/dev/null 2>&1; then
+		vl_log_wait "삭제 확인 GET (최대 ${max_sec}초)"
+	else
+		echo "  ⏳ 삭제 확인 GET 대기 중... (최대 ${max_sec}초)"
+	fi
+
+	while true; do
+		vl_delete_quiet_get "$endpoint" "삭제 확인 GET"
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		if vl_delete_is_gone "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY"; then
+			echo ""
+			vl_delete_print_get_block "verify" "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY" "$resource_name"
+			return 0
+		fi
+		if (( elapsed >= max_sec )); then
+			echo ""
+			vl_delete_print_get_block "verify" "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY" "$resource_name"
+			echo "  ⚠️ 삭제 요청은 성공했으나 리소스가 아직 조회됩니다."
+			echo ""
+			return 1
+		fi
+		sleep "$interval"
+		elapsed=$((elapsed + interval))
+	done
+}
+
 # S9/S11 등 — 단일 display 로 GET(선택) + DELETE (combined step)
 # $9 missing_ok: true 이면 GET 존재 확인 실패 시 이미 삭제된 것으로 PASS
 vl_log_delete_resource_step() {
@@ -121,9 +251,17 @@ vl_log_delete_resource_step() {
 
 	if [[ "$exists" == true ]]; then
 		if call_api_delete_with_parsing "$endpoint" "$display" "$name" "$body_optional"; then
-			record_step_result "$display" "true" "$(end_step_timer "$display")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
-			[[ "$quiet" != "true" ]] && vl_log_delete_delete_ok "$display" "$type" "$name"
-			((success_count++))
+			if [[ -n "$endpoint" ]] && ! vl_delete_verify_gone "$endpoint" "$type" "$name"; then
+				record_failure "$display" "${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨"
+				record_step_result "$display" "false" "$(end_step_timer "$display")" \
+					"${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+				[[ "$quiet" != "true" ]] && vl_log_delete_delete_fail "$display" "$type" "$name"
+				((failure_count++))
+			else
+				record_step_result "$display" "true" "$(end_step_timer "$display")" "$LAST_HTTP_CODE" "" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+				[[ "$quiet" != "true" ]] && vl_log_delete_delete_ok "$display" "$type" "$name"
+				((success_count++))
+			fi
 		else
 			record_failure "$display" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
 			record_step_result "$display" "false" "$(end_step_timer "$display")" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE" "$(date '+%Y-%m-%d %H:%M:%S.%3N')"
@@ -173,18 +311,16 @@ vl_log_delete_tc_fail() {
 	vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
 }
 
-# GET(무음) → DELETE. 결과: PASS/FAIL/SKIP | INT | AT | 제목
-# $7=커스텀 삭제 함수(name, step). 엔드포인트가 없으면 GET 생략(백업 등).
+# GET → DELETE → 확인 GET. 결과: PASS/FAIL/SKIP | INT | AT | 제목
+# $7=커스텀 삭제 함수(name, step). 엔드포인트가 없으면 GET/확인 GET 생략(백업 등).
 # $8=GET 엔드포인트 오버라이드 (카탈로그 등)
 vl_log_delete_tc_one() {
 	local tc_title="$1" resource_type="$2" resource_name="$3" at_id="$4" int_id="$5" phase_no="$6"
 	local custom_fn="${7:-}"
 	local api_endpoint="${8:-}"
 	local title="$tc_title"
-	# create 요약과 동일: "N. [AT-…] 제목"
 	local step_delete="${phase_no}. [${at_id}] ${title}"
-	local check_response check_http_code check_response_body ts deleted=0
-	local saved_quiet="${VL_API_PRINT_QUIET:-}"
+	local ts deleted=0
 
 	((step_count++))
 	vl_log_phase_header "${phase_no}.(${int_id}) ${title}"
@@ -206,7 +342,11 @@ vl_log_delete_tc_one() {
 	# 엔드포인트 없는 커스텀 삭제(스케줄 백업 등) — GET 없이 바로 삭제
 	if [[ -n "$custom_fn" && -z "$api_endpoint" ]]; then
 		export VL_LOG_STEP_OPEN_DONE=1
+		start_step_timer "$step_delete"
+		ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
 		if "$custom_fn" "$resource_name" "$step_delete"; then
+			record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" \
+				"${LAST_HTTP_CODE:-200}" "" "$ts"
 			((success_count++))
 			vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
 			return 0
@@ -227,19 +367,10 @@ vl_log_delete_tc_one() {
 	export VL_LOG_STEP_OPEN_DONE=1
 	start_step_timer "$step_delete"
 	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-	VL_API_PRINT_QUIET=1
-	check_response=$(api_get_with_status "$api_endpoint" "$step_delete")
-	parse_api_response "$check_response"
-	if [[ -n "$saved_quiet" ]]; then
-		VL_API_PRINT_QUIET="$saved_quiet"
-	else
-		unset VL_API_PRINT_QUIET
-	fi
-	check_http_code="$API_PARSE_HTTP_CODE"
-	check_response_body="$API_PARSE_RESPONSE_BODY"
+	vl_delete_quiet_get "$api_endpoint" "$step_delete"
+	unset VL_LOG_API_FAIL_SUMMARY_DONE
 
-	if ! api_response_body_success "$check_response_body"; then
-		unset VL_LOG_API_FAIL_SUMMARY_DONE
+	if vl_delete_is_gone "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY"; then
 		end_step_timer "$step_delete" >/dev/null || true
 		echo "  📄 확인 결과"
 		viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
@@ -250,24 +381,40 @@ vl_log_delete_tc_one() {
 		return 0
 	fi
 
-	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" "$check_http_code" "" "$ts"
+	vl_delete_print_get_block "pre" "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY" "$resource_name"
+
 	export VL_LOG_STEP_OPEN_DONE=1
 	if [[ -n "$custom_fn" ]]; then
 		"$custom_fn" "$resource_name" "$step_delete" && deleted=1
 	elif delete_single_resource "$resource_type" "$resource_name" "$step_delete"; then
 		deleted=1
 	fi
-	if [[ "$deleted" -eq 1 ]]; then
-		((success_count++))
-		vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
-		return 0
+	if [[ "$deleted" -ne 1 ]]; then
+		((failure_count++))
+		record_failure "$step_delete" "${LAST_FAILURE_HTTP_CODE:-${LAST_HTTP_CODE:-}}" \
+			"${LAST_FAILURE_MESSAGE:-삭제 실패}"
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+		return 1
 	fi
-	((failure_count++))
-	record_failure "$step_delete" "${LAST_FAILURE_HTTP_CODE:-${LAST_HTTP_CODE:-}}" \
-		"${LAST_FAILURE_MESSAGE:-삭제 실패}"
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
-	return 1
+
+	if ! vl_delete_verify_gone "$api_endpoint" "$resource_type" "$resource_name"; then
+		((failure_count++))
+		record_failure "$step_delete" "${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨"
+		record_step_result "$step_delete" "false" "$(end_step_timer "$step_delete")" \
+			"${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨" "$ts"
+		unset VL_LOG_API_FAIL_SUMMARY_DONE
+		vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+		return 1
+	fi
+
+	record_step_result "$step_delete" "true" "$(end_step_timer "$step_delete")" \
+		"${LAST_HTTP_CODE:-200}" "" "$ts"
+	((success_count++))
+	declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+		&& drop_ids_entry_for_resource "$resource_type" "$resource_name"
+	vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
+	return 0
 }
 
 # 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 TC 줄 출력

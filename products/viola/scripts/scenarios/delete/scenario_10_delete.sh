@@ -166,12 +166,6 @@ scenario_10_gpu_pod_load_delete() {
 	local scenario_name="10. GPU 사용 Pod 부하 확인 - 리소스 삭제"
 	start_scenario_common "$scenario_name" "scenario_10_delete" "delete"
 
-	if ! load_resource_ids 10; then
-		end_scenario_timer "$scenario_name" >/dev/null
-		finish_scenario_with_logging "$scenario_name" 0 1
-		return 1
-	fi
-
 	# 삭제 시나리오: CSV 리포트 없음 — 콘솔에만 TC 줄 출력 (create run TSV 갱신 안 함)
 	if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]]; then
 		export TC_REPORT_CONSOLE_ONLY=1
@@ -180,92 +174,58 @@ scenario_10_gpu_pod_load_delete() {
 		unset TC_REPORT_CONSOLE_ONLY
 	fi
 
-	scen10d_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+	_s10_delete_one_run() {
+		scen10d_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
 
-	local ns_name="${NAMESPACE_NAME:-}"
-	local pod_name="${POD_NAME:-}"
-	# ids: S10_PROVIDER → S10_PROVIDER_NAME(providerId), S10_CLUSTER_PROVIDER → 표시명
-	local cluster_name="${S10_CLUSTER_NAME:-}"
-	local provider_name="${S10_CLUSTER_PROVIDER_NAME:-${S10_PROVIDER_NAME:-}}"
+		local ns_name="${NAMESPACE_NAME:-}"
+		local pod_name="${POD_NAME:-}"
+		local cluster_name="${S10_CLUSTER_NAME:-}"
+		local provider_name="${S10_CLUSTER_PROVIDER_NAME:-${S10_PROVIDER_NAME:-}}"
 
-	# -------------------------------------------------------------------------
-	# 0. 삭제 대상 정보 확인
-	# -------------------------------------------------------------------------
-	vl_log_phase_header "0. 삭제 대상 정보 확인"
-	echo ""
-	scen10d_print_precheck_result "$cluster_name" "$provider_name" "$ns_name" "$pod_name"
-
-	# Namespace 필수. Pod만 없으면 Pod 단계 SKIP 후 Namespace 삭제 진행.
-	if [[ -z "$ns_name" ]]; then
-		echo "  ❌ 삭제 대상 정보 확인 실패"
-		scen10d_kv "message" "삭제 수행에 필요한 리소스 정보가 없습니다."
+		vl_log_phase_header "0. 삭제 대상 정보 확인"
 		echo ""
-		scen10d_abort "$scenario_name"
+		scen10d_print_precheck_result "$cluster_name" "$provider_name" "$ns_name" "$pod_name"
+
+		if [[ -z "$ns_name" ]]; then
+			echo "  ❌ 이 run 블록에 Namespace 가 없어 건너뜁니다."
+			scen10d_kv "message" "삭제 수행에 필요한 리소스 정보가 없습니다."
+			echo ""
+			return 0
+		fi
+
+		echo "  ✅ 삭제 대상 정보 확인 완료"
+		echo ""
+
+		export NAMESPACE="$ns_name"
+		export X_PROVIDER_ID="${S10_PROVIDER_NAME:-$X_PROVIDER_ID}"
+		scen10_delete_set_cluster_api_headers "${S10_PROVIDER_NAME:-}" "${S10_CLUSTER_PROVIDER_NAME:-}"
+
+		scen10d_delete_one \
+			"GPU 사용 Pod 삭제 (DELETE)" \
+			"AT-VLA-S10-010" "INT-VLA-108" "1" \
+			"Pod" "$pod_name" \
+			"/namespaces/$NAMESPACE/pods/${pod_name:-_}" || true
+
+		scen10d_delete_one \
+			"GPU 클러스터 Namespace 삭제 (DELETE)" \
+			"AT-VLA-S10-009" "INT-VLA-106" "2" \
+			"Namespace" "$NAMESPACE" \
+			"/namespaces/$NAMESPACE" || true
+	}
+	if ! viola_ids_each_delete_run 10 _s10_delete_one_run; then
+		end_scenario_timer "$scenario_name" >/dev/null
+		finish_scenario_with_logging "$scenario_name" 0 1
 		return 1
 	fi
-
-	echo "  ✅ 삭제 대상 정보 확인 완료"
-	echo ""
-
-	export NAMESPACE="$ns_name"
-	export X_PROVIDER_ID="${S10_PROVIDER_NAME:-$X_PROVIDER_ID}"
-	scen10_delete_set_cluster_api_headers "${S10_PROVIDER_NAME:-}" "${S10_CLUSTER_PROVIDER_NAME:-}"
-
-	local stage1_ok=true stage2_ok=true
-	local stage1_skipped=false stage2_skipped=false
-	local skip_before
-
-	# -------------------------------------------------------------------------
-	# 1. GPU 사용 Pod 삭제 — AT-VLA-S10-010 / INT-VLA-108
-	# -------------------------------------------------------------------------
-	skip_before=$skip_count
-	if ! scen10d_delete_one \
-		"GPU 사용 Pod 삭제 (DELETE)" \
-		"AT-VLA-S10-010" "INT-VLA-108" "1" \
-		"Pod" "$pod_name" \
-		"/namespaces/$NAMESPACE/pods/${pod_name:-_}"; then
-		stage1_ok=false
-	elif [[ "$skip_count" -gt "$skip_before" ]]; then
-		stage1_skipped=true
-	fi
-
-	# -------------------------------------------------------------------------
-	# 2. GPU 클러스터 Namespace 삭제 — AT-VLA-S10-009 / INT-VLA-106
-	# -------------------------------------------------------------------------
-	skip_before=$skip_count
-	if ! scen10d_delete_one \
-		"GPU 클러스터 Namespace 삭제 (DELETE)" \
-		"AT-VLA-S10-009" "INT-VLA-106" "2" \
-		"Namespace" "$NAMESPACE" \
-		"/namespaces/$NAMESPACE"; then
-		stage2_ok=false
-	elif [[ "$skip_count" -gt "$skip_before" ]]; then
-		stage2_skipped=true
-	fi
-
-	local total_stages=2
-	local stage_success_count=0
-	local stage_skip_count=0
-	if [[ "$stage1_skipped" == true ]]; then
-		((stage_skip_count++))
-	elif [[ "$stage1_ok" == true ]]; then
-		((stage_success_count++))
-	fi
-	if [[ "$stage2_skipped" == true ]]; then
-		((stage_skip_count++))
-	elif [[ "$stage2_ok" == true ]]; then
-		((stage_success_count++))
-	fi
-	local stage_failure_count=$((total_stages - stage_success_count - stage_skip_count))
 
 	local scenario_duration
 	scenario_duration=$(end_scenario_timer "$scenario_name")
 
-	print_scenario_result "$scenario_name" "$scenario_duration" "$total_stages" \
-		"$stage_success_count" "$stage_failure_count" "$stage_skip_count"
+	print_scenario_result "$scenario_name" "$scenario_duration" "$step_count" \
+		"$success_count" "$failure_count" "$skip_count"
 
 	local _success=0
-	[[ $stage_failure_count -eq 0 ]] && _success=1
+	[[ ${failure_count:-0} -eq 0 ]] && _success=1
 	scen10_delete_clear_cluster_api_headers
 	unset TC_REPORT_CONSOLE_ONLY
 	finish_scenario_with_logging "$scenario_name" "$_success" 1

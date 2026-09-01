@@ -29,24 +29,24 @@ scenario_4_autoscaling_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids 4; then
+	_s4_delete_one_run() {
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+		local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
+		for item in \
+			"HPA 리소스 삭제 (DELETE):HorizontalPodAutoscaler:${HPA_NAME:-}:AT-VLA-S04-011:INT-VLA-046:delete_hpa_multi_cluster" \
+			"임계치 삭제 (DELETE):CriticalPoint:${CRITICAL_POINT_NAME:-}:AT-VLA-S04-010:INT-VLA-045" \
+			"HPA 대상 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S04-012:INT-VLA-047"
+		do
+			IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
+			((phase_num++))
+			vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
+		done
+	}
+	if ! viola_ids_each_delete_run 4 _s4_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
-
-	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-	local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
-	# tc_title:type:name:AT:INT[:custom_fn] — 의존성 역순 (HPA → CriticalPoint → Deployment)
-	for item in \
-		"HPA 리소스 삭제 (DELETE):HorizontalPodAutoscaler:${HPA_NAME:-}:AT-VLA-S04-011:INT-VLA-046:delete_hpa_multi_cluster" \
-		"임계치 삭제 (DELETE):CriticalPoint:${CRITICAL_POINT_NAME:-}:AT-VLA-S04-010:INT-VLA-045" \
-		"HPA 대상 Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S04-012:INT-VLA-047"
-	do
-		IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
-		((phase_num++))
-		vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
-	done
 
 	local duration _success=0
 	duration=$(end_scenario_timer "$scenario_name")

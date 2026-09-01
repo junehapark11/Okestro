@@ -64,33 +64,34 @@ scenario_1_delete_resources() {
     unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
         TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-    if ! load_resource_ids 1; then
+    _s1_delete_one_run() {
+        vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+        local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
+        # tc_title:type:name:AT:INT[:custom_fn] — ResourceQuota 는 create+post 훅에서 이미 삭제
+        for item in \
+            "백업파일 확인 및 복원 확인 삭제 (DELETE):Backup:${S1_SCHEDULE_BACKUP_FILE_NAME:-}:AT-VLA-S01-050:INT-VLA-081:_s1d_del_backup_file" \
+            "스케줄 백업 삭제 (DELETE):BackupSchedule:${S1_SCHEDULE_BACKUP_NAME:-}:AT-VLA-S01-049:INT-VLA-080:_s1d_del_backup_schedule" \
+            "Cluster Role Binding 삭제 (DELETE):ClusterRoleBinding:${CLUSTERROLEBINDING_NAME:-}:AT-VLA-S01-048:INT-VLA-020" \
+            "Cluster Role 삭제 (DELETE):ClusterRole:${CLUSTERROLE_NAME:-}:AT-VLA-S01-047:INT-VLA-019" \
+            "Nginx Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S01-046:INT-VLA-010" \
+            "Role Binding 삭제 (DELETE):RoleBinding:${ROLEBINDING_NAME:-}:AT-VLA-S01-045:INT-VLA-008" \
+            "Role 삭제 (DELETE):Role:${ROLE_NAME:-}:AT-VLA-S01-043:INT-VLA-007" \
+            "Service Account 삭제 (DELETE):ServiceAccount:${SERVICEACCOUNT_NAME:-}:AT-VLA-S01-042:INT-VLA-006" \
+            "PVC 삭제 (DELETE):PVC:${PVC_NAME:-}:AT-VLA-S01-040:INT-VLA-003" \
+            "PV 삭제 (DELETE):PV:${PV_NAME:-}:AT-VLA-S01-041:INT-VLA-004" \
+            "Secret 삭제 (DELETE):Secret:${SECRET_NAME:-}:AT-VLA-S01-039:INT-VLA-002" \
+            "ConfigMap 삭제 (DELETE):ConfigMap:${CONFIGMAP_NAME:-}:AT-VLA-S01-038:INT-VLA-001"
+        do
+            IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
+            ((phase_num++))
+            vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
+        done
+    }
+    if ! viola_ids_each_delete_run 1 _s1_delete_one_run; then
         echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
-
-    vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-    local phase_num=0 item tc_title resource_type resource_name at_id int_id custom_fn
-    # tc_title:type:name:AT:INT[:custom_fn] — ResourceQuota 는 create+post 훅에서 이미 삭제
-    for item in \
-        "백업파일 확인 및 복원 확인 삭제 (DELETE):Backup:${S1_SCHEDULE_BACKUP_FILE_NAME:-}:AT-VLA-S01-050:INT-VLA-081:_s1d_del_backup_file" \
-        "스케줄 백업 삭제 (DELETE):BackupSchedule:${S1_SCHEDULE_BACKUP_NAME:-}:AT-VLA-S01-049:INT-VLA-080:_s1d_del_backup_schedule" \
-        "Cluster Role Binding 삭제 (DELETE):ClusterRoleBinding:${CLUSTERROLEBINDING_NAME:-}:AT-VLA-S01-048:INT-VLA-020" \
-        "Cluster Role 삭제 (DELETE):ClusterRole:${CLUSTERROLE_NAME:-}:AT-VLA-S01-047:INT-VLA-019" \
-        "Nginx Deployment 삭제 (DELETE):Deployment:${DEPLOYMENT_NAME:-}:AT-VLA-S01-046:INT-VLA-010" \
-        "Role Binding 삭제 (DELETE):RoleBinding:${ROLEBINDING_NAME:-}:AT-VLA-S01-045:INT-VLA-008" \
-        "Role 삭제 (DELETE):Role:${ROLE_NAME:-}:AT-VLA-S01-043:INT-VLA-007" \
-        "Service Account 삭제 (DELETE):ServiceAccount:${SERVICEACCOUNT_NAME:-}:AT-VLA-S01-042:INT-VLA-006" \
-        "PVC 삭제 (DELETE):PVC:${PVC_NAME:-}:AT-VLA-S01-040:INT-VLA-003" \
-        "PV 삭제 (DELETE):PV:${PV_NAME:-}:AT-VLA-S01-041:INT-VLA-004" \
-        "Secret 삭제 (DELETE):Secret:${SECRET_NAME:-}:AT-VLA-S01-039:INT-VLA-002" \
-        "ConfigMap 삭제 (DELETE):ConfigMap:${CONFIGMAP_NAME:-}:AT-VLA-S01-038:INT-VLA-001"
-    do
-        IFS=':' read -r tc_title resource_type resource_name at_id int_id custom_fn <<< "$item"
-        ((phase_num++))
-        vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num" "$custom_fn"
-    done
 
     local duration _success=0
     duration=$(end_scenario_timer "$scenario_name")

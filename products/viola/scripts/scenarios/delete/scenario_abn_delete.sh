@@ -113,15 +113,11 @@ scenario_90_abnormal_dataset_delete() {
     local scenario_name="비정상 dataset TC - 리소스 삭제"
     start_scenario_common "$scenario_name" "scenario_abn_delete" "delete"
 
-    if ! load_resource_ids abn; then
-        finish_scenario_with_logging "$scenario_name" 0 0
-        return 1
-    fi
+    _abn_delete_one_run() {
     if [[ -z "${ABN_RUN_SUFFIX:-}" ]]; then
-        echo -e "${RED}❌ ids.env 에 ABN_RUN_SUFFIX 가 없습니다. ABN create 를 먼저 실행하세요.${NC}"
+        echo -e "${YELLOW}⚠️ 이 run 블록에 ABN_RUN_SUFFIX 가 없어 건너뜁니다.${NC}"
         echo ""
-        finish_scenario_with_logging "$scenario_name" 0 0
-        return 1
+        return 0
     fi
     abn_export_resource_names "$ABN_RUN_SUFFIX"
 
@@ -211,6 +207,11 @@ scenario_90_abnormal_dataset_delete() {
     _abn_delete_tc_header "[ TC 15 (INT-VLA-ABN-032~033) — HPA 임계치 작동 ]"
     _abn_delete_hpa_step "$ABN_HPA_STARVING" "[AT-VLA-ABN-116] HPA 삭제 (DELETE)"
     _abn_delete_step "Deployment" "$ABN_DEPLOY_NO_LIMIT" "[AT-VLA-ABN-119] Deployment 삭제 (DELETE)"
+    }
+    if ! viola_ids_each_delete_run abn _abn_delete_one_run; then
+        finish_scenario_with_logging "$scenario_name" 0 0
+        return 1
+    fi
 
     local duration _success
     duration=$(end_scenario_timer "$scenario_name")

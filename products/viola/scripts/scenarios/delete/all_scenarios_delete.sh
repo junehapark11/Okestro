@@ -74,9 +74,10 @@ _all_delete_print_viola_header() {
 run_all_scenarios_delete() {
     _all_delete_print_viola_header
 
-    # 시작 시간 기록
-    local start_time=$(date +%s)
-    
+    local scenario_name="잔여 리소스 전체 삭제"
+    SCENARIO_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
+    start_scenario_timer "$scenario_name"
+
     # 로깅 시스템 초기화 (init_logging에서 이미 tee 리다이렉션 설정함)
     local _log_dir="${LOG_DELETE_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/delete}"
     [[ "$_log_dir" != /* ]] && _log_dir="$PROJECT_ROOT/$_log_dir"
@@ -90,16 +91,24 @@ run_all_scenarios_delete() {
     local total_resources=0
     local success_count=0
     local failure_count=0
+    local skip_count=0
+    failed_steps=()
+    failed_http_codes=()
+    failed_messages=()
     
-    # 실패 정보를 저장할 배열
-    declare -a failed_resources=()
-    declare -a failed_http_codes=()
-    declare -a failed_messages=()
-    
-    echo "📋 리소스 ID 파일에서 정보 수집 중..."
-    
-    # sN_id.env · ids.env 및 backup 에서 리소스 정보 수집 (전역 배열)
+    # sN_id.env · ids.env (및 구 backup) 에서 리소스 정보 수집 (전역 배열)
     declare -a all_resources=()
+    ALL_DELETE_DISCOVER_FILES=0
+    ALL_DELETE_DISCOVER_RUNS=0
+
+    echo ""
+    if declare -f vl_log_phase_header >/dev/null 2>&1; then
+        vl_log_phase_header "잔여 리소스 발견"
+    else
+        echo "📋 잔여 리소스 발견"
+        ui_divider thin
+    fi
+    echo ""
     
     local ids_context_path=""
     local -a current_id_files=() backup_files=()
@@ -115,40 +124,30 @@ run_all_scenarios_delete() {
     shopt -u nullglob
 
     if [[ ${#current_id_files[@]} -gt 0 ]]; then
-        echo "📁 현재 시나리오 ID 파일 ${#current_id_files[@]} 개를 삭제 대상으로 사용합니다."
         for _idf in "${current_id_files[@]}"; do
-            echo "   - $(basename "$_idf")"
-            collect_resources_from_file "$_idf" "$(basename "$_idf") (현재 run)" "$log_file"
+            collect_resources_from_file "$_idf" "id" "$log_file"
             ids_context_path="$_idf"
         done
     fi
 
     if [[ ${#backup_files[@]} -gt 0 ]]; then
-        echo "📁 backup 파일 ${#backup_files[@]} 개도 삭제 대상으로 함께 사용합니다."
-        local backup_file
         for backup_file in "${backup_files[@]}"; do
-            echo "   - $(basename "$backup_file")"
-            collect_resources_from_file "$backup_file" "$(basename "$backup_file") (이전 run)" "$log_file"
+            collect_resources_from_file "$backup_file" "backup" "$log_file"
         done
         [[ -z "$ids_context_path" ]] && ids_context_path="${backup_files[-1]}"
     fi
 
     if [[ -z "$ids_context_path" ]]; then
-        echo "📁 리소스 ID 파일 및 backup 이 없습니다."
+        echo "   (ID 파일 없음)"
+        echo ""
     fi
     
     if [[ ${#all_resources[@]} -eq 0 ]]; then
         echo "⚠️ 삭제할 리소스가 없습니다."
-        echo ""
-        echo "=================================================="
-        echo "✅ 잔여 리소스 전체 삭제 완료"
-        echo "   - 총 리소스: 0"
-        echo "   - 성공: 0"
-        echo "   - 실패: 0"
-        echo "   - 소요시간: 0초"
-        echo ""
         echo "💡 리소스 ID 파일이나 backup 파일에 삭제할 리소스 정보가 없습니다."
-        echo "=================================================="
+        local duration
+        duration=$(end_scenario_timer "$scenario_name")
+        print_scenario_result "$scenario_name" "$duration" 0 0 0 0
         end_logging
         return 0
     fi
@@ -169,15 +168,17 @@ run_all_scenarios_delete() {
         # shellcheck source=/dev/null
         source "$ids_context_path"
         [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
-        [[ -n "${RESOURCE_PREFIX_NAME:-}" ]] && echo "   - run prefix: $RESOURCE_PREFIX_NAME"
     fi
 
     total_resources=${#all_resources[@]}
-    echo "📊 총 $total_resources 개의 리소스를 발견했습니다."
+    echo ""
+    echo "📊 발견 합계"
+    printf '   • %-12s : %s\n' "ID 파일" "${ALL_DELETE_DISCOVER_FILES:-0}"
+    printf '   • %-12s : %s\n' "run 블록" "${ALL_DELETE_DISCOVER_RUNS:-0}"
+    printf '   • %-12s : %s\n' "리소스" "$total_resources"
     echo ""
     
     # 리소스 삭제 순서 정렬 (시나리오 9 삭제 순서와 동일)
-    echo "📋 리소스 삭제 순서 정렬 중..."
     local -a priority_1=()  # Secret (최우선)
     local -a priority_2=()  # ServiceCatalog
     local -a priority_3=()  # CatalogDeploy
@@ -242,9 +243,7 @@ run_all_scenarios_delete() {
         
         if [[ -z "$resource_name" ]]; then
             ((failure_count++))
-            failed_resources+=("$resource_type (이름 없음)")
-            failed_http_codes+=("422")
-            failed_messages+=("리소스 이름이 정의되지 않음")
+            record_failure "$resource_type (이름 없음)" "422" "리소스 이름이 정의되지 않음"
             echo -e "${RED}❌ $resource_type: 이름이 정의되지 않음${NC}"
     vl_log_phase_sep
             continue
@@ -259,17 +258,37 @@ run_all_scenarios_delete() {
         local step_name="${del_idx}. ${resource_type} 삭제 (DELETE)"
         vl_log_step_begin "$step_name"
         printf '  • 출처: %s\n' "$source_file"
+
+        # 시나리오 delete와 동일: GET → 없으면 SKIP, 있으면 DELETE 후 확인 GET
+        if all_delete_precheck_then_skip "$resource_type" "$resource_name" "$step_name"; then
+            ((skip_count++)) || true
+            vl_log_phase_sep
+            continue
+        fi
         
         if delete_resource_from_k8s "$resource_type" "$resource_name" "$step_name"; then
+            local _verify_ep=""
+            _verify_ep=$(all_delete_resolve_get_endpoint "$resource_type" "$resource_name") || true
+            # 공유 StorageClass는 DELETE를 생략하므로 확인 GET으로 없음을 기대하지 않음
+            if [[ -n "$_verify_ep" && "$resource_type" != "StorageClass" ]]; then
+                all_delete_apply_get_headers "$resource_type" "$resource_name"
+                if ! vl_delete_verify_gone "$_verify_ep" "$resource_type" "$resource_name"; then
+                    all_delete_clear_get_headers
+                    ((failure_count++))
+                    record_failure "$step_name" "${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨"
+                    vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
+                    vl_log_phase_sep
+                    continue
+                fi
+                all_delete_clear_get_headers
+            fi
             ((success_count++))
             declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
                 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
             vl_log_delete_delete_ok "$step_name" "$resource_type" "$resource_name"
         else
             ((failure_count++))
-            failed_resources+=("$resource_type ($resource_name)")
-            failed_http_codes+=("$LAST_FAILURE_HTTP_CODE")
-            failed_messages+=("$LAST_FAILURE_MESSAGE")
+            record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
             vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
         fi
         
@@ -292,53 +311,19 @@ run_all_scenarios_delete() {
     vl_log_phase_sep
     fi
     
-    # 종료 시간 기록 및 소요 시간 계산
-    local end_time=$(date +%s)
-    local elapsed_time=$((end_time - start_time))
-    local minutes=$((elapsed_time / 60))
-    local seconds=$((elapsed_time % 60))
+    local duration
+    duration=$(end_scenario_timer "$scenario_name")
+    print_scenario_result "$scenario_name" "$duration" \
+        "$((success_count + failure_count + skip_count))" \
+        "$success_count" "$failure_count" "$skip_count"
     
-    # 소요 시간 포맷
-    local time_display=""
-    if [[ $minutes -gt 0 ]]; then
-        time_display="${minutes}분 ${seconds}초"
-    else
-        time_display="${seconds}초"
-    fi
-    
-    # 결과 표시
-    echo "=================================================="
-    echo "⏱️  소요 시간: $time_display"
-    echo ""
-    echo "📊 잔여 리소스 전체 삭제 결과:"
-    echo "   - 총 리소스: $total_resources"
-    echo "   - 성공: $success_count"
-    echo "   - 실패: $failure_count"
-    
-    # 실패한 리소스가 있으면 상세 정보 표시
-    if [[ $failure_count -gt 0 ]]; then
-        echo ""
-        echo "❌ 실패한 리소스 상세 정보:"
-        for i in "${!failed_resources[@]}"; do
-            local resource="${failed_resources[$i]}"
-            local http_code="${failed_http_codes[$i]}"
-            local message="${failed_messages[$i]}"
-            echo "   - $resource: HTTP $http_code - $message"
-        done
-    fi
-    
-    echo ""
-    
-    # ids.env 파일들 정리
-    echo "🗑️ 리소스 ID 파일들 정리 중..."
-    cleanup_ids_files "$log_file"
+    cleanup_ids_files "$log_file" >/dev/null
     unset VIOLA_IDS_DROP_ALL
     
-    # 로깅 종료
     end_logging
     
     if [[ $failure_count -eq 0 ]]; then
-        echo "✅ 잔여 리소스 전체 삭제 완료"
+        echo "✅ $scenario_name 완료"
         return 0
     else
         echo "⚠️ 일부 리소스 삭제에 실패했습니다."
@@ -612,30 +597,37 @@ delete_storage_class_resource() {
     fi
 }
 
-# ids.env 파일에서 리소스 정보 수집
+# ids 파일에서 리소스 수집 후 파일·run prefix 단위로 화면 출력
 collect_resources_from_file() {
     local file_path="$1"
-    local source_label="$2"
+    local source_kind="${2:-id}"
     local log_file="$3"
+    local file_base current_prefix="-"
+    local -a _disc_rows=()
+    local -A _disc_seen_prefix=()
+    local file_n=0 run_n=0
     
     if [[ ! -f "$file_path" ]]; then
-        # 파일이 없으면 조용히 리턴 (에러 메시지 출력하지 않음)
         return 1
     fi
+
+    file_base="$(basename "$file_path")"
     
-    echo "   - 파일 처리 중: $(basename "$file_path")"
-    
-    # 파일에서 리소스 정보 추출
-    while IFS= read -r line; do
-        # export VARIABLE_NAME="value" 또는 export VARIABLE_ID=value 형태의 라인 처리
+    while IFS= read -r line || [[ -n "$line" ]]; do
         local variable_name=""
         local resource_name=""
+
+        if [[ "$line" =~ ^export[[:space:]]+RESOURCE_PREFIX_NAME=\"([^\"]+)\" ]]; then
+            current_prefix="${BASH_REMATCH[1]}"
+            continue
+        fi
+        if [[ "$line" =~ ^export[[:space:]]+ABN_RUN_SUFFIX=\"([^\"]+)\" ]]; then
+            [[ "$current_prefix" == "-" || -z "$current_prefix" ]] && current_prefix="${BASH_REMATCH[1]}"
+        fi
         
-        # _NAME으로 끝나는 변수 처리
         if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_NAME)=\"([^\"]+)\" ]]; then
             variable_name="${BASH_REMATCH[1]}"
             resource_name="${BASH_REMATCH[2]}"
-        # _ID로 끝나는 변수 처리 (CATALOG_ID 등)
         elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_ID)=([0-9]+) ]]; then
             variable_name="${BASH_REMATCH[1]}"
             resource_name="${BASH_REMATCH[2]}"
@@ -648,6 +640,7 @@ collect_resources_from_file() {
         else
             continue
         fi
+        [[ "$variable_name" == "RESOURCE_PREFIX_NAME" || "$variable_name" == "SCENARIO_NAME" ]] && continue
         
         # 리소스 타입 추출 및 변환
         local resource_type=""
@@ -697,11 +690,158 @@ collect_resources_from_file() {
         fi
         
         if [[ -n "$resource_type" ]]; then
-            # 리소스 정보를 배열에 추가 (형식: "리소스타입:리소스이름|출처")
-            all_resources+=("$resource_type:$resource_name|$source_label")
-            echo "     - 발견: $resource_type ($resource_name)  ← $source_label"
+            local src_label="$file_base"
+            [[ -n "$current_prefix" && "$current_prefix" != "-" ]] && src_label="${file_base} · ${current_prefix}"
+            all_resources+=("$resource_type:$resource_name|$src_label")
+            _disc_rows+=("${current_prefix}|${resource_type}|${resource_name}")
+            file_n=$((file_n + 1))
+            if [[ -z "${_disc_seen_prefix[$current_prefix]:-}" ]]; then
+                _disc_seen_prefix[$current_prefix]=1
+                run_n=$((run_n + 1))
+            fi
         fi
     done < "$file_path"
+
+    ALL_DELETE_DISCOVER_FILES=$((ALL_DELETE_DISCOVER_FILES + 1))
+    ALL_DELETE_DISCOVER_RUNS=$((ALL_DELETE_DISCOVER_RUNS + run_n))
+
+    echo -e "📁 ${CYAN:-}${file_base}${NC:-}"
+    if [[ "$source_kind" == "backup" ]]; then
+        echo "   구분: 이전 backup"
+    fi
+    if [[ "$file_n" -eq 0 ]]; then
+        echo "   (삭제 대상 리소스 없음)"
+        echo ""
+        return 0
+    fi
+
+    local _prev="" _row _rp _rt _rn
+    for _row in "${_disc_rows[@]}"; do
+        _rp="${_row%%|*}"
+        _rt="${_row#*|}"
+        _rn="${_rt#*|}"
+        _rt="${_rt%%|*}"
+        if [[ "$_rp" != "$_prev" ]]; then
+            echo ""
+            if [[ -n "$_rp" && "$_rp" != "-" ]]; then
+                echo "   ▶ run  ${_rp}"
+            else
+                echo "   ▶ run  (prefix 없음)"
+            fi
+            _prev="$_rp"
+        fi
+        printf '      %-22s %s\n' "$_rt" "$_rn"
+    done
+    echo ""
+    printf '   소계 %s개  ·  run %s\n' "$file_n" "$run_n"
+    echo ""
+}
+
+# GET 경로 (시나리오 delete와 동일). Backup/BackupSchedule은 GET 엔드포인트가 없어 생략.
+all_delete_resolve_get_endpoint() {
+    local resource_type="$1"
+    local resource_name="$2"
+    case "$resource_type" in
+        ServiceCatalog)
+            echo "/service-catalogs/catalogs/$resource_name"
+            ;;
+        CatalogDeploy)
+            viola_catalog_deploy_helm_endpoint "$resource_name"
+            ;;
+        StorageClass)
+            echo "/storage-class/$resource_name"
+            ;;
+        Backup|BackupSchedule)
+            return 1
+            ;;
+        *)
+            get_delete_endpoint "$resource_type" "$resource_name" || return 1
+            ;;
+    esac
+    return 0
+}
+
+all_delete_quiet_get() {
+    local endpoint="$1" label="$2"
+    if declare -f vl_delete_quiet_get >/dev/null 2>&1; then
+        vl_delete_quiet_get "$endpoint" "$label"
+        ALL_DELETE_GET_HTTP="$VL_DELETE_GET_HTTP"
+        ALL_DELETE_GET_BODY="$VL_DELETE_GET_BODY"
+        return 0
+    fi
+    local resp saved_quiet="${VL_API_PRINT_QUIET:-}"
+    VL_API_PRINT_QUIET=1
+    resp=$(api_get_with_status "$endpoint" "$label")
+    parse_api_response "$resp"
+    if [[ -n "$saved_quiet" ]]; then
+        VL_API_PRINT_QUIET="$saved_quiet"
+    else
+        unset VL_API_PRINT_QUIET
+    fi
+    ALL_DELETE_GET_HTTP="$API_PARSE_HTTP_CODE"
+    ALL_DELETE_GET_BODY="$API_PARSE_RESPONSE_BODY"
+}
+
+all_delete_apply_get_headers() {
+    local resource_type="$1" resource_name="$2"
+    ALL_DELETE_GET_S10_HEADERS=0
+    if ! all_delete_is_s10_context; then
+        return 0
+    fi
+    if [[ "$resource_type" == "Namespace" ]] && all_delete_is_s10_gpu_namespace "$resource_name"; then
+        export NAMESPACE="$resource_name"
+        all_delete_apply_s10_api_headers
+        ALL_DELETE_GET_S10_HEADERS=1
+    elif [[ "$resource_type" == "Pod" && "$resource_name" == "${POD_NAME:-}" ]]; then
+        all_delete_apply_s10_api_headers
+        ALL_DELETE_GET_S10_HEADERS=1
+    fi
+}
+
+all_delete_clear_get_headers() {
+    if [[ "${ALL_DELETE_GET_S10_HEADERS:-0}" -eq 1 ]]; then
+        declare -f scen10_delete_clear_cluster_api_headers >/dev/null 2>&1 \
+            && scen10_delete_clear_cluster_api_headers
+        [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+        ALL_DELETE_GET_S10_HEADERS=0
+    fi
+}
+
+# 0=리소스 없음 → SKIP (호출측에서 continue). 1=존재함 또는 GET 생략 → DELETE 진행
+all_delete_precheck_then_skip() {
+    local resource_type="$1" resource_name="$2" step_name="$3"
+    local get_ep=""
+
+    all_delete_apply_get_headers "$resource_type" "$resource_name"
+    get_ep=$(all_delete_resolve_get_endpoint "$resource_type" "$resource_name") || true
+    if [[ -z "$get_ep" ]]; then
+        all_delete_clear_get_headers
+        return 1
+    fi
+
+    all_delete_quiet_get "$get_ep" "$step_name"
+    unset VL_LOG_API_FAIL_SUMMARY_DONE
+    if declare -f vl_delete_is_gone >/dev/null 2>&1 \
+        && vl_delete_is_gone "$ALL_DELETE_GET_HTTP" "$ALL_DELETE_GET_BODY"; then
+        echo "  📄 확인 결과"
+        if declare -f viola_api_kv_line >/dev/null 2>&1; then
+            viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
+        else
+            printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "message" \
+                "조회된 리소스가 없어 삭제를 건너뜁니다."
+        fi
+        echo ""
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+            && drop_ids_entry_for_resource "$resource_type" "$resource_name"
+        all_delete_clear_get_headers
+        return 0
+    fi
+
+    if declare -f vl_delete_print_get_block >/dev/null 2>&1; then
+        vl_delete_print_get_block "pre" "$ALL_DELETE_GET_HTTP" "$ALL_DELETE_GET_BODY" "$resource_name"
+    fi
+    all_delete_clear_get_headers
+    return 1
 }
 
 # k8s에서 리소스 삭제 (라우터: 공통 엔드포인트 → delete_single_resource, 전용 타입 → 개별 함수)
@@ -792,47 +932,29 @@ delete_resource_from_k8s() {
     esac
 }
 
-# 시나리오 ID 파일들 정리 — 삭제 실패한 리소스 키는 유지
+# 시나리오 ID 파일 정리 — 화면 출력 없음. s*_id.env 는 삭제하지 않음
 cleanup_ids_files() {
-    local log_file="$1"
     local ids_dir="config/ids"
-    local removed=0 kept=0 _idf _name
+    local _idf _name
 
-    echo "🗑️ 리소스 ID 파일들 정리 중..."
-
-    if [[ ! -d "$ids_dir" ]]; then
-        echo "   ⚠️ ids 디렉토리가 존재하지 않음: $ids_dir"
-        return 0
-    fi
+    [[ -d "$ids_dir" ]] || return 0
 
     shopt -s nullglob
     for _idf in "$ids_dir"/s*_id.env "$ids_dir"/ids.env \
         "$ids_dir"/s*_id.env.backup.* "$ids_dir"/ids.env.backup.*; do
         [[ -f "$_idf" ]] || continue
         _name="$(basename "$_idf")"
+        declare -f viola_ids_cleanup_empty_runs >/dev/null 2>&1 \
+            && viola_ids_cleanup_empty_runs "$_idf"
         if declare -f viola_ids_has_remaining_resources >/dev/null 2>&1 \
             && viola_ids_has_remaining_resources "$_idf"; then
-            echo "   ⚠️ $_name — 삭제 실패한 리소스 ID를 유지합니다."
-            declare -f viola_ids_print_remaining_resources >/dev/null 2>&1 \
-                && viola_ids_print_remaining_resources "$_idf"
-            ((kept++))
             continue
         fi
-        echo "   - $_name 삭제 중..."
-        if rm -f "$_idf"; then
-            echo "   ✅ $_name 삭제 완료"
-            ((removed++))
-        else
-            echo "   ⚠️ $_name 삭제 실패"
+        if [[ "$_name" == *.backup.* ]]; then
+            rm -f "$_idf" 2>/dev/null || true
         fi
     done
     shopt -u nullglob
-
-    if [[ "$removed" -eq 0 && "$kept" -eq 0 ]]; then
-        echo "   - 삭제할 리소스 ID 파일이 없음"
-    else
-        echo "   - ID 파일 삭제: $removed 개, 실패 항목 유지: $kept 개"
-    fi
 }
 
 

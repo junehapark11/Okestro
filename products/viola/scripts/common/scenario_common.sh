@@ -88,7 +88,7 @@ start_scenario_common() {
 }
 
 # =============================================================================
-# Create 시나리오용 리소스 ID 초기화·접두사 생성·저장
+# Create 시나리오용 리소스 ID run 블록 추가·접두사 생성·저장
 # - 호출 후 resource_prefix 가 전역으로 설정됨.
 # - scenario_name: 시나리오 표시 이름 (sN_id.env 에 저장)
 # - resource_prefix_prefix: 리소스 접두사 앞부분 (예: bqa-s1 → bqa-s1-250305143012)
@@ -390,7 +390,7 @@ print_scenario_result() {
 
 # 시나리오 종료: 실패/완료 메시지, (Delete 시) 시나리오 ID 파일 정리, end_logging, return 0/1
 # success: 0=실패, 비0=성공
-# ids_env_remove: 비0이면 Delete 후처리 — 리소스 키가 없으면 파일 삭제, 삭제 실패 키는 유지
+# ids_env_remove: 비0이면 Delete 후처리 — 성공한 키는 제거, 실패 키는 유지. 파일은 삭제하지 않음.
 finish_scenario_with_logging() {
     local scenario_name="$1"
     local success="$2"
@@ -417,33 +417,14 @@ finish_scenario_with_logging() {
     return 0
 }
 
-# Delete 종료 시: 남은 리소스 키가 있으면 ids 유지, 없으면 파일 삭제
+# Delete 종료 시: 빈 run 블록만 조용히 정리. 이전 run·남은 키는 유지하고 안내 문구는 내지 않음.
 _viola_finish_prune_ids_file() {
-    local ids_env_file ids_label
+    local ids_env_file
     ids_env_file="$(viola_ids_file)"
-    ids_label="$(basename "$ids_env_file")"
-    if [[ ! -f "$ids_env_file" ]]; then
-        echo -e "${YELLOW}⚠️ ${ids_label} 없음${NC}"
-        echo "   $ids_env_file"
-        echo ""
-        return 0
-    fi
-    if declare -f viola_ids_has_remaining_resources >/dev/null 2>&1 \
-        && viola_ids_has_remaining_resources "$ids_env_file"; then
-        echo -e "${YELLOW}⚠️ 삭제 실패한 리소스 ID를 ${ids_label} 에 유지합니다.${NC}"
-        declare -f viola_ids_print_remaining_resources >/dev/null 2>&1 \
-            && viola_ids_print_remaining_resources "$ids_env_file"
-        echo "   $ids_env_file"
-        echo ""
-        return 0
-    fi
-    if rm -f "$ids_env_file"; then
-        echo -e "${GREEN}✅ ${ids_label} 삭제 완료${NC}"
-    else
-        echo -e "${YELLOW}⚠️ ${ids_label} 삭제 실패${NC}"
-    fi
-    echo "   $ids_env_file"
-    echo ""
+    [[ -f "$ids_env_file" ]] || return 0
+    declare -f viola_ids_cleanup_empty_runs >/dev/null 2>&1 \
+        && viola_ids_cleanup_empty_runs "$ids_env_file"
+    return 0
 }
 
 # =============================================================================

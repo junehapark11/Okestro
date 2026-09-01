@@ -435,47 +435,45 @@ scenario_9_mariadb_helm_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids 9; then
+	_s9_delete_one_run() {
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+		local catalog_statefulset_name="${CATALOG_STATEFULSET_NAME:-${CATALOG_DEPLOYMENT_NAME:-}}"
+		if [[ -z "$catalog_statefulset_name" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+			catalog_statefulset_name="${RESOURCE_PREFIX_NAME}-statefulset-mariadb"
+		fi
+		export CATALOG_STATEFULSET_NAME="$catalog_statefulset_name"
+
+		local phase_num=0 item tc_title resource_type resource_name at_id int_id
+		for item in \
+			"MariaDB Secret 삭제 (DELETE):Secret:${SECRET_NAME:-}:AT-VLA-S09-023:INT-VLA-097" \
+			"카탈로그 설치 삭제 (DELETE):CatalogStatefulset:${catalog_statefulset_name}:AT-VLA-S09-025:INT-VLA-099" \
+			"카탈로그 삭제 (DELETE):ServiceCatalog:${CATALOG_ID:-}:AT-VLA-S09-024:INT-VLA-098"
+		do
+			IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
+			((phase_num++))
+			_s9d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		done
+
+		if [[ -n "${S9_USE_STATIC_PVC:-}" && -n "${PVC_NAME:-}" ]]; then
+			_s9d_static_pvc_pv phase_num
+		elif [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
+			_s9d_sc_pvc_pv phase_num "$catalog_statefulset_name"
+		else
+			_s9d_pvc_pv_omit phase_num
+		fi
+
+		((phase_num++))
+		_s9d_storageclass_delete "$phase_num"
+
+		((phase_num++))
+		_s9d_one "DB 추가 Job 삭제 (DELETE)" "Job" "${JOB_NAME:-}" \
+			"AT-VLA-S09-026" "INT-VLA-103" "$phase_num"
+	}
+	if ! viola_ids_each_delete_run 9 _s9_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
-
-	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-	# create 는 CATALOG_DEPLOYMENT_NAME 으로 저장 — CATALOG_STATEFULSET_NAME 폴백
-	local catalog_statefulset_name="${CATALOG_STATEFULSET_NAME:-${CATALOG_DEPLOYMENT_NAME:-}}"
-	if [[ -z "$catalog_statefulset_name" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
-		catalog_statefulset_name="${RESOURCE_PREFIX_NAME}-statefulset-mariadb"
-	fi
-	export CATALOG_STATEFULSET_NAME="$catalog_statefulset_name"
-
-	local phase_num=0 item
-	# tc_title:type:name:AT:INT — 의존성 역순
-	for item in \
-		"MariaDB Secret 삭제 (DELETE):Secret:${SECRET_NAME:-}:AT-VLA-S09-023:INT-VLA-097" \
-		"카탈로그 설치 삭제 (DELETE):CatalogStatefulset:${catalog_statefulset_name}:AT-VLA-S09-025:INT-VLA-099" \
-		"카탈로그 삭제 (DELETE):ServiceCatalog:${CATALOG_ID:-}:AT-VLA-S09-024:INT-VLA-098"
-	do
-		local tc_title resource_type resource_name at_id int_id
-		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
-		((phase_num++))
-		_s9d_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
-	done
-
-	if [[ -n "${S9_USE_STATIC_PVC:-}" && -n "${PVC_NAME:-}" ]]; then
-		_s9d_static_pvc_pv phase_num
-	elif [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
-		_s9d_sc_pvc_pv phase_num "$catalog_statefulset_name"
-	else
-		_s9d_pvc_pv_omit phase_num
-	fi
-
-	((phase_num++))
-	_s9d_storageclass_delete "$phase_num"
-
-	((phase_num++))
-	_s9d_one "DB 추가 Job 삭제 (DELETE)" "Job" "${JOB_NAME:-}" \
-		"AT-VLA-S09-026" "INT-VLA-103" "$phase_num"
 
 	local duration _success=0
 	duration=$(end_scenario_timer "$scenario_name")

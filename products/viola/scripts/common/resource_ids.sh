@@ -9,8 +9,9 @@ PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_RI_DIR}/../.." && pwd)}"
 unset _RI_DIR
 
 # =============================================================================
-# 리소스 ID 파일 경로 (시나리오별 s1_id.env — 백업도 시나리오 구분)
+# 리소스 ID 파일 경로 (시나리오별 s1_id.env — 재실행 시 같은 파일에 run 블록 append)
 # =============================================================================
+VIOLA_IDS_RUN_SEP='# ----------------------------------------------------------------------'
 
 # 시나리오 번호 → 파일명 (1 → s1_id.env, abn → s_abn_id.env)
 viola_ids_basename() {
@@ -79,40 +80,39 @@ _resource_ids_var_name() {
     fi
 }
 
-# 시나리오 ID 파일에서 특정 export 키 한 줄을 갱신 (동일 키 중복 방지)
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/viola_ids_runs.sh"
+
+# 최신 run 블록에서 키 갱신 (이전 블록은 유지)
 rewrite_resource_id() {
     local resource_type="$1"
     local resource_name="$2"
-    local ids_file
+    local ids_file variable_name line tmp
     ids_file="$(viola_ids_file)"
-
-    local variable_name
     variable_name="$(_resource_ids_var_name "$resource_type")"
+    line="export ${variable_name}=\"${resource_name}\""
 
     mkdir -p "$PROJECT_ROOT/config/ids"
-    local line="export ${variable_name}=\"${resource_name}\""
-    if [[ -f "$ids_file" ]]; then
-        grep -v "^export ${variable_name}=" "$ids_file" > "${ids_file}.tmp" 2>/dev/null || true
-        {
-            cat "${ids_file}.tmp" 2>/dev/null
-            echo "$line"
-        } > "$ids_file"
-        rm -f "${ids_file}.tmp"
-    else
+    if [[ ! -f "$ids_file" ]]; then
         echo "$line" >> "$ids_file"
+        return 0
     fi
+    tmp="${ids_file}.tmp.$$"
+    _viola_ids_run_awk "$ids_file" rewrite_latest "${variable_name}"$'\t'"${line}" >"$tmp"
+    _viola_ids_apply_tmp "$ids_file" "$tmp"
 }
 
 # 시나리오 ID 파일에서 특정 export 키 한 줄만 제거 (파일의 나머지 키는 유지)
 remove_resource_id() {
     local resource_type="$1"
-    local ids_file variable_name
+    local ids_file variable_name tmp
     ids_file="$(viola_ids_file)"
     variable_name="$(_resource_ids_var_name "$resource_type")"
 
     if [[ -f "$ids_file" ]]; then
-        grep -v "^export ${variable_name}=" "$ids_file" > "${ids_file}.tmp" 2>/dev/null || true
-        mv "${ids_file}.tmp" "$ids_file"
+        tmp="${ids_file}.tmp.$$"
+        _viola_ids_run_awk "$ids_file" remove_latest "$variable_name" >"$tmp"
+        _viola_ids_apply_tmp "$ids_file" "$tmp"
     fi
     unset "$variable_name" 2>/dev/null || true
 }
@@ -207,6 +207,7 @@ _viola_ids_drop_entry_in_file() {
     done <"$ids_file"
     if [[ "$dropped" -eq 1 ]]; then
         mv "$tmp" "$ids_file"
+        viola_ids_cleanup_empty_runs "$ids_file"
     else
         rm -f "$tmp"
     fi
@@ -265,25 +266,72 @@ viola_ids_has_remaining_resources() {
     return 1
 }
 
-# 남은 리소스 키=값 한 줄씩 출력
-viola_ids_print_remaining_resources() {
-    local ids_file="${1:-$(viola_ids_file)}" line var val mapped
-    [[ -f "$ids_file" ]] || return 0
+# 최신 run 블록에 리소스 키가 남아 있는지 (이전 run만 남은 경우 1)
+viola_ids_latest_has_remaining_resources() {
+    local ids_file="${1:-$(viola_ids_file)}" line var mapped
+    [[ -f "$ids_file" ]] || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
-        var=""
-        val=""
-        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)= ]]; then
             var="${BASH_REMATCH[1]}"
-            val="${BASH_REMATCH[2]}"
-        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
-            var="${BASH_REMATCH[1]}"
-            val="${BASH_REMATCH[2]}"
+            mapped="$(_viola_ids_k8s_type_for_var "$var")"
+            [[ -n "$mapped" ]] && return 0
         fi
-        [[ -n "$var" ]] || continue
-        mapped="$(_viola_ids_k8s_type_for_var "$var")"
-        [[ -n "$mapped" ]] || continue
-        echo "   - ${var}=${val}"
-    done <"$ids_file"
+    done < <(_viola_ids_run_awk "$ids_file" extract_latest 2>/dev/null)
+    return 1
+}
+
+_viola_ids_print_resource_export_line() {
+    local line="$1" var="" val="" mapped
+    if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
+        var="${BASH_REMATCH[1]}"
+        val="${BASH_REMATCH[2]}"
+    elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
+        var="${BASH_REMATCH[1]}"
+        val="${BASH_REMATCH[2]}"
+    fi
+    [[ -n "$var" ]] || return 1
+    mapped="$(_viola_ids_k8s_type_for_var "$var")"
+    [[ -n "$mapped" ]] || return 1
+    printf '     - %s=%s\n' "$var" "$val"
+}
+
+_viola_ids_export_lines_have_resource() {
+    local line var mapped
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)= ]]; then
+            var="${BASH_REMATCH[1]}"
+            mapped="$(_viola_ids_k8s_type_for_var "$var")"
+            [[ -n "$mapped" ]] && return 0
+        fi
+    done
+    return 1
+}
+
+# 남은 리소스 키=값 — run prefix 별로 출력
+viola_ids_print_remaining_resources() {
+    local ids_file="${1:-$(viola_ids_file)}" line prefix _block
+    local -a prefixes=()
+    [[ -f "$ids_file" ]] || return 0
+
+    while IFS= read -r prefix || [[ -n "$prefix" ]]; do
+        [[ -n "$prefix" ]] && prefixes+=("$prefix")
+    done < <(viola_ids_list_run_prefixes "$ids_file")
+
+    if [[ ${#prefixes[@]} -eq 0 ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            _viola_ids_print_resource_export_line "$line" || true
+        done <"$ids_file"
+        return 0
+    fi
+
+    for prefix in "${prefixes[@]}"; do
+        _block="$(_viola_ids_run_awk "$ids_file" extract_prefix "$prefix" 2>/dev/null)" || continue
+        echo "$_block" | _viola_ids_export_lines_have_resource || continue
+        echo "   · run ${prefix}"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            _viola_ids_print_resource_export_line "$line" || true
+        done <<< "$_block"
+    done
 }
 
 # 시나리오1 K8s 리소스 이름을 ids.env 에 고정 (백업 API 저장 시 덮어쓰기 방지)
@@ -312,9 +360,12 @@ save_resource_id() {
     local variable_name
     variable_name="$(_resource_ids_var_name "$resource_type")"
     
-    # 동일한 key-value 라인이 이미 있으면 중복 추가하지 않음
     local line="export $variable_name=\"$resource_name\""
-    if [[ -f "$ids_file" ]] && grep -Fxq "$line" "$ids_file"; then
+    if [[ -f "$ids_file" ]] && _viola_ids_latest_has_key "$ids_file" "$variable_name"; then
+        if grep -Fxq "$line" < <(_viola_ids_run_awk "$ids_file" extract_latest 2>/dev/null); then
+            return 0
+        fi
+        rewrite_resource_id "$resource_type" "$resource_name"
         return 0
     fi
     echo "$line" >> "$ids_file"
@@ -330,20 +381,25 @@ init_resource_ids() {
 
     mkdir -p "$ids_dir"
 
-    if [[ -f "$ids_file" ]]; then
-        mv "$ids_file" "${ids_file}.backup.$(date +%y%m%d%H%M%S)"
-    fi
-
-    cat > "$ids_file" << EOF
+    if [[ ! -f "$ids_file" ]]; then
+        cat > "$ids_file" << EOF
 # =============================================================================
 # 생성된 리소스 ID 목록 ($(basename "$ids_file"))
-# 생성 시간: $(date '+%Y-%m-%d %H:%M:%S')
+# 시나리오 재실행 시 run 블록을 이 파일에 추가합니다. 파일은 삭제하지 않습니다.
 # =============================================================================
-
 EOF
+        echo ""
+        echo "📁 리소스 ID 파일 생성: $ids_file"
+    else
+        echo ""
+        echo "📁 리소스 ID 파일에 run 블록 추가: $ids_file"
+    fi
 
-    echo ""
-    echo "📁 리소스 ID 파일 초기화: $ids_file"
+    {
+        echo ""
+        echo "$VIOLA_IDS_RUN_SEP"
+        echo "# run $(date '+%Y-%m-%d %H:%M:%S')"
+    } >> "$ids_file"
 }
 
 # StatefulSet 등으로 생성된 PVC 이름들을 ids.env에 추가 (시나리오2)
@@ -359,7 +415,7 @@ add_pvc_names_to_ids() {
         IFS=',' read -ra pvc_array <<< "$pvc_names"
 
         local pvc_count=${#pvc_array[@]}
-        if ! grep -q "^export PVC_COUNT=" "$ids_file"; then
+        if ! _viola_ids_latest_has_key "$ids_file" "PVC_COUNT"; then
             echo "export PVC_COUNT=\"${pvc_count}\"" >> "$ids_file"
         else
             echo "    ⚠️  PVC_COUNT는 이미 존재합니다" >&2
@@ -369,7 +425,7 @@ add_pvc_names_to_ids() {
             local pvc_name="${pvc_array[$i]}"
             local pvc_var_name="PVC$((i+1))_NAME"
 
-            if ! grep -q "^export ${pvc_var_name}=" "$ids_file"; then
+            if ! _viola_ids_latest_has_key "$ids_file" "$pvc_var_name"; then
                 echo "export ${pvc_var_name}=\"${pvc_name}\"" >> "$ids_file"
             else
                 echo "    ⚠️  $pvc_var_name는 이미 존재합니다" >&2
@@ -391,7 +447,14 @@ load_resource_ids() {
 
     echo ""
     echo -e "${GREEN}📁 리소스 ID 파일 로드: $ids_file${NC}"
-    # shellcheck disable=SC1090
-    source "$ids_file"
+    viola_ids_unset_exports_in_file "$ids_file"
+    if ! viola_ids_source_latest_run "$ids_file"; then
+        # 구형 단일 블록(구분선 없음) 폴백
+        # shellcheck disable=SC1090
+        source "$ids_file"
+    fi
+    if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+        echo "   · 최신 run: $RESOURCE_PREFIX_NAME"
+    fi
     return 0
 }

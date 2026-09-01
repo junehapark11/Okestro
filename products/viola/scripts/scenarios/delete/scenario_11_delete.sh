@@ -297,43 +297,42 @@ scenario_11_csi_mariadb_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids 11; then
+	_s11_delete_one_run() {
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+		local statefulset_name configmap_name sql_job_name
+		local service_headless_name service_name secret_name
+		local phase_num=0 item title resource_type resource_name at_id int_id
+
+		statefulset_name="$(_s11d_name "${STATEFULSET_NAME:-}" "-mariadb")"
+		export STATEFULSET_NAME="$statefulset_name"
+		configmap_name="$(_s11d_name "${CONFIGMAP_NAME:-}" "-mariadb-persist-cm")"
+		sql_job_name="$(_s11d_name "${SQL_CHECK_JOB_NAME:-}" "-mariadb-sql-post-upgrade")"
+		secret_name="$(_s11d_name "${SECRET_NAME:-}" "-mariadb-auth")"
+		service_headless_name="${SERVICE_1_NAME:-${SERVICE_HEADLESS_NAME:-}}"
+		[[ -z "$service_headless_name" ]] && service_headless_name="$(_s11d_name "" "-mariadb-headless")"
+		service_name="${SERVICE_2_NAME:-${SERVICE_NAME:-}}"
+		[[ -z "$service_name" ]] && service_name="$(_s11d_name "" "-mariadb-primary")"
+
+		for item in \
+			"MariaDB StatefulSet 삭제 (DELETE):StatefulSet:${statefulset_name}:AT-VLA-S11-028:INT-VLA-117" \
+			"데이터 생성 Job 삭제 (DELETE):Job:${sql_job_name}:AT-VLA-S11-029:INT-VLA-119" \
+			"MariaDB ClusterIP Service 삭제 (DELETE):Service:${service_name}:AT-VLA-S11-026:INT-VLA-116" \
+			"MariaDB Headless Service 삭제 (DELETE):Service:${service_headless_name}:AT-VLA-S11-025:INT-VLA-116" \
+			"MariaDB 인증 Secret 삭제 (DELETE):Secret:${secret_name}:AT-VLA-S11-024:INT-VLA-114" \
+			"데이터 지속성 검증용 ConfigMap 삭제 (DELETE):ConfigMap:${configmap_name}:AT-VLA-S11-027:INT-VLA-117"
+		do
+			IFS=':' read -r title resource_type resource_name at_id int_id <<< "$item"
+			((phase_num++))
+			_s11d_one "$title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		done
+
+		_s11d_sc_pvc phase_num "$statefulset_name"
+	}
+	if ! viola_ids_each_delete_run 11 _s11_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
-
-	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-	local statefulset_name configmap_name sql_job_name
-	local service_headless_name service_name secret_name
-	local phase_num=0 item
-
-	statefulset_name="$(_s11d_name "${STATEFULSET_NAME:-}" "-mariadb")"
-	export STATEFULSET_NAME="$statefulset_name"
-	configmap_name="$(_s11d_name "${CONFIGMAP_NAME:-}" "-mariadb-persist-cm")"
-	sql_job_name="$(_s11d_name "${SQL_CHECK_JOB_NAME:-}" "-mariadb-sql-post-upgrade")"
-	secret_name="$(_s11d_name "${SECRET_NAME:-}" "-mariadb-auth")"
-	service_headless_name="${SERVICE_1_NAME:-${SERVICE_HEADLESS_NAME:-}}"
-	[[ -z "$service_headless_name" ]] && service_headless_name="$(_s11d_name "" "-mariadb-headless")"
-	service_name="${SERVICE_2_NAME:-${SERVICE_NAME:-}}"
-	[[ -z "$service_name" ]] && service_name="$(_s11d_name "" "-mariadb-primary")"
-
-	# title:type:name:AT:INT — 의존성 역순
-	for item in \
-		"MariaDB StatefulSet 삭제 (DELETE):StatefulSet:${statefulset_name}:AT-VLA-S11-028:INT-VLA-117" \
-		"데이터 생성 Job 삭제 (DELETE):Job:${sql_job_name}:AT-VLA-S11-029:INT-VLA-119" \
-		"MariaDB ClusterIP Service 삭제 (DELETE):Service:${service_name}:AT-VLA-S11-026:INT-VLA-116" \
-		"MariaDB Headless Service 삭제 (DELETE):Service:${service_headless_name}:AT-VLA-S11-025:INT-VLA-116" \
-		"MariaDB 인증 Secret 삭제 (DELETE):Secret:${secret_name}:AT-VLA-S11-024:INT-VLA-114" \
-		"데이터 지속성 검증용 ConfigMap 삭제 (DELETE):ConfigMap:${configmap_name}:AT-VLA-S11-027:INT-VLA-117"
-	do
-		local title resource_type resource_name at_id int_id
-		IFS=':' read -r title resource_type resource_name at_id int_id <<< "$item"
-		((phase_num++))
-		_s11d_one "$title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
-	done
-
-	_s11d_sc_pvc phase_num "$statefulset_name"
 
 	local duration _success=0
 	duration=$(end_scenario_timer "$scenario_name")

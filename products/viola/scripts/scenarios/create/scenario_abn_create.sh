@@ -285,6 +285,7 @@ _abn_write_ids_env() {
     local var
     {
         echo "export ABN_RUN_SUFFIX=\"$ABN_RUN_SUFFIX\""
+        echo "export RESOURCE_PREFIX_NAME=\"abn-${ABN_RUN_SUFFIX}\""
         while IFS= read -r var; do
             printf 'export %s="%s"\n' "$var" "${!var}"
         done < <(compgen -v | grep '^ABN_' | grep -v '^ABN_RUN_SUFFIX$' | sort)
@@ -741,7 +742,7 @@ scenario_90_abnormal_dataset_create() {
     ABN_RUN_SUFFIX=$(date '+%y%m%d%H%M')
     abn_export_resource_names "$ABN_RUN_SUFFIX"
 
-    # s_abn_id.env 만 사용 (기존 파일 백업 후 ABN 리소스 이름 전부 기록)
+    # s_abn_id.env 에 run 블록 append 후 ABN 리소스 이름 기록
     viola_ids_use_scenario abn
     init_resource_ids
     local ids_file

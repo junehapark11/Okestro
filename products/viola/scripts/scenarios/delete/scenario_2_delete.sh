@@ -25,30 +25,30 @@ scenario_2_batch_jobs_delete() {
     unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
         TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-    if ! load_resource_ids 2; then
+    _s2_delete_one_run() {
+        vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+        local phase_num=0 item tc_title resource_type resource_name at_id int_id
+        for item in \
+            "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC1_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
+            "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC2_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
+            "Job 삭제 - 오류 동작 (DELETE):Job:${JOB2_NAME:-}:AT-VLA-S02-027:INT-VLA-026" \
+            "Job 삭제 - 정상동작 (DELETE):Job:${JOB1_NAME:-}:AT-VLA-S02-026:INT-VLA-025" \
+            "CronJob 스케줄 삭제 (DELETE):CronJob:${CRONJOB_NAME:-}:AT-VLA-S02-025:INT-VLA-022" \
+            "StatefulSet 삭제 (DELETE):StatefulSet:${STATEFULSET_NAME:-}:AT-VLA-S02-030:INT-VLA-029" \
+            "DaemonSet 삭제 (DELETE):DaemonSet:${DAEMONSET_NAME:-}:AT-VLA-S02-028:INT-VLA-027" \
+            "PV 삭제 (StatefulSet용) (DELETE):PV:${PV2_NAME:-}:AT-VLA-S02-029:INT-VLA-028" \
+            "PV 삭제 (StatefulSet용) (DELETE):PV:${PV1_NAME:-}:AT-VLA-S02-029:INT-VLA-028"
+        do
+            IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
+            ((phase_num++))
+            vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+        done
+    }
+    if ! viola_ids_each_delete_run 2 _s2_delete_one_run; then
         echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
-
-    vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-    local phase_num=0 item tc_title resource_type resource_name at_id int_id
-    # tc_title:type:name:AT:INT — 의존성 역순 (PVC → Job → CronJob → STS → DS → PV)
-    for item in \
-        "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC1_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
-        "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC2_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
-        "Job 삭제 - 오류 동작 (DELETE):Job:${JOB2_NAME:-}:AT-VLA-S02-027:INT-VLA-026" \
-        "Job 삭제 - 정상동작 (DELETE):Job:${JOB1_NAME:-}:AT-VLA-S02-026:INT-VLA-025" \
-        "CronJob 스케줄 삭제 (DELETE):CronJob:${CRONJOB_NAME:-}:AT-VLA-S02-025:INT-VLA-022" \
-        "StatefulSet 삭제 (DELETE):StatefulSet:${STATEFULSET_NAME:-}:AT-VLA-S02-030:INT-VLA-029" \
-        "DaemonSet 삭제 (DELETE):DaemonSet:${DAEMONSET_NAME:-}:AT-VLA-S02-028:INT-VLA-027" \
-        "PV 삭제 (StatefulSet용) (DELETE):PV:${PV2_NAME:-}:AT-VLA-S02-029:INT-VLA-028" \
-        "PV 삭제 (StatefulSet용) (DELETE):PV:${PV1_NAME:-}:AT-VLA-S02-029:INT-VLA-028"
-    do
-        IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
-        ((phase_num++))
-        vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
-    done
 
     local duration _success=0
     duration=$(end_scenario_timer "$scenario_name")

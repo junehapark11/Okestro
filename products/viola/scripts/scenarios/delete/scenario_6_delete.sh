@@ -187,37 +187,36 @@ scenario_6_service_mesh_delete() {
 	unset TC_REPORT_CONSOLE_ONLY TC_REPORT_RAW_TSV TC_REPORT_RUN_DIR \
 		TC_REPORT_FINAL_CSV TC_REPORT_API_CSV TC_REPORT_POST_CSV
 
-	if ! load_resource_ids 6; then
+	_s6_delete_one_run() {
+		vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
+
+		if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+			CONFIG_1_NAME="${CONFIG_1_NAME:-$RESOURCE_PREFIX_NAME-config-v1}"
+			CONFIG_2_NAME="${CONFIG_2_NAME:-$RESOURCE_PREFIX_NAME-config-v2}"
+			DEPLOYMENT_1_NAME="${DEPLOYMENT_1_NAME:-$RESOURCE_PREFIX_NAME-deploy-v1}"
+			DEPLOYMENT_2_NAME="${DEPLOYMENT_2_NAME:-$RESOURCE_PREFIX_NAME-deploy-v2}"
+		fi
+
+		local phase_num=0 item tc_title resource_type resource_name at_id int_id
+		for item in \
+			"Service Mesh - VirtualService 삭제 (DELETE):VirtualService:$VIRTUAL_SERVICE_NAME:AT-VLA-S06-021:INT-VLA-087" \
+			"Service Mesh - 트래픽 정책 삭제 (DELETE):DestinationRule:$DESTINATION_RULE_NAME:AT-VLA-S06-022:INT-VLA-088" \
+			"Service Mesh - Gateway 삭제 (DELETE):Gateway:$GATEWAY_NAME:AT-VLA-S06-020:INT-VLA-086" \
+			"Service Mesh - Service 삭제 (DELETE):Service:$SERVICE_NAME:AT-VLA-S06-019:INT-VLA-085" \
+			"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S06-018:INT-VLA-084" \
+			"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S06-018:INT-VLA-084" \
+			"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_2_NAME:AT-VLA-S06-017:INT-VLA-083" \
+			"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_1_NAME:AT-VLA-S06-017:INT-VLA-083"
+		do
+			IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
+			((phase_num++))
+			vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
+		done
+	}
+	if ! viola_ids_each_delete_run 6 _s6_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
-
-	vl_log_delete_show_target "$SCENARIO_NAME" "$RESOURCE_PREFIX_NAME"
-
-	if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
-		CONFIG_1_NAME="${CONFIG_1_NAME:-$RESOURCE_PREFIX_NAME-config-v1}"
-		CONFIG_2_NAME="${CONFIG_2_NAME:-$RESOURCE_PREFIX_NAME-config-v2}"
-		DEPLOYMENT_1_NAME="${DEPLOYMENT_1_NAME:-$RESOURCE_PREFIX_NAME-deploy-v1}"
-		DEPLOYMENT_2_NAME="${DEPLOYMENT_2_NAME:-$RESOURCE_PREFIX_NAME-deploy-v2}"
-	fi
-
-	local phase_num=0 item
-	# tc_title:type:name:AT:INT — 의존성 역순 (VS → DR → GW → SVC → Deployment → ConfigMap)
-	for item in \
-		"Service Mesh - VirtualService 삭제 (DELETE):VirtualService:$VIRTUAL_SERVICE_NAME:AT-VLA-S06-021:INT-VLA-087" \
-		"Service Mesh - 트래픽 정책 삭제 (DELETE):DestinationRule:$DESTINATION_RULE_NAME:AT-VLA-S06-022:INT-VLA-088" \
-		"Service Mesh - Gateway 삭제 (DELETE):Gateway:$GATEWAY_NAME:AT-VLA-S06-020:INT-VLA-086" \
-		"Service Mesh - Service 삭제 (DELETE):Service:$SERVICE_NAME:AT-VLA-S06-019:INT-VLA-085" \
-		"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_2_NAME:AT-VLA-S06-018:INT-VLA-084" \
-		"Service Mesh - Deployment 삭제 (DELETE):Deployment:$DEPLOYMENT_1_NAME:AT-VLA-S06-018:INT-VLA-084" \
-		"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_2_NAME:AT-VLA-S06-017:INT-VLA-083" \
-		"Service Mesh 사전 설정 2 - ConfigMap 삭제 (DELETE):ConfigMap:$CONFIG_1_NAME:AT-VLA-S06-017:INT-VLA-083"
-	do
-		local tc_title resource_type resource_name at_id int_id
-		IFS=':' read -r tc_title resource_type resource_name at_id int_id <<< "$item"
-		((phase_num++))
-		vl_log_delete_tc_one "$tc_title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
-	done
 
 	# create+post 훅(viola_post_cleanup_s6)에서 Istio 를 이미 비활성화함.
 	# ((phase_num++))
