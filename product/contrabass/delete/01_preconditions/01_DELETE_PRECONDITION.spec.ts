@@ -13,7 +13,7 @@ import {
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 
-const TC_TITLE = 'DELETE_PRECONDITION | 사전조건 생성 자원 UI 삭제 및 프로젝트 보존';
+const TC_TITLE = 'INT_CON_057 | 사전조건 생성 자원 UI 삭제 및 프로젝트 보존';
 
 const CLEANUP_KEYS: IdKey[] = [
   IDS_KEYS.VOLUME_GROUP_NAME,

@@ -60,8 +60,8 @@ export async function createDhcpStaticNetworks(
   saveIdsEnv(IDS_KEYS.SUBNET_CIDR, staticCidr);
 
   for (const [key, name, description, host] of [
-    [IDS_KEYS.STATIC_PORT_NAME, generateResourceName('port-st'), 'Playwright STATIC port', 10],
-    [IDS_KEYS.ADDITIONAL_PORT_NAME, generateResourceName('port-st2'), 'Playwright additional STATIC port', 11],
+    [IDS_KEYS.STATIC_PORT_NAME, generateResourceName('port-st'), 'BQA Test STATIC Port', 10],
+    [IDS_KEYS.ADDITIONAL_PORT_NAME, generateResourceName('port-st2'), 'BQA Test Additional STATIC Port', 11],
   ] as const) {
     await createNetworkPort(page, {
       networkName: staticNetworkName,

@@ -92,6 +92,5 @@ export async function createVolumeType(
   const tableRow = await findTableRow(page, volumeTypeName);
   await expect(tableRow).toContainText(selectedBackend);
   saveIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME, volumeTypeName);
-  saveIdsEnv(IDS_KEYS.QA_VOLUME_TYPE_NAME, volumeTypeName);
   await captureStep(page, testInfo, 'INT_CON_007-success');
 }
