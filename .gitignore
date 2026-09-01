@@ -39,3 +39,7 @@ Thumbs.db
 # Temporary
 *.tmp
 *.temp
+
+# Contrabass local image upload inputs
+/product/contrabass/images/*
+!/product/contrabass/images/.gitkeep

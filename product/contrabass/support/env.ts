@@ -73,6 +73,8 @@ export const IDS_KEYS = {
   QA_VOLUME_TYPE_NAME: 'PW_QA_VOLUME_TYPE_NAME',
   VOLUME_GROUP_TYPE_NAME: 'PW_VOLUME_GROUP_TYPE_NAME',
   VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
+  UPLOADED_IMAGE_NAME: 'PW_UPLOADED_IMAGE_NAME',
+  ACTIVE_IMAGE_NAME: 'PW_ACTIVE_IMAGE_NAME',
 } as const;
 
 const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');
@@ -207,4 +209,9 @@ export function requireIdsEnv(key: string): string {
     );
   }
   return value;
+}
+
+/** 업로드 이미지가 선택된 경우 우선 사용하고, 없으면 환경설정 이미지를 사용한다. */
+export function selectedImageName(): string {
+  return getIdsEnv(IDS_KEYS.ACTIVE_IMAGE_NAME)?.trim() || TEST_ENV.imageName;
 }

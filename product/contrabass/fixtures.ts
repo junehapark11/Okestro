@@ -91,7 +91,8 @@ export const test = base.extend<ContrabassFixtures>({
         browserCloseStates.delete(page);
       }
     },
-    { scope: 'test', timeout: 10 * 60 * 1000 },
+    // 이미지 PUT 업로드(최대 30분), ACTIVE 대기(최대 30분)와 인증·리포트 teardown 시간을 함께 확보한다.
+    { scope: 'test', timeout: 70 * 60 * 1000 },
   ],
 
   scenarioLifecycle: [
