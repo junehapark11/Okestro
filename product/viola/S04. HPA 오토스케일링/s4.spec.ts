@@ -272,11 +272,7 @@ test(
       'INT-VLA-049 | 설정한 임계치 도달 시, 알림 동작 확인',
       async () => {
         await openNotification(page);
-        await captureStep(
-          page,
-          testInfo,
-          '49-notification',
-        );
+        await captureStep( page, testInfo, '49-notification', );
       },
     );
 
