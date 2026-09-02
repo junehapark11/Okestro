@@ -184,7 +184,6 @@ run_all_scenarios_delete() {
     local -a priority_3=()  # CatalogDeploy
     local -a priority_4=()  # StatefulSet
     local -a priority_5=()  # PVC, PV
-    local -a priority_6=()  # StorageClass
     local -a priority_7=()  # Job
     local -a priority_7b=() # Backup 파일 (스케줄보다 먼저 — S1 delete와 동일)
     local -a priority_7c=() # BackupSchedule
@@ -210,7 +209,8 @@ run_all_scenarios_delete() {
                 priority_5+=("$resource_info")
                 ;;
             "StorageClass")
-                priority_6+=("$resource_info")
+                # 공유/고객사 StorageClass는 all-delete 대상에서 제외
+                continue
                 ;;
             "Job")
                 priority_7+=("$resource_info")
@@ -231,7 +231,7 @@ run_all_scenarios_delete() {
     done
     
     # 우선순위에 따라 병합 (시나리오 9 삭제 순서와 동일, Namespace는 가장 마지막)
-    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_6[@]}" "${priority_7[@]}" "${priority_7b[@]}" "${priority_7c[@]}" "${priority_8[@]}" "${priority_9[@]}")
+    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_7[@]}" "${priority_7b[@]}" "${priority_7c[@]}" "${priority_8[@]}" "${priority_9[@]}")
 
     # 리소스 삭제 실행
     echo ""
@@ -277,8 +277,7 @@ run_all_scenarios_delete() {
         if delete_resource_from_k8s "$resource_type" "$resource_name" "$step_name"; then
             local _verify_ep=""
             _verify_ep=$(all_delete_resolve_get_endpoint "$resource_type" "$resource_name") || true
-            # 공유 StorageClass는 DELETE를 생략하므로 확인 GET으로 없음을 기대하지 않음
-            if [[ -n "$_verify_ep" && "$resource_type" != "StorageClass" ]]; then
+            if [[ -n "$_verify_ep" ]]; then
                 all_delete_apply_get_headers "$resource_type" "$resource_name"
                 if ! vl_delete_verify_gone "$_verify_ep" "$resource_type" "$resource_name"; then
                     all_delete_clear_get_headers
@@ -361,179 +360,6 @@ all_delete_is_s10_gpu_namespace() {
     [[ "$ns" == bqa-s10-*-gpu-ns ]]
 }
 
-# StorageClass 목록 조회 → 삭제 대상 선택 (0: 건너뛰기)
-# 인자: ids.env 등에 기록된 StorageClass 이름(힌트, 없으면 빈 문자열)
-# 결과: ALL_DELETE_SC_SELECTED (비어 있으면 건너뛰기)
-all_delete_select_storageclass() {
-    local ids_env_name="${1:-}"
-    unset ALL_DELETE_SC_SELECTED
-
-    echo ""
-    echo -e "  ${YELLOW}📋 StorageClass 삭제 — 클러스터 목록에서 삭제할 StorageClass를 선택하세요.${NC}"
-    if [[ -n "$ids_env_name" ]]; then
-        echo "     (ids.env 기록 이름: $ids_env_name)"
-    fi
-    echo ""
-
-    local list_resp
-    list_resp=$(api_get_with_status "/multi-cluster/storage-class" "StorageClass 목록 조회")
-    parse_api_response "$list_resp"
-    local lcode="$API_PARSE_HTTP_CODE"
-    local lbody="$API_PARSE_RESPONSE_BODY"
-    local lok
-    lok=$(echo "$lbody" | jq -r '.success // empty' 2>/dev/null)
-
-    if [[ "$lcode" =~ ^(200|201|202)$ && "$lok" == "true" ]]; then
-        local names_tsv
-        names_tsv=$(echo "$lbody" | jq -r '
-          (.data // [])
-          | to_entries[]
-          | [(.key|tostring), (.value.name // "-"), (.value.provisioner // "-"), (.value.clusterName // "-"), (.value.reclaimPolicy // "-"), (.value.volumeBindingMode // "-")]
-          | @tsv' 2>/dev/null)
-
-        if [[ -n "$names_tsv" ]]; then
-            echo "  📋 StorageClass 목록:"
-            printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s\n" "#" "NAME" "PROVISIONER" "CLUSTER" "RECLAIM" "BINDING"
-            printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s\n" "---" "--------------------------------" "------------------------" "----------------" "----------" "------------"
-            local idx=0
-            local -a sc_names=()
-            while IFS=$'\t' read -r i n p c r v; do
-                sc_names+=("$n")
-                local _mark=""
-                [[ -n "$ids_env_name" && "$n" == "$ids_env_name" ]] && _mark=" *"
-                printf "     %-3s  %-32s  %-24s  %-16s  %-10s  %-12s%s\n" "$((i+1))" "$n" "$p" "$c" "$r" "$v" "$_mark"
-                idx=$((idx+1))
-            done <<< "$names_tsv"
-            echo ""
-            [[ -n "$ids_env_name" ]] && echo "     (* = ids.env에 기록된 이름)"
-            echo ""
-            read -r -p "  ➜ 삭제할 StorageClass 번호 선택 (0=건너뛰기, 1-$idx): " _sel
-            echo ""
-            if [[ "$_sel" == "0" ]]; then
-                echo "  ⏭️  StorageClass 삭제를 건너뜁니다."
-                return 0
-            fi
-            if [[ "$_sel" =~ ^[0-9]+$ ]] && (( _sel >= 1 && _sel <= idx )); then
-                local sel_name="${sc_names[$((_sel-1))]}"
-                ALL_DELETE_SC_SELECTED="$sel_name"
-                echo "  🔍 선택: '$sel_name' (상세 조회)"
-                local detail
-                detail=$(api_get_with_status "/storage-class/$sel_name" "StorageClass 상세 조회")
-                parse_api_response "$detail"
-                local dbody="$API_PARSE_RESPONSE_BODY"
-                local dcode dok
-                dcode="$API_PARSE_HTTP_CODE"
-                dok=$(echo "$dbody" | jq -r '.success // empty' 2>/dev/null)
-                if [[ "$dcode" =~ ^(200|201|202)$ && "$dok" == "true" ]]; then
-                    print_storageclass_details_from_body "$dbody"
-                else
-                    echo "    ⚠️  StorageClass 상세 GET 실패 (HTTP $dcode)"
-                fi
-                echo ""
-                return 0
-            fi
-            echo "  ⚠️  잘못된 번호입니다. StorageClass 삭제를 건너뜁니다."
-            return 0
-        fi
-        echo "  ⚠️  StorageClass 목록이 비어 있습니다 (.data 없음)."
-    else
-        echo "  ⚠️  StorageClass 목록 조회 실패 (HTTP $lcode)"
-    fi
-
-    # 목록 조회 실패 시 ids.env 이름으로 수동 삭제 여부 확인
-    if [[ -n "$ids_env_name" ]]; then
-        echo ""
-        read -r -p "  ➜ 목록 조회 불가. ids.env 기록 이름 '$ids_env_name' 으로 삭제할까요? (y/N): " _yn
-        if [[ "$_yn" =~ ^[Yy]([Ee][Ss])?$ ]]; then
-            ALL_DELETE_SC_SELECTED="$ids_env_name"
-            return 0
-        fi
-    fi
-    echo "  ⏭️  StorageClass 삭제를 건너뜁니다."
-    return 0
-}
-
-# StorageClass 삭제 전 해당 StorageClass로 생성된 PVC/PV 목록 조회 후 scen9/scen11 전용만 삭제
-delete_pvc_pv_for_storage_class() {
-    local storage_class_name="$1"
-    local _scenario="s9"
-    if [[ "${SCENARIO_NAME:-}" == *"11"* || "${RESOURCE_PREFIX_NAME:-}" == *"s11"* ]]; then
-        _scenario="s11"
-    fi
-
-    echo "  >> StorageClass 삭제 전 PVC/PV 확인 중... (시나리오 필터: $_scenario)"
-    local pvc_list_resp pvc_http pvc_body pvc_ok
-    pvc_list_resp=$(storageclass_fetch_pvcs "$storage_class_name" "StorageClass PVC 목록 조회")
-    parse_api_response "$pvc_list_resp"
-    pvc_http="$API_PARSE_HTTP_CODE"
-    pvc_body="$API_PARSE_RESPONSE_BODY"
-    pvc_ok=$(echo "$pvc_body" | jq -r '.success // empty' 2>/dev/null)
-
-    if [[ ! "$pvc_http" =~ ^(200|201|202)$ || "$pvc_ok" != "true" ]]; then
-        return 0
-    fi
-
-    if declare -F load_resource_ids >/dev/null 2>&1; then
-        load_resource_ids >/dev/null 2>&1 || true
-    fi
-
-    while read -r item; do
-        [[ -z "$item" ]] && continue
-        local pvc_name pv_name
-        pvc_name=$(echo "$item" | jq -r '.name')
-        pv_name=$(echo "$item" | jq -r '.persistentVolume')
-
-        if ! storage_pvc_is_owned_from_ids "$pvc_name" "$_scenario"; then
-            continue
-        fi
-
-        if [[ -n "$pvc_name" && "$pvc_name" != "null" ]]; then
-            echo "  >> PVC 삭제: $pvc_name"
-            local pvc_endpoint="/namespaces/$NAMESPACE/persistentvolumeclaims/$pvc_name"
-            local pvc_resp pvc_code
-            pvc_resp=$(api_delete_with_status "$pvc_endpoint" "PVC 삭제")
-            parse_api_response "$pvc_resp"
-            pvc_code="$API_PARSE_HTTP_CODE"
-            if [[ "$pvc_code" =~ ^(200|204)$ ]]; then
-                echo "    ✅ PVC 삭제 완료: $pvc_name"
-                storage_wait_pvc_released_from_storageclass "$storage_class_name" "$pvc_name" 1 30 || true
-            else
-                echo "    ⚠️ PVC 삭제 실패: $pvc_name (HTTP $pvc_code)"
-            fi
-        fi
-
-        if storage_pvc_should_delete_bound_pv "$_scenario" && [[ -n "$pv_name" && "$pv_name" != "null" ]]; then
-            echo "  >> PV 삭제: $pv_name"
-            local pv_endpoint="/persistentvolumes/$pv_name"
-            local pv_resp pv_code
-            pv_resp=$(api_delete_with_status "$pv_endpoint" "PV 삭제")
-            parse_api_response "$pv_resp"
-            pv_code="$API_PARSE_HTTP_CODE"
-            if [[ "$pv_code" =~ ^(200|204)$ ]]; then
-                echo "    ✅ PV 삭제 완료: $pv_name"
-            else
-                echo "    ⚠️ PV 삭제 실패: $pv_name (HTTP $pv_code)"
-            fi
-        fi
-    done < <(echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null)
-}
-
-# StorageClass 삭제: 의존 PVC/PV 정리 후 delete_storage_class_resource 호출 (공유 SC는 SC DELETE 생략)
-delete_storage_class_and_dependent_pvc_pv() {
-    local storage_class_name="$1"
-    delete_pvc_pv_for_storage_class "$storage_class_name"
-    if storageclass_is_owned_by_resource_prefix "$storage_class_name"; then
-        delete_storage_class_resource "$storage_class_name"
-    else
-        echo "  ⏭️  공유/외부 StorageClass($storage_class_name) — SC DELETE 생략"
-    fi
-}
-
-# (호환) 기존 함수명 유지
-delete_storage_class_with_dependencies() {
-    delete_storage_class_and_dependent_pvc_pv "$@"
-}
-
 # ServiceCatalog 삭제 (ID로 삭제, 404는 이미 삭제로 간주)
 delete_service_catalog_by_id() {
     local catalog_id="$1"
@@ -555,54 +381,6 @@ delete_catalog_deploy_by_name() {
     endpoint=$(viola_catalog_deploy_helm_endpoint "$resource_name")
     echo "  >> API 호출: DELETE $endpoint"
     call_api_delete_with_parsing "$endpoint" "CatalogDeploy 삭제" "$resource_name" ""
-}
-
-# StorageClass 삭제 함수 (templates/s9 — Helm MariaDB 시나리오)
-delete_storage_class_resource() {
-    local storage_class_name="$1"
-    
-    if [[ -z "$storage_class_name" ]]; then
-        echo "❌ StorageClass 이름이 지정되지 않았습니다."
-        export LAST_FAILURE_HTTP_CODE="422"
-        export LAST_FAILURE_MESSAGE="StorageClass 이름이 지정되지 않음"
-        return 1
-    fi
-    
-    local template_file="$PROJECT_ROOT/templates/s9/storageclass_delete.json"
-    if [[ ! -f "$template_file" ]]; then
-        echo "❌ StorageClass 삭제 템플릿 파일을 찾을 수 없습니다: $template_file"
-        export LAST_FAILURE_HTTP_CODE="500"
-        export LAST_FAILURE_MESSAGE="템플릿 파일을 찾을 수 없음: $template_file"
-        return 1
-    fi
-    
-    # envsubst용 변수 준비
-    local body_json=$(STORAGE_CLASS_NAME="$storage_class_name" X_PROVIDER_ID="$X_PROVIDER_ID" envsubst < "$template_file")
-    
-    # api_delete_with_status 사용 (scenario_9_delete.sh와 동일)
-    start_step_timer_once "StorageClass 삭제"
-    local api_response=$(api_delete_with_status "/multi-cluster/storage-class" "StorageClass 삭제" "$body_json")
-    
-    parse_api_response "$api_response"
-    local http_code="$API_PARSE_HTTP_CODE"
-    local response_body="$API_PARSE_RESPONSE_BODY"
-    
-    if [[ "$http_code" =~ ^(200|201|202|204)$ ]]; then
-        export LAST_HTTP_CODE="$http_code"
-        print_api_success "🗑️ DELETE 결과:" "$http_code" "$response_body" "🗑️ DELETE 성공: HTTP $http_code"
-        return 0
-    else
-        local display_msg="$response_body"
-        if command -v jq >/dev/null 2>&1 && echo "$response_body" | jq -e . >/dev/null 2>&1; then
-            display_msg=$(echo "$response_body" | jq -r '.message // "Unknown error"')
-        fi
-        
-        export LAST_FAILURE_HTTP_CODE="$http_code"
-        export LAST_FAILURE_MESSAGE="$display_msg"
-        echo "  ❌ DELETE 실패: HTTP $http_code"
-        echo "    -> $display_msg"
-        return 1
-    fi
 }
 
 # ids 파일에서 리소스 수집 후 파일·run prefix 단위로 화면 출력
@@ -648,7 +426,7 @@ collect_resources_from_file() {
         else
             continue
         fi
-        [[ "$variable_name" == "RESOURCE_PREFIX_NAME" || "$variable_name" == "SCENARIO_NAME" ]] && continue
+        [[ "$variable_name" == "RESOURCE_PREFIX_NAME" || "$variable_name" == "SCENARIO_NAME" || "$variable_name" == "STORAGE_CLASS_NAME" ]] && continue
         
         # 리소스 타입 추출 및 변환
         local resource_type=""
@@ -683,7 +461,6 @@ collect_resources_from_file() {
             "GATEWAY_NAME") resource_type="Gateway" ;;
             "VIRTUAL_SERVICE_NAME") resource_type="VirtualService" ;;
             "DESTINATION_RULE_NAME") resource_type="DestinationRule" ;;
-            "STORAGE_CLASS_NAME") resource_type="StorageClass" ;;
             # CATALOG_NAME은 무시 (CATALOG_ID만 사용)
             "CATALOG_DEPLOYMENT_NAME"|"CATALOG_STATEFULSET_NAME") resource_type="CatalogDeploy" ;;
             "CATALOG_ID") 
@@ -916,14 +693,8 @@ delete_resource_from_k8s() {
             return $?
             ;;
         StorageClass)
-            all_delete_select_storageclass "$resource_name"
-            if [[ -z "${ALL_DELETE_SC_SELECTED:-}" ]]; then
-                echo "  ⏭️ StorageClass 삭제 건너뜀 (사용자 선택 또는 목록 없음)"
-                return 0
-            fi
-            echo "  >> 삭제 대상 StorageClass: $ALL_DELETE_SC_SELECTED"
-            delete_storage_class_and_dependent_pvc_pv "$ALL_DELETE_SC_SELECTED"
-            return $?
+            echo "  ⏭️ StorageClass는 all-delete에서 삭제하지 않습니다."
+            return 0
             ;;
         ServiceCatalog)
             delete_service_catalog_by_id "$resource_name"
