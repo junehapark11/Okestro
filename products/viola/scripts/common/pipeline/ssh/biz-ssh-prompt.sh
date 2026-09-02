@@ -29,8 +29,9 @@ _pb_prompt_confirm_and_session() {
 	local mode="$1" control_dir="${2:-}" show_saved="${3:-0}"
 	[[ "$show_saved" == "1" && "$mode" != "input_only" ]] && pipeline_env_print_saved_message
 	if [[ "$mode" != "input_only" ]]; then
-		pipeline_biz_ssh_open_session_after_settings "$control_dir" || true
+		pipeline_biz_ssh_open_session_after_settings "$control_dir" || return 1
 	fi
+	return 0
 }
 
 # Biz-cluster SSH 설정 요약
@@ -124,11 +125,14 @@ pipeline_prompt_biz_ssh_settings() {
 	if [[ "$use_saved" -ne 1 ]]; then
 		_pb_prompt_enter_all_settings "$root" "$env_file" || return 1
 	else
+		_pl_normalize_biz_ssh_env
+		# 직접 입력 시 apply_key 로 갱신되던 config·소켓 경로를 env 기준으로 재생성
+		unset PIPELINE_BIZ_SSH_MASTER_ACTIVE PIPELINE_BIZ_SSH_CONFIG_STAMP \
+			PIPELINE_BIZ_SSH_CONFIG_FILE PIPELINE_BIZ_SSH_CONTROL_PATH PIPELINE_BIZ_SSH_RSYNC_WRAPPER
 		if declare -f pipeline_step1_ensure_copy_paths >/dev/null 2>&1; then
 			pipeline_step1_ensure_copy_paths "$root" "$env_file" local_tool_src remote_root || return 1
 		fi
 	fi
 
-	_pb_prompt_confirm_and_session "$mode" "$ssh_control_dir" 0
-	return 0
+	_pb_prompt_confirm_and_session "$mode" "$ssh_control_dir" 0 || return 1
 }

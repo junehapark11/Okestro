@@ -145,9 +145,19 @@ pipeline_env_ensure_update_fn() {
 	}
 }
 
+# Biz SSH env 정규화 (공백·기본값) — [1] 현재 설정 과 [2] 직접 입력 동일 기준
+_pl_normalize_biz_ssh_env() {
+	BIZ_SSH_HOST="$(_pl_trim "${BIZ_SSH_HOST:-}")"
+	BIZ_SSH_USER="$(_pl_trim "${BIZ_SSH_USER:-root}")"
+	BIZ_SSH_PORT="$(_pl_trim "${BIZ_SSH_PORT:-22}")"
+	[[ -z "$BIZ_SSH_USER" ]] && BIZ_SSH_USER=root
+	[[ -z "$BIZ_SSH_PORT" ]] && BIZ_SSH_PORT=22
+	export BIZ_SSH_HOST BIZ_SSH_USER BIZ_SSH_PORT
+}
+
 # 저장된 파이프라인 SSH 설정 존재 여부
 pipeline_env_has_saved_pipeline_settings() {
-	[[ -n "${BIZ_SSH_HOST:-}" ]]
+	[[ -n "$(_pl_trim "${BIZ_SSH_HOST:-}")" ]]
 }
 
 # Deploy .tar.gz 기준 경로 반환
@@ -232,7 +242,10 @@ pipeline_step1_ensure_copy_paths() {
 	fi
 
 	export BIZ_TOOL_ROOT="$_remote_root"
-	[[ "$_saved" -eq 1 ]] && pipeline_env_print_saved_message
+	if [[ "$_saved" -eq 1 ]]; then
+		pipeline_env_print_saved_message
+	fi
+	return 0
 }
 
 # 저장된 env 재사용 여부 확인·적용 ($5 back_label, $6 back_on_b: back→2 | skip→3)
@@ -256,7 +269,7 @@ pipeline_step1_try_apply_saved_env() {
 		echo ""
 		while true; do
 			_pipeline_prompt_read_line "선택 (1 / 2 / Enter=1 / b) > " _reuse
-			_reuse="${_reuse:-1}"
+			_reuse="$(_pl_trim "${_reuse:-1}")"
 			case "$_reuse" in
 				1) _use_saved=1; break ;;
 				2) _use_saved=0; break ;;
@@ -279,7 +292,7 @@ pipeline_step1_try_apply_saved_env() {
 	fi
 
 	if [[ "$_use_saved" -eq 1 ]]; then
-		export BIZ_SSH_HOST BIZ_SSH_USER="${BIZ_SSH_USER:-root}" BIZ_SSH_PORT="${BIZ_SSH_PORT:-22}"
+		_pl_normalize_biz_ssh_env
 		_local_tool="$(pipeline_env_local_tool_src_value)"
 		_remote_root="${BIZ_TOOL_ROOT:-}"
 		echo -e "✅️ 현재 설정 사용 : ${BIZ_SSH_USER}@${BIZ_SSH_HOST}:${BIZ_SSH_PORT}"
@@ -531,6 +544,16 @@ pipeline_rsync_tc_report_leaf_to_biz() {
 # TC 리포트 leaf Biz→Deploy rsync
 pipeline_rsync_tc_report_leaf_from_biz() {
 	_pl_rsync_tc_report_leaf from_biz "$@"
+}
+
+# TC 리포트 전체 트리 Biz→Deploy rsync (remote_reports=.../report/product-result/viola)
+pipeline_rsync_tc_report_all_from_biz() {
+	local local_base="$1" remote_reports="$2"
+	_pl_rsync_setup
+	mkdir -p "${local_base%/}" || return 1
+	# shellcheck disable=SC2086
+	rsync -az --inplace ${PIPELINE_RSYNC_TC_REPORT_EXTRA:-} -e "$_PL_RSYNC_E" \
+		"${_PL_RSYNC_TGT}:${remote_reports%/}/" "${local_base%/}/"
 }
 
 # 시나리오 번호 → TC 리포트 상위 폴더명 (scenario_1, scenario_abn, …)

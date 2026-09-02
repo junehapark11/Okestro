@@ -124,6 +124,8 @@ _post_pull_tc_from_biz() {
 	local pull_sh rc=1
 
 	_post_tc_auto_sync_enabled || return 0
+	declare -f pipeline_biz_ssh_ensure_session_for_work >/dev/null 2>&1 \
+		&& pipeline_biz_ssh_ensure_session_for_work || true
 
 	if [[ -n "$tc_leaf" ]]; then
 		_post_print_biz_deploy_sync "report/product-result/viola/${tc_leaf}"
@@ -134,16 +136,20 @@ _post_pull_tc_from_biz() {
 		_post_report_rsync_outcome "$rc"
 	else
 		pull_sh="$(cd "${PIPELINE_PROJECT_ROOT}/../.." && pwd)/report/product-script/viola/pull_tc_report_from_biz.sh"
-		if [[ ! -f "$pull_sh" ]]; then
-			echo -e "   ${YELLOW}⚠️  pull 스크립트 없음: ${pull_sh}${NC}" >&2
-			return 0
-		fi
-		if [[ -z "${BIZ_SSH_HOST:-}" || -z "${BIZ_SSH_USER:-}" || -z "${BIZ_TOOL_ROOT:-}" ]]; then
+		if [[ -z "${BIZ_SSH_HOST:-}" || -z "${BIZ_TOOL_ROOT:-}" ]]; then
 			return 0
 		fi
 		_post_print_biz_deploy_sync "report/product-result/viola"
-		if command -v rsync >/dev/null 2>&1 && bash "$pull_sh"; then
+		if [[ -z "${remote_reports:-}" ]]; then
+			echo -e "   ${RED:-}❌ Biz TC 리포트 원격 경로를 알 수 없습니다.${NC:-}" >&2
+		elif command -v rsync >/dev/null 2>&1 \
+			&& declare -f pipeline_rsync_tc_report_all_from_biz >/dev/null 2>&1 \
+			&& pipeline_rsync_tc_report_all_from_biz "$local_reports" "$remote_reports"; then
 			rc=0
+		elif command -v rsync >/dev/null 2>&1 && [[ -f "$pull_sh" ]] && bash "$pull_sh"; then
+			rc=0
+		elif [[ ! -f "$pull_sh" ]]; then
+			echo -e "   ${YELLOW}⚠️  pull 스크립트 없음: ${pull_sh}${NC}" >&2
 		fi
 		_post_report_rsync_outcome "$rc" "" "$pull_sh"
 	fi
@@ -307,16 +313,23 @@ _post_wizard_run() {
 		_post_print_run_summary "$post_f" "$NAMESPACE" "$_tc_sync_leaf"
 
 		_ssh_rc=0
-		pipeline_prompt_biz_ssh_settings "$root" "" "" "뒤로가기" "back" || _ssh_rc=$?
+		while true; do
+			_ssh_rc=0
+			pipeline_prompt_biz_ssh_settings "$root" "" "" "뒤로가기" "back" || _ssh_rc=$?
+			[[ "$_ssh_rc" -eq 2 ]] && break
+			[[ "$_ssh_rc" -eq 0 ]] && break
+			echo -e "   ${RED:-}❌ Biz-cluster SSH 연결에 실패했습니다. [1] 재시도 또는 [b] 뒤로가기.${NC:-}"
+			_pipeline_pause
+		done
 		if [[ "$_ssh_rc" -eq 2 ]]; then
 			continue
 		fi
-		[[ "$_ssh_rc" -ne 0 ]] && return "$_ssh_rc"
 
 		if ! pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$_tc_sync_leaf"; then
 			_pipeline_ssh_session_end
+			echo -e "   ${RED:-}❌ Post 검증 실패${NC:-}"
 			_pipeline_pause
-			return 1
+			continue
 		fi
 
 		_pipeline_pause

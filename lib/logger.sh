@@ -205,7 +205,7 @@ init_logging() {
     echo "Scenario: $scenario_name" >> "$target_log_file"
     echo "" >> "$target_log_file"
 
-    exec 3>&1
+    exec 3>&1 4>&2
     exec 1> >(tee >(_logger_strip_ansi >> "$target_log_file") >&3) 2>&1
 }
 
@@ -213,7 +213,7 @@ init_logging() {
 end_logging() {
     sleep 0.1
 
-    exec 1>&3 3>&-
+    exec 1>&3 2>&4 3>&- 4>&-
 
     if [[ -n "$CURRENT_LOG_FILE" && -f "$CURRENT_LOG_FILE" ]]; then
         local temp_file=$(mktemp)

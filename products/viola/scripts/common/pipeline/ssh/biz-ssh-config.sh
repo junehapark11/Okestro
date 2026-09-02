@@ -29,12 +29,23 @@ pipeline_biz_ssh_resolve_control_dir() {
 	printf '%s\n' "${TMPDIR:-/tmp}/viola-ssh-control"
 }
 
+# 현재 env 와 생성된 ssh config 일치 여부
+_pipeline_biz_ssh_config_stamp() {
+	printf '%s@%s:%s' "${BIZ_SSH_USER:-root}" "${BIZ_SSH_HOST}" "${BIZ_SSH_PORT:-22}"
+}
+
 # SSH config·rsync wrapper 생성
 pipeline_biz_ssh_ensure_config() {
+	local stamp
 	[[ -n "${BIZ_SSH_HOST:-}" ]] || return 1
+	stamp="$(_pipeline_biz_ssh_config_stamp)"
+	if [[ "${PIPELINE_BIZ_SSH_CONFIG_STAMP:-}" != "$stamp" ]]; then
+		unset PIPELINE_BIZ_SSH_MASTER_ACTIVE PIPELINE_BIZ_SSH_CONFIG_STAMP
+	fi
 	if [[ -n "${PIPELINE_BIZ_SSH_MASTER_ACTIVE:-}" \
 		&& -n "${PIPELINE_BIZ_SSH_CONFIG_FILE:-}" && -f "${PIPELINE_BIZ_SSH_CONFIG_FILE}" \
-		&& -n "${PIPELINE_BIZ_SSH_RSYNC_WRAPPER:-}" && -x "${PIPELINE_BIZ_SSH_RSYNC_WRAPPER}" ]]; then
+		&& -n "${PIPELINE_BIZ_SSH_RSYNC_WRAPPER:-}" && -x "${PIPELINE_BIZ_SSH_RSYNC_WRAPPER}" \
+		&& "${PIPELINE_BIZ_SSH_CONFIG_STAMP:-}" == "$stamp" ]]; then
 		return 0
 	fi
 
@@ -74,6 +85,7 @@ EOF
 exec ssh -F '${cfg}' ${extra} "\$@"
 EOF
 	chmod 700 "$wrapper"
+	export PIPELINE_BIZ_SSH_CONFIG_STAMP="$stamp"
 	return 0
 }
 

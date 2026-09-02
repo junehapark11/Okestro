@@ -356,7 +356,16 @@ _vl_run_scenario_post_after_create() {
 	echo ""
 
 	viola_batch_ensure_pipeline || return 1
-	pipeline_prompt_biz_ssh_settings "$root" "" "" "Post 검증 건너뛰기" "skip" || _ssh_rc=$?
+	_ssh_rc=0
+	while true; do
+		_ssh_rc=0
+		pipeline_prompt_biz_ssh_settings "$root" "" "" "Post 검증 건너뛰기" "skip" || _ssh_rc=$?
+		[[ "$_ssh_rc" -eq 3 ]] && break
+		[[ "$_ssh_rc" -eq 2 ]] && break
+		[[ "$_ssh_rc" -eq 0 ]] && break
+		echo -e "   ${RED:-}❌ Biz-cluster SSH 연결에 실패했습니다.${NC:-}"
+		_pipeline_pause 2>/dev/null || read -rp "계속하려면 Enter... " _
+	done
 	if [[ "$_ssh_rc" -eq 3 ]]; then
 		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다.${NC}"
 		return 0
@@ -365,7 +374,10 @@ _vl_run_scenario_post_after_create() {
 		echo -e "${YELLOW}⚠️ Post 검증을 취소합니다.${NC}"
 		return 2
 	fi
-	[[ "$_ssh_rc" -ne 0 ]] && return "$_ssh_rc"
+	if [[ "$_ssh_rc" -ne 0 ]]; then
+		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다 — SSH 연결 실패.${NC}"
+		return 0
+	fi
 
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scenario_number"
 	declare -f load_resource_ids >/dev/null 2>&1 && load_resource_ids "$scenario_number" 2>/dev/null || true
