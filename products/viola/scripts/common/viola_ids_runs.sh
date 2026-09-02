@@ -2,7 +2,7 @@
 # 시나리오 ID 파일 run 블록 (append · 최신 블록 갱신 · prefix 단위 삭제)
 
 # ids 파일 run 블록 awk — action: list_prefixes|extract_prefix|extract_latest|
-# latest_has_key|rewrite_latest|remove_latest|cleanup_empty|all_var_names
+# latest_has_key|rewrite_latest|remove_latest|remove_prefix|cleanup_empty|all_var_names
 _viola_ids_run_awk() {
     local f="${1:?ids file}" action="${2:?action}"
     local arg="${3:-}"
@@ -159,6 +159,27 @@ _viola_ids_run_awk() {
             }
             exit 0
         }
+        if (action == "remove_prefix") {
+            for (i = 1; i <= nb; i++) keepb[i] = (bprefix[i] != arg)
+            outc = 0
+            hdr_end = 0
+            for (j = 1; j <= n; j++) {
+                if (is_sep(buf[j]) || parse_export(buf[j])) break
+                hdr_end = j
+            }
+            for (j = 1; j <= hdr_end; j++) out[++outc] = buf[j]
+            for (i = 1; i <= nb; i++) {
+                if (!keepb[i]) continue
+                for (j = bstart[i]; j <= bend[i]; j++) out[++outc] = buf[j]
+            }
+            a = 1
+            while (a <= outc && out[a] == "") a++
+            b = outc
+            while (b >= a && out[b] == "") b--
+            if (a > b) exit 0
+            for (i = a; i <= b; i++) print out[i]
+            exit 0
+        }
         if (action == "cleanup_empty") {
             for (i = 1; i <= nb; i++) {
                 has = 0
@@ -238,6 +259,19 @@ viola_ids_source_latest_run() {
     _viola_ids_eval_export_lines <<< "$_lines"
 }
 
+# RESOURCE_PREFIX_NAME 이 prefix 인 run 블록 전체 제거 (S11 공유 SC 등)
+viola_ids_remove_run_prefix() {
+    local ids_file="${1:-$(viola_ids_file)}" prefix="${2:-}" tmp
+    [[ -f "$ids_file" && -n "$prefix" ]] || return 0
+    tmp="${ids_file}.tmp.$$"
+    if _viola_ids_run_awk "$ids_file" remove_prefix "$prefix" >"$tmp"; then
+        _viola_ids_apply_tmp "$ids_file" "$tmp"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 viola_ids_cleanup_empty_runs() {
     local ids_file="${1:-$(viola_ids_file)}" tmp
     [[ -f "$ids_file" ]] || return 0
@@ -285,9 +319,6 @@ viola_ids_each_delete_run() {
         return 1
     fi
     echo "▶ 삭제 대상: 최신 run 블록 RESOURCE_PREFIX_NAME=${prefix}"
-    if [[ ${#prefixes[@]} -gt 1 ]]; then
-        echo "   · 이전 run ${#prefixes[@]}개 중 $(( ${#prefixes[@]} - 1 ))개는 파일에 유지합니다."
-    fi
     "$cb"
     return 0
 }

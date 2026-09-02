@@ -11,9 +11,6 @@ source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 
-S11_SC_PVC_WAIT_MAX="${S11_SC_PVC_WAIT_MAX:-5}"
-S11_SC_PVC_WAIT_SEC="${S11_SC_PVC_WAIT_SEC:-30}"
-
 # -----------------------------------------------------------------------------
 # Step 결과 · API
 # -----------------------------------------------------------------------------
@@ -62,14 +59,6 @@ _s11d_quiet_get() {
 	S11D_GET_BODY="$API_PARSE_RESPONSE_BODY"
 }
 
-_s11d_begin_step() {
-	((step_count++))
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$1"
-}
-
-_s11d_now() { date '+%Y-%m-%d %H:%M:%S.%3N'; }
-
 # ids 값 없으면 prefix+suffix 로 폴백
 _s11d_name() {
 	local cur="$1" suffix="$2"
@@ -85,204 +74,66 @@ _s11d_one() {
 }
 
 # -----------------------------------------------------------------------------
-# PVC (StorageClass 목록 → 소유 PVC만 삭제)
+# PVC (StorageClass 목록 → 소유 PVC만 삭제, StatefulSet와 동일 tc_one)
 # -----------------------------------------------------------------------------
-
-_s11d_phase_pass() {
-	local step_name="$1" http_code="$2" ts="$3" int_id="$4" title="$5"
-	record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "$http_code" "" "$ts"
-	((success_count++))
-	echo ""
-	printf '  ✅ PASS | %s | %s\n' "$int_id" "$title"
-}
-
-_s11d_phase_fail() {
-	local step_name="$1" http_code="$2" detail="$3" ts="$4" int_id="$5" title="$6"
-	record_failure "$step_name" "$http_code" "$detail"
-	record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "$http_code" "$detail" "$ts"
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE
-	echo ""
-	printf '  ❌ FAIL | %s | %s\n' "$int_id" "$title"
-}
-
-_s11d_pvc_result() {
-	local ok="$1"
-	echo ""
-	if [[ "$ok" == true ]]; then
-		printf '  ✅ PASS | MariaDB용 PVC 삭제\n'
-	else
-		echo ""
-		printf '  ❌ FAIL | MariaDB용 PVC 삭제\n'
-	fi
-	echo ""
-	echo ""
-}
-
-_s11d_sub_delete() {
-	local sub_no="$1" title="$2" resource_type="$3" resource_name="$4"
-	local step_name="${sub_no}. ${title}"
-	local api_endpoint ts
-
-	((step_count++))
-	echo "$step_name"
-	export VL_LOG_STEP_OPEN_DONE=1
-	start_step_timer "$step_name"
-	ts=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-
-	api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-	if [[ -z "$api_endpoint" || -z "$resource_name" ]]; then
-		_s11d_pvc_result false
-		record_failure "$step_name" "422" "삭제 대상 없음"
-		record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" "422" "삭제 대상 없음" "$ts"
-		((failure_count++))
-		return 1
-	fi
-
-	export VL_API_RESOURCE_NAME="$resource_name"
-	if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
-		record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$ts"
-		((success_count++))
-		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 && drop_ids_entry_for_resource "$resource_type" "$resource_name"
-		unset VL_API_RESOURCE_NAME
-		return 0
-	fi
-	record_failure "$step_name" "${LAST_FAILURE_HTTP_CODE:-}" "${LAST_FAILURE_MESSAGE:-}"
-	record_step_result "$step_name" "false" "$(end_step_timer "$step_name")" \
-		"${LAST_FAILURE_HTTP_CODE:-}" "${LAST_FAILURE_MESSAGE:-}" "$ts"
-	((failure_count++))
-	unset VL_LOG_API_FAIL_SUMMARY_DONE VL_API_RESOURCE_NAME
-	_s11d_pvc_result false
-	return 1
-}
-
-# 삭제 후 목록에서 사라질 때까지 대기 (기본 30초 × 최대 5회)
-_s11d_wait_pvc_gone() {
-	local name="$1" sc_name="${2:-}"
-	local max_retry="${S11_SC_PVC_WAIT_MAX:-5}" wait_sec="${S11_SC_PVC_WAIT_SEC:-30}"
-	local attempt=0
-
-	echo "  ⏳ PVC 삭제 상태 확인 중... (${wait_sec}초 간격, 최대 ${max_retry}회)"
-	while (( attempt < max_retry )); do
-		sleep "$wait_sec"
-		if [[ -n "$sc_name" ]]; then
-			local chk_resp hit saved_quiet="${VL_API_PRINT_QUIET:-}"
-			VL_API_PRINT_QUIET=1
-			chk_resp=$(storageclass_fetch_pvcs "$sc_name" "PVC 상태 확인")
-			parse_api_response "$chk_resp"
-			if [[ -n "$saved_quiet" ]]; then
-				VL_API_PRINT_QUIET="$saved_quiet"
-			else
-				unset VL_API_PRINT_QUIET
-			fi
-			hit=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r --arg n "$name" \
-				'.data[]? | select(.name == $n) | .name // empty' 2>/dev/null)
-			[[ -z "$hit" || "$hit" == "null" ]] && return 0
-		else
-			_s11d_quiet_get "/namespaces/$NAMESPACE/persistentvolumeclaims/$name" "PVC 상태 확인"
-			if ! api_response_body_success "$S11D_GET_BODY"; then
-				unset VL_LOG_API_FAIL_SUMMARY_DONE
-				return 0
-			fi
-		fi
-		((attempt++))
-	done
-	echo -e "  ${YELLOW}⚠️ 최대 재시도 후에도 PVC가 남아 있습니다 (${name}).${NC}"
-	return 0
-}
-
-_s11d_pvc_pass_empty() {
-	local step_name="$1" ts="$2" message="${3:-접두사와 일치하는 PVC가 없습니다.}"
-	_s11d_confirm "$message"
-	echo "  ℹ️ 삭제할 PVC가 없어 삭제를 건너뜁니다."
-	_s11d_phase_pass "$step_name" "200" "$ts" "INT-VLA-117" "MariaDB PVC 삭제"
-}
-
-_s11d_pvc_delete_matches() {
-	local phase_no="$1"
-	shift
-	local -a match_items=("$@")
-	local int_id="INT-VLA-117" title="MariaDB PVC 삭제"
-	local sub=0 ok=true item pvc_name pv_name
-
-	echo "  🔍 삭제 대상 PVC 확인 중..."
-	echo ""
-
-	for item in "${match_items[@]}"; do
-		pvc_name=$(echo "$item" | jq -r '.name // empty')
-		pv_name=$(echo "$item" | jq -r '.persistentVolume // empty')
-		[[ -z "$pvc_name" || "$pvc_name" == "null" ]] && continue
-
-		echo "  📄 확인 결과"
-		viola_api_kv_line "pvc" "$pvc_name"
-		[[ -n "$pv_name" && "$pv_name" != "null" ]] && viola_api_kv_line "pv" "$pv_name"
-		echo ""
-
-		((sub++))
-		if _s11d_sub_delete "${phase_no}-${sub}" "MariaDB용 PVC 삭제 (DELETE)" "PVC" "$pvc_name"; then
-			_s11d_wait_pvc_gone "$pvc_name" "${STORAGE_CLASS_NAME:-}"
-			_s11d_pvc_result true
-		else
-			ok=false
-		fi
-	done
-
-	if [[ "$ok" == true ]]; then
-		printf '  ✅ PASS | %s | %s\n' "$int_id" "$title"
-	else
-		printf '  ❌ FAIL | %s | %s\n' "$int_id" "$title"
-	fi
-	[[ "$ok" == true ]]
-}
 
 _s11d_sc_pvc() {
 	local -n _phase_num=$1
 	local sts_name="$2"
-	local int_id="INT-VLA-117" title="MariaDB PVC 삭제"
-	local step_name="MariaDB PVC 삭제"
-	local pvc_body="" pvc_pfx item
-	local -a matches=()
+	local title="MariaDB StatefulSet pvc 삭제 (DELETE)"
+	local at_id="AT-VLA-S11-029" int_id="INT-VLA-117"
+	local pvc_body="" pvc_pfx item pvc_name
+	local -a pvc_names=()
 
-	((_phase_num++))
 	pvc_pfx=$(storage_pvc_prefix_for_mariadb_sts "$sts_name") || true
 
-	vl_log_phase_header "${_phase_num}.(${int_id}) ${title}"
-	echo ""
-	echo "  ℹ️ 시나리오 11에서 생성된 PVC만 삭제합니다."
-	viola_api_kv_line "prefix" "${pvc_pfx:--}"
-	echo ""
-
 	if [[ -z "${STORAGE_CLASS_NAME:-}" ]]; then
-		_s11d_begin_step "$step_name"
-		_s11d_pvc_pass_empty "$step_name" "$(_s11d_now)" "StorageClass 정보가 없습니다."
+		((_phase_num++))
+		((step_count++)) || true
+		vl_log_phase_header "${_phase_num}.(${int_id}) ${title}"
+		echo ""
+		_s11d_skip "$int_id" "$at_id" "$title" "StorageClass 정보가 없습니다."
 		return 0
 	fi
 
-	_s11d_quiet_get "/storage-class/$STORAGE_CLASS_NAME/pvc" "$step_name"
+	_s11d_quiet_get "/storage-class/$STORAGE_CLASS_NAME/pvc" "$title"
 	if ! api_response_body_success "$S11D_GET_BODY"; then
 		unset VL_LOG_API_FAIL_SUMMARY_DONE
-		_s11d_begin_step "$step_name"
-		_s11d_confirm "StorageClass PVC 목록 조회에 실패했습니다."
-		_s11d_phase_fail "$step_name" "${S11D_GET_HTTP:-}" "${S11D_GET_BODY:-}" "$(_s11d_now)" "$int_id" "$title"
+		((_phase_num++))
+		((step_count++)) || true
+		vl_log_phase_header "${_phase_num}.(${int_id}) ${title}"
+		echo ""
+		_s11d_fail "$title" "${S11D_GET_HTTP:-}" "${S11D_GET_BODY:-}" "$int_id" "$at_id" "$title"
 		return 1
 	fi
 	pvc_body="$S11D_GET_BODY"
 
 	while read -r item; do
 		[[ -z "$item" ]] && continue
-		local pvc_name
 		pvc_name=$(echo "$item" | jq -r '.name // empty')
+		[[ -z "$pvc_name" || "$pvc_name" == "null" ]] && continue
 		storage_pvc_is_owned_from_ids "$pvc_name" "s11" || continue
-		matches+=("$item")
+		pvc_names+=("$pvc_name")
 	done < <(echo "$pvc_body" | jq -c '.data[]?' 2>/dev/null)
 
-	if [[ ${#matches[@]} -eq 0 ]]; then
-		_s11d_begin_step "$step_name"
-		_s11d_pvc_pass_empty "$step_name" "$(_s11d_now)"
+	if [[ ${#pvc_names[@]} -eq 0 ]]; then
+		((_phase_num++))
+		((step_count++)) || true
+		vl_log_phase_header "${_phase_num}.(${int_id}) ${title}"
+		echo ""
+		_s11d_skip "$int_id" "$at_id" "$title" \
+			"접두사(${pvc_pfx:--})와 일치하는 PVC가 없습니다."
 		return 0
 	fi
 
-	_s11d_pvc_delete_matches "$_phase_num" "${matches[@]}"
+	local pvc_rc=0
+	for pvc_name in "${pvc_names[@]}"; do
+		((_phase_num++))
+		if ! _s11d_one "$title" "PVC" "$pvc_name" "$at_id" "$int_id" "$_phase_num"; then
+			pvc_rc=1
+		fi
+	done
+	return "$pvc_rc"
 }
 
 # -----------------------------------------------------------------------------
@@ -303,6 +154,7 @@ scenario_11_csi_mariadb_delete() {
 		local statefulset_name configmap_name sql_job_name
 		local service_headless_name service_name secret_name
 		local phase_num=0 item title resource_type resource_name at_id int_id
+		local _fail_before=${failure_count:-0}
 
 		statefulset_name="$(_s11d_name "${STATEFULSET_NAME:-}" "-mariadb")"
 		export STATEFULSET_NAME="$statefulset_name"
@@ -316,7 +168,7 @@ scenario_11_csi_mariadb_delete() {
 
 		for item in \
 			"MariaDB StatefulSet 삭제 (DELETE):StatefulSet:${statefulset_name}:AT-VLA-S11-028:INT-VLA-117" \
-			"데이터 생성 Job 삭제 (DELETE):Job:${sql_job_name}:AT-VLA-S11-029:INT-VLA-119" \
+			"데이터 생성 Job 삭제 (DELETE):Job:${sql_job_name}:AT-VLA-S11-030:INT-VLA-119" \
 			"MariaDB ClusterIP Service 삭제 (DELETE):Service:${service_name}:AT-VLA-S11-026:INT-VLA-116" \
 			"MariaDB Headless Service 삭제 (DELETE):Service:${service_headless_name}:AT-VLA-S11-025:INT-VLA-116" \
 			"MariaDB 인증 Secret 삭제 (DELETE):Secret:${secret_name}:AT-VLA-S11-024:INT-VLA-114" \
@@ -327,7 +179,13 @@ scenario_11_csi_mariadb_delete() {
 			_s11d_one "$title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 		done
 
-		_s11d_sc_pvc phase_num "$statefulset_name"
+		# StorageClass 는 공유라 삭제하지 않음. PVC까지 성공하고 이번 run에 FAIL이 없으면 블록 제거.
+		if _s11d_sc_pvc phase_num "$statefulset_name" \
+			&& [[ ${failure_count:-0} -eq $_fail_before ]] \
+			&& [[ -n "${RESOURCE_PREFIX_NAME:-}" ]] \
+			&& declare -f viola_ids_remove_run_prefix >/dev/null 2>&1; then
+			viola_ids_remove_run_prefix "$(viola_ids_file)" "$RESOURCE_PREFIX_NAME"
+		fi
 	}
 	if ! viola_ids_each_delete_run 11 _s11_delete_one_run; then
 		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
