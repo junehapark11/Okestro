@@ -50,7 +50,7 @@ source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
 biz_common_post_init_tc_report 5
 declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
 
-TERM="${TERM:-xterm}" clear 2>/dev/null || true
+biz_common_clear_screen
 echo -e "\n📥 시나리오 5 VPA 기반 오토스케일링 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""

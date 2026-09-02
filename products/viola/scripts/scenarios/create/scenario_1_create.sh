@@ -574,7 +574,13 @@ s1_run_schedule_restore_flow() {
     return 1
 }
 
-# 이전 S1 잔여 안내 ([b] 뒤로가기 → return 2, [c] 계속)
+# 잘못된 입력 안내·프롬프트 줄만 삭제
+_s1_reprompt_clear() {
+	sleep 1
+	printf '\033[1A\033[2K\033[1A\033[2K'
+}
+
+# 이전 S1 잔여 안내 ([b] 뒤로가기 → return 2, Enter 계속)
 s1_confirm_prior_run_notice() {
     [[ "${VIOLA_BATCH_MODE:-}" == "1" || "${VIOLA_BATCH_CREATE:-}" == "1" ]] && return 0
 
@@ -588,21 +594,26 @@ s1_confirm_prior_run_notice() {
         ui_divider thin --color yellow
     fi
     echo ""
-    echo "  ⚠️이전에 시나리오 1을 수행한 적이 있으싶니까?"
-    echo "     ▶ 1번 이상 scen 1을 수행한 적이 있으신 분은 scen 1 Delete OR Delete All 을 먼저 수행한 뒤 다시 실행해 주세요."
+    echo "  ⚠️ 이전에 시나리오 1을 수행한 경우 기존 리소스를 먼저 삭제해 주세요."
+    echo "     - Scenario 1 Delete 또는 Delete All을 수행한 뒤 다시 실행해 주세요."
     echo ""
-    echo -e "  ${CYAN}[c]${NC} 계속 진행하기"
+    echo -e "  ${CYAN}[Enter]${NC} 계속 진행"
     echo -e "  ${CYAN}[b]${NC} 뒤로가기"
     echo ""
     while true; do
-        read -r -p "선택 (c / b) > " _choice
+        if declare -f _pipeline_prompt_read_line >/dev/null 2>&1; then
+            _pipeline_prompt_read_line "선택 (Enter / b) > " _choice
+        else
+            read -r -p "선택 (Enter / b) > " _choice || true
+        fi
         _choice="${_choice//[[:space:]]/}"
         _choice="${_choice,,}"
         case "$_choice" in
-            c) echo ""; return 0 ;;
+            "") echo ""; return 0 ;;
             b) echo ""; return 2 ;;
             *)
-                echo -e "${YELLOW}⚠️ c 또는 b 를 입력해 주세요.${NC}"
+                echo -e "${YELLOW}⚠️ Enter 또는 b 를 입력해 주세요.${NC}"
+                _s1_reprompt_clear
                 ;;
         esac
     done

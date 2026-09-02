@@ -86,7 +86,7 @@ fi
 
 LABEL_SELECTOR="${LABEL_ARG:-app=$RELEASE_NAME}"
 
-clear
+biz_common_clear_screen
 echo "📥 시나리오 11 리소스 생성 완료 후, NFS CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 확인 검증을 시작합니다."
 echo ""
 echo "   ▪ NAMESPACE              : $NAMESPACE"

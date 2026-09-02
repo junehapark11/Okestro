@@ -228,7 +228,7 @@ s9_validate_customers_data() {
   return 0
 }
 
-TERM="${TERM:-xterm}" clear 2>/dev/null || true
+biz_common_clear_screen
 echo -e "\n📥 시나리오 9 리소스 생성 완료 후, Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 확인 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""

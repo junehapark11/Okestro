@@ -124,7 +124,7 @@ ABN_SVC_SIDECAR=$(pick_latest_svc "${PREFIX_ARG}-sidecar-svc-")
 # INT-020 / post AT-129: readonly 위반 Pod
 ABN_POD_READONLY=$(pick_latest_pod "${PREFIX_ARG}-readonly-violation-pod-")
 
-clear
+biz_common_clear_screen
 echo "📥 ABN TC post 검증을 시작합니다."
 echo "   NAMESPACE : $NAMESPACE"
 echo "   PREFIX    : $PREFIX_ARG"

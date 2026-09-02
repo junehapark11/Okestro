@@ -325,7 +325,7 @@ how_to_use() {
     echo "    (예: viola_result_DR.csv)"
     echo ""
     echo " [2] 통합 테스트 결과서(Excel)에 merge 결과 연결"
-    echo "  2-1. report/tc_registry/통합_테스트_결과서_master.xlsx 를 복사한 뒤, 복사본을 엽니다. (원본은 수정하지 않습니다.)"
+    echo "  2-1. report/tc_registry/Integration_Test_Result_Template.xlsx 를 복사한 뒤, 복사본을 엽니다. (원본은 수정하지 않습니다.)"
     echo "  2-2. 해당 솔루션 탭으로 이동합니다."
     echo "  2-3. Ctrl+F → [바꾸기]에서 아래처럼 파일명을 교체합니다."
     echo "       · 찾을 내용: L5 또는 O5 셀에 적힌 기존 CSV 파일명"

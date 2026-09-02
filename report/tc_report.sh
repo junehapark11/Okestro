@@ -6,6 +6,12 @@
 
 : "${TC_REPORT_PRODUCT:=viola}"
 
+# SSH·파이프 등에서 /dev/tty 노드는 있으나 controlling TTY 없음 — 실제 쓰기 가능할 때만 true
+tc_report__tty_usable() {
+	[[ -r /dev/tty && -w /dev/tty ]] || return 1
+	printf '' >/dev/tty 2>/dev/null || return 1
+}
+
 # TC 리포트 시작 전 실행 환경(망) 입력 — Contrabass·Viola 공통 UX
 # 기본값: TC_REPORT_ENVIRONMENT_DEFAULT (미설정 시 내부망) · 생략: TC_REPORT_SKIP_ENV_PROMPT=1
 tc_report_prompt_environment() {
@@ -17,11 +23,11 @@ tc_report_prompt_environment() {
     local _in=""
     local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default} / q=취소): "
     unset _CB_PASS_BATCH_CONTINUOUS _CB_POLL_EMITTED_REACHED 2>/dev/null || true
-    if [[ -r /dev/tty ]]; then
+    if tc_report__tty_usable; then
         # tee stdout과 분리 — 프롬프트·입력을 같은 줄에 유지
         unset TC_REPORT_ENVIRONMENT
-        printf '\n%s' "$_prompt" >/dev/tty
-        IFS= read -r _in </dev/tty || _in=""
+        printf '\n%s' "$_prompt" >/dev/tty 2>/dev/null || true
+        IFS= read -r _in </dev/tty 2>/dev/null || _in=""
     elif [[ -t 0 ]]; then
         unset TC_REPORT_ENVIRONMENT
         echo ""

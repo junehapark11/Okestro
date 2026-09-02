@@ -65,7 +65,7 @@ _pipeline_biz_scp_to_remote() {
 		alias="$(pipeline_biz_ssh_config_host)"
 		extra="${BIZ_SSH_EXTRA_OPTS:-}"
 		# shellcheck disable=SC2086
-		scp -F "$cfg" $extra "$local_file" "${alias}:${remote_path}"
+		scp -q -F "$cfg" $extra "$local_file" "${alias}:${remote_path}"
 		return $?
 	fi
 
@@ -73,7 +73,7 @@ _pipeline_biz_scp_to_remote() {
 	port="${BIZ_SSH_PORT:-22}"
 	ssh_opts="$(pipeline_biz_ssh_opts_resolved)"
 	# shellcheck disable=SC2086
-	scp $ssh_opts -P "$port" "$local_file" "${target}:${remote_path}"
+	scp -q $ssh_opts -P "$port" "$local_file" "${target}:${remote_path}"
 }
 
 # Deploy env.sh → Biz config/env.sh
@@ -83,18 +83,18 @@ pipeline_biz_scp_deploy_env_sh() {
 
 	env_file="$(pipeline_env_resolve_env_file "$root")"
 	[[ -f "$env_file" ]] || {
-		echo -e "   ${RED:-}❌ Deploy 측 env.sh 가 없습니다: $env_file${NC:-}" >&2
+		echo -e "   ${RED:-}❌ Deploy 측 env.sh가 없습니다: $env_file${NC:-}" >&2
 		return 1
 	}
 	command -v scp >/dev/null 2>&1 || {
-		echo -e "   ${RED:-}❌ scp 가 없습니다.${NC:-}" >&2
+		echo -e "   ${RED:-}❌ scp 명령어가 없습니다.${NC:-}" >&2
 		return 1
 	}
 
 	r_cfg="${remote_proj}/config"
 	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_cfg")" || return 1
 	_pipeline_biz_scp_to_remote "$env_file" "${r_cfg}/env.sh" || {
-		echo -e "   ${RED:-}❌ env.sh scp 실패${NC:-}" >&2
+		echo -e "   ${RED:-}❌ env.sh 전송 실패${NC:-}" >&2
 		return 1
 	}
 }
@@ -134,18 +134,18 @@ pipeline_biz_scp_deploy_ids_env() {
 	local line key val leaf stamp rewritten=0
 
 	if ! ids_file="$(pipeline_biz_resolve_deploy_ids_file "$root")"; then
-		echo -e "   ${YELLOW:-}⚠️ Deploy 측 리소스 ID 파일 없음 — post 는 kubectl 탐색에 의존합니다${NC:-}" >&2
+		echo -e "   ${YELLOW:-}⚠️ Deploy 측 리소스 ID 파일 없음 — Post 검증은 kubectl 탐색으로 진행합니다.${NC:-}" >&2
 		return 0
 	fi
 	ids_base="$(basename "$ids_file")"
 	command -v scp >/dev/null 2>&1 || {
-		echo -e "   ${RED:-}❌ scp 가 없습니다.${NC:-}" >&2
+		echo -e "   ${RED:-}❌ scp 명령어가 없습니다.${NC:-}" >&2
 		return 1
 	}
 
 	remote_au="${remote_proj%/products/viola}"
 	if [[ "$remote_au" == "$remote_proj" ]]; then
-		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
+		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
 	fi
 	remote_reports="${remote_au}/report/product-result/viola"
@@ -183,17 +183,13 @@ pipeline_biz_scp_deploy_ids_env() {
 	r_ids="${remote_proj}/config/ids"
 	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_ids")" || return 1
 	_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/${ids_base}" || {
-		echo -e "   ${RED:-}❌ ${ids_base} scp 실패${NC:-}" >&2
+		echo -e "   ${RED:-}❌ ${ids_base} 전송 실패${NC:-}" >&2
 		return 1
 	}
 	if [[ "$ids_base" != "ids.env" ]]; then
 		_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/ids.env" || {
-			echo -e "   ${YELLOW:-}⚠️ ids.env 호환 복사 실패 — ${ids_base} 만 동기화됨${NC:-}" >&2
+			echo -e "   ${YELLOW:-}⚠️ ids.env 호환 복사 실패 — ${ids_base}만 동기화되었습니다.${NC:-}" >&2
 		}
 	fi
-	if [[ "$rewritten" -eq 1 ]]; then
-		echo -e "   ${GREEN:-}✅ ${ids_base} → ${r_ids}/${ids_base} (TC 경로를 Biz report 로 변환)${NC:-}"
-	else
-		echo -e "   ${GREEN:-}✅ ${ids_base} → ${r_ids}/${ids_base}${NC:-}"
-	fi
+	echo -e "   ${GREEN:-}✅ ${ids_base} 동기화 완료${NC:-}"
 }

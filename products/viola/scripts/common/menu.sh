@@ -1,14 +1,11 @@
 #!/bin/bash
 # VIOLA 메인 메뉴 — 시나리오 선택·실행·관리자 도구
 
-# logger 로드
-__MENU_THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-__MENU_ROOT="${PROJECT_ROOT:-$(cd "${__MENU_THIS_DIR}/../.." && pwd)}"
+__MENU_ROOT="${PROJECT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 __MENU_LIB="$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)"
 [[ -n "$__MENU_LIB" && -f "${__MENU_LIB}/logger.sh" ]] && source "${__MENU_LIB}/logger.sh"
 unset __MENU_LIB
 
-# 시나리오 스크립트 경로
 if [[ -d "${__MENU_ROOT}/scripts/scenarios" ]]; then
 	SCENARIOS_BASE="$(cd "${__MENU_ROOT}/scripts/scenarios" && pwd)"
 else
@@ -19,7 +16,16 @@ VL_MENU_MANUAL_SCENARIOS=(7 8 12)
 VL_MENU_BOX_INNER_WIDTH=62
 VL_MENU_BOX_INDENT='      '
 
-# --- 박스 UI ---
+# viola_batch_common.sh 로드 (이미 로드됐으면 생략)
+_vl_menu_source_batch_common() {
+	declare -f viola_batch_has_post >/dev/null 2>&1 && return 0
+	local _f="${__MENU_ROOT}/scripts/common/batch/viola_batch_common.sh"
+	[[ -f "$_f" ]] && source "$_f"
+}
+
+# =============================================================================
+# 박스 UI (일괄 메뉴 등에서 재사용)
+# =============================================================================
 
 # 표시 폭 계산 (동아시아 문자 2칸)
 vl_menu_display_width() {
@@ -80,7 +86,9 @@ vl_menu_box_content() {
 	printf '│\n'
 }
 
-# --- 시나리오 메타 ---
+# =============================================================================
+# 시나리오 메타
+# =============================================================================
 
 # 수동 시나리오 라벨
 vl_menu_manual_scenario_label() {
@@ -109,7 +117,7 @@ vl_menu_scenario_title() {
 	esac
 }
 
-# 수동 시나리오 박스 본문
+# 수동 시나리오 박스 본문 (일괄 메뉴)
 vl_menu_print_manual_scenarios_list_block() {
 	local _n
 	for _n in "${VL_MENU_MANUAL_SCENARIOS[@]}"; do
@@ -144,7 +152,9 @@ get_scenario_script_and_func() {
 	esac
 }
 
-# --- 메뉴 헬퍼 ---
+# =============================================================================
+# 메뉴 헬퍼
+# =============================================================================
 
 # 전각 숫자 → 반각
 _vl_menu_normalize_input() {
@@ -163,73 +173,84 @@ _vl_menu_pause_show() {
 	read -r
 }
 
-# 잘못된 입력 안내·프롬프트 줄만 삭제 (메뉴 전체 재그리지 않음)
+# 잘못된 입력 안내·프롬프트 줄만 삭제
 _vl_menu_reprompt_clear() {
 	sleep 1
 	printf '\033[1A\033[2K\033[1A\033[2K'
 }
 
+# 위자드 함수 호출 (미로드 시 안내)
+_vl_menu_invoke_wizard() {
+	local fn="$1" err_msg="$2"
+	if declare -f "$fn" >/dev/null 2>&1; then
+		"$fn"
+	else
+		echo -e "${RED}❌ ${err_msg}${NC}"
+		read -rp "계속하려면 Enter..." _
+	fi
+}
+
 # 솔루션 버전 조회
 _vl_fetch_solution_version_string() {
-	local v=""
-	local _lib="${LIB_ROOT:-$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)}"
-	if ! declare -f fetch_installed_solution_version &>/dev/null; then
+	local v="" _lib="${LIB_ROOT:-$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)}"
+	if ! declare -f fetch_installed_solution_version >/dev/null 2>&1; then
 		[[ -f "${_lib}/solution_version.sh" ]] && source "${_lib}/solution_version.sh"
 	fi
 	[[ -z "${ACCESS_TOKEN:-}" && -n "${BEARER_TOKEN:-}" ]] && export ACCESS_TOKEN="$BEARER_TOKEN"
-	declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
-	if declare -f fetch_installed_solution_version &>/dev/null; then
+	declare -f vl_normalize_portal_auth_env >/dev/null 2>&1 && vl_normalize_portal_auth_env
+	if declare -f fetch_installed_solution_version >/dev/null 2>&1; then
 		v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
 		if [[ -z "$v" && -n "${ACCESS_TOKEN:-}" ]] \
-			&& ! { declare -f portal_cookie_auth_active &>/dev/null && portal_cookie_auth_active; }; then
+			&& ! { declare -f portal_cookie_auth_active >/dev/null 2>&1 && portal_cookie_auth_active; }; then
 			local _vl_token_cli="${TOKEN_CLI:-${_lib}/token_cli.sh}"
 			if [[ -f "$_vl_token_cli" ]]; then
 				TOKEN_QUIET=1 TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${__MENU_ROOT}/config/env.sh}" \
 					TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" \
 					bash "$_vl_token_cli" ensure_valid_token >/dev/null 2>&1 || true
-				declare -f reload_token_env &>/dev/null && reload_token_env 2>/dev/null || true
+				declare -f reload_token_env >/dev/null 2>&1 && reload_token_env 2>/dev/null || true
 				v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
 			fi
 		fi
 	fi
 	[[ -z "$v" ]] && v="(조회 실패)"
-	# Contrabass 메뉴와 동일하게 표시용 v 접두
-	if [[ "$v" != "(조회 실패)" && "$v" != v* ]]; then
-		v="v${v}"
-	fi
+	[[ "$v" != "(조회 실패)" && "$v" != v* ]] && v="v${v}"
 	printf '%s' "$v"
+}
+
+# 테스트 환경 정보 한 줄 출력
+_vl_print_env_line() {
+	printf '  • %-11s : ' "$1"
+	echo -e "${PURPLE}${2:-}${NC}"
 }
 
 # 테스트 환경 정보 블록 (메인·시나리오·일괄 공통)
 _vl_print_test_env_info() {
-	local _vl_sv _cluster
-	_vl_sv="$(_vl_fetch_solution_version_string)"
-	_cluster="${X_PROVIDER_NAME:-}"
 	echo "📌 테스트 환경 정보"
-	printf '  • %-11s : ' "VERSION"
-	echo -e "${PURPLE}${_vl_sv}${NC}"
-	printf '  • %-11s : ' "DOMAIN"
-	echo -e "${PURPLE}${DOMAIN:-}${NC}"
-	printf '  • %-11s : ' "CLUSTER"
-	echo -e "${PURPLE}${_cluster}${NC}"
-	printf '  • %-11s : ' "NAMESPACE"
-	echo -e "${PURPLE}${NAMESPACE:-}${NC}"
+	_vl_print_env_line "VERSION" "$(_vl_fetch_solution_version_string)"
+	_vl_print_env_line "DOMAIN" "${DOMAIN:-}"
+	_vl_print_env_line "CLUSTER" "${X_PROVIDER_NAME:-}"
+	_vl_print_env_line "NAMESPACE" "${NAMESPACE:-}"
 	echo ""
 }
 
-# 자동 시나리오 진입
-_vl_menu_enter_scenario() {
-	local num="$1" title
-	title="$(vl_menu_scenario_title "$num")"
-	select_scenario_action "$num" "$title"
+# 메인 메뉴 시나리오 항목 한 줄 ([10]·[11] 정렬 유지)
+_vl_menu_print_scenario_item() {
+	local n="$1"
+	if [[ ${#n} -lt 2 ]]; then
+		echo -e "  ${CYAN}[${n}]${NC}  $(vl_menu_scenario_title "$n")"
+	else
+		echo -e "  ${CYAN}[${n}]${NC} $(vl_menu_scenario_title "$n")"
+	fi
 }
 
-# --- 화면 ---
+# =============================================================================
+# 화면
+# =============================================================================
 
 # 메인 메뉴 출력
 show_menu() {
 	clear
-	declare -f print_header &>/dev/null 2>&1 && print_header
+	declare -f print_header >/dev/null 2>&1 && print_header
 	echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴"
 	echo ""
 	_vl_print_test_env_info
@@ -238,9 +259,13 @@ show_menu() {
 	ui_divider thin
 	echo ""
 	show_test_scenarios
-	show_batch_execution
+	echo "🚀 일괄 실행"
+	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → Post → Delete"
+	echo ""
 	show_admin_tools
-	show_back_navigation
+	echo "🔙 이동"
+	echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
+	echo ""
 }
 
 # 관리 메뉴 출력
@@ -255,18 +280,13 @@ show_admin_tools() {
 
 # 테스트 시나리오 목록 출력
 show_test_scenarios() {
+	local n
 	echo "📋 테스트 시나리오"
 	echo -e "  ${CYAN}[i]${NC}  Docker/Helm 이미지 Push - 시나리오 수행 전 실행"
 	echo ""
-	echo -e "  ${CYAN}[1]${NC}  $(vl_menu_scenario_title 1)"
-	echo -e "  ${CYAN}[2]${NC}  $(vl_menu_scenario_title 2)"
-	echo -e "  ${CYAN}[3]${NC}  $(vl_menu_scenario_title 3)"
-	echo -e "  ${CYAN}[4]${NC}  $(vl_menu_scenario_title 4)"
-	echo -e "  ${CYAN}[5]${NC}  $(vl_menu_scenario_title 5)"
-	echo -e "  ${CYAN}[6]${NC}  $(vl_menu_scenario_title 6)"
-	echo -e "  ${CYAN}[9]${NC}  $(vl_menu_scenario_title 9)"
-	echo -e "  ${CYAN}[10]${NC} $(vl_menu_scenario_title 10)"
-	echo -e "  ${CYAN}[11]${NC} $(vl_menu_scenario_title 11)"
+	for n in 1 2 3 4 5 6 9 10 11; do
+		_vl_menu_print_scenario_item "$n"
+	done
 	echo ""
 	echo -e "  ${CYAN}[p]${NC}  Scenario Post 검증 - 시나리오별 Create 후 실행"
 	echo -e "  ${CYAN}[a]${NC}  $(vl_menu_scenario_title abn)"
@@ -275,28 +295,13 @@ show_test_scenarios() {
 	echo ""
 }
 
-# 일괄 실행 메뉴 출력
-show_batch_execution() {
-	echo "🚀 일괄 실행"
-	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → Post → Delete"
-	echo ""
-}
-
-# 이동 메뉴 출력
-show_back_navigation() {
-	echo "🔙 이동"
-	echo -e "  ${CYAN}[0]${NC} 제품 선택으로 나가기"
-	echo ""
-}
-
 # 시나리오 상단 배너
 scen_header() {
-	local scenario_name="${1:-}"
-	local _dest="/dev/tty"
+	local scenario_name="${1:-}" _dest="/dev/tty"
 	[[ -w /dev/tty ]] || _dest="/dev/stdout"
 	{
 		clear
-		declare -f print_header &>/dev/null 2>&1 && print_header
+		declare -f print_header >/dev/null 2>&1 && print_header
 		echo -e "📍 제품: VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴 ｜ 시나리오 실행"
 		echo ""
 		_vl_print_test_env_info
@@ -325,9 +330,7 @@ select_scenario_action() {
 		while true; do
 			read -rp "Select > " action_choice
 			action_choice="$(_vl_menu_normalize_input "$action_choice")"
-			if [[ "$action_choice" =~ ^[012]$ ]]; then
-				break
-			fi
+			[[ "$action_choice" =~ ^[012]$ ]] && break
 			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 0, 1, 2 중에서 입력해 주세요.${NC}"
 			_vl_menu_reprompt_clear
 		done
@@ -340,41 +343,33 @@ select_scenario_action() {
 	done
 }
 
-# Create 직후 Post 검증 (post 지원 시나리오만, 일괄 실행과 동일 pipeline)
+# Create 직후 Post 검증 (post 지원 시나리오만)
 _vl_run_scenario_post_after_create() {
 	local scenario_number="$1"
-	local root="${PROJECT_ROOT:-$__MENU_ROOT}" _tc_leaf _post_rc=0
+	local root="${PROJECT_ROOT:-$__MENU_ROOT}" _tc_leaf _post_rc=0 _ssh_rc=0
 
-	if ! declare -f viola_batch_has_post >/dev/null 2>&1; then
-		local _batch_common="${__MENU_ROOT}/scripts/common/batch/viola_batch_common.sh"
-		[[ -f "$_batch_common" ]] && source "$_batch_common"
-	fi
+	_vl_menu_source_batch_common
 	viola_batch_has_post "$scenario_number" || return 0
 
 	echo ""
 	echo -e "${CYAN}━━ 시나리오 #${scenario_number} — Post 검증 ━━${NC}"
 	echo ""
 
-	# 개별 시나리오는 sN_id.env 를 그대로 사용. config/ids/batch 는 일괄 실행([b]/[20])만 생성
 	viola_batch_ensure_pipeline || return 1
-	local _ssh_rc=0
-	pipeline_prompt_biz_ssh_settings "$root" || _ssh_rc=$?
+	pipeline_prompt_biz_ssh_settings "$root" "" "" "Post 검증 건너뛰기" "skip" || _ssh_rc=$?
+	if [[ "$_ssh_rc" -eq 3 ]]; then
+		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다.${NC}"
+		return 0
+	fi
 	if [[ "$_ssh_rc" -eq 2 ]]; then
 		echo -e "${YELLOW}⚠️ Post 검증을 취소합니다.${NC}"
 		return 2
 	fi
 	[[ "$_ssh_rc" -ne 0 ]] && return "$_ssh_rc"
 
-	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
-		if declare -f viola_batch_prompt_tc_environment_once >/dev/null 2>&1; then
-			viola_batch_prompt_tc_environment_once || return 1
-		else
-			local _tc_env=""
-			read -r -p "   ➜ TC 리포트 실행 환경(망) — Biz 기준 (예: 운영망, 개발망 / Enter=내부망) > " _tc_env
-			[[ -n "${_tc_env// }" ]] && export TC_REPORT_ENVIRONMENT="$_tc_env"
-			export TC_REPORT_ENVIRONMENT="${TC_REPORT_ENVIRONMENT:-내부망}"
-		fi
-	fi
+	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scenario_number"
+	declare -f load_resource_ids >/dev/null 2>&1 && load_resource_ids "$scenario_number" 2>/dev/null || true
+	[[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
 
 	if ! viola_batch_select_tc_leaf_for_post "$scenario_number" _tc_leaf; then
 		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다 — create TC run 폴더를 찾을 수 없습니다.${NC}"
@@ -392,37 +387,41 @@ _vl_run_scenario_post_after_create() {
 	return "$_post_rc"
 }
 
+# 시나리오 스크립트 경로 탐색
+_vl_menu_resolve_scenario_script() {
+	local mode="$1" script_name="$2"
+	local path="${SCENARIOS_BASE}/${mode}/${script_name}"
+	[[ -f "$path" ]] || path="${SCENARIOS_BASE}/${script_name}"
+	printf '%s' "$path"
+}
+
 # 시나리오 실행 공통
 _run_scenario() {
-	local scenario_number="$1" scenario_name="$2" mode="$3" verb_ok="$4" verb_fail="$5"
-	local skip_pause="${6:-0}"
+	local scenario_number="$1" mode="$2" verb_ok="$3" verb_fail="$4"
+	local skip_pause="${5:-0}"
 	local pair script_name func_name script_path _run_rc
 
 	pair="$(get_scenario_script_and_func "$scenario_number" "$mode")"
 	if [[ -z "$pair" ]]; then
 		echo -e "${RED}❌ 지원하지 않는 시나리오입니다.${NC}"
-		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		_vl_menu_pause_show
 		return 1
 	fi
 	script_name="${pair%% *}"
 	func_name="${pair#* }"
-	script_path="${SCENARIOS_BASE}/${mode}/${script_name}"
-	[[ -f "$script_path" ]] || script_path="${SCENARIOS_BASE}/${script_name}"
+	script_path="$(_vl_menu_resolve_scenario_script "$mode" "$script_name")"
 
 	if [[ ! -f "$script_path" ]]; then
 		echo -e "${RED}❌ $script_name 없음${NC}"
 		echo "   시도한 경로:"
 		echo "   - ${SCENARIOS_BASE}/${mode}/${script_name}"
 		echo "   - ${SCENARIOS_BASE}/${script_name}"
-		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		_vl_menu_pause_show
 		return 1
 	fi
 	if ! source "$script_path"; then
 		echo -e "${RED}❌ $script_name 로드 실패${NC}"
 		echo "   사용한 경로: $script_path"
-		[[ "${VIOLA_BATCH_MODE:-}" == "1" ]] && return 1
 		_vl_menu_pause_show
 		return 1
 	fi
@@ -436,7 +435,7 @@ _run_scenario() {
 	else
 		echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"
 	fi
-	[[ "${VIOLA_BATCH_MODE:-}" == "1" || "$skip_pause" == "1" ]] && return "$_run_rc"
+	[[ "$skip_pause" == "1" ]] && return "$_run_rc"
 	_vl_menu_pause_show
 }
 
@@ -452,7 +451,7 @@ run_scenario_create() {
 
 	echo -e "${GREEN}🚀 $scenario_name - 리소스 생성 시작${NC}"
 	echo ""
-	_run_scenario "$scenario_number" "$scenario_name" "create" "생성 완료" "생성 실패" "$_skip_pause" || _create_rc=$?
+	_run_scenario "$scenario_number" "create" "생성 완료" "생성 실패" "$_skip_pause" || _create_rc=$?
 	[[ "$_create_rc" -eq 2 ]] && return 2
 
 	if [[ "$_has_post" -eq 1 ]]; then
@@ -461,12 +460,8 @@ run_scenario_create() {
 			&& echo -e "${YELLOW}⚠️ create API 실패 있음 — post 단계는 완료했습니다.${NC}"
 	fi
 
-	# S1 ResourceQuota / S6 Istio — create·post 성패와 무관하게 정리
 	if [[ "$scenario_number" == "1" || "$scenario_number" == "6" ]]; then
-		if ! declare -f viola_post_cleanup_after_create >/dev/null 2>&1; then
-			local _batch_common="${__MENU_ROOT}/scripts/common/batch/viola_batch_common.sh"
-			[[ -f "$_batch_common" ]] && source "$_batch_common"
-		fi
+		_vl_menu_source_batch_common
 		declare -f viola_post_cleanup_after_create >/dev/null 2>&1 \
 			&& viola_post_cleanup_after_create "$scenario_number"
 	fi
@@ -483,7 +478,7 @@ run_scenario_create() {
 run_scenario_delete() {
 	echo -e "${GREEN}🗑️ $2 - 리소스 삭제 시작${NC}"
 	echo ""
-	_run_scenario "$1" "$2" "delete" "삭제 완료" "삭제 실패"
+	_run_scenario "$1" "delete" "삭제 완료" "삭제 실패"
 }
 
 # 메뉴 루프
@@ -495,70 +490,26 @@ menu_loop() {
 			read -rp "Select > " choice
 			choice="$(_vl_menu_normalize_input "$choice")"
 			choice="${choice,,}"
-			if [[ "$choice" =~ ^(0|p|i|a|20|100|101|102|103|10|11|12|[1-9])$ ]]; then
-				break
-			fi
-			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–12, i, a, p, 20, 100–103)를 입력해 주세요.${NC}"
+			[[ "$choice" =~ ^(0|p|i|a|20|100|101|102|103|10|11|1|2|3|4|5|6|9)$ ]] && break
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 메뉴에 표시된 번호(0, 1–6, 9–11, i, a, p, 20, 100–103)를 입력해 주세요.${NC}"
 			_vl_menu_reprompt_clear
 		done
 		echo ""
 		case "$choice" in
-			i)
-				if declare -f run_repo_wizard >/dev/null 2>&1; then
-					run_repo_wizard
-				else
-					echo -e "${RED}❌ Docker/Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요.${NC}"
-					read -rp "계속하려면 Enter..." _
-				fi
-				;;
-			p)
-				if declare -f run_post_wizard >/dev/null 2>&1; then
-					run_post_wizard
-				else
-					echo -e "${RED}❌ Post 검증을 로드할 수 없습니다. scripts/common/pipeline/post/post.sh 를 확인하세요.${NC}"
-					read -rp "계속하려면 Enter..." _
-				fi
-				;;
+			i) _vl_menu_invoke_wizard run_repo_wizard \
+				"Docker/Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요." ;;
+			p) _vl_menu_invoke_wizard run_post_wizard \
+				"Post 검증을 로드할 수 없습니다. scripts/common/pipeline/post/post.sh 를 확인하세요." ;;
 			0)
 				echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
 				export SUPPRESS_CLEANUP_MESSAGE=1
 				exit 0
 				;;
 			1 | 2 | 3 | 4 | 5 | 6 | 9 | 10 | 11)
-				_vl_menu_enter_scenario "$choice"
+				select_scenario_action "$choice" "$(vl_menu_scenario_title "$choice")"
 				;;
 			a)
-				_vl_menu_enter_scenario abn
-				;;
-			7)
-				scen_header "$(vl_menu_manual_scenario_label 7)"
-				echo ">> warning : [시나리오 7. 대시보드 확인]은 스크립트로 수행이 불가합니다."
-				echo -e "             직접 VIOLA UI 화면으로 확인해주세요\n"
-				echo "             >> (INT-VLA-090) 대시보드 확인"
-				echo ""
-				read -rp "계속하려면 Enter를 누르세요..." _
-				;;
-			8)
-				scen_header "$(vl_menu_manual_scenario_label 8)"
-				echo ">> Information : [시나리오 8.추가 클러스터 생성 및 동작 확인]는 3.0.4버전부터 수행 가능합니다."
-				echo -e "  ${YELLOW}🚧 시나리오 #8: 추가 클러스터 생성 및 동작 확인 - 준비 중입니다.${NC}"
-				echo -e "\n  >> (INT-VLA-091) [추가 클러스터 생성 및 동작 확인1]신규 클러스터 생성"
-				echo -e "     (INT-VLA-092) [추가 클러스터 생성 및 동작 확인2]생성된 노드 확인"
-				echo -e "     (INT-VLA-093) [추가 클러스터 생성 및 동작 확인3]신규 클러스터 동작 확인- 서비스 배포"
-				echo -e "     (INT-VLA-094) [추가 클러스터 생성 및 동작 확인4]서비스 동작 확인 - db 생성 및 확인"
-				echo ""
-				read -rp "계속하려면 Enter를 누르세요..." _
-				;;
-			12)
-				scen_header "$(vl_menu_manual_scenario_label 12)"
-				echo ">> Information : [시나리오 12. grafana 연동 확인]는 3.0.5버전부터 수행 가능합니다."
-				echo -e "\n>> warning : [시나리오 12. grafana 연동 확인]은 스크립트로 수행이 불가합니다."
-				echo -e "             직접 VIOLA UI 화면으로 확인해주세요 \n"
-				echo "             >> (INT-VLA-121) [grafana 연동 확인1] 대시보드 grafana 연동 확인"
-				echo "                (INT-VLA-122) [grafana 연동 확인2] cilium grafana 연동 확인"
-				echo "                (INT-VLA-123) [grafana 연동 확인3] logs grafana 연동 확인"
-				echo ""
-				read -rp "계속하려면 Enter를 누르세요..." _
+				select_scenario_action abn "$(vl_menu_scenario_title abn)"
 				;;
 			20)
 				_batch_rc=0
@@ -569,7 +520,7 @@ menu_loop() {
 					_batch_rc=1
 				fi
 				[[ "$_batch_rc" -eq 2 ]] && continue
-				read -rp "계속하려면 Enter..." _
+				read -rp "계속하려면 Enter를 누르세요..." _
 				;;
 			100)
 				echo -e "${BLUE}🔄 환경 재선택 (Auth/Bearer) 중...${NC}"
@@ -581,7 +532,7 @@ menu_loop() {
 				if [[ -f "${__MENU_ROOT}/config/env.sh" ]]; then
 					# shellcheck disable=SC1090
 					source "${__MENU_ROOT}/config/env.sh"
-					declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
+					declare -f vl_normalize_portal_auth_env >/dev/null && vl_normalize_portal_auth_env
 				fi
 				break
 				;;
@@ -593,10 +544,7 @@ menu_loop() {
 			102)
 				echo -e "${BLUE}📋 로그 확인 중...${NC}"
 				declare -f log_execution >/dev/null 2>&1 && log_execution "로그 확인" "로그 파일 확인 수행"
-				if declare -f show_logs >/dev/null 2>&1; then
-					show_logs
-					continue
-				fi
+				declare -f show_logs >/dev/null 2>&1 && show_logs && continue
 				;;
 			103)
 				if [[ -f "${SCENARIOS_BASE}/delete/all_scenarios_delete.sh" ]]; then

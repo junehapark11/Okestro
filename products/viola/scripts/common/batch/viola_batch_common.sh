@@ -195,9 +195,17 @@ _viola_batch_create_cleanup() {
 	unset VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_ID VIOLA_BATCH_BASE_VL_HTTP_PROVIDER_NAME
 }
 
-# TC 리포트 망 1회 입력
+# TC 리포트 망 1회 입력 (create 망 있으면 재사용, 없을 때만 프롬프트)
 viola_batch_prompt_tc_environment_once() {
 	[[ -n "${VIOLA_BATCH_TC_ENV_DONE:-}" ]] && return 0
+	if [[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+		export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+		export TC_REPORT_SKIP_ENV_PROMPT=1
+		export VIOLA_BATCH_TC_ENV_DONE=1
+		echo -e "${CYAN:-}   (create TC 리포트 망 재사용: ${TC_REPORT_ENVIRONMENT})${NC:-}"
+		echo ""
+		return 0
+	fi
 	if ! declare -f tc_report_prompt_environment >/dev/null 2>&1; then
 		local _repo
 		_repo="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." 2>/dev/null && pwd)"
@@ -351,13 +359,31 @@ viola_batch_tc_leaf_from_ids_snapshot() {
 }
 
 # TC run 목록 출력
+_viola_batch_ui_section() {
+	local title="$1"
+	if ! declare -f ui_divider >/dev/null 2>&1; then
+		local _lib="${LIB_ROOT:-}"
+		if [[ -z "$_lib" || ! -f "${_lib}/ui.sh" ]]; then
+			_lib="$(cd "${VL_BATCH_PROJECT_ROOT}/../../.." 2>/dev/null && pwd)/lib"
+		fi
+		# shellcheck disable=SC1091
+		[[ -f "${_lib}/ui.sh" ]] && source "${_lib}/ui.sh"
+	fi
+	if declare -f ui_divider >/dev/null 2>&1; then
+		ui_divider light section
+	fi
+	echo ""
+	echo -e "${CYAN:-}🔹 ${title}${NC:-}"
+	echo ""
+}
+
 _viola_batch_print_tc_dirs() {
 	local -n _dirs="$1"
 	local ids_leaf="${2:-}" i mark
 	for ((i = 0; i < ${#_dirs[@]}; i++)); do
 		mark=""
-		[[ -n "$ids_leaf" && "${_dirs[$i]}" == "$ids_leaf" ]] && mark=" (이번 create — 자동 선택)"
-		echo "     $((i + 1))) ${_dirs[$i]}${mark}" >&2
+		[[ -n "$ids_leaf" && "${_dirs[$i]}" == "$ids_leaf" ]] && mark=" (현재 실행)"
+		echo "   [$((i + 1))] ${_dirs[$i]}${mark}"
 	done
 }
 
@@ -401,22 +427,19 @@ viola_batch_select_tc_leaf_for_post() {
 	done
 	if [[ "$matched" -ne 1 ]]; then
 		echo -e "   ${YELLOW:-}ℹ️ post SKIP — ids TC run(${ids_leaf})과 일치하는 로컬 폴더 없음${NC:-}" >&2
-		if [[ ${#dirs[@]} -ge 2 ]]; then
-			echo "" >&2
-			echo -e "   ${CYAN:-}━━ 시나리오 ${scen} — TC 리포트 run (로컬) ━━${NC:-}" >&2
+		if [[ ${#dirs[@]} -ge 1 ]]; then
+			_viola_batch_ui_section "시나리오 #${scen} TC 리포트 선택"
 			_viola_batch_print_tc_dirs dirs
-			echo "" >&2
+			echo ""
 		fi
 		return 1
 	fi
 
-	if [[ ${#dirs[@]} -ge 2 ]]; then
-		echo "" >&2
-		echo -e "   ${CYAN:-}━━ 시나리오 ${scen} — TC 리포트 run 선택 ━━${NC:-}" >&2
-		_viola_batch_print_tc_dirs dirs "$ids_leaf"
-		echo "" >&2
-	fi
-	echo -e "   ${GREEN:-}→ TC run 자동 선택: ${ids_leaf}${NC:-}" >&2
+	_viola_batch_ui_section "시나리오 #${scen} TC 리포트 선택"
+	_viola_batch_print_tc_dirs dirs "$ids_leaf"
+	echo ""
+	echo -e "${GREEN:-}✅ TC 리포트 자동 선택: ${ids_leaf}${NC:-}"
+	echo ""
 	printf -v "$out_var" '%s' "$ids_leaf"
 	return 0
 }
@@ -519,6 +542,24 @@ viola_batch_invoke_scenario() {
 
 # --- create+post 직후 부작용 정리 (S1 ResourceQuota / S6 Istio) ---
 
+# post 정리용 시나리오 공통·로깅 로드
+viola_post_cleanup_ensure_logging() {
+	local root="${VL_BATCH_PROJECT_ROOT:-${PROJECT_ROOT:-}}"
+	[[ -n "$root" ]] || return 1
+	if ! declare -f call_api_delete_with_parsing >/dev/null 2>&1; then
+		# shellcheck disable=SC1091
+		[[ -f "${root}/scripts/common/scenario_common.sh" ]] \
+			&& source "${root}/scripts/common/scenario_common.sh" || return 1
+	fi
+	if ! declare -f vl_log_phase_header >/dev/null 2>&1; then
+		# shellcheck disable=SC1091
+		[[ -f "${root}/scripts/common/logging/vl_log.sh" ]] \
+			&& source "${root}/scripts/common/logging/vl_log.sh" || return 1
+	fi
+	declare -f call_api_delete_with_parsing >/dev/null 2>&1 \
+		&& declare -f vl_log_phase_header >/dev/null 2>&1
+}
+
 # S6 Istio disable 헬퍼 로드 (함수만 재사용)
 viola_post_cleanup_ensure_helpers() {
 	local root="${VL_BATCH_PROJECT_ROOT:-${PROJECT_ROOT:-}}"
@@ -540,46 +581,57 @@ _viola_post_cleanup_drop_id() {
 
 # S1: ResourceQuota만 정리 (스케줄 백업은 delete 스크립트에서 삭제)
 viola_post_cleanup_s1() {
-	local _rc=0
+	local _rc=0 _deleted_ok=0
 	local int_id="INT-VLA-009" at_id="AT-VLA-S01-044"
 	local title="리소스 쿼터 삭제 (DELETE)"
 	local step_name="[${at_id}] ${title}"
-	local _omit="${VL_LOG_OMIT_API_STEP_FAIL:-}" _auto="${VL_LOG_AUTO_STEP_PASS:-}"
+	local api_endpoint
+	local _omit="${VL_LOG_OMIT_API_STEP_FAIL:-}"
+
+	viola_post_cleanup_ensure_logging || return 1
 
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario 1
 	if ! load_resource_ids 1; then
-		echo -e "   ${YELLOW:-}⚠️ S1 ID 파일 없음 — post 후 정리 건너뜀${NC:-}"
+		echo -e "   ${YELLOW:-}⚠️ S1 ID 파일 없음 — 생성 리소스 정리 건너뜀${NC:-}"
 		return 0
 	fi
 
-	if declare -f vl_log_phase_header >/dev/null 2>&1; then
-		vl_log_phase_header "1.(${int_id}) ${title}"
-		echo ""
-	fi
-
 	export VL_LOG_OMIT_API_STEP_FAIL=1
-	export VL_LOG_AUTO_STEP_PASS=0
+
+	vl_log_phase_header "1. (${int_id}) ${title}"
+	echo ""
 
 	if [[ -z "${RESOURCEQUOTA_NAME:-}" ]]; then
-		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
-			echo "  📄 확인 결과"
-			declare -f viola_api_kv_line >/dev/null 2>&1 && viola_api_kv_line "message" "ids.env에 ResourceQuota 이름이 없어 삭제를 건너뜁니다."
-			echo ""
-			vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
-		else
-			echo -e "   ${YELLOW:-}ℹ️ ResourceQuota 이름 없음 — 건너뜀${NC:-}"
-		fi
-	elif delete_single_resource "ResourceQuota" "$RESOURCEQUOTA_NAME" "$step_name"; then
-		_viola_post_cleanup_drop_id "RESOURCEQUOTA_NAME"
-		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
-			vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
-		fi
+		echo "  📄 확인 결과"
+		declare -f viola_api_kv_line >/dev/null 2>&1 \
+			&& viola_api_kv_line "message" "ids.env에 ResourceQuota 이름이 없어 삭제를 건너뜁니다."
+		echo ""
+		vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
 	else
-		_rc=1
-		if declare -f vl_log_delete_tc_line >/dev/null 2>&1; then
-			vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
+		vl_log_step_open "$step_name"
+		export VL_LOG_STEP_OPEN_DONE=1
+		declare -f start_step_timer >/dev/null 2>&1 && start_step_timer "$step_name"
+
+		api_endpoint=$(get_delete_endpoint "ResourceQuota" "$RESOURCEQUOTA_NAME") || true
+		if [[ -z "$api_endpoint" ]]; then
+			_rc=1
+		elif call_api_delete_with_parsing "$api_endpoint" "$step_name" "$RESOURCEQUOTA_NAME"; then
+			_deleted_ok=1
+		elif [[ "${LAST_FAILURE_MESSAGE:-}" == *"Resource not found"* \
+			|| "${LAST_FAILURE_MESSAGE:-}" == *"not found"* ]]; then
+			echo "  ℹ️ 이미 삭제된 ResourceQuota입니다."
+			_deleted_ok=1
 		else
-			echo -e "   ${YELLOW:-}⚠️ ResourceQuota 삭제 실패: ${RESOURCEQUOTA_NAME}${NC:-}"
+			_rc=1
+		fi
+
+		if [[ "$_deleted_ok" -eq 1 ]]; then
+			echo ""
+			_viola_post_cleanup_drop_id "RESOURCEQUOTA_NAME"
+			echo ""
+			vl_log_delete_tc_line PASS "$int_id" "$at_id" "$title"
+		else
+			vl_log_delete_tc_line FAIL "$int_id" "$at_id" "$title"
 		fi
 	fi
 
@@ -587,11 +639,6 @@ viola_post_cleanup_s1() {
 		export VL_LOG_OMIT_API_STEP_FAIL="$_omit"
 	else
 		unset VL_LOG_OMIT_API_STEP_FAIL
-	fi
-	if [[ -n "$_auto" ]]; then
-		export VL_LOG_AUTO_STEP_PASS="$_auto"
-	else
-		unset VL_LOG_AUTO_STEP_PASS
 	fi
 	return "$_rc"
 }
@@ -611,16 +658,15 @@ viola_post_cleanup_s6() {
 
 # create+post 직후 훅 (create/post 성패와 무관, S1·S6만)
 viola_post_cleanup_after_create() {
-	local scen="$1" _scen_ref _hook_rc=0
+	local scen="$1" _hook_rc=0
 	local _saved_disable _saved_raw _saved_run _saved_final _saved_api _saved_post
 	case "$scen" in
 		1 | 6) ;;
 		*) return 0 ;;
 	esac
 
-	_scen_ref="$(viola_batch_scenario_display_ref "$scen")"
 	echo ""
-	echo -e "${CYAN:-}━━ ${_scen_ref} — post 후 정리 ━━${NC:-}"
+	echo -e "${CYAN:-}━━ 시나리오 #${scen} — 생성 리소스 정리 ━━${NC:-}"
 
 	_saved_disable="${TC_REPORT_DISABLE:-}"
 	_saved_raw="${TC_REPORT_RAW_TSV:-}"
@@ -648,10 +694,12 @@ viola_post_cleanup_after_create() {
 	[[ -n "$_saved_post" ]] && export TC_REPORT_POST_CSV="$_saved_post"
 
 	if [[ "$_hook_rc" -eq 0 ]]; then
-		echo -e "${GREEN:-}✅ ${_scen_ref} post 후 정리 완료${NC:-}"
+		echo ""
+		echo -e "${GREEN:-}✅ 시나리오 #${scen} 생성 리소스 정리 완료${NC:-}"
 		[[ -f "$(viola_batch_manifest_path)" ]] && viola_batch_manifest_append "cleanup" "$scen" "OK" "" "" ""
 	else
-		echo -e "${YELLOW:-}⚠️ ${_scen_ref} post 후 정리 일부 실패${NC:-}"
+		echo ""
+		echo -e "${YELLOW:-}⚠️ 시나리오 #${scen} 생성 리소스 정리 일부 실패${NC:-}"
 		[[ -f "$(viola_batch_manifest_path)" ]] && viola_batch_manifest_append "cleanup" "$scen" "FAIL" "post_cleanup" "" ""
 	fi
 	return 0
@@ -750,8 +798,13 @@ viola_batch_run_post() {
 
 	[[ "${VIOLA_BATCH_CREATE:-}" == "1" ]] && viola_batch_restore_ids "$scen" 2>/dev/null || true
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scen"
-	[[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] || export TC_REPORT_ENVIRONMENT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
-	export TC_REPORT_POST_ENV_FROM_CLI=1
+	if [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+		export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+	fi
+	unset TC_REPORT_POST_ENV_FROM_CLI
+	if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+		export TC_REPORT_POST_ENV_FROM_CLI=1
+	fi
 	export PIPELINE_TC_REPORT_SYNC_LEAF="$tc_leaf"
 	pipeline_step_post_script "$root" "$post_f" "$NAMESPACE" "$tc_leaf"
 	_rc=$?

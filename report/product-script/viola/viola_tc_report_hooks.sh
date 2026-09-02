@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Viola 전 시나리오 — tc_report 연동 
+# Viola 전 시나리오 — tc_report 연동
 # =============================================================================
 
 # create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통
@@ -9,21 +9,27 @@ viola_tc_report_prompt_run_network() {
     tc_report_prompt_environment || return $?
 }
 
-# Biz post: create(배포) 망과 분리해 post 망 프롬프트
+# Biz post: create 가 ids.env 에 저장한 망 우선, 없을 때만 Biz 에서 post 망 프롬프트
 viola_tc_report_prompt_run_network_post() {
     if [[ "${TC_REPORT_SKIP_ENV_PROMPT:-0}" == "1" ]]; then
+        [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
         return 0
     fi
     if [[ "${TC_REPORT_POST_ENV_FROM_CLI:-0}" == "1" ]]; then
         return 0
     fi
-    [[ "${TC_REPORT_REUSE_ENV:-0}" != "1" ]] && unset TC_REPORT_ENVIRONMENT
-    local _post_saved_ids_env="${VIOLA_TC_REPORT_ENVIRONMENT:-}"
-    unset VIOLA_TC_REPORT_ENVIRONMENT
-    viola_tc_report_prompt_run_network || return $?
-    if [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]]; then
-        export TC_REPORT_ENVIRONMENT="${_post_saved_ids_env:-내부망}"
+    # scenario_N_create 가 sN_id.env 에 저장한 VIOLA_TC_REPORT_ENVIRONMENT
+    if [[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
+        export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+        return 0
     fi
+    if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+        return 0
+    fi
+    # create 망 없음 — Biz 에서 post 망 입력 (📊 TC 리포트: 테스트 수행 환경...)
+    export TC_REPORT_ENVIRONMENT_DEFAULT="내부망"
+    tc_report_prompt_environment || return $?
+    [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="내부망"
 }
 
 # create 종료 후 ids.env 에 TSV·run_dir·environment 기록 ($2=ids.env 경로, 생략 시 PROJECT_ROOT/config/ids/ids.env)
@@ -176,9 +182,8 @@ viola_tc_record_step_result_tc_report() {
     done < <(printf '%s\n' "$step_name" | grep -oE 'AT-VLA-(S[0-9]{2}|ABN)-[0-9]{3}' | sort -u)
 }
 
-# post-script 구간 1건 (AT ID 는 맵에 있어야 함)
+# post-script 구간 1건 (AT ID 는 맵에 있어야 함) — TSV 기록만 (콘솔 출력은 각 post 스크립트)
 # $1 automation_id  $2 PASS|FAIL  $3 note(선택)
-# 끄기: TC_REPORT_SKIP_POST_ECHO=1
 viola_tc_report_append_post() {
     [[ -n "${TC_REPORT_RAW_TSV:-}" && -f "${TC_REPORT_RAW_TSV}" ]] || return 0
     [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
@@ -191,23 +196,6 @@ viola_tc_report_append_post() {
             _map_hint="$(viola_tc_registry_file_hint_from_at "$at" 2>/dev/null || true)"
         echo "⚠️  TC 맵 조회 실패: post automation_id=$at${_map_hint:+ (${_map_hint} 확인)}." >&2
         return 0
-    fi
-
-    if [[ "${TC_REPORT_SKIP_POST_ECHO:-0}" != "1" ]]; then
-        if [[ -n "${GREEN:-}" && -n "${RED:-}" && -n "${CYAN:-}" && -n "${NC:-}" ]]; then
-            local res_disp="${GREEN}PASS${NC}"
-            [[ "$res" == "FAIL" ]] && res_disp="${RED}FAIL${NC}"
-            echo -e "  ${CYAN}📊 TC (post)${NC}  (${VIOLA_TC_LOOKUP_TC_ID})  [${at}]  ${res_disp}  ${VIOLA_TC_LOOKUP_TC_NAME}"
-        else
-            echo "  📊 TC (post)  (${VIOLA_TC_LOOKUP_TC_ID})  [${at}]  ${res}  ${VIOLA_TC_LOOKUP_TC_NAME}"
-        fi
-        if [[ "$res" == "FAIL" && -n "$note" ]]; then
-            if [[ -n "${RED:-}" && -n "${NC:-}" ]]; then
-                echo -e "      ${RED}→ ${note:0:200}${NC}"
-            else
-                echo "      → ${note:0:200}"
-            fi
-        fi
     fi
 
     tc_report_append_raw post "$VIOLA_TC_LOOKUP_TC_ID" "$at" "$VIOLA_TC_LOOKUP_TC_NAME" "$res" "$(tc_report__sanitize_field "$note")"

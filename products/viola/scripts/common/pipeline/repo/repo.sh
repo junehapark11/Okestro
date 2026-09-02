@@ -55,7 +55,7 @@ pipeline_precheck_confirm() {
 
 	local ok
 	while true; do
-		read -r -p "선택 (y / q / Enter=y) > " ok
+		_pipeline_prompt_read_line "선택 (y / q / Enter=y) > " ok
 		ok="${ok:-y}"
 		case "$ok" in
 			y | Y) return 0 ;;
@@ -107,6 +107,7 @@ pipeline_step1_copy_deploy_to_biz() {
 
 	_pipeline_ui_section "Deploy → Biz 파일 및 이미지 복사"
 	echo "   ℹ️ Deploy 서버의 자동화 Tool과 Docker/Helm 이미지를 Biz-cluster 서버로 복사합니다."
+	echo ""
 
 	local use_saved=0
 	local local_tool_src remote_root
@@ -118,7 +119,8 @@ pipeline_step1_copy_deploy_to_biz() {
 	if [[ "$use_saved" -ne 1 ]]; then
 		# 직접 입력: SSH·경로 전부 재입력 후 ControlMaster 재연결
 		pipeline_prompt_biz_ssh_settings "$root" input_only || return 1
-		pipeline_step1_ensure_copy_paths "$root" "$env_file" local_tool_src remote_root 1 || return 1
+		local_tool_src="$(pipeline_env_local_tool_src_value)"
+		remote_root="${BIZ_TOOL_ROOT:-}"
 		pipeline_biz_ssh_session_close 2>/dev/null || true
 	else
 		pipeline_step1_ensure_copy_paths "$root" "$env_file" local_tool_src remote_root || return 1
@@ -136,10 +138,10 @@ pipeline_step1_copy_deploy_to_biz() {
 	echo "   대상 경로 : ${remote_root}"
 	echo "   원본 경로 : ${local_tool_src}"
 	echo ""
-	echo -e "ℹ️ 이미 반입되었거나 수동 복사를 완료한 경우 Enter를 누르세요."
+	echo -e "   ℹ️ 이미 반입되었거나 수동 복사를 완료한 경우 건너뛰세요."
 	echo ""
 	local do_copy
-	read -r -p "파일을 Biz로 복사하시겠습니까? (y=복사 / Enter=건너뛰기) > " do_copy
+	_pipeline_prompt_read_line "   Biz-cluster로 복사하시겠습니까? (y=복사 / Enter=건너뛰기) > " do_copy
 	if [[ "$do_copy" != "y" && "$do_copy" != "Y" ]]; then
 		echo -e "ℹ️ 반입 단계를 건너뜁니다."
 		sleep 2
@@ -173,7 +175,7 @@ _pipeline_read_archive_pick() {
 	local n="$2"
 	local -n _pick_out="$3"
 	while true; do
-		read -r -p "${label} (0 / 1~${n} / b / Enter=0) > " _pick_out
+		_pipeline_prompt_read_line "${label} (0 / 1~${n} / b / Enter=0) > " _pick_out
 		_pick_out="${_pick_out// /}"
 		[[ -z "$_pick_out" ]] && _pick_out=0
 		if [[ "$_pick_out" == "b" || "$_pick_out" == "B" ]]; then
@@ -362,7 +364,7 @@ pipeline_step_harbor_push() {
 	while true; do
 		_pipeline_harbor_print_scope_menu
 		while true; do
-			read -r -p "선택 (0~3 / b) > " harbor_choice
+			_pipeline_prompt_read_line "선택 (0~3 / b) > " harbor_choice
 			harbor_choice="${harbor_choice// /}"
 			case "$harbor_choice" in
 				0 | 1 | 2 | 3 | b | B) break ;;
@@ -376,6 +378,7 @@ pipeline_step_harbor_push() {
 		case "$harbor_choice" in
 			0)
 				echo -e "ℹ️ [3] Harbor Push를 건너뜁니다."
+				echo ""
 				sleep 2
 				return 0
 				;;

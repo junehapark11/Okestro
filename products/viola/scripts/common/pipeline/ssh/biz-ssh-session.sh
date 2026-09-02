@@ -32,7 +32,6 @@ pipeline_biz_ssh_master_open() {
 	# shellcheck disable=SC2086
 	if ssh -F "$cfg" $extra -O check "$alias" 2>/dev/null; then
 		export PIPELINE_BIZ_SSH_MASTER_ACTIVE=1
-		echo -e "${GREEN:-}✅ SSH ControlMaster 세션 재사용 (${target}:${port})${NC:-}"
 		return 0
 	fi
 
@@ -41,11 +40,10 @@ pipeline_biz_ssh_master_open() {
 		_pipeline_biz_ssh_rm_sockets "$control_path" "$control_dir"
 	fi
 
-	echo ""
 	ui_divider light section 2>/dev/null || true
 	echo ""
 	echo -e "${CYAN:-}🔹 Biz-cluster SSH (ControlMaster)${NC:-}"
-	echo -e "   ${YELLOW:-}비밀번호 인증이면 아래 연결에서 1회만 입력합니다. 이후 post/rsync 가 재사용합니다.${NC:-}"
+	echo -e "   ${YELLOW:-}비밀번호 인증 시 최초 연결에서 1회만 입력합니다. 이후 연결에서는 재사용합니다.${NC:-}"
 	echo ""
 	# shellcheck disable=SC2086
 	if ! ssh -F "$cfg" $extra -o ControlMaster=yes -o "ControlPersist=${persist}" -Nf "$alias"; then
@@ -57,10 +55,8 @@ pipeline_biz_ssh_master_open() {
 	# shellcheck disable=SC2086
 	if ! ssh -F "$cfg" $extra -O check "$alias" 2>/dev/null; then
 		echo -e "${YELLOW:-}⚠️ ControlMaster 확인 실패 — post/rsync 가 재인증을 요구할 수 있습니다.${NC:-}" >&2
-	else
-		echo -e "${GREEN:-}✅ SSH ControlMaster 연결됨 (${target}:${port})${NC:-}"
 	fi
-	# 하단 빈줄은 다음 섹션(_pipeline_ui_section 선두 echo)에서 1회만 출력
+	echo ""
 	return 0
 }
 
