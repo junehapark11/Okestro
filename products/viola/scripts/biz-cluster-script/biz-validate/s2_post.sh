@@ -1,30 +1,26 @@
 #!/bin/bash
+# 시나리오 2 Biz-cluster post 검증 (배치 Job 및 스케줄)
+# ids.env·TC_REPORT 경로는 biz_common_post_init_tc_report 에서만 로드
 
-# 로깅 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
-TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
-SCENARIO_NAME_DISPLAY="scen2. 배치 잡 및 스케줄 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
-LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_2_post_${TIMESTAMP_INSTANCE}.log"
-if command -v init_logging >/dev/null 2>&1; then
-  init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
-  trap 'end_logging' EXIT
-fi
+SCENARIO_NAME_DISPLAY="scen2. 배치 Job 및 스케줄 검증 (post-script)"
 
 # kubectl 실행 래퍼 ( PATH 이슈 대응)
 KUBECTL_BIN="$(command -v kubectl 2>/dev/null || true)"
 if [[ -z "$KUBECTL_BIN" ]]; then
   echo "❌ kubectl 명령을 찾을 수 없습니다. PATH를 확인하세요."
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  echo "❌ scen2. 배치 Job 및 스케줄 검증 Fail"
   exit 1
 fi
+
 # 입력/옵션 파싱
 NAMESPACE="$1"
 shift || true
-CRONJOB_ARG=""; DAEMONSET_ARG=""; STATEFUL_LABEL_ARG=""; STATEFUL_NAME_ARG=""; SHARED_FILE_ARG=""; JOB_SUCCESS_ARG=""; JOB_FAIL_ARG=""; TC_REPORT_ENV_ARG=""
+CRONJOB_ARG=""; DAEMONSET_ARG=""; STATEFUL_LABEL_ARG=""; STATEFUL_NAME_ARG=""
+SHARED_FILE_ARG=""; JOB_SUCCESS_ARG=""; JOB_FAIL_ARG=""; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cronjob) CRONJOB_ARG="$2"; shift 2 ;;
@@ -40,7 +36,7 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ -z "$NAMESPACE" ]]; then
   echo "사용법: $0 <NAMESPACE> [--cronjob NAME] [--job-success NAME] [--job-fail NAME] [--daemonset NAME] [--stateful-label app=VAL | --stateful-name NAME] [--shared-file /mount/path/test.txt] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  echo "❌ scen2. 배치 Job 및 스케줄 검증 Fail"
   exit 1
 fi
 
@@ -49,56 +45,184 @@ fi
 source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
 biz_common_post_init_tc_report 2
 declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
+declare -F biz_common_ensure_ui >/dev/null 2>&1 && biz_common_ensure_ui
+
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
+export VL_LOG_AUTO_STEP_PASS=0
+
+_s2p_step_count=0
+_s2p_pass_count=0
+_s2p_fail_count=0
+_s2p_skip_count=0
+step_count=0
+success_count=0
+failure_count=0
+skip_count=0
+failed_steps=()
+failed_http_codes=()
+failed_messages=()
+_s2p_any_fail=0
+SCENARIO_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
+start_scenario_timer "$SCENARIO_NAME_DISPLAY"
 
 biz_common_clear_screen
-echo -e "\n📥 시나리오 2 배치 잡 및 스케줄 검증을 시작합니다.\n"
+echo -e "\n📥 시나리오 2 배치 Job 및 스케줄 검증을 시작합니다.\n"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
 
-declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_2_post
+declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 \
+  && viola_tc_report_ensure_writable_raw_tsv scenario_2_post
 
-# 유틸 함수
+# =============================================================================
+# 출력·TC 단계 헬퍼
+# =============================================================================
+
+_s2p_phase_header() {
+  vl_log_phase_header "$1"
+}
+
+_s2p_step_open() {
+  vl_log_step_open "$1"
+  [[ "${2:-1}" == "1" ]] && echo "  📄 GET 결과"
+}
+
+_s2p_kv() {
+  local label="$1" value="${2:-}"
+  [[ -z "$value" || "$value" == "null" ]] && return 0
+  printf '     %-*s : %s\n' 20 "$label" "$value"
+}
+
+_s2p_wait() {
+  printf '  ⏳ %s\n' "$1"
+}
+
+# PASS: ✅ PASS | INT | 제목  (AT 코드는 TC 리포트에만 기록)
+_s2p_finish_pass() {
+  local int_id="$1" title="$2"
+  echo ""
+  printf '  ✅ PASS | %s | %s\n' "$int_id" "$title"
+}
+
+_s2p_finish_fail() {
+  local int_id="$1" title="$2" fail_msg="${3:-}"
+  _s2p_any_fail=1
+  echo ""
+  if [[ -n "$fail_msg" ]]; then
+    echo "  📄 실패 결과"
+    _s2p_kv "message" "$fail_msg"
+    echo ""
+  fi
+  printf '  ❌ FAIL | %s | %s\n' "$int_id" "$title"
+}
+
+_s2p_tc_finish() {
+  local at="$1" int="$2" title="$3" ok="$4" fail_msg="$5"
+  local step_label="[${at}] ${title}"
+  ((_s2p_step_count++)) || true
+  step_count=$_s2p_step_count
+  if [[ "$ok" == "1" ]]; then
+    viola_tc_report_append_post "$at" "PASS" ""
+    ((_s2p_pass_count++)) || true
+    success_count=$_s2p_pass_count
+    _s2p_finish_pass "$int" "$title"
+  else
+    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
+    ((_s2p_fail_count++)) || true
+    failure_count=$_s2p_fail_count
+    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
+    _s2p_finish_fail "$int" "$title" "$fail_msg"
+  fi
+  vl_log_phase_sep
+}
+
+_s2p_print_scenario_summary() {
+  local duration
+  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
+  echo ""
+  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
+    "$_s2p_step_count" "$_s2p_pass_count" "$_s2p_fail_count" "$_s2p_skip_count"
+}
+
+_s2p_exit() {
+  _s2p_print_scenario_summary
+  exit "${1:-0}"
+}
+
+# Pod | 로그 표 출력 (PODS / POD_LOGS 배열 사용; 폭은 파드명·로그 내용 기준)
+_s2p_print_pod_log_table() {
+  local pod_w=3 log_w=2
+  local i pod log_line len
+  local -a norm_logs=()
+
+  for i in "${!PODS[@]}"; do
+    pod="${PODS[$i]}"
+    len=${#pod}
+    (( len > pod_w )) && pod_w=$len
+    log_line=$(printf '%s' "${POD_LOGS[$i]:-}" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+    [[ -z "$log_line" ]] && log_line="-"
+    norm_logs+=("$log_line")
+    len=${#log_line}
+    (( len > log_w )) && log_w=$len
+  done
+  # 헤더 "Pod"(3) / "로그"(표시용 최소 폭) 보정
+  (( pod_w < 3 )) && pod_w=3
+  (( log_w < 4 )) && log_w=4
+
+  printf '     %-*s  %s\n' "$pod_w" "Pod" "log"
+  printf '     '
+  printf '%*s' "$pod_w" '' | tr ' ' '-'
+  printf '  '
+  printf '%*s\n' "$log_w" '' | tr ' ' '-'
+  if [[ ${#PODS[@]} -eq 0 ]]; then
+    printf '     %-*s  %s\n' "$pod_w" "-" "-"
+    return 0
+  fi
+  for i in "${!PODS[@]}"; do
+    printf '     %-*s  %s\n' "$pod_w" "${PODS[$i]}" "${norm_logs[$i]}"
+  done
+}
+
+# =============================================================================
+# kubectl 조회 헬퍼
+# =============================================================================
+
 get_first_container() {
   local pod=$1; local ns=$2
-   kubectl get pod "$pod" -n "$ns" -o jsonpath='{.spec.containers[0].name}' 2>/dev/null
+  kubectl get pod "$pod" -n "$ns" -o jsonpath='{.spec.containers[0].name}' 2>/dev/null
 }
 
 get_first_cronjob() {
   local ns=$1
-   kubectl get cronjob -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
+  kubectl get cronjob -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
 }
 
 get_first_daemonset() {
   local ns=$1
-   kubectl get daemonset -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
+  kubectl get daemonset -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
 }
 
 get_first_statefulset() {
   local ns=$1
-   kubectl get statefulset -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
+  kubectl get statefulset -n "$ns" --no-headers 2>/dev/null | awk '{print $1}' | head -n1
 }
 
 get_selector_from_statefulset() {
   local ns=$1; local ss=$2
-   kubectl get statefulset "$ss" -n "$ns" -o jsonpath='{range .spec.selector.matchLabels}{@key}={@} {end}' 2>/dev/null | xargs
+  kubectl get statefulset "$ss" -n "$ns" -o jsonpath='{range .spec.selector.matchLabels}{@key}={@} {end}' 2>/dev/null | xargs
 }
 
 get_mount_path_from_pod() {
   local ns=$1; local pod=$2
-   kubectl get pod "$pod" -n "$ns" -o jsonpath='{.spec.containers[0].volumeMounts[0].mountPath}' 2>/dev/null
+  kubectl get pod "$pod" -n "$ns" -o jsonpath='{.spec.containers[0].volumeMounts[0].mountPath}' 2>/dev/null
 }
 
-# DaemonSet selector 추출
-get_selector_from_daemonset() {
-  local ns=$1; local ds=$2
-   kubectl get daemonset "$ds" -n "$ns" -o jsonpath='{range .spec.selector.matchLabels}{@key}={@} {end}' 2>/dev/null | xargs
-}
-
-# NoSchedule taint가 없는 노드 수 (라벨이 아닌 spec.taints 기준; --show-labels에는 taint 미표시)
 count_nodes_without_noschedule_taint() {
   local count=0
   local names
-  mapfile -t names < <( kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null )
+  mapfile -t names < <(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
   local n
   for n in "${names[@]}"; do
     [[ -z "$n" ]] && continue
@@ -110,11 +234,10 @@ count_nodes_without_noschedule_taint() {
   echo "$count"
 }
 
-# DaemonSet 소유 파드만 수집
 collect_daemonset_owned_pods() {
   local ns=$1; local ds=$2
   local lines
-  mapfile -t lines < <( kubectl get pods -n "$ns" -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{range .metadata.ownerReferences[*]}{.kind}{":"}{.name}{";"}{end}{"\n"}{end}' 2>/dev/null)
+  mapfile -t lines < <(kubectl get pods -n "$ns" -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{range .metadata.ownerReferences[*]}{.kind}{":"}{.name}{";"}{end}{"\n"}{end}' 2>/dev/null)
   DS_PODS=()
   for line in "${lines[@]}"; do
     local pod_name=${line%%|*}
@@ -125,11 +248,10 @@ collect_daemonset_owned_pods() {
   done
 }
 
-# StatefulSet 소유 파드만 수집
 collect_statefulset_owned_pods() {
   local ns=$1; local ss=$2
   local lines
-  mapfile -t lines < <( kubectl get pods -n "$ns" -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{range .metadata.ownerReferences[*]}{.kind}{":"}{.name}{";"}{end}{"\n"}{end}' 2>/dev/null)
+  mapfile -t lines < <(kubectl get pods -n "$ns" -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{range .metadata.ownerReferences[*]}{.kind}{":"}{.name}{";"}{end}{"\n"}{end}' 2>/dev/null)
   SS_PODS=()
   for line in "${lines[@]}"; do
     local pod_name=${line%%|*}
@@ -140,52 +262,25 @@ collect_statefulset_owned_pods() {
   done
 }
 
-# 유틸: 특정 Job의 첫 번째 Pod 이름 조회
-get_first_pod_of_job() {
-  local ns=$1; local job_name=$2
-   kubectl get pods -n "$ns" -l job-name="$job_name" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
-}
-
-# 유틸: 상태 기준 Job 자동 탐색 (최신순)
-find_recent_job_by_status() {
-  local ns=$1; local status_field=$2  # succeeded | failed
-  mapfile -t JOB_CANDIDATES < <( kubectl get jobs -n "$ns" --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
-  for (( idx=${#JOB_CANDIDATES[@]}-1; idx>=0; idx-- )); do
-    local jname="${JOB_CANDIDATES[$idx]}"
-    [[ -z "$jname" ]] && continue
-    local cnt
-    if [[ "$status_field" == "succeeded" ]]; then
-      cnt=$( kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.succeeded}' 2>/dev/null)
-    else
-      cnt=$( kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.failed}' 2>/dev/null)
-    fi
-    [[ -n "$cnt" && "$cnt" != "0" ]] && { echo "$jname"; return 0; }
-  done
-  return 1
-}
-
-# 유틸: CronJob이 아닌(스탠드얼론) Job만 찾기
 find_recent_standalone_job_by_status() {
   local ns=$1; local status_field=$2; local cronjob_prefix=$3
-  mapfile -t JOB_CANDIDATES < <( kubectl get jobs -n "$ns" --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  mapfile -t JOB_CANDIDATES < <(kubectl get jobs -n "$ns" --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
   for (( idx=${#JOB_CANDIDATES[@]}-1; idx>=0; idx-- )); do
     local jname="${JOB_CANDIDATES[$idx]}"
     [[ -z "$jname" ]] && continue
-    # CronJob이 오너인 Job 제외 및 CronJob prefix 제외
     local owners
-    owners=$( kubectl get job "$jname" -n "$ns" -o jsonpath='{range .metadata.ownerReferences[*]}{.kind}{"\n"}{end}' 2>/dev/null)
+    owners=$(kubectl get job "$jname" -n "$ns" -o jsonpath='{range .metadata.ownerReferences[*]}{.kind}{"\n"}{end}' 2>/dev/null)
     if echo "$owners" | grep -q "CronJob"; then
       continue
     fi
     if [[ -n "$cronjob_prefix" && "$jname" == ${cronjob_prefix}* ]]; then
       continue
     fi
-    # 상태 매칭
     local cnt
     if [[ "$status_field" == "succeeded" ]]; then
-      cnt=$( kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.succeeded}' 2>/dev/null)
+      cnt=$(kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.succeeded}' 2>/dev/null)
     else
-      cnt=$( kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.failed}' 2>/dev/null)
+      cnt=$(kubectl get job "$jname" -n "$ns" -o jsonpath='{.status.failed}' 2>/dev/null)
     fi
     if [[ -n "$cnt" && "$cnt" != "0" ]]; then
       echo "$jname"; return 0
@@ -194,284 +289,285 @@ find_recent_standalone_job_by_status() {
   return 1
 }
 
-# 공통 함수: CronJob이 생성한 Job/Pod 수집
 collect_cronjob_pods() {
   local ns=$1; local cronjob_name=$2
-  mapfile -t JOBS < <( kubectl get jobs -n "$ns" --no-headers 2>/dev/null | grep "^$cronjob_name" | awk '{print $1}')
+  mapfile -t JOBS < <(kubectl get jobs -n "$ns" --no-headers 2>/dev/null | grep "^$cronjob_name" | awk '{print $1}')
   PODS=()
   for job in "${JOBS[@]}"; do
-    mapfile -t pods_for_job < <( kubectl get pods -n "$ns" --no-headers 2>/dev/null | grep "^$job" | awk '{print $1}')
+    mapfile -t pods_for_job < <(kubectl get pods -n "$ns" --no-headers 2>/dev/null | grep "^$job" | awk '{print $1}')
     PODS+=("${pods_for_job[@]}")
   done
   POD_COUNT=${#PODS[@]}
 }
 
-# 공통 함수: 특정 Job의 Pod 수집
 collect_job_pods() {
   local ns=$1; local job_name=$2
-  mapfile -t PODS < <( kubectl get pods -n "$ns" -l job-name="$job_name" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  mapfile -t PODS < <(kubectl get pods -n "$ns" -l job-name="$job_name" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
   POD_COUNT=${#PODS[@]}
 }
 
-# 공통 함수: Pod 로그 출력 및 기대 문자열 포함 여부 카운트
-print_cronjob_pod_logs() {
+# Pod 로그 수집 + 기대 문자열 매칭 카운트 (출력은 별도 표)
+collect_pod_logs_match() {
   local ns=$1; local expected_msg=${2:-"Hello World"}
   LOG_OK_COUNT=0
+  POD_LOGS=()
+  local pod container_name pod_log
   for pod in "${PODS[@]}"; do
-    local container_name
     container_name=$(get_first_container "$pod" "$ns")
-    local pod_log
-    pod_log=$( kubectl logs "$pod" -n "$ns" -c "$container_name" 2>/dev/null || sudo kubectl logs "$pod" -n "$ns" 2>/dev/null)
-    echo "+++++ 로그 시작: $pod (container: ${container_name:-default}) +++++"
-    echo "$pod_log"
-    echo "+++++ 로그 종료: $pod +++++"
-    echo ""
+    pod_log=$(kubectl logs "$pod" -n "$ns" -c "$container_name" 2>/dev/null || sudo kubectl logs "$pod" -n "$ns" 2>/dev/null)
+    POD_LOGS+=("$pod_log")
     if echo "$pod_log" | grep -q "$expected_msg"; then
-      ((LOG_OK_COUNT++))
+      ((LOG_OK_COUNT++)) || true
     fi
   done
 }
 
-# 대상 리소스 결정
+# =============================================================================
+# 검증 대상 리소스 결정
+# =============================================================================
+
 CRONJOB_NAME=${CRONJOB_ARG:-$(get_first_cronjob "$NAMESPACE")}
-if [[ -z "$CRONJOB_NAME" ]]; then
-  echo "❌ 대상 CronJob을 찾지 못했습니다. --cronjob NAME 으로 지정하세요."
-  viola_tc_report_append_post "AT-VLA-S02-005" "FAIL" "대상 CronJob 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+DAEMONSET_NAME=${DAEMONSET_ARG:-$(get_first_daemonset "$NAMESPACE")}
+JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG}"
+JOB_FAIL_NAME="${JOB_FAIL_ARG}"
+
+if [[ -n "$STATEFUL_NAME_ARG" ]]; then
+  SS_NAME="$STATEFUL_NAME_ARG"
+elif [[ -n "$STATEFUL_LABEL_ARG" ]]; then
+  SS_NAME=$(kubectl get statefulset -n "$NAMESPACE" -l "$STATEFUL_LABEL_ARG" \
+    --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' 2>/dev/null)
+else
+  SS_NAME=$(get_first_statefulset "$NAMESPACE")
 fi
 
-ui_divider light
-echo -e "\n📋 1.(INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인"
-
-echo "- 네임스페이스: $NAMESPACE"
-echo "- CronJob 이름: $CRONJOB_NAME"
+echo "  📄 검증 대상"
+_s2p_kv "namespace" "$NAMESPACE"
+_s2p_kv "cronJob" "${CRONJOB_NAME:--}"
 echo ""
 
-collect_cronjob_pods "$NAMESPACE" "$CRONJOB_NAME"
-print_cronjob_pod_logs "$NAMESPACE" "Hello from cronjob"
+# =============================================================================
+# 1. (INT-VLA-024) Job 실행 및 Job Pod 동작 확인 — AT-VLA-S02-005
+# =============================================================================
 
-if [[ $LOG_OK_COUNT -eq $POD_COUNT && $POD_COUNT -gt 0 ]]; then
-  echo "✅ 모든 Pod 로그에 'Hello from cronjo' 메시지 존재!"
-  echo "✅ (INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인 : PASS"
-  viola_tc_report_append_post "AT-VLA-S02-005" "PASS" ""
-elif [[ $POD_COUNT -eq 0 ]]; then
-  echo "ℹ️ 아직 생성된 Pod가 없습니다."
+_s2p_phase_header "1. (INT-VLA-024) Job 실행 및 Job Pod 동작 확인"
+_s2p_step_open "1-1. CronJob 실행 결과 확인 (SCRIPT)"
+
+step1_ok=0
+step1_fail_msg="CronJob Pod 로그 검증 실패"
+
+if [[ -z "$CRONJOB_NAME" ]]; then
+  _s2p_kv "cronJob" "-"
+  step1_fail_msg="대상 CronJob 없음"
 else
-  echo "❌ 일부 Pod 로그에 정상 메시지가 없습니다. (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  echo "❌ (INT-VLA-024) Job 실행 및 Job 프로세스 진행한 pod 확인 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-005" "FAIL" "CronJob Pod 로그 검증 실패 (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  collect_cronjob_pods "$NAMESPACE" "$CRONJOB_NAME"
+  collect_pod_logs_match "$NAMESPACE" "Hello from cronjob"
+  _s2p_print_pod_log_table
+  if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
+    step1_ok=1
+  elif [[ $POD_COUNT -eq 0 ]]; then
+    step1_fail_msg="CronJob Pod 없음"
+  else
+    step1_fail_msg="CronJob Pod 로그 검증 실패 (matched=$LOG_OK_COUNT / total=$POD_COUNT)"
+  fi
 fi
+_s2p_tc_finish "AT-VLA-S02-005" "INT-VLA-024" "Job 실행 및 Job Pod 동작 확인" "$step1_ok" "$step1_fail_msg"
 
-ui_divider light
+# =============================================================================
+# 2. (INT-VLA-025) Job 단독 생성 및 정상 실행 — AT-VLA-S02-009
+# =============================================================================
 
-echo -e "\n📋 2.(INT-VLA-025) job 단독 생성 및 실행 - 정상동작"
+_s2p_phase_header "2. (INT-VLA-025) Job 단독 생성 및 정상 실행"
+_s2p_step_open "2-1. Job 실행 결과 확인 (SCRIPT)"
 
-# 이미 생성된 성공 Job 확인 및 로그 검증 (CronJob 소유 제외)
-JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG}"
 if [[ -z "$JOB_SUCCESS_NAME" ]]; then
   JOB_SUCCESS_NAME=$(find_recent_standalone_job_by_status "$NAMESPACE" "succeeded" "$CRONJOB_NAME")
 fi
 
+step2_ok=0
+step2_fail_msg="정상 Job Pod 로그 검증 실패"
 if [[ -z "$JOB_SUCCESS_NAME" ]]; then
-  echo "❌ 성공 상태의 기존 Job을 찾지 못했습니다. (--job-success NAME 으로 지정 가능)"
-  echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-009" "FAIL" "성공 Job 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
-
-collect_job_pods "$NAMESPACE" "$JOB_SUCCESS_NAME"
-OLD_PODS=("${PODS[@]}"); OLD_POD_COUNT=$POD_COUNT
-print_cronjob_pod_logs "$NAMESPACE" "Hello from the job-success"
-if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
-  echo "✅ Pod 로그에 'Hello from the job-success' 메시지 존재!"
-  echo "✅ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : PASS"
-  viola_tc_report_append_post "AT-VLA-S02-009" "PASS" ""
+  _s2p_kv "pod" "-"
+  _s2p_kv "log" "-"
+  step2_fail_msg="성공 Job 없음"
 else
-  echo "❌ (INT-VLA-025) job 단독 생성 및 실행 - 정상동작 : FAIL (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  viola_tc_report_append_post "AT-VLA-S02-009" "FAIL" "정상 Job Pod 로그 검증 실패"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  collect_job_pods "$NAMESPACE" "$JOB_SUCCESS_NAME"
+  collect_pod_logs_match "$NAMESPACE" "Hello from the job-success"
+  _disp_pod="${PODS[0]:--}"
+  _disp_log=$(printf '%s' "${POD_LOGS[0]:-}" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+  [[ -z "$_disp_log" ]] && _disp_log="-"
+  _s2p_kv "pod" "$_disp_pod"
+  _s2p_kv "log" "$_disp_log"
+  if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
+    step2_ok=1
+  else
+    step2_fail_msg="정상 Job Pod 로그 검증 실패 (matched=$LOG_OK_COUNT / total=$POD_COUNT)"
+  fi
 fi
-PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
+_s2p_tc_finish "AT-VLA-S02-009" "INT-VLA-025" "Job 단독 생성 및 정상 실행" "$step2_ok" "$step2_fail_msg"
 
-ui_divider light
+# =============================================================================
+# 3. (INT-VLA-026) Job 단독 생성 및 실행 실패 확인 — AT-VLA-S02-013
+# =============================================================================
 
-echo -e "\n📋 3.(INT-VLA-026) job 단독 생성 및 실행 - 실패"
+_s2p_phase_header "3. (INT-VLA-026) Job 단독 생성 및 실행 실패 확인"
+_s2p_step_open "3-1. Job 실패 상태 확인 (SCRIPT)"
 
-# 이미 생성된 실패 Job 확인 및 로그 검증 (CronJob 소유 제외)
-JOB_FAIL_NAME="${JOB_FAIL_ARG}"
 if [[ -z "$JOB_FAIL_NAME" ]]; then
   JOB_FAIL_NAME=$(find_recent_standalone_job_by_status "$NAMESPACE" "failed" "$CRONJOB_NAME")
 fi
 
+step3_ok=0
+step3_fail_msg="오류 동작 Job 검증 실패"
+JOB_FAILED_COUNT=""
 if [[ -z "$JOB_FAIL_NAME" ]]; then
-  echo "❌ 실패 상태의 기존 Job을 찾지 못했습니다. (--job-fail NAME 으로 지정 가능)"
-  echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-013" "FAIL" "실패 Job 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
-
-collect_job_pods "$NAMESPACE" "$JOB_FAIL_NAME"
-OLD_PODS=("${PODS[@]}"); OLD_POD_COUNT=$POD_COUNT
-print_cronjob_pod_logs "$NAMESPACE" "DO_NOT_EXPECT_ANY_MATCH_____"
-
-# 판정: 모든 파드 로그에서 기대 문자열이 없어야 하며, Job 상태는 Failed여야 함
-JOB_FAILED_COUNT=$( kubectl get job "$JOB_FAIL_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null)
-if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq 0 && -n "$JOB_FAILED_COUNT" && "$JOB_FAILED_COUNT" != "0" ]]; then
-  echo "✅ Pod 로그에 정상 메시지 미존재 및 Job 실패 상태 확인!"
-  echo "✅ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : PASS"
-  viola_tc_report_append_post "AT-VLA-S02-013" "PASS" ""
+  _s2p_kv "pod" "-"
+  _s2p_kv "log" "-"
+  _s2p_kv "expectedMessage" "미출력"
+  step3_fail_msg="실패 Job 없음"
 else
-  echo "❌ (INT-VLA-026) job 단독 생성 및 실행 - 실패 : FAIL (로그매치:$LOG_OK_COUNT / 전체:$POD_COUNT, failed=${JOB_FAILED_COUNT:-0})"
-  viola_tc_report_append_post "AT-VLA-S02-013" "FAIL" "오류 동작 Job 검증 실패"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  collect_job_pods "$NAMESPACE" "$JOB_FAIL_NAME"
+  collect_pod_logs_match "$NAMESPACE" "DO_NOT_EXPECT_ANY_MATCH_____"
+  JOB_FAILED_COUNT=$(kubectl get job "$JOB_FAIL_NAME" -n "$NAMESPACE" -o jsonpath='{.status.failed}' 2>/dev/null)
+  _disp_pod="${PODS[0]:--}"
+  _disp_log=$(printf '%s' "${POD_LOGS[0]:-}" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+  [[ -z "$_disp_log" ]] && _disp_log="-"
+  _s2p_kv "pod" "$_disp_pod"
+  _s2p_kv "log" "$_disp_log"
+  _s2p_kv "expectedMessage" "미출력"
+  if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq 0 && -n "$JOB_FAILED_COUNT" && "$JOB_FAILED_COUNT" != "0" ]]; then
+    step3_ok=1
+  else
+    step3_fail_msg="오류 동작 Job 검증 실패 (log.matched=$LOG_OK_COUNT / total=$POD_COUNT, failed=${JOB_FAILED_COUNT:-0})"
+  fi
 fi
-PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
+_s2p_tc_finish "AT-VLA-S02-013" "INT-VLA-026" "Job 단독 생성 및 실행 실패 확인" "$step3_ok" "$step3_fail_msg"
 
-ui_divider light
-echo -e "\n📋 4. (INT-VLA-027) DaemonSet 생성 및 수정"
+# =============================================================================
+# 4. (INT-VLA-027) DaemonSet 생성 및 수정 — AT-VLA-S02-017
+# =============================================================================
 
-# DaemonSet 대상 결정
-DAEMONSET_NAME=${DAEMONSET_ARG:-$(get_first_daemonset "$NAMESPACE")}
+_s2p_phase_header "4. (INT-VLA-027) DaemonSet 생성 및 수정"
+
+step4_ok=0
+step4_fail_msg="DaemonSet 검증 실패"
+count_ok=0
+log_ok=0
+SCHEDULABLE_NODE_COUNT=""
+DS_POD_COUNT=0
+DESIRED_COUNT=""; CURRENT_COUNT=""; READY_COUNT=""
+
+_s2p_step_open "4-1. DaemonSet 배포 상태 확인 (SCRIPT)"
 if [[ -z "$DAEMONSET_NAME" ]]; then
-  echo "❌ 대상 DaemonSet을 찾지 못했습니다. --daemonset NAME 으로 지정하세요."
-  viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "대상 DaemonSet 없음"
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
-
-# DaemonSet 소유 파드 수집 (개수 비교·로그 검증 공통)
-collect_daemonset_owned_pods "$NAMESPACE" "$DAEMONSET_NAME"
-DS_POD_COUNT=${#DS_PODS[@]}
-
-echo "Daemonsets & Nodes 확인"
-ui_divider light
- kubectl get daemonsets -n "$NAMESPACE" || true
-echo ""
- kubectl get nodes -o wide -n "$NAMESPACE" || true
-echo ""
-echo "(참고) 노드 라벨"
- kubectl get nodes --show-labels 2>/dev/null || true
-
-SCHEDULABLE_NODE_COUNT=$(count_nodes_without_noschedule_taint)
-READY_COUNT=$( kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.numberReady}' 2>/dev/null)
-DESIRED_COUNT=$( kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null)
-CURRENT_COUNT=$( kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.currentNumberScheduled}' 2>/dev/null)
-
-echo -e "\nDaemonSet Pod 상태"
-echo "   - NoSchedule taint 없는 노드 수 : $SCHEDULABLE_NODE_COUNT"
-echo "   - DaemonSet 소유 Pod 수         : $DS_POD_COUNT"
-echo "   - 기대 Pod 수 (DESIRED)         : $DESIRED_COUNT"
-echo "   - 현재 배포된 Pod 수 (CURRENT)  : $CURRENT_COUNT"
-echo "   - 준비된 Pod 수 (READY)         : $READY_COUNT"
-
-# DaemonSet 파드 로그 조회 (ownerReferences 기준; 이미 수집됨)
-echo -e "\n[DaemonSet Pod 로그 출력] (owner: $DAEMONSET_NAME)"
-OLD_PODS=("${PODS[@]}"); OLD_POD_COUNT=$POD_COUNT
-PODS=("${DS_PODS[@]}"); POD_COUNT=${#DS_PODS[@]}
-print_cronjob_pod_logs "$NAMESPACE" "Hello from the daemonset"
-if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
-  echo "✅ 모든 DaemonSet Pod 로그에 'Hello from the daemonset' 메시지 존재!"
+  _s2p_kv "daemonSet" "-"
+  step4_fail_msg="대상 DaemonSet 없음"
 else
-  echo "❌ 일부 DaemonSet Pod 로그에 'Hello from the daemonset' 메시지가 없습니다. (정상:$LOG_OK_COUNT / 전체:$POD_COUNT)"
-  echo "❌ (INT-VLA-027) DaemonSet 생성: FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "DaemonSet Pod 로그 검증 실패"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
-PODS=("${OLD_PODS[@]}"); POD_COUNT=$OLD_POD_COUNT
+  collect_daemonset_owned_pods "$NAMESPACE" "$DAEMONSET_NAME"
+  DS_POD_COUNT=${#DS_PODS[@]}
+  SCHEDULABLE_NODE_COUNT=$(count_nodes_without_noschedule_taint)
+  READY_COUNT=$(kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.numberReady}' 2>/dev/null)
+  DESIRED_COUNT=$(kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null)
+  CURRENT_COUNT=$(kubectl get daemonset "$DAEMONSET_NAME" -n "$NAMESPACE" -o jsonpath='{.status.currentNumberScheduled}' 2>/dev/null)
 
-if [[ -n "$DESIRED_COUNT" && -n "$CURRENT_COUNT" && -n "$READY_COUNT" && -n "$SCHEDULABLE_NODE_COUNT" ]] \
-   && [[ "$SCHEDULABLE_NODE_COUNT" -eq "$DS_POD_COUNT" ]] \
-   && [[ "$DESIRED_COUNT" -eq "$SCHEDULABLE_NODE_COUNT" && "$DESIRED_COUNT" -eq "$CURRENT_COUNT" && "$CURRENT_COUNT" -eq "$READY_COUNT" ]]; then
-  echo -e "\n✅ NoSchedule 미부여 노드 수와 DaemonSet Pod 수가 일치하고, DS 상태가 정상입니다."
-  echo -e "\n✅ (INT-VLA-027) DaemonSet 생성: PASS"
-  viola_tc_report_append_post "AT-VLA-S02-017" "PASS" ""
-else
-  echo -e "\n⚠️ NoSchedule 미부여 노드 수·DaemonSet Pod 수·DS DESIRED/CURRENT/READY 가 일치하지 않습니다."
-  echo "   (노드:$SCHEDULABLE_NODE_COUNT, DS Pod:$DS_POD_COUNT, DESIRED:$DESIRED_COUNT, CURRENT:${CURRENT_COUNT:-?}, READY:${READY_COUNT:-?})"
-  echo "❌ (INT-VLA-027) DaemonSet 생성: FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-017" "FAIL" "DaemonSet 노드/Pod 수 불일치"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
+  _s2p_kv "daemonSet" "$DAEMONSET_NAME"
+  _s2p_kv "noScheduleFreeNodes" "$SCHEDULABLE_NODE_COUNT"
+  _s2p_kv "ownedPods" "$DS_POD_COUNT"
+  _s2p_kv "desired" "${DESIRED_COUNT:--}"
+  _s2p_kv "current" "${CURRENT_COUNT:--}"
+  _s2p_kv "ready" "${READY_COUNT:--}"
 
-ui_divider light
-echo -e "\n📋 5.(INT-VLA-030) StatefulSet 데이터 유지 확인"
-
-# StatefulSet 대상/라벨 결정
-if [[ -n "$STATEFUL_NAME_ARG" ]]; then
-  SS_NAME="$STATEFUL_NAME_ARG"
-  SS_SELECTOR=$(get_selector_from_statefulset "$NAMESPACE" "$SS_NAME")
-elif [[ -n "$STATEFUL_LABEL_ARG" ]]; then
-  SS_SELECTOR="$STATEFUL_LABEL_ARG"
-else
-  SS_NAME=$(get_first_statefulset "$NAMESPACE")
-  if [[ -z "$SS_NAME" ]]; then
-    echo "" 
-    echo "❌ StatefulSet을 찾지 못했습니다. --stateful-name NAME 또는 --stateful-label app=VAL 로 지정하세요."
-    echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
-    viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "StatefulSet 없음"
-    echo ""
-    echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  if [[ -n "$DESIRED_COUNT" && -n "$CURRENT_COUNT" && -n "$READY_COUNT" && -n "$SCHEDULABLE_NODE_COUNT" ]] \
+     && [[ "$SCHEDULABLE_NODE_COUNT" -eq "$DS_POD_COUNT" ]] \
+     && [[ "$DESIRED_COUNT" -eq "$SCHEDULABLE_NODE_COUNT" && "$DESIRED_COUNT" -eq "$CURRENT_COUNT" && "$CURRENT_COUNT" -eq "$READY_COUNT" ]]; then
+    count_ok=1
+  else
+    step4_fail_msg="DaemonSet 노드/Pod 수 불일치 (nodes=$SCHEDULABLE_NODE_COUNT, pods=$DS_POD_COUNT, desired=$DESIRED_COUNT, current=$CURRENT_COUNT, ready=$READY_COUNT)"
   fi
 fi
 
-echo -e "\n- 대상 StatefulSet: ${SS_NAME:-N/A}"
-
-# Selector 기반이 아닌 ownerReferences 기반으로 파드 수집
-collect_statefulset_owned_pods "$NAMESPACE" "$SS_NAME"
-
-if [[ ${#SS_PODS[@]} -lt 2 ]]; then
-  echo -e "\n❌ StatefulSet('$SS_NAME') 소유 Pod가 2개 미만입니다. 현재: ${#SS_PODS[@]}"
-  echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "StatefulSet Pod 2개 미만"
-  echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
-fi
-
-POD1=${SS_PODS[0]}
-
-# 공유 파일 경로 결정 (재기동 전/후 cat 보다 먼저 설정)
-if [[ -n "$SHARED_FILE_ARG" ]]; then
-  SHARED_PATH="$SHARED_FILE_ARG"
+_s2p_step_open "4-2. DaemonSet Pod 로그 확인 (SCRIPT)"
+if [[ -z "$DAEMONSET_NAME" ]]; then
+  _s2p_kv "daemonSet" "-"
 else
-  # 자동 추정: 첫 번째 volumeMount의 mountPath 하위에 test.txt 사용
-  MOUNT_PATH=$(get_mount_path_from_pod "$NAMESPACE" "$POD1")
-  SHARED_PATH="${MOUNT_PATH%/}/test.txt"
+  PODS=("${DS_PODS[@]}")
+  POD_COUNT=${#DS_PODS[@]}
+  collect_pod_logs_match "$NAMESPACE" "Hello from the daemonset"
+  _s2p_print_pod_log_table
+  if [[ $POD_COUNT -gt 0 && $LOG_OK_COUNT -eq $POD_COUNT ]]; then
+    log_ok=1
+  else
+    [[ "$count_ok" == "1" ]] && step4_fail_msg="DaemonSet Pod 로그 검증 실패 (matched=$LOG_OK_COUNT / total=$POD_COUNT)"
+  fi
 fi
 
-test_txt1=$( kubectl exec -n "$NAMESPACE" "$POD1" -- cat "$SHARED_PATH" 2>/dev/null)
-echo "  >>>> POD1($POD1) 파드 재기동 전 파일 내용 확인: $test_txt1"
-echo -e "\n>> POD1($POD1) 파드 재기동"
+if [[ "$count_ok" == "1" && "$log_ok" == "1" ]]; then
+  step4_ok=1
+fi
+_s2p_tc_finish "AT-VLA-S02-017" "INT-VLA-027" "DaemonSet 생성 및 수정" "$step4_ok" "$step4_fail_msg"
 
-echo -e "\n++ 15초 대기..."
- kubectl delete pod "$POD1" -n "$NAMESPACE"
-sleep 15
+# =============================================================================
+# 5. (INT-VLA-030) StatefulSet 데이터 유지 확인 — AT-VLA-S02-024
+# =============================================================================
 
-echo -e "\n>> POD1 재기동 후 파일 읽기 결과:"
-test_txt2=$( kubectl exec -n "$NAMESPACE" "$POD1" -- cat "$SHARED_PATH" 2>/dev/null)
-echo "  >>>> POD1 삭제 후 재생성된 POD 내의의 파일 내용: $test_txt2"
+_s2p_phase_header "5. (INT-VLA-030) StatefulSet 데이터 유지 확인"
 
-if [[ "$test_txt1" == "$test_txt2" && -n "$test_txt1" ]]; then
-  echo -e "\n✅ StatefulSet의 PV/PVC 데이터 유지 확인: PASS"
-  echo -e "✅ (INT-VLA-030) StatefulSet 데이터 유지 확인: PASS"
-  viola_tc_report_append_post "AT-VLA-S02-024" "PASS" ""
+step5_ok=0
+step5_fail_msg="PV/PVC 데이터 불일치"
+test_txt1=""
+test_txt2=""
+POD1=""
+SHARED_PATH=""
+SS_PODS=()
+
+_s2p_step_open "5-1. Pod 삭제 전 데이터 확인 (SCRIPT)"
+if [[ -z "$SS_NAME" ]]; then
+  _s2p_kv "statefulSet" "-"
+  step5_fail_msg="StatefulSet 없음"
 else
-  echo -e "\n❌ StatefulSet의 PV/PVC 데이터 유지 실패: FAIL"
-  echo "❌ (INT-VLA-030) StatefulSet 데이터 유지 확인: FAIL"
-  viola_tc_report_append_post "AT-VLA-S02-024" "FAIL" "PV/PVC 데이터 불일치"
+  collect_statefulset_owned_pods "$NAMESPACE" "$SS_NAME"
+  if [[ ${#SS_PODS[@]} -lt 2 ]]; then
+    _s2p_kv "statefulSet" "$SS_NAME"
+    _s2p_kv "podCount" "${#SS_PODS[@]}"
+    step5_fail_msg="StatefulSet Pod 2개 미만"
+  else
+    POD1=${SS_PODS[0]}
+    if [[ -n "$SHARED_FILE_ARG" ]]; then
+      SHARED_PATH="$SHARED_FILE_ARG"
+    else
+      MOUNT_PATH=$(get_mount_path_from_pod "$NAMESPACE" "$POD1")
+      SHARED_PATH="${MOUNT_PATH%/}/test.txt"
+    fi
+    test_txt1=$(kubectl exec -n "$NAMESPACE" "$POD1" -- cat "$SHARED_PATH" 2>/dev/null)
+    _s2p_kv "statefulSet" "$SS_NAME"
+    _s2p_kv "pod" "$POD1"
+    _s2p_kv "content" "${test_txt1:--}"
+    if [[ -z "$test_txt1" ]]; then
+      step5_fail_msg="삭제 전 공유 파일 내용 없음"
+    fi
+  fi
+fi
+
+_s2p_step_open "5-2. Pod 재생성 후 데이터 확인 (SCRIPT)" 0
+if [[ -z "$SS_NAME" || ${#SS_PODS[@]} -lt 2 || -z "$POD1" ]]; then
+  echo "  📄 GET 결과"
+  _s2p_kv "pod" "${POD1:--}"
+  _s2p_kv "content" "-"
+  _s2p_kv "data.match" "FAIL"
+else
+  _s2p_wait "기존 Pod 삭제 후 재생성 대기 중... (최대 15초)"
+  kubectl delete pod "$POD1" -n "$NAMESPACE" &>/dev/null || true
+  sleep 15
+  test_txt2=$(kubectl exec -n "$NAMESPACE" "$POD1" -- cat "$SHARED_PATH" 2>/dev/null)
   echo ""
-  echo "❌ scen2. 배치 잡 및 스케줄 검증 Fail"
+  echo "  📄 GET 결과"
+  _s2p_kv "pod" "$POD1"
+  _s2p_kv "content" "${test_txt2:--}"
+  if [[ -n "$test_txt1" && "$test_txt1" == "$test_txt2" ]]; then
+    _s2p_kv "data.match" "PASS"
+    step5_ok=1
+  else
+    _s2p_kv "data.match" "FAIL"
+  fi
 fi
+_s2p_tc_finish "AT-VLA-S02-024" "INT-VLA-030" "StatefulSet 데이터 유지 확인" "$step5_ok" "$step5_fail_msg"
 
-echo ""
-echo -e "\n✅ scen2. 배치 잡 및 스케줄 검증 PASS"
-
-if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
-  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
-fi
-
-exit 0
+_s2p_exit "$_s2p_any_fail"

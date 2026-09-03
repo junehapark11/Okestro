@@ -183,7 +183,7 @@ viola_tc_record_step_result_tc_report() {
 }
 
 # post-script 구간 1건 (AT ID 는 맵에 있어야 함) — TSV 기록만 (콘솔 출력은 각 post 스크립트)
-# $1 automation_id  $2 PASS|FAIL  $3 note(선택)
+# $1 automation_id  $2 PASS|FAIL|SKIP  $3 note(선택)
 viola_tc_report_append_post() {
     [[ -n "${TC_REPORT_RAW_TSV:-}" && -f "${TC_REPORT_RAW_TSV}" ]] || return 0
     [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0

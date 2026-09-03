@@ -46,7 +46,6 @@ scenario_2_batch_jobs_delete() {
         done
     }
     if ! viola_ids_each_delete_run 2 _s2_delete_one_run; then
-        echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
 

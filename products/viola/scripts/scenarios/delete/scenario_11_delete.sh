@@ -188,7 +188,6 @@ scenario_11_csi_mariadb_delete() {
 		fi
 	}
 	if ! viola_ids_each_delete_run 11 _s11_delete_one_run; then
-		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
 

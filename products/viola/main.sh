@@ -16,10 +16,9 @@ LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}"
 export LOG_ROOT
 LOG_CREATE_DIR="${LOG_CREATE_DIR:-$LOG_ROOT/viola/create}"
 LOG_DELETE_DIR="${LOG_DELETE_DIR:-$LOG_ROOT/viola/delete}"
-LOG_POST_DIR="${LOG_POST_DIR:-$LOG_ROOT/viola/vl-post-scripts}"
-export LOG_CREATE_DIR LOG_DELETE_DIR LOG_POST_DIR
+export LOG_CREATE_DIR LOG_DELETE_DIR
 # 로그/토큰 디렉터리 사전 생성 (시나리오·토큰 데몬 실행 전에도 폴더 존재 보장)
-mkdir -p "$LOG_ROOT" "$LOG_CREATE_DIR" "$LOG_DELETE_DIR" "$LOG_POST_DIR" 2>/dev/null || true
+mkdir -p "$LOG_ROOT" "$LOG_CREATE_DIR" "$LOG_DELETE_DIR" 2>/dev/null || true
 # automation-unified/lib (products/viola → ../../lib)
 LIB_ROOT="$(cd "$PROJECT_ROOT/../../lib" && pwd)"
 SCRIPT_DIR="$PROJECT_ROOT"

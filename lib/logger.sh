@@ -211,11 +211,13 @@ init_logging() {
 
 # tee 해제 후 버퍼 반영 대기·로그에서 ANSI 제거
 end_logging() {
+    [[ -n "${CURRENT_LOG_FILE:-}" ]] || return 0
+
     sleep 0.1
 
     exec 1>&3 2>&4 3>&- 4>&-
 
-    if [[ -n "$CURRENT_LOG_FILE" && -f "$CURRENT_LOG_FILE" ]]; then
+    if [[ -n "${CURRENT_LOG_FILE:-}" && -f "$CURRENT_LOG_FILE" ]]; then
         local temp_file=$(mktemp)
         if _logger_strip_ansi "$CURRENT_LOG_FILE" > "$temp_file" 2>/dev/null && [[ -s "$temp_file" ]]; then
             mv "$temp_file" "$CURRENT_LOG_FILE"
@@ -223,6 +225,7 @@ end_logging() {
             rm -f "$temp_file"
         fi
     fi
+    unset CURRENT_LOG_FILE
 }
 
 # LOG_DIR를 절대 경로로 해석(비어 있으면 LOG_ROOT/LOG_VIEW_PRODUCT)

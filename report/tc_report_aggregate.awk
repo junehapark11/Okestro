@@ -1,5 +1,5 @@
 # raw_steps TSV → api/post/final CSV 변환 (tc_report.sh 의 write_final 에서 호출).
-# final 은 tc_id 단위 PASS/FAIL · api/post 는 스텝(AT) 단위 상세.
+# final 은 tc_id 단위 PASS/FAIL/BLOCK · api/post 는 스텝(AT) 단위 상세.
 BEGIN {
     FS = OFS = "\t"
     api_path = ARGV[2]
@@ -78,6 +78,43 @@ function final_tc_name_strip_suffix(s, prod, t) {
     return t
 }
 
+# FAIL / SKIP 메타 누적 (동일 tc_id 에 여러 AT)
+function accumulate_status(tid, status, at, name, note) {
+    if (status == "FAIL") {
+        tc_any_fail[tid] = 1
+        if (note != "") {
+            if (tc_fail_notes[tid] != "")
+                tc_fail_notes[tid] = tc_fail_notes[tid] "\n" note
+            else
+                tc_fail_notes[tid] = note
+        }
+        if (!(tid in tc_fail_name) || tc_fail_name[tid] == "")
+            tc_fail_name[tid] = name
+        if (at != "") {
+            if (tc_fail_ats[tid] != "")
+                tc_fail_ats[tid] = tc_fail_ats[tid] "\n" at
+            else
+                tc_fail_ats[tid] = at
+        }
+    } else if (status == "SKIP") {
+        tc_any_skip[tid] = 1
+        if (note != "") {
+            if (tc_skip_notes[tid] != "")
+                tc_skip_notes[tid] = tc_skip_notes[tid] "\n" note
+            else
+                tc_skip_notes[tid] = note
+        }
+        if (!(tid in tc_skip_name) || tc_skip_name[tid] == "")
+            tc_skip_name[tid] = name
+        if (at != "") {
+            if (tc_skip_ats[tid] != "")
+                tc_skip_ats[tid] = tc_skip_ats[tid] "\n" at
+            else
+                tc_skip_ats[tid] = at
+        }
+    }
+}
+
 END {
     printf "NO,product,tc_id,automation_id,tc_name,environment,result,Note\n" > api_path
     for (i = 1; i <= api_n; i++) {
@@ -92,24 +129,7 @@ END {
     }
 
     for (sk in latest_tc) {
-        tid = latest_tc[sk]
-        if (latest_res[sk] != "FAIL")
-            continue
-        tc_any_fail[tid] = 1
-        if (latest_note[sk] != "") {
-            if (tc_fail_notes[tid] != "")
-                tc_fail_notes[tid] = tc_fail_notes[tid] "\n" latest_note[sk]
-            else
-                tc_fail_notes[tid] = latest_note[sk]
-        }
-        if (!(tid in tc_fail_name) || tc_fail_name[tid] == "")
-            tc_fail_name[tid] = latest_name[sk]
-        if (latest_at[sk] != "") {
-            if (tc_fail_ats[tid] != "")
-                tc_fail_ats[tid] = tc_fail_ats[tid] "\n" latest_at[sk]
-            else
-                tc_fail_ats[tid] = latest_at[sk]
-        }
+        accumulate_status(latest_tc[sk], latest_res[sk], latest_at[sk], latest_name[sk], latest_note[sk])
     }
 
     printf "NO,product,tc_id,automation_id,tc_name,environment,result,Note\n" > final_path
@@ -129,21 +149,33 @@ END {
     for (i = 1; i <= n; i++) {
         tid = order[i]
         prod = tc_first_product[tid]
-        if (tc_any_fail[tid] && tid in tc_fail_name && tc_fail_name[tid] != "")
-            tname = final_tc_name_strip_suffix(tc_fail_name[tid], prod)
-        else
-            tname = final_tc_name_strip_suffix(tc_first_name[tid], prod)
         env = tc_first_env[tid]
+        # 우선순위: FAIL > BLOCK(원본 SKIP) > PASS
         if (tc_any_fail[tid]) {
             res = "FAIL"
             atcol = tc_fail_ats[tid]
             if (atcol == "")
                 atcol = "(automation_id 미상)"
             nnote = tc_fail_notes[tid]
+            if (tid in tc_fail_name && tc_fail_name[tid] != "")
+                tname = final_tc_name_strip_suffix(tc_fail_name[tid], prod)
+            else
+                tname = final_tc_name_strip_suffix(tc_first_name[tid], prod)
+        } else if (tc_any_skip[tid]) {
+            res = "BLOCK"
+            atcol = tc_skip_ats[tid]
+            if (atcol == "")
+                atcol = "(automation_id 미상)"
+            nnote = tc_skip_notes[tid]
+            if (tid in tc_skip_name && tc_skip_name[tid] != "")
+                tname = final_tc_name_strip_suffix(tc_skip_name[tid], prod)
+            else
+                tname = final_tc_name_strip_suffix(tc_first_name[tid], prod)
         } else {
             res = "PASS"
             atcol = ""
             nnote = ""
+            tname = final_tc_name_strip_suffix(tc_first_name[tid], prod)
         }
         printf "%d,%s,%s,%s,%s,%s,%s,%s\n", i, csv_field(prod), csv_field(tid), csv_field(atcol), csv_field(tname), csv_field(env), csv_field(res), csv_field(nnote) >> final_path
     }

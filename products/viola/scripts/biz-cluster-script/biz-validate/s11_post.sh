@@ -6,14 +6,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
 
-TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen11. 고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 사후 점검 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
-LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_11_post_${TIMESTAMP_INSTANCE}.log"
-if command -v init_logging >/dev/null 2>&1; then
-  init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
-  trap 'end_logging' EXIT
-fi
 
 # kubectl 래퍼 (sudo/경로 이슈 대응)
 KUBECTL_BIN="$(command -v kubectl 2>/dev/null || true)"

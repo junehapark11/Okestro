@@ -4,13 +4,39 @@
 # 메뉴 셸에 이전 버전이 남아 있어도 항상 최신 함수로 다시 정의한다.
 VL_LOG_DELETE_LOADED="true"
 
+# ids.env 없음·삭제 블록 없음 — 안내 후 로그 tee 종료
+vl_log_delete_abort() {
+	local cause="$1" action="${2:-해당 시나리오 생성을 먼저 실행하세요.}"
+	local scen="${VIOLA_IDS_SCENARIO:-}"
+	echo ""
+	if declare -f ui_divider >/dev/null 2>&1; then
+		ui_divider double
+		echo -e "${RED}⛔ 리소스 삭제를 중단합니다.${NC}"
+		ui_divider double
+	else
+		echo "════════════════════════════════════════════════════════════════"
+		echo -e "${RED}⛔ 리소스 삭제를 중단합니다.${NC}"
+		echo "════════════════════════════════════════════════════════════════"
+	fi
+	echo ""
+	echo "   원인: ${cause}"
+	echo "   조치: ${action}"
+	echo ""
+	[[ -n "$scen" ]] && echo -e "${RED}❌ 시나리오 #${scen} 삭제 실패${NC}"
+	echo ""
+	declare -f ui_divider >/dev/null 2>&1 && ui_divider thick
+	export VL_DELETE_ABORTED=1
+	declare -f end_logging >/dev/null 2>&1 && end_logging
+}
+
 vl_log_delete_show_target() {
-	local scenario_name="${1:-}" prefix="${2:-}"
+	local scenario_name="${1:-}" prefix="${2:-}" run_at="${3:-${VIOLA_IDS_RUN_AT:-}}"
 	local w="${VIOLA_API_KV_LABEL_WIDTH:-20}"
 	echo ""
 	echo "🎯 삭제 대상"
 	[[ -n "$scenario_name" ]] && printf '   • %-*s : %s\n' "$w" "Scenario" "$scenario_name"
 	[[ -n "$prefix" ]] && printf '   • %-*s : %s\n' "$w" "Resource prefix" "$prefix"
+	[[ -n "$run_at" ]] && printf '   • %-*s : %s\n' "$w" "Run" "$run_at"
 }
 
 # ids.env에 이름이 없어 삭제할 대상이 없을 때 — PASS/FAIL이 아니라 SKIP

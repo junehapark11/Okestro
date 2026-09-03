@@ -405,14 +405,10 @@ finish_scenario_with_logging() {
         return 1
     fi
 
-    echo -e "${GREEN}✅ $scenario_name 완료${NC}"
-    echo ""
-
     if [[ "$ids_env_remove" -ne 0 ]]; then
         _viola_finish_prune_ids_file
     fi
 
-    ui_divider thick
     end_logging
     return 0
 }

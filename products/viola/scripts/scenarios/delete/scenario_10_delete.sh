@@ -32,12 +32,13 @@ scen10d_disp() {
 }
 
 scen10d_show_target() {
-	local scenario_name="${1:-}" prefix="${2:-}"
+	local scenario_name="${1:-}" prefix="${2:-}" run_at="${3:-${VIOLA_IDS_RUN_AT:-}}"
 	local w="${VIOLA_API_KV_LABEL_WIDTH:-20}"
 	echo ""
 	echo "🎯 삭제 대상"
 	printf '   %-*s : %s\n' "$w" "Scenario" "$(scen10d_disp "$scenario_name")"
 	printf '   %-*s : %s\n' "$w" "Resource prefix" "$(scen10d_disp "$prefix")"
+	[[ -n "$run_at" ]] && printf '   %-*s : %s\n' "$w" "Run" "$run_at"
 	echo ""
 }
 

@@ -288,7 +288,7 @@ show_test_scenarios() {
 		_vl_menu_print_scenario_item "$n"
 	done
 	echo ""
-	echo -e "  ${CYAN}[p]${NC}  Scenario Post 검증 - 시나리오별 Create 후 실행"
+	echo -e "  ${CYAN}[p]${NC}  Post 검증 - 시나리오 Create 후 실행"
 	echo -e "  ${CYAN}[a]${NC}  $(vl_menu_scenario_title abn)"
 	echo ""
 	vl_menu_print_manual_scenarios_notice
@@ -391,11 +391,6 @@ _vl_run_scenario_post_after_create() {
 	viola_batch_run_post "$scenario_number" "$_tc_leaf" || _post_rc=$?
 	declare -f _pipeline_ssh_session_end >/dev/null 2>&1 && _pipeline_ssh_session_end
 
-	if [[ "$_post_rc" -eq 0 ]]; then
-		echo -e "${GREEN}✅ 시나리오 #${scenario_number} Post 검증 완료${NC}"
-	else
-		echo -e "${RED}❌ 시나리오 #${scenario_number} Post 검증 실패${NC}"
-	fi
 	return "$_post_rc"
 }
 
@@ -443,9 +438,13 @@ _run_scenario() {
 	if [[ "$_run_rc" -eq 2 ]]; then
 		return 2
 	elif [[ "$_run_rc" -eq 0 ]]; then
-		echo -e "${GREEN}✅ 시나리오 #${scenario_number} $verb_ok${NC}"
+		[[ "$mode" != "create" ]] && echo -e "${GREEN}✅ 시나리오 #${scenario_number} $verb_ok${NC}"
 	else
-		echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"
+		if [[ "${VL_DELETE_ABORTED:-}" == "1" ]]; then
+			unset VL_DELETE_ABORTED
+		else
+			echo -e "${RED}❌ 시나리오 #${scenario_number} $verb_fail${NC}"
+		fi
 	fi
 	[[ "$skip_pause" == "1" ]] && return "$_run_rc"
 	_vl_menu_pause_show

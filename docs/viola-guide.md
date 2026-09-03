@@ -595,8 +595,7 @@ logs/viola/
 | --- | --- |
 | 생성 로그 | `logs/viola/create/` |
 | 삭제 로그 | `logs/viola/delete/` |
-| Biz post | `logs/viola/scen-post-logs/` (`LOG_POST_DIR`) |
-| 파이프라인 | `logs/viola/pipeline/` |
+| 파이프라인 (Docker/Helm Push · Biz post) | `logs/viola/pipeline/` |
 | 토큰 데몬 | `logs/token_viola.log` |
 
 경로가 `env.sh`에서 바뀌었을 수 있으므로, 실제 값은 `config/env.sh`의 `LOG_*_DIR`를 확인하세요.

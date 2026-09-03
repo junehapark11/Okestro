@@ -214,7 +214,6 @@ scenario_6_service_mesh_delete() {
 		done
 	}
 	if ! viola_ids_each_delete_run 6 _s6_delete_one_run; then
-		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
 

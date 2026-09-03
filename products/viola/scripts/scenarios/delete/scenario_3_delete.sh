@@ -40,7 +40,6 @@ scenario_3_network_resources_delete() {
 		done
 	}
 	if ! viola_ids_each_delete_run 3 _s3_delete_one_run; then
-		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
 

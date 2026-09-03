@@ -471,7 +471,6 @@ scenario_9_mariadb_helm_delete() {
 			"AT-VLA-S09-026" "INT-VLA-103" "$phase_num"
 	}
 	if ! viola_ids_each_delete_run 9 _s9_delete_one_run; then
-		echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
 		return 1
 	fi
 

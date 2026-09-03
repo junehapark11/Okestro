@@ -92,7 +92,6 @@ scenario_1_delete_resources() {
         done
     }
     if ! viola_ids_each_delete_run 1 _s1_delete_one_run; then
-        echo -e "${RED}❌ 리소스 ID 로드 실패${NC}"
         return 1
     fi
 

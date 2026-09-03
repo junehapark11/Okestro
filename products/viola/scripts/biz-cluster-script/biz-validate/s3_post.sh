@@ -1,28 +1,19 @@
 #!/bin/bash
 
-# 로깅 설정
+# 로깅·환경 로드
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
 source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
-TIMESTAMP_INSTANCE="${TIMESTAMP:-$(date '+%Y%m%d_%H%M%S')}"
 SCENARIO_NAME_DISPLAY="scen3. 네트워크/Ingress/네트워크정책 검증 (post-script)"
-LOG_DIR_EFFECTIVE="${LOG_POST_DIR:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}/viola/vl-post-scripts}"
-LOG_FILE_PATH="$([[ "$LOG_DIR_EFFECTIVE" = /* ]] && echo "${LOG_DIR_EFFECTIVE}" || echo "$PROJECT_ROOT/${LOG_DIR_EFFECTIVE}")/scenario_3_post_${TIMESTAMP_INSTANCE}.log"
-if command -v init_logging >/dev/null 2>&1; then
-  init_logging "$LOG_FILE_PATH" "$SCENARIO_NAME_DISPLAY"
-  trap 'end_logging' EXIT
-fi
 
-# kubectl 실행 래퍼 ( PATH 이슈 대응)
-KUBECTL_BIN="$(command -v kubectl 2>/dev/null || true)"
-if [[ -z "$KUBECTL_BIN" ]]; then
+if ! command -v kubectl >/dev/null 2>&1; then
   echo "❌ kubectl 명령을 찾을 수 없습니다. PATH를 확인하세요."
   echo "❌ scen3. 네트워크/Ingress/네트워크정책 검증 Fail"
   exit 1
 fi
 
-# 입력/옵션 파싱
+# 입력 파싱: NAMESPACE 및 대상 앱/라벨/Ingress/망 옵션
 NAMESPACE="$1"
 shift || true
 if [[ -z "$NAMESPACE" ]]; then
@@ -31,7 +22,8 @@ if [[ -z "$NAMESPACE" ]]; then
   exit 1
 fi
 
-APP_A=""; APP_B=""; APP_C=""; INGRESS_HOST=""; PREFIX_ARG=""; LABEL_A=""; LABEL_B=""; LABEL_C=""; TC_REPORT_ENV_ARG=""
+APP_A=""; APP_B=""; APP_C=""; INGRESS_HOST=""; PREFIX_ARG=""
+LABEL_A=""; LABEL_B=""; LABEL_C=""; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --app-a) APP_A="$2"; shift 2 ;;
@@ -47,49 +39,171 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# TC 리포트 경로 및 공통 (biz-common.sh)
+# TC 리포트·UI·타이머 초기화
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
 biz_common_post_init_tc_report 3
 declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_common_set_run_stamp_from_tc_report_dir
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
+
+_s3p_step_count=0
+_s3p_pass_count=0
+_s3p_fail_count=0
+_s3p_skip_count=0
+step_count=0
+success_count=0
+failure_count=0
+skip_count=0
+failed_steps=()
+failed_http_codes=()
+failed_messages=()
+_s3p_any_fail=0
+SCENARIO_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
+start_scenario_timer "$SCENARIO_NAME_DISPLAY"
 
 biz_common_clear_screen
 echo -e "\n📥 시나리오 3 네트워킹 및 서비스 자동화 검증을 시작합니다.\n"
-echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
-echo ""
-
 declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 && viola_tc_report_ensure_writable_raw_tsv scenario_3_post
 
-# 유틸 함수
-get_first_pod_by_label() {
-  local label_kv="$1"
-   kubectl get pod -n "$NAMESPACE" -l "$label_kv" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
-}
-get_svc_nodeport_for_label() {
-  local label_kv="$1"
-   kubectl get svc -n "$NAMESPACE" -l "$label_kv" -o jsonpath='{range .items[*]}{range .spec.ports[*]}{.nodePort}{"\n"}{end}{end}' 2>/dev/null | sed '/^$/d' | head -n1
+TITLE_EXPECT="Welcome to nginx!"
+S03_CURL_MAX_TIME=5
+
+# 헬퍼
+
+# TC PASS/FAIL 집계 및 실패 목록 기록
+_s3p_record_tc() {
+  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
+  ((_s3p_step_count++)) || true
+  step_count=$_s3p_step_count
+  if [[ "$ok" == "1" ]]; then
+    viola_tc_report_append_post "$at" "PASS" ""
+    ((_s3p_pass_count++)) || true
+    success_count=$_s3p_pass_count
+  else
+    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
+    ((_s3p_fail_count++)) || true
+    failure_count=$_s3p_fail_count
+    _s3p_any_fail=1
+    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
+  fi
 }
 
-# 대상 라벨(app=) 결정
+# 시나리오 결과 요약 출력 후 종료
+_s3p_exit() {
+  local duration
+  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
+  echo ""
+  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
+    "$_s3p_step_count" "$_s3p_pass_count" "$_s3p_fail_count" "$_s3p_skip_count"
+  exit "${1:-0}"
+}
+
+# 단계 헤더(구분선 + 제목) 출력
+_s3p_phase_header() {
+  ui_divider light
+  echo "📋 $1"
+  ui_divider light
+  echo ""
+}
+
+# key-value 한 줄 출력
+_s3p_kv() {
+  printf '     %-*s : %s\n' 20 "$1" "$2"
+}
+
+# 단계 PASS/FAIL 라인 출력 및 TC 기록
+_s3p_finish_step() {
+  local at="$1" pass_title="$2" ok="$3" fail_msg="${4:-}"
+  if [[ "$ok" == "1" ]]; then
+    echo "  ✅ PASS | ${pass_title}"
+    echo ""
+    _s3p_record_tc "$at" "1" "" "[${at}] ${pass_title}"
+  else
+    echo "  ❌ FAIL | ${pass_title}"
+    echo ""
+    _s3p_record_tc "$at" "0" "$fail_msg" "[${at}] ${pass_title}"
+  fi
+}
+
+# 라벨로 첫 파드명 조회
+_s3p_first_pod() {
+  kubectl get pod -n "$NAMESPACE" -l "$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
+}
+
+# 라벨로 Service NodePort 조회
+_s3p_svc_nodeport() {
+  kubectl get svc -n "$NAMESPACE" -l "$1" -o jsonpath='{range .items[*]}{range .spec.ports[*]}{.nodePort}{"\n"}{end}{end}' 2>/dev/null \
+    | sed '/^$/d' | head -n1
+}
+
+# 파드에서 curl 후 HTML title 추출 (없으면 빈 문자열)
+_s3p_curl_title() {
+  local pod="$1" url="$2"
+  [[ -n "$pod" && -n "$url" && "$url" != "http://" && "$url" != "https://" ]] || return 0
+  kubectl exec -n "$NAMESPACE" "$pod" -- curl -k -s --max-time "$S03_CURL_MAX_TIME" "$url" 2>/dev/null \
+    | sed -n 's:.*<title>\(.*\)</title>.*:\1:p'
+}
+
+# 파드 IP/노드/노드IP 채움: _s3p_resolve_pod_meta POD_VAR IP_VAR NODE_VAR NODE_IP_VAR
+_s3p_resolve_pod_meta() {
+  local -n _pod="$1" _ip="$2" _node="$3" _nip="$4"
+  _ip=""; _node=""; _nip=""
+  [[ -n "$_pod" ]] || return 0
+  _ip=$(kubectl get pod "$_pod" -n "$NAMESPACE" -o jsonpath='{.status.podIP}')
+  _node=$(kubectl get pod "$_pod" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
+  [[ -n "$_node" ]] && _nip=$(kubectl get node "$_node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+}
+
+# NetworkPolicy Actual: 기대 타이틀→Allow, 타이틀 없음→Deny
+_s3p_np_obs_actual() {
+  local title="${1:-}"
+  if [[ "$title" == "$TITLE_EXPECT" ]]; then
+    echo "Allow"
+  elif [[ -z "$title" ]]; then
+    echo "Deny"
+  else
+    echo "Allow"
+  fi
+}
+
+# NetworkPolicy Response 표시값
+_s3p_np_obs_response() {
+  [[ -n "${1:-}" ]] && echo "$1" || echo "응답 없음"
+}
+
+# NetworkPolicy 표 헤더 출력
+_s3p_np_print_table_header() {
+  echo "  📄 통신 확인"
+  printf '     %-13s  %-11s  %-11s  %-19s\n' "Path" "Expected" "Actual" "Response"
+  printf '     %-13s  %-11s  %-11s  %-19s\n' "-------------" "-----------" "-----------" "-------------------"
+}
+
+# NetworkPolicy 표 행 출력
+_s3p_np_print_row() {
+  printf '     %-13s  %-11s  %-11s  %-19s\n' \
+    "$1" "$2" "$(_s3p_np_obs_actual "${3:-}")" "$(_s3p_np_obs_response "${3:-}")"
+}
+
+# 대상 파드·서비스 결정
+
+# prefix/app 옵션으로 app= 라벨 구성
 if [[ -n "$PREFIX_ARG" ]]; then
-  # 접두사로 app 라벨 유추: 배포명 기반
   APP_A="${APP_A:-${PREFIX_ARG}-a}"
   APP_B="${APP_B:-${PREFIX_ARG}-b}"
   APP_C="${APP_C:-${PREFIX_ARG}-c}"
 fi
-
 [[ -n "$APP_A" && -z "$LABEL_A" ]] && LABEL_A="app=$APP_A"
 [[ -n "$APP_B" && -z "$LABEL_B" ]] && LABEL_B="app=$APP_B"
 [[ -n "$APP_C" && -z "$LABEL_C" ]] && LABEL_C="app=$APP_C"
 
-# 자동 탐색 (라벨 미지정 시 실행중 파드들의 서로 다른 app 라벨 3개 수집)
+# 라벨 미지정 시 네임스페이스 app 라벨 자동 탐색(스탬프·deploy-1..3 우선)
 if [[ -z "$LABEL_A" || -z "$LABEL_B" || -z "$LABEL_C" ]]; then
-  mapfile -t UNIQUE_APPS < <( kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.labels.app}{"\n"}{end}' | sed '/^$/d' | sort -u)
+  mapfile -t UNIQUE_APPS < <(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.labels.app}{"\n"}{end}' | sed '/^$/d' | sort -u)
   if [[ -n "$S3_POST_RUN_STAMP_FILTER" ]]; then
     mapfile -t _S3_FILTERED_APPS < <(printf '%s\n' "${UNIQUE_APPS[@]}" | grep -F "$S3_POST_RUN_STAMP_FILTER" | grep -E -- '-deploy-[123]$' | LC_ALL=C sort -u)
     if (( ${#_S3_FILTERED_APPS[@]} >= 3 )); then
       UNIQUE_APPS=("${_S3_FILTERED_APPS[@]}")
-      echo ">> Matched app labels to TC run stamp ${S3_POST_RUN_STAMP_FILTER} (deploy-1..3)."
     elif (( ${#UNIQUE_APPS[@]} >= 3 )); then
       echo "   WARN: fewer than 3 app labels for stamp ${S3_POST_RUN_STAMP_FILTER}; using first 3 from namespace (sorted)." >&2
     fi
@@ -102,235 +216,176 @@ if [[ -z "$LABEL_A" || -z "$LABEL_B" || -z "$LABEL_C" ]]; then
   fi
 fi
 
-echo ">> 사용 라벨"
-echo "   - A: ${LABEL_A:-unset}"
-echo "   - B: ${LABEL_B:-unset}"
-echo "   - C: ${LABEL_C:-unset}"
-echo ""
+POD_A=$(_s3p_first_pod "$LABEL_A")
+POD_B=$(_s3p_first_pod "$LABEL_B")
+POD_C=$(_s3p_first_pod "$LABEL_C")
+_s3p_resolve_pod_meta POD_A POD_A_IP NODE_A NODE_A_IP
+_s3p_resolve_pod_meta POD_B POD_B_IP NODE_B NODE_B_IP
+_s3p_resolve_pod_meta POD_C POD_C_IP NODE_C NODE_C_IP
 
-# 파드 및 IP/노드 조회
-POD_A=$(get_first_pod_by_label "$LABEL_A")
-POD_B=$(get_first_pod_by_label "$LABEL_B")
-POD_C=$(get_first_pod_by_label "$LABEL_C")
+# 검증 대상 파드 표 출력
+RUN_DISP="${S3_POST_RUN_STAMP_FILTER:-${BIZ_POST_RUN_STAMP_FILTER:-N/A}}"
+echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
+echo ""
+echo "📋 검증 대상 파드 (Run: ${RUN_DISP})"
+printf '   %-5s  %-49s  %-14s  %s\n' "Pod" "Pod Name" "Pod IP" "Node"
+printf '   %-5s  %-49s  %-14s  %s\n' "-----" "-------------------------------------------------" "--------------" "-----------------------------------"
+printf '   %-5s  %-49s  %-14s  %s\n' "A" "${POD_A:-N/A}" "${POD_A_IP:-N/A}" "${NODE_A:-N/A} (${NODE_A_IP:-N/A})"
+printf '   %-5s  %-49s  %-14s  %s\n' "B" "${POD_B:-N/A}" "${POD_B_IP:-N/A}" "${NODE_B:-N/A} (${NODE_B_IP:-N/A})"
+printf '   %-5s  %-49s  %-14s  %s\n' "C" "${POD_C:-N/A}" "${POD_C_IP:-N/A}" "${NODE_C:-N/A} (${NODE_C_IP:-N/A})"
+echo ""
 
 if [[ -z "$POD_A" || -z "$POD_B" || -z "$POD_C" ]]; then
   echo "❌ 필요한 파드를 찾지 못했습니다. (A=$POD_A, B=$POD_B, C=$POD_C)"
   echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
+  _s3p_any_fail=1
 fi
 
-POD_A_IP=$( kubectl get pod "$POD_A" -n "$NAMESPACE" -o jsonpath='{.status.podIP}')
-POD_B_IP=$( kubectl get pod "$POD_B" -n "$NAMESPACE" -o jsonpath='{.status.podIP}')
-POD_C_IP=$( kubectl get pod "$POD_C" -n "$NAMESPACE" -o jsonpath='{.status.podIP}')
+NODEPORT_B=$(_s3p_svc_nodeport "$LABEL_B")
+if [[ -z "$NODEPORT_B" ]]; then
+  echo "❌ NodePort 서비스를 찾을 수 없습니다. (B)"
+  echo ""
+  _s3p_any_fail=1
+fi
 
-NODE_A=$( kubectl get pod "$POD_A" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
-NODE_B=$( kubectl get pod "$POD_B" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
-NODE_C=$( kubectl get pod "$POD_C" -n "$NAMESPACE" -o jsonpath='{.spec.nodeName}')
-NODE_A_IP=$( kubectl get node "$NODE_A" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
-NODE_B_IP=$( kubectl get node "$NODE_B" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
-NODE_C_IP=$( kubectl get node "$NODE_C" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+# 1. (INT-VLA-034) NodePort 적용 테스트 - NodePort 통신 확인
+S03_STEP1_TITLE="1. (INT-VLA-034) NodePort 적용 테스트 - NodePort 통신 확인"
+S03_STEP1_PASS_TITLE="${S03_STEP1_TITLE#*. }"
 
-echo "- A 파드: $POD_A / IP: $POD_A_IP / 노드: $NODE_A ($NODE_A_IP)"
-echo "- B 파드: $POD_B / IP: $POD_B_IP / 노드: $NODE_B ($NODE_B_IP)"
-echo "- C 파드: $POD_C / IP: $POD_C_IP / 노드: $NODE_C ($NODE_C_IP)"
+_s3p_phase_header "$S03_STEP1_TITLE"
+echo "  ⚠️ NodePort 포트가 방화벽에서 차단된 경우 통신에 실패할 수 있습니다."
+echo "     Pod A, C의 NodePort 통신은 NetworkPolicy 검증 단계에서 함께 확인합니다."
 echo ""
 
-# NodePort 조회
-NODEPORT_A=$(get_svc_nodeport_for_label "$LABEL_A")
-NODEPORT_B=$(get_svc_nodeport_for_label "$LABEL_B")
-if [[ -z "$NODEPORT_A" && -z "$NODEPORT_B" ]]; then
-  echo "❌ NodePort 서비스를 찾을 수 없습니다. (A,B)"
-  echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-fi
+TITLE_B_FROM_POD_B=""
+[[ -n "$NODEPORT_B" && -n "$POD_B" && -n "$NODE_B_IP" ]] \
+  && TITLE_B_FROM_POD_B=$(_s3p_curl_title "$POD_B" "http://${NODE_B_IP}:${NODEPORT_B}")
 
-ui_divider light
-echo -e "\n📋 1. (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인"
-echo "- Warning : 파드B > 노드B(NodePortB) 통신 확인시, port의 방화벽이 막혀있어 통신이 안될 수 있습니다."
-echo "- 파드A, 파드C의 nodeport 통신확인은 네트워크 정책 단계에서 함께 확인됩니다."
-echo "" 
+echo "  📄 통신 확인"
+_s3p_kv "Path" "Pod B → Node B (NodePort)"
+_s3p_kv "Expected Title" "$TITLE_EXPECT"
+_s3p_kv "Response Title" "${TITLE_B_FROM_POD_B:-N/A}"
+echo ""
 
-TITLE_EXPECT="Welcome to nginx!"
-if [[ -n "$NODEPORT_B" ]]; then
-  TITLE_B_FROM_POD_B=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -s http://"$NODE_B_IP":"$NODEPORT_B" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-  echo ">> 기대 Title: $TITLE_EXPECT"
-  echo ">> 응답 Title(B from POD_B): ${TITLE_B_FROM_POD_B:-N/A}"
-  echo ""
-  if [[ "$TITLE_B_FROM_POD_B" == "$TITLE_EXPECT" ]]; then
-    echo "✅ 파드B > 노드B(NodePortB) 통신 PASS"
-    echo "✅ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : PASS"
-    viola_tc_report_append_post "AT-VLA-S03-006" "PASS" ""
-  else
-    echo "❌ 파드B > 노드B(NodePortB) 통신 FAIL: title='$TITLE_B_FROM_POD_B'"
-    echo "❌ (INT-VLA-034) nodeport 적용 테스트 - nodeport  통신확인 : FAIL"
-    viola_tc_report_append_post "AT-VLA-S03-006" "FAIL" "nodeport 통신 실패"
-    echo ""
-    echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-  fi
-fi
-ui_divider light
-
-# 공통: 기대/응답 타이틀 출력 및 판정 함수
-print_and_check_title() {
-  local stage_label="$1"
-  local actual_title="$2"
-  local expected_title="$3"
-  echo ">> 기대 Title: ${expected_title}"
-  echo ">> 응답 Title(${stage_label}): ${actual_title:-N/A}"
-  echo ""
-  if [[ "${actual_title}" == "${expected_title}" ]]; then
-    echo "✅ ${stage_label} PASS"
-  else
-    echo "❌ ${stage_label} FAIL: title='${actual_title}'"
-    echo ""
-    echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-  fi
-}
-
-# 공통: URL 출력 및 /etc/hosts 처리
-print_url() {
-  local label="$1"
-  local url="$2"
-  echo "   - URL(${label}): ${url}"
-}
-
-append_and_show_hosts() {
-  local pod_name="$1"
-  local ns="$2"
-  local node_ip="$3"
-  local host_name="$4"
-   kubectl exec -n "$ns" "$pod_name" -- bash -c "echo '${node_ip} ${host_name}' >> /etc/hosts"
-  echo ">> ${pod_name} /etc/hosts"
-  echo ""
-   kubectl exec -n "$ns" "$pod_name" -- cat /etc/hosts || true
-}
-
-# Ingress host 탐색 (없으면 자동 탐색)
-if [[ -z "$INGRESS_HOST" ]]; then
-  INGRESS_HOST=$( kubectl get ingress -n "$NAMESPACE" -o jsonpath='{.items[0].spec.rules[0].host}' 2>/dev/null)
-fi
-if [[ -z "$INGRESS_HOST" ]]; then
-  echo "❌ Ingress Host를 찾지 못했습니다."
-  echo "❌ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-011" "FAIL" "ingress host 탐색 실패"
-  echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
+if [[ "$TITLE_B_FROM_POD_B" == "$TITLE_EXPECT" ]]; then
+  _s3p_finish_step "AT-VLA-S03-006" "$S03_STEP1_PASS_TITLE" "1"
 else
-  echo -e "\n📋 2. (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1"
-  echo "   - Host: $INGRESS_HOST"
-  echo "   - URL(HTTP): http://$INGRESS_HOST:$NODEPORT_B"
-  echo ""
-
-  # hosts 주입 후 NodePort로 HTTP 확인
-   kubectl exec -n "$NAMESPACE" "$POD_B" -- bash -c "echo '$NODE_B_IP $INGRESS_HOST' >> /etc/hosts"
-  echo ">> POD_B /etc/hosts"
-  echo ""
-
-   kubectl exec -n "$NAMESPACE" "$POD_B" -- cat /etc/hosts || true
-  TITLE_HTTP=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s http://"$INGRESS_HOST":"$NODEPORT_B" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-  echo ""
-  print_and_check_title "Ingress(NodePort HTTP) 통신" "$TITLE_HTTP" "$TITLE_EXPECT"
-  echo "✅ (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1 : PASS"
-  viola_tc_report_append_post "AT-VLA-S03-011" "PASS" ""
+  _s3p_finish_step "AT-VLA-S03-006" "$S03_STEP1_PASS_TITLE" "0" "nodeport 통신 실패"
 fi
 
-ui_divider light
+# 2. (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1
+S03_STEP2_TITLE="2. (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1"
+S03_STEP2_PASS_TITLE="${S03_STEP2_TITLE#*. }"
 
-echo -e "\n📋 3. Network Policy 확인"
-echo " - (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1"
-echo ""
+[[ -z "$INGRESS_HOST" ]] \
+  && INGRESS_HOST=$(kubectl get ingress -n "$NAMESPACE" -o jsonpath='{.items[0].spec.rules[0].host}' 2>/dev/null)
 
-# pod C -> A,B 허용
-TITLE_C_TO_B=$( kubectl exec -n "$NAMESPACE" "$POD_C" -- curl -k -s http://"$POD_B_IP" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-TITLE_C_TO_A=$( kubectl exec -n "$NAMESPACE" "$POD_C" -- curl -k -s http://"$POD_A_IP" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-echo ">> 기대 Title: $TITLE_EXPECT"
-echo ">> 응답 Title(C → B): ${TITLE_C_TO_B:-N/A}"
-echo ">> 응답 Title(C → A): ${TITLE_C_TO_A:-N/A}"
-echo ""
+_s3p_phase_header "$S03_STEP2_TITLE"
 
-if [[ "$TITLE_C_TO_B" != "$TITLE_EXPECT" || "$TITLE_C_TO_A" != "$TITLE_EXPECT" ]]; then
-  echo "❌ C → (A,B) 통신 FAIL (A='$TITLE_C_TO_A', B='$TITLE_C_TO_B')"
-  echo "❌ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-021" "FAIL" "C → (A,B) 통신 실패"
+if [[ -z "$INGRESS_HOST" ]]; then
+  echo "  📄 검증 정보"
+  _s3p_kv "Host" "N/A"
+  _s3p_kv "URL" "N/A"
   echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-fi
-echo "✅ C → (A,B) 통신 PASS"
-echo "✅ (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-021" "PASS" ""
-
-ui_divider light
-echo -e "\n - (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
-echo ""
-
-# pod A -> B 허용, A -> C 차단
-TITLE_A_TO_B=$( kubectl exec -n "$NAMESPACE" "$POD_A" -- curl -k -s http://"$POD_B_IP" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-RESP_A_TO_C=$( kubectl exec -n "$NAMESPACE" "$POD_A" -- curl -k -s --max-time 5 http://"$POD_C_IP" 2>/dev/null)
-TITLE_A_TO_C=$(echo "$RESP_A_TO_C" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-echo ">> 기대 Title: $TITLE_EXPECT"
-echo ">> 응답 Title(A → B): ${TITLE_A_TO_B:-N/A}"
-echo ">> 응답 Title(A → C)-(정책에 의해 차단되어야 함- Nginx UI 확인안되어야 함): ${TITLE_A_TO_C:-N/A} "
-echo ""
-
-if [[ "$TITLE_A_TO_B" != "$TITLE_EXPECT" ]]; then
-  echo "❌ A → B 통신 FAIL: title='$TITLE_A_TO_B'"
-  echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "A → B 통신 실패"
+  _s3p_finish_step "AT-VLA-S03-011" "$S03_STEP2_PASS_TITLE" "0" "ingress host 탐색 실패"
+else
+  INGRESS_URL="http://${INGRESS_HOST}:${NODEPORT_B}"
+  echo "  📄 검증 정보"
+  _s3p_kv "Host" "$INGRESS_HOST"
+  _s3p_kv "URL" "$INGRESS_URL"
   echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-fi
-if [[ -n "$TITLE_A_TO_C" ]]; then
-  echo "❌ A → C 차단 FAIL: 응답 존재"
-  echo "내용:"
-  echo "$RESP_A_TO_C"
-  echo "❌ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-022" "FAIL" "A → C 차단 실패"
-  echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-fi
-echo "✅ A → B 허용 및 A → C 차단 PASS"
-echo "✅ (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-022" "PASS" ""
 
-ui_divider light
-echo -e "\n - (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
+  # Pod B /etc/hosts에 Ingress host → Node IP 매핑 주입
+  if [[ -n "$POD_B" && -n "$NODE_B_IP" ]]; then
+    kubectl exec -n "$NAMESPACE" "$POD_B" -- bash -c "echo '$NODE_B_IP $INGRESS_HOST' >> /etc/hosts"
+  fi
+
+  echo "  📄 /etc/hosts 확인 (Pod B)"
+  if [[ -n "$POD_B" ]]; then
+    while IFS= read -r _hosts_line || [[ -n "$_hosts_line" ]]; do
+      printf '     %s\n' "$_hosts_line"
+    done < <(kubectl exec -n "$NAMESPACE" "$POD_B" -- cat /etc/hosts 2>/dev/null || true)
+  else
+    printf '     %s\n' "N/A"
+  fi
+  echo ""
+
+  TITLE_HTTP=""
+  [[ -n "$POD_B" && -n "$NODEPORT_B" ]] \
+    && TITLE_HTTP=$(_s3p_curl_title "$POD_B" "http://${INGRESS_HOST}:${NODEPORT_B}")
+
+  echo "  📄 통신 확인"
+  _s3p_kv "Path" "Pod B → Ingress (NodePort HTTP)"
+  _s3p_kv "Expected Title" "$TITLE_EXPECT"
+  _s3p_kv "Response Title" "${TITLE_HTTP:-N/A}"
+  echo ""
+
+  if [[ "$TITLE_HTTP" == "$TITLE_EXPECT" ]]; then
+    _s3p_finish_step "AT-VLA-S03-011" "$S03_STEP2_PASS_TITLE" "1"
+  else
+    _s3p_finish_step "AT-VLA-S03-011" "$S03_STEP2_PASS_TITLE" "0" "ingress 통신 실패"
+  fi
+fi
+
+# 3. (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1 - C → A,B 허용
+S03_STEP3_TITLE="3. (INT-VLA-042) 검증용 curl 파드 생성하여 네트워크 정책 검증 1"
+S03_STEP3_PASS_TITLE="${S03_STEP3_TITLE#*. }"
+
+TITLE_C_TO_B=$(_s3p_curl_title "$POD_C" "http://${POD_B_IP}")
+TITLE_C_TO_A=$(_s3p_curl_title "$POD_C" "http://${POD_A_IP}")
+
+_s3p_phase_header "$S03_STEP3_TITLE"
+_s3p_np_print_table_header
+_s3p_np_print_row "Pod C → B" "Allow" "$TITLE_C_TO_B"
+_s3p_np_print_row "Pod C → A" "Allow" "$TITLE_C_TO_A"
 echo ""
 
-# pod B -> C 허용 , B -> A 차단
-TITLE_B_TO_C=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s http://"$POD_C_IP" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-RESP_B_TO_A=$( kubectl exec -n "$NAMESPACE" "$POD_B" -- curl -k -s --max-time 5 http://"$POD_A_IP" 2>/dev/null)
-TITLE_B_TO_A=$(echo "$RESP_B_TO_A" | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
-echo ">> 기대 Title: $TITLE_EXPECT"
-echo ">> 응답 Title(B → C): ${TITLE_B_TO_C:-N/A}"
-echo ">> 응답 Title(B → A)-(정책에 의해 차단되어야 함- Nginx UI 확인안되어야 함): ${TITLE_B_TO_A:-N/A} "
+if [[ "$TITLE_C_TO_B" == "$TITLE_EXPECT" && "$TITLE_C_TO_A" == "$TITLE_EXPECT" ]]; then
+  _s3p_finish_step "AT-VLA-S03-021" "$S03_STEP3_PASS_TITLE" "1"
+else
+  _s3p_finish_step "AT-VLA-S03-021" "$S03_STEP3_PASS_TITLE" "0" "C → (A,B) 통신 실패"
+fi
+
+# 4. (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2 - A → B 허용, A → C 차단
+S03_STEP4_TITLE="4. (INT-VLA-043) 검증용 curl 파드 생성하여 네트워크 정책 검증 2"
+S03_STEP4_PASS_TITLE="${S03_STEP4_TITLE#*. }"
+
+TITLE_A_TO_B=$(_s3p_curl_title "$POD_A" "http://${POD_B_IP}")
+TITLE_A_TO_C=$(_s3p_curl_title "$POD_A" "http://${POD_C_IP}")
+
+_s3p_phase_header "$S03_STEP4_TITLE"
+_s3p_np_print_table_header
+_s3p_np_print_row "Pod A → B" "Allow" "$TITLE_A_TO_B"
+_s3p_np_print_row "Pod A → C" "Deny" "$TITLE_A_TO_C"
 echo ""
 
-if [[ "$TITLE_B_TO_C" != "$TITLE_EXPECT" ]]; then
-  echo "❌ B → C 통신 FAIL: title='$TITLE_B_TO_C'"
-  echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "B → C 통신 실패"
-  echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
+if [[ "$TITLE_A_TO_B" == "$TITLE_EXPECT" && -z "$TITLE_A_TO_C" ]]; then
+  _s3p_finish_step "AT-VLA-S03-022" "$S03_STEP4_PASS_TITLE" "1"
+elif [[ "$TITLE_A_TO_B" != "$TITLE_EXPECT" ]]; then
+  _s3p_finish_step "AT-VLA-S03-022" "$S03_STEP4_PASS_TITLE" "0" "A → B 통신 실패"
+else
+  _s3p_finish_step "AT-VLA-S03-022" "$S03_STEP4_PASS_TITLE" "0" "A → C 차단 실패"
 fi
-if [[ -n "$TITLE_B_TO_A" ]]; then
-  echo "❌ B → A 차단 FAIL: 응답 존재"
-  echo "내용:"; echo "$RESP_B_TO_A"
-  echo "❌ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : FAIL"
-  viola_tc_report_append_post "AT-VLA-S03-023" "FAIL" "B → A 차단 실패"
-  echo ""
-  echo "❌ scen3. 네트워킹 및 서비스 자동화 검증 Fail"
-fi
-echo "✅ B → C 허용 및 B → A 차단 PASS"
-echo "✅ (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 : PASS"
-viola_tc_report_append_post "AT-VLA-S03-023" "PASS" ""
 
-ui_divider light
+# 5. (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3 - B → C 허용, B → A 차단
+S03_STEP5_TITLE="5. (INT-VLA-044) 검증용 curl 파드 생성하여 네트워크 정책 검증 3"
+S03_STEP5_PASS_TITLE="${S03_STEP5_TITLE#*. }"
 
+TITLE_B_TO_C=$(_s3p_curl_title "$POD_B" "http://${POD_C_IP}")
+TITLE_B_TO_A=$(_s3p_curl_title "$POD_B" "http://${POD_A_IP}")
+
+_s3p_phase_header "$S03_STEP5_TITLE"
+_s3p_np_print_table_header
+_s3p_np_print_row "Pod B → C" "Allow" "$TITLE_B_TO_C"
+_s3p_np_print_row "Pod B → A" "Deny" "$TITLE_B_TO_A"
 echo ""
-echo -e "\n✅ scen3. 네트워킹 및 서비스 자동화 검증 PASS"
 
-if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F tc_report_write_final >/dev/null 2>&1; then
-  tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
+if [[ "$TITLE_B_TO_C" == "$TITLE_EXPECT" && -z "$TITLE_B_TO_A" ]]; then
+  _s3p_finish_step "AT-VLA-S03-023" "$S03_STEP5_PASS_TITLE" "1"
+elif [[ "$TITLE_B_TO_C" != "$TITLE_EXPECT" ]]; then
+  _s3p_finish_step "AT-VLA-S03-023" "$S03_STEP5_PASS_TITLE" "0" "B → C 통신 실패"
+else
+  _s3p_finish_step "AT-VLA-S03-023" "$S03_STEP5_PASS_TITLE" "0" "B → A 차단 실패"
 fi
 
-exit 0
+_s3p_exit "$_s3p_any_fail"

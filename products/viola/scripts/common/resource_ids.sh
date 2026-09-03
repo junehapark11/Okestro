@@ -374,10 +374,14 @@ save_resource_id() {
 # 리소스 ID 파일 초기화 ($1=시나리오 번호, 생략 시 VIOLA_IDS_SCENARIO)
 init_resource_ids() {
     local scen="${1:-${VIOLA_IDS_SCENARIO:-}}"
-    local ids_file ids_dir
+    local ids_file ids_dir run_at ids_disp repo_root
     [[ -n "$scen" ]] && viola_ids_use_scenario "$scen"
     ids_file="$(viola_ids_file)"
     ids_dir="$(viola_ids_dir)"
+    run_at="$(date '+%Y-%m-%d %H:%M:%S')"
+    repo_root="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)"
+    ids_disp="$ids_file"
+    [[ -n "$repo_root" && "$ids_file" == "$repo_root"/* ]] && ids_disp="${ids_file#"$repo_root"/}"
 
     mkdir -p "$ids_dir"
 
@@ -388,17 +392,15 @@ init_resource_ids() {
 # 시나리오 재실행 시 run 블록을 이 파일에 추가합니다. 파일은 삭제하지 않습니다.
 # =============================================================================
 EOF
-        echo ""
-        echo "📁 리소스 ID 파일 생성: $ids_file"
-    else
-        echo ""
-        echo "📁 리소스 ID 파일에 run 블록 추가: $ids_file"
     fi
+
+    echo ""
+    echo "📁 리소스 ID run 블록 생성: ${run_at} | 파일: ${ids_disp}"
 
     {
         echo ""
         echo "$VIOLA_IDS_RUN_SEP"
-        echo "# run $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "# run ${run_at}"
     } >> "$ids_file"
 }
 
@@ -448,11 +450,7 @@ load_resource_ids() {
     echo ""
     echo -e "${GREEN}📁 리소스 ID 파일 로드: $ids_file${NC}"
     viola_ids_unset_exports_in_file "$ids_file"
-    if ! viola_ids_source_latest_run "$ids_file"; then
-        # 구형 단일 블록(구분선 없음) 폴백
-        # shellcheck disable=SC1090
-        source "$ids_file"
-    fi
+    viola_ids_source_latest_run "$ids_file" || true
     if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
         echo "   · 최신 run: $RESOURCE_PREFIX_NAME"
     fi
