@@ -131,10 +131,14 @@ viola_tc_record_step_result_tc_report() {
     local http_code="${4:-}"
     local response_body="${5:-}"
     local res="PASS"
-    [[ "$success_flag" != "true" ]] && res="FAIL"
+    if [[ "$success_flag" == [Ss][Kk][Ii][Pp] || "$http_code" == [Ss][Kk][Ii][Pp] ]]; then
+        res="SKIP"
+    elif [[ "$success_flag" != "true" ]]; then
+        res="FAIL"
+    fi
     local note=""
-    if [[ "$res" == "FAIL" ]]; then
-        if [[ -n "${http_code//[[:space:]]/}" ]]; then
+    if [[ "$res" == "FAIL" || "$res" == "SKIP" ]]; then
+        if [[ "$res" == "FAIL" && -n "${http_code//[[:space:]]/}" && "$http_code" != [Ss][Kk][Ii][Pp] ]]; then
             note="HTTP ${http_code} ${response_body:-}"
         else
             note="${response_body:-}"
@@ -164,6 +168,7 @@ viola_tc_record_step_result_tc_report() {
             if [[ -n "${GREEN:-}" && -n "${RED:-}" && -n "${CYAN:-}" && -n "${NC:-}" ]]; then
                 local res_disp="${GREEN}PASS${NC}"
                 [[ "$res" == "FAIL" ]] && res_disp="${RED}FAIL${NC}"
+                [[ "$res" == "SKIP" ]] && res_disp="${YELLOW:-}SKIP${NC}"
                 echo -e "  ${CYAN}📊 TC${NC}  (${VIOLA_TC_LOOKUP_TC_ID})  [${at}]  ${res_disp}  ${VIOLA_TC_LOOKUP_TC_NAME}"
             else
                 echo "  📊 TC  (${VIOLA_TC_LOOKUP_TC_ID})  [${at}]  ${res}  ${VIOLA_TC_LOOKUP_TC_NAME}"

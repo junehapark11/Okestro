@@ -1077,6 +1077,8 @@ _s9_skip_phase() {
 	_s9_kv "message" "$message"
 	echo ""
 	vl_log_step_skip "$step_name"
+	# 콘솔 SKIP 과 동일하게 raw TSV 에 SKIP 기록 → final 은 BLOCK
+	_s9_record_step "$step_name" "skip" "SKIP" "$message" "$(_s9_ts)"
 	((skip_count++)) || true
 	echo ""
 	export VL_LOG_CURRENT_PHASE_TITLE="$phase_title"
