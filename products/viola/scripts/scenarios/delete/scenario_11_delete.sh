@@ -179,10 +179,12 @@ scenario_11_csi_mariadb_delete() {
 			_s11d_one "$title" "$resource_type" "$resource_name" "$at_id" "$int_id" "$phase_num"
 		done
 
-		# StorageClass 는 공유라 삭제하지 않음. PVC까지 성공하고 이번 run에 FAIL이 없으면 블록 제거.
+		# StorageClass 는 공유라 삭제하지 않음. SKIP으로 남은 ids가 있으면 run 유지.
 		if _s11d_sc_pvc phase_num "$statefulset_name" \
 			&& [[ ${failure_count:-0} -eq $_fail_before ]] \
 			&& [[ -n "${RESOURCE_PREFIX_NAME:-}" ]] \
+			&& declare -f viola_ids_latest_has_remaining_resources >/dev/null 2>&1 \
+			&& ! viola_ids_latest_has_remaining_resources "$(viola_ids_file)" \
 			&& declare -f viola_ids_remove_run_prefix >/dev/null 2>&1; then
 			viola_ids_remove_run_prefix "$(viola_ids_file)" "$RESOURCE_PREFIX_NAME"
 		fi

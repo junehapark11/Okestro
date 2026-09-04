@@ -27,6 +27,9 @@ source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_5_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_1_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_6_delete.sh"
 source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_10_delete.sh"
+# s9/s11 StorageClass 소유 PVC는 개별 delete와 동일 함수 재사용
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_9_delete.sh"
+source "$PROJECT_ROOT/scripts/scenarios/delete/scenario_11_delete.sh"
 
 # 메인 메뉴·시나리오 실행 화면과 동일한 상단 배너 (lib/ui.sh print_header)
 _all_delete_print_viola_header() {
@@ -87,6 +90,7 @@ run_all_scenarios_delete() {
     echo "🗑️ 잔여 리소스 전체 삭제 시작..."
     echo ""
     export VIOLA_IDS_DROP_ALL=1
+    declare -g -A ALL_DELETE_FAILED_PREFIX=()
     
     local total_resources=0
     local success_count=0
@@ -130,6 +134,9 @@ run_all_scenarios_delete() {
         done
     fi
 
+    # DROP_ALL 이 run 블록을 비우기 전에 s9/s11 ids를 복제 — PVC 정리는 이 스냅샷으로 수행
+    all_delete_snapshot_sc_id_files
+
     if [[ ${#backup_files[@]} -gt 0 ]]; then
         for backup_file in "${backup_files[@]}"; do
             collect_resources_from_file "$backup_file" "backup" "$log_file"
@@ -142,12 +149,21 @@ run_all_scenarios_delete() {
         echo ""
     fi
     
-    if [[ ${#all_resources[@]} -eq 0 ]]; then
+    local _sc_leftover_runs=0
+    if all_delete_ids_has_sc_runs "config/ids/s9_id.env" \
+        || all_delete_ids_has_sc_runs "config/ids/s11_id.env" \
+        || all_delete_ids_has_sc_runs "${ALL_DELETE_SC_SNAP_DIR:-}/s9_id.env" \
+        || all_delete_ids_has_sc_runs "${ALL_DELETE_SC_SNAP_DIR:-}/s11_id.env"; then
+        _sc_leftover_runs=1
+    fi
+
+    if [[ ${#all_resources[@]} -eq 0 && "$_sc_leftover_runs" -eq 0 ]]; then
         echo "⚠️ 삭제할 리소스가 없습니다."
         echo "💡 리소스 ID 파일이나 backup 파일에 삭제할 리소스 정보가 없습니다."
         local duration
         duration=$(end_scenario_timer "$scenario_name")
         print_scenario_result "$scenario_name" "$duration" 0 0 0 0
+        all_delete_cleanup_sc_snapshots
         end_logging
         return 0
     fi
@@ -178,17 +194,20 @@ run_all_scenarios_delete() {
     printf '   • %-12s : %s\n' "리소스" "$total_resources"
     echo ""
     
-    # 리소스 삭제 순서 정렬 (시나리오 9 삭제 순서와 동일)
-    local -a priority_1=()  # Secret (최우선)
-    local -a priority_2=()  # ServiceCatalog
-    local -a priority_3=()  # CatalogDeploy
-    local -a priority_4=()  # StatefulSet
-    local -a priority_5=()  # PVC, PV
+    # 리소스 삭제 순서:
+    # Secret → CatalogDeploy → ServiceCatalog → Deployment/StatefulSet/DaemonSet
+    # → Job → Backup → BackupSchedule → 나머지 → PVC → PV → Namespace
+    local -a priority_1=()  # Secret
+    local -a priority_2=()  # CatalogDeploy
+    local -a priority_3=()  # ServiceCatalog
+    local -a priority_4=()  # Deployment / StatefulSet / DaemonSet
     local -a priority_7=()  # Job
-    local -a priority_7b=() # Backup 파일 (스케줄보다 먼저 — S1 delete와 동일)
+    local -a priority_7b=() # Backup
     local -a priority_7c=() # BackupSchedule
-    local -a priority_8=()  # 나머지 (Pod 등)
-    local -a priority_9=()  # Namespace (가장 마지막)
+    local -a priority_8=()  # 나머지
+    local -a priority_5=()  # PVC (Namespace 직전, PV보다 먼저)
+    local -a priority_5b=() # PV (Namespace 직전)
+    local -a priority_9=()  # Namespace
     
     for resource_info in "${all_resources[@]}"; do
         local resource_type="${resource_info%%:*}"
@@ -196,21 +215,14 @@ run_all_scenarios_delete() {
             "Secret")
                 priority_1+=("$resource_info")
                 ;;
-            "ServiceCatalog")
+            "CatalogDeploy")
                 priority_2+=("$resource_info")
                 ;;
-            "CatalogDeploy")
+            "ServiceCatalog")
                 priority_3+=("$resource_info")
                 ;;
-            "StatefulSet")
+            "Deployment"|"StatefulSet"|"DaemonSet")
                 priority_4+=("$resource_info")
-                ;;
-            "PVC"|"PV")
-                priority_5+=("$resource_info")
-                ;;
-            "StorageClass")
-                # 공유/고객사 StorageClass는 all-delete 대상에서 제외
-                continue
                 ;;
             "Job")
                 priority_7+=("$resource_info")
@@ -221,6 +233,16 @@ run_all_scenarios_delete() {
             "BackupSchedule")
                 priority_7c+=("$resource_info")
                 ;;
+            "PVC")
+                priority_5+=("$resource_info")
+                ;;
+            "PV")
+                priority_5b+=("$resource_info")
+                ;;
+            "StorageClass")
+                # 공유/고객사 StorageClass는 all-delete 대상에서 제외
+                continue
+                ;;
             "Namespace")
                 priority_9+=("$resource_info")
                 ;;
@@ -230,8 +252,7 @@ run_all_scenarios_delete() {
         esac
     done
     
-    # 우선순위에 따라 병합 (시나리오 9 삭제 순서와 동일, Namespace는 가장 마지막)
-    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_5[@]}" "${priority_7[@]}" "${priority_7b[@]}" "${priority_7c[@]}" "${priority_8[@]}" "${priority_9[@]}")
+    all_resources=("${priority_1[@]}" "${priority_2[@]}" "${priority_3[@]}" "${priority_4[@]}" "${priority_7[@]}" "${priority_7b[@]}" "${priority_7c[@]}" "${priority_8[@]}" "${priority_5[@]}" "${priority_5b[@]}" "${priority_9[@]}")
 
     # 리소스 삭제 실행
     echo ""
@@ -253,6 +274,7 @@ run_all_scenarios_delete() {
             ((failure_count++))
             record_failure "$resource_type (이름 없음)" "422" "리소스 이름이 정의되지 않음"
             echo -e "${RED}❌ $resource_type: 이름이 정의되지 않음${NC}"
+            all_delete_mark_failed_prefix "$source_file"
     vl_log_phase_sep
             continue
         fi
@@ -284,6 +306,7 @@ run_all_scenarios_delete() {
                     ((failure_count++))
                     record_failure "$step_name" "${VL_DELETE_GET_HTTP:-}" "삭제 후에도 리소스가 조회됨"
                     vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
+                    all_delete_mark_failed_prefix "$source_file"
                     vl_log_phase_sep
                     continue
                 fi
@@ -297,6 +320,7 @@ run_all_scenarios_delete() {
             ((failure_count++))
             record_failure "$step_name" "$LAST_FAILURE_HTTP_CODE" "$LAST_FAILURE_MESSAGE"
             vl_log_delete_delete_fail "$step_name" "$resource_type" "$resource_name"
+            all_delete_mark_failed_prefix "$source_file"
         fi
         
     vl_log_phase_sep
@@ -317,6 +341,10 @@ run_all_scenarios_delete() {
         fi
     vl_log_phase_sep
     fi
+
+    # s9/s11: 공유 StorageClass는 삭제하지 않음. 소유 PVC 삭제 성공 시 개별 delete와 같이 run 블록 제거
+    all_delete_cleanup_sc_runs "s9" "config/ids/s9_id.env" success_count failure_count skip_count
+    all_delete_cleanup_sc_runs "s11" "config/ids/s11_id.env" success_count failure_count skip_count
     
     local duration
     duration=$(end_scenario_timer "$scenario_name")
@@ -326,6 +354,7 @@ run_all_scenarios_delete() {
     
     cleanup_ids_files "$log_file" >/dev/null
     unset VIOLA_IDS_DROP_ALL
+    all_delete_cleanup_sc_snapshots
     
     end_logging
     
@@ -358,6 +387,152 @@ all_delete_apply_s10_api_headers() {
 all_delete_is_s10_gpu_namespace() {
     local ns="${1:-}"
     [[ "$ns" == bqa-s10-*-gpu-ns ]]
+}
+
+all_delete_mark_failed_prefix() {
+    local src="${1:-}"
+    local pfx="${src##* · }"
+    [[ -n "$pfx" && "$pfx" != "$src" ]] && ALL_DELETE_FAILED_PREFIX["$pfx"]=1
+}
+
+all_delete_ids_has_sc_runs() {
+    local ids_file="${1:-}"
+    [[ -f "$ids_file" ]] || return 1
+    if declare -f viola_ids_list_run_prefixes >/dev/null 2>&1 \
+        && [[ -n "$(viola_ids_list_run_prefixes "$ids_file" 2>/dev/null)" ]]; then
+        return 0
+    fi
+    grep -q '^export STORAGE_CLASS_NAME=' "$ids_file" 2>/dev/null
+}
+
+all_delete_snapshot_sc_id_files() {
+    ALL_DELETE_SC_SNAP_DIR="${TMPDIR:-/tmp}/viola_all_delete_sc_$$"
+    mkdir -p "$ALL_DELETE_SC_SNAP_DIR"
+    local sc
+    for sc in s9 s11; do
+        if [[ -f "config/ids/${sc}_id.env" ]]; then
+            cp -f "config/ids/${sc}_id.env" "${ALL_DELETE_SC_SNAP_DIR}/${sc}_id.env"
+        fi
+    done
+}
+
+all_delete_cleanup_sc_snapshots() {
+    if [[ -n "${ALL_DELETE_SC_SNAP_DIR:-}" && -d "$ALL_DELETE_SC_SNAP_DIR" ]]; then
+        rm -rf "$ALL_DELETE_SC_SNAP_DIR"
+    fi
+    unset ALL_DELETE_SC_SNAP_DIR
+}
+
+all_delete_sc_src_file() {
+    local scenario="${1:-}" live="${2:-}"
+    local snap="${ALL_DELETE_SC_SNAP_DIR:-}/${scenario}_id.env"
+    if [[ -f "$snap" ]]; then
+        printf '%s\n' "$snap"
+    else
+        printf '%s\n' "$live"
+    fi
+}
+
+# $1=s9|s11  $2=ids 파일  $3/$4/$5=카운터 이름
+all_delete_cleanup_sc_runs() {
+    local scenario="${1:-}"
+    local ids_file="${2:-}"
+    local cnt_ok="${3:-success_count}" cnt_fail="${4:-failure_count}" cnt_skip="${5:-skip_count}"
+    local prefix src_file
+    local -a prefixes=()
+
+    [[ -n "$scenario" ]] || return 0
+    src_file="$(all_delete_sc_src_file "$scenario" "$ids_file")"
+    [[ -f "$src_file" ]] || return 0
+    declare -f viola_ids_list_run_prefixes >/dev/null 2>&1 || return 0
+
+    while IFS= read -r prefix || [[ -n "$prefix" ]]; do
+        [[ -n "$prefix" ]] && prefixes+=("$prefix")
+    done < <(viola_ids_list_run_prefixes "$src_file")
+
+    if [[ ${#prefixes[@]} -eq 0 ]]; then
+        if declare -f viola_ids_source_latest_run >/dev/null 2>&1 \
+            && viola_ids_source_latest_run "$src_file" \
+            && [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+            prefixes+=("$RESOURCE_PREFIX_NAME")
+        else
+            return 0
+        fi
+    fi
+
+    echo ""
+    echo "▶ ${scenario} PVC 정리 (StorageClass는 삭제하지 않음)"
+    ui_divider thin
+    echo ""
+
+    declare -f viola_ids_unset_exports_in_file >/dev/null 2>&1 \
+        && viola_ids_unset_exports_in_file "$src_file"
+
+    for prefix in "${prefixes[@]}"; do
+        if ! viola_ids_source_run_prefix "$src_file" "$prefix"; then
+            echo "  ⚠️ ${scenario} run 블록을 읽지 못했습니다: $prefix"
+            continue
+        fi
+        [[ -n "${NAMESPACE_NAME:-}" ]] && export NAMESPACE="$NAMESPACE_NAME"
+        if [[ "$scenario" == "s9" && -z "${CATALOG_STATEFULSET_NAME:-}" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+            export CATALOG_STATEFULSET_NAME="${RESOURCE_PREFIX_NAME}-statefulset-mariadb"
+        fi
+
+        echo "  • run ${prefix}"
+        if ! all_delete_run_scen_pvc "$scenario" "$cnt_ok" "$cnt_fail" "$cnt_skip"; then
+            ALL_DELETE_FAILED_PREFIX["$prefix"]=1
+            echo "  ⏭️ PVC 삭제 실패 — ${scenario} run 블록 유지: $prefix"
+            echo ""
+            continue
+        fi
+        if [[ -n "${ALL_DELETE_FAILED_PREFIX[$prefix]:-}" ]]; then
+            echo "  ⏭️ 이 run의 다른 리소스 삭제 실패 — ${scenario} run 블록 유지: $prefix"
+            echo ""
+            continue
+        fi
+        if [[ -f "$ids_file" ]] && declare -f viola_ids_cleanup_empty_runs >/dev/null 2>&1; then
+            viola_ids_cleanup_empty_runs "$ids_file"
+            if viola_ids_list_run_prefixes "$ids_file" 2>/dev/null | grep -Fxq "$prefix"; then
+                echo "  ⏭️ ids에 남은 항목이 있어 ${scenario} run 유지: $prefix"
+            else
+                echo "  ✅ ${scenario} run 블록 제거: $prefix"
+            fi
+        fi
+        echo ""
+    done
+}
+
+# 개별 s9/s11 delete 의 StorageClass PVC(또는 s9 static PV/PVC) 삭제와 동일
+all_delete_run_scen_pvc() {
+    local scenario="${1:-}"
+    local phase_num=0
+    local sts
+
+    case "$scenario" in
+        s9)
+            if [[ -n "${S9_USE_STATIC_PVC:-}" && -n "${PVC_NAME:-}" ]]; then
+                declare -f _s9d_static_pvc_pv >/dev/null 2>&1 || return 1
+                _s9d_static_pvc_pv phase_num
+            elif [[ -n "${STORAGE_CLASS_NAME:-}" ]]; then
+                declare -f _s9d_sc_pvc_pv >/dev/null 2>&1 || return 1
+                _s9d_sc_pvc_pv phase_num "${CATALOG_STATEFULSET_NAME:-}"
+            elif declare -f _s9d_pvc_pv_omit >/dev/null 2>&1; then
+                _s9d_pvc_pv_omit phase_num
+            else
+                return 0
+            fi
+            ;;
+        s11)
+            sts="${STATEFULSET_NAME:-}"
+            [[ -z "$sts" && -n "${RESOURCE_PREFIX_NAME:-}" ]] && sts="${RESOURCE_PREFIX_NAME}-mariadb"
+            export STATEFULSET_NAME="$sts"
+            declare -f _s11d_sc_pvc >/dev/null 2>&1 || return 1
+            _s11d_sc_pvc phase_num "$sts"
+            ;;
+        *)
+            return 0
+            ;;
+    esac
 }
 
 # ServiceCatalog 삭제 (ID로 삭제, 404는 이미 삭제로 간주)
@@ -414,7 +589,7 @@ collect_resources_from_file() {
         if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_NAME)=\"([^\"]+)\" ]]; then
             variable_name="${BASH_REMATCH[1]}"
             resource_name="${BASH_REMATCH[2]}"
-        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_ID)=([0-9]+) ]]; then
+        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+_ID)=\"?([0-9]+)\"? ]]; then
             variable_name="${BASH_REMATCH[1]}"
             resource_name="${BASH_REMATCH[2]}"
         elif [[ "$line" =~ ^export[[:space:]]+(ABN_[A-Z0-9_]+)=\"([^\"]+)\" ]]; then
@@ -486,6 +661,24 @@ collect_resources_from_file() {
             fi
         fi
     done < "$file_path"
+
+    # s9: ids에 CATALOG_STATEFULSET_NAME이 없어도 개별 delete와 같이 prefix로 설치본 삭제
+    if [[ "$file_base" == s9_id.env* ]]; then
+        local _pfx _has_deploy _deploy _drow
+        for _pfx in "${!_disc_seen_prefix[@]}"; do
+            [[ -z "$_pfx" || "$_pfx" == "-" ]] && continue
+            _has_deploy=0
+            for _drow in "${_disc_rows[@]}"; do
+                [[ "$_drow" == "${_pfx}|CatalogDeploy|"* ]] && { _has_deploy=1; break; }
+            done
+            if [[ "$_has_deploy" -eq 0 ]]; then
+                _deploy="${_pfx}-statefulset-mariadb"
+                all_resources+=("CatalogDeploy:${_deploy}|${file_base} · ${_pfx}")
+                _disc_rows+=("${_pfx}|CatalogDeploy|${_deploy}")
+                file_n=$((file_n + 1))
+            fi
+        done
+    fi
 
     ALL_DELETE_DISCOVER_FILES=$((ALL_DELETE_DISCOVER_FILES + 1))
     ALL_DELETE_DISCOVER_RUNS=$((ALL_DELETE_DISCOVER_RUNS + run_n))
@@ -616,8 +809,7 @@ all_delete_precheck_then_skip() {
                 "조회된 리소스가 없어 삭제를 건너뜁니다."
         fi
         echo ""
-        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
-            && drop_ids_entry_for_resource "$resource_type" "$resource_name"
+        # SKIP: 실제 삭제하지 않았으므로 ids 항목은 유지
         all_delete_clear_get_headers
         return 0
     fi
@@ -665,14 +857,7 @@ delete_resource_from_k8s() {
         fi
     fi
     
-    # 공통 엔드포인트가 있으면 scenario_common.delete_single_resource 사용 (재시도·실패 기록 포함)
-    local api_endpoint
-    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
-    if [[ -n "$api_endpoint" ]]; then
-        delete_single_resource "$resource_type" "$resource_name" "$step_name"
-        return $?
-    fi
-    
+    # HPA/VPA DELETE는 개별 scen4/5와 동일 — /multi-cluster/... (namespace DELETE는 500)
     case "$resource_type" in
         HorizontalPodAutoscaler)
             delete_hpa_multi_cluster "$resource_name" "$step_name"
@@ -682,6 +867,17 @@ delete_resource_from_k8s() {
             delete_vpa_multi_cluster "$resource_name" "$step_name"
             return $?
             ;;
+    esac
+
+    # 공통 엔드포인트가 있으면 scenario_common.delete_single_resource 사용 (재시도·실패 기록 포함)
+    local api_endpoint
+    api_endpoint=$(get_delete_endpoint "$resource_type" "$resource_name") || true
+    if [[ -n "$api_endpoint" ]]; then
+        delete_single_resource "$resource_type" "$resource_name" "$step_name"
+        return $?
+    fi
+    
+    case "$resource_type" in
         Backup)
             local use_schedule_restore="false"
             [[ "$resource_name" == *"-schedule-"* ]] && use_schedule_restore="true"

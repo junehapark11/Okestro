@@ -813,12 +813,12 @@ scenario_10_gpu_pod_load_create() {
 	scen10_ensure_cluster_api_headers
 
 	if ! scen10_gpu_workload_get_step \
-		"1-1. [AT-VLA-S10-003] GPU Deployment 확인 (GET)" \
+		"1-1. [AT-VLA-S10-004] GPU Deployment 확인 (GET)" \
 		"/multi-cluster/deployments" "Deployment" "deploymentCount"; then
 		stage1_ok=false
 	fi
 	if ! scen10_gpu_workload_get_step \
-		"1-2. [AT-VLA-S10-004] GPU DaemonSet 확인 (GET)" \
+		"1-2. [AT-VLA-S10-003] GPU DaemonSet 확인 (GET)" \
 		"/multi-cluster/daemonsets" "DaemonSet" "daemonSetCount"; then
 		stage1_ok=false
 	fi

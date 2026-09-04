@@ -231,14 +231,14 @@ delete_single_resource() {
            [[ "$resource_type" == "PVC" && ("$delete_message" == *"Terminating"* || "$delete_message" == *"in use"*) ]]; then
             [[ "$quiet" != "1" ]] && {
                 if declare -f vl_log_wait >/dev/null 2>&1; then
-                    vl_log_wait "15초 대기 후 재시도..."
+                    vl_log_wait "30초 대기 후 재시도..."
                     echo ""
                 else
-                    echo "  >> 15초 대기 후 재시도..."
+                    echo "  >> 30초 대기 후 재시도..."
                 fi
             }
-            [[ "$quiet" == "1" ]] && echo "     ⏳ 15초 대기 후 재시도..."
-            sleep 15
+            [[ "$quiet" == "1" ]] && echo "     ⏳ 30초 대기 후 재시도..."
+            sleep 30
             if call_api_delete_with_parsing "$api_endpoint" "$step_name" "$resource_name"; then
                 [[ "$quiet" == "1" ]] && { [[ -n "$_prev_api_quiet" ]] && export VL_API_PRINT_QUIET="$_prev_api_quiet" || unset VL_API_PRINT_QUIET; }
                 record_step_result "$step_name" "true" "$(end_step_timer "$step_name")" "${LAST_HTTP_CODE:-200}" "" "$timestamp_step"
@@ -650,7 +650,8 @@ storageclass_is_owned_by_resource_prefix() {
 
 storage_pvc_should_delete_bound_pv() {
     local scenario="${1:-s9}"
-    [[ "$scenario" == "s9" ]]
+    # s9: StorageClass 동적 PVC는 PV를 만들지 않음. static PV/PVC 만 PV 삭제
+    [[ "$scenario" == "s9" && -n "${S9_USE_STATIC_PVC:-}" ]]
 }
 
 storage_wait_pvc_released_from_storageclass() {
@@ -704,8 +705,8 @@ viola_delete_owned_pvcs_from_sc_body() {
 
         case "$scenario" in
             s9)
-                pvc_display="  4-2. [AT-VLA-S09-021] PVC 삭제 ($pvc_name)"
-                pv_display="  4-3. [AT-VLA-S09-022] PV 삭제 ($pv_name)"
+                pvc_display="  4-2. [AT-VLA-S09-020] PVC 삭제 ($pvc_name)"
+                pv_display="  4-3. [AT-VLA-S09-021] PV 삭제 ($pv_name)"
                 ;;
             s11)
                 pvc_display="8. PVC 삭제 ($pvc_name) (delete)"

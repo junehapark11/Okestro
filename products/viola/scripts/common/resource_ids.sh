@@ -148,7 +148,7 @@ _viola_ids_k8s_type_for_var() {
         DESTINATION_RULE_NAME) echo "DestinationRule" ;;
         STORAGE_CLASS_NAME) echo "StorageClass" ;;
         CATALOG_DEPLOYMENT_NAME | CATALOG_STATEFULSET_NAME) echo "CatalogDeploy" ;;
-        CATALOG_ID) echo "ServiceCatalog" ;;
+        CATALOG_ID | CATALOG_NAME) echo "ServiceCatalog" ;;
         POD_NAME) echo "Pod" ;;
         NAMESPACE | NAMESPACE_NAME) echo "Namespace" ;;
         ABN_DEPLOY_*) echo "Deployment" ;;
@@ -179,14 +179,17 @@ _viola_ids_var_matches_type() {
 }
 
 # 한 ids 파일에서 type+name 에 해당하는 export 줄만 제거 (실패 항목은 유지)
+# ServiceCatalog: CATALOG_ID로 지워도 같은 run의 CATALOG_NAME을 함께 제거
 _viola_ids_drop_entry_in_file() {
     local resource_type="$1" resource_name="$2" ids_file="$3"
-    local line var val tmp dropped=0
+    local line var val tmp dropped=0 catalog_drop=0
 
     [[ -n "$resource_name" && -f "$ids_file" ]] || return 0
     tmp="${ids_file}.tmp.$$"
     : >"$tmp" || return 1
+
     while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
         var=""
         val=""
         if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
@@ -198,13 +201,20 @@ _viola_ids_drop_entry_in_file() {
             val="${val%\"}"
             val="${val#\"}"
         fi
+        if [[ "$catalog_drop" -eq 1 && "$var" == "CATALOG_NAME" ]]; then
+            dropped=1
+            unset CATALOG_NAME 2>/dev/null || true
+            continue
+        fi
         if [[ -n "$var" && "$val" == "$resource_name" ]] && _viola_ids_var_matches_type "$var" "$resource_type"; then
             dropped=1
             unset "$var" 2>/dev/null || true
+            [[ "$var" == "CATALOG_ID" ]] && catalog_drop=1
             continue
         fi
         printf '%s\n' "$line" >>"$tmp"
     done <"$ids_file"
+
     if [[ "$dropped" -eq 1 ]]; then
         mv "$tmp" "$ids_file"
         viola_ids_cleanup_empty_runs "$ids_file"
@@ -273,6 +283,7 @@ viola_ids_latest_has_remaining_resources() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)= ]]; then
             var="${BASH_REMATCH[1]}"
+            [[ "$var" == "STORAGE_CLASS_NAME" ]] && continue
             mapped="$(_viola_ids_k8s_type_for_var "$var")"
             [[ -n "$mapped" ]] && return 0
         fi
@@ -385,7 +396,7 @@ init_resource_ids() {
 
     mkdir -p "$ids_dir"
 
-    if [[ ! -f "$ids_file" ]]; then
+    if [[ ! -f "$ids_file" || ! -s "$ids_file" ]]; then
         cat > "$ids_file" << EOF
 # =============================================================================
 # 생성된 리소스 ID 목록 ($(basename "$ids_file"))
