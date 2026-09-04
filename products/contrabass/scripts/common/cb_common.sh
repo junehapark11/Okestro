@@ -143,11 +143,11 @@ cb_sync_auth_state_if_changed() {
   fi
 }
 
-# 선택·조회용 인증 GET. 출력 변수에는 기존 형식(본문 + 개행 + HTTP 코드)을 저장한다.
+# 선택·조회용 인증 HTTP 요청. 출력 변수에는 기존 형식(본문 + 개행 + HTTP 코드)을 저장한다.
 # 0=2xx, 1=HTTP 오류, 2=전송 오류. 401/403은 공통 토큰 갱신 후 한 번 재시도한다.
-cb_common_auth_get_into() {
-  local out_var="$1" url="$2"
-  shift 2
+cb_common_auth_request_into() {
+  local out_var="$1" method="$2" url="$3"
+  shift 3
   local curl_bin="${CURL_PATH:-curl}" http_response body http_code curl_rc attempt
   local -a auth_headers=()
 
@@ -160,7 +160,7 @@ cb_common_auth_get_into() {
       auth_headers+=(-H "Cookie: $AUTH_COOKIE")
     fi
 
-    http_response=$("$curl_bin" -ks -L -w "\n%{http_code}" -X GET "$url" \
+    http_response=$("$curl_bin" -ks -L -w "\n%{http_code}" -X "$method" "$url" \
       "${auth_headers[@]}" "$@" 2>&1)
     curl_rc=$?
     http_code="${http_response##*$'\n'}"
@@ -181,6 +181,13 @@ cb_common_auth_get_into() {
     return 1
   done
   return 1
+}
+
+# 기존 GET 호출부 호환 유지
+cb_common_auth_get_into() {
+  local out_var="$1" url="$2"
+  shift 2
+  cb_common_auth_request_into "$out_var" GET "$url" "$@"
 }
 
 export CB_COMMON_LOADED="true"

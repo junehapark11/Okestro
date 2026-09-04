@@ -265,6 +265,9 @@ _run_contrabass_select_wizard() {
         if [[ $prc -eq 2 ]]; then
           continue 2
         fi
+        if [[ $prc -eq 4 ]]; then
+          continue
+        fi
         if [[ $prc -eq 5 ]]; then
           break 2
         fi
