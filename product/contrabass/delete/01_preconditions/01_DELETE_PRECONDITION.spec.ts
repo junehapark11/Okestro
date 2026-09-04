@@ -127,7 +127,12 @@ async function deletePreconditionResources(page: Page): Promise<void> {
   if (routerDeleted) {
     const staticPortDeleted = await cleanupDetail('STATIC 세그먼트 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.STATIC_PORT_NAME), [IDS_KEYS.STATIC_PORT_NAME]);
     const additionalPortDeleted = await cleanupDetail('STATIC 세그먼트 추가 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.ADDITIONAL_PORT_NAME), [IDS_KEYS.ADDITIONAL_PORT_NAME]);
-    const staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR]);
+    let staticSubnetDeleted = false;
+    if (staticPortDeleted && additionalPortDeleted) {
+      staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR]);
+    } else if (staticSubnetName) {
+      await skipForDependency(`STATIC 세그먼트 서브넷 "${staticSubnetName}"`, 'STATIC 세그먼트 포트');
+    }
     if (staticPortDeleted && additionalPortDeleted && staticSubnetDeleted) {
       await cleanupList('STATIC 세그먼트', '/contrabass/network/network', staticNetworkName, [IDS_KEYS.STATIC_NETWORK_NAME, IDS_KEYS.SEGMENT_NAME]);
     } else if (staticNetworkName) {

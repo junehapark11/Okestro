@@ -1055,6 +1055,7 @@ export type DeleteResourceOptions = {
 };
 
 async function applySearch(page: Page, name: string): Promise<void> {
+  await clearSearch(page);
   const search = page.locator(SEARCH_INPUT).first();
   if (!await search.isVisible().catch(() => false)) return;
   await search.fill(name);
