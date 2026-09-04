@@ -51,22 +51,98 @@ _vl_flow_env_file() {
 	printf '%s' "${TOKEN_ENV_FILE:-${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}/config/env.sh}"
 }
 
-# BEARER_MODE_ENABLED env·파일 반영
-_vl_flow_set_bearer_mode() {
-	local val="$1"
+# env.sh export 갱신·추가 (셸 export 포함)
+_vl_flow_upsert_env_var() {
+	local key="$1" value="$2"
 	local f
 	f="$(_vl_flow_env_file)"
-	export BEARER_MODE_ENABLED="$val"
-	[[ -f "$f" ]] || return 0
-	if grep -q '^export BEARER_MODE_ENABLED=' "$f"; then
+	export "${key}=${value}"
+	[[ -f "$f" ]] || return 1
+	if declare -f update_env_var_impl >/dev/null 2>&1 && grep -qE "^[[:space:]]*export[[:space:]]+${key}=" "$f"; then
+		update_env_var_impl "$key" "$value" "$f"
+	elif grep -qE "^[[:space:]]*export[[:space:]]+${key}=" "$f"; then
 		if sed --version >/dev/null 2>&1; then
-			sed -i "s|^export BEARER_MODE_ENABLED=.*|export BEARER_MODE_ENABLED=\"${val}\"|" "$f"
+			sed -i "s|^export ${key}=.*|export ${key}=\"${value}\"|" "$f"
 		else
-			sed -i '' "s|^export BEARER_MODE_ENABLED=.*|export BEARER_MODE_ENABLED=\"${val}\"|" "$f"
+			sed -i '' "s|^export ${key}=.*|export ${key}=\"${value}\"|" "$f"
 		fi
 	else
-		echo "export BEARER_MODE_ENABLED=\"${val}\"" >>"$f"
+		echo "export ${key}=\"${value}\"" >>"$f"
 	fi
+}
+
+# env.sh에 저장된 마지막 인증 방식 (Auth|Bearer)
+_vl_flow_persisted_auth_mode() {
+	local f line val
+	f="$(_vl_flow_env_file)"
+	[[ -f "$f" ]] || return 1
+	line=$(grep -E '^[[:space:]]*export[[:space:]]+ENVIRONMENT=' "$f" 2>/dev/null | tail -1) || true
+	[[ -n "$line" ]] || return 1
+	val="${line#*=}"
+	val="${val#\"}"
+	val="${val%\"}"
+	val="${val#\'}"
+	val="${val%\'}"
+	case "$val" in
+		Auth|Bearer) printf '%s' "$val"; return 0 ;;
+	esac
+	return 1
+}
+
+# 인증 방식 변경·반대편 자격 증명이 남아 있으면 클러스터 값 재설정 필요
+_vl_flow_should_invalidate_cluster_env() {
+	local mode="$1" prev_mode="$2" prev_access="$3" prev_cookie="$4"
+	[[ -n "$prev_mode" && "$prev_mode" != "$mode" ]] && return 0
+	[[ "$mode" == "Auth" && -n "$prev_access" ]] && return 0
+	[[ "$mode" == "Bearer" && -n "$prev_cookie" ]] && return 0
+	return 1
+}
+
+# BEARER_MODE_ENABLED env·파일 반영
+_vl_flow_set_bearer_mode() {
+	_vl_flow_upsert_env_var "BEARER_MODE_ENABLED" "$1" || return 0
+}
+
+# 셸에서 비우고, env.sh에 있는 키만 파일에도 반영
+_vl_flow_clear_env_keys() {
+	local f k
+	f="$(_vl_flow_env_file)"
+	for k in "$@"; do
+		unset "$k" 2>/dev/null || true
+		export "${k}="
+		[[ -f "$f" ]] || continue
+		if grep -qE "^[[:space:]]*export[[:space:]]+${k}=" "$f"; then
+			_vl_flow_upsert_env_var "$k" "" || return 1
+		fi
+	done
+	return 0
+}
+
+# Contrabass와 동일: 선택한 인증 방식만 남기고 반대편 자격·클러스터 값을 비움
+_vl_flow_apply_auth_mode_to_env() {
+	local mode="$1"
+	local prev_mode="${2:-}"
+	local prev_access="${3:-}"
+	local prev_cookie="${4:-}"
+	local f
+	f="$(_vl_flow_env_file)"
+	[[ -f "$f" ]] || return 1
+
+	_vl_flow_upsert_env_var "ENVIRONMENT" "$mode" || return 1
+	if [[ "$mode" == "Auth" ]]; then
+		_vl_flow_set_bearer_mode "false"
+		_vl_flow_clear_env_keys ACCESS_TOKEN REFRESH_TOKEN BEARER_TOKEN \
+			BEARER_TOKEN_VIOLA BEARER_REFRESH_TOKEN || return 1
+	else
+		_vl_flow_set_bearer_mode "true"
+		_vl_flow_clear_env_keys AUTH_COOKIE TOKEN || return 1
+	fi
+
+	if _vl_flow_should_invalidate_cluster_env "$mode" "$prev_mode" "$prev_access" "$prev_cookie"; then
+		_vl_flow_clear_env_keys X_PROVIDER_ID X_PROVIDER_NAME USER_PROVIDER_ID \
+			NAMESPACE IMAGE_A WorkerNodeName || return 1
+	fi
+	return 0
 }
 
 # 마법사 후 env.sh 재로드 ($1=Auth|Bearer)
@@ -200,9 +276,13 @@ setup_bearer_environment() {
 
 # Auth/Bearer 확정 (0=제품 선택으로 exit)
 select_environment() {
-	local env_choice
+	local env_choice prev_mode prev_access prev_cookie
 
 	while [[ -z "$ENVIRONMENT" ]]; do
+		prev_mode="$(_vl_flow_persisted_auth_mode 2>/dev/null || true)"
+		prev_access="${ACCESS_TOKEN:-${BEARER_TOKEN:-}}"
+		prev_cookie="${AUTH_COOKIE:-${TOKEN:-}}"
+
 		clear
 		_vl_flow_print_header
 		echo "📍 제품: VIOLA ｜ 인증 방식 선택"
@@ -228,11 +308,11 @@ select_environment() {
 				if [[ "${BEARER_MODE_ENABLED:-}" == "true" ]] && declare -f stop_token_refresh_daemon >/dev/null 2>&1; then
 					stop_token_refresh_daemon
 				fi
-				_vl_flow_set_bearer_mode "false"
+				_vl_flow_apply_auth_mode_to_env "Auth" "$prev_mode" "$prev_access" "$prev_cookie"
 				;;
 			2)
 				ENVIRONMENT="Bearer"
-				_vl_flow_set_bearer_mode "true"
+				_vl_flow_apply_auth_mode_to_env "Bearer" "$prev_mode" "$prev_access" "$prev_cookie"
 				;;
 			0)
 				echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"

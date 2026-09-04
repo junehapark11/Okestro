@@ -539,12 +539,12 @@ menu_loop() {
 				if [[ "$BEARER_MODE_ENABLED" == "true" ]] && declare -f stop_token_refresh_daemon >/dev/null 2>&1; then
 					stop_token_refresh_daemon
 				fi
-				unset ENVIRONMENT
 				if [[ -f "${__MENU_ROOT}/config/env.sh" ]]; then
 					# shellcheck disable=SC1090
 					source "${__MENU_ROOT}/config/env.sh"
 					declare -f vl_normalize_portal_auth_env >/dev/null && vl_normalize_portal_auth_env
 				fi
+				unset ENVIRONMENT
 				break
 				;;
 			101)

@@ -165,6 +165,8 @@ main() {
         if [[ -z "$ENV_BOOTED" || -z "$ENVIRONMENT" ]]; then
             # setup_* 에서 [0]으로 ENVIRONMENT 를 비우면 인증 선택 화면으로 다시 진입
             while true; do
+                # env.sh의 ENVIRONMENT는 마지막 선택값. 선택 화면은 매 진입마다 연다.
+                unset ENVIRONMENT
                 select_environment
                 # 최신 env 값을 다시 로드 (AUTH_COOKIE·ACCESS_TOKEN·X_PROVIDER_ID 등)
                 source "$script_dir/config/env.sh"
