@@ -207,6 +207,10 @@ function responseMessage(payload: unknown): string | undefined {
   );
 }
 
+function encodeHeaderValue(value: string): string {
+  return encodeURIComponent(value);
+}
+
 export class ContrabassResourceClient {
   readonly #requestContext: APIRequestContext;
 
@@ -281,7 +285,7 @@ export class ContrabassResourceClient {
       `/v1/contrabass/admin/provider/projects?page=0&size=${PAGE_SIZE}`,
       {
         'X-Provider-Id': provider.id,
-        'X-Provider-Name': provider.name,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
       },
     );
     return parseProjects(payload, provider.id);
@@ -295,9 +299,9 @@ export class ContrabassResourceClient {
       `/v1/contrabass/admin/compute/images?size=${PAGE_SIZE}&page=0`,
       {
         'X-Provider-Id': provider.id,
-        'X-Provider-Name': provider.name,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
         'X-Project-Id': project.id,
-        'X-Project-Name': project.name,
+        'X-Project-Name': encodeHeaderValue(project.name),
       },
     );
     return parseImages(payload);
@@ -316,14 +320,38 @@ export class ContrabassResourceClient {
   }
 }
 
-export async function readBootFactoryAccessToken(page: Page): Promise<string> {
-  const token = await page.evaluate(() => (
+async function findBootFactoryAccessToken(page: Page): Promise<string | undefined> {
+  const localStorageToken = await page.evaluate(() => (
     window.localStorage.getItem('BF_AT')
-  ));
+  )).catch(() => null);
+  if (localStorageToken) return localStorageToken;
+
+  const cookies = await page.context().cookies();
+  return cookies.find(cookie => cookie.name === 'accessToken')?.value;
+}
+
+export async function waitForBootFactoryAccessToken(
+  page: Page,
+  timeout: number,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+
+  while (Date.now() < deadline) {
+    if (await findBootFactoryAccessToken(page)) return;
+    await page.waitForTimeout(250);
+  }
+
+  throw new Error(
+    `[Contrabass API] 로그인 후 ${timeout}ms 안에 BootFactory ACCESS_TOKEN을 찾지 못했습니다.`,
+  );
+}
+
+export async function readBootFactoryAccessToken(page: Page): Promise<string> {
+  const token = await findBootFactoryAccessToken(page);
 
   if (!token) {
     throw new Error(
-      '[Contrabass API] 로그인 후 localStorage에서 BF_AT 토큰을 찾지 못했습니다.',
+      '[Contrabass API] 로그인 후 BootFactory ACCESS_TOKEN을 찾지 못했습니다.',
     );
   }
 

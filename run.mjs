@@ -40,6 +40,7 @@ import {
 import {
   ContrabassResourceClient,
   readBootFactoryAccessToken,
+  waitForBootFactoryAccessToken,
 } from './product/contrabass/support/api-response.mts';
 
 const rootDir = process.cwd();
@@ -631,11 +632,7 @@ async function authenticateBootFactoryForResourceSetup(
       state: 'visible',
       timeout: bootFactoryLoginTimeout,
     }),
-    page.waitForFunction(
-      () => Boolean(window.localStorage.getItem('BF_AT')),
-      undefined,
-      { timeout: bootFactoryLoginTimeout },
-    ),
+    waitForBootFactoryAccessToken(page, bootFactoryLoginTimeout),
     page.waitForURL(
       url => !url.pathname.includes('/login'),
       { timeout: bootFactoryLoginTimeout },
@@ -664,11 +661,7 @@ async function authenticateBootFactoryForResourceSetup(
     await otpInput.press('Enter');
   }
 
-  await page.waitForFunction(
-    () => Boolean(window.localStorage.getItem('BF_AT')),
-    undefined,
-    { timeout: bootFactoryLoginTimeout },
-  );
+  await waitForBootFactoryAccessToken(page, bootFactoryLoginTimeout);
 }
 
 async function configureContrabassFromApi(
