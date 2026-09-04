@@ -101,9 +101,9 @@ _s3p_exit() {
 
 # 단계 헤더(구분선 + 제목) 출력
 _s3p_phase_header() {
-  ui_divider light
+  ui_divider thin
   echo "📋 $1"
-  ui_divider light
+  ui_divider thin
   echo ""
 }
 

@@ -94,15 +94,26 @@ _vl_flow_run_env_wizard() {
 	return 0
 }
 
-# 자격 증명 없음 → 마법사 안내 ($1=Auth|Bearer, $2=조사 포함 라벨 예: AUTH_COOKIE가)
-_vl_flow_missing_cred_to_wizard() {
-	local mode="$1" cred_with_particle="$2"
-	echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-$mode}") ｜ 환경 설정"
-	echo ""
-	echo -e "${YELLOW}⚠️ ${cred_with_particle} 설정되어 있지 않습니다.${NC}"
-	echo -e "${LIGHT_CYAN}   환경 설정 화면으로 이동합니다.${NC}"
-	sleep 6
-	_vl_flow_run_env_wizard "$mode" || true
+# 필수 env 누락이면 0
+_vl_flow_env_incomplete() {
+	local mode="$1"
+	[[ -z "${DOMAIN:-}" || -z "${USER_ID:-}" || -z "${USER_EMAIL:-}" || -z "${X_PROVIDER_ID:-}" || -z "${NAMESPACE:-}" || -z "${IMAGE_A:-}" ]] && return 0
+	if [[ "$mode" == "Auth" ]]; then
+		[[ -z "${AUTH_COOKIE:-}" ]] && return 0
+	else
+		[[ -z "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]] && return 0
+	fi
+	return 1
+}
+
+# 마법사 실행. [q]/첫 단계 [b]면 인증 선택으로 (0=완료, 2=복귀)
+_vl_flow_require_env_wizard() {
+	local mode="$1" rc=0
+	_vl_flow_run_env_wizard "$mode" || rc=$?
+	if [[ "$rc" -eq 2 ]]; then
+		unset ENVIRONMENT
+		return 2
+	fi
 }
 
 # 기존 설정 유지/변경 메뉴 ($1=Auth|Bearer, $2=비밀 라벨 — 호환용, 요약은 _print_current_env_block 사용)
@@ -125,13 +136,14 @@ _vl_flow_keep_settings_menu() {
 		echo ""
 		echo -e "  ${CYAN}[0]${NC} 이전 메뉴로 돌아가기"
 		echo ""
-		read -rp "Select> " choice
-		choice="$(_vl_flow_normalize_choice "$choice")"
-		if [[ ! "$choice" =~ ^[012]$ ]]; then
+		while true; do
+			read -rp "Select> " choice
+			choice="$(_vl_flow_normalize_choice "$choice")"
+			[[ "$choice" =~ ^[012]$ ]] && break
 			echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
 			sleep 1
-			continue
-		fi
+			printf '\033[1A\033[2K\033[1A\033[2K'
+		done
 		case "$choice" in
 			1)
 				echo -e "\n>> ${LIGHT_CYAN}환경설정으로 이동합니다...${NC}"
@@ -159,8 +171,8 @@ setup_auth_environment() {
 	_vl_flow_sync_domain
 	vl_normalize_portal_auth_env
 
-	if [[ -z "${AUTH_COOKIE:-}" ]]; then
-		_vl_flow_missing_cred_to_wizard "Auth" "AUTH_COOKIE가"
+	if _vl_flow_env_incomplete "Auth"; then
+		_vl_flow_require_env_wizard "Auth" || return 0
 	else
 		_vl_flow_keep_settings_menu "Auth" "AUTH_COOKIE" || return 0
 	fi
@@ -174,8 +186,8 @@ setup_bearer_environment() {
 	_vl_flow_sync_domain
 	export AUTH_COOKIE="" TOKEN=""
 
-	if [[ -z "${ACCESS_TOKEN:-$BEARER_TOKEN}" ]]; then
-		_vl_flow_missing_cred_to_wizard "Bearer" "ACCESS_TOKEN이"
+	if _vl_flow_env_incomplete "Bearer"; then
+		_vl_flow_require_env_wizard "Bearer" || return 0
 	else
 		_vl_flow_keep_settings_menu "Bearer" "ACCESS_TOKEN" || return 0
 	fi
@@ -200,13 +212,14 @@ select_environment() {
 		echo ""
 		echo -e "  ${CYAN}[0]${NC} 🔙 제품 선택으로 돌아가기"
 		echo ""
-		read -rp "Select> " env_choice
-		env_choice="$(_vl_flow_normalize_choice "$env_choice")"
-		if [[ ! "$env_choice" =~ ^[012]$ ]]; then
+		while true; do
+			read -rp "Select> " env_choice
+			env_choice="$(_vl_flow_normalize_choice "$env_choice")"
+			[[ "$env_choice" =~ ^[012]$ ]] && break
 			echo "⚠️ 잘못된 입력입니다. 다시 시도해주세요."
 			sleep 1
-			continue
-		fi
+			printf '\033[1A\033[2K\033[1A\033[2K'
+		done
 		echo ""
 
 		case "$env_choice" in

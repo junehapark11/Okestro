@@ -62,24 +62,16 @@ _post_print_biz_deploy_sync() {
 
 # rsync 결과 메시지 (ok=0 성공)
 _post_report_rsync_outcome() {
-	local ok="$1" fail_msg="${2:-TC run rsync 실패 — SSH/경로 확인}" pull_sh="${3:-}"
+	local ok="$1"
 	if [[ "$ok" -eq 0 ]]; then
 		echo -e "   ${GREEN}✅ 동기화 완료${NC}"
 		return 0
 	fi
 	if ! command -v rsync >/dev/null 2>&1; then
-		if [[ -n "$pull_sh" ]]; then
-			echo -e "   ${YELLOW}⚠️  rsync 가 없어 자동 동기화를 건너뜁니다. 수동: bash ${pull_sh}${NC}"
-		else
-			echo -e "   ${YELLOW}⚠️  rsync 가 없어 run 폴더 동기화를 건너뜁니다.${NC}"
-		fi
+		echo -e "   ${YELLOW}⚠️ rsync가 없어 TC 리포트 동기화를 건너뜁니다.${NC}"
 		return 0
 	fi
-	if [[ -n "$pull_sh" ]]; then
-		echo -e "   ${YELLOW}⚠️  TC 리포트 rsync 실패 — SSH/경로 확인 후 수동 실행: bash ${pull_sh}${NC}"
-	else
-		echo -e "   ${YELLOW}⚠️  ${fail_msg}${NC}"
-	fi
+	echo -e "   ${YELLOW}⚠️ TC 리포트 동기화 실패 — SSH/경로를 확인하세요.${NC}"
 }
 
 # Deploy → Biz: TC run 폴더 push 후 원격 export 문자열 출력
@@ -87,7 +79,7 @@ _post_sync_tc_to_biz() {
 	local tc_leaf="$1" local_reports="$2" remote_reports="$3"
 	local rd stamp
 	if ! command -v rsync >/dev/null 2>&1; then
-		echo -e "   ${RED:-}❌ TC run 폴더 동기화에 rsync 가 필요합니다.${NC:-}" >&2
+		echo -e "   ${RED:-}❌ TC 리포트 동기화에 rsync가 필요합니다.${NC:-}" >&2
 		return 1
 	fi
 	rd="${remote_reports}/${tc_leaf}"
@@ -107,38 +99,20 @@ _post_sync_tc_to_biz() {
 # Biz → Deploy: post 후 TC 리포트 pull (leaf 지정 시 해당 run만)
 _post_pull_tc_from_biz() {
 	local local_reports="$1" tc_leaf="$2" remote_reports="$3"
-	local pull_sh rc=1
+	local rc=1
 
 	_post_tc_auto_sync_enabled || return 0
+	[[ -n "$tc_leaf" ]] || return 0
+
 	declare -f pipeline_biz_ssh_ensure_session_for_work >/dev/null 2>&1 \
 		&& pipeline_biz_ssh_ensure_session_for_work || true
 
-	if [[ -n "$tc_leaf" ]]; then
-		_post_print_biz_deploy_sync "report/product-result/viola/${tc_leaf}"
-		if command -v rsync >/dev/null 2>&1 \
-			&& pipeline_rsync_tc_report_leaf_from_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
-			rc=0
-		fi
-		_post_report_rsync_outcome "$rc"
-		echo ""
-		return 0
-	fi
-
-	[[ -n "${BIZ_SSH_HOST:-}" && -n "${BIZ_TOOL_ROOT:-}" ]] || return 0
-	pull_sh="$(cd "${PIPELINE_PROJECT_ROOT}/../.." && pwd)/report/product-script/viola/pull_tc_report_from_biz.sh"
-	_post_print_biz_deploy_sync "report/product-result/viola"
-	if [[ -z "${remote_reports:-}" ]]; then
-		echo -e "   ${RED:-}❌ Biz TC 리포트 원격 경로를 알 수 없습니다.${NC:-}" >&2
-	elif command -v rsync >/dev/null 2>&1 \
-		&& declare -f pipeline_rsync_tc_report_all_from_biz >/dev/null 2>&1 \
-		&& pipeline_rsync_tc_report_all_from_biz "$local_reports" "$remote_reports"; then
+	_post_print_biz_deploy_sync "report/product-result/viola/${tc_leaf}"
+	if command -v rsync >/dev/null 2>&1 \
+		&& pipeline_rsync_tc_report_leaf_from_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
 		rc=0
-	elif command -v rsync >/dev/null 2>&1 && [[ -f "$pull_sh" ]] && bash "$pull_sh"; then
-		rc=0
-	elif [[ ! -f "$pull_sh" ]]; then
-		echo -e "   ${YELLOW}⚠️  pull 스크립트 없음: ${pull_sh}${NC}" >&2
 	fi
-	_post_report_rsync_outcome "$rc" "" "$pull_sh"
+	_post_report_rsync_outcome "$rc"
 	echo ""
 }
 
@@ -277,15 +251,11 @@ _post_wizard_prompt_scenario() {
 		read -r -p "Select (1~6 / 9 / 11 / a / b) > " _id
 		_id="${_id//[[:space:]]/}"
 		_id="${_id,,}"
-		[[ "$_id" == "b" || "$_id" == "0" ]] && return 2
+		[[ "$_id" == "b" ]] && return 2
 		[[ "$_id" == "a" ]] && _id=abn
 		_script="$(_post_scenario_meta "$_id" script)"
 		if [[ -z "$_script" ]]; then
-			if [[ -z "$_id" ]]; then
-				echo -e "${YELLOW}   ⚠️ 시나리오 번호를 입력해 주세요.${NC}"
-			else
-				echo -e "${YELLOW}   ⚠️ 잘못된 입력입니다. 1~6, 9, 11, a, b 중에서 입력해 주세요.${NC}"
-			fi
+			echo -e "${YELLOW}⚠️ 잘못된 입력입니다. 1~6, 9, 11, a, b 중에서 입력해 주세요.${NC}"
 			_pl_reprompt_clear
 			continue
 		fi
