@@ -77,6 +77,8 @@ Host ${alias}
   ControlMaster auto
   ControlPath ${control_path}
   ControlPersist ${persist}
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
 EOF
 	chmod 600 "$cfg" 2>/dev/null || true
 
