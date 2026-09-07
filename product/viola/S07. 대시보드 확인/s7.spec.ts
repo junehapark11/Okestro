@@ -25,21 +25,11 @@ test(
     await runStep(
       'INT-VLA-090 | 대시보드 확인',
       async () => {
-        await openMenuGroup(
-          page,
-          '대시보드',
-        );
-        await selectDashboardClusterOrScroll(
-          page,
-          '멀티클러스터 대시보드',
-        );
+        await openMenuGroup( page, '대시보드', );
+        await selectDashboardClusterOrScroll( page, '멀티클러스터 대시보드',);
 
         await page.waitForTimeout(20_000);  //그래프 로딩을 위한 20초 대기
-        await captureStep(
-          page,
-          testInfo,
-          '90-dashboard-check',
-        );
+        await captureStep( page, testInfo, '90-dashboard-check',   );
       },
     );
 

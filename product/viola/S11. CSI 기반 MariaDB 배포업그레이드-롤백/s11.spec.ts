@@ -129,7 +129,15 @@ test(
         await searchByKeyword(page, '-s11');
         await clickTableName(page, 'bqa-s11-*-mariadb-0');
 
-        await runPodTerminalCommand(page, '/opt/bitnami/mariadb/bin/mariadb -uroot -pbqa');  
+        await runPodTerminalCommand(
+          page,
+          '/opt/bitnami/mariadb/bin/mariadb -uroot -pCloud1234',
+          undefined,
+          {
+            retryUntil: /MariaDB \[/,
+            timeout: 180_000,
+          },
+        );
         await runPodTerminalCommand(page, 'USE testdb;');
         await runPodTerminalCommand(page, 'SELECT * FROM t1;');
 
@@ -151,7 +159,15 @@ test(
         await searchByKeyword(page, '-s11');
         await clickTableName(page, 'bqa-s11-*-mariadb-0');
 
-        await runPodTerminalCommand(page, '/opt/bitnami/mariadb/bin/mariadb -uroot -pbqa');  
+        await runPodTerminalCommand(
+          page,
+          '/opt/bitnami/mariadb/bin/mariadb -uroot -pCloud1234',
+          undefined,
+          {
+            retryUntil: /MariaDB \[/,
+            timeout: 180_000,
+          },
+        );
         await runPodTerminalCommand(page, 'USE testdb;');
         await runPodTerminalCommand(page, 'SELECT * FROM t1;');
         await captureStep( page, testInfo, '118-data-consistency',);

@@ -9,14 +9,9 @@ import {
 
 import {
   captureStep,
-  clickMenuItem,
-  clickTab,
-  clickTableName,
   openMenuGroup,
   runStep,
-  searchByKeyword,
 } from '../../../common/utils/actions';
-import { getNamespace } from '../viola-common/utils';
 
 test.use({
   ignoreHTTPSErrors: true,

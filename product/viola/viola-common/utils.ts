@@ -664,33 +664,76 @@ async function waitForTerminalIdle(
   }
 }
 
-/* 파드 터미널에서 명령을 실행합니다. expectText가 있으면 해당 출력까지 기다립니다. */
+function terminalContains(
+  text: string,
+  match: string | RegExp,
+) {
+  return typeof match === 'string'
+    ? text.includes(match)
+    : match.test(text);
+}
+
+/* 파드 터미널에서 명령을 실행합니다. expectText가 있으면 해당 출력까지 기다립니다.
+ * retryUntil을 주면 그 출력이 보일 때까지 같은 명령을 다시 입력합니다.
+ * retryUntil을 생략하면 기존과 동일합니다. */
 export async function runPodTerminalCommand(
   page: Page,
   command: string,
   expectText?: string | RegExp,
+  options?: {
+    retryUntil?: string | RegExp;
+    timeout?: number;
+  },
 ) {
   const terminalInput =
     await ensurePodTerminalReady(page);
+  const rows = page.locator('.xterm-rows').first();
 
-  await page.locator('.xterm').first().click();
-  await terminalInput.focus();
-
-  await page.keyboard.type(command, {
-    delay: 50,
-  });
-  await page.keyboard.press('Enter');
-
-  if (expectText) {
-    await expect(
-      page.locator('.xterm-rows').first(),
-    ).toContainText(expectText, {
-      timeout: UI_TIMEOUT,
+  const sendCommand = async () => {
+    await page.locator('.xterm').first().click();
+    await terminalInput.focus();
+    await page.keyboard.type(command, {
+      delay: 50,
     });
+    await page.keyboard.press('Enter');
+  };
+
+  if (!options?.retryUntil) {
+    await sendCommand();
+
+    if (expectText) {
+      await expect(rows).toContainText(expectText, {
+        timeout: UI_TIMEOUT,
+      });
+      return;
+    }
+
+    await waitForTerminalIdle(page);
     return;
   }
 
-  await waitForTerminalIdle(page);
+  const deadline = Date.now() + (options.timeout ?? 180_000);
+
+  while (Date.now() < deadline) {
+    await sendCommand();
+    await waitForTerminalIdle(page);
+
+    const output = await rows.innerText();
+
+    if (terminalContains(output, options.retryUntil)) {
+      if (expectText) {
+        await expect(rows).toContainText(expectText, {
+          timeout: UI_TIMEOUT,
+        });
+      }
+
+      return;
+    }
+  }
+
+  throw new Error(
+    `파드 터미널에서 접속이 준비될 때까지 명령을 재시도하지 못했습니다: ${command}`,
+  );
 }
 
 /* 터미널 스크롤을 맨 위로 올립니다. xterm 재렌더 대비해 안정될 때까지 반복합니다. */
