@@ -109,8 +109,13 @@ rm__pause_continue() {
     read -rp "계속하려면 Enter..." _
 }
 
+# gawk+C.UTF-8 은 Linux/WSL에서 한글 처리용. Apple awk는 같은 로케일에서 towc 로 죽으므로 C(바이트)로 둔다.
 rm__run_awk() {
-    LC_ALL=C.UTF-8 LANG=C.UTF-8 GAWK_NO_UTF8_CHECK=1 awk "$@"
+    if awk --version 2>&1 | grep -qi 'GNU Awk'; then
+        LC_ALL=C.UTF-8 LANG=C.UTF-8 GAWK_NO_UTF8_CHECK=1 awk "$@"
+    else
+        LC_ALL=C LANG=C awk "$@"
+    fi
 }
 
 # environment 표시/그룹핑용 정규화 (BOM · U+FFFD · 제어문자 제거 + 망 이름 통일)
