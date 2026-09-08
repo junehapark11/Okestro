@@ -3,31 +3,11 @@
 # pip / sudo 불필요. PYTHONPATH=report/python/lib 로 import.
 
 _RP_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=report_python_common.sh
+source "${_RP_SCRIPT_DIR}/report_python_common.sh"
+
 _RP_WHEELS_DIR="${REPORT_PYTHON_WHEELS_DIR:-${_RP_SCRIPT_DIR}/wheels}"
 _RP_LIB_DIR="${REPORT_PYTHON_VENDOR_LIB:-${_RP_SCRIPT_DIR}/lib}"
-
-report_python__find_python() {
-    if [[ -n "${REPORT_PYTHON_BIN:-}" ]] && command -v "$REPORT_PYTHON_BIN" >/dev/null 2>&1; then
-        printf '%s' "$REPORT_PYTHON_BIN"
-        return 0
-    fi
-    if command -v python3 >/dev/null 2>&1; then
-        printf '%s' python3
-        return 0
-    fi
-    if command -v py >/dev/null 2>&1; then
-        printf '%s' "py -3"
-        return 0
-    fi
-    return 1
-}
-
-report_python__run() {
-    local py
-    py="$(report_python__find_python)" || return 1
-    # shellcheck disable=SC2086
-    $py "$@"
-}
 
 report_python__vendor_import_ok() {
     [[ -d "${_RP_LIB_DIR}/openpyxl" && -f "${_RP_LIB_DIR}/openpyxl/__init__.py" ]] || return 1

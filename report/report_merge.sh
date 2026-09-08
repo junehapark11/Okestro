@@ -416,6 +416,29 @@ rm__fill_screen_python_env() {
     rm__ensure_python_vendor
 }
 
+rm__fill_master_tc_from_csv() {
+    local fill_sh="${_RM_REPO_ROOT}/report/python/fill_master_tc.sh"
+    [[ -f "$fill_sh" ]] || {
+        echo -e "${RED:-}❌ fill_master_tc.sh 없음: ${fill_sh}${NC:-}" >&2
+        return 1
+    }
+    bash "$fill_sh" \
+        --product "$_RM_FILL_PRODUCT" \
+        --csv "$_RM_FILL_CSV" \
+        --xlsx "$_RM_MASTER_TC_TARGET"
+}
+
+rm__fill_screen_transfer() {
+    clear
+    UI_TARGET_PRODUCT="REPORT_MERGE" print_header 2>/dev/null || true
+    echo "📊 최종 통합 결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과 반영"
+    echo ""
+    echo "  CSV  : ${_RM_FILL_CSV}"
+    echo "  XLSX : ${_RM_MASTER_TC_TARGET}"
+    echo ""
+    rm__fill_master_tc_from_csv
+}
+
 rm__fill_screen_product() {
     while true; do
         clear
@@ -528,6 +551,10 @@ rm__wizard_fill_xlsx() {
             }
             sleep 10
             rm__fill_screen_python_env || {
+                rm__pause_continue
+                continue
+            }
+            rm__fill_screen_transfer || {
                 rm__pause_continue
                 continue
             }

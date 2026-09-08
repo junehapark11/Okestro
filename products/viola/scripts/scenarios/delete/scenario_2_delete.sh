@@ -30,12 +30,12 @@ scenario_2_batch_jobs_delete() {
 
         local phase_num=0 item tc_title resource_type resource_name at_id int_id
         for item in \
+            "StatefulSet 삭제 (DELETE):StatefulSet:${STATEFULSET_NAME:-}:AT-VLA-S02-030:INT-VLA-029" \
             "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC1_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
             "PVC 삭제 (StatefulSet용) (DELETE):PVC:${PVC2_NAME:-}:AT-VLA-S02-031:INT-VLA-029" \
             "Job 삭제 - 오류 동작 (DELETE):Job:${JOB2_NAME:-}:AT-VLA-S02-027:INT-VLA-026" \
             "Job 삭제 - 정상동작 (DELETE):Job:${JOB1_NAME:-}:AT-VLA-S02-026:INT-VLA-025" \
             "CronJob 스케줄 삭제 (DELETE):CronJob:${CRONJOB_NAME:-}:AT-VLA-S02-025:INT-VLA-022" \
-            "StatefulSet 삭제 (DELETE):StatefulSet:${STATEFULSET_NAME:-}:AT-VLA-S02-030:INT-VLA-029" \
             "DaemonSet 삭제 (DELETE):DaemonSet:${DAEMONSET_NAME:-}:AT-VLA-S02-028:INT-VLA-027" \
             "PV 삭제 (StatefulSet용) (DELETE):PV:${PV2_NAME:-}:AT-VLA-S02-029:INT-VLA-028" \
             "PV 삭제 (StatefulSet용) (DELETE):PV:${PV1_NAME:-}:AT-VLA-S02-029:INT-VLA-028"
