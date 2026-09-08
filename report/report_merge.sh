@@ -91,6 +91,8 @@ rm__normalize_choice() {
     [[ "$c" == "０" ]] && c="0"
     [[ "$c" == "１" ]] && c="1"
     [[ "$c" == "２" ]] && c="2"
+    [[ "$c" == "３" ]] && c="3"
+    [[ "$c" == "４" ]] && c="4"
     [[ "$c" == "ｒ" || "$c" == "Ｒ" ]] && c="r"
     [[ "$c" == "ｓ" || "$c" == "Ｓ" ]] && c="s"
     [[ "$c" == "ｍ" || "$c" == "Ｍ" || "$c" == "M" ]] && c="m"
@@ -118,7 +120,10 @@ rm__run_awk() {
     fi
 }
 
-# environment 표시/그룹핑용 정규화 (BOM · U+FFFD · 제어문자 제거 + 망 이름 통일)
+# environment 표시/그룹핑용 정규화 — tc_report_environment.sh 와 동일 표기
+# shellcheck source=/dev/null
+[[ -f "${_RM_SCRIPT_DIR}/tc_report_environment.sh" ]] && source "${_RM_SCRIPT_DIR}/tc_report_environment.sh"
+
 rm__normalize_environment() {
     local env="${1:-}"
     env="${env//$'\xEF\xBB\xBF'/}"
@@ -127,15 +132,22 @@ rm__normalize_environment() {
     env="${env#"${env%%[![:space:]]*}"}"
     env="${env%"${env##*[![:space:]]}"}"
     if [[ -z "${env//[[:space:]]/}" ]]; then
-        env="(미지정)"
-    else
-        env="$(printf '%s' "$env" | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]]//g')"
-        case "$env" in
-            *내부*) env="내부망" ;;
-            *외부*) env="외부" ;;
-            [Dd][Mm][Zz]) env="dmz" ;;
-        esac
+        printf '%s' "(미지정)"
+        return 0
     fi
+    env="$(printf '%s' "$env" | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]]//g')"
+    if declare -F tc_report_normalize_environment >/dev/null 2>&1; then
+        tc_report_normalize_environment "$env"
+        return 0
+    fi
+    case "$env" in
+        *내부*) env="내부망" ;;
+        *외부*) env="외부망" ;;
+        *개발*) env="개발망" ;;
+        *운영*) env="운영망" ;;
+        [Dd][Rr]|[Dd][Rr]망) env="DR" ;;
+        [Dd][Mm][Zz]|[Dd][Mm][Zz]망) env="DMZ" ;;
+    esac
     printf '%s' "$env"
 }
 
@@ -317,6 +329,216 @@ rm__clear_picks() {
 }
 
 # ---------------------------------------------------------------------------
+# [4] merge CSV → master TC (xlsx)
+# 제품 선택 → merge CSV 선택 → master_tc_{망}.xlsx 복사(없으면) / 재사용(있으면)
+_RM_MASTER_TC_TEMPLATE="${_RM_REPO_ROOT}/report/tc_registry/Integration_Test_Result_Template.xlsx"
+_RM_FILL_PRODUCT=""
+_RM_FILL_PRODUCT_LABEL=""
+_RM_FILL_CSV=""
+_RM_FILL_ENV_SLUG=""
+_RM_MASTER_TC_TARGET=""
+
+rm__merge_csv_env_slug() {
+    local product="$1"
+    local path="$2"
+    local base="${path##*/}"
+    local rest="${base#${product}_result_}"
+    rest="${rest%.csv}"
+    rest="${rest%.CSV}"
+    printf '%s' "$rest"
+}
+
+rm__list_merge_csvs() {
+    local product="$1"
+    local f
+    MERGE_CSV_LIST=()
+    shopt -s nullglob
+    for f in "${_RM_OUT_BASE}/${product}_result_"*.csv; do
+        [[ -f "$f" ]] || continue
+        [[ "$f" == *.bak.* ]] && continue
+        MERGE_CSV_LIST+=("$f")
+    done
+    shopt -u nullglob
+    (( ${#MERGE_CSV_LIST[@]} > 0 ))
+}
+
+rm__ensure_master_tc_copy() {
+    local dest="$1"
+    local src="$_RM_MASTER_TC_TEMPLATE"
+    local dest_dir="$_RM_OUT_BASE"
+
+    if [[ ! -f "$src" ]]; then
+        echo -e "${RED:-}❌ Master TC 템플릿이 없습니다.${NC:-}"
+        echo "   ${src}"
+        return 1
+    fi
+
+    if ! mkdir -p "$dest_dir"; then
+        echo -e "${RED:-}❌ 디렉터리 생성 실패: ${dest_dir}${NC:-}"
+        return 1
+    fi
+
+    if [[ -f "$dest" ]]; then
+        echo -e "${CYAN:-}ℹ️  Master TC 가 이미 있습니다. 기존 파일을 재사용합니다.${NC:-}"
+        echo "   ${dest}"
+        return 0
+    fi
+
+    if cp -f "$src" "$dest"; then
+        echo -e "${GREEN:-}✅ Master TC 복사 완료${NC:-}"
+        echo "   ${src}"
+        echo "   → ${dest}"
+        return 0
+    fi
+
+    echo -e "${RED:-}❌ Master TC 복사 실패${NC:-}"
+    echo "   ${src}"
+    echo "   → ${dest}"
+    return 1
+}
+
+rm__ensure_python_vendor() {
+    local vendor_sh="${_RM_REPO_ROOT}/report/python/ensure_vendor.sh"
+    [[ -f "$vendor_sh" ]] || {
+        echo -e "${RED:-}❌ ensure_vendor.sh 없음: ${vendor_sh}${NC:-}" >&2
+        return 1
+    }
+    # shellcheck source=/dev/null
+    source "$vendor_sh"
+    report_python_ensure_vendor
+}
+
+rm__fill_screen_python_env() {
+    clear
+    UI_TARGET_PRODUCT="REPORT_MERGE" print_header 2>/dev/null || true
+    echo "📊 최종 통합 결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ python 환경확인"
+    echo ""
+    rm__ensure_python_vendor
+}
+
+rm__fill_screen_product() {
+    while true; do
+        clear
+        UI_TARGET_PRODUCT="REPORT_MERGE" print_header 2>/dev/null || true
+        echo "📊 최종 통합 결과서 생성 ｜ 제품 선택"
+        echo ""
+        echo -e "  ${CYAN:-}[1]${NC:-} CONTRABASS"
+        echo -e "  ${CYAN:-}[2]${NC:-} VIOLA"
+        echo -e "  ${CYAN:-}[3]${NC:-} CONTRABASS SDS+ (CEPH)"
+        echo ""
+        echo -e "  ${CYAN:-}[0]${NC:-} 뒤로"
+        echo ""
+        local choice
+        read -rp "Select > " choice
+        choice="$(rm__normalize_choice "$choice")"
+        case "$choice" in
+            1)
+                _RM_FILL_PRODUCT="contrabass"
+                _RM_FILL_PRODUCT_LABEL="CONTRABASS"
+                return 0
+                ;;
+            2)
+                _RM_FILL_PRODUCT="viola"
+                _RM_FILL_PRODUCT_LABEL="VIOLA"
+                return 0
+                ;;
+            3)
+                _RM_FILL_PRODUCT="ceph"
+                _RM_FILL_PRODUCT_LABEL="CONTRABASS SDS+ (CEPH)"
+                return 0
+                ;;
+            0) return 1 ;;
+            *) rm__pause_invalid ;;
+        esac
+    done
+}
+
+rm__fill_screen_csv() {
+    local product="$_RM_FILL_PRODUCT"
+    if ! rm__list_merge_csvs "$product"; then
+        echo ""
+        echo -e "${YELLOW:-}⚠️  merge CSV 가 없습니다.${NC:-}"
+        echo "   경로: ${_RM_OUT_BASE}/${product}_result_{망}.csv"
+        echo "   먼저 Report Merge 로 해당 제품 결과 CSV를 만들어 주세요."
+        rm__pause_continue
+        return 1
+    fi
+
+    while true; do
+        clear
+        UI_TARGET_PRODUCT="REPORT_MERGE" print_header 2>/dev/null || true
+        echo "📊 최종 통합 결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ merge CSV 선택"
+        echo ""
+        echo "  선택한 CSV의 망 이름으로 master_tc_{망}.xlsx 를 준비합니다."
+        echo ""
+        local i=1 csv slug stats pass fail total
+        for csv in "${MERGE_CSV_LIST[@]}"; do
+            slug="$(rm__merge_csv_env_slug "$product" "$csv")"
+            stats="$(rm__csv_pass_fail "$csv")"
+            pass="${stats%% *}"
+            fail="${stats#* }"
+            total=$((pass + fail))
+            echo -e "  ${CYAN:-}[${i}]${NC:-} ${csv##*/}"
+            echo "       망: ${slug:-?}  ·  ${total} TC (PASS ${pass} / FAIL ${fail})"
+            ((i++)) || true
+        done
+        echo ""
+        echo -e "  ${CYAN:-}[0]${NC:-} 뒤로"
+        echo ""
+        local choice
+        read -rp "Select > " choice
+        choice="$(rm__normalize_choice "$choice")"
+        [[ "$choice" == "0" ]] && return 1
+        if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#MERGE_CSV_LIST[@]} )); then
+            _RM_FILL_CSV="${MERGE_CSV_LIST[$((choice - 1))]}"
+            _RM_FILL_ENV_SLUG="$(rm__merge_csv_env_slug "$product" "$_RM_FILL_CSV")"
+            if [[ -z "$_RM_FILL_ENV_SLUG" ]]; then
+                echo -e "${YELLOW:-}⚠️  CSV 파일명에서 망을 읽을 수 없습니다.${NC:-}"
+                rm__pause_continue
+                continue
+            fi
+            return 0
+        fi
+        rm__pause_invalid
+    done
+}
+
+rm__wizard_fill_xlsx() {
+    _RM_FILL_PRODUCT=""
+    _RM_FILL_PRODUCT_LABEL=""
+    _RM_FILL_CSV=""
+    _RM_FILL_ENV_SLUG=""
+    _RM_MASTER_TC_TARGET=""
+
+    while true; do
+        rm__fill_screen_product || return 0
+        while true; do
+            rm__fill_screen_csv || break
+
+            _RM_MASTER_TC_TARGET="${_RM_OUT_BASE}/master_tc_${_RM_FILL_ENV_SLUG}.xlsx"
+
+            echo ""
+            echo "  제품: ${_RM_FILL_PRODUCT_LABEL}"
+            echo "  CSV : ${_RM_FILL_CSV}"
+            echo "  망  : ${_RM_FILL_ENV_SLUG}"
+            echo ""
+            rm__ensure_master_tc_copy "$_RM_MASTER_TC_TARGET" || {
+                rm__pause_continue
+                continue
+            }
+            sleep 10
+            rm__fill_screen_python_env || {
+                rm__pause_continue
+                continue
+            }
+            echo ""
+            rm__pause_continue
+            return 0
+        done
+    done
+}
+
+# ---------------------------------------------------------------------------
 how_to_use() {
     echo " >> Report Merge는 여러 시나리오의 final_result.csv를 하나의 CSV 결과 파일로 합치는 기능입니다."
     echo ""
@@ -327,6 +549,7 @@ how_to_use() {
     echo " [1] Report Merge 실행"
     echo "  - run.sh > Report Merge에서 제품·시나리오를 선택해 merge합니다."
     echo "  - 결과 파일: report/product-result/{제품}_result_{망}.csv"
+    echo "    (망: 내부망 · 외부망 · 개발망 · 운영망 · DR · DMZ)"
     echo "    (예: viola_result_DR.csv)"
     echo ""
     echo " [2] 통합 테스트 결과서(Excel)에 merge 결과 연결"
@@ -355,7 +578,8 @@ rm__screen_product() {
         echo ""
         echo -e "  ${CYAN:-}[1]${NC:-} CONTRABASS"
         echo -e "  ${CYAN:-}[2]${NC:-} VIOLA"
-        echo -e "  ${CYAN:-}[3]${NC:-} CONTRABASS SDS+ (CEPH)"
+        echo -e "  ${CYAN:-}[3]${NC:-} CONTRABASS SDS+ (CEPH)\n"
+        echo -e "  ${CYAN:-}[4]${NC:-} 최종 통합 결과서 생성 (CSV → Excel)"
         echo ""
         echo -e "  ${CYAN:-}[0]${NC:-} 뒤로"
         echo ""
@@ -374,6 +598,10 @@ rm__screen_product() {
             3)
                 _RM_PRODUCT="ceph"
                 _RM_PRODUCT_LABEL="CONTRABASS SDS+ (CEPH)"
+                ;;
+            4)
+                rm__wizard_fill_xlsx
+                continue
                 ;;
             0) return 1 ;;
             *) rm__pause_invalid; continue ;;

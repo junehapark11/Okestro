@@ -76,6 +76,9 @@ biz_common_export_tc_report_environment() {
   elif [[ -z "${TC_REPORT_ENVIRONMENT:-}" && -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
     export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
   fi
+  if declare -F tc_report_apply_environment >/dev/null 2>&1 && [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+    tc_report_apply_environment "$TC_REPORT_ENVIRONMENT"
+  fi
 }
 
 _biz_common_export_first_nonempty() {

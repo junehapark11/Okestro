@@ -6,45 +6,140 @@
 
 : "${TC_REPORT_PRODUCT:=viola}"
 
+# 망 선택지·정규화 (report/tc_report_environment.sh)
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tc_report_environment.sh"
+
 # SSH·파이프 등에서 /dev/tty 노드는 있으나 controlling TTY 없음 — 실제 쓰기 가능할 때만 true
 tc_report__tty_usable() {
 	[[ -r /dev/tty && -w /dev/tty ]] || return 1
 	printf '' >/dev/tty 2>/dev/null || return 1
 }
 
-# TC 리포트 시작 전 실행 환경(망) 입력 — Contrabass·Viola 공통 UX
+# TC 리포트 시작 전 수행 망 선택 — Contrabass·Viola·Ceph 공통
 # 기본값: TC_REPORT_ENVIRONMENT_DEFAULT (미설정 시 내부망) · 생략: TC_REPORT_SKIP_ENV_PROMPT=1
 tc_report_prompt_environment() {
     if [[ "${TC_REPORT_SKIP_ENV_PROMPT:-0}" == "1" ]]; then
-        [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
+        tc_report_apply_environment "${TC_REPORT_ENVIRONMENT:-${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}}"
         return 0
     fi
-    local _default="${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
-    local _in=""
-    local _prompt="📊 TC 리포트: 테스트 수행 환경을 입력하세요. (예: 개발망, 운영망 / Enter=${_default} / q=취소): "
+
+    local _default _choices=() _def_idx=1 _in="" _use_tty=0 i n
+    _default="$(tc_report_normalize_environment "${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}")"
+    mapfile -t _choices < <(tc_report_environment_canonical_list)
+    for i in "${!_choices[@]}"; do
+        if [[ "${_choices[$i]}" == "$_default" ]]; then
+            _def_idx="$((i + 1))"
+            break
+        fi
+    done
+
     unset _CB_PASS_BATCH_CONTINUOUS _CB_POLL_EMITTED_REACHED 2>/dev/null || true
+
     if tc_report__tty_usable; then
-        # tee stdout과 분리 — 프롬프트·입력을 같은 줄에 유지
-        unset TC_REPORT_ENVIRONMENT
-        printf '\n%s' "$_prompt" >/dev/tty 2>/dev/null || true
-        IFS= read -r _in </dev/tty 2>/dev/null || _in=""
+        _use_tty=1
     elif [[ -t 0 ]]; then
-        unset TC_REPORT_ENVIRONMENT
-        echo ""
-        read -rp "$_prompt" _in || _in=""
+        _use_tty=0
     else
-        [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]] && return 0
-        export TC_REPORT_ENVIRONMENT="$_default"
+        if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+            tc_report_apply_environment "$TC_REPORT_ENVIRONMENT"
+        else
+            tc_report_apply_environment "$_default"
+        fi
         return 0
     fi
-    if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
-        echo ""
-        echo "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
-        echo ""
-        unset TC_REPORT_ENVIRONMENT
-        return 2
-    fi
-    export TC_REPORT_ENVIRONMENT="${_in:-$_default}"
+
+    unset TC_REPORT_ENVIRONMENT
+
+    _tc_report__env_raw() {
+        if [[ "$_use_tty" -eq 1 ]]; then
+            printf '%b' "$1" >/dev/tty 2>/dev/null || printf '%b' "$1"
+        else
+            printf '%b' "$1"
+        fi
+    }
+
+    _tc_report__env_emit() {
+        _tc_report__env_raw "$1\n"
+    }
+
+    # Enter 뒤 커서가 다음 줄에 있을 때, 바로 위 N줄을 지운다 (목록 재출력 없음)
+    _tc_report__env_erase_lines() {
+        local _n="${1:-1}" _i
+        for ((_i = 0; _i < _n; _i++)); do
+            _tc_report__env_raw '\033[1A\033[2K'
+        done
+    }
+
+    _tc_report__env_read() {
+        local _prompt="$1"
+        _tc_report__env_raw "$_prompt"
+        if [[ "$_use_tty" -eq 1 ]]; then
+            IFS= read -r _in </dev/tty 2>/dev/null || _in=""
+        else
+            IFS= read -r _in || _in=""
+        fi
+        _in="${_in#"${_in%%[![:space:]]*}"}"
+        _in="${_in%"${_in##*[![:space:]]}"}"
+        _in="${_in//$'\r'/}"
+    }
+
+    local _custom_n=$((${#_choices[@]} + 1))
+    _tc_report__env_emit ""
+    _tc_report__env_emit "📊 TC 리포트: 테스트 수행 환경을 선택하세요."
+    _tc_report__env_emit ""
+    for i in "${!_choices[@]}"; do
+        n="$((i + 1))"
+        if [[ "$n" == "$_def_idx" ]]; then
+            _tc_report__env_emit "  ${CYAN:-}[${n}]${NC:-} ${_choices[$i]}  (Enter=기본)"
+        else
+            _tc_report__env_emit "  ${CYAN:-}[${n}]${NC:-} ${_choices[$i]}"
+        fi
+    done
+    _tc_report__env_emit "  ${CYAN:-}[${_custom_n}]${NC:-} 사용자 입력"
+    _tc_report__env_emit ""
+    _tc_report__env_emit "  ${CYAN:-}[q]${NC:-} 취소"
+    _tc_report__env_emit ""
+
+    while true; do
+        _tc_report__env_read "Select > "
+
+        if [[ -z "$_in" ]]; then
+            tc_report_apply_environment "$_default"
+            return 0
+        fi
+        if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
+            _tc_report__env_emit ""
+            _tc_report__env_emit "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
+            _tc_report__env_emit ""
+            unset TC_REPORT_ENVIRONMENT
+            return 2
+        fi
+        if [[ "$_in" == "$_custom_n" ]]; then
+            _tc_report__env_read "\n  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
+            if [[ -z "$_in" ]]; then
+                # Select > 7 줄 + 사용자 입력 줄 제거 → 원래 목록 + Select >
+                _tc_report__env_erase_lines 2
+                continue
+            fi
+            if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
+                _tc_report__env_emit ""
+                _tc_report__env_emit "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
+                _tc_report__env_emit ""
+                unset TC_REPORT_ENVIRONMENT
+                return 2
+            fi
+            tc_report_apply_environment "$_in"
+            return 0
+        fi
+        if [[ "$_in" =~ ^[0-9]+$ ]] && (( _in >= 1 && _in <= ${#_choices[@]} )); then
+            tc_report_apply_environment "${_choices[$((_in - 1))]}"
+            return 0
+        fi
+        _tc_report__env_emit "${YELLOW:-}⚠️  1-${_custom_n} 번호, Enter(기본), q(취소)만 입력해 주세요.${NC:-}"
+        sleep 1
+        _tc_report__env_erase_lines 2
+    done
 }
 
 tc_report__repo_root() {
@@ -148,7 +243,7 @@ tc_report_append_raw() {
     tc_id=$(tc_report__sanitize_field "$2")
     at_id=$(tc_report__sanitize_field "$3")
     tc_name=$(tc_report__sanitize_field "$4")
-    env_name=$(tc_report__sanitize_field "${TC_REPORT_ENVIRONMENT:-내부망}")
+    env_name=$(tc_report__sanitize_field "$(tc_report_normalize_environment "${TC_REPORT_ENVIRONMENT:-내부망}")")
     res=$(tc_report__sanitize_field "$5")
     note=$(tc_report__sanitize_field "$6")
 

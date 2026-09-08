@@ -199,7 +199,11 @@ _viola_batch_create_cleanup() {
 viola_batch_prompt_tc_environment_once() {
 	[[ -n "${VIOLA_BATCH_TC_ENV_DONE:-}" ]] && return 0
 	if [[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
-		export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+		if declare -F tc_report_apply_environment >/dev/null 2>&1; then
+			tc_report_apply_environment "$VIOLA_TC_REPORT_ENVIRONMENT"
+		else
+			export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+		fi
 		export TC_REPORT_SKIP_ENV_PROMPT=1
 		export VIOLA_BATCH_TC_ENV_DONE=1
 		echo -e "${CYAN:-}   (create TC 리포트 망 재사용: ${TC_REPORT_ENVIRONMENT})${NC:-}"

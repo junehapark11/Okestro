@@ -5,31 +5,33 @@
 
 # create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통
 viola_tc_report_prompt_run_network() {
-    export TC_REPORT_ENVIRONMENT_DEFAULT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
+    export TC_REPORT_ENVIRONMENT_DEFAULT="$(tc_report_normalize_environment "${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}")"
     tc_report_prompt_environment || return $?
 }
 
-# Biz post: create 가 ids.env 에 저장한 망 우선, 없을 때만 Biz 에서 post 망 프롬프트
+# Biz post: create 가 ids.env 에 저장한 망 우선, 없을 때만 Biz 에서 post 망 선택
 viola_tc_report_prompt_run_network_post() {
     if [[ "${TC_REPORT_SKIP_ENV_PROMPT:-0}" == "1" ]]; then
-        [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}"
+        tc_report_apply_environment "${TC_REPORT_ENVIRONMENT:-${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}}"
         return 0
     fi
     if [[ "${TC_REPORT_POST_ENV_FROM_CLI:-0}" == "1" ]]; then
+        tc_report_apply_environment "${TC_REPORT_ENVIRONMENT:-내부망}"
         return 0
     fi
     # scenario_N_create 가 sN_id.env 에 저장한 VIOLA_TC_REPORT_ENVIRONMENT
     if [[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]]; then
-        export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
+        tc_report_apply_environment "$VIOLA_TC_REPORT_ENVIRONMENT"
         return 0
     fi
     if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
+        tc_report_apply_environment "$TC_REPORT_ENVIRONMENT"
         return 0
     fi
-    # create 망 없음 — Biz 에서 post 망 입력 (📊 TC 리포트: 테스트 수행 환경...)
+    # create 망 없음 — Biz 에서 post 망 선택
     export TC_REPORT_ENVIRONMENT_DEFAULT="내부망"
     tc_report_prompt_environment || return $?
-    [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="내부망"
+    [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && tc_report_apply_environment "내부망"
 }
 
 # create 종료 후 ids.env 에 TSV·run_dir·environment 기록 ($2=ids.env 경로, 생략 시 PROJECT_ROOT/config/ids/ids.env)
@@ -60,7 +62,7 @@ viola_tc_report__write_ids_env() {
             scenario_abn) echo "export VIOLA_ABN_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
         esac
         echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
-        echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "${TC_REPORT_ENVIRONMENT:-내부망}")"
+        echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "$(tc_report_normalize_environment "${TC_REPORT_ENVIRONMENT:-내부망}")")"
     } >>"$ids_file"
 }
 
