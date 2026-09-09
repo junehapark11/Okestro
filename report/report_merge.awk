@@ -234,15 +234,17 @@ mode == "environment" {
 mode == "passfail" {
     pass = 0
     fail = 0
+    skip = 0
     while ((line = read_csv_record(FILENAME)) != "") {
         if (is_header_row(line)) continue
         if (!parse_csv_row(line, f)) continue
         pad_csv_fields(f)
         if (f[7] == "PASS") pass++
         else if (f[7] == "FAIL") fail++
+        else if (f[7] == "SKIP" || f[7] == "BLOCK") skip++
     }
     close(FILENAME)
-    printf "%d %d", pass, fail
+    printf "%d %d %d", pass, fail, skip
     exit
 }
 

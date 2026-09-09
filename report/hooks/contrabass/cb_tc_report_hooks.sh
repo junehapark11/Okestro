@@ -1,6 +1,6 @@
 #!/bin/bash
 # Contrabass try_step ↔ tc_report.sh 연동 (begin/finish/hook).
-# CSV: report/product-result/contrabass/<시나리오키>/<run_id>/ · 끄기: TC_REPORT_DISABLE=1
+# CSV: report/runs/contrabass/<시나리오키>/<run_id>/ · 끄기: TC_REPORT_DISABLE=1
 
 [[ "${CB_TC_REPORT_HOOKS_LOADED:-}" == "true" ]] && return 0
 CB_TC_REPORT_HOOKS_LOADED=true
@@ -10,7 +10,7 @@ cb_tc_report_repo_root() {
   (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
-# tc_report.sh · cb_tc_id_map.sh 를 한 번 로드
+# tc_report.sh · cb_tc_registry_lookup.sh 를 한 번 로드
 _cb_tc_report_source_lib() {
   local root tc_report_sh
   root="$(cb_tc_report_repo_root)" || return 1
@@ -21,7 +21,7 @@ _cb_tc_report_source_lib() {
   # shellcheck source=/dev/null
   source "$tc_report_sh" || return 1
   # shellcheck source=/dev/null
-  source "$(dirname "${BASH_SOURCE[0]}")/cb_tc_id_map.sh" || return 1
+  source "$(dirname "${BASH_SOURCE[0]}")/cb_tc_registry_lookup.sh" || return 1
   return 0
 }
 

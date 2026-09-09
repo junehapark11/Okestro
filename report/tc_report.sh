@@ -96,7 +96,7 @@ tc_report_prompt_environment() {
             _tc_report__env_emit "  ${CYAN:-}[${n}]${NC:-} ${_choices[$i]}"
         fi
     done
-    _tc_report__env_emit "  ${CYAN:-}[${_custom_n}]${NC:-} 사용자 입력"
+    _tc_report__env_emit "  ${CYAN:-}[${_custom_n}]${NC:-} 직접 입력"
     _tc_report__env_emit ""
     _tc_report__env_emit "  ${CYAN:-}[q]${NC:-} 취소"
     _tc_report__env_emit ""
@@ -116,21 +116,36 @@ tc_report_prompt_environment() {
             return 2
         fi
         if [[ "$_in" == "$_custom_n" ]]; then
-            _tc_report__env_read "\n  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
-            if [[ -z "$_in" ]]; then
-                # Select > 7 줄 + 사용자 입력 줄 제거 → 원래 목록 + Select >
-                _tc_report__env_erase_lines 2
-                continue
-            fi
-            if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
-                _tc_report__env_emit ""
-                _tc_report__env_emit "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
-                _tc_report__env_emit ""
-                unset TC_REPORT_ENVIRONMENT
-                return 2
-            fi
-            tc_report_apply_environment "$_in"
-            return 0
+            local _custom_first=1
+            while true; do
+                if [[ "$_custom_first" -eq 1 ]]; then
+                    _tc_report__env_read "\n  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
+                    _custom_first=0
+                else
+                    _tc_report__env_read "  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
+                fi
+                if [[ -z "$_in" ]]; then
+                    # Select > 7 줄 + 직접 입력 줄 제거 → 원래 목록 + Select >
+                    _tc_report__env_erase_lines 2
+                    break
+                fi
+                if [[ "$_in" == "q" || "$_in" == "Q" ]]; then
+                    _tc_report__env_emit ""
+                    _tc_report__env_emit "↩️  TC 리포트 입력을 취소했습니다. 시나리오 선택으로 돌아갑니다."
+                    _tc_report__env_emit ""
+                    unset TC_REPORT_ENVIRONMENT
+                    return 2
+                fi
+                if ! tc_report_environment_is_filename_safe "$_in"; then
+                    _tc_report__env_emit "${YELLOW:-}⚠️  파일명에 사용할 수 없는 문자입니다. (/ \\ : * ? \" < > | · 제어문자 불가, 최대 64자)${NC:-}"
+                    sleep 1
+                    _tc_report__env_erase_lines 2
+                    continue
+                fi
+                tc_report_apply_environment "$_in"
+                return 0
+            done
+            continue
         fi
         if [[ "$_in" =~ ^[0-9]+$ ]] && (( _in >= 1 && _in <= ${#_choices[@]} )); then
             tc_report_apply_environment "${_choices[$((_in - 1))]}"
@@ -203,7 +218,7 @@ tc_report_init() {
         return 1
     }
 
-    local base="${TC_REPORT_BASE_DIR:-$root/report/product-result/${TC_REPORT_PRODUCT}}"
+    local base="${TC_REPORT_BASE_DIR:-$root/report/runs/${TC_REPORT_PRODUCT}}"
     if [[ "${TC_REPORT_REUSE_RUN_DIR:-0}" == "1" && -n "${TC_REPORT_RUN_DIR:-}" && -d "${TC_REPORT_RUN_DIR}" ]]; then
         :
     else

@@ -546,7 +546,7 @@ pipeline_rsync_tc_report_leaf_from_biz() {
 	_pl_rsync_tc_report_leaf from_biz "$@"
 }
 
-# TC 리포트 전체 트리 Biz→Deploy rsync (remote_reports=.../report/product-result/viola)
+# TC 리포트 전체 트리 Biz→Deploy rsync (remote_reports=.../report/runs/viola)
 pipeline_rsync_tc_report_all_from_biz() {
 	local local_base="$1" remote_reports="$2"
 	_pl_rsync_setup
@@ -565,7 +565,7 @@ pipeline_tc_report_folder_prefix_for_scenario() {
 	esac
 }
 
-# report/product-result/viola 하위 TC run leaf 목록 수집
+# report/runs/viola 하위 TC run leaf 목록 수집
 _pl_tc_report_collect_leaf_dirs() {
 	local base="$1"
 	local -n _out_ref="$2"
@@ -614,7 +614,7 @@ pipeline_prompt_select_tc_report_folder() {
 	local i sel _n
 
 	repo_root="$(cd "$viola_root/../.." && pwd)" || return 1
-	base="$repo_root/report/product-result/viola"
+	base="$repo_root/report/runs/viola"
 	mkdir -p "$base" 2>/dev/null || true
 
 	if [[ ! -t 0 ]]; then

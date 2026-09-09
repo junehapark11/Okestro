@@ -4,7 +4,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VL_ROOT="$REPO_ROOT/products/viola"
 
 if [[ ! -f "$VL_ROOT/config/env.sh" ]]; then
@@ -58,8 +58,8 @@ _resolve_biz_repo_root() {
 }
 
 BIZ_REPO="$(_resolve_biz_repo_root)" || exit 1
-REMOTE_REPORTS="${BIZ_REPO}/report/product-result/viola"
-LOCAL_BASE="${TC_REPORT_PULL_LOCAL:-$REPO_ROOT/report/product-result/viola}"
+REMOTE_REPORTS="${BIZ_REPO}/report/runs/viola"
+LOCAL_BASE="${TC_REPORT_PULL_LOCAL:-$REPO_ROOT/report/runs/viola}"
 
 mkdir -p "$LOCAL_BASE"
 

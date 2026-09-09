@@ -9,7 +9,7 @@ ceph_tc_report_repo_root() {
   (cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 }
 
-# tc_report.sh · ceph_tc_id_map.sh 를 한 번 로드 (제품=ceph)
+# tc_report.sh · ceph_tc_registry_lookup.sh 를 한 번 로드 (제품=ceph)
 _ceph_tc_report_source_lib() {
   local root tc_report_sh
   root="$(ceph_tc_report_repo_root)" || return 1
@@ -20,7 +20,7 @@ _ceph_tc_report_source_lib() {
   # shellcheck source=/dev/null
   source "$tc_report_sh" || return 1
   # shellcheck source=/dev/null
-  source "$(dirname "${BASH_SOURCE[0]}")/ceph_tc_id_map.sh" || return 1
+  source "$(dirname "${BASH_SOURCE[0]}")/ceph_tc_registry_lookup.sh" || return 1
   return 0
 }
 

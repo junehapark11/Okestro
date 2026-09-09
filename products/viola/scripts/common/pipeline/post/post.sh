@@ -107,7 +107,7 @@ _post_pull_tc_from_biz() {
 	declare -f pipeline_biz_ssh_ensure_session_for_work >/dev/null 2>&1 \
 		&& pipeline_biz_ssh_ensure_session_for_work || true
 
-	_post_print_biz_deploy_sync "report/product-result/viola/${tc_leaf}"
+	_post_print_biz_deploy_sync "report/runs/viola/${tc_leaf}"
 	if command -v rsync >/dev/null 2>&1 \
 		&& pipeline_rsync_tc_report_leaf_from_biz "$local_reports" "$tc_leaf" "$remote_reports"; then
 		rc=0
@@ -151,8 +151,8 @@ pipeline_step_post_script() {
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
 	fi
-	remote_reports="${biz_au}/report/product-result/viola"
-	local_reports="$(cd "$root/../.." && pwd)/report/product-result/viola"
+	remote_reports="${biz_au}/report/runs/viola"
+	local_reports="$(cd "$root/../.." && pwd)/report/runs/viola"
 
 	_pipeline_ui_section "Deploy → Biz 파일 동기화"
 	echo "   리소스 ID 파일"

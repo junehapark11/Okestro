@@ -148,7 +148,7 @@ pipeline_biz_scp_deploy_ids_env() {
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
 	fi
-	remote_reports="${remote_au}/report/product-result/viola"
+	remote_reports="${remote_au}/report/runs/viola"
 
 	tmp_ids="$(mktemp "${TMPDIR:-/tmp}/viola-ids.env.XXXXXX")" || return 1
 	# shellcheck disable=SC2064

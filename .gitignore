@@ -28,8 +28,10 @@ config/ids/
 *.zip
 
 #*.tar.gz
-report/product-result/*
-report/python/lib/*
+report/runs/*
+!report/runs/.gitkeep
+report/output/*
+!report/output/.gitkeep
 
 # 에디터·IDE 로컬 설정
 .editorconfig

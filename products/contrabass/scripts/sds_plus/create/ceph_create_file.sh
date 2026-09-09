@@ -15,7 +15,7 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
   source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 fi
 
-CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/product-script/ceph}"
+CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/hooks/ceph}"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 

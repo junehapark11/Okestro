@@ -219,7 +219,7 @@ viola_batch_prompt_tc_environment_once() {
 		echo -e "${YELLOW:-}⚠️ tc_report_prompt_environment 없음 — TC_REPORT_ENVIRONMENT=내부망${NC:-}"
 		export TC_REPORT_ENVIRONMENT="${TC_REPORT_ENVIRONMENT:-내부망}"
 	else
-		export TC_REPORT_ENVIRONMENT_DEFAULT="${VIOLA_TC_REPORT_ENVIRONMENT:-${TC_REPORT_ENVIRONMENT:-내부망}}"
+		export TC_REPORT_ENVIRONMENT_DEFAULT="내부망"
 		tc_report_prompt_environment || return $?
 		export VIOLA_TC_REPORT_ENVIRONMENT="${TC_REPORT_ENVIRONMENT}"
 	fi
@@ -307,7 +307,7 @@ viola_batch_tc_leaf_from_run_dir() {
 	[[ -n "$rd" ]] || return 1
 	local repo_root scen_key run_id parent base
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
-	base="${repo_root}/report/product-result/viola"
+	base="${repo_root}/report/runs/viola"
 	rd="${rd%/}"
 	case "$rd" in
 		"$base"/*/*)
@@ -399,7 +399,7 @@ viola_batch_select_tc_leaf_for_post() {
 
 	scen_key="$(viola_batch_scenario_key "$scen")"
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
-	base="${repo_root}/report/product-result/viola"
+	base="${repo_root}/report/runs/viola"
 
 	ids_leaf="$(viola_batch_tc_leaf_from_ids_snapshot "$scen" 2>/dev/null || true)"
 	if [[ -z "$ids_leaf" ]]; then
@@ -422,7 +422,7 @@ viola_batch_select_tc_leaf_for_post() {
 	shopt -u nullglob
 
 	if [[ ${#dirs[@]} -eq 0 ]]; then
-		echo -e "   ${YELLOW:-}ℹ️ post SKIP — TC run 폴더 없음 (report/product-result/viola/${scen_key}, ids: ${ids_leaf})${NC:-}" >&2
+		echo -e "   ${YELLOW:-}ℹ️ post SKIP — TC run 폴더 없음 (report/runs/viola/${scen_key}, ids: ${ids_leaf})${NC:-}" >&2
 		return 1
 	fi
 

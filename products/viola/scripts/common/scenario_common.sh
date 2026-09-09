@@ -19,9 +19,9 @@ if [[ -n "${LIB_ROOT:-}" && -f "$(dirname "$LIB_ROOT")/report/tc_report.sh" ]]; 
     source "$(dirname "$LIB_ROOT")/report/tc_report.sh"
 fi
 # shellcheck source=/dev/null
-source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/product-script/viola/viola_tc_id_map.sh"
+source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/hooks/viola/viola_tc_registry_lookup.sh"
 # shellcheck source=/dev/null
-source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/product-script/viola/viola_tc_report_hooks.sh"
+source "$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)/report/hooks/viola/viola_tc_report_hooks.sh"
 
 record_step_result() {
     viola_tc_record_step_result_tc_report "$@"

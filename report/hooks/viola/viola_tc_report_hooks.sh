@@ -3,9 +3,9 @@
 # Viola 전 시나리오 — tc_report 연동
 # =============================================================================
 
-# create/API: ids.env VIOLA_TC_REPORT_ENVIRONMENT → Enter 기본값만, 프롬프트는 tc_report 공통
+# create/API: Enter 기본은 항상 내부망 (직전 ids.env 망은 기본값으로 쓰지 않음)
 viola_tc_report_prompt_run_network() {
-    export TC_REPORT_ENVIRONMENT_DEFAULT="$(tc_report_normalize_environment "${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}")"
+    export TC_REPORT_ENVIRONMENT_DEFAULT="내부망"
     tc_report_prompt_environment || return $?
 }
 
@@ -34,10 +34,17 @@ viola_tc_report_prompt_run_network_post() {
     [[ -z "${TC_REPORT_ENVIRONMENT:-}" ]] && tc_report_apply_environment "내부망"
 }
 
+# UTF-8 안전 셸 인용 — printf %q 는 일부 환경에서 한글을 $'\octal' 혼합으로 깨뜨림
+_viola_tc_report_shell_quote() {
+    local s="${1-}"
+    printf "'%s'" "${s//\'/\'\\\'\'}"
+}
+
 # create 종료 후 ids.env 에 TSV·run_dir·environment 기록 ($2=ids.env 경로, 생략 시 PROJECT_ROOT/config/ids/ids.env)
 viola_tc_report__write_ids_env() {
     local scenario_key="${1:-unknown}"
     local ids_file="${2:-}"
+    local env_norm
     [[ -n "${TC_REPORT_RAW_TSV:-}" ]] || return 0
     if [[ -z "$ids_file" && -n "${PROJECT_ROOT:-}" ]]; then
         if declare -f viola_ids_file >/dev/null 2>&1; then
@@ -47,6 +54,7 @@ viola_tc_report__write_ids_env() {
         fi
     fi
     [[ -n "$ids_file" ]] || return 0
+    env_norm="$(tc_report_normalize_environment "${TC_REPORT_ENVIRONMENT:-내부망}")"
     {
         echo "export VIOLA_TC_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\""
         case "$scenario_key" in
@@ -62,7 +70,7 @@ viola_tc_report__write_ids_env() {
             scenario_abn) echo "export VIOLA_ABN_REPORT_RAW_TSV=\"$TC_REPORT_RAW_TSV\"" ;;
         esac
         echo "export TC_REPORT_RUN_DIR=\"$TC_REPORT_RUN_DIR\""
-        echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(printf '%q' "$(tc_report_normalize_environment "${TC_REPORT_ENVIRONMENT:-내부망}")")"
+        echo "export VIOLA_TC_REPORT_ENVIRONMENT=$(_viola_tc_report_shell_quote "$env_norm")"
     } >>"$ids_file"
 }
 
@@ -276,7 +284,7 @@ viola_tc_report_ensure_writable_raw_tsv() {
     fi
     [[ -z "$repo_root" || ! -d "$repo_root" ]] && return 0
 
-    local base="${TC_REPORT_BASE_DIR:-$repo_root/report/product-result/${TC_REPORT_PRODUCT:-viola}}"
+    local base="${TC_REPORT_BASE_DIR:-$repo_root/report/runs/${TC_REPORT_PRODUCT:-viola}}"
     local tsv="${TC_REPORT_RAW_TSV:-}"
     if [[ -n "$tsv" && -f "$tsv" ]]; then
         if [[ -w "$tsv" ]] || [[ -w "$(dirname "$tsv")" ]]; then

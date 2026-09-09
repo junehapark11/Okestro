@@ -139,9 +139,9 @@ biz_common_source_tc_report_stack() {
   # shellcheck source=/dev/null
   source "$_repo_root/report/tc_report.sh" 2>/dev/null || true
   # shellcheck source=/dev/null
-  source "$_repo_root/report/product-script/viola/viola_tc_id_map.sh" 2>/dev/null || true
+  source "$_repo_root/report/hooks/viola/viola_tc_registry_lookup.sh" 2>/dev/null || true
   # shellcheck source=/dev/null
-  source "$_repo_root/report/product-script/viola/viola_tc_report_hooks.sh" 2>/dev/null || true
+  source "$_repo_root/report/hooks/viola/viola_tc_report_hooks.sh" 2>/dev/null || true
   declare -F viola_tc_report_apply_pinned_run_dir_from_env >/dev/null 2>&1 && viola_tc_report_apply_pinned_run_dir_from_env
   if [[ "${TC_REPORT_DISABLE:-0}" != "1" ]] && declare -F viola_tc_report_prompt_run_network_post >/dev/null 2>&1; then
     viola_tc_report_prompt_run_network_post

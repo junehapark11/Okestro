@@ -175,13 +175,13 @@ _s3p_np_obs_response() {
 # NetworkPolicy 표 헤더 출력
 _s3p_np_print_table_header() {
   echo "  📄 통신 확인"
-  printf '     %-13s  %-11s  %-11s  %-19s\n' "Path" "Expected" "Actual" "Response"
-  printf '     %-13s  %-11s  %-11s  %-19s\n' "-------------" "-----------" "-----------" "-------------------"
+  printf '     %-11s  %-11s  %-11s  %-18s\n' "Path" "Expected" "Actual" "Response"
+  printf '     %-11s  %-11s  %-11s  %-18s\n' "-----------" "-----------" "-----------" "------------------"
 }
 
 # NetworkPolicy 표 행 출력
 _s3p_np_print_row() {
-  printf '     %-13s  %-11s  %-11s  %-19s\n' \
+  printf '     %-11s  %-11s  %-11s  %-18s\n' \
     "$1" "$2" "$(_s3p_np_obs_actual "${3:-}")" "$(_s3p_np_obs_response "${3:-}")"
 }
 
@@ -336,8 +336,8 @@ TITLE_C_TO_A=$(_s3p_curl_title "$POD_C" "http://${POD_A_IP}")
 
 _s3p_phase_header "$S03_STEP3_TITLE"
 _s3p_np_print_table_header
-_s3p_np_print_row "Pod C → B" "Allow" "$TITLE_C_TO_B"
-_s3p_np_print_row "Pod C → A" "Allow" "$TITLE_C_TO_A"
+_s3p_np_print_row "Pod C -> B" "Allow" "$TITLE_C_TO_B"
+_s3p_np_print_row "Pod C -> A" "Allow" "$TITLE_C_TO_A"
 echo ""
 
 if [[ "$TITLE_C_TO_B" == "$TITLE_EXPECT" && "$TITLE_C_TO_A" == "$TITLE_EXPECT" ]]; then
@@ -355,8 +355,8 @@ TITLE_A_TO_C=$(_s3p_curl_title "$POD_A" "http://${POD_C_IP}")
 
 _s3p_phase_header "$S03_STEP4_TITLE"
 _s3p_np_print_table_header
-_s3p_np_print_row "Pod A → B" "Allow" "$TITLE_A_TO_B"
-_s3p_np_print_row "Pod A → C" "Deny" "$TITLE_A_TO_C"
+_s3p_np_print_row "Pod A -> B" "Allow" "$TITLE_A_TO_B"
+_s3p_np_print_row "Pod A -> C" "Deny" "$TITLE_A_TO_C"
 echo ""
 
 if [[ "$TITLE_A_TO_B" == "$TITLE_EXPECT" && -z "$TITLE_A_TO_C" ]]; then
@@ -376,8 +376,8 @@ TITLE_B_TO_A=$(_s3p_curl_title "$POD_B" "http://${POD_A_IP}")
 
 _s3p_phase_header "$S03_STEP5_TITLE"
 _s3p_np_print_table_header
-_s3p_np_print_row "Pod B → C" "Allow" "$TITLE_B_TO_C"
-_s3p_np_print_row "Pod B → A" "Deny" "$TITLE_B_TO_A"
+_s3p_np_print_row "Pod B -> C" "Allow" "$TITLE_B_TO_C"
+_s3p_np_print_row "Pod B -> A" "Deny" "$TITLE_B_TO_A"
 echo ""
 
 if [[ "$TITLE_B_TO_C" == "$TITLE_EXPECT" && -z "$TITLE_B_TO_A" ]]; then

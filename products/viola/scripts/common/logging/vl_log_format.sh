@@ -9,17 +9,17 @@ _vl_log_ensure_tc_id_map() {
 	local _map="" _repo=""
 	if [[ -n "${PROJECT_ROOT:-}" ]]; then
 		_repo="$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)"
-		[[ -f "${_repo}/report/product-script/viola/viola_tc_id_map.sh" ]] && _map="${_repo}/report/product-script/viola/viola_tc_id_map.sh"
+		[[ -f "${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh" ]] && _map="${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh"
 	fi
 	if [[ -z "$_map" && -n "${LIB_ROOT:-}" ]]; then
 		_repo="$(dirname "$LIB_ROOT")"
-		[[ -f "${_repo}/report/product-script/viola/viola_tc_id_map.sh" ]] && _map="${_repo}/report/product-script/viola/viola_tc_id_map.sh"
+		[[ -f "${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh" ]] && _map="${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh"
 	fi
 	if [[ -z "$_map" ]]; then
 		local _here
 		_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 		_repo="$(cd "${_here}/../../../../.." 2>/dev/null && pwd)"
-		[[ -f "${_repo}/report/product-script/viola/viola_tc_id_map.sh" ]] && _map="${_repo}/report/product-script/viola/viola_tc_id_map.sh"
+		[[ -f "${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh" ]] && _map="${_repo}/report/hooks/viola/viola_tc_registry_lookup.sh"
 	fi
 	[[ -n "$_map" ]] || return 1
 	# shellcheck source=/dev/null

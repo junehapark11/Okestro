@@ -23,7 +23,7 @@ source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_storage_backend.inc.sh"
 
-CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/product-script/contrabass"
+CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/hooks/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 

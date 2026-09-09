@@ -69,7 +69,7 @@ s9_pin_tc_report_run_dir() {
   [[ -z "$pfx" ]] && return 1
   run_id="$(s9_tc_run_id_from_bqa_prefix "$pfx")" || return 1
   repo="$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)" || return 1
-  rd="$repo/report/product-result/viola/scenario_9/$run_id"
+  rd="$repo/report/runs/viola/scenario_9/$run_id"
   [[ -d "$rd" && -f "$rd/raw_steps_${run_id}.tsv" ]] || return 1
   export TC_REPORT_RUN_DIR="$rd"
   export TC_REPORT_RAW_TSV="$rd/raw_steps_${run_id}.tsv"
