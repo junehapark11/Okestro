@@ -483,7 +483,8 @@ rm__format_pass_fail_line() {
     fi
 }
 
-# 스캔 인덱스로 pick 기록 후 포맷 줄을 stdout
+# 스캔 인덱스로 pick 기록. 표시용 한 줄은 _RM_PICK_LINE 에 저장.
+# 주의: $(rm__assign_pick ...) 서브셸로 호출하면 pick 이 유실되므로 직접 호출할 것.
 rm__assign_pick() {
     local i="$1" scen="$2"
     local key run_part pick_env pick_key
@@ -494,8 +495,8 @@ rm__assign_pick() {
     _RM_PICKED_RUN["$pick_key"]="$run_part"
     _RM_PICKED_CSV["$pick_key"]="${_RM_CSV_PATHS[$i]}"
     _RM_PICKED_ENV["$pick_key"]="$pick_env"
-    rm__format_pass_fail_line "$run_part" \
-        "${_RM_PASS_COUNTS[$i]}" "${_RM_FAIL_COUNTS[$i]}" "${_RM_SKIP_COUNTS[$i]:-0}" "$pick_env"
+    _RM_PICK_LINE="$(rm__format_pass_fail_line "$run_part" \
+        "${_RM_PASS_COUNTS[$i]}" "${_RM_FAIL_COUNTS[$i]}" "${_RM_SKIP_COUNTS[$i]:-0}" "$pick_env")"
 }
 
 # 복수 선택: "1,2,3" / "1" → PARSE_IDXS (1-based, 중복 제거·선택 순서 유지)
@@ -1067,8 +1068,8 @@ rm__screen_pick_runs() {
             fi
 
             if (( run_count == 1 )); then
-                line="$(rm__assign_pick "${indices[0]}" "$scen")"
-                echo "  ✓ ${line}  (자동 선택)"
+                rm__assign_pick "${indices[0]}" "$scen"
+                echo "  ✓ ${_RM_PICK_LINE}  (자동 선택)"
                 echo ""
                 continue
             fi
@@ -1079,8 +1080,8 @@ rm__screen_pick_runs() {
                     echo "  → 이 시나리오 제외"
                     echo ""
                 else
-                    line="$(rm__assign_pick "${indices[$((_dec - 1))]}" "$scen")"
-                    echo "  ✓ ${line}"
+                    rm__assign_pick "${indices[$((_dec - 1))]}" "$scen"
+                    echo "  ✓ ${_RM_PICK_LINE}"
                     echo ""
                 fi
                 continue
@@ -1131,11 +1132,11 @@ rm__screen_pick_runs() {
                     break
                 fi
                 if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= run_count )); then
-                    line="$(rm__assign_pick "${indices[$((choice - 1))]}" "$scen")"
+                    rm__assign_pick "${indices[$((choice - 1))]}" "$scen"
                     _decided["$scen"]="$choice"
                     _decision_order+=("$scen")
                     echo ""
-                    echo "  ✓ ${line}"
+                    echo "  ✓ ${_RM_PICK_LINE}"
                     echo ""
                     break
                 fi
