@@ -1,5 +1,6 @@
 import {
   expect,
+  type BrowserContext,
   type Locator,
   type Page,
   type Request,
@@ -16,7 +17,10 @@ import {
 import { isSuccessfulReturnCode } from './support/api-response';
 import {
   IDS_KEYS,
+  requireIdsEnv,
   saveIdsEnv,
+  selectedImageName,
+  TEST_ENV,
 } from './support/env';
 
 export async function assertContrabassResponse(
@@ -854,6 +858,7 @@ export async function waitForTableStatus(
   name: string,
   expected: RegExp,
   timeout = 10 * 60_000,
+  intervals = [2_000, 5_000, 10_000, 15_000],
 ): Promise<string> {
   let rowText = '';
   await expect.poll(async () => {
@@ -864,8 +869,530 @@ export async function waitForTableStatus(
       throw new Error(`${name} entered an error state: ${rowText}`);
     }
     return rowText;
-  }, { timeout, intervals: [2_000, 5_000, 10_000, 15_000] }).toMatch(expected);
+  }, { timeout, intervals }).toMatch(expected);
   return rowText;
+}
+
+/** 테이블 행의 radio를 우선 선택하고, 없는 화면에서는 행 자체를 선택한다. */
+export async function selectTableRow(
+  row: Locator,
+): Promise<void> {
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  const radio = row.getByRole('radio').first();
+  if (await radio.count() > 0) {
+    await radio.check({ force: true });
+    await expect(radio).toBeChecked();
+    return;
+  }
+  await row.click();
+}
+
+/** 체크박스 행을 요청한 상태로 맞춘다. */
+export async function setTableRowChecked(
+  row: Locator,
+  checked: boolean,
+): Promise<void> {
+  const roleCheckbox = row.getByRole('checkbox').first();
+  const checkbox = await roleCheckbox.count() > 0
+    ? roleCheckbox
+    : row.locator('input[type="checkbox"]').first();
+  await expect(checkbox).toBeVisible({ timeout: 15_000 });
+  if (checked) {
+    await checkbox.check({ force: true });
+    await expect(checkbox).toBeChecked();
+  } else {
+    await checkbox.uncheck({ force: true });
+    await expect(checkbox).not.toBeChecked();
+  }
+}
+
+/** 가상 스크롤을 사용하는 Ant Select에서도 표시 이름으로 옵션을 선택한다. */
+export async function selectDropdownOption(
+  selector: Locator,
+  option: string | RegExp,
+): Promise<void> {
+  await expect(selector).toBeVisible({ timeout: 15_000 });
+  await selector.click();
+  const page = selector.page();
+  const dropdown = page.locator('.ant-select-dropdown:visible').last();
+  await expect(dropdown).toBeVisible({ timeout: 10_000 });
+  const holder = dropdown.locator('.rc-virtual-list-holder').first();
+
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const roleOption = dropdown.getByRole('option', { name: option }).first();
+    if (await roleOption.isVisible().catch(() => false)) {
+      await roleOption.click();
+      await expect(selector.locator('.ant-select-selection-item').first()).toHaveText(option);
+      return;
+    }
+
+    const fallbackOption = dropdown
+      .locator('.ant-select-item-option')
+      .filter({ hasText: option })
+      .first();
+    if (await fallbackOption.isVisible().catch(() => false)) {
+      await fallbackOption.click();
+      await expect(selector.locator('.ant-select-selection-item').first()).toHaveText(option);
+      return;
+    }
+    if (await holder.isVisible().catch(() => false)) {
+      await holder.evaluate((element: HTMLElement) => {
+        element.scrollTop = Math.min(
+          element.scrollTop + Math.max(element.clientHeight - 32, 32),
+          element.scrollHeight,
+        );
+      });
+    } else {
+      await page.keyboard.press('ArrowDown');
+    }
+    await page.waitForTimeout(100);
+  }
+
+  throw new Error(`드롭다운 옵션을 찾지 못했습니다: ${String(option)}`);
+}
+
+export async function openInstanceList(page: Page): Promise<void> {
+  await openContrabassList(page, '/contrabass/compute/instance');
+}
+
+export async function findInstanceRow(
+  page: Page,
+  instanceName: string,
+): Promise<Locator> {
+  await openInstanceList(page);
+  return findTableRow(page, instanceName);
+}
+
+export async function waitForInstanceStatus(
+  page: Page,
+  instanceName: string,
+  expected: RegExp,
+  timeout = 10 * 60_000,
+): Promise<string> {
+  return waitForTableStatus(
+    page,
+    '/contrabass/compute/instance',
+    instanceName,
+    expected,
+    timeout,
+    [30_000],
+  );
+}
+
+/** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
+export async function openInstanceWebConsole(
+  page: Page,
+  context: BrowserContext,
+  instanceName: string,
+): Promise<Page> {
+  const row = await findInstanceRow(page, instanceName);
+  await expect(row).toContainText(/ACTIVE|활성/i);
+  await openRowAction(page, row, /웹 콘솔/);
+
+  const roleDialog = page.getByRole('dialog').last();
+  const modal = await roleDialog.isVisible().catch(() => false)
+    ? roleDialog
+    : page.locator('.ant-modal:visible').last();
+  await expect(modal).toBeVisible({ timeout: 15_000 });
+
+  const popupPromise = context.waitForEvent('page', { timeout: 20_000 });
+  await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
+  const consolePage = await popupPromise;
+  await consolePage.waitForLoadState('domcontentloaded');
+
+  const advancedByRole = consolePage
+    .getByRole('button', { name: /고급|Advanced/ })
+    .first();
+  const advanced = await advancedByRole.isVisible().catch(() => false)
+    ? advancedByRole
+    : consolePage.locator('#details-button').first();
+  if (await advanced.isVisible().catch(() => false)) {
+    await advanced.click();
+
+    const proceedByText = consolePage
+      .getByText(/안전하지 않음|Proceed.*unsafe/i)
+      .first();
+    const proceed = await proceedByText.isVisible().catch(() => false)
+      ? proceedByText
+      : consolePage.locator('#proceed-link').first();
+    await expect(proceed).toBeVisible({ timeout: 10_000 });
+    await proceed.click();
+    await consolePage.waitForLoadState('domcontentloaded');
+  }
+
+  const connect = consolePage
+    .getByRole('button', { name: /연결|Connect/ })
+    .or(consolePage.locator('#noVNC_connect_button'))
+    .first();
+  await expect(connect).toBeVisible({ timeout: 30_000 });
+  await connect.evaluate((element: HTMLElement) => element.click());
+
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  // noVNC canvas는 게스트의 login 프롬프트보다 먼저 표시될 수 있다.
+  await consolePage.waitForTimeout(30_000);
+  await canvas.click({ force: true });
+  return consolePage;
+}
+
+/** noVNC 콘솔의 로그인 프롬프트에 게스트 계정 정보를 입력한다. */
+export async function loginGuestConsole(
+  consolePage: Page,
+  username: string,
+  password: string,
+): Promise<void> {
+  await consolePage.keyboard.press('Enter');
+  await consolePage.waitForTimeout(3_000);
+  await consolePage.keyboard.type(username, { delay: 100 });
+  await consolePage.keyboard.press('Enter');
+  await consolePage.waitForTimeout(2_000);
+  await consolePage.keyboard.type(password, { delay: 100 });
+  await consolePage.keyboard.press('Enter');
+  await consolePage.waitForTimeout(5_000);
+}
+
+/** 로그인된 noVNC 콘솔에서 명령을 차례로 실행한다. */
+export async function runGuestConsoleCommands(
+  consolePage: Page,
+  commands: readonly string[],
+): Promise<void> {
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await canvas.click({ force: true });
+  for (const command of commands) {
+    await typeGuestConsoleCommand(consolePage, command);
+    await consolePage.keyboard.press('Enter');
+    await consolePage.waitForTimeout(1_500);
+  }
+  await consolePage.waitForTimeout(3_000);
+}
+
+const SHIFTED_CONSOLE_KEYS: Readonly<Record<string, string>> = {
+  '!': 'Shift+Digit1',
+  '@': 'Shift+Digit2',
+  '#': 'Shift+Digit3',
+  '$': 'Shift+Digit4',
+  '%': 'Shift+Digit5',
+  '^': 'Shift+Digit6',
+  '&': 'Shift+Digit7',
+  '*': 'Shift+Digit8',
+  '(': 'Shift+Digit9',
+  ')': 'Shift+Digit0',
+  '_': 'Shift+Minus',
+  '+': 'Shift+Equal',
+  '{': 'Shift+BracketLeft',
+  '}': 'Shift+BracketRight',
+  '|': 'Shift+Backslash',
+  ':': 'Shift+Semicolon',
+  '"': 'Shift+Quote',
+  '<': 'Shift+Comma',
+  '>': 'Shift+Period',
+  '?': 'Shift+Slash',
+  '~': 'Shift+Backquote',
+};
+
+async function typeGuestConsoleCommand(
+  consolePage: Page,
+  command: string,
+): Promise<void> {
+  for (const character of command) {
+    const shiftedKey = SHIFTED_CONSOLE_KEYS[character];
+    if (shiftedKey) {
+      await consolePage.keyboard.press(shiftedKey);
+    } else {
+      await consolePage.keyboard.type(character);
+    }
+  }
+}
+
+type ContrabassIdsKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
+
+export type NovaInstanceCreateOptions = {
+  role: 'DHCP' | 'STATIC' | 'NONSTOP';
+  name: string;
+  idsKey: ContrabassIdsKey;
+  flavorName: string;
+  networkName: string;
+  subnetName?: string;
+  fixedIp?: string;
+  enableSnapshotSchedule?: boolean;
+  enableNonstop?: boolean;
+  toggleKeypairName?: string;
+  verifySecurityGuide?: boolean;
+};
+
+function novaFormItem(root: Page | Locator, label: string | RegExp): Locator {
+  return root
+    .locator('.form-item > .item-label')
+    .filter({ hasText: label })
+    .first()
+    .locator('..');
+}
+
+function novaNumberInputByLabel(
+  root: Page | Locator,
+  label: string | RegExp,
+): Locator {
+  const formItem = novaFormItem(root, label);
+  return formItem
+    .getByRole('spinbutton')
+    .or(formItem.locator('.ant-input-number-input'))
+    .first();
+}
+
+async function nextNovaCreateStep(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: '다음', exact: true });
+  await expect(button).toBeVisible({ timeout: 15_000 });
+  await expect(button).toBeEnabled();
+  await button.click();
+}
+
+async function setNovaCheckboxByText(
+  root: Page | Locator,
+  label: string | RegExp,
+  checked: boolean,
+): Promise<void> {
+  const roleCheckbox = root.getByRole('checkbox', { name: label }).first();
+  const control = await roleCheckbox.count() > 0
+    ? roleCheckbox
+    : root.getByLabel(label).first();
+  await expect(control).toBeVisible({ timeout: 15_000 });
+  if (checked) {
+    await control.check();
+    await expect(control).toBeChecked();
+  } else {
+    await control.uncheck();
+    await expect(control).not.toBeChecked();
+  }
+}
+
+async function setNovaSwitchByText(
+  page: Page,
+  label: string | RegExp,
+  enabled: boolean,
+): Promise<void> {
+  const direct = page.getByRole('switch', { name: label }).first();
+  const control = await direct.isVisible().catch(() => false)
+    ? direct
+    : novaFormItem(page, label).getByRole('switch').first();
+  await expect(control).toBeVisible({ timeout: 15_000 });
+  const current = await control.getAttribute('aria-checked') === 'true';
+  if (current !== enabled) await control.click();
+}
+
+async function selectNovaNamedRow(root: Page | Locator, name: string): Promise<void> {
+  await selectTableRow(root.locator('tbody tr').filter({ hasText: name }).first());
+}
+
+async function configureNovaImageAndFlavor(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+): Promise<void> {
+  const imageName = selectedImageName();
+  const sourceSearch = page.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await expect(sourceSearch).toBeVisible({ timeout: 15_000 });
+  await sourceSearch.fill(imageName);
+  await sourceSearch.press('Enter');
+  await selectNovaNamedRow(page, imageName);
+
+  const volumeSize = novaNumberInputByLabel(page, /볼륨 크기/);
+  await expect(volumeSize).toBeVisible({ timeout: 15_000 });
+  await volumeSize.fill('12');
+  await volumeSize.press('Tab');
+  await setNovaCheckboxByText(page, /인스턴스와 일괄 삭제/, true);
+
+  const flavor = novaFormItem(page, /인스턴스 유형/);
+  const flavorSearch = flavor.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await expect(flavorSearch).toBeVisible({ timeout: 15_000 });
+  await flavorSearch.fill(options.flavorName);
+  await flavorSearch.press('Enter');
+  await selectNovaNamedRow(flavor, options.flavorName);
+
+  await setNovaSwitchByText(
+    page,
+    /무중단 인스턴스 유형 변경 허용/,
+    Boolean(options.enableNonstop),
+  );
+  if (options.enableNonstop) {
+    for (const label of [/최대 가상 CPU/, /최대 가상 메모리/]) {
+      const input = novaNumberInputByLabel(page, label);
+      await expect(input).toBeVisible({ timeout: 10_000 });
+      await input.fill('16');
+      await input.press('Tab');
+      await expect(input).toHaveValue('16');
+    }
+  }
+}
+
+async function configureNovaNetwork(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+): Promise<void> {
+  const addIp = page.getByRole('button', { name: /고정 IP 추가/ }).first();
+  await expect(addIp).toBeVisible({ timeout: 15_000 });
+  await addIp.click();
+  const roleDialog = page.getByRole('dialog').last();
+  const modal = await roleDialog.isVisible().catch(() => false)
+    ? roleDialog
+    : page.locator('.ant-modal:visible').last();
+  await expect(modal).toBeVisible({ timeout: 15_000 });
+
+  if (!options.subnetName) {
+    const automaticAllocation = modal.getByRole('radio', {
+      name: /세그먼트 내 자동 할당/,
+    }).first();
+    await expect(automaticAllocation).toBeVisible({ timeout: 10_000 });
+    await automaticAllocation.check();
+    await expect(automaticAllocation).toBeChecked();
+    const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+    await search.fill(options.networkName);
+    await search.press('Enter');
+    await selectNovaNamedRow(modal, options.networkName);
+    await modal.getByRole('button', { name: '추가', exact: true }).click();
+    await expect(modal).toBeHidden({ timeout: 30_000 });
+    return;
+  }
+
+  if (!options.fixedIp) {
+    throw new Error('서브넷 내 수동 할당에는 fixedIp가 필요합니다.');
+  }
+  const manualAllocation = modal.getByRole('radio', {
+    name: /서브넷 내 수동 할당/,
+  }).first();
+  await expect(manualAllocation).toBeVisible({ timeout: 10_000 });
+  await manualAllocation.check();
+  await expect(manualAllocation).toBeChecked();
+  const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await search.fill(options.networkName);
+  await search.press('Enter');
+  await selectNovaNamedRow(modal, options.networkName);
+  await modal.getByRole('button', { name: '다음', exact: true }).click();
+  await selectNovaNamedRow(modal, options.subnetName);
+  await modal.getByRole('button', { name: '다음', exact: true }).click();
+
+  const ip = modal.getByLabel(/IP|주소/).first()
+    .or(modal.getByPlaceholder(/IP|주소/).first());
+  await expect(ip).toBeVisible({ timeout: 10_000 });
+  await ip.fill(options.fixedIp);
+  await modal.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(modal).toBeHidden({ timeout: 30_000 });
+}
+
+async function configureNovaSecurity(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+): Promise<void> {
+  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
+  const securityGroup = novaFormItem(page, /보안 그룹/);
+  const defaultRow = securityGroup.locator('tbody tr')
+    .filter({ hasText: /^default/i })
+    .first();
+  if (await defaultRow.isVisible().catch(() => false)) {
+    await setTableRowChecked(defaultRow, false);
+  }
+
+  const securityGroupSearch = securityGroup
+    .getByPlaceholder(/항목 이름|Please enter|입력/)
+    .first();
+  await expect(securityGroupSearch).toBeVisible({ timeout: 15_000 });
+  await securityGroupSearch.fill(securityGroupName);
+  await securityGroupSearch.press('Enter');
+  await setTableRowChecked(
+    securityGroup.locator('tbody tr').filter({ hasText: securityGroupName }).first(),
+    true,
+  );
+
+  if (options.verifySecurityGuide) {
+    await expect(page.getByText(
+      /인스턴스에 설정한 보안\s*그룹보다 포트에 지정한 보안\s*그룹이 우선으로 적용됩니다/,
+    ).first()).toBeVisible();
+  }
+
+  if (options.toggleKeypairName) {
+    const keypairRow = page.locator('tbody tr')
+      .filter({ hasText: options.toggleKeypairName })
+      .first();
+    await setTableRowChecked(keypairRow, true);
+    await setTableRowChecked(keypairRow, false);
+  }
+}
+
+async function configureNovaSnapshotSchedule(page: Page): Promise<void> {
+  await setNovaSwitchByText(page, /스냅샷 자동 생성|백업 스케줄/, true);
+  const target = new Date(Date.now() + 10 * 60_000);
+  const timeItem = novaFormItem(page, /시간 선택/);
+  const selectors = timeItem.locator('.ant-select');
+  await expect(selectors).toHaveCount(2);
+  await selectDropdownOption(selectors.nth(0), new RegExp(`^0?${target.getHours()}$`));
+  await selectDropdownOption(
+    selectors.nth(1),
+    new RegExp(`^${String(target.getMinutes()).padStart(2, '0')}$`),
+  );
+  await selectDropdownOption(
+    novaFormItem(page, /스냅샷 생성 횟수/).locator('.ant-select').first(),
+    /^7(?:\s*회)?$/,
+  );
+}
+
+/** Nova TC들이 공유하는 이미지 기반 인스턴스 생성 흐름. */
+export async function createNovaInstance(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+): Promise<void> {
+  await openInstanceList(page);
+  await clickListCreate(page);
+  await waitForCreateSurface(page, /인스턴스 생성|Create Instance/);
+
+  await page.getByPlaceholder(/이름을 입력해 주세요/).first().fill(options.name);
+  const description = page.getByPlaceholder(/설명을 입력해 주세요/).first();
+  if (await description.isVisible().catch(() => false)) {
+    await description.fill(`BQA Test ${options.role} Instance`);
+  }
+  await selectNovaNamedRow(page, TEST_ENV.projectName);
+  const normal = page.getByRole('radio', { name: /일반/ }).first();
+  await expect(normal).toBeVisible({ timeout: 15_000 });
+  await normal.check();
+  await expect(normal).toBeChecked();
+  const host = page.getByRole('radio', { name: /호스트 지정/ }).first();
+  await expect(host).toBeVisible({ timeout: 15_000 });
+  await host.check();
+  await expect(host).toBeChecked();
+  await nextNovaCreateStep(page);
+
+  await configureNovaImageAndFlavor(page, options);
+  await nextNovaCreateStep(page);
+  await configureNovaNetwork(page, options);
+  await nextNovaCreateStep(page);
+  await configureNovaSecurity(page, options);
+  await nextNovaCreateStep(page);
+  await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, true);
+  if (options.enableSnapshotSchedule) await configureNovaSnapshotSchedule(page);
+
+  await submitCreateForm(
+    page,
+    page.locator('body'),
+    (url, method) => method === 'POST' && /\/compute\/servers(?:\?|$)/.test(url),
+    `${options.role} 인스턴스 생성`,
+  );
+  saveIdsEnv(options.idsKey, options.name);
+  await waitForInstanceStatus(page, options.name, /ACTIVE|활성/i);
+}
+
+/** 현재 보이는 확인 팝업의 확인 버튼을 누르고 닫힘까지 기다린다. */
+export async function confirmVisibleModal(
+  page: Page,
+  buttonName: string | RegExp = /확인|Confirm|OK/,
+): Promise<void> {
+  const roleDialog = page.getByRole('dialog').last();
+  const modal = await roleDialog.isVisible().catch(() => false)
+    ? roleDialog
+    : page.locator('.ant-modal:visible').last();
+  await expect(modal).toBeVisible({ timeout: 15_000 });
+  const button = modal.getByRole('button', { name: buttonName }).last();
+  await expect(button).toBeVisible({ timeout: 10_000 });
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(modal).toBeHidden({ timeout: 30_000 });
 }
 
 export async function selectByLabel(

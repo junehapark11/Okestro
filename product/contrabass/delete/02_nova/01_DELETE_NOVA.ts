@@ -1,0 +1,86 @@
+import { expect, type Page } from '@playwright/test';
+
+import {
+  getIdsEnv,
+  IDS_KEYS,
+  removeIdsEnv,
+  requireIdsEnv,
+} from '../../support/env';
+import { deleteListResource, switchProject } from '../../utils';
+
+type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
+
+type NovaResource = {
+  label: string;
+  path: string;
+  key: IdKey;
+  stateKeys?: IdKey[];
+};
+
+const INSTANCE_RESOURCES: NovaResource[] = [
+  {
+    label: 'DHCP 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.DHCP_INSTANCE_NAME,
+  },
+  {
+    label: 'STATIC 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.MANUAL_INSTANCE_NAME,
+    stateKeys: [IDS_KEYS.MANUAL_INSTANCE_IP],
+  },
+  {
+    label: 'NONSTOP 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.NONSTOP_INSTANCE_NAME,
+  },
+];
+
+const DEPENDENT_RESOURCES: NovaResource[] = [
+  {
+    label: '인스턴스 스냅샷',
+    path: '/contrabass/compute/instance-snapshot',
+    key: IDS_KEYS.INSTANCE_SNAPSHOT_NAME,
+  },
+  {
+    label: '스케줄 생성 인스턴스 스냅샷',
+    path: '/contrabass/compute/instance-snapshot',
+    key: IDS_KEYS.SCHEDULED_INSTANCE_SNAPSHOT_NAME,
+  },
+  {
+    label: 'Anti-Affinity 배치 그룹',
+    path: '/contrabass/compute/server-group',
+    key: IDS_KEYS.SERVER_GROUP_NAME,
+  },
+];
+
+export async function deleteNovaResources(page: Page): Promise<void> {
+  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const resources = [...INSTANCE_RESOURCES, ...DEPENDENT_RESOURCES];
+  if (!resources.some(resource => getIdsEnv(resource.key))) {
+    throw new Error('삭제할 Nova 자원 이름이 ids.env에 없습니다. Nova 생성 시나리오를 먼저 실행하세요.');
+  }
+
+  await switchProject(page, projectName);
+  const failures: string[] = [];
+  for (const resource of resources) {
+    const name = getIdsEnv(resource.key);
+    if (!name) continue;
+    try {
+      await deleteListResource(page, resource.path, name);
+      removeIdsEnv(resource.key);
+      for (const stateKey of resource.stateKeys ?? []) removeIdsEnv(stateKey);
+    } catch (error) {
+      failures.push(
+        `${resource.label} "${name}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  expect(getIdsEnv(IDS_KEYS.PROJECT_NAME)).toBe(projectName);
+  if (failures.length) {
+    throw new Error(
+      `Nova UI 삭제 ${failures.length}건이 실패했습니다. 실패한 자원 키는 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`,
+    );
+  }
+}

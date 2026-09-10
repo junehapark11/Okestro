@@ -36,6 +36,8 @@ export const TEST_ENV = {
   resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'gw-',
   projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
   imageName: getRequiredEnv('TEST_IMAGE_NAME'),
+  guestUsername: process.env.TEST_GUEST_USERNAME?.trim() || undefined,
+  guestPassword: process.env.TEST_GUEST_PASSWORD || undefined,
   storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
@@ -75,6 +77,14 @@ export const IDS_KEYS = {
   VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
   UPLOADED_IMAGE_NAME: 'PW_UPLOADED_IMAGE_NAME',
   ACTIVE_IMAGE_NAME: 'PW_ACTIVE_IMAGE_NAME',
+
+  DHCP_INSTANCE_NAME: 'PW_DHCP_INSTANCE_NAME',
+  MANUAL_INSTANCE_NAME: 'PW_MANUAL_INSTANCE_NAME',
+  MANUAL_INSTANCE_IP: 'PW_MANUAL_INSTANCE_IP',
+  NONSTOP_INSTANCE_NAME: 'PW_NONSTOP_INSTANCE_NAME',
+  INSTANCE_SNAPSHOT_NAME: 'PW_INSTANCE_SNAPSHOT_NAME',
+  SCHEDULED_INSTANCE_SNAPSHOT_NAME: 'PW_SCHEDULED_INSTANCE_SNAPSHOT_NAME',
+  SERVER_GROUP_NAME: 'PW_SERVER_GROUP_NAME',
 } as const;
 
 const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');

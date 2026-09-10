@@ -17,6 +17,7 @@ import {
   basename,
   dirname,
   extname,
+  relative,
   resolve,
 } from 'node:path';
 import {
@@ -79,6 +80,7 @@ const contrabassScenarioOrder = [
   '07_keystone',
 ];
 const contrabassResourceInfoLabel = '저장된 리소스 정보 보기';
+const contrabassIndividualScenarioLabel = '개별 시나리오 실행';
 const contrabassApiConfigLabel = 'API 목록에서 설정';
 const directEnvConfigLabel = '직접 입력';
 const keepEnvConfigLabel = '기존 설정 유지';
@@ -194,6 +196,30 @@ function contrabassScenarioDirectories(directory) {
     .sort();
 
   return [...known, ...additional];
+}
+
+function contrabassSpecFiles(directory) {
+  return readdirSync(directory)
+    .flatMap(name => {
+      const path = resolve(directory, name);
+
+      if (statSync(path).isDirectory()) {
+        return contrabassSpecFiles(path);
+      }
+
+      return name.endsWith('.spec.ts') ? [path] : [];
+    })
+    .filter(path => basename(path) !== '10_INT_CON_004.spec.ts')
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function contrabassSpecLabel(path) {
+  const content = readFileSync(path, 'utf8');
+  const titleMatch = content.match(
+    /const\s+TC_TITLE\s*=\s*(['"`])([^'"`]+)\1/,
+  );
+
+  return titleMatch?.[2] ?? basename(path, '.spec.ts');
 }
 
 function parseEnvSections(content) {
@@ -484,6 +510,66 @@ async function select(
     );
     await sleep(3000);
     paint();
+  }
+}
+
+async function selectContrabassIndividualScenario(
+  input,
+  scenarios,
+  scenarioPath,
+  flow,
+  showTitle,
+) {
+  while (true) {
+    const scenario = await select(
+      input,
+      scenarios.filter(name => containsSpec(resolve(scenarioPath, name))),
+      {
+        showDivider: false,
+        backLabel: '이전 메뉴로 돌아가기',
+        backPosition: 'top',
+        redraw: () => {
+          showTitle();
+          stdout.write(`\n▶ ${flow.label} 개별 실행 모듈 선택\n`);
+        },
+      },
+    );
+
+    if (scenario === BACK) return BACK;
+
+    const specs = contrabassSpecFiles(resolve(scenarioPath, scenario));
+    if (specs.length === 0) {
+      stdout.write(
+        `\n${color.yellow}ℹ️ ${scenario}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+      );
+      await input.question('계속하려면 Enter를 누르세요...');
+      continue;
+    }
+
+    const labels = specs.map(contrabassSpecLabel);
+    const selected = await select(
+      input,
+      labels,
+      {
+        showDivider: false,
+        backLabel: '모듈 선택으로 돌아가기',
+        backPosition: 'top',
+        redraw: () => {
+          showTitle();
+          stdout.write(`\n▶ ${scenario} 개별 시나리오 선택\n`);
+          if (scenario === '02_nova') {
+            stdout.write(
+              `${color.yellow}※ 일부 시나리오는 앞선 시나리오에서 생성한 자원이 필요합니다.${color.reset}\n`,
+            );
+          }
+        },
+      },
+    );
+
+    if (selected === BACK) continue;
+
+    const selectedIndex = labels.indexOf(selected);
+    return relative(rootDir, specs[selectedIndex]).replaceAll('\\', '/');
   }
 }
 
@@ -1490,6 +1576,12 @@ try {
                     label: '전체 시나리오 실행',
                     value: '전체',
                   },
+                  ...(product === 'contrabass'
+                    ? [{
+                      key: 's',
+                      label: contrabassIndividualScenarioLabel,
+                    }]
+                    : []),
                 ],
                 redraw: () => {
                   showTitle();
@@ -1502,7 +1594,21 @@ try {
 
             if (scenario === BACK) break;
 
-            if (scenario !== '전체'
+            let individualTarget;
+            if (product === 'contrabass'
+              && scenario === contrabassIndividualScenarioLabel) {
+              individualTarget = await selectContrabassIndividualScenario(
+                input,
+                scenarios,
+                scenarioPath,
+                flow,
+                showTitle,
+              );
+              if (individualTarget === BACK) continue;
+            }
+
+            if (!individualTarget
+              && scenario !== '전체'
               && !containsSpec(resolve(scenarioPath, scenario))) {
               stdout.write(
                 `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
@@ -1511,7 +1617,9 @@ try {
               continue;
             }
 
-            const targets = scenario === '전체' && flow?.directory === 'delete'
+            const targets = individualTarget
+              ? [individualTarget]
+              : scenario === '전체' && flow?.directory === 'delete'
               ? [...scenarios]
                 .filter(name => containsSpec(resolve(scenarioPath, name)))
                 .reverse()
