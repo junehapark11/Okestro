@@ -172,6 +172,53 @@ func pickDate(envs []envCSV, tc string) string {
 	return ""
 }
 
+// cloneResultColumnVerticalMerges: M열(colResult) 세로 병합을 추가 Result 열에 동일 행 범위로 복제.
+// 단일 셀·가로 병합·다른 열 병합은 무시. 이미 존재하는 범위는 MergeCell을 건너뛴다.
+func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount int) error {
+	if envCount <= 1 {
+		return nil
+	}
+	merges, err := f.GetMergeCells(sheet)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(merges))
+	type vMerge struct{ startRow, endRow int }
+	var mColVertical []vMerge
+	for _, m := range merges {
+		start := m.GetStartAxis()
+		end := m.GetEndAxis()
+		sc, sr, err1 := excelize.CellNameToCoordinates(start)
+		ec, er, err2 := excelize.CellNameToCoordinates(end)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		key := start + ":" + end
+		existing[key] = struct{}{}
+		// M열만, 세로 병합만 (시작열=종료열=M, 시작행≠종료행)
+		if sc != colResult || ec != colResult || sr == er {
+			continue
+		}
+		mColVertical = append(mColVertical, vMerge{startRow: sr, endRow: er})
+	}
+	for _, vm := range mColVertical {
+		for i := 1; i < envCount; i++ {
+			c := colResult + i
+			ns := fmt.Sprintf("%s%d", colName(c), vm.startRow)
+			ne := fmt.Sprintf("%s%d", colName(c), vm.endRow)
+			key := ns + ":" + ne
+			if _, ok := existing[key]; ok {
+				continue
+			}
+			if err := f.MergeCell(sheet, ns, ne); err != nil {
+				return fmt.Errorf("Result 열 병합 복제 실패 (%s:%s): %w", ns, ne, err)
+			}
+			existing[key] = struct{}{}
+		}
+	}
+	return nil
+}
+
 // expandResultColumns: M 다음에 (n-1)열 삽입. M=첫 망, 이후 추가 망 Result.
 func expandResultColumns(f *excelize.File, sheet string, envNames []string) (noteCol int, err error) {
 	n := len(envNames)
@@ -207,6 +254,11 @@ func expandResultColumns(f *excelize.File, sheet string, envNames []string) (not
 		for i := 1; i < n; i++ {
 			copyCellStyle(f, sheet, colResult, colResult+i, row)
 		}
+	}
+
+	// M열 세로 병합 → 추가 Result 열에 동일 행 범위로 복제
+	if err := cloneResultColumnVerticalMerges(f, sheet, n); err != nil {
+		return 0, err
 	}
 	return noteCol, nil
 }

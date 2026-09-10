@@ -20,7 +20,8 @@ tc_report__tty_usable() {
 # 기본값: TC_REPORT_ENVIRONMENT_DEFAULT (미설정 시 내부망) · 생략: TC_REPORT_SKIP_ENV_PROMPT=1
 tc_report_prompt_environment() {
     if [[ "${TC_REPORT_SKIP_ENV_PROMPT:-0}" == "1" ]]; then
-        tc_report_apply_environment "${TC_REPORT_ENVIRONMENT:-${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}}"
+        tc_report_apply_environment "${TC_REPORT_ENVIRONMENT:-${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}}" \
+            || tc_report_apply_environment "${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}"
         return 0
     fi
 
@@ -42,7 +43,8 @@ tc_report_prompt_environment() {
         _use_tty=0
     else
         if [[ -n "${TC_REPORT_ENVIRONMENT:-}" ]]; then
-            tc_report_apply_environment "$TC_REPORT_ENVIRONMENT"
+            tc_report_apply_environment "$TC_REPORT_ENVIRONMENT" \
+                || tc_report_apply_environment "$_default"
         else
             tc_report_apply_environment "$_default"
         fi
@@ -119,13 +121,18 @@ tc_report_prompt_environment() {
             local _custom_first=1
             while true; do
                 if [[ "$_custom_first" -eq 1 ]]; then
-                    _tc_report__env_read "\n  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
+                    _tc_report__env_read "\n  >> 망 이름을 입력하세요. (b=목록으로 / q=취소): "
                     _custom_first=0
                 else
-                    _tc_report__env_read "  >> 망 이름을 입력하세요. (Enter=목록으로 / q=취소): "
+                    _tc_report__env_read "  >> 망 이름을 입력하세요. (b=목록으로 / q=취소): "
                 fi
                 if [[ -z "$_in" ]]; then
-                    # Select > 7 줄 + 직접 입력 줄 제거 → 원래 목록 + Select >
+                    _tc_report__env_emit "${YELLOW:-}⚠️  망 이름을 입력하세요.${NC:-}"
+                    sleep 1
+                    _tc_report__env_erase_lines 2
+                    continue
+                fi
+                if [[ "$_in" == "b" || "$_in" == "B" ]]; then
                     _tc_report__env_erase_lines 2
                     break
                 fi
@@ -142,7 +149,12 @@ tc_report_prompt_environment() {
                     _tc_report__env_erase_lines 2
                     continue
                 fi
-                tc_report_apply_environment "$_in"
+                tc_report_apply_environment "$_in" || {
+                    _tc_report__env_emit "${YELLOW:-}⚠️  망 이름을 입력하세요.${NC:-}"
+                    sleep 1
+                    _tc_report__env_erase_lines 2
+                    continue
+                }
                 return 0
             done
             continue
@@ -213,10 +225,7 @@ tc_report_init() {
     local scenario_key="${1:-unknown}"
     unset TC_REPORT_CONSOLE_ONLY
     local root
-    root=$(tc_report__repo_root) || {
-        echo "tc_report_init: TC_REPORT_REPO_ROOT, PROJECT_ROOT, 또는 report/ 기준 레포 루트를 결정할 수 없습니다." >&2
-        return 1
-    }
+    root=$(tc_report__repo_root) || return 1
 
     local base="${TC_REPORT_BASE_DIR:-$root/report/runs/${TC_REPORT_PRODUCT}}"
     if [[ "${TC_REPORT_REUSE_RUN_DIR:-0}" == "1" && -n "${TC_REPORT_RUN_DIR:-}" && -d "${TC_REPORT_RUN_DIR}" ]]; then
@@ -232,7 +241,8 @@ tc_report_init() {
         TC_REPORT_RUN_DIR="$base/$scen_safe/$run_id"
     fi
     mkdir -p "$TC_REPORT_RUN_DIR" || {
-        echo "tc_report_init: run 디렉터리 생성 실패: $TC_REPORT_RUN_DIR" >&2
+        echo -e "${RED:-}❌ TC 리포트 저장 경로를 생성할 수 없습니다.${NC:-}" >&2
+        echo "   경로: $TC_REPORT_RUN_DIR" >&2
         return 1
     }
 
@@ -240,7 +250,8 @@ tc_report_init() {
     tc_report_apply_default_artifact_paths || return 1
 
     if ! printf '%s\n' "phase	product	tc_id	automation_id	tc_name	environment	result	note" >"$TC_REPORT_RAW_TSV"; then
-        echo "tc_report_init: raw TSV 쓰기 실패: $TC_REPORT_RAW_TSV" >&2
+        echo -e "${RED:-}❌ 테스트 결과를 기록할 수 없습니다.${NC:-}" >&2
+        echo "   경로: $TC_REPORT_RAW_TSV" >&2
         return 1
     fi
     export TC_REPORT_RAW_TSV
@@ -249,7 +260,6 @@ tc_report_init() {
 
 tc_report_append_raw() {
     if [[ -z "${TC_REPORT_RAW_TSV:-}" || ! -f "$TC_REPORT_RAW_TSV" ]]; then
-        echo "tc_report_append_raw: tc_report_init 을 먼저 호출하세요." >&2
         return 1
     fi
     local phase product tc_id at_id tc_name env_name res note
@@ -268,11 +278,9 @@ tc_report_append_raw() {
 
 tc_report_write_final() {
     if [[ -z "${TC_REPORT_RAW_TSV:-}" ]]; then
-        echo "tc_report_write_final: tc_report_init 을 먼저 호출하세요." >&2
         return 1
     fi
     if [[ ! -f "$TC_REPORT_RAW_TSV" ]]; then
-        echo "tc_report_write_final: raw TSV 없음: $TC_REPORT_RAW_TSV" >&2
         return 1
     fi
 
@@ -289,7 +297,6 @@ tc_report_write_final() {
 
     local _awk="${BASH_SOURCE[0]%/*}/tc_report_aggregate.awk"
     if [[ ! -f "$_awk" ]]; then
-        echo "tc_report_write_final: $_awk 없음" >&2
         return 1
     fi
 
@@ -298,10 +305,7 @@ tc_report_write_final() {
         "${api_csv}.tmp" "${post_csv}.tmp" "${final_csv}.tmp" 2>/dev/null || true
 
     local _td _api_tmp _post_tmp _final_tmp
-    _td=$(mktemp -d "${TMPDIR:-/tmp}/tc_report.XXXXXX") || {
-        echo "tc_report_write_final: mktemp 실패" >&2
-        return 1
-    }
+    _td=$(mktemp -d "${TMPDIR:-/tmp}/tc_report.XXXXXX") || return 1
     _api_tmp="$_td/api_result.csv"
     _post_tmp="$_td/post_result.csv"
     _final_tmp="$_td/final_by_tc.csv"
@@ -312,8 +316,9 @@ tc_report_write_final() {
     fi
 
     if ! cp -f "$_api_tmp" "$api_csv" || ! cp -f "$_post_tmp" "$post_csv" || ! cp -f "$_final_tmp" "$final_csv"; then
-        echo "tc_report_write_final: CSV 복사 실패 — ${api_csv} 등이 엑셀·다른 프로그램에 열려 있지 않은지 확인하세요." >&2
-        echo "tc_report_write_final: 임시 산출물: $_api_tmp $_post_tmp $_final_tmp" >&2
+        echo -e "${RED:-}❌ TC 리포트 결과 파일을 저장할 수 없습니다.${NC:-}" >&2
+        echo "   경로: ${api_csv}" >&2
+        echo "   확인: 파일이 Excel 등에서 열려 있으면 닫고 다시 시도해주세요." >&2
         rm -rf "$_td"
         return 1
     fi

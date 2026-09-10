@@ -54,7 +54,23 @@ tc_report_normalize_environment() {
     esac
 }
 
-# $1 값을 정규화해 TC_REPORT_ENVIRONMENT 로 export
+# $1 값을 정규화해 TC_REPORT_ENVIRONMENT 로 export. 공백만이면 실패(기본 망으로 바꾸지 않음).
 tc_report_apply_environment() {
-    export TC_REPORT_ENVIRONMENT="$(tc_report_normalize_environment "${1:-${TC_REPORT_ENVIRONMENT_DEFAULT:-내부망}}")"
+    local env="${1:-}"
+    env="${env#"${env%%[![:space:]]*}"}"
+    env="${env%"${env##*[![:space:]]}"}"
+    if [[ -z "${env//[[:space:]]/}" ]]; then
+        return 1
+    fi
+    env="$(tc_report_normalize_environment "$env")"
+    env="${env#"${env%%[![:space:]]*}"}"
+    env="${env%"${env##*[![:space:]]}"}"
+    if [[ -z "${env//[[:space:]]/}" ]]; then
+        return 1
+    fi
+    if ! tc_report_environment_is_filename_safe "$env"; then
+        return 1
+    fi
+    export TC_REPORT_ENVIRONMENT="$env"
+    return 0
 }
