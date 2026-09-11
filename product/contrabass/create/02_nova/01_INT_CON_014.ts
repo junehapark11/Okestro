@@ -3,7 +3,6 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
-  getIdsEnv,
   IDS_KEYS,
   requireIdsEnv,
   TEST_ENV,
@@ -18,20 +17,17 @@ export async function createDhcpNovaInstance(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const savedInstanceName = getIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
-  const instanceName = savedInstanceName || generateResourceName('vm-dhcp');
+  const instanceName = generateResourceName('vm-dhcp');
   await switchProject(page, TEST_ENV.projectName);
-  if (!savedInstanceName) {
-    await createNovaInstance(page, {
-      role: 'DHCP',
-      name: instanceName,
-      idsKey: IDS_KEYS.DHCP_INSTANCE_NAME,
-      flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-      networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
-      toggleKeypairName: requireIdsEnv(IDS_KEYS.KEYPAIR_NAME),
-      verifySecurityGuide: true,
-    });
-  }
+  await createNovaInstance(page, {
+    role: 'DHCP',
+    name: instanceName,
+    idsKey: IDS_KEYS.DHCP_INSTANCE_NAME,
+    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
+    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
+    toggleKeypairName: requireIdsEnv(IDS_KEYS.KEYPAIR_NAME),
+    verifySecurityGuide: true,
+  });
 
   const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);

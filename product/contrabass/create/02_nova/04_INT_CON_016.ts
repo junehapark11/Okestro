@@ -30,7 +30,9 @@ export async function verifyQemuGuestAgent(
       TEST_ENV.guestUsername,
       TEST_ENV.guestPassword,
     );
-    await runGuestConsoleCommands(consolePage, ['systemctl is-active qemu-guest-agent']);
+    await runGuestConsoleCommands(consolePage, [
+      'systemctl status qemu-guest-agent --no-pager',
+    ]);
     await captureStep(consolePage, testInfo, 'INT_CON_016-success');
   } finally {
     await consolePage.close().catch(() => undefined);
