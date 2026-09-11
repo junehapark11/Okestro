@@ -1,0 +1,332 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+)
+
+const (
+	colTC     = 5
+	colDate   = 12
+	colResult = 13
+	colNote   = 15
+	startRow  = 5
+	headerRow = 4
+
+	summarySheetName  = "1. 요약"
+	summaryMetaStart  = 2
+	summaryBlockStart = 9
+	summaryBlockEnd   = 14
+	summaryBlockGap   = 2
+	summaryCopyMaxCol = 20
+)
+
+var (
+	productSheetHints = map[string][]string{
+		"contrabass": {"CONTRABASS"},
+		"viola":      {"VIOLA"},
+		"ceph":       {"SDS+", "CEPH", "sds+"},
+	}
+
+	reINT = regexp.MustCompile(`(?i)^INT-`)
+)
+
+func summaryBlockStride() int {
+	return (summaryBlockEnd - summaryBlockStart + 1) + summaryBlockGap
+}
+
+func colName(n int) string {
+	name, err := excelize.ColumnNumberToName(n)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+func findProductSheet(f *excelize.File, product string) (string, error) {
+	hints, ok := productSheetHints[product]
+	if !ok {
+		return "", fmt.Errorf("알 수 없는 product: %s", product)
+	}
+	for _, name := range f.GetSheetList() {
+		u := strings.ToUpper(name)
+		for _, h := range hints {
+			if strings.Contains(u, strings.ToUpper(h)) {
+				return name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("제품 시트를 찾지 못함 (product=%s). sheets=%v", product, f.GetSheetList())
+}
+
+func findSummarySheet(f *excelize.File) (string, error) {
+	for _, name := range f.GetSheetList() {
+		if name == summarySheetName {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("요약 시트 없음: %s", summarySheetName)
+}
+
+func cellStr(v string) string {
+	v = strings.TrimSpace(v)
+	if f, err := strconv.ParseFloat(v, 64); err == nil && f == float64(int64(f)) {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return v
+}
+
+func buildTCRowIndex(f *excelize.File, sheet string) (map[string]int, error) {
+	rows, err := f.GetRows(sheet)
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[string]int)
+	tcIdx := colTC - 1
+	for i := startRow - 1; i < len(rows); i++ {
+		row := rows[i]
+		if tcIdx >= len(row) {
+			continue
+		}
+		tc := cellStr(row[tcIdx])
+		if tc == "" || !reINT.MatchString(tc) {
+			continue
+		}
+		if _, exists := index[tc]; !exists {
+			index[tc] = i + 1
+		}
+	}
+	return index, nil
+}
+
+func setCell(f *excelize.File, sheet string, col, row int, val string) error {
+	axis := fmt.Sprintf("%s%d", colName(col), row)
+	if val == "" {
+		return f.SetCellValue(sheet, axis, nil)
+	}
+	return f.SetCellStr(sheet, axis, val)
+}
+
+func getCellStr(f *excelize.File, sheet string, col, row int) (string, error) {
+	return getCellContent(f, sheet, col, row), nil
+}
+
+// getCellContent reads cell value, resolving merged-cell master when needed.
+func getCellContent(f *excelize.File, sheet string, col, row int) string {
+	axis := fmt.Sprintf("%s%d", colName(col), row)
+	if merges, err := f.GetMergeCells(sheet); err == nil {
+		c, r, err := excelize.CellNameToCoordinates(axis)
+		if err == nil {
+			for _, m := range merges {
+				sc, sr, err1 := excelize.CellNameToCoordinates(m.GetStartAxis())
+				ec, er, err2 := excelize.CellNameToCoordinates(m.GetEndAxis())
+				if err1 != nil || err2 != nil {
+					continue
+				}
+				if c >= sc && c <= ec && r >= sr && r <= er {
+					axis = m.GetStartAxis()
+					break
+				}
+			}
+		}
+	}
+	v, err := f.GetCellValue(sheet, axis)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func isNoteHeader(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	u := strings.ToUpper(text)
+	return strings.Contains(text, "비고") || u == "NOTE" || strings.HasPrefix(u, "NOTE")
+}
+
+// detectNoteColumn finds the note column from header rows (비고 / Note).
+func detectNoteColumn(f *excelize.File, sheet string, envCount int) int {
+	for c := colResult; c <= colResult+15; c++ {
+		for _, r := range []int{2, 3, 4} {
+			if isNoteHeader(getCellContent(f, sheet, c, r)) {
+				return c
+			}
+		}
+	}
+	return noteColumn(envCount)
+}
+
+type sheetLayout struct {
+	envCount int
+	noteCol  int
+}
+
+func detectSheetLayout(f *excelize.File, sheet string) sheetLayout {
+	noteCol := detectNoteColumn(f, sheet, 1)
+	envCount := 0
+	for c := colResult; c < noteCol; c++ {
+		h := getCellContent(f, sheet, c, headerRow)
+		if h == "" {
+			continue
+		}
+		if isNoteHeader(h) {
+			continue
+		}
+		envCount++
+	}
+	if envCount < 1 {
+		envCount = 1
+	}
+	if noteCol <= colResult {
+		noteCol = noteColumn(envCount)
+	}
+	return sheetLayout{envCount: envCount, noteCol: noteCol}
+}
+
+func readEnvHeadersFromLayout(f *excelize.File, sheet string, layout sheetLayout) []string {
+	names := make([]string, layout.envCount)
+	for i := 0; i < layout.envCount; i++ {
+		v := getCellContent(f, sheet, colResult+i, headerRow)
+		if v == "" {
+			v = fmt.Sprintf("망%d", i+1)
+		}
+		names[i] = v
+	}
+	return names
+}
+
+func copyCellStyle(f *excelize.File, sheet string, srcCol, dstCol, row int) {
+	src := fmt.Sprintf("%s%d", colName(srcCol), row)
+	dst := fmt.Sprintf("%s%d", colName(dstCol), row)
+	sid, err := f.GetCellStyle(sheet, src)
+	if err != nil || sid == 0 {
+		return
+	}
+	_ = f.SetCellStyle(sheet, dst, dst, sid)
+}
+
+func readEnvHeaders(f *excelize.File, sheet string, envCount int) []string {
+	names := make([]string, envCount)
+	for i := 0; i < envCount; i++ {
+		v, _ := getCellStr(f, sheet, colResult+i, headerRow)
+		if v == "" {
+			v = fmt.Sprintf("망%d", i+1)
+		}
+		names[i] = v
+	}
+	return names
+}
+
+// countResultEnvColumns: row 4의 Result 헤더(M~) 개수. 비고 열 또는 빈 헤더 전까지.
+func countResultEnvColumns(f *excelize.File, sheet string) (int, error) {
+	maxScan := 12
+	count := 0
+	for c := colResult; c < colResult+maxScan; c++ {
+		h, _ := getCellStr(f, sheet, c, headerRow)
+		h3, _ := getCellStr(f, sheet, c, 3)
+		combined := strings.TrimSpace(h + " " + h3)
+		if combined != "" && (strings.Contains(combined, "비고") || strings.EqualFold(strings.TrimSpace(h), "Note")) {
+			break
+		}
+		if strings.TrimSpace(h) == "" {
+			if count > 0 {
+				break
+			}
+			continue
+		}
+		count++
+	}
+	if count < 1 {
+		count = 1
+	}
+	return count, nil
+}
+
+func noteColumn(envCount int) int {
+	if envCount <= 1 {
+		return colNote
+	}
+	return colNote + (envCount - 1)
+}
+
+func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount int) error {
+	if envCount <= 1 {
+		return nil
+	}
+	merges, err := f.GetMergeCells(sheet)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(merges))
+	type vMerge struct{ startRow, endRow int }
+	var mColVertical []vMerge
+	for _, m := range merges {
+		start := m.GetStartAxis()
+		end := m.GetEndAxis()
+		sc, sr, err1 := excelize.CellNameToCoordinates(start)
+		ec, er, err2 := excelize.CellNameToCoordinates(end)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		key := start + ":" + end
+		existing[key] = struct{}{}
+		if sc != colResult || ec != colResult || sr == er {
+			continue
+		}
+		mColVertical = append(mColVertical, vMerge{startRow: sr, endRow: er})
+	}
+	for _, vm := range mColVertical {
+		for i := 1; i < envCount; i++ {
+			c := colResult + i
+			ns := fmt.Sprintf("%s%d", colName(c), vm.startRow)
+			ne := fmt.Sprintf("%s%d", colName(c), vm.endRow)
+			key := ns + ":" + ne
+			if _, ok := existing[key]; ok {
+				continue
+			}
+			if err := f.MergeCell(sheet, ns, ne); err != nil {
+				return fmt.Errorf("Result 열 병합 복제 실패 (%s:%s): %w", ns, ne, err)
+			}
+			existing[key] = struct{}{}
+		}
+	}
+	return nil
+}
+
+func expandResultColumns(f *excelize.File, sheet string, envNames []string) error {
+	n := len(envNames)
+	if n <= 1 {
+		return nil
+	}
+	extra := n - 1
+	if err := f.InsertCols(sheet, colName(colResult+1), extra); err != nil {
+		return fmt.Errorf("Result 열 삽입 실패: %w", err)
+	}
+	w, _ := f.GetColWidth(sheet, colName(colResult))
+	if w <= 0 {
+		w = 9.0
+	}
+	for i := 0; i < n; i++ {
+		c := colResult + i
+		_ = f.SetColWidth(sheet, colName(c), colName(c), w)
+		_ = setCell(f, sheet, c, headerRow, envNames[i])
+		copyCellStyle(f, sheet, colResult, c, headerRow)
+		copyCellStyle(f, sheet, colResult, c, 3)
+	}
+	tcIndex, err := buildTCRowIndex(f, sheet)
+	if err != nil {
+		return err
+	}
+	for _, row := range tcIndex {
+		for i := 1; i < n; i++ {
+			copyCellStyle(f, sheet, colResult, colResult+i, row)
+		}
+	}
+	return cloneResultColumnVerticalMerges(f, sheet, n)
+}

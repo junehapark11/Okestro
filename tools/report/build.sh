@@ -3,16 +3,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="${ROOT}/src/report_xlsx_fill"
 
 if ! command -v go >/dev/null 2>&1; then
   echo "❌ go 가 PATH 에 없습니다. Go 설치 후 다시 실행하세요." >&2
   exit 1
 fi
-
-cd "$SRC"
-echo "📦 go mod tidy..."
-go mod tidy
 
 targets=(
   linux/amd64
@@ -21,21 +16,31 @@ targets=(
   darwin/arm64
 )
 
-built=()
-for spec in "${targets[@]}"; do
-  os="${spec%/*}"
-  arch="${spec#*/}"
-  out_dir="${ROOT}/${os}-${arch}"
-  out="${out_dir}/report_xlsx_fill"
-  mkdir -p "$out_dir"
-  echo "🔨 ${os}/${arch}..."
-  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out" .
-  chmod +x "$out" 2>/dev/null || true
-  built+=("$out")
-done
+build_one() {
+  local module_dir="$1"
+  local bin_name="$2"
+  local spec out_dir out
+  for spec in "${targets[@]}"; do
+    os="${spec%/*}"
+    arch="${spec#*/}"
+    out_dir="${ROOT}/${os}-${arch}"
+    out="${out_dir}/${bin_name}"
+    mkdir -p "$out_dir"
+    echo "🔨 ${bin_name} ${os}/${arch}..."
+    (
+      cd "$module_dir"
+      go mod tidy
+      CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out" .
+    )
+    chmod +x "$out" 2>/dev/null || true
+    echo "   $out"
+  done
+}
+
+echo "📦 report_xlsx_fill..."
+build_one "${ROOT}/src/report_xlsx_fill" "report_xlsx_fill"
+
+echo "📦 report_xlsx_merge..."
+build_one "${ROOT}/src/report_xlsx_merge" "report_xlsx_merge"
 
 echo "✅ 빌드 완료"
-for f in "${built[@]}"; do
-  echo "   $f"
-done
-ls -la "${built[@]}" 2>/dev/null || true

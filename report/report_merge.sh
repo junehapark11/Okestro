@@ -1,5 +1,5 @@
 #!/bin/bash
-# report/report_merge.sh - TC final_result CSV merge + 통합 결과서(XLSX)
+# report/report_merge.sh - TC final_result CSV merge + 제품별/최종 통합 결과서(XLSX)
 # Entry: run.sh [3] 결과서 생성
 
 # 한글 environment / 파일명 slug — C locale 이면 UTF-8 이 _ 로 깨져 파일명 중복·깨짐 발생
@@ -50,6 +50,9 @@ _RM_FILL_ENV_SLUG=""
 declare -a _RM_FILL_CSVS=()
 declare -a _RM_FILL_ENV_SLUGS=()
 _RM_MASTER_TC_TARGET=""
+declare -a _RM_FINAL_XLSX_PATHS=()
+declare -a _RM_FINAL_PRODUCTS=()
+_RM_FINAL_TARGET=""
 _RM_FILL_FAIL_CAUSE=""
 _RM_FILL_FAIL_PATH=""
 _RM_FILL_FAIL_HINT=""
@@ -736,15 +739,275 @@ rm__resolve_product_sheet() {
     printf '%s' "$sheet"
 }
 
+rm__report_xlsx_merge_bin() {
+    local arch_dir bin
+    arch_dir="$(rm__report_xlsx_arch_dir)" || return 1
+    bin="${_RM_REPO_ROOT}/tools/report/${arch_dir}/report_xlsx_merge"
+    if [[ ! -f "$bin" ]]; then
+        rm__fill_fail_set --cause "최종 결과서 생성에 필요한 실행 파일을 찾을 수 없습니다." --path "$bin"
+        return 1
+    fi
+    chmod +x "$bin" 2>/dev/null || true
+    printf '%s' "$bin"
+}
+
+# stdout: contrabass|viola|ceph — 파일명 prefix 로 제품 추정
+rm__product_from_xlsx_filename() {
+    local base="${1##*/}"
+    case "$base" in
+        CONTRABASS_*) printf '%s' "contrabass"; return 0 ;;
+        VIOLA_*)      printf '%s' "viola"; return 0 ;;
+        SDS+_*|SDS_* ) printf '%s' "ceph"; return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+rm__product_sort_rank() {
+    case "${1:-}" in
+        contrabass) printf '%s' "1" ;;
+        viola)      printf '%s' "2" ;;
+        ceph)       printf '%s' "3" ;;
+        *)          printf '%s' "9" ;;
+    esac
+}
+
+rm__list_product_xlsx() {
+    local f
+    PRODUCT_XLSX_LIST=()
+    shopt -s nullglob
+    for f in "${_RM_OUT_BASE}"/*_통합테스트결과서_*.xlsx; do
+        [[ -f "$f" ]] || continue
+        [[ "$f" == *_통합테스트결과서_최종.xlsx ]] && continue
+        PRODUCT_XLSX_LIST+=("$f")
+    done
+    shopt -u nullglob
+    (( ${#PRODUCT_XLSX_LIST[@]} > 0 ))
+}
+
+# 선택 제품(정렬됨) → CONTRABASS_VIOLA_통합테스트결과서_최종.xlsx
+rm__final_merge_output_path() {
+    local -a ids=("$@")
+    local -a sorted=()
+    local id rank i j tmp
+    for id in "${ids[@]}"; do
+        sorted+=("$id")
+    done
+    for ((i = 0; i < ${#sorted[@]} - 1; i++)); do
+        for ((j = i + 1; j < ${#sorted[@]}; j++)); do
+            if [[ "$(rm__product_sort_rank "${sorted[$i]}")" -gt "$(rm__product_sort_rank "${sorted[$j]}")" ]]; then
+                tmp="${sorted[$i]}"
+                sorted[$i]="${sorted[$j]}"
+                sorted[$j]="$tmp"
+            fi
+        done
+    done
+    local -a names=()
+    for id in "${sorted[@]}"; do
+        names+=("$(rm__fill_product_filename "$id")")
+    done
+    local joined
+    joined="$(rm__join "_" "${names[@]}")"
+    printf '%s' "${_RM_OUT_BASE}/${joined}_통합테스트결과서_최종.xlsx"
+}
+
+rm__run_merge_final_xlsx() {
+    local target="$1"
+    shift
+    local -a products=("$@")
+    local -a paths=()
+    local merge_bin p path i
+    local -a args=(--template "$_RM_MASTER_TC_TEMPLATE" --output "$target")
+
+    merge_bin="$(rm__report_xlsx_merge_bin)" || return 1
+
+    for p in "${products[@]}"; do
+        for i in "${!_RM_FINAL_PRODUCTS[@]}"; do
+            [[ "${_RM_FINAL_PRODUCTS[$i]}" == "$p" ]] || continue
+            path="${_RM_FINAL_XLSX_PATHS[$i]}"
+            args+=(--xlsx "${p}=${path}")
+            paths+=("$path")
+            break
+        done
+    done
+
+    ((${#paths[@]} >= 1)) || {
+        rm__fill_fail_set --cause "병합할 제품별 결과서가 선택되지 않았습니다."
+        return 1
+    }
+
+    for path in "${paths[@]}"; do
+        [[ -f "$path" ]] || {
+            rm__fill_fail_set --cause "입력 파일을 찾을 수 없습니다." --path "$path"
+            return 1
+        }
+    done
+
+    if ! mkdir -p "$_RM_OUT_BASE"; then
+        rm__fill_fail_set --cause "결과서 저장 디렉터리를 생성할 수 없습니다." --path "$_RM_OUT_BASE"
+        return 1
+    fi
+
+    if ! "$merge_bin" "${args[@]}" 2>&1; then
+        rm__fill_fail_set --cause "최종 통합 결과서를 생성하지 못했습니다."
+        return 1
+    fi
+    return 0
+}
+
+# return 0=완료, 1=이전, 10=메인
+rm__final_screen_xlsx() {
+    local choice i idx xlsx prod label j
+    local -a labels=()
+    local -a prod_ids=()
+
+    if ! rm__list_product_xlsx; then
+        rm__warn_nav_back_main \
+            "⚠️ 최종 통합 결과서에 사용할 제품별 결과서가 없습니다." \
+            "확인 경로: ${_RM_OUT_BASE}/" \
+            "먼저 [2] 제품별 통합결과서 생성에서 결과서를 만들어주세요."
+        return $?
+    fi
+
+    while true; do
+        rm__screen_open \
+            "메인 메뉴 ｜ 결과서 생성 ｜ 최종 통합 결과서 생성 ｜ 결과서 선택" \
+            "최종 통합 결과서에 포함할 제품별 결과서를 선택하세요." \
+            "선택한 제품별 Excel 결과서를 하나의 최종 통합 결과서로 병합합니다." \
+            "여러 제품을 선택하면 하나의 Excel 파일로 통합됩니다."
+
+        labels=()
+        prod_ids=()
+        i=1
+        for xlsx in "${PRODUCT_XLSX_LIST[@]}"; do
+            prod="$(rm__product_from_xlsx_filename "$xlsx" 2>/dev/null || true)"
+            label="${xlsx##*/}"
+            if [[ -n "$prod" ]]; then
+                label="$(rm__fill_product_filename "$prod") (${xlsx##*/})"
+            fi
+            labels+=("$label")
+            prod_ids+=("$prod")
+            rm__opt "$i" "$label"
+            echo ""
+            ((i++)) || true
+        done
+        rm__opt a "전체 선택"
+        echo ""
+        rm__nav_back_main
+        choice="$(rm__read_choice "Select (복수 선택 가능, 예: 1,2) > ")"
+
+        case "$choice" in
+            0) return 10 ;;
+            b) return 1 ;;
+            a)
+                PARSE_IDXS=()
+                for ((j = 1; j <= ${#PRODUCT_XLSX_LIST[@]}; j++)); do
+                    PARSE_IDXS+=("$j")
+                done
+                ;;
+            *)
+                if ! rm__parse_multi_choice "$choice" "${#PRODUCT_XLSX_LIST[@]}"; then
+                    rm__pause_invalid
+                    continue
+                fi
+                [[ "${PARSE_IDXS[0]}" == "0" ]] && return 10
+                ;;
+        esac
+
+        _RM_FINAL_XLSX_PATHS=()
+        _RM_FINAL_PRODUCTS=()
+        for idx in "${PARSE_IDXS[@]}"; do
+            xlsx="${PRODUCT_XLSX_LIST[$((idx - 1))]}"
+            prod="${prod_ids[$((idx - 1))]}"
+            [[ -n "$prod" ]] || {
+                rm__pause_invalid
+                continue 2
+            }
+            _RM_FINAL_XLSX_PATHS+=("$xlsx")
+            _RM_FINAL_PRODUCTS+=("$prod")
+        done
+
+        ((${#_RM_FINAL_PRODUCTS[@]} >= 1)) || continue
+
+        declare -A _seen_prod=()
+        for prod in "${_RM_FINAL_PRODUCTS[@]}"; do
+            [[ -z "${_seen_prod[$prod]+x}" ]] || {
+                echo -e "${YELLOW:-}⚠️ 동일 제품 결과서를 중복 선택할 수 없습니다.${NC:-}"
+                sleep 1
+                continue 2
+            }
+            _seen_prod["$prod"]=1
+        done
+
+        _RM_FINAL_TARGET="$(rm__final_merge_output_path "${_RM_FINAL_PRODUCTS[@]}")"
+        return 0
+    done
+}
+
+rm__wizard_final_xlsx() {
+    local pick_rc xlsx_one prod_one
+
+    _RM_FINAL_XLSX_PATHS=()
+    _RM_FINAL_PRODUCTS=()
+    _RM_FINAL_TARGET=""
+
+    while true; do
+        rm__final_screen_xlsx
+        pick_rc=$?
+        [[ "$pick_rc" -eq 1 ]] && return 0
+        [[ "$pick_rc" -eq 10 ]] && return 10
+        [[ "$pick_rc" -ne 0 ]] && continue
+
+        rm__screen_open \
+            "메인 메뉴 ｜ 결과서 생성 ｜ 최종 통합 결과서 생성 ｜ 결과서 생성" \
+            "최종 통합 결과서를 생성합니다." \
+            "선택한 제품별 Excel 결과서를 병합하여 최종 통합 결과서를 생성합니다." \
+            "선택 제품: $(rm__join ", " $(for prod_one in "${_RM_FINAL_PRODUCTS[@]}"; do rm__fill_product_filename "$prod_one"; done))"
+        echo "  📄 입력 파일"
+        for xlsx_one in "${_RM_FINAL_XLSX_PATHS[@]}"; do
+            echo "     ${xlsx_one##*/}"
+        done
+        echo ""
+        echo "  📄 생성 파일"
+        echo "     ${_RM_FINAL_TARGET}"
+        echo ""
+        echo ""
+        echo "⏳ 최종 통합 결과서 생성 중..."
+        echo ""
+
+        rm__fill_fail_reset
+        if [[ ! -f "$_RM_MASTER_TC_TEMPLATE" ]]; then
+            rm__fill_fail_set --cause "결과서 템플릿을 찾을 수 없습니다." --path "$_RM_MASTER_TC_TEMPLATE"
+            rm__echo_fill_fail
+            return 0
+        fi
+
+        rm__run_merge_final_xlsx "$_RM_FINAL_TARGET" "${_RM_FINAL_PRODUCTS[@]}" || {
+            rm__echo_fill_fail
+            return 0
+        }
+
+        echo ""
+        echo -e "${GREEN:-}✅ 최종 통합 결과서 생성 완료${NC:-}"
+        echo ""
+        echo "  📄 ${_RM_FINAL_TARGET}"
+        echo ""
+        echo ""
+        echo -e "${CYAN:-}[Enter]${NC:-} 결과서 생성 메뉴로 돌아가기"
+        read -rp "" _
+        clear
+        return 0
+    done
+}
+
 # ---------------------------------------------------------------------------
-# 화면: 통합 결과서 생성
+# 화면: 제품별 통합 결과서 생성
 # return 0=완료, 1=이전, 10=메인
 # ---------------------------------------------------------------------------
 rm__fill_screen_product() {
     local choice pair
     while true; do
         rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 통합 결과서 생성 ｜ 제품 선택" \
+            "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ 제품 선택" \
             "제품을 선택하세요." \
             "취합된 테스트 결과를 사용하여 Excel 통합 결과서를 생성합니다." \
             "결과서를 생성할 제품을 선택하세요."
@@ -778,7 +1041,7 @@ rm__fill_screen_csv() {
     local i csv pass fail skip total choice j idx slug_one
     while true; do
         rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 통합 결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과 선택" \
+            "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과 선택" \
             "결과서에 포함할 테스트 결과를 선택하세요." \
             "통합 결과서에 포함할 테스트 결과를 선택하세요." \
             "여러 결과를 선택하면 하나의 Excel 결과서로 통합됩니다."
@@ -863,7 +1126,7 @@ rm__wizard_fill_xlsx() {
             [[ -n "$sheet_name" ]] || sheet_name="(시트 확인 실패)"
 
             rm__screen_open \
-                "메인 메뉴 ｜ 결과서 생성 ｜ 통합 결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과서 생성" \
+                "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과서 생성" \
                 "통합 결과서를 생성합니다." \
                 "선택한 테스트 결과를 사용하여 Excel 통합 결과서를 생성합니다." \
                 "선택 결과: ${LIGHT_MAGENTA:-}${env_guide}${NC:-}"
@@ -879,7 +1142,7 @@ rm__wizard_fill_xlsx() {
             echo "     ${_RM_MASTER_TC_TARGET}"
             echo ""
             echo ""
-            echo "⏳ 통합 결과서 생성 중..."
+            echo "⏳ 제품별 통합 결과서 생성 중..."
             echo ""
 
             rm__fill_fail_reset
@@ -892,7 +1155,7 @@ rm__wizard_fill_xlsx() {
                 return 0
             }
             echo ""
-            echo -e "${GREEN:-}✅ 통합 결과서 생성 완료${NC:-}"
+            echo -e "${GREEN:-}✅ 제품별 통합 결과서 생성 완료${NC:-}"
             echo ""
             echo "  📄 ${_RM_MASTER_TC_TARGET}"
             echo ""
@@ -908,7 +1171,7 @@ rm__wizard_fill_xlsx() {
 # ---------------------------------------------------------------------------
 # 화면: 테스트 결과 취합
 # ---------------------------------------------------------------------------
-# return 0=merge, 2=fill, 1=메인
+# return 0=merge, 2=제품별 fill, 3=최종 merge, 1=메인
 rm__screen_work() {
     local choice
     while true; do
@@ -921,7 +1184,8 @@ rm__screen_work() {
         rm__opt 1 "테스트 결과 취합"
         echo ""
         echo "📄 결과서 생성"
-        rm__opt 2 "통합 결과서 생성"
+        rm__opt 2 "제품별 통합결과서 생성"
+        rm__opt 3 "최종 통합 결과서 생성"
         echo ""
         echo "🔙 이동"
         rm__opt 0 "메인 메뉴로 돌아가기"
@@ -930,6 +1194,7 @@ rm__screen_work() {
         case "$choice" in
             1) return 0 ;;
             2) return 2 ;;
+            3) return 3 ;;
             0) return 1 ;;
             *) rm__pause_invalid ;;
         esac
@@ -1307,7 +1572,7 @@ rm__screen_preview() {
 
 # ---------------------------------------------------------------------------
 report_merge_wizard() {
-    local work_rc fill_rc prod_rc env_rc pick_rc prev_rc
+    local work_rc fill_rc final_rc prod_rc env_rc pick_rc prev_rc
 
     [[ -f "$_RM_AWK" ]] || {
         clear
@@ -1335,6 +1600,13 @@ report_merge_wizard() {
             rm__wizard_fill_xlsx
             fill_rc=$?
             [[ "$fill_rc" -eq 10 ]] && return 0
+            continue
+        fi
+
+        if [[ "$work_rc" -eq 3 ]]; then
+            rm__wizard_final_xlsx
+            final_rc=$?
+            [[ "$final_rc" -eq 10 ]] && return 0
             continue
         fi
 
