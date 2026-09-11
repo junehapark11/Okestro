@@ -42,9 +42,6 @@ func mergeProductSheet(dst, src *excelize.File, product string) (string, error) 
 
 	srcNote := srcLayout.noteCol
 	dstNote := dstLayout.noteCol
-	if srcLayout.envCount > dstLayout.envCount {
-		dstNote = noteColumn(srcLayout.envCount)
-	}
 
 	tcIndex, err := buildTCRowIndex(dst, dstSheet)
 	if err != nil {

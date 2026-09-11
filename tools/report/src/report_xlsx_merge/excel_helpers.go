@@ -142,6 +142,10 @@ func getCellContent(f *excelize.File, sheet string, col, row int) string {
 }
 
 func isNoteHeader(text string) bool {
+	return isStrictNoteHeader(text)
+}
+
+func isStrictNoteHeader(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return false
@@ -150,11 +154,30 @@ func isNoteHeader(text string) bool {
 	return strings.Contains(text, "비고") || u == "NOTE" || strings.HasPrefix(u, "NOTE")
 }
 
+func isDefectIDHeader(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	u := strings.ToUpper(text)
+	return strings.Contains(text, "관련 결함") || strings.Contains(text, "결함 ID") || strings.Contains(u, "DEFECT")
+}
+
+func isNonEnvResultHeader(text string) bool {
+	return isStrictNoteHeader(text) || isDefectIDHeader(text)
+}
+
 // detectNoteColumn finds the note column from header rows (비고 / Note).
 func detectNoteColumn(f *excelize.File, sheet string, envCount int) int {
+	// 템플릿 관례: 3행에 "비고" 헤더 (관련 결함 ID 열보다 우선)
 	for c := colResult; c <= colResult+15; c++ {
-		for _, r := range []int{2, 3, 4} {
-			if isNoteHeader(getCellContent(f, sheet, c, r)) {
+		if isStrictNoteHeader(getCellContent(f, sheet, c, 3)) {
+			return c
+		}
+	}
+	for c := colResult; c <= colResult+15; c++ {
+		for _, r := range []int{2, 4} {
+			if isStrictNoteHeader(getCellContent(f, sheet, c, r)) {
 				return c
 			}
 		}
@@ -175,7 +198,7 @@ func detectSheetLayout(f *excelize.File, sheet string) sheetLayout {
 		if h == "" {
 			continue
 		}
-		if isNoteHeader(h) {
+		if isNonEnvResultHeader(h) {
 			continue
 		}
 		envCount++
@@ -231,7 +254,7 @@ func countResultEnvColumns(f *excelize.File, sheet string) (int, error) {
 		h, _ := getCellStr(f, sheet, c, headerRow)
 		h3, _ := getCellStr(f, sheet, c, 3)
 		combined := strings.TrimSpace(h + " " + h3)
-		if combined != "" && (strings.Contains(combined, "비고") || strings.EqualFold(strings.TrimSpace(h), "Note")) {
+		if combined != "" && isNonEnvResultHeader(combined) {
 			break
 		}
 		if strings.TrimSpace(h) == "" {
