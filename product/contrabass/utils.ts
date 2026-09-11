@@ -12,7 +12,8 @@ import { basename, extname } from 'node:path';
 
 import {
   captureStep,
-  searchByKeyword,
+  clickMenuItem,
+  openMenuGroup,
 } from '../../common/utils/actions';
 import { isSuccessfulReturnCode } from './support/api-response';
 import {
@@ -837,16 +838,7 @@ export async function switchProject(page: Page, projectName: string): Promise<vo
 }
 
 export async function findTableRow(page: Page, name: string): Promise<Locator> {
-  try {
-    await searchByKeyword(page, name);
-  } catch {
-    const search = page.locator(
-      '.ant-input-search input, .table-search input, input[placeholder*="항목 이름"], input[placeholder*="Please enter"]',
-    ).first();
-    await expect(search).toBeVisible({ timeout: 20_000 });
-    await search.fill(name);
-    await search.press('Enter');
-  }
+  await applySearch(page, name);
   const row = page.locator('tbody tr').filter({ hasText: name }).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
   return row;
@@ -955,6 +947,13 @@ export async function openInstanceList(page: Page): Promise<void> {
   await openContrabassList(page, '/contrabass/compute/instance');
 }
 
+/** 왼쪽 메뉴를 이용해 인스턴스 목록으로 이동한다. */
+export async function openInstanceListByMenu(page: Page): Promise<void> {
+  await openMenuGroup(page, '컴퓨트');
+  await clickMenuItem(page, '인스턴스');
+  await waitForContrabassListReady(page);
+}
+
 export async function findInstanceRow(
   page: Page,
   instanceName: string,
@@ -969,14 +968,26 @@ export async function waitForInstanceStatus(
   expected: RegExp,
   timeout = 10 * 60_000,
 ): Promise<string> {
-  return waitForTableStatus(
-    page,
-    '/contrabass/compute/instance',
-    instanceName,
-    expected,
+  if (!new URL(page.url()).pathname.startsWith('/contrabass/compute/instance')) {
+    await openInstanceListByMenu(page);
+  }
+
+  let rowText = '';
+  await expect.poll(async () => {
+    // 목록의 실시간 상태 갱신을 사용하며, 동일한 검색 조건은 다시 등록하지 않는다.
+    const row = await optionalRow(page, instanceName);
+    if (!row) return '';
+    rowText = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+      throw new Error(`${instanceName} entered an error state: ${rowText}`);
+    }
+    return rowText;
+  }, {
     timeout,
-    [30_000],
-  );
+    intervals: [30_000],
+    message: `${instanceName} 상태가 ${String(expected)}로 변경되지 않았습니다.`,
+  }).toMatch(expected);
+  return rowText;
 }
 
 /** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
@@ -984,8 +995,12 @@ export async function openInstanceWebConsole(
   page: Page,
   context: BrowserContext,
   instanceName: string,
+  instanceRow?: Locator,
 ): Promise<Page> {
-  const row = await findInstanceRow(page, instanceName);
+  if (!instanceRow) {
+    await openInstanceListByMenu(page);
+  }
+  const row = instanceRow ?? await findTableRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
   await openRowAction(page, row, /웹 콘솔/);
 
@@ -1338,8 +1353,8 @@ async function configureNovaSnapshotSchedule(page: Page): Promise<void> {
 export async function createNovaInstance(
   page: Page,
   options: NovaInstanceCreateOptions,
-): Promise<void> {
-  await openInstanceList(page);
+): Promise<Locator> {
+  await openInstanceListByMenu(page);
   await clickListCreate(page);
   await waitForCreateSurface(page, /인스턴스 생성|Create Instance/);
 
@@ -1376,6 +1391,7 @@ export async function createNovaInstance(
   );
   saveIdsEnv(options.idsKey, options.name);
   await waitForInstanceStatus(page, options.name, /ACTIVE|활성/i);
+  return findTableRow(page, options.name);
 }
 
 /** 현재 보이는 확인 팝업의 확인 버튼을 누르고 닫힘까지 기다린다. */
@@ -1566,6 +1582,12 @@ export async function openRowAction(
     .or(page.locator('.ant-dropdown-menu-item, .ant-dropdown-menu-title-content')
       .filter({ hasText: actionName })
       .first());
+  const opened = await item.waitFor({ state: 'visible', timeout: 2_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!opened) {
+    await action.click();
+  }
   await expect(item).toBeVisible({ timeout: 10_000 });
   await item.click();
 }
@@ -1582,6 +1604,17 @@ export type DeleteResourceOptions = {
 };
 
 async function applySearch(page: Page, name: string): Promise<void> {
+  const appliedTerms = await page
+    .locator('.ant-tag:visible:has(.ant-tag-close-icon) .tag-wrap-text')
+    .allInnerTexts();
+  if (
+    appliedTerms.length > 0
+    && appliedTerms.every(term => term.trim() === name)
+  ) {
+    await waitForContrabassListReady(page);
+    return;
+  }
+
   await clearSearch(page);
   const search = page.locator(SEARCH_INPUT).first();
   if (!await search.isVisible().catch(() => false)) return;

@@ -16,7 +16,7 @@ import {
 import {
   assertContrabassResponse,
   createNovaInstance,
-  findInstanceRow,
+  findTableRow,
   loginGuestConsole,
   openInstanceWebConsole,
   openRowAction,
@@ -31,8 +31,11 @@ function formItem(root: Locator, label: RegExp): Locator {
   return root.locator('.ant-form-item, .form-item').filter({ hasText: label }).first();
 }
 
-async function enableNonstopResize(page: Page, instanceName: string): Promise<void> {
-  const row = await findInstanceRow(page, instanceName);
+async function enableNonstopResize(
+  page: Page,
+  row: Locator,
+  instanceName: string,
+): Promise<Locator> {
   await openRowAction(page, row, /^수정$|Edit/i);
   const surface = await waitForCreateSurface(page, /인스턴스 수정|Edit Instance/);
   const item = formItem(surface, /무중단 인스턴스 유형 변경 허용/);
@@ -62,14 +65,16 @@ async function enableNonstopResize(page: Page, instanceName: string): Promise<vo
   await expect(submit).toBeEnabled();
   await submit.click();
   await assertContrabassResponse(await responsePromise, '무중단 인스턴스 설정');
+  await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
+  return findTableRow(page, instanceName);
 }
 
 async function resizeNonstopInstance(
   page: Page,
+  row: Locator,
   instanceName: string,
   flavorName: string,
-): Promise<void> {
-  const row = await findInstanceRow(page, instanceName);
+): Promise<Locator> {
   await openRowAction(page, row, /사양\s*변경|Resize/);
   const roleDialog = page.getByRole('dialog').last();
   const modal = await roleDialog.isVisible().catch(() => false)
@@ -94,6 +99,7 @@ async function resizeNonstopInstance(
   await modal.getByRole('button', { name: /무중단 사양 변경|확인|변경/ }).last().click();
   await assertContrabassResponse(await responsePromise, '무중단 인스턴스 사양 변경');
   await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
+  return findTableRow(page, instanceName);
 }
 
 export async function verifyNonstopInstance(
@@ -107,7 +113,7 @@ export async function verifyNonstopInstance(
 
   const instanceName = generateResourceName('vm-nonstop');
   await switchProject(page, TEST_ENV.projectName);
-  await createNovaInstance(page, {
+  let row = await createNovaInstance(page, {
     role: 'NONSTOP',
     name: instanceName,
     idsKey: IDS_KEYS.NONSTOP_INSTANCE_NAME,
@@ -116,10 +122,9 @@ export async function verifyNonstopInstance(
     enableNonstop: false,
   });
 
-  await enableNonstopResize(page, instanceName);
-  await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
+  row = await enableNonstopResize(page, row, instanceName);
 
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
   const commands = [
     'lscpu | grep "^CPU(s):"',
     'free -h',
@@ -133,15 +138,13 @@ export async function verifyNonstopInstance(
       TEST_ENV.guestPassword,
     );
     await runGuestConsoleCommands(consolePage, [
-      'clear',
       'echo "=== BEFORE RESIZE ==="',
       ...commands,
     ]);
     await captureStep(consolePage, testInfo, 'INT_CON_021-before-resize');
 
-    await resizeNonstopInstance(page, instanceName, finalFlavor);
+    row = await resizeNonstopInstance(page, row, instanceName, finalFlavor);
     await runGuestConsoleCommands(consolePage, [
-      'clear',
       'echo "=== AFTER RESIZE ==="',
       ...commands,
     ]);
@@ -150,7 +153,6 @@ export async function verifyNonstopInstance(
     await consolePage.close().catch(() => undefined);
   }
 
-  const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
   await expect(row).toContainText(finalFlavor);
   await row.getByRole('link', { name: instanceName, exact: true }).click();

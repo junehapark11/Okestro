@@ -9,7 +9,6 @@ import {
 } from '../../support/env';
 import {
   createNovaInstance,
-  findInstanceRow,
   switchProject,
 } from '../../utils';
 
@@ -19,7 +18,7 @@ export async function createDhcpNovaInstance(
 ): Promise<void> {
   const instanceName = generateResourceName('vm-dhcp');
   await switchProject(page, TEST_ENV.projectName);
-  await createNovaInstance(page, {
+  const row = await createNovaInstance(page, {
     role: 'DHCP',
     name: instanceName,
     idsKey: IDS_KEYS.DHCP_INSTANCE_NAME,
@@ -29,7 +28,6 @@ export async function createDhcpNovaInstance(
     verifySecurityGuide: true,
   });
 
-  const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
   await expect(row).toContainText(/172\.16\.0\./);
   await row.getByRole('link', { name: instanceName, exact: true }).click();

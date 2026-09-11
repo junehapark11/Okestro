@@ -10,7 +10,6 @@ import {
 } from '../../support/env';
 import {
   createNovaInstance,
-  findInstanceRow,
   switchProject,
 } from '../../utils';
 
@@ -29,7 +28,7 @@ export async function createManualIpNovaInstance(
   const instanceName = generateResourceName('vm-static');
   const fixedIp = hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), 20);
   await switchProject(page, TEST_ENV.projectName);
-  await createNovaInstance(page, {
+  const row = await createNovaInstance(page, {
     role: 'STATIC',
     name: instanceName,
     idsKey: IDS_KEYS.MANUAL_INSTANCE_NAME,
@@ -41,7 +40,6 @@ export async function createManualIpNovaInstance(
   });
   saveIdsEnv(IDS_KEYS.MANUAL_INSTANCE_IP, fixedIp);
 
-  const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
   await expect(row).toContainText(fixedIp);
   await captureStep(page, testInfo, 'INT_CON_015-success');
