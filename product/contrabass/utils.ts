@@ -24,13 +24,21 @@ import {
   TEST_ENV,
 } from './support/env';
 
+export class ContrabassResponseError extends Error {
+  constructor(message: string, readonly status: number, readonly returnCode?: string) {
+    super(message);
+    this.name = 'ContrabassResponseError';
+  }
+}
+
 export async function assertContrabassResponse(
   response: Response,
   label: string,
 ): Promise<Record<string, unknown>> {
   if (!response.ok()) {
-    throw new Error(
+    throw new ContrabassResponseError(
       `${label} 요청이 실패했습니다. HTTP ${response.status()}: ${(await response.text()).slice(0, 500)}`,
+      response.status(),
     );
   }
   const contentType = response.headers()['content-type'] || '';
@@ -46,7 +54,8 @@ export async function assertContrabassResponse(
   }
   const returnCode = payload.returnCode;
   if (!isSuccessfulReturnCode(returnCode)) {
-    throw new Error(`${label} returnCode가 실패입니다: ${JSON.stringify(payload)}`);
+    throw new ContrabassResponseError(`${label} returnCode가 실패입니다: ${JSON.stringify(payload)}`,
+      response.status(), String(returnCode));
   }
   return payload;
 }
@@ -322,7 +331,7 @@ function imageApiHeaders(request: Request): ImageListHeaders {
   return headers;
 }
 
-async function captureImageApiHeaders(
+export async function captureImageApiHeaders(
   page: Page,
   expectedProject?: string,
 ): Promise<ImageListHeaders> {
@@ -419,7 +428,7 @@ async function isImageEngineErrorVisible(page: Page): Promise<boolean> {
     .catch(() => false);
 }
 
-async function waitForImageApiActive(
+export async function waitForImageApiActive(
   page: Page,
   baseHeaders: ImageListHeaders,
   imageId: string,
@@ -498,6 +507,19 @@ async function waitForImageApiActive(
   throw new Error(
     `이미지 "${imageName}"가 30분 안에 ACTIVE가 되지 않았습니다. 마지막 API 상태: ${lastStatus}`,
   );
+}
+
+export async function refreshAndFindActiveImage(
+  page: Page,
+  projectName: string,
+  imageName: string,
+): Promise<Locator> {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForContrabassReady(page, projectName);
+  await waitForContrabassListReady(page);
+  const row = await findTableRow(page, imageName);
+  await expect(row.getByText(/^(ACTIVE|활성|사용 가능)$/i).first()).toBeVisible();
+  return row;
 }
 
 async function installImageUploadGuard(page: Page): Promise<void> {
@@ -773,14 +795,8 @@ export async function createImageUpload(
 
     await stopInput();
     // ACTIVE 확인 이후에만 페이지를 한 번 갱신해 최종 상태를 UI에서도 검증한다.
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await waitForContrabassReady(page, options.projectName);
-    await waitForContrabassListReady(page);
-    const row = await findTableRow(page, options.imageName);
+    const row = await refreshAndFindActiveImage(page, options.projectName, options.imageName);
     const rowText = await row.innerText();
-    await expect(
-      row.getByText(/^(ACTIVE|활성|사용 가능)$/i).first(),
-    ).toBeVisible();
     await expect(
       row.getByText(options.projectName, { exact: true }).first(),
     ).toBeVisible();
@@ -1573,13 +1589,13 @@ export async function submitCreateForm(
   surface: Locator,
   matcher: (url: string, method: string) => boolean,
   label: string,
+  timeout = 30_000,
 ): Promise<Response> {
   const responsePromise = page.waitForResponse(
     response => matcher(response.url(), response.request().method()),
-    { timeout: 30_000 },
+    { timeout },
   );
-  await clickCreateSubmitInSurface(surface);
-  const response = await responsePromise;
+  const [response] = await Promise.all([responsePromise, clickCreateSubmitInSurface(surface)]);
   await assertContrabassResponse(response, label);
   return response;
 }
@@ -1595,22 +1611,67 @@ export async function openRowAction(
   row: Locator,
   actionName: string | RegExp,
 ): Promise<void> {
-  const action = row.getByRole('button', { name: /more_horiz|작업/ }).first()
-    .or(row.locator('button').filter({ hasText: /more_horiz|작업/ }).first());
-  await action.scrollIntoViewIfNeeded();
-  await action.click();
-  const item = page.getByRole('menuitem', { name: actionName }).first()
-    .or(page.locator('.ant-dropdown-menu-item, .ant-dropdown-menu-title-content')
-      .filter({ hasText: actionName })
-      .first());
-  const opened = await item.waitFor({ state: 'visible', timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!opened) {
-    await action.click();
+  const actionCandidates = [
+    row.getByRole('button', { name: 'more_horiz', exact: true }).last(),
+    row.getByRole('button', { name: /more_horiz|작업|…|\.\.\./ }).last(),
+    row.locator('td').last().getByRole('button').last(),
+    row.locator('td').last().locator('button').last(),
+    row.locator('button').last(),
+  ];
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await expect(row, '작업을 수행할 행이 화면에 표시되어야 합니다.').toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    await row.hover().catch(() => undefined);
+
+    for (const action of actionCandidates) {
+      if (!await action.isVisible().catch(() => false)) continue;
+      await expect(action).toBeEnabled();
+      await action.hover();
+
+      let menu = await visibleRowActionMenu(page, actionName);
+      if (!menu) {
+        await action.click().catch(() => undefined);
+        menu = await visibleRowActionMenu(page, actionName);
+      }
+      if (!menu) continue;
+
+      try {
+        await menu.hover({ force: true });
+        await expect(menu).not.toHaveClass(/ant-slide-.*-(enter|leave)/);
+        const item = menu.getByRole('menuitem', { name: actionName })
+          .or(menu.locator('.ant-dropdown-menu-item').filter({ hasText: actionName }))
+          .last();
+        await expect(item).toBeVisible();
+        await expect(item).not.toHaveAttribute('aria-disabled', 'true');
+        await expect(item).not.toHaveClass(/ant-dropdown-menu-item-disabled/);
+        await item.click().catch(() => item.click({ force: true }));
+        return;
+      } catch (error) {
+        if (page.isClosed()) throw error;
+        await page.keyboard.press('Escape').catch(() => undefined);
+      }
+    }
+    if (attempt < maxAttempts) {
+      console.warn(`[행 작업] ${String(actionName)} 메뉴 상태가 유실되어 다시 엽니다 (${attempt + 1}/${maxAttempts}).`);
+    }
   }
-  await expect(item).toBeVisible({ timeout: 10_000 });
-  await item.click();
+  throw new Error(`${String(actionName)} 행 작업 메뉴를 ${maxAttempts}회 연속 열지 못했습니다.`);
+}
+
+async function visibleRowActionMenu(page: Page, actionName: string | RegExp): Promise<Locator | undefined> {
+  const item = page.getByRole('menuitem', { name: actionName })
+    .or(page.locator('.ant-dropdown-menu-item').filter({ hasText: actionName }));
+  const candidates = [
+    page.locator('.ant-dropdown').filter({ visible: true }).filter({ has: item }).last(),
+    page.locator('.ant-dropdown-menu').filter({ visible: true }).filter({ has: item }).last(),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.waitFor({ state: 'visible', timeout: 2_000 })
+      .then(() => true).catch(() => false)) return candidate;
+  }
+  return undefined;
 }
 
 const SEARCH_INPUT = [
@@ -1622,6 +1683,9 @@ const SEARCH_INPUT = [
 
 export type DeleteResourceOptions = {
   confirmationCheckbox?: RegExp;
+  responsePath?: string;
+  expectedSuccessCount?: number;
+  timeout?: number;
 };
 
 async function applySearch(page: Page, name: string): Promise<void> {
@@ -1685,29 +1749,6 @@ async function openDeleteModal(
     if (await visibleDeleteModal(page)) return;
   }
 
-  // 인스턴스 등: 마지막 열의 작업 메뉴에서 '삭제'를 선택하는 경우
-  const action = row.getByRole('button', { name: /more_horiz|작업/ }).first()
-    .or(row.locator('button').filter({ hasText: /more_horiz|작업/ }).first())
-    .or(row.locator('.ant-dropdown-trigger').first())
-    .or(row.locator('td').last().locator('button').last());
-  if (await clickFirstEnabled(action)) {
-    const visibleMenu = page.locator('.ant-dropdown:visible, .ant-popover:visible');
-    let deleteItem = visibleMenu
-      .getByRole('menuitem', { name: /^(삭제|해지|Delete|Release)$/i })
-      .first();
-    if (!await deleteItem.isVisible().catch(() => false)) {
-      deleteItem = visibleMenu
-        .getByText(/^(삭제|해지|Delete|Release)$/i)
-        .first();
-    }
-    if (await deleteItem.isVisible().catch(() => false)) {
-      await deleteItem.click();
-      const modal = page.locator('.ant-modal:visible').last();
-      await expect(modal).toBeVisible({ timeout: 10_000 });
-      return;
-    }
-  }
-
   const checkbox = row.locator('input[type="checkbox"]').first();
   const checkboxWrapper = row.locator('.ant-checkbox-wrapper, .ant-checkbox').first();
   if (await checkbox.isVisible().catch(() => false)) {
@@ -1721,6 +1762,15 @@ async function openDeleteModal(
   const topDelete = page.getByRole('button', { name: /^(삭제|해지|Delete|Release)$/i });
   if (await clickFirstEnabled(topDelete)) {
     if (await visibleDeleteModal(page)) return;
+  }
+
+  const rowActions = row.getByRole('button', { name: /more_horiz|작업/ }).first()
+    .or(row.locator('.ant-dropdown-trigger').first())
+    .or(row.locator('td').last().locator('button').last());
+  if (await rowActions.isVisible().catch(() => false)) {
+    await openRowAction(page, row, /^(삭제|해지|Delete|Release)$/i);
+    await expect(page.locator('.ant-modal:visible').last()).toBeVisible({ timeout: 10_000 });
+    return;
   }
 
   throw new Error(`[삭제] "${resourceName}" 행에서 삭제 동작 또는 확인 팝업을 찾지 못했습니다.`);
@@ -1777,14 +1827,37 @@ async function deleteRow(
   resourceName: string,
   options: DeleteResourceOptions,
 ): Promise<void> {
+  await openDeleteModal(page, row, resourceName);
   const responsePromise = page.waitForResponse(response => (
     response.request().method() === 'DELETE'
-    && /\/v1\/contrabass\/(?:api|admin)\//.test(response.url())
-  ), { timeout: 10_000 }).catch(() => undefined);
-  await openDeleteModal(page, row, resourceName);
-  const modal = await confirmDelete(page, resourceName, options);
-  const response = await responsePromise;
-  if (response) await assertContrabassResponse(response, `[삭제] ${resourceName}`);
+    && (options.responsePath
+      ? new URL(response.url()).pathname === options.responsePath
+      : /\/v1\/contrabass\/(?:api|admin)\//.test(response.url()))
+  ), { timeout: options.responsePath ? 60_000 : 10_000 }).catch(error => {
+    if (options.responsePath) throw error;
+    return undefined;
+  });
+  const [response, modal] = await Promise.all([
+    responsePromise, confirmDelete(page, resourceName, options),
+  ]);
+  if (response) {
+    const payload = await assertContrabassResponse(response, `[삭제] ${resourceName}`);
+    if (options.expectedSuccessCount !== undefined) {
+      const requestBody = response.request().postDataJSON() as Record<string, unknown> | null;
+      const requestedIds = Object.entries(requestBody ?? {})
+        .find(([key, value]) => /Ids$/i.test(key) && Array.isArray(value))?.[1] as unknown[] | undefined;
+      if (requestedIds?.length !== options.expectedSuccessCount) {
+        throw new Error(
+          `[삭제] ${resourceName} API 요청 건수 오류: `
+          + `예상 ${options.expectedSuccessCount}건, 실제 ${requestedIds?.length ?? '확인 불가'}건`,
+        );
+      }
+      const result = payload.data as { successCount?: number; failedCount?: number } | undefined;
+      if (result?.successCount !== options.expectedSuccessCount || result?.failedCount !== 0) {
+        throw new Error(`[삭제] ${resourceName} API 처리 건수 오류: ${JSON.stringify(payload.data)}`);
+      }
+    }
+  }
   await expect(modal).toBeHidden({ timeout: 30_000 });
 }
 
@@ -1810,7 +1883,7 @@ export async function deleteListResource(
   await expect.poll(async () => {
     await openList();
     return Boolean(await optionalRow(page, name));
-  }, { timeout: 5 * 60_000, intervals: [1_000, 2_000, 5_000, 10_000] }).toBe(false);
+  }, { timeout: options.timeout ?? 5 * 60_000, intervals: [1_000, 2_000, 5_000, 10_000] }).toBe(false);
 }
 
 async function openParentDetailTab(

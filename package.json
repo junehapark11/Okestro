@@ -14,7 +14,11 @@
     "test:contrabass:nova:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/create/02_nova --project=contrabass-chromium --workers=1 --list --reporter=list",
     "test:contrabass:nova": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/create/02_nova --project=contrabass-chromium --workers=1",
     "test:contrabass:delete:nova:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/02_nova --project=contrabass-chromium --workers=1 --list --reporter=list",
-    "test:contrabass:delete:nova": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/delete/02_nova --project=contrabass-chromium --workers=1"
+    "test:contrabass:delete:nova": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/delete/02_nova --project=contrabass-chromium --workers=1",
+    "test:contrabass:cinder": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/create/03_cinder --project=contrabass-chromium --workers=1",
+    "test:contrabass:cinder:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/create/03_cinder --project=contrabass-chromium --workers=1 --list --reporter=list",
+    "test:contrabass:cinder:delete": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/delete/03_cinder --project=contrabass-chromium --workers=1",
+    "test:contrabass:cinder:delete:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/03_cinder --project=contrabass-chromium --workers=1 --list --reporter=list"
   },
   "keywords": [],
   "author": "",

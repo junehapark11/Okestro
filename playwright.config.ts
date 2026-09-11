@@ -20,6 +20,7 @@ export default defineConfig({
   globalSetup: require.resolve('./common/global-setup'),
 
   reporter: [
+    ['list'],
     [
       'html',
       {

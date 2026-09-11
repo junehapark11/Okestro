@@ -12,7 +12,6 @@ import {
 import {
   basename,
   dirname,
-  resolve,
 } from 'node:path';
 
 import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
@@ -21,7 +20,7 @@ import {
   saveScenarioVideo,
   takeScreenshot,
 } from '../../common/utils/screenshot';
-import { openStoredContrabassSession } from './support/auth';
+import { CONTRABASS_AUTH_STATE_PATH, openStoredContrabassSession } from './support/auth';
 import { TEST_ENV } from './support/env';
 import { switchProject } from './utils';
 
@@ -37,11 +36,6 @@ type BrowserCloseState = {
 };
 
 const browserCloseStates = new WeakMap<Page, BrowserCloseState>();
-const CONTRABASS_AUTH_STATE_PATH = resolve(
-  '.playwright',
-  'auth',
-  'contrabass.json',
-);
 
 function beginBrowserCloseMonitoring(page: Page): void {
   const state: BrowserCloseState = { active: true };

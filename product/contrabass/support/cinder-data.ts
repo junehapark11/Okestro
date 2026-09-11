@@ -1,0 +1,93 @@
+import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv } from './env';
+const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;
+
+export function assertValidCinderResourceName(name: string): void {
+  if (name.length < 2 || name.length > CINDER_RESOURCE_NAME_MAX_LENGTH) {
+    throw new Error(`[Cinder 자원명 오류] "${name}" (${name.length}자): 이름은 2~${CINDER_RESOURCE_NAME_MAX_LENGTH}자여야 합니다. TEST_RESOURCE_PREFIX를 확인하세요.`);
+  }
+}
+
+export type CinderResourceKey = Extract<
+  typeof IDS_KEYS[keyof typeof IDS_KEYS],
+  `PW_CINDER_${string}`
+>;
+
+/** 원본 Cinder TC에서 사용하는 공통 입력값. */
+export const CINDER_SETTINGS = {
+  bootVolumeSizeGiB: '10',
+  multiAttachSizeGiB: '20',
+  standaloneSizeGiB: '12',
+  extendedSizeGiB: '20',
+  qosIopsLimit: '100',
+} as const;
+
+export function cinderVolumePrerequisites() {
+  return {
+    projectName: requireIdsEnv(IDS_KEYS.PROJECT_NAME),
+    volumeTypeName: requireIdsEnv(IDS_KEYS.CINDER_VOLUME_TYPE_NAME),
+  };
+}
+
+export function cinderInstancePrerequisites() {
+  return {
+    ...cinderVolumePrerequisites(),
+    imageName: requireIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME),
+    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
+    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
+  };
+}
+
+export function assertCinderResourcesClean(keys: readonly CinderResourceKey[]): void {
+  const remaining = keys.filter(key => getIdsEnv(key));
+  if (remaining.length > 0) {
+    throw new Error(
+      `[Cinder] 이전 실행 자원이 남아 있습니다: ${remaining.join(', ')}. `
+      + 'delete/03_cinder를 실행한 뒤 다시 생성하세요. 기존 자원명은 덮어쓰지 않습니다.',
+    );
+  }
+}
+
+/** preconditions와 동일하게 생성이 확인된 자원 이름만 ids.env에 기록한다. */
+export async function createTrackedCinderResource(
+  key: CinderResourceKey,
+  resourceType: string,
+  create: (name: string) => Promise<void>,
+): Promise<string> {
+  assertCinderResourcesClean([key]);
+  const name = generateResourceName(resourceType);
+  assertValidCinderResourceName(name);
+  await create(name);
+  saveIdsEnv(key, name);
+  return name;
+}
+
+export type TrackedCinderCleanupTarget = {
+  key: CinderResourceKey;
+  dependsOn?: readonly CinderResourceKey[];
+};
+
+export async function cleanupTrackedCinderResources<Target extends TrackedCinderCleanupTarget>(
+  targets: readonly Target[],
+  remove: (target: Target, name: string) => Promise<void>,
+): Promise<void> {
+  const failures: string[] = [];
+  for (const target of targets) {
+    const name = getIdsEnv(target.key);
+    if (!name) continue;
+    try {
+      const remaining = target.dependsOn?.filter(key => getIdsEnv(key)) ?? [];
+      if (remaining.length > 0) {
+        throw new Error(`${name} 삭제 전에 다음 자원 삭제가 필요합니다: ${remaining.join(', ')}`);
+      }
+      await remove(target, name);
+      removeIdsEnv(target.key);
+    } catch (error) {
+      failures.push(`${target.key}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(
+      `Cinder 삭제 ${failures.length}건 실패. 실패한 자원은 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`,
+    );
+  }
+}
