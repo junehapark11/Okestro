@@ -11,6 +11,7 @@ import {
   assertContrabassResponse,
   findInstanceRow,
   findTableRow,
+  findVolumeSnapshotByPrefix,
   openContrabassList,
   openRowAction,
   waitForTableStatus,
@@ -53,4 +54,11 @@ export async function createInstanceSnapshot(
   const snapshotRow = await findTableRow(page, snapshotName);
   await expect(snapshotRow).toContainText(/ACTIVE|활성/i);
   await captureStep(page, testInfo, 'INT_CON_023-success');
+
+  const volumeSnapshot = await findVolumeSnapshotByPrefix(
+    page,
+    `snapshot for ${snapshotName}`,
+  );
+  saveIdsEnv(IDS_KEYS.INSTANCE_VOLUME_SNAPSHOT_NAME, volumeSnapshot.name);
+  await captureStep(page, testInfo, 'INT_CON_023-volume-snapshot');
 }

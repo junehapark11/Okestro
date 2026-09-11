@@ -14,6 +14,7 @@ type NovaResource = {
   label: string;
   path: string;
   key: IdKey;
+  fallbackName?: () => string | undefined;
   stateKeys?: IdKey[];
 };
 
@@ -36,7 +37,25 @@ const INSTANCE_RESOURCES: NovaResource[] = [
   },
 ];
 
-const DEPENDENT_RESOURCES: NovaResource[] = [
+const SNAPSHOT_RESOURCES: NovaResource[] = [
+  {
+    label: '인스턴스 스냅샷 연동 볼륨 스냅샷',
+    path: '/contrabass/storage/volume-snapshot',
+    key: IDS_KEYS.INSTANCE_VOLUME_SNAPSHOT_NAME,
+    fallbackName: () => {
+      const snapshotName = getIdsEnv(IDS_KEYS.INSTANCE_SNAPSHOT_NAME);
+      return snapshotName ? `snapshot for ${snapshotName}` : undefined;
+    },
+  },
+  {
+    label: '스케줄 생성 볼륨 스냅샷',
+    path: '/contrabass/storage/volume-snapshot',
+    key: IDS_KEYS.SCHEDULED_VOLUME_SNAPSHOT_NAME,
+    fallbackName: () => {
+      const snapshotName = getIdsEnv(IDS_KEYS.SCHEDULED_INSTANCE_SNAPSHOT_NAME);
+      return snapshotName ? `snapshot for ${snapshotName}` : undefined;
+    },
+  },
   {
     label: '인스턴스 스냅샷',
     path: '/contrabass/compute/instance-snapshot',
@@ -47,6 +66,9 @@ const DEPENDENT_RESOURCES: NovaResource[] = [
     path: '/contrabass/compute/instance-snapshot',
     key: IDS_KEYS.SCHEDULED_INSTANCE_SNAPSHOT_NAME,
   },
+];
+
+const REMAINING_RESOURCES: NovaResource[] = [
   {
     label: 'Anti-Affinity 배치 그룹',
     path: '/contrabass/compute/server-group',
@@ -56,15 +78,19 @@ const DEPENDENT_RESOURCES: NovaResource[] = [
 
 export async function deleteNovaResources(page: Page): Promise<void> {
   const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-  const resources = [...INSTANCE_RESOURCES, ...DEPENDENT_RESOURCES];
-  if (!resources.some(resource => getIdsEnv(resource.key))) {
+  const resources = [
+    ...SNAPSHOT_RESOURCES,
+    ...INSTANCE_RESOURCES,
+    ...REMAINING_RESOURCES,
+  ];
+  if (!resources.some(resource => getIdsEnv(resource.key) ?? resource.fallbackName?.())) {
     throw new Error('삭제할 Nova 자원 이름이 ids.env에 없습니다. Nova 생성 시나리오를 먼저 실행하세요.');
   }
 
   await switchProject(page, projectName);
   const failures: string[] = [];
   for (const resource of resources) {
-    const name = getIdsEnv(resource.key);
+    const name = getIdsEnv(resource.key) ?? resource.fallbackName?.();
     if (!name) continue;
     try {
       await deleteListResource(page, resource.path, name);

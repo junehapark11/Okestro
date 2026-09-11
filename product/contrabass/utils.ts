@@ -844,6 +844,27 @@ export async function findTableRow(page: Page, name: string): Promise<Locator> {
   return row;
 }
 
+/** 볼륨 스냅샷 목록에서 접두사가 일치하는 자원의 실제 이름과 행을 찾는다. */
+export async function findVolumeSnapshotByPrefix(
+  page: Page,
+  namePrefix: string,
+): Promise<{ name: string; row: Locator }> {
+  await openMenuGroup(page, '스토리지');
+  await clickMenuItem(page, '볼륨 스냅샷');
+
+  const row = await findTableRow(page, namePrefix);
+  const nameLink = row.getByRole('link').first();
+  const name = (
+    await nameLink.isVisible().catch(() => false)
+      ? await nameLink.innerText()
+      : await row.locator('td').nth(1).innerText()
+  ).trim();
+  if (!name.startsWith(namePrefix)) {
+    throw new Error(`볼륨 스냅샷 이름을 확인하지 못했습니다: ${name}`);
+  }
+  return { name, row };
+}
+
 export async function waitForTableStatus(
   page: Page,
   path: string,
@@ -1659,10 +1680,32 @@ async function openDeleteModal(
   // 키페어 등: 행의 '삭제' 열에 trash 아이콘만 있는 경우 (accessible name이 delete 리거처일 수 있음)
   const rowIconDelete = row.getByRole('button', { name: /삭제|해지|해제|delete|Delete|Release/i }).first()
     .or(row.getByText(/^(해지|해제|삭제)$/))
-    .or(row.locator('button:has(.anticon-delete), button:has(.anticon-delete-outlined)').first())
-    .or(row.locator('td').last().getByRole('button').last());
+    .or(row.locator('button:has(.anticon-delete), button:has(.anticon-delete-outlined)').first());
   if (await clickFirstEnabled(rowIconDelete)) {
     if (await visibleDeleteModal(page)) return;
+  }
+
+  // 인스턴스 등: 마지막 열의 작업 메뉴에서 '삭제'를 선택하는 경우
+  const action = row.getByRole('button', { name: /more_horiz|작업/ }).first()
+    .or(row.locator('button').filter({ hasText: /more_horiz|작업/ }).first())
+    .or(row.locator('.ant-dropdown-trigger').first())
+    .or(row.locator('td').last().locator('button').last());
+  if (await clickFirstEnabled(action)) {
+    const visibleMenu = page.locator('.ant-dropdown:visible, .ant-popover:visible');
+    let deleteItem = visibleMenu
+      .getByRole('menuitem', { name: /^(삭제|해지|Delete|Release)$/i })
+      .first();
+    if (!await deleteItem.isVisible().catch(() => false)) {
+      deleteItem = visibleMenu
+        .getByText(/^(삭제|해지|Delete|Release)$/i)
+        .first();
+    }
+    if (await deleteItem.isVisible().catch(() => false)) {
+      await deleteItem.click();
+      const modal = page.locator('.ant-modal:visible').last();
+      await expect(modal).toBeVisible({ timeout: 10_000 });
+      return;
+    }
   }
 
   const checkbox = row.locator('input[type="checkbox"]').first();
@@ -1678,23 +1721,6 @@ async function openDeleteModal(
   const topDelete = page.getByRole('button', { name: /^(삭제|해지|Delete|Release)$/i });
   if (await clickFirstEnabled(topDelete)) {
     if (await visibleDeleteModal(page)) return;
-  }
-
-  const action = row.getByRole('button', { name: /more_horiz|작업/ }).first()
-    .or(row.locator('button').filter({ hasText: /more_horiz|작업/ }).first())
-    .or(row.locator('.ant-dropdown-trigger').first())
-    .or(row.locator('td').last().locator('button').last());
-  if (await clickFirstEnabled(action)) {
-    if (await visibleDeleteModal(page)) return;
-
-    const deleteItem = page
-      .locator('.ant-dropdown:visible, .ant-popover:visible')
-      .getByText(/^(삭제|해지|Delete|Release)$/i)
-      .first();
-    if (await deleteItem.isVisible().catch(() => false)) {
-      await deleteItem.click();
-      if (await visibleDeleteModal(page)) return;
-    }
   }
 
   throw new Error(`[삭제] "${resourceName}" 행에서 삭제 동작 또는 확인 팝업을 찾지 못했습니다.`);
