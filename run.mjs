@@ -1270,15 +1270,11 @@ function waitForEnter() {
 
 function runPlaywright(target, values, product) {
   return new Promise(done => {
-    const command = resolve(
-      rootDir,
-      'node_modules',
-      '.bin',
-      process.platform === 'win32'
-        ? 'playwright.cmd'
-        : 'playwright',
-    );
-    const args = ['test', target];
+    const args = [
+      resolve(rootDir, 'node_modules', '@playwright', 'test', 'cli.js'),
+      'test',
+      target,
+    ];
 
     if (product === 'contrabass') {
       args.push(
@@ -1294,7 +1290,7 @@ function runPlaywright(target, values, product) {
     }
 
     const testProcess = spawn(
-      command,
+      process.execPath,
       args,
       {
         cwd: rootDir,
