@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,12 @@ var (
 		"contrabass": {"CONTRABASS"},
 		"viola":      {"VIOLA"},
 		"ceph":       {"SDS+", "CEPH", "sds+"},
+	}
+
+	productFilePrefix = map[string]string{
+		"contrabass": "CONTRABASS",
+		"viola":      "VIOLA",
+		"ceph":       "SDS+",
 	}
 
 	reINT = regexp.MustCompile(`(?i)^INT-`)
@@ -224,6 +231,61 @@ func readEnvHeadersFromLayout(f *excelize.File, sheet string, layout sheetLayout
 	return names
 }
 
+func isGenericResultHeader(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	u := strings.ToUpper(text)
+	return text == "결과" || u == "RESULT"
+}
+
+func envSlugFromProductXlsx(product, path string) string {
+	prefix, ok := productFilePrefix[product]
+	if !ok || strings.TrimSpace(path) == "" {
+		return ""
+	}
+	base := filepath.Base(path)
+	needle := prefix + "_통합테스트결과서_"
+	var rest string
+	if strings.HasPrefix(base, needle) {
+		rest = strings.TrimPrefix(base, needle)
+	} else {
+		idx := strings.Index(base, "_통합테스트결과서_")
+		if idx < 0 {
+			return ""
+		}
+		rest = base[idx+len("_통합테스트결과서_"):]
+	}
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, ".xlsx"), ".XLSX")
+	if rest == "" || rest == "통합" || strings.HasPrefix(rest, "통합_") {
+		return ""
+	}
+	return rest
+}
+
+func resolveEnvHeaderName(header string, index int, singleEnvFallback string) string {
+	h := strings.TrimSpace(header)
+	if h != "" && !isGenericResultHeader(h) {
+		return h
+	}
+	if index == 0 && singleEnvFallback != "" {
+		return singleEnvFallback
+	}
+	if h != "" {
+		return h
+	}
+	return fmt.Sprintf("망%d", index+1)
+}
+
+func resolvedEnvHeaders(src *excelize.File, srcSheet string, layout sheetLayout, singleEnvFallback string) []string {
+	raw := readEnvHeadersFromLayout(src, srcSheet, layout)
+	for i := range raw {
+		raw[i] = resolveEnvHeaderName(raw[i], i, singleEnvFallback)
+	}
+	return raw
+}
+
 func copyCellStyle(f *excelize.File, sheet string, srcCol, dstCol, row int) {
 	src := fmt.Sprintf("%s%d", colName(srcCol), row)
 	dst := fmt.Sprintf("%s%d", colName(dstCol), row)
@@ -324,6 +386,11 @@ func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount in
 
 func expandResultColumns(f *excelize.File, sheet string, envNames []string) error {
 	n := len(envNames)
+	if n >= 1 {
+		if err := setCell(f, sheet, colResult, headerRow, envNames[0]); err != nil {
+			return err
+		}
+	}
 	if n <= 1 {
 		return nil
 	}

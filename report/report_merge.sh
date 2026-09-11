@@ -471,6 +471,23 @@ rm__format_run_stamp() {
     printf '%s' "$rid"
 }
 
+# 선택 결과 확인 표 — Scenario 열 고정 폭 (긴 시나리오명이 뒤 열을 밀지 않도록)
+_RM_PREVIEW_SCENARIO_WIDTH=22
+
+rm__preview_scenario_cell() {
+    local text="${1:-}"
+    local w="${2:-$_RM_PREVIEW_SCENARIO_WIDTH}"
+    if ((${#text} <= w)); then
+        printf '%s' "$text"
+        return 0
+    fi
+    if (( w <= 3 )); then
+        printf '%.*s' "$w" "$text"
+        return 0
+    fi
+    printf '%s...' "${text:0:$((w - 3))}"
+}
+
 # PASS/FAIL/SKIP 한 줄 — Run Time ｜ Result ｜ Environment (SKIP = SKIP·BLOCK 합산)
 rm__format_pass_fail_line() {
     local stamp pass fail skip env
@@ -712,7 +729,7 @@ rm__run_fill_master_tc() {
     done
     fill_bin="$(rm__report_xlsx_fill_bin)" || return 1
 
-    local -a args=(--xlsx "$xlsx" --product "$product")
+    local -a args=(--xlsx "$xlsx" --produc_4t "$product")
     for c in "${csvs[@]}"; do
         args+=(--csv "$c")
     done
@@ -1512,7 +1529,7 @@ rm__screen_preview() {
     local env_guide
     env_guide="$(rm__selected_envs_guide)"
 
-    local n k rid pass fail skip csv stamp env scen result_s out choice
+    local n k rid pass fail skip csv stamp env scen scen_disp result_s out choice scen_rule
     while true; do
         rm__screen_open \
             "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 선택 결과 확인" \
@@ -1520,8 +1537,9 @@ rm__screen_preview() {
             "선택 환경: ${LIGHT_MAGENTA:-}${env_guide}${NC:-}" \
             "아래 수행 결과와 저장 파일을 확인한 후 결과 취합을 실행하세요."
 
-        printf "  %-4s %-14s %-18s %-28s %s\n" "No." "Scenario" "Run Time" "Result" "Env"
-        printf "  %-4s %-14s %-18s %-28s %s\n" "---" "------------" "----------------" "--------------------------" "----------"
+        scen_rule="$(printf '%*s' "$_RM_PREVIEW_SCENARIO_WIDTH" '' | tr ' ' '-')"
+        printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "No." "Scenario" "Run Time" "Result" "Env"
+        printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "---" "$scen_rule" "----------------" "--------------------------" "----------"
 
         n=1
         for k in "${PICKED_KEYS[@]}"; do
@@ -1532,7 +1550,8 @@ rm__screen_preview() {
             rm__load_pass_fail "$csv" pass fail skip
             stamp="$(rm__format_run_stamp "$rid")"
             result_s="PASS ${pass} / FAIL ${fail} / SKIP ${skip}"
-            printf "  %-4s %-14s %-18s %-28s %s\n" "$n" "$scen" "$stamp" "$result_s" "$env"
+            scen_disp="$(rm__preview_scenario_cell "$scen")"
+            printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "$n" "$scen_disp" "$stamp" "$result_s" "$env"
             ((n++)) || true
         done
         echo ""

@@ -220,9 +220,15 @@ func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount in
 }
 
 // expandResultColumns: M 다음에 (n-1)열 삽입. M=첫 망, 이후 추가 망 Result.
+// 단일 망이어도 M4 헤더는 템플릿 "결과" → 망 이름(예: 내부망)으로 교체한다.
 func expandResultColumns(f *excelize.File, sheet string, envNames []string) (noteCol int, err error) {
 	n := len(envNames)
 	noteCol = colNote
+	if n >= 1 {
+		if err := setCell(f, sheet, colResult, headerRow, envNames[0]); err != nil {
+			return 0, err
+		}
+	}
 	if n <= 1 {
 		return noteCol, nil
 	}

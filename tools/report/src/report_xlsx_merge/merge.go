@@ -12,7 +12,7 @@ type productSource struct {
 	path    string
 }
 
-func mergeProductSheet(dst, src *excelize.File, product string) (string, error) {
+func mergeProductSheet(dst, src *excelize.File, product, srcPath string) (string, error) {
 	srcSheet, err := findProductSheet(src, product)
 	if err != nil {
 		return "", err
@@ -24,18 +24,19 @@ func mergeProductSheet(dst, src *excelize.File, product string) (string, error) 
 
 	srcLayout := detectSheetLayout(src, srcSheet)
 	dstLayout := detectSheetLayout(dst, dstSheet)
+	envFallback := envSlugFromProductXlsx(product, srcPath)
 
 	if srcLayout.envCount > dstLayout.envCount {
-		envNames := readEnvHeadersFromLayout(src, srcSheet, srcLayout)
+		envNames := resolvedEnvHeaders(src, srcSheet, srcLayout, envFallback)
 		if err := expandResultColumns(dst, dstSheet, envNames); err != nil {
 			return "", err
 		}
 		dstLayout = detectSheetLayout(dst, dstSheet)
-	} else if srcLayout.envCount > 1 && dstLayout.envCount >= srcLayout.envCount {
+	} else {
+		envNames := resolvedEnvHeaders(src, srcSheet, srcLayout, envFallback)
 		for i := 0; i < srcLayout.envCount; i++ {
-			name := getCellContent(src, srcSheet, colResult+i, headerRow)
-			if name != "" {
-				_ = setCell(dst, dstSheet, colResult+i, headerRow, name)
+			if envNames[i] != "" {
+				_ = setCell(dst, dstSheet, colResult+i, headerRow, envNames[i])
 			}
 		}
 	}
@@ -101,7 +102,7 @@ func mergeWorkbooks(templatePath, outputPath string, sources []productSource) er
 			return fmt.Errorf("소스 xlsx 열기 실패 (%s): %w", ps.path, err)
 		}
 
-		_, err = mergeProductSheet(dst, src, ps.product)
+		_, err = mergeProductSheet(dst, src, ps.product, ps.path)
 		if err != nil {
 			_ = src.Close()
 			return fmt.Errorf("%s 시트 병합 실패: %w", ps.product, err)
