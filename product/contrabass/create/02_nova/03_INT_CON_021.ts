@@ -21,9 +21,9 @@ import {
   openInstanceWebConsole,
   openRowAction,
   runGuestConsoleCommands,
-  selectTableRow,
   switchProject,
   waitForCreateSurface,
+  waitForInstanceFlavor,
   waitForInstanceStatus,
 } from '../../utils';
 
@@ -74,7 +74,13 @@ async function resizeNonstopInstance(
   row: Locator,
   instanceName: string,
   flavorName: string,
+  testInfo: TestInfo,
 ): Promise<Locator> {
+  await page.bringToFront();
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await page.waitForTimeout(700);
   await openRowAction(page, row, /사양\s*변경|Resize/);
   const roleDialog = page.getByRole('dialog').last();
   const modal = await roleDialog.isVisible().catch(() => false)
@@ -83,6 +89,9 @@ async function resizeNonstopInstance(
   await expect(modal).toBeVisible({ timeout: 15_000 });
   const nonstop = modal.getByRole('radio', { name: /무중단 사양 변경/ }).first();
   await expect(nonstop).toBeVisible({ timeout: 15_000 });
+  await nonstop.scrollIntoViewIfNeeded();
+  await nonstop.hover();
+  await page.waitForTimeout(700);
   await nonstop.check();
   await expect(nonstop).toBeChecked();
   await expect(modal.getByText(/최소 가상 CPU|최소 가상 메모리|라이브 리사이즈/).first())
@@ -91,15 +100,38 @@ async function resizeNonstopInstance(
   const search = modal.getByPlaceholder(/항목 이름|Please enter|입력|이름/).first();
   await search.fill(flavorName);
   await search.press('Enter');
-  await selectTableRow(modal.locator('tbody tr').filter({ hasText: flavorName }).first());
+  const flavorRow = modal.locator('tbody tr').filter({ hasText: flavorName }).first();
+  await expect(flavorRow).toBeVisible({ timeout: 20_000 });
+  await flavorRow.scrollIntoViewIfNeeded();
+  await flavorRow.hover();
+  await page.waitForTimeout(700);
+  const flavorRadio = flavorRow.getByRole('radio').first();
+  await expect(flavorRadio).toBeVisible({ timeout: 10_000 });
+  await flavorRadio.check();
+  await expect(flavorRadio).toBeChecked();
+  await captureStep(page, testInfo, 'INT_CON_021-resize-selected');
+  await page.waitForTimeout(2_000);
   const responsePromise = page.waitForResponse(response => (
     response.request().method() === 'POST'
     && /\/compute\/servers\/[^/]+\/action\/resize(?:\?|$)/.test(response.url())
   ), { timeout: 45_000 });
-  await modal.getByRole('button', { name: /무중단 사양 변경|확인|변경/ }).last().click();
+  const submit = modal.getByRole('button', { name: /무중단 사양 변경|확인|변경/ }).last();
+  await expect(submit).toBeVisible({ timeout: 15_000 });
+  await expect(submit).toBeEnabled();
+  await submit.scrollIntoViewIfNeeded();
+  await submit.hover();
+  await page.waitForTimeout(1_000);
+  await submit.click();
   await assertContrabassResponse(await responsePromise, '무중단 인스턴스 사양 변경');
-  await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
-  return findTableRow(page, instanceName);
+  const resizedRow = await waitForInstanceFlavor(
+    page,
+    instanceName,
+    flavorName,
+    10 * 60_000,
+  );
+  await captureStep(page, testInfo, 'INT_CON_021-resize-completed');
+  await page.waitForTimeout(2_000);
+  return resizedRow;
 }
 
 export async function verifyNonstopInstance(
@@ -124,13 +156,14 @@ export async function verifyNonstopInstance(
 
   row = await enableNonstopResize(page, row, instanceName);
 
-  const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
   const commands = [
     'lscpu | grep "^CPU(s):"',
     'free -h',
     'uptime -s',
   ] as const;
   const finalFlavor = requireIdsEnv(IDS_KEYS.MIG_FLAVOR_NAME);
+
+  const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
   try {
     await loginGuestConsole(
       consolePage,
@@ -143,7 +176,18 @@ export async function verifyNonstopInstance(
     ]);
     await captureStep(consolePage, testInfo, 'INT_CON_021-before-resize');
 
-    row = await resizeNonstopInstance(page, row, instanceName, finalFlavor);
+    await page.bringToFront();
+    await page.waitForTimeout(2_000);
+    row = await resizeNonstopInstance(
+      page,
+      row,
+      instanceName,
+      finalFlavor,
+      testInfo,
+    );
+
+    await consolePage.bringToFront();
+    await consolePage.waitForTimeout(1_000);
     await runGuestConsoleCommands(consolePage, [
       'echo "=== AFTER RESIZE ==="',
       ...commands,
@@ -154,7 +198,7 @@ export async function verifyNonstopInstance(
   }
 
   await expect(row).toContainText(/ACTIVE|활성/i);
-  await expect(row).toContainText(finalFlavor);
+  await expect(row.getByText(finalFlavor, { exact: false }).first()).toBeVisible();
   await row.getByRole('link', { name: instanceName, exact: true }).click();
   await expect(page.getByText(finalFlavor, { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/ACTIVE|활성/i).first()).toBeVisible();

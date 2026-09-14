@@ -1027,6 +1027,54 @@ export async function waitForInstanceStatus(
   return rowText;
 }
 
+/** 인스턴스 사양 변경 후 ACTIVE 상태와 대상 인스턴스 유형 반영을 함께 기다린다. */
+export async function waitForInstanceFlavor(
+  page: Page,
+  instanceName: string,
+  flavorName: string,
+  timeout = 10 * 60_000,
+): Promise<Locator> {
+  if (!new URL(page.url()).pathname.startsWith('/contrabass/compute/instance')) {
+    await openInstanceListByMenu(page);
+  }
+
+  await expect.poll(async () => {
+    const semanticRefresh = page.getByRole('button', { name: /새로고침|Refresh/i }).first();
+    const legacyRefresh = page
+      .locator('button:has(.anticon-reload), button:has(.anticon-sync), button:has(.anticon-redo)')
+      .first();
+    const refresh = await semanticRefresh.isVisible().catch(() => false)
+      ? semanticRefresh
+      : legacyRefresh;
+
+    if (
+      await refresh.isVisible().catch(() => false)
+      && await refresh.isEnabled().catch(() => false)
+    ) {
+      await refresh.click();
+      await waitForContrabassListReady(page);
+    } else {
+      await openMenuGroup(page, '컴퓨트');
+      await clickMenuItem(page, '인스턴스');
+      await waitForContrabassListReady(page);
+    }
+
+    const row = await optionalRow(page, instanceName);
+    if (!row) return false;
+    const rowText = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+      throw new Error(`${instanceName} entered an error state: ${rowText}`);
+    }
+    return /ACTIVE|활성/i.test(rowText) && rowText.includes(flavorName);
+  }, {
+    timeout,
+    intervals: [30_000],
+    message: `${instanceName}의 인스턴스 유형이 ${flavorName}(으)로 변경되지 않았습니다.`,
+  }).toBe(true);
+
+  return findTableRow(page, instanceName);
+}
+
 /** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
 export async function openInstanceWebConsole(
   page: Page,
