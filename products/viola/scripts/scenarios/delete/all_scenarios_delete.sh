@@ -803,13 +803,14 @@ all_delete_precheck_then_skip() {
         && vl_delete_is_gone "$ALL_DELETE_GET_HTTP" "$ALL_DELETE_GET_BODY"; then
         echo "  📄 확인 결과"
         if declare -f viola_api_kv_line >/dev/null 2>&1; then
-            viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
+            viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뛰고 ids에서 제거합니다."
         else
             printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "message" \
-                "조회된 리소스가 없어 삭제를 건너뜁니다."
+                "조회된 리소스가 없어 삭제를 건너뛰고 ids에서 제거합니다."
         fi
         echo ""
-        # SKIP: 실제 삭제하지 않았으므로 ids 항목은 유지
+        declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+            && drop_ids_entry_for_resource "$resource_type" "$resource_name"
         all_delete_clear_get_headers
         return 0
     fi

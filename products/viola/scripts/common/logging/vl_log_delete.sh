@@ -401,11 +401,12 @@ vl_log_delete_tc_one() {
 		vl_delete_print_get_block "pre" "$VL_DELETE_GET_HTTP" "$VL_DELETE_GET_BODY" "$resource_name"
 		echo "  📄 확인 결과"
 		viola_api_kv_line "name" "$resource_name"
-		viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뜁니다."
+		viola_api_kv_line "message" "조회된 리소스가 없어 삭제를 건너뛰고 ids에서 제거합니다."
 		echo ""
+		declare -f drop_ids_entry_for_resource >/dev/null 2>&1 \
+			&& drop_ids_entry_for_resource "$resource_type" "$resource_name"
 		((skip_count++)) || true
 		vl_log_delete_tc_line SKIP "$int_id" "$at_id" "$title"
-		# SKIP: 조회 실패·미존재 — 실제 삭제하지 않았으므로 ids 유지
 		return 0
 	fi
 
