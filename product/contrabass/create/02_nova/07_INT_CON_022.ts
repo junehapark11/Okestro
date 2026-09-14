@@ -7,6 +7,7 @@ import {
   findInstanceRow,
   openRowAction,
   selectTableRow,
+  waitForCreateSurface,
 } from '../../utils';
 
 export async function attachNovaInterface(
@@ -20,9 +21,10 @@ export async function attachNovaInterface(
   let row = await findInstanceRow(page, instanceName);
   await openRowAction(page, row, /네트워크 추가|인터페이스 연결|포트 추가/);
 
-  const modal = page.getByRole('dialog').last()
-    .or(page.locator('.ant-modal:visible').last());
-  await expect(modal).toBeVisible({ timeout: 15_000 });
+  const modal = await waitForCreateSurface(
+    page,
+    /네트워크 추가|인터페이스 연결|포트 추가|Add Network|Attach Interface/i,
+  );
   const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
   await search.fill(portName);
   await search.press('Enter');

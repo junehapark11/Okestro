@@ -14,6 +14,7 @@ import {
   findVolumeSnapshotByPrefix,
   openContrabassList,
   openRowAction,
+  waitForCreateSurface,
   waitForTableStatus,
 } from '../../utils';
 
@@ -26,9 +27,10 @@ export async function createInstanceSnapshot(
   await expect(row).toContainText(/ACTIVE|활성/i);
   await openRowAction(page, row, /인스턴스 스냅샷 생성|스냅샷 생성/);
 
-  const modal = page.getByRole('dialog').last()
-    .or(page.locator('.ant-modal:visible').last());
-  await expect(modal).toBeVisible({ timeout: 15_000 });
+  const modal = await waitForCreateSurface(
+    page,
+    /인스턴스 스냅샷 생성|스냅샷 생성|Create Instance Snapshot/i,
+  );
   const snapshotName = generateResourceName('inst-snap');
   const name = modal.getByLabel(/이름/).first()
     .or(modal.getByPlaceholder(/이름/).first());

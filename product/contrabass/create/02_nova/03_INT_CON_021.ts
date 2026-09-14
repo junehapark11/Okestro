@@ -161,7 +161,7 @@ export async function verifyNonstopInstance(
     'free -h',
     'uptime -s',
   ] as const;
-  const finalFlavor = requireIdsEnv(IDS_KEYS.MIG_FLAVOR_NAME);
+  const finalFlavor = requireIdsEnv(IDS_KEYS.NONSTOP_FLAVOR_NAME);
 
   const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
   try {

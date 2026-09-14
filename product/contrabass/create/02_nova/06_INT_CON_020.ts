@@ -6,8 +6,8 @@ import {
   assertContrabassResponse,
   findInstanceRow,
   openRowAction,
-  selectTableRow,
-  waitForInstanceStatus,
+  waitForCreateSurface,
+  waitForInstanceFlavor,
 } from '../../utils';
 
 export async function resizeNovaInstance(
@@ -18,30 +18,43 @@ export async function resizeNovaInstance(
   const flavorName = requireIdsEnv(IDS_KEYS.MIG_FLAVOR_NAME);
   const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
   await openRowAction(page, row, /사양\s*변경|Resize/);
 
-  const modal = page.getByRole('dialog').last()
-    .or(page.locator('.ant-modal:visible').last());
-  await expect(modal).toBeVisible({ timeout: 15_000 });
+  const modal = await waitForCreateSurface(page, /인스턴스 사양 변경|Resize Instance/i);
   const search = modal.getByPlaceholder(/항목 이름|Please enter|입력|이름/).first();
   await search.fill(flavorName);
   await search.press('Enter');
-  await selectTableRow(modal.locator('tbody tr').filter({ hasText: flavorName }).first());
+  const flavorRow = modal.locator('tbody tr').filter({ hasText: flavorName }).first();
+  await expect(flavorRow).toBeVisible({ timeout: 20_000 });
+  await flavorRow.scrollIntoViewIfNeeded();
+  await flavorRow.hover();
+  const flavorRadio = flavorRow.getByRole('radio').first();
+  await expect(flavorRadio).toBeVisible({ timeout: 10_000 });
+  await flavorRadio.check();
+  await expect(flavorRadio).toBeChecked();
 
   const responsePromise = page.waitForResponse(response => (
     response.request().method() === 'POST'
     && /\/compute\/servers\/[^/]+\/action\/resize(?:\?|$)/.test(response.url())
   ), { timeout: 45_000 });
-  await modal.getByRole('button', { name: /확인|변경/ }).last().click();
+  const submit = modal.getByRole('button', { name: /확인|변경/ }).last();
+  await expect(submit).toBeVisible({ timeout: 15_000 });
+  await expect(submit).toBeEnabled();
+  await submit.scrollIntoViewIfNeeded();
+  await submit.hover();
+  await submit.click();
   await assertContrabassResponse(await responsePromise, '인스턴스 사양 변경');
   await expect(modal).toBeHidden({ timeout: 30_000 });
 
-  const rowText = await waitForInstanceStatus(
+  const resizedRow = await waitForInstanceFlavor(
     page,
     instanceName,
-    new RegExp(`ACTIVE|활성`),
+    flavorName,
     10 * 60_000,
   );
+  const rowText = await resizedRow.innerText();
   expect(rowText).toContain(flavorName);
   expect(rowText).toMatch(/12\s*Core/i);
   expect(rowText).toMatch(/12(?:\.0)?\s*GiB/i);
