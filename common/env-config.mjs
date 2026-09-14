@@ -22,9 +22,9 @@ import {
 import {
   color,
   envPromptQuestion,
+  printContrabassEnvSetupGuide,
   printEnvPromptGuide,
   printEnvPromptItem,
-  printSelectMenu,
 } from './utils/ui.mjs';
 
 export function createEnvironmentManager(rootDir) {
@@ -34,9 +34,38 @@ export function createEnvironmentManager(rootDir) {
   const excludedConfigKeys = new Set([
     'SCRIPT_VERSION',
   ]);
-  const directEnvConfigLabel = '직접 입력';
   const keepEnvConfigLabel = '기존 설정 유지';
-  const apiConfigLabel = 'API 목록에서 설정';
+  const continueTestConfigLabel = '현재 설정으로 테스트 계속';
+  const verificationEnvConfigLabel = '검증 환경 설정';
+  const testEnvConfigLabel = '테스트 환경 설정';
+  const contrabassVerificationEnvKeys = [
+    'TEST_PROVIDER_NAME',
+    'TEST_PROJECT_NAME',
+    'TEST_IMAGE_NAME',
+    'TEST_STORAGE_BACKEND_NAME',
+  ];
+  const contrabassTestEnvKeys = [
+    'TEST_GUEST_USERNAME',
+    'TEST_GUEST_PASSWORD',
+    'TEST_RESOURCE_PREFIX',
+    'TEST_SSL_CERT_PATH',
+  ];
+  const contrabassEnvGroups = [
+    {
+      label: '🔐검증 환경',
+      keys: contrabassVerificationEnvKeys,
+    },
+    {
+      label: '⚙️테스트 환경',
+      keys: contrabassTestEnvKeys,
+    },
+  ];
+
+  function isContrabassSection(sectionNames) {
+    return sectionNames.some(
+      name => name.toLowerCase() === 'contrabass',
+    );
+  }
 
   async function ensureEnvFile() {
     if (!existsSync(playwrightConfigPath)) {
@@ -137,17 +166,82 @@ export function createEnvironmentManager(rootDir) {
     return values;
   }
 
+  function displayContrabassEnvValues(
+    values,
+    changedKeys = new Set(),
+  ) {
+    const keyWidth = Math.max(
+      ...contrabassEnvGroups
+        .flatMap(group => group.keys)
+        .map(key => key.length),
+      8,
+    );
+
+    for (const [groupIndex, group] of contrabassEnvGroups.entries()) {
+      if (groupIndex > 0) {
+        stdout.write('\n');
+      }
+
+      stdout.write(` ${group.label}\n`);
+
+      for (const key of group.keys) {
+        const value = values[key] ?? '';
+        const valueColor = changedKeys.has(key)
+          ? color.green
+          : color.magenta;
+
+        stdout.write(
+          `   • ${key.padEnd(keyWidth)} : ${valueColor}${value}${color.reset}\n`,
+        );
+      }
+    }
+  }
+
   function displayEnvSection(
     contextLabel,
     values,
     changedKeys = new Set(),
+    sectionNames = [],
   ) {
     stdout.write(`\n▶ ${contextLabel}\n`);
     stdout.write(
       `📌 현재 설정된 환경변수\n\n`,
     );
 
+    if (isContrabassSection(sectionNames)) {
+      displayContrabassEnvValues(values, changedKeys);
+      return;
+    }
+
     displayEnvValues(values, changedKeys);
+  }
+
+  function getTemplateDefaults(sectionNames) {
+    if (!existsSync(envTemplatePath)) {
+      return {};
+    }
+
+    const template = loadEnvSections(envTemplatePath);
+
+    return collectSectionValues(
+      template.sections,
+      sectionNames,
+    );
+  }
+
+  function hasConfiguredValues(
+    values,
+    defaultValues = {},
+  ) {
+    return Object.entries(values).some(([key, value]) => {
+      const trimmed = String(value ?? '').trim();
+
+      if (trimmed === '') {
+        return false;
+      }
+
+      return trimmed !== String(defaultValues[key] ?? '').trim();
+    });
   }
 
   function displayEnvValues(
@@ -258,7 +352,9 @@ export function createEnvironmentManager(rootDir) {
             .filter(name => updates[name] !== values[name]),
         ),
       );
-      printEnvPromptGuide(promptLabel);
+      printEnvPromptGuide(promptLabel, {
+        quitAction: '취소',
+      });
       printEnvPromptItem({
         index: index + 1,
         total: entries.length,
@@ -272,7 +368,7 @@ export function createEnvironmentManager(rootDir) {
       const command = answer.toLowerCase();
 
       if (command === 'q') {
-        return QUIT;
+        return BACK;
       }
 
       if (command === 'b') {
@@ -302,6 +398,8 @@ export function createEnvironmentManager(rootDir) {
     redraw,
     configureFromApi,
   ) {
+    let showSelectionMenu = false;
+
     while (true) {
       let env = loadEnvSections(envPath);
       const sectionValues = collectSectionValues(
@@ -309,47 +407,107 @@ export function createEnvironmentManager(rootDir) {
         sectionNames,
       );
 
+      const keepLabel = configureFromApi
+        ? continueTestConfigLabel
+        : keepEnvConfigLabel;
       const actions = configureFromApi
         ? [
-          apiConfigLabel,
-          directEnvConfigLabel,
-          keepEnvConfigLabel,
+          verificationEnvConfigLabel,
+          testEnvConfigLabel,
+          keepLabel,
         ]
         : [
           '새로운 설정 적용',
-          keepEnvConfigLabel,
+          keepLabel,
         ];
-      const directActionNumber = configureFromApi ? 2 : 1;
-      const action = await select(
-        input,
-        actions,
-        {
-          ...selectOptions,
-          redraw: () => {
-            redraw?.();
-            displayEnvSection(
-              contextLabel,
-              sectionValues,
-            );
-          },
-        },
+      const templateDefaults = getTemplateDefaults(sectionNames);
+      const hasConfig = hasConfiguredValues(
+        sectionValues,
+        templateDefaults,
       );
+      let action;
 
-      if (action === BACK) {
-        return BACK;
+      if (hasConfig || configureFromApi || showSelectionMenu) {
+        action = await select(
+          input,
+          actions,
+          {
+            ...selectOptions,
+            menuGuide: configureFromApi
+              ? printContrabassEnvSetupGuide
+              : undefined,
+            spacerAfterIndexes: configureFromApi
+              ? [1]
+              : [],
+            spacerBeforeBackLabel: Boolean(configureFromApi),
+            redraw: () => {
+              redraw?.();
+              displayEnvSection(
+                contextLabel,
+                sectionValues,
+                new Set(),
+                sectionNames,
+              );
+            },
+          },
+        );
+
+        if (action === BACK) {
+          return BACK;
+        }
+      } else {
+        redraw?.();
+        displayEnvSection(
+          contextLabel,
+          sectionValues,
+          new Set(),
+          sectionNames,
+        );
+        action = '새로운 설정 적용';
       }
 
-      if (action === keepEnvConfigLabel) {
+      if (action === keepLabel) {
+        if (!hasConfig) {
+          redraw?.();
+          displayEnvSection(
+            contextLabel,
+            sectionValues,
+            new Set(),
+            sectionNames,
+          );
+          stdout.write(
+            `\n${color.red}❌ 설정된 환경변수가 없습니다. 검증 환경 설정 또는 테스트 환경 설정을 진행해 주세요.${color.reset}\n\n`,
+          );
+          await input.question('계속하려면 Enter를 누르세요...');
+          continue;
+        }
+
         return env;
       }
 
+      const displayEnvState = (
+        pendingValues = {},
+        changedKeys = new Set(),
+      ) => {
+        redraw?.();
+        displayEnvSection(
+          contextLabel,
+          {
+            ...sectionValues,
+            ...pendingValues,
+          },
+          changedKeys,
+          sectionNames,
+        );
+      };
+
       let updates;
-      if (action === apiConfigLabel) {
+      if (action === verificationEnvConfigLabel) {
         try {
           updates = await configureFromApi(
             input,
             env,
-            redraw,
+            displayEnvState,
           );
         } catch (error) {
           redraw?.();
@@ -360,31 +518,38 @@ export function createEnvironmentManager(rootDir) {
           continue;
         }
       } else {
+        const valuesToPrompt = (
+          action === testEnvConfigLabel && configureFromApi
+        )
+          ? Object.fromEntries(
+            contrabassTestEnvKeys.map(key => [
+              key,
+              sectionValues[key] ?? '',
+            ]),
+          )
+          : sectionValues;
+
         updates = await promptEnvUpdates(
           input,
-          sectionValues,
+          valuesToPrompt,
           promptLabel,
           (currentValues, changedKeys) => {
             redraw?.();
             displayEnvSection(
               contextLabel,
-              currentValues,
+              {
+                ...sectionValues,
+                ...currentValues,
+              },
               changedKeys,
+              sectionNames,
             );
-            printSelectMenu(
-              actions,
-              selectOptions,
-            );
-            stdout.write(`Select > ${directActionNumber}\n`);
           },
         );
       }
 
-      if (updates === QUIT) {
-        return QUIT;
-      }
-
-      if (updates === BACK) {
+      if (updates === QUIT || updates === BACK) {
+        showSelectionMenu = true;
         redraw?.();
         continue;
       }
@@ -394,15 +559,33 @@ export function createEnvironmentManager(rootDir) {
       }
 
       env = loadEnvSections(envPath);
-      stdout.write('\n');
-      displayEnvValues(
-        collectSectionValues(env.sections, sectionNames),
-        new Set(
-          Object.keys(updates)
-            .filter(name => updates[name] !== sectionValues[name]),
-        ),
+      const savedValues = collectSectionValues(
+        env.sections,
+        sectionNames,
       );
+      const savedChangedKeys = new Set(
+        Object.keys(updates)
+          .filter(name => updates[name] !== sectionValues[name]),
+      );
+
+      stdout.write('\n');
+      if (isContrabassSection(sectionNames)) {
+        displayContrabassEnvValues(savedValues, savedChangedKeys);
+      } else {
+        displayEnvValues(savedValues, savedChangedKeys);
+      }
       await sleep(3000);
+
+      if (
+        configureFromApi
+        && (
+          action === verificationEnvConfigLabel
+          || action === testEnvConfigLabel
+        )
+      ) {
+        showSelectionMenu = true;
+        continue;
+      }
 
       return env;
     }

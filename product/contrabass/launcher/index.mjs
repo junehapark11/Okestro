@@ -153,6 +153,7 @@ export async function selectContrabassRequest({
         ...env.values,
         ...uploadValues,
       },
+      logScenario: '이미지 업로드',
       notice: '이미지 업로드가 ACTIVE가 될 때까지 브라우저 페이지를 조작하지 마세요.',
       successMessage: '이미지 업로드 성공',
       failureMessage: '이미지 업로드 실패',

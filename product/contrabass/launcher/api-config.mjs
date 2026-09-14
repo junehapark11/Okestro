@@ -12,8 +12,10 @@ import {
   select,
 } from '../../../common/utils/menu.mjs';
 import {
-  color,
+  CONTRABASS_API_ENV_TOTAL,
+  line,
   printEnvPromptGuide,
+  printEnvPromptItem,
 } from '../../../common/utils/ui.mjs';
 import {
   ContrabassResourceClient,
@@ -36,42 +38,61 @@ function resourceChoiceLabels(resources) {
   ));
 }
 
-function displaySelections(selections) {
-  const entries = [
-    ['공급자', selections.provider],
-    ['프로젝트', selections.project],
-    ['이미지', selections.image],
-    ['스토리지 프로토콜', selections.storageProtocol],
-  ].filter(([, resource]) => resource);
+function buildPendingEnvValues(selections) {
+  const pending = {};
+  const changedKeys = new Set();
 
-  if (entries.length === 0) return;
+  const apply = (key, value) => {
+    pending[key] = value;
+    changedKeys.add(key);
+  };
 
-  stdout.write('\n📌 현재 선택\n\n');
-  for (const [label, resource] of entries) {
-    stdout.write(
-      `  • ${label.padEnd(12)} : ${color.magenta}${resource.name}${color.reset}\n`,
+  if (selections.provider) {
+    apply('TEST_PROVIDER_NAME', selections.provider.name);
+  }
+
+  if (selections.project) {
+    apply('TEST_PROJECT_NAME', selections.project.name);
+  }
+
+  if (selections.image) {
+    apply('TEST_IMAGE_NAME', selections.image.name);
+  }
+
+  if (selections.storageProtocol) {
+    apply(
+      'TEST_STORAGE_BACKEND_NAME',
+      selections.storageProtocol.id,
     );
   }
+
+  return {
+    pending,
+    changedKeys,
+  };
 }
 
 async function selectResource(
   input,
   resources,
   {
-    title,
-    backLabel,
-    redraw,
+    stepIndex,
+    stepLabel,
+    envKey,
+    displayEnvState,
     selections,
-    currentValue,
+    envValues,
   },
 ) {
   if (resources.length === 0) {
     throw new Error(
-      `[Contrabass 환경설정] 조회된 ${title} 항목이 없습니다. 대상 환경의 권한과 리소스를 확인해 주세요.`,
+      `[Contrabass 환경설정] 조회된 ${stepLabel} 항목이 없습니다. 대상 환경의 권한과 리소스를 확인해 주세요.`,
     );
   }
 
   const labels = resourceChoiceLabels(resources);
+  const { pending } = buildPendingEnvValues(selections);
+  const currentValue = pending[envKey] ?? envValues[envKey] ?? '';
   const currentResourceIndex = resources.findIndex(resource => (
     resource.id === currentValue || resource.name === currentValue
   ));
@@ -79,20 +100,24 @@ async function selectResource(
     ? labels[currentResourceIndex]
     : undefined;
   const choice = await select(input, labels, {
-    backLabel,
+    showDivider: false,
     allowBackCommand: true,
     allowQuit: true,
     defaultChoice,
     redraw: () => {
-      redraw?.();
-      stdout.write(`\n▶ ${title} 선택\n`);
-      displaySelections(selections);
-      printEnvPromptGuide(`CONTRABASS ${title}`);
-      stdout.write(
-        defaultChoice
-          ? `현재 ${title}: ${color.magenta}${resources[currentResourceIndex].name}${color.reset}\n`
-          : `현재 ${title}: ${color.dim}(API 목록에 현재값 없음)${color.reset}\n`,
+      const { pending: nextPending, changedKeys } = buildPendingEnvValues(
+        selections,
       );
+      displayEnvState?.(nextPending, changedKeys);
+      printEnvPromptGuide('CONTRABASS', {
+        quitAction: '취소',
+      });
+      printEnvPromptItem({
+        index: stepIndex,
+        total: CONTRABASS_API_ENV_TOTAL,
+        key: stepLabel,
+        value: nextPending[envKey] ?? envValues[envKey] ?? '',
+      });
     },
   });
 
@@ -199,14 +224,15 @@ async function authenticateBootFactory(
 export async function configureContrabassFromApi(
   input,
   env,
-  redraw,
+  displayEnvState,
 ) {
   const browser = await chromium.launch({ headless: true });
 
   try {
-    redraw?.();
-    stdout.write('\n▶ CONTRABASS API 환경설정\n\n');
-    stdout.write('🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
+  
+    displayEnvState?.();
+    stdout.write(`\n${line.thin}\n`);
+    stdout.write('\n 🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
 
     const context = await browser.newContext({
       baseURL: env.values.BASE_URL,
@@ -229,11 +255,12 @@ export async function configureContrabassFromApi(
     providerLoop: while (true) {
       const selections = {};
       const provider = await selectResource(input, providers, {
-        title: '공급자',
-        backLabel: 'CONTRABASS 환경설정으로 돌아가기',
-        redraw,
+        stepIndex: 1,
+        stepLabel: '공급자',
+        envKey: 'TEST_PROVIDER_NAME',
+        displayEnvState,
         selections,
-        currentValue: env.values.TEST_PROVIDER_NAME,
+        envValues: env.values,
       });
       if (provider === QUIT) return QUIT;
       if (provider === BACK) return BACK;
@@ -243,11 +270,12 @@ export async function configureContrabassFromApi(
 
       projectLoop: while (true) {
         const project = await selectResource(input, projects, {
-          title: '프로젝트',
-          backLabel: '공급자 선택으로 돌아가기',
-          redraw,
+          stepIndex: 2,
+          stepLabel: '프로젝트',
+          envKey: 'TEST_PROJECT_NAME',
+          displayEnvState,
           selections,
-          currentValue: env.values.TEST_PROJECT_NAME,
+          envValues: env.values,
         });
         if (project === QUIT) return QUIT;
         if (project === BACK) continue providerLoop;
@@ -259,11 +287,12 @@ export async function configureContrabassFromApi(
 
         imageLoop: while (true) {
           const image = await selectResource(input, images, {
-            title: '이미지',
-            backLabel: '프로젝트 선택으로 돌아가기',
-            redraw,
+            stepIndex: 3,
+            stepLabel: '이미지',
+            envKey: 'TEST_IMAGE_NAME',
+            displayEnvState,
             selections,
-            currentValue: env.values.TEST_IMAGE_NAME,
+            envValues: env.values,
           });
           if (image === QUIT) return QUIT;
           if (image === BACK) {
@@ -278,50 +307,31 @@ export async function configureContrabassFromApi(
           const storageBackendOptions = await resourceClient
             .listStorageBackends(project);
 
-          storageProtocolLoop: while (true) {
-            const selectedStorageProtocol = await selectResource(
-              input,
-              storageBackendOptions,
-              {
-                title: '스토리지 백엔드 프로토콜',
-                backLabel: '이미지 선택으로 돌아가기',
-                redraw,
-                selections,
-                currentValue: env.values.TEST_STORAGE_BACKEND_NAME,
-              },
-            );
-            if (selectedStorageProtocol === QUIT) return QUIT;
-            if (selectedStorageProtocol === BACK) {
-              delete selections.image;
-              delete selections.storageProtocol;
-              continue imageLoop;
-            }
-            selections.storageProtocol = selectedStorageProtocol;
-
-            const saveAction = await select(
-              input,
-              ['선택한 설정 저장'],
-              {
-                backLabel: '스토리지 백엔드 선택으로 돌아가기',
-                allowBackCommand: true,
-                allowQuit: true,
-                redraw: () => {
-                  redraw?.();
-                  stdout.write('\n▶ CONTRABASS API 환경설정 확인\n');
-                  displaySelections(selections);
-                },
-              },
-            );
-            if (saveAction === QUIT) return QUIT;
-            if (saveAction === BACK) continue storageProtocolLoop;
-
-            return {
-              TEST_PROVIDER_NAME: provider.name,
-              TEST_PROJECT_NAME: project.name,
-              TEST_IMAGE_NAME: image.name,
-              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
-            };
+          const selectedStorageProtocol = await selectResource(
+            input,
+            storageBackendOptions,
+            {
+              stepIndex: 4,
+              stepLabel: '스토리지',
+              envKey: 'TEST_STORAGE_BACKEND_NAME',
+              displayEnvState,
+              selections,
+              envValues: env.values,
+            },
+          );
+          if (selectedStorageProtocol === QUIT) return QUIT;
+          if (selectedStorageProtocol === BACK) {
+            delete selections.image;
+            delete selections.storageProtocol;
+            continue imageLoop;
           }
+
+          return {
+            TEST_PROVIDER_NAME: provider.name,
+            TEST_PROJECT_NAME: project.name,
+            TEST_IMAGE_NAME: image.name,
+            TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
+          };
         }
       }
     }

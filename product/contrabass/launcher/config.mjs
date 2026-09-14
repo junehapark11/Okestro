@@ -25,7 +25,7 @@ export const CONTRABASS_SCENARIO_ORDER = [
 
 export const CONTRABASS_RESOURCE_INFO_LABEL = '저장된 리소스 정보 보기';
 export const CONTRABASS_INDIVIDUAL_SCENARIO_LABEL = '개별 시나리오 실행';
-export const CONTRABASS_API_CONFIG_LABEL = 'API 목록에서 설정';
+export const CONTRABASS_API_CONFIG_LABEL = '검증 환경 설정';
 export const CONTRABASS_IMAGE_UPLOAD_LABEL = '이미지 업로드';
 
 export function containsContrabassSpec(directory) {

@@ -18,6 +18,7 @@ export default defineConfig({
   testDir: './product',
   outputDir: `./report/test-results/${runId}`,
   globalSetup: require.resolve('./common/global-setup'),
+  globalTeardown: require.resolve('./product/contrabass/global-teardown'),
 
   reporter: [
     ['list'],

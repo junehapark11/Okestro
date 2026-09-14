@@ -10,6 +10,11 @@ import {
 } from './utils/actions';
 
 import { saveScenarioStepsXlsx } from './report/save-scenario-steps';
+import {
+  end_log,
+  init_log,
+  violaScenarioFromTestFile,
+} from './utils/log';
 import { saveScenarioVideo } from './utils/screenshot';
 
 //시나리오 스펙에서 사용하는 공용 test 객체
@@ -18,11 +23,48 @@ type ScenarioOptions = {
   startPath: string;
 };
 
-export const test = base.extend<ScenarioOptions>({
+type ScenarioFixtures = {
+  violaLog: Awaited<ReturnType<typeof init_log>> | undefined;
+};
+
+export const test = base.extend<
+  ScenarioOptions & ScenarioFixtures
+>({
   startPath: [
     '/',
     {
       option: true,
+    },
+  ],
+
+  /*
+   * run.mjs 실행 시에는 PW_LOG_FILE로 중복을 막고,
+   * npx playwright test 직접 실행 시 Viola 로그 fallback을 제공합니다.
+   */
+  violaLog: [
+    async ({}, use, testInfo) => {
+      const scenario = violaScenarioFromTestFile(
+        testInfo.file,
+      );
+
+      if (
+        productFromTestFile(testInfo.file) !== 'viola'
+        || !scenario
+      ) {
+        await use(undefined);
+        return;
+      }
+
+      const handle = await init_log({
+        logDir: `log/viola/${scenario}`,
+        scenario,
+      });
+
+      await use(handle);
+      await end_log(handle);
+    },
+    {
+      auto: true,
     },
   ],
 

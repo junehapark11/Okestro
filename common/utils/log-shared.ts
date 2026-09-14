@@ -1,0 +1,186 @@
+import {
+  readFileSync,
+} from 'node:fs';
+
+export const LOG_BORDER = '═'.repeat(120);
+
+const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
+
+export function stripAnsi(
+  text: string,
+) {
+  return text.replace(
+    ANSI_PATTERN,
+    '',
+  );
+}
+
+export function formatLogTimestamp(
+  date = new Date(),
+) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  const hour = String(date.getHours()).padStart(2, '0');
+  const minute = String(date.getMinutes()).padStart(2, '0');
+  const second = String(date.getSeconds()).padStart(2, '0');
+
+  return `${year}-${month}-${day} ${hour}:${minute}:${second}`;
+}
+
+function formatLogFileTimestamp(
+  date = new Date(),
+) {
+  return formatLogTimestamp(date)
+    .replace(' ', '_')
+    .replace(/:/g, '-');
+}
+
+export function sanitizeLogFileSlug(
+  scenario: string,
+) {
+  return scenario
+    .trim()
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/\.+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function extractViolaLogSlug(
+  scenario: string,
+) {
+  const match = scenario.match(
+    /^(S\d+)\b/i,
+  );
+
+  if (match) {
+    return match[1].toUpperCase();
+  }
+
+  if (scenario === '전체 시나리오') {
+    return 'ALL';
+  }
+
+  return sanitizeLogFileSlug(scenario);
+}
+
+function extractContrabassLogSlug(
+  scenario: string,
+) {
+  const match = scenario.match(
+    /INT[-_\s]*CON[-_\s]*(\d+)/i,
+  );
+
+  if (match) {
+    return `INT-CON-${match[1]}`;
+  }
+
+  return sanitizeLogFileSlug(scenario);
+}
+
+function resolveLogFileSlug(
+  scenario: string,
+  logDir = '',
+) {
+  const normalizedLogDir = logDir.replaceAll(
+    '\\',
+    '/',
+  );
+
+  if (normalizedLogDir.includes('/viola/')) {
+    return extractViolaLogSlug(scenario);
+  }
+
+  if (normalizedLogDir.includes('/contrabass/')) {
+    return extractContrabassLogSlug(scenario);
+  }
+
+  return sanitizeLogFileSlug(scenario);
+}
+
+export function buildLogFileName(
+  scenario: string,
+  date = new Date(),
+  logDir = '',
+) {
+  const slug = resolveLogFileSlug(
+    scenario,
+    logDir,
+  );
+  const timestamp = formatLogFileTimestamp(date);
+
+  return `${slug}_${timestamp}.log`;
+}
+
+export function buildLogHeader(
+  scenario: string,
+  date = new Date(),
+) {
+  const timestamp = formatLogTimestamp(date);
+
+  return [
+    LOG_BORDER,
+    'New Log Created',
+    LOG_BORDER,
+    `Timestamp: ${timestamp}`,
+    `Scenario: ${scenario}`,
+    '',
+  ].join('\n');
+}
+
+export function violaScenarioFromTestFile(
+  testFile: string,
+) {
+  const normalized = testFile.replaceAll(
+    '\\',
+    '/',
+  );
+  const match = normalized.match(
+    /\/product\/viola\/([^/]+)\//,
+  );
+
+  return match?.[1];
+}
+
+function contrabassSpecLabelFromFile(
+  testFile: string,
+) {
+  const content = readFileSync(testFile, 'utf8');
+  const titleMatch = content.match(
+    /const\s+TC_TITLE\s*=\s*(['"`])([^'"`]+)\1/,
+  );
+
+  return titleMatch?.[2]
+    ?? testFile.replaceAll('\\', '/').split('/').pop()?.replace('.spec.ts', '')
+    ?? 'contrabass';
+}
+
+export type LogContext = {
+  logDir: string;
+  scenario: string;
+};
+
+export function contrabassLogContextFromTestFile(
+  testFile: string,
+): LogContext | undefined {
+  const normalized = testFile.replaceAll(
+    '\\',
+    '/',
+  );
+  const flowMatch = normalized.match(
+    /\/product\/contrabass\/(create|delete)\//,
+  );
+
+  if (!flowMatch) {
+    return undefined;
+  }
+
+  const flow = flowMatch[1];
+
+  return {
+    logDir: `log/contrabass/${flow}`,
+    scenario: contrabassSpecLabelFromFile(testFile),
+  };
+}

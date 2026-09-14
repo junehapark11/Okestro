@@ -16,6 +16,11 @@ import {
 
 import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
 import {
+  contrabassLogContextFromTestFile,
+  end_log,
+  init_log,
+} from '../../common/utils/log';
+import {
   reportArtifactPath,
   saveScenarioVideo,
   takeScreenshot,
@@ -27,6 +32,7 @@ import { switchProject } from './utils';
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
   allowStartScreenReset: boolean;
+  contrabassLog: Awaited<ReturnType<typeof init_log>> | undefined;
   scenarioLifecycle: void;
 };
 
@@ -64,6 +70,31 @@ function scenarioId(testInfo: TestInfo): string {
 
 export const test = base.extend<ContrabassFixtures>({
   allowStartScreenReset: [true, { option: true }],
+
+  /*
+   * run.mjs 실행 시에는 PW_LOG_FILE로 중복을 막고,
+   * npx playwright test 직접 실행 시 Contrabass 로그 fallback을 제공합니다.
+   */
+  contrabassLog: [
+    async ({}, use, testInfo) => {
+      const context = contrabassLogContextFromTestFile(
+        testInfo.file,
+      );
+
+      if (!context) {
+        await use(undefined);
+        return;
+      }
+
+      const handle = await init_log(context);
+
+      await use(handle);
+      await end_log(handle);
+    },
+    {
+      auto: true,
+    },
+  ],
 
   page: [
     async ({ page, allowStartScreenReset }, use, testInfo) => {

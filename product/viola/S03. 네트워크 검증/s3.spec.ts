@@ -212,7 +212,15 @@ test(
         await page.waitForTimeout(2_000);
         await savePodIp(page, 'bqa-s3-*-2');  //pod2의 ip 주소 저장
 
-        await runPodTerminalCommand( page, `echo "${getNodeInstanceAddress()} ${getIngressHost()}" >> /etc/hosts`, ); 
+        await runPodTerminalCommand(
+          page,
+          `grep -q '${getIngressHost()}' /etc/hosts || echo "${getNodeInstanceAddress()} ${getIngressHost()}" >> /etc/hosts; cat /etc/hosts`,
+          undefined,
+          {
+            retryUntil: `${getNodeInstanceAddress()} ${getIngressHost()}`,
+          },
+        );
+        
         await runPodTerminalCommand(  //pod2에서 ingress 확인 테스트
           page,
           `curl -k http://${getIngressHost()}:${getServiceNodePort('bqa-s3-*-svc-2')}`,
@@ -233,13 +241,13 @@ test(
         await page.waitForTimeout(2_000);
         await savePodIp(page, 'bqa-s3-*-3');  //pod3의 ip 주소 저장
         
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-1')}`, ); //pod3 -> pod1 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-1')}`, ); //pod3 -> pod1 통신 확인 : NGINX ui 소스 확인됨
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '42-pod3-network-policy-test-1',);
 
         await runPodTerminalCommand( page, `clear`, ); 
 
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-2')}`, ); //pod3 -> pod2 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-2')}`, ); //pod3 -> pod2 통신 확인 : NGINX ui 소스 확인됨
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '42-pod3-network-policy-test-2',);
       },
@@ -253,9 +261,9 @@ test(
         await searchByKeyword(page, 'bqa-s3');
         await clickTableName(  page, 'bqa-s3-*-1-*', );
 
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-3')}`, ); //pod1 -> pod3 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-3')}`, ); //pod1 -> pod3 통신 확인: 통신 안되야 정상임
         await page.waitForTimeout(5_000);
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-2')}`, ); //pod1 -> pod2 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-2')}`, ); //pod1 -> pod2 통신 확인 : NGINX ui 소스 확인됨
 
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '43-pod1-network-policy-test',);
@@ -269,9 +277,9 @@ test(
         await clickTab( page, '파드', );
         await searchByKeyword(page, 'bqa-s3');
         await clickTableName(  page, 'bqa-s3-*-2-*', );
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-1')}`, ); //pod2 -> pod1 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-1')}`, ); //pod2 -> pod1 통신 확인 : 통신 안되야 정상임
         await page.waitForTimeout(5_000);
-        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-3')}`, ); //pod2 -> pod3 통신 확인
+        await runPodTerminalCommand( page, `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp('bqa-s3-*-3')}`, ); //pod2 -> pod3 통신 확인 : NGINX ui 소스 확인됨
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '44-pod2-network-policy-test',);
       },

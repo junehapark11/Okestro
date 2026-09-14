@@ -36,13 +36,11 @@ export async function select(
       return QUIT;
     }
 
-    if (
-      options.backLabel
-      && (
-        answer === '0'
-        || (options.allowBackCommand && command === 'b')
-      )
-    ) {
+    if (answer === '0' && options.backLabel) {
+      return BACK;
+    }
+
+    if (options.allowBackCommand && command === 'b') {
       return BACK;
     }
 

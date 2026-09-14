@@ -29,6 +29,17 @@ import {
   printHeader,
 } from './common/utils/ui.mjs';
 import {
+  end_log,
+  init_log,
+  resolveContrabassLogContext,
+  resolveViolaLogContext,
+  writeRunPreamble,
+  writeRunResult,
+} from './common/utils/scenario-log.mjs';
+import {
+  contrabassSpecLabel,
+} from './product/contrabass/launcher/config.mjs';
+import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
 
@@ -154,11 +165,13 @@ try {
         'bootfactory',
       ],
       '공통',
-      {},
+      {
+        backLabel: '종료하기',
+      },
       showTitle,
     );
 
-    if (commonEnv === QUIT) {
+    if (commonEnv === QUIT || commonEnv === BACK) {
       quit(input);
     }
 
@@ -171,6 +184,7 @@ try {
         {
           showDivider: false,
           backLabel: '이전 메뉴로 돌아가기',
+          formatChoice: name => name.toUpperCase(),
           redraw: () => {
             showTitle();
             stdout.write(`\n▶ 제품 선택\n`);
@@ -245,15 +259,55 @@ try {
             let passed = true;
 
             for (const item of request.targets) {
-              stdout.write(`\n${line.double}\n`);
-              stdout.write(
-                `▶ 실행: ${color.cyan}${item.target}${color.reset}\n\n`,
+              const scenarioLabel = request.logScenario
+                ?? (
+                  item.target.endsWith('.spec.ts')
+                    ? contrabassSpecLabel(
+                      resolve(rootDir, item.target),
+                    )
+                    : undefined
+                );
+              const logContext = resolveContrabassLogContext(
+                rootDir,
+                item.target,
+                scenarioLabel,
               );
+              const logSession = await init_log({
+                rootDir,
+                ...logContext,
+              });
+
+              writeRunPreamble(
+                logSession,
+                item.target,
+              );
+
+              const runStartedAt = Date.now();
               const exitCode = await runTests(
                 item.target,
                 request.values,
-                item.runnerOptions,
+                {
+                  ...item.runnerOptions,
+                  logSession,
+                  runStartedAt,
+                  mergeTarget: item.target.includes(
+                    'product/contrabass/create',
+                  )
+                    ? item.target
+                    : '',
+                },
               );
+
+              writeRunResult(
+                logSession,
+                exitCode === 0,
+                {
+                  successMessage: request.successMessage,
+                  failureMessage: request.failureMessage,
+                },
+              );
+              await end_log(logSession);
+
               if (exitCode !== 0) passed = false;
             }
 
@@ -320,21 +374,28 @@ try {
             : `product/${product}/${scenario}`;
 
           input.close();
-          stdout.write(`\n${line.double}\n`);
-          stdout.write(
-            `▶ 실행: ${color.cyan}${target}${color.reset}\n\n`,
+
+          const logSession = await init_log({
+            rootDir,
+            ...resolveViolaLogContext(scenario),
+          });
+
+          writeRunPreamble(
+            logSession,
+            target,
           );
+
           const exitCode = await runTests(
             target,
             env.values,
+            { logSession },
           );
 
-          stdout.write('\n');
-          stdout.write(
-            exitCode === 0
-              ? `${color.green}시나리오 수행 성공${color.reset}\n`
-              : `${color.red}시나리오 수행 실패${color.reset}\n`,
+          writeRunResult(
+            logSession,
+            exitCode === 0,
           );
+          await end_log(logSession);
           await waitForEnter();
           input = createInput();
         }

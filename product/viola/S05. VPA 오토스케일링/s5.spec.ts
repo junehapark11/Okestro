@@ -129,9 +129,14 @@ test(
         await searchByKeyword(page, '-auto');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef',);
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
         await page.waitForTimeout(2_000); //명령어 오입력 방지를 위한 2초 대기
-        await runPodTerminalCommand(page, 'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',);
+        await runPodTerminalCommand(
+          page,
+          'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
+          /dispatching hogs/,
+          { retry: false },
+        );
 
         await captureStep( page, testInfo, '58-pod-overload-auto',);
         await console.log('\nstress-ng 1.5분동안 대기...');
@@ -258,9 +263,14 @@ test(
         await searchByKeyword(page, '-initial');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef',);
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
         await page.waitForTimeout(2_000);  //명령어 오입력 방지를 위한 2초 대기
-        await runPodTerminalCommand(page, 'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',);
+        await runPodTerminalCommand(
+          page,
+          'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
+          /dispatching hogs/,
+          { retry: false },
+        );
 
         await captureStep( page, testInfo, '68-pod-overload-initial',);
         await console.log('\nstress-ng 2분 대기...');
@@ -315,9 +325,14 @@ test(
         await searchByKeyword(page, '-off');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef',);
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
         await page.waitForTimeout(2_000); //명령어 오입력 방지를 위한 2초 대기
-        await runPodTerminalCommand(page, 'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s');
+        await runPodTerminalCommand(
+          page,
+          'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
+          /dispatching hogs/,
+          { retry: false },
+        );
 
         await captureStep( page, testInfo, '73-pod-overload-off',);
         await console.log('\nstress-ng 3분 대기...');
