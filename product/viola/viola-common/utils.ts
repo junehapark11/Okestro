@@ -103,10 +103,13 @@ export async function expectTableNameCount(
   const range = isRange
     ? countOrStatus
     : undefined;
-  const resolvedStatus =
+  const resolvedStatus: string | RegExp | undefined =
     typeof countOrStatus === 'number' || isRange
       ? status
-      : countOrStatus;
+      : typeof countOrStatus === 'string'
+        || countOrStatus instanceof RegExp
+        ? countOrStatus
+        : undefined;
 
   const namespace = getNamespace();
   let rows = namespaceTableRows(
@@ -155,6 +158,10 @@ export async function expectTableNameCount(
     }).toPass({
       timeout: UI_TIMEOUT,
     });
+    return;
+  }
+
+  if (count === undefined) {
     return;
   }
 

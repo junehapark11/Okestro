@@ -1,6 +1,6 @@
 import {
   mergeContrabassCreateModuleReports,
-} from '../../common/report/merge-contrabass-create-module';
+} from './merge-contrabass-create-module';
 
 export default async function globalTeardown() {
   if (process.env.PW_AUTH_PRODUCT !== 'contrabass') {

@@ -14,7 +14,7 @@ export const color = {
   dim: '\x1b[2m',
 };
 
-const LINE_WIDTH = 150;
+const LINE_WIDTH = 110;
 
 export const line = {
   single: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,
@@ -31,10 +31,11 @@ export function printHeader(
     .join(' · ');
 
   stdout.write('\n');
+  stdout.write(`${line.double}\n`);
   stdout.write(
     `${color.blue}💻 Playwright Automation Tool${color.reset}\n`,
   );
-  stdout.write(`${line.single}\n`);
+  stdout.write(`${line.double}\n`);
   stdout.write(
     `📄 Script Version     : ${version}\n`,
   );
