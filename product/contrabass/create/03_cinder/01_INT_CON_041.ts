@@ -24,7 +24,7 @@ export async function createQosVolumeResources(page: Page, testInfo: TestInfo): 
   const volumeTypeName = await createTrackedCinderResource(
     IDS_KEYS.CINDER_VOLUME_TYPE_NAME,
     'vt-cinder',
-    name => cinder.createVolumeType(name, TEST_ENV.storageBackendName),
+    name => cinder.createMultiAttachVolumeType(name, TEST_ENV.storageBackendName),
   );
   const data = {
     projectName,

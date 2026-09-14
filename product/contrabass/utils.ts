@@ -1361,7 +1361,14 @@ async function configureNovaSecurity(
   }
 
   if (options.toggleKeypairName) {
-    const keypairRow = page.locator('tbody tr')
+    const keypair = novaFormItem(page, /키페어|Key ?Pair/i);
+    const keypairSearch = keypair
+      .getByPlaceholder(/항목 이름|Please enter|입력/)
+      .first();
+    await expect(keypairSearch).toBeVisible({ timeout: 15_000 });
+    await keypairSearch.fill(options.toggleKeypairName);
+    await keypairSearch.press('Enter');
+    const keypairRow = keypair.locator('tbody tr')
       .filter({ hasText: options.toggleKeypairName })
       .first();
     await setTableRowChecked(keypairRow, true);

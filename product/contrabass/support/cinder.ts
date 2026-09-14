@@ -162,25 +162,6 @@ export class CinderPage {
     name: string,
     storageBackendName?: string,
   ): Promise<void> {
-    await this.createVolumeTypeForm(name, storageBackendName, true);
-    const createdRow = await findTableRow(this.page, name);
-    if (!await createdRow.getByText(/multiattach/i).isVisible().catch(() => false)) {
-      await this.configureVolumeTypeMetadata(name, { multiattach: '<is> True' });
-    }
-  }
-
-  async createVolumeType(
-    name: string,
-    storageBackendName?: string,
-  ): Promise<void> {
-    await this.createVolumeTypeForm(name, storageBackendName, false);
-  }
-
-  private async createVolumeTypeForm(
-    name: string,
-    storageBackendName: string | undefined,
-    multiAttach: boolean,
-  ): Promise<void> {
     await this.openVolumeTypeTab();
     await this.clickListCreate();
     const dialog = this.page
@@ -198,17 +179,13 @@ export class CinderPage {
     await this.fillResourceName(name, nameInput);
     const desc = dialog.getByPlaceholder(/설명/).first();
     if (await desc.isVisible().catch(() => false)) {
-      await desc.fill(multiAttach ? 'QA Multiattach Volume Type' : 'QA Cinder Volume Type');
+      await desc.fill('QA Multiattach Volume Type');
     }
 
-    await this.enableFormToggle(dialog, /공유|Shared/i, true);
-    if (multiAttach) {
-      await this.enableFormToggle(dialog, /다중 연결|Multi.?Attach|multiattach/i, true);
-    }
+    await this.enableFormToggle(dialog, /다중 연결|Multi.?Attach|multiattach/i, true);
+    await this.enableFormToggle(dialog, /공개|Public/i, true);
     await this.selectStorageBackend(dialog, storageBackendName);
-    if (multiAttach) {
-      await this.fillVisibleKeyValues(dialog, { multiattach: '<is> True' });
-    }
+    await this.fillVisibleKeyValues(dialog, { multiattach: '<is> True' });
 
     await submitCreateForm(
       this.page,
@@ -218,7 +195,11 @@ export class CinderPage {
     );
 
     await this.openVolumeTypeTab();
-    await expect(await findTableRow(this.page, name)).toBeVisible();
+    const createdRow = await findTableRow(this.page, name);
+    await expect(createdRow).toBeVisible();
+    if (!await createdRow.getByText(/multiattach/i).isVisible().catch(() => false)) {
+      await this.configureVolumeTypeMetadata(name, { multiattach: '<is> True' });
+    }
   }
 
   async configureVolumeTypeMetadata(
