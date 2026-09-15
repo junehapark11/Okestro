@@ -2441,6 +2441,24 @@ function routerIpRangeRows(page: Page): Locator {
   return routerIpRangePanel(page).locator('tbody tr:not(.ant-table-placeholder)');
 }
 
+/** 라우터 상세의 IP 대역 탭에서 기대한 서브넷과 인터페이스 IP 연결을 확인한다. */
+export async function verifyRouterIpRangeConnections(
+  page: Page,
+  routerName: string,
+  connections: readonly { subnetName: string; ipAddress: string }[],
+): Promise<void> {
+  if (!await openRouterIpRangeTab(page, routerName)) {
+    throw new Error(`라우터 "${routerName}"의 IP 대역 탭을 열지 못했습니다.`);
+  }
+
+  const rows = routerIpRangeRows(page);
+  for (const connection of connections) {
+    const row = rows.filter({ hasText: connection.subnetName }).first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText(connection.ipAddress);
+  }
+}
+
 function routerNonHaInterfaceRows(page: Page): Locator {
   return routerIpRangeRows(page)
     .filter({ hasNotText: /HA\s*port/i })
