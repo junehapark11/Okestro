@@ -182,11 +182,14 @@ if [[ "$_s3p_has_create_run" -eq 1 && -z "$PREFIX_ARG" ]]; then
   PREFIX_ARG="${RESOURCE_PREFIX_NAME:-}"
 fi
 
-# prefix/app 옵션으로 app= 라벨 구성
+# A=deploy-1, B=deploy-2, C=deploy-3 (ids 이름 우선, 없으면 prefix 접미사)
+APP_A="${APP_A:-${DEPLOYMENT_1_NAME:-}}"
+APP_B="${APP_B:-${DEPLOYMENT_2_NAME:-}}"
+APP_C="${APP_C:-${DEPLOYMENT_3_NAME:-}}"
 if [[ -n "$PREFIX_ARG" ]]; then
-  APP_A="${APP_A:-${PREFIX_ARG}-a}"
-  APP_B="${APP_B:-${PREFIX_ARG}-b}"
-  APP_C="${APP_C:-${PREFIX_ARG}-c}"
+  APP_A="${APP_A:-${PREFIX_ARG}-deploy-1}"
+  APP_B="${APP_B:-${PREFIX_ARG}-deploy-2}"
+  APP_C="${APP_C:-${PREFIX_ARG}-deploy-3}"
 fi
 [[ -n "$APP_A" && -z "$LABEL_A" ]] && LABEL_A="app=$APP_A"
 [[ -n "$APP_B" && -z "$LABEL_B" ]] && LABEL_B="app=$APP_B"
