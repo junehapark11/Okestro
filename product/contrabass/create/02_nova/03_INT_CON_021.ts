@@ -27,6 +27,8 @@ import {
   waitForInstanceStatus,
 } from '../../utils';
 
+const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
+
 function formItem(root: Locator, label: RegExp): Locator {
   return root.locator('.ant-form-item, .form-item').filter({ hasText: label }).first();
 }
@@ -35,9 +37,15 @@ async function enableNonstopResize(
   page: Page,
   row: Locator,
   instanceName: string,
+  descriptionText: string,
 ): Promise<Locator> {
   await openRowAction(page, row, /^수정$|Edit/i);
   const surface = await waitForCreateSurface(page, /인스턴스 수정|Edit Instance/);
+  const description = surface.getByPlaceholder(/설명/).first();
+  await expect(description).toBeVisible({ timeout: 15_000 });
+  await description.fill(descriptionText);
+  await expect(description).toHaveValue(descriptionText);
+
   const item = formItem(surface, /무중단 인스턴스 유형 변경 허용/);
   const toggle = surface.getByRole('switch', { name: /무중단 인스턴스 유형 변경 허용/ }).first()
     .or(item.getByRole('switch').first());
@@ -79,8 +87,6 @@ async function resizeNonstopInstance(
   await page.bringToFront();
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
-  await row.hover();
-  await page.waitForTimeout(700);
   await openRowAction(page, row, /사양\s*변경|Resize/);
   const roleDialog = page.getByRole('dialog').last();
   const modal = await roleDialog.isVisible().catch(() => false)
@@ -148,13 +154,19 @@ export async function verifyNonstopInstance(
   let row = await createNovaInstance(page, {
     role: 'NONSTOP',
     name: instanceName,
+    description: NONSTOP_INSTANCE_DESCRIPTION,
     idsKey: IDS_KEYS.NONSTOP_INSTANCE_NAME,
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     enableNonstop: false,
   });
 
-  row = await enableNonstopResize(page, row, instanceName);
+  row = await enableNonstopResize(
+    page,
+    row,
+    instanceName,
+    NONSTOP_INSTANCE_DESCRIPTION,
+  );
 
   const commands = [
     'lscpu | grep "^CPU(s):"',

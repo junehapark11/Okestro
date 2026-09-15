@@ -31,6 +31,7 @@ export async function createManualIpNovaInstance(
   const row = await createNovaInstance(page, {
     role: 'STATIC',
     name: instanceName,
+    description: 'BQA Test STATIC Instance',
     idsKey: IDS_KEYS.MANUAL_INSTANCE_NAME,
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME),

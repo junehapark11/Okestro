@@ -16,8 +16,61 @@ import {
   openRowAction,
 } from '../../utils';
 
+const SNAPSHOT_WAIT_OVERLAY_ID = 'contrabass-snapshot-schedule-wait-overlay';
+
 function formItem(root: Locator, label: RegExp): Locator {
   return root.locator('.ant-form-item, .form-item').filter({ hasText: label }).first();
+}
+
+async function showSnapshotWaitOverlay(
+  page: Page,
+  scheduledAt: Date,
+): Promise<() => Promise<void>> {
+  const scheduledTime = scheduledAt.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  await page.evaluate(({ id, time }) => {
+    document.getElementById(id)?.remove();
+    if (!document.body) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = id;
+    overlay.setAttribute('role', 'status');
+    Object.assign(overlay.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '2147483647',
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'center',
+      paddingTop: '24px',
+      background: 'rgba(15, 23, 42, 0.12)',
+      cursor: 'wait',
+    });
+
+    const message = document.createElement('div');
+    message.textContent = `인스턴스 스냅샷 예약 생성 시간까지 대기 중입니다. 예정 시각: ${time}`;
+    Object.assign(message.style, {
+      padding: '12px 20px',
+      borderRadius: '8px',
+      background: '#111827',
+      color: '#ffffff',
+      fontSize: '14px',
+      fontWeight: '600',
+      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.25)',
+    });
+    overlay.append(message);
+    document.body.append(overlay);
+  }, { id: SNAPSHOT_WAIT_OVERLAY_ID, time: scheduledTime });
+
+  return async () => {
+    await page.evaluate((id) => {
+      document.getElementById(id)?.remove();
+    }, SNAPSHOT_WAIT_OVERLAY_ID).catch(() => undefined);
+  };
 }
 
 async function selectedNumber(select: Locator, label: string): Promise<number> {
@@ -116,7 +169,12 @@ export async function verifySnapshotSchedule(
   scheduledAt.setHours(hour, minute, 0, 0);
   const waitUntilSchedule = scheduledAt.getTime() - Date.now();
   if (waitUntilSchedule > 0) {
-    await page.waitForTimeout(waitUntilSchedule);
+    const removeWaitOverlay = await showSnapshotWaitOverlay(page, scheduledAt);
+    try {
+      await page.waitForTimeout(waitUntilSchedule);
+    } finally {
+      await removeWaitOverlay();
+    }
   }
 
   const snapshotName = scheduledSnapshotName(instanceName, scheduledAt);

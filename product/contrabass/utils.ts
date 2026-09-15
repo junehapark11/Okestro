@@ -1345,6 +1345,7 @@ type ContrabassIdsKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 export type NovaInstanceCreateOptions = {
   role: 'DHCP' | 'STATIC' | 'NONSTOP';
   name: string;
+  description: string;
   idsKey: ContrabassIdsKey;
   flavorName: string;
   networkName: string;
@@ -1354,6 +1355,11 @@ export type NovaInstanceCreateOptions = {
   enableNonstop?: boolean;
   toggleKeypairName?: string;
   verifySecurityGuide?: boolean;
+  instanceSnapshotName?: string;
+  placementGroupName?: string;
+  expectFailure?: boolean;
+  skipIdsSave?: boolean;
+  skipStatusWait?: boolean;
 };
 
 function novaFormItem(root: Page | Locator, label: string | RegExp): Locator {
@@ -1419,6 +1425,44 @@ async function selectNovaNamedRow(root: Page | Locator, name: string): Promise<v
   await selectTableRow(root.locator('tbody tr').filter({ hasText: name }).first());
 }
 
+function selectedNovaVolumeTypeName(): string {
+  const configuredName = TEST_ENV.volumeTypeName;
+  if (!configuredName) return requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
+  return configuredName
+    .replaceAll('*', '')
+    .replaceAll('_', '')
+    .trim()
+    .toLowerCase() === 'default'
+    ? 'default'
+    : configuredName;
+}
+
+async function selectNovaVolumeType(page: Page): Promise<void> {
+  const volumeTypeName = selectedNovaVolumeTypeName();
+  const volumeType = novaFormItem(page, /볼륨 타입|볼륨 유형/);
+  await expect(volumeType).toBeVisible({ timeout: 15_000 });
+  const optionPattern = volumeTypeName === 'default'
+    ? /^\s*(?:\*{0,2}default\*{0,2}|__DEFAULT__)\s*$/i
+    : new RegExp(
+      `^\\s*${volumeTypeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`,
+      'i',
+    );
+  const volumeTypeSelect = volumeType.locator('.ant-select').first();
+  if (await volumeTypeSelect.isVisible().catch(() => false)) {
+    await selectDropdownOption(volumeTypeSelect, optionPattern);
+    return;
+  }
+
+  // 3.0.5 호환: 이전 화면은 볼륨 타입을 검색 가능한 테이블로 제공한다.
+  const search = volumeType.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await expect(search).toBeVisible({ timeout: 15_000 });
+  await search.fill(volumeTypeName);
+  await search.press('Enter');
+  const typeRow = volumeType.locator('tbody tr').filter({ hasText: optionPattern }).first();
+  await expect(typeRow).toBeVisible({ timeout: 20_000 });
+  await selectTableRow(typeRow);
+}
+
 async function configureNovaImageAndFlavor(
   page: Page,
   options: NovaInstanceCreateOptions,
@@ -1435,6 +1479,7 @@ async function configureNovaImageAndFlavor(
   await volumeSize.fill('12');
   await volumeSize.press('Tab');
   await setNovaCheckboxByText(page, /인스턴스와 일괄 삭제/, true);
+  await selectNovaVolumeType(page);
 
   const flavor = novaFormItem(page, /인스턴스 유형/);
   const flavorSearch = flavor.getByPlaceholder(/항목 이름|Please enter|입력/).first();
@@ -1457,6 +1502,45 @@ async function configureNovaImageAndFlavor(
       await expect(input).toHaveValue('16');
     }
   }
+}
+
+async function configureNovaSnapshotSourceAndFlavor(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+): Promise<void> {
+  const snapshotName = options.instanceSnapshotName;
+  if (!snapshotName) {
+    throw new Error('인스턴스 스냅샷 기반 생성에는 instanceSnapshotName이 필요합니다.');
+  }
+
+  const snapshotSource = page.getByRole('radio', { name: /인스턴스 스냅샷/ }).first();
+  if (await snapshotSource.isVisible().catch(() => false)) {
+    await expect(snapshotSource).toBeChecked();
+  }
+  await expect(page.getByText(snapshotName, { exact: false }).first())
+    .toBeVisible({ timeout: 15_000 });
+
+  await setNovaSwitchByText(page, /볼륨 생성/, true);
+  const volumeSize = novaNumberInputByLabel(page, /볼륨 크기/);
+  await expect(volumeSize).toBeVisible({ timeout: 15_000 });
+  await volumeSize.fill('12');
+  await volumeSize.press('Tab');
+  await setNovaCheckboxByText(page, /인스턴스와 일괄 삭제/, true);
+
+  await selectNovaVolumeType(page);
+
+  const flavor = novaFormItem(page, /인스턴스 유형/);
+  const flavorSearch = flavor.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await expect(flavorSearch).toBeVisible({ timeout: 15_000 });
+  await flavorSearch.fill(options.flavorName);
+  await flavorSearch.press('Enter');
+  await selectNovaNamedRow(flavor, options.flavorName);
+
+  await setNovaSwitchByText(
+    page,
+    /무중단 인스턴스 유형 변경 허용/,
+    Boolean(options.enableNonstop),
+  );
 }
 
 async function configureNovaNetwork(
@@ -1544,7 +1628,8 @@ async function configureNovaSecurity(
   }
 
   if (options.toggleKeypairName) {
-    const keypair = novaFormItem(page, /키페어|Key ?Pair/i);
+    const keypair = novaFormItem(page, /키\s*페어|Key\s*Pair/i);
+    await expect(keypair).toBeVisible({ timeout: 15_000 });
     const keypairSearch = keypair
       .getByPlaceholder(/항목 이름|Please enter|입력/)
       .first();
@@ -1576,39 +1661,78 @@ async function configureNovaSnapshotSchedule(page: Page): Promise<void> {
   );
 }
 
-/** Nova TC들이 공유하는 이미지 기반 인스턴스 생성 흐름. */
+/** Nova TC들이 공유하는 이미지·인스턴스 스냅샷 기반 인스턴스 생성 흐름. */
 export async function createNovaInstance(
   page: Page,
   options: NovaInstanceCreateOptions,
 ): Promise<Locator> {
-  await openInstanceListByMenu(page);
-  await clickListCreate(page);
-  await waitForCreateSurface(page, /인스턴스 생성|Create Instance/);
-
-  await page.getByPlaceholder(/이름을 입력해 주세요/).first().fill(options.name);
-  const description = page.getByPlaceholder(/설명을 입력해 주세요/).first();
-  if (await description.isVisible().catch(() => false)) {
-    await description.fill(`BQA Test ${options.role} Instance`);
+  if (options.instanceSnapshotName) {
+    await openContrabassMenuList(page, CONTRABASS_MENU.instanceSnapshot);
+    const snapshotRow = await findTableRow(page, options.instanceSnapshotName);
+    await expect(snapshotRow).toBeVisible();
+    await openRowAction(page, snapshotRow, /인스턴스 생성|Create Instance/);
+  } else {
+    await openInstanceListByMenu(page);
+    await clickListCreate(page);
   }
-  await selectNovaNamedRow(page, TEST_ENV.projectName);
+  const createSurface = await waitForCreateSurface(page, /인스턴스 생성|Create Instance/);
+
+  const name = createSurface.getByPlaceholder(/이름을 입력해 주세요/).first();
+  await expect(name).toBeVisible({ timeout: 15_000 });
+  await name.fill(options.name);
+
+  const description = createSurface.getByPlaceholder(/설명/).first();
+  await expect(description).toBeVisible({ timeout: 15_000 });
+  await description.fill(options.description);
+  await expect(description).toHaveValue(options.description);
+  if (!options.instanceSnapshotName) {
+    await selectNovaNamedRow(page, TEST_ENV.projectName);
+  }
   const normal = page.getByRole('radio', { name: /일반/ }).first();
   await expect(normal).toBeVisible({ timeout: 15_000 });
   await normal.check();
   await expect(normal).toBeChecked();
-  const host = page.getByRole('radio', { name: /호스트 지정/ }).first();
-  await expect(host).toBeVisible({ timeout: 15_000 });
-  await host.check();
-  await expect(host).toBeChecked();
+  if (options.placementGroupName) {
+    const placement = page.getByRole('radio', { name: /배치 그룹/ }).first();
+    await expect(placement).toBeVisible({ timeout: 15_000 });
+    await placement.check();
+    await expect(placement).toBeChecked();
+    await selectNovaNamedRow(page, options.placementGroupName);
+  } else {
+    const host = page.getByRole('radio', { name: /호스트 지정/ }).first();
+    await expect(host).toBeVisible({ timeout: 15_000 });
+    await host.check();
+    await expect(host).toBeChecked();
+  }
   await nextNovaCreateStep(page);
 
-  await configureNovaImageAndFlavor(page, options);
+  if (options.instanceSnapshotName) {
+    await configureNovaSnapshotSourceAndFlavor(page, options);
+  } else {
+    await configureNovaImageAndFlavor(page, options);
+  }
   await nextNovaCreateStep(page);
   await configureNovaNetwork(page, options);
   await nextNovaCreateStep(page);
   await configureNovaSecurity(page, options);
   await nextNovaCreateStep(page);
+  const autoPartition = novaFormItem(page, /디스크 파티셔닝/)
+    .getByRole('radio', { name: /자동/ })
+    .first();
+  if (await autoPartition.isVisible().catch(() => false)) {
+    await autoPartition.check();
+    await expect(autoPartition).toBeChecked();
+  }
   await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, true);
   if (options.enableSnapshotSchedule) await configureNovaSnapshotSchedule(page);
+
+  if (options.expectFailure) {
+    await clickCreateSubmitInSurface(page.locator('body'));
+    await expect(page.getByText(
+      /실패|오류|호스트가 없|배치 정책|anti-?a[f]*inity|생성할 수 없/i,
+    ).first()).toBeVisible({ timeout: 45_000 });
+    return page.locator('body');
+  }
 
   await submitCreateForm(
     page,
@@ -1616,7 +1740,10 @@ export async function createNovaInstance(
     (url, method) => method === 'POST' && /\/compute\/servers(?:\?|$)/.test(url),
     `${options.role} 인스턴스 생성`,
   );
-  saveIdsEnv(options.idsKey, options.name);
+  if (!options.skipIdsSave) saveIdsEnv(options.idsKey, options.name);
+  if (options.skipStatusWait) {
+    return page.locator('tbody tr').filter({ hasText: options.name }).first();
+  }
   await waitForInstanceStatus(page, options.name, /ACTIVE|활성/i);
   return findTableRow(page, options.name);
 }
@@ -1828,7 +1955,6 @@ export async function openRowAction(
       if (!menu) continue;
 
       try {
-        await menu.hover({ force: true });
         await expect(menu).not.toHaveClass(/ant-slide-.*-(enter|leave)/);
         const item = menu.getByRole('menuitem', { name: actionName })
           .or(menu.locator('.ant-dropdown-menu-item').filter({ hasText: actionName }))
@@ -1836,6 +1962,7 @@ export async function openRowAction(
         await expect(item).toBeVisible();
         await expect(item).not.toHaveAttribute('aria-disabled', 'true');
         await expect(item).not.toHaveClass(/ant-dropdown-menu-item-disabled/);
+        await item.hover({ force: true });
         await item.click().catch(() => item.click({ force: true }));
         return;
       } catch (error) {
@@ -1908,6 +2035,31 @@ async function optionalRow(page: Page, name: string): Promise<Locator | undefine
   await applySearch(page, name);
   const row = page.locator('tbody tr').filter({ hasText: name }).first();
   return await row.isVisible().catch(() => false) ? row : undefined;
+}
+
+/**
+ * 현재 목록에 남은 채 행 상태를 기다린다.
+ * 새로고침 버튼 또는 현재 왼쪽 메뉴를 사용하고 page.goto는 쓰지 않는다.
+ */
+export async function waitForListRowStatus(
+  page: Page,
+  name: string,
+  expected: RegExp,
+  timeout = 10 * 60_000,
+  intervals = [2_000, 5_000, 10_000, 15_000],
+): Promise<string> {
+  let rowText = '';
+  await expect.poll(async () => {
+    await refreshContrabassMenuList(page);
+    const row = await optionalRow(page, name);
+    if (!row) return '';
+    rowText = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+      throw new Error(`${name} entered an error state: ${rowText}`);
+    }
+    return rowText;
+  }, { timeout, intervals }).toMatch(expected);
+  return rowText;
 }
 
 async function visibleDeleteModal(page: Page): Promise<Locator | undefined> {
