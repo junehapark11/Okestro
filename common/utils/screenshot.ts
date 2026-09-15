@@ -16,6 +16,15 @@ interface ScreenshotOptions {
   fullPage?: boolean;
 }
 
+const SCREENSHOT_VIEWPORT_OVERLAP_RATIO = 0.15;
+const MAX_SCROLLED_SCREENSHOTS = 100;
+
+type PageScrollMetrics = {
+  clientHeight: number;
+  scrollHeight: number;
+  scrollTop: number;
+};
+
 export function reportArtifactPath(//screenshot 저장 경로 설정
   testFile: string,
   fileName: string,
@@ -126,4 +135,90 @@ export async function takeScreenshot(
   });
 
   console.log(`\n스크린샷 저장: ${screenshotPath}\n`);
+
+  return screenshotPath;
+}
+
+/**
+ * 긴 조회 결과를 위에서 아래까지 스크롤하며 viewport 단위로 저장한다.
+ * 고정 헤더 아래 내용이 누락되지 않도록 인접 이미지 사이에 일부 영역을 겹친다.
+ */
+export async function captureScrolledPage(
+  page: Page,
+  testInfo: TestInfo,
+  name: string,
+  scrollContent?: Locator,
+): Promise<void> {
+  const updateScrollPosition = async (
+    requestedScrollTop: number | null,
+  ): Promise<PageScrollMetrics> => {
+    if (!scrollContent) {
+      return page.evaluate(scrollTop => {
+        const scrollingElement = document.scrollingElement ?? document.documentElement;
+        if (scrollTop !== null) scrollingElement.scrollTop = scrollTop;
+        return {
+          clientHeight: scrollingElement.clientHeight,
+          scrollHeight: scrollingElement.scrollHeight,
+          scrollTop: scrollingElement.scrollTop,
+        };
+      }, requestedScrollTop);
+    }
+
+    return scrollContent.evaluateAll((elements, scrollTop) => {
+      const firstContent = elements[0];
+      const lastContent = elements.at(-1);
+      let candidate = lastContent?.parentElement ?? null;
+
+      while (candidate) {
+        const overflowY = window.getComputedStyle(candidate).overflowY;
+        const containsAllContent = firstContent ? candidate.contains(firstContent) : true;
+        const isScrollable = /(auto|scroll|overlay)/.test(overflowY)
+          && candidate.scrollHeight > candidate.clientHeight;
+        if (containsAllContent && isScrollable) break;
+        candidate = candidate.parentElement;
+      }
+
+      const scrollingElement = candidate
+        ?? document.scrollingElement
+        ?? document.documentElement;
+      if (scrollTop !== null) scrollingElement.scrollTop = scrollTop;
+      return {
+        clientHeight: scrollingElement.clientHeight,
+        scrollHeight: scrollingElement.scrollHeight,
+        scrollTop: scrollingElement.scrollTop,
+      };
+    }, requestedScrollTop);
+  };
+
+  await updateScrollPosition(0);
+
+  for (let part = 1; part <= MAX_SCROLLED_SCREENSHOTS; part += 1) {
+    const screenshotName = `${name}-${String(part).padStart(2, '0')}`;
+    const screenshotPath = await takeScreenshot(page, testInfo, screenshotName, {
+      fullPage: false,
+    });
+
+    await testInfo.attach(`evidence-${screenshotName}`, {
+      path: screenshotPath,
+      contentType: 'image/png',
+    });
+
+    const metrics = await updateScrollPosition(null);
+    const bottomReached = metrics.scrollTop + metrics.clientHeight >= metrics.scrollHeight - 1;
+    if (bottomReached) return;
+
+    const viewportStep = Math.max(
+      Math.floor(metrics.clientHeight * (1 - SCREENSHOT_VIEWPORT_OVERLAP_RATIO)),
+      1,
+    );
+    const nextScrollTop = Math.min(
+      metrics.scrollTop + viewportStep,
+      metrics.scrollHeight - metrics.clientHeight,
+    );
+    await updateScrollPosition(nextScrollTop);
+  }
+
+  throw new Error(
+    `스크롤 증적이 ${MAX_SCROLLED_SCREENSHOTS}장을 초과했습니다. 결과 화면의 높이를 확인해 주세요.`,
+  );
 }
