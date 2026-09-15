@@ -67,6 +67,27 @@ S06_TC_TITLE="Service mesh 확인"
 # 헬퍼
 # =============================================================================
 
+# 호스트 curl — CURL_PATH(번들) 우선, 없으면 PATH curl, 마지막으로 tools/curl-linux-x86_64
+_s6p_curl_bin() {
+  if [[ -n "${CURL_PATH:-}" ]] \
+    && { command -v "$CURL_PATH" &>/dev/null || [[ -x "$CURL_PATH" ]]; }; then
+    printf '%s\n' "$CURL_PATH"
+    return 0
+  fi
+  if command -v curl &>/dev/null; then
+    printf 'curl\n'
+    return 0
+  fi
+  local bundled
+  bundled="$(cd "${PROJECT_ROOT}/../.." && pwd)/tools/curl-linux-x86_64"
+  if [[ -f "$bundled" ]]; then
+    chmod +x "$bundled" 2>/dev/null || true
+    printf '%s\n' "$bundled"
+    return 0
+  fi
+  printf 'curl\n'
+}
+
 # INT/AT 없는 선행 단계 — 화면은 호출부에서 출력, 요약 카운터만 반영 (TC 리포트 미기록)
 _s6p_phase_check_pass() {
   ((step_count++)) || true
@@ -499,11 +520,12 @@ fi
 echo "  📄 Gateway 요청 응답"
 echo "     Gateway Endpoint로 curl 요청을 ${COUNT}회 수행하여 v1/v2 서비스 응답을 확인합니다."
 echo ""
+_s6p_curl_cmd="$(_s6p_curl_bin)"
 v1_total=0
 v2_total=0
 other_total=0
 for ((i = 1; i <= COUNT; i++)); do
-  RESPONSE=$(curl -sS --connect-timeout 15 --max-time 60 \
+  RESPONSE=$("$_s6p_curl_cmd" -sS --connect-timeout 15 --max-time 60 \
     "http://${ISTIO_GATEWAY_IP}:80/" 2>/dev/null || true)
   if [[ "$RESPONSE" == *"Hello, I'm v1!"* ]]; then
     display="Hello, I'm v1!"

@@ -91,6 +91,16 @@ _check_curl() {
   return 0
 }
 
+# tools/ 바이너리를 PATH 선두에 추가 (시나리오 스크립트의 bare jq 호출 지원)
+_env_check_prepend_tools_path() {
+  local tools_dir="${COMMON_TOOLS_ROOT}/tools"
+  [[ -d "$tools_dir" ]] || return 0
+  case ":$PATH:" in
+    *":$tools_dir:"*) ;;
+    *) export PATH="$tools_dir:$PATH" ;;
+  esac
+}
+
 # Bash/jq/curl 순차 점검, 성공 시 JQ_PATH·CURL_PATH export
 check_environment() {
   local root="${1:-${PROJECT_ROOT:-.}}"
@@ -105,6 +115,7 @@ check_environment() {
   if ! _check_bash; then return 1; fi
   if ! _check_jq "$root"; then return 1; fi
   if ! _check_curl "$root"; then return 1; fi
+  _env_check_prepend_tools_path
   export JQ_PATH
   export CURL_PATH
   echo ""

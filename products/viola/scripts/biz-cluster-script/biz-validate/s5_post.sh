@@ -62,8 +62,16 @@ _s5p_kv() {
   biz_common_post_kv "$1" "$2" omit
 }
 
+# TC 리포트만 기록 (step_count는 INT 섹션 단위로 _s5p_finish_tc / _s5p_skip_tc 에서 증가)
 _s5p_record_tc() {
-  biz_common_post_record_tc "$@"
+  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
+  if [[ "$ok" == "1" ]]; then
+    viola_tc_report_append_post "$at" "PASS" ""
+    return 0
+  fi
+  viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
+  declare -f record_failure >/dev/null 2>&1 \
+    && record_failure "$step_label" "-" "$fail_msg"
 }
 
 # 동일 FAIL 메시지·복수 AT ID 기록
@@ -71,7 +79,7 @@ _s5p_record_tc_multi() {
   local ok="$1" fail_msg="$2"; shift 2
   local at
   for at in "$@"; do
-    biz_common_post_record_tc "$at" "$ok" "$fail_msg" "[${at}]"
+    _s5p_record_tc "$at" "$ok" "$fail_msg" "[${at}]"
   done
 }
 
@@ -96,18 +104,14 @@ _s5p_abort() {
   biz_common_post_abort "$1" "$2" "${3:-}"
 }
 
-_s5p_record_skip() {
-  local at="$1" msg="${2:-선행 TC 실패로 생략}"
-  ((step_count++)) || true
-  viola_tc_report_append_post "$at" "SKIP" "$msg"
-  ((skip_count++)) || true
-}
-
 # PASS/FAIL 라인 + TC 기록 (FAIL 시 return 1, 시나리오는 종료하지 않음)
+# step_count / success_count / failure_count 는 INT 섹션(1~16) 기준 1회만 증가
 _s5p_finish_tc() {
   local int_id="$1" title="$2" ok="$3" fail_msg="${4:-}"
   shift 4 || true
   local at_ids=("$@")
+
+  ((step_count++)) || true
 
   if [[ "$ok" == "1" ]]; then
     printf '  ✅ PASS | %s | %s\n' "$int_id" "$title"
@@ -115,6 +119,7 @@ _s5p_finish_tc() {
     if [[ ${#at_ids[@]} -gt 0 ]]; then
       _s5p_record_tc_multi "1" "" "${at_ids[@]}"
     fi
+    ((success_count++)) || true
     return 0
   fi
 
@@ -126,10 +131,11 @@ _s5p_finish_tc() {
   if [[ ${#at_ids[@]} -gt 0 ]]; then
     _s5p_record_tc_multi "0" "$fail_msg" "${at_ids[@]}"
   fi
+  ((failure_count++)) || true
   return 1
 }
 
-# 후속 TC SKIP (AT ID 없으면 콘솔만)
+# 후속 INT 섹션 SKIP (AT ID 없으면 콘솔만, 섹션당 step/skip 1회)
 _s5p_skip_tc() {
   local int_id="$1" title="$2" reason="${3:-선행 TC 실패로 생략}"
   shift 3 || true
@@ -140,8 +146,10 @@ _s5p_skip_tc() {
   echo ""
   local at
   for at in "$@"; do
-    [[ -n "$at" ]] && _s5p_record_skip "$at" "$reason"
+    [[ -n "$at" ]] && viola_tc_report_append_post "$at" "SKIP" "$reason"
   done
+  ((step_count++)) || true
+  ((skip_count++)) || true
 }
 
 # 모드 헤더: thick(blue) + 모드명(blue) + 빈줄
@@ -978,6 +986,8 @@ if [[ "$_s5p_auto_run_after_stress" -eq 1 ]]; then
   echo -e "${YELLOW}     확인 포인트: CPU/Memory 사용량 그래프 및 부하에 따른 변화${NC}"
   echo ""
   _s5p_countdown 300 "메트릭 확인 대기 중"
+  ((step_count++)) || true
+  ((success_count++)) || true
 fi
 fi
 
