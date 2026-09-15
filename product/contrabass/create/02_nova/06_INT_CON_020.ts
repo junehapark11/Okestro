@@ -19,7 +19,6 @@ export async function resizeNovaInstance(
   const row = await findInstanceRow(page, instanceName);
   await expect(row).toContainText(/ACTIVE|활성/i);
   await row.scrollIntoViewIfNeeded();
-  await row.hover();
   await openRowAction(page, row, /사양\s*변경|Resize/);
 
   const modal = await waitForCreateSurface(page, /인스턴스 사양 변경|Resize Instance/i);

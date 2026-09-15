@@ -8,8 +8,7 @@ export const getTimestampString = () => {
   const dd = String(d.getDate()).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const min = String(d.getMinutes()).padStart(2, '0');
-  const sec = String(d.getSeconds()).padStart(2, '0');
-  return `${yy}${mm}${dd}${hh}${min}${sec}`;
+  return `${yy}${mm}${dd}${hh}${min}`;
 };
 
 // 필수 환경 변수가 지정되지 않았을 경우 명시적 오류 발생
@@ -42,7 +41,7 @@ export const TEST_ENV = {
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
 
-/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMMSS) */
+/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMM) */
 export function generateResourceName(type: string): string {
   const prefix = TEST_ENV.resourcePrefix.endsWith('-') ? TEST_ENV.resourcePrefix : `${TEST_ENV.resourcePrefix}-`;
   return `${prefix}${type}-${getTimestampString()}`;

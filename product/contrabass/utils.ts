@@ -131,6 +131,166 @@ export async function openContrabassList(
   await waitForContrabassListReady(page).catch(() => undefined);
 }
 
+/** 왼쪽 메뉴로 열리는 목록 화면의 그룹·항목·목록 pathname. */
+export type ContrabassMenuList = {
+  group: string;
+  item: string;
+  pathPrefix: string;
+};
+
+export const CONTRABASS_MENU = {
+  project: {
+    group: '관리',
+    item: '프로젝트',
+    pathPrefix: '/contrabass/management/project',
+  },
+  segment: {
+    group: 'VPC',
+    item: '세그먼트',
+    pathPrefix: '/contrabass/network/network',
+  },
+  router: {
+    group: 'VPC',
+    item: '라우터',
+    pathPrefix: '/contrabass/network/router',
+  },
+  securityGroup: {
+    group: 'VPC',
+    item: '보안 그룹',
+    pathPrefix: '/contrabass/network/security-group',
+  },
+  flavor: {
+    group: '기본 설정',
+    item: '인스턴스 유형',
+    pathPrefix: '/contrabass/initialization/flavor',
+  },
+  host: {
+    group: '관리',
+    item: '호스트',
+    pathPrefix: '/contrabass/management/host',
+  },
+  keypair: {
+    group: '기본 설정',
+    item: '키페어',
+    pathPrefix: '/contrabass/initialization/key-pair',
+  },
+  image: {
+    group: '기본 설정',
+    item: '이미지',
+    pathPrefix: '/contrabass/initialization/image',
+  },
+  volumeGroupType: {
+    group: '기본 설정',
+    item: '볼륨 그룹 타입',
+    pathPrefix: '/contrabass/initialization/volume-group-type',
+  },
+  volumeType: {
+    group: '스토리지',
+    item: '볼륨 타입',
+    pathPrefix: '/contrabass/storage/volume-type',
+  },
+  volumeGroup: {
+    group: '스토리지',
+    item: '볼륨 그룹',
+    pathPrefix: '/contrabass/storage/volume-group',
+  },
+  volumeSnapshot: {
+    group: '스토리지',
+    item: '볼륨 스냅샷',
+    pathPrefix: '/contrabass/storage/volume-snapshot',
+  },
+  instance: {
+    group: '컴퓨트',
+    item: '인스턴스',
+    pathPrefix: '/contrabass/compute/instance',
+  },
+  instanceSnapshot: {
+    group: '컴퓨트',
+    item: '인스턴스 스냅샷',
+    pathPrefix: '/contrabass/compute/instance-snapshot',
+  },
+  serverGroup: {
+    group: '기본 설정',
+    item: '배치 그룹',
+    pathPrefix: '/contrabass/compute/server-group',
+  },
+} as const satisfies Record<string, ContrabassMenuList>;
+
+function isContrabassListPath(pathname: string, pathPrefix: string): boolean {
+  const normalized = pathname.replace(/\/$/, '') || '/';
+  const prefix = pathPrefix.replace(/\/$/, '') || '/';
+  return normalized === prefix;
+}
+
+function isContrabassDetailPath(pathname: string, pathPrefix: string): boolean {
+  const normalized = pathname.replace(/\/$/, '') || '/';
+  const prefix = pathPrefix.replace(/\/$/, '') || '/';
+  if (!normalized.startsWith(`${prefix}/`)) return false;
+  const rest = normalized.slice(prefix.length + 1);
+  return Boolean(rest) && !rest.includes('/');
+}
+
+/** 목록 URL을 왼쪽 메뉴 정의로 변환한다. */
+export function contrabassMenuForPath(path: string): ContrabassMenuList {
+  const normalized = path.replace(/\/$/, '') || '/';
+  const match = Object.values(CONTRABASS_MENU).find(menu => menu.pathPrefix === normalized);
+  if (!match) {
+    throw new Error(`메뉴 맵에 없는 목록 경로입니다: ${path}`);
+  }
+  return match;
+}
+
+/** 왼쪽 메뉴로 목록에 진입한다. 이미 같은 목록이면 메뉴를 다시 누르지 않는다. */
+export async function openContrabassMenuList(
+  page: Page,
+  menu: ContrabassMenuList,
+  expectedProject?: string,
+  forceMenuClick = false,
+): Promise<void> {
+  const pathname = new URL(page.url()).pathname;
+  if (forceMenuClick || !isContrabassListPath(pathname, menu.pathPrefix)) {
+    await openMenuGroup(page, menu.group);
+    await clickMenuItem(page, menu.item);
+  }
+  await waitForContrabassReady(page, expectedProject);
+  await waitForContrabassListReady(page);
+}
+
+/** 현재 화면의 새로고침 버튼을 누른다. 버튼이 없으면 false를 반환한다. */
+export async function clickListRefresh(page: Page): Promise<boolean> {
+  const semanticRefresh = page.getByRole('button', { name: /새로고침|Refresh/i }).first();
+  const legacyRefresh = page
+    .locator('button:has(.anticon-reload), button:has(.anticon-sync), button:has(.anticon-redo)')
+    .first();
+  const refresh = await semanticRefresh.isVisible().catch(() => false)
+    ? semanticRefresh
+    : legacyRefresh;
+
+  if (
+    await refresh.isVisible().catch(() => false)
+    && await refresh.isEnabled().catch(() => false)
+  ) {
+    await refresh.click();
+    await waitForContrabassListReady(page);
+    return true;
+  }
+
+  return false;
+}
+
+/** 목록 화면을 갱신한다. 새로고침 버튼이 없으면 현재 왼쪽 메뉴를 다시 누른다. */
+async function refreshContrabassMenuList(page: Page): Promise<void> {
+  if (await clickListRefresh(page)) return;
+  const pathname = new URL(page.url()).pathname;
+  const menu = Object.values(CONTRABASS_MENU).find(item => (
+    isContrabassListPath(pathname, item.pathPrefix)
+  ));
+  if (!menu) {
+    throw new Error(`새로고침할 CONTRABASS 목록 화면을 확인하지 못했습니다: ${pathname}`);
+  }
+  await openContrabassMenuList(page, menu, undefined, true);
+}
+
 export type ImageUploadOptions = {
   filePath: string;
   imageName: string;
@@ -338,7 +498,12 @@ export async function captureImageApiHeaders(
   const requestPromise = page.waitForRequest(isImageListRequest, {
     timeout: 30_000,
   }).catch(() => undefined);
-  await openContrabassList(page, '/contrabass/initialization/image', expectedProject);
+  await openContrabassMenuList(
+    page,
+    CONTRABASS_MENU.image,
+    expectedProject,
+    true,
+  );
   const request = await requestPromise;
   if (!request) {
     throw new Error('이미지 상태 확인에 필요한 목록 API 요청을 확인하지 못했습니다.');
@@ -865,8 +1030,7 @@ export async function findVolumeSnapshotByPrefix(
   page: Page,
   namePrefix: string,
 ): Promise<{ name: string; row: Locator }> {
-  await openMenuGroup(page, '스토리지');
-  await clickMenuItem(page, '볼륨 스냅샷');
+  await openContrabassMenuList(page, CONTRABASS_MENU.volumeSnapshot);
 
   const row = await findTableRow(page, namePrefix);
   const nameLink = row.getByRole('link').first();
@@ -889,17 +1053,9 @@ export async function waitForTableStatus(
   timeout = 10 * 60_000,
   intervals = [2_000, 5_000, 10_000, 15_000],
 ): Promise<string> {
-  let rowText = '';
-  await expect.poll(async () => {
-    await page.goto(path, { waitUntil: 'domcontentloaded' });
-    const row = await findTableRow(page, name);
-    rowText = await row.innerText();
-    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
-      throw new Error(`${name} entered an error state: ${rowText}`);
-    }
-    return rowText;
-  }, { timeout, intervals }).toMatch(expected);
-  return rowText;
+  const menu = contrabassMenuForPath(path);
+  await openContrabassMenuList(page, menu);
+  return waitForListRowStatus(page, name, expected, timeout, intervals);
 }
 
 /** 테이블 행의 radio를 우선 선택하고, 없는 화면에서는 행 자체를 선택한다. */
@@ -981,21 +1137,19 @@ export async function selectDropdownOption(
 }
 
 export async function openInstanceList(page: Page): Promise<void> {
-  await openContrabassList(page, '/contrabass/compute/instance');
+  await openInstanceListByMenu(page);
 }
 
 /** 왼쪽 메뉴를 이용해 인스턴스 목록으로 이동한다. */
 export async function openInstanceListByMenu(page: Page): Promise<void> {
-  await openMenuGroup(page, '컴퓨트');
-  await clickMenuItem(page, '인스턴스');
-  await waitForContrabassListReady(page);
+  await openContrabassMenuList(page, CONTRABASS_MENU.instance);
 }
 
 export async function findInstanceRow(
   page: Page,
   instanceName: string,
 ): Promise<Locator> {
-  await openInstanceList(page);
+  await openInstanceListByMenu(page);
   return findTableRow(page, instanceName);
 }
 
@@ -1015,7 +1169,7 @@ export async function waitForInstanceStatus(
     const row = await optionalRow(page, instanceName);
     if (!row) return '';
     rowText = await row.innerText();
-    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+    if (/ERROR|FAILED|오류|실패/i.test(rowText) && !expected.test(rowText)) {
       throw new Error(`${instanceName} entered an error state: ${rowText}`);
     }
     return rowText;
@@ -1039,26 +1193,7 @@ export async function waitForInstanceFlavor(
   }
 
   await expect.poll(async () => {
-    const semanticRefresh = page.getByRole('button', { name: /새로고침|Refresh/i }).first();
-    const legacyRefresh = page
-      .locator('button:has(.anticon-reload), button:has(.anticon-sync), button:has(.anticon-redo)')
-      .first();
-    const refresh = await semanticRefresh.isVisible().catch(() => false)
-      ? semanticRefresh
-      : legacyRefresh;
-
-    if (
-      await refresh.isVisible().catch(() => false)
-      && await refresh.isEnabled().catch(() => false)
-    ) {
-      await refresh.click();
-      await waitForContrabassListReady(page);
-    } else {
-      await openMenuGroup(page, '컴퓨트');
-      await clickMenuItem(page, '인스턴스');
-      await waitForContrabassListReady(page);
-    }
-
+    await refreshContrabassMenuList(page);
     const row = await optionalRow(page, instanceName);
     if (!row) return false;
     const rowText = await row.innerText();
@@ -1922,10 +2057,17 @@ export async function deleteListResource(
   name: string,
   options: DeleteResourceOptions = {},
 ): Promise<void> {
+  const menu = contrabassMenuForPath(path);
   const openList = async () => {
-    await page.goto(path, { waitUntil: 'domcontentloaded' });
-    await waitForContrabassReady(page);
-    await waitForContrabassListReady(page);
+    await openContrabassMenuList(page, menu);
+  };
+  const refreshOrOpenList = async () => {
+    const pathname = new URL(page.url()).pathname;
+    if (isContrabassListPath(pathname, menu.pathPrefix)) {
+      await refreshContrabassMenuList(page);
+      return;
+    }
+    await openList();
   };
 
   await openList();
@@ -1936,7 +2078,7 @@ export async function deleteListResource(
   await deleteRow(page, row, name, options);
 
   await expect.poll(async () => {
-    await openList();
+    await refreshOrOpenList();
     return Boolean(await optionalRow(page, name));
   }, { timeout: options.timeout ?? 5 * 60_000, intervals: [1_000, 2_000, 5_000, 10_000] }).toBe(false);
 }
@@ -1946,16 +2088,32 @@ async function openParentDetailTab(
   listPath: string,
   parentName: string,
   tabName: RegExp,
+  forceReopen = false,
 ): Promise<boolean> {
-  await page.goto(listPath, { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
-  await waitForContrabassListReady(page);
+  const menu = contrabassMenuForPath(listPath);
+  const pathname = new URL(page.url()).pathname;
+  const tab = page.getByRole('tab', { name: tabName }).first();
+  const parentVisible = await page.getByText(parentName, { exact: true }).first()
+    .isVisible()
+    .catch(() => false);
+
+  if (
+    !forceReopen
+    && isContrabassDetailPath(pathname, menu.pathPrefix)
+    && parentVisible
+    && await tab.isVisible().catch(() => false)
+  ) {
+    await tab.click();
+    await waitForContrabassListReady(page);
+    return true;
+  }
+
+  await openContrabassMenuList(page, menu);
   const parentRow = await optionalRow(page, parentName);
   if (!parentRow) return false;
   const detailLink = parentRow.getByRole('link', { name: parentName, exact: true }).first();
   if (await detailLink.isVisible().catch(() => false)) await detailLink.click();
   else await parentRow.getByText(parentName, { exact: true }).first().click();
-  const tab = page.getByRole('tab', { name: tabName }).first();
   await expect(tab).toBeVisible({ timeout: 15_000 });
   await tab.click();
   await waitForContrabassListReady(page);
@@ -1986,8 +2144,20 @@ async function clearSearch(page: Page): Promise<void> {
   await waitForContrabassListReady(page);
 }
 
-async function openRouterIpRangeTab(page: Page, routerName: string): Promise<boolean> {
-  if (!await openParentDetailTab(page, '/contrabass/network/router', routerName, ROUTER_IP_TAB)) return false;
+async function openRouterIpRangeTab(
+  page: Page,
+  routerName: string,
+  forceReopen = false,
+): Promise<boolean> {
+  if (!await openParentDetailTab(
+    page,
+    CONTRABASS_MENU.router.pathPrefix,
+    routerName,
+    ROUTER_IP_TAB,
+    forceReopen,
+  )) {
+    return false;
+  }
   await clearSearch(page);
   await expect(page.getByRole('button', { name: /IP 대역 추가|Add IP/ }).first()).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => {
@@ -1995,6 +2165,26 @@ async function openRouterIpRangeTab(page: Page, routerName: string): Promise<boo
     return /HA\s*subnet|gw-snet-/i.test(text);
   }, { timeout: 20_000 }).toBe(true);
   return true;
+}
+
+async function refreshRouterIpRangeTab(page: Page, routerName: string): Promise<boolean> {
+  const pathname = new URL(page.url()).pathname;
+  const tab = page.getByRole('tab', { name: ROUTER_IP_TAB }).first();
+  if (
+    isContrabassDetailPath(pathname, CONTRABASS_MENU.router.pathPrefix)
+    && await page.getByText(routerName, { exact: true }).first().isVisible().catch(() => false)
+    && await tab.isVisible().catch(() => false)
+  ) {
+    if (await tab.getAttribute('aria-selected') !== 'true') {
+      await tab.click();
+    }
+    if (!await clickListRefresh(page)) {
+      return openRouterIpRangeTab(page, routerName, true);
+    }
+    await clearSearch(page);
+    return true;
+  }
+  return openRouterIpRangeTab(page, routerName);
 }
 
 function routerIpRangePanel(page: Page): Locator {
@@ -2060,7 +2250,9 @@ async function routerIpRangeRowSummary(page: Page): Promise<string> {
 /** 라우터 IP 대역 탭에서 서브넷이 HA subnet이 아닌 행만 해제한다. */
 export async function detachRouterNonHaInterfaces(page: Page, routerName: string): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (!await openRouterIpRangeTab(page, routerName)) {
+    if (!await (attempt === 0
+      ? openRouterIpRangeTab(page, routerName)
+      : refreshRouterIpRangeTab(page, routerName))) {
       return;
     }
     const target = await findDetachableRouterInterface(page);
@@ -2078,7 +2270,7 @@ export async function detachRouterNonHaInterfaces(page: Page, routerName: string
     await deleteRow(page, target.row, target.subnetName, {});
 
     await expect.poll(async () => {
-      if (!await openRouterIpRangeTab(page, routerName)) return false;
+      if (!await refreshRouterIpRangeTab(page, routerName)) return false;
       const remaining = routerIpRangeRows(page);
       for (let index = 0; index < await remaining.count(); index += 1) {
         const row = remaining.nth(index);
@@ -2108,7 +2300,29 @@ export async function deleteDetailTabResource(
   await deleteRow(page, row, resourceName, {});
 
   await expect.poll(async () => {
-    if (!await openParentDetailTab(page, listPath, parentName, tabName)) return false;
+    const pathname = new URL(page.url()).pathname;
+    const menu = contrabassMenuForPath(listPath);
+    const tab = page.getByRole('tab', { name: tabName }).first();
+    if (
+      isContrabassDetailPath(pathname, menu.pathPrefix)
+      && await page.getByText(parentName, { exact: true }).first().isVisible().catch(() => false)
+      && await tab.isVisible().catch(() => false)
+    ) {
+      if (await tab.getAttribute('aria-selected') !== 'true') {
+        await tab.click();
+      }
+      if (!await clickListRefresh(page)) {
+        return Boolean(await openParentDetailTab(
+          page,
+          listPath,
+          parentName,
+          tabName,
+          true,
+        ) && await optionalRow(page, resourceName));
+      }
+    } else if (!await openParentDetailTab(page, listPath, parentName, tabName)) {
+      return false;
+    }
     return Boolean(await optionalRow(page, resourceName));
   }, { timeout: 5 * 60_000, intervals: [1_000, 2_000, 5_000, 10_000] }).toBe(false);
 }
@@ -2146,7 +2360,8 @@ export async function createInternalNetwork(
   page: Page,
   networkName: string,
 ): Promise<void> {
-  await page.goto('/contrabass/network/network/create', { waitUntil: 'domcontentloaded' });
+  await openContrabassMenuList(page, CONTRABASS_MENU.segment);
+  await clickListCreate(page);
   await waitForContrabassReady(page);
   const projectRadio = page.locator('input[type="radio"][value="project"]');
   await expect(projectRadio).toBeVisible({ timeout: 20_000 });
@@ -2166,8 +2381,10 @@ export async function createInternalNetwork(
     `세그먼트 ${networkName} 생성`,
   );
 
-  await page.goto('/contrabass/network/network', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
+  await page.waitForURL(url => isContrabassListPath(url.pathname, CONTRABASS_MENU.segment.pathPrefix), {
+    timeout: 25_000,
+  });
+  await waitForContrabassListReady(page);
   await findTableRow(page, networkName);
 }
 
@@ -2199,22 +2416,35 @@ async function fillFormValue(
   await input.fill(value);
 }
 
+function isNetworkDetailPath(pathname: string): boolean {
+  return /\/contrabass\/network\/network\/[^/]+\/?$/.test(pathname);
+}
+
+async function openNetworkDetail(page: Page, networkName: string): Promise<void> {
+  const pathname = new URL(page.url()).pathname;
+  if (isNetworkDetailPath(pathname)) {
+    const heading = page.getByRole('heading', { name: networkName, exact: true }).first()
+      .or(page.getByText(networkName, { exact: true }).first());
+    if (await heading.isVisible().catch(() => false)) {
+      return;
+    }
+  }
+
+  await openContrabassMenuList(page, CONTRABASS_MENU.segment);
+  const networkRow = await findTableRow(page, networkName);
+  await Promise.all([
+    page.waitForURL(/\/contrabass\/network\/network\/[^/?]+(?:\?.*)?$/),
+    networkRow.getByRole('link', { name: networkName, exact: true }).click(),
+  ]);
+}
+
 export async function createSubnet(
   page: Page,
   networkName: string,
   subnetName: string,
   configuration: SubnetConfiguration,
 ): Promise<void> {
-  await page.goto('/contrabass/network/network', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
-  const networkRow = await findTableRow(page, networkName);
-  const [, detailResponse] = await Promise.all([
-    page.waitForURL(/\/contrabass\/network\/network\/[^/?]+(?:\?.*)?$/),
-    page.waitForResponse(response => response.request().method() === 'GET'
-      && /\/network\/networks\/[^/?]+(?:\?.*)?$/.test(response.url())),
-    networkRow.getByRole('link', { name: networkName, exact: true }).click(),
-  ]);
-  expect(detailResponse.ok(), `세그먼트 상세 HTTP ${detailResponse.status()}`).toBeTruthy();
+  await openNetworkDetail(page, networkName);
 
   const subnetTab = page.getByRole('tab', { name: /서브넷|Subnet/, exact: true });
   await subnetTab.click();
@@ -2271,20 +2501,35 @@ export async function createSubnet(
   }, { timeout: 20_000, intervals: [500, 1_000, 2_000] }).toBeGreaterThan(0);
 }
 
+function isRouterDetailPath(pathname: string): boolean {
+  return /\/contrabass\/network\/router\/[^/]+\/?$/.test(pathname);
+}
+
+async function openRouterDetail(page: Page, routerName: string): Promise<void> {
+  const pathname = new URL(page.url()).pathname;
+  if (isRouterDetailPath(pathname)) {
+    const heading = page.getByRole('heading', { name: routerName, exact: true }).first()
+      .or(page.getByText(routerName, { exact: true }).first());
+    if (await heading.isVisible().catch(() => false)) {
+      return;
+    }
+  }
+
+  await openContrabassMenuList(page, CONTRABASS_MENU.router);
+  const routerRow = await findTableRow(page, routerName);
+  await Promise.all([
+    page.waitForURL(/\/contrabass\/network\/router\/[^/?]+(?:\?.*)?$/),
+    routerRow.getByRole('link', { name: routerName, exact: true }).click(),
+  ]);
+}
+
 export async function connectSubnetToRouter(
   page: Page,
   routerName: string,
   networkName: string,
   subnetName: string,
 ): Promise<void> {
-  await page.goto('/contrabass/network/router', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
-  const routerRow = page.locator('tbody tr').filter({ hasText: routerName }).first();
-  await expect(routerRow).toBeVisible({ timeout: 20_000 });
-  await Promise.all([
-    page.waitForURL(/\/contrabass\/network\/router\/[^/?]+(?:\?.*)?$/),
-    routerRow.getByRole('link', { name: routerName, exact: true }).click(),
-  ]);
+  await openRouterDetail(page, routerName);
 
   const ipRangeTab = page.getByRole('tab', { name: /IP 대역|IP Range|인터페이스/ }).first();
   await ipRangeTab.click();
@@ -2323,16 +2568,6 @@ export async function connectSubnetToRouter(
     await updatedPanel.getByText(networkName, { exact: true }).count()
     + await updatedPanel.getByText(subnetName, { exact: true }).count()
   ), { timeout: 20_000 }).toBeGreaterThan(0);
-}
-
-async function openNetworkDetail(page: Page, networkName: string): Promise<void> {
-  await page.goto('/contrabass/network/network', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
-  const networkRow = await findTableRow(page, networkName);
-  await Promise.all([
-    page.waitForURL(/\/contrabass\/network\/network\/[^/?]+(?:\?.*)?$/),
-    networkRow.getByRole('link', { name: networkName, exact: true }).click(),
-  ]);
 }
 
 async function selectRadioByText(root: Page | Locator, text: RegExp): Promise<void> {

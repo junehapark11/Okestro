@@ -5,22 +5,19 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import {
-  captureStep,
-  clickMenuItem,
-  openMenuGroup,
-} from '../../../../common/utils/actions';
+import { captureStep } from '../../../../common/utils/actions';
 import {
   IDS_KEYS,
   saveIdsEnv,
 } from '../../support/env';
 import {
   assertContrabassResponse,
+  CONTRABASS_MENU,
   clickListCreate,
   fillNumberByLabel,
   fillPlaceholder,
   numberInputByLabel,
-  openContrabassList,
+  openContrabassMenuList,
   openRowAction,
   submitCreateForm,
   switchProject,
@@ -33,9 +30,7 @@ export async function ensureProjectQuotaUnlimited(
   projectName: string,
   testInfo: TestInfo,
 ): Promise<void> {
-  await openMenuGroup(page, '관리');
-  await clickMenuItem(page, '프로젝트');
-  await waitForContrabassListReady(page);
+  await openContrabassMenuList(page, CONTRABASS_MENU.project);
 
   let projectRow = page.locator('tbody tr').filter({
     has: page.getByText(projectName, { exact: true }),
@@ -47,7 +42,6 @@ export async function ensureProjectQuotaUnlimited(
   let exists = await projectRow.count() > 0;
 
   if (!exists) {
-    await openContrabassList(page, '/contrabass/management/project');
     await clickListCreate(page);
     const surface = await waitForCreateSurface(page, /프로젝트 생성|Create Project/);
     await fillPlaceholder(surface, /이름을 입력해 주세요/, projectName);
@@ -57,7 +51,11 @@ export async function ensureProjectQuotaUnlimited(
       (url, method) => method === 'POST' && /\/identity\/projects(?:\?|$)/.test(url),
       '프로젝트 생성',
     );
-    await openContrabassList(page, '/contrabass/management/project');
+    await page.waitForURL(
+      url => url.pathname.replace(/\/$/, '') === CONTRABASS_MENU.project.pathPrefix,
+      { timeout: 25_000 },
+    );
+    await waitForContrabassListReady(page);
     await page.getByPlaceholder(/항목 이름|Please enter|입력/).first().fill(projectName);
     await page.keyboard.press('Enter');
     await waitForContrabassListReady(page);

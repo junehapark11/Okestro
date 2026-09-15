@@ -12,20 +12,21 @@ import {
   saveIdsEnv,
 } from '../../support/env';
 import {
+  CONTRABASS_MENU,
   clickListCreate,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   openRowAction,
   selectByLabel,
   submitCreateForm,
   switchProject,
   waitForCreateSurface,
-  waitForTableStatus,
+  waitForListRowStatus,
 } from '../../utils';
 
 async function assignAdminRoleToAllUsers(page: Page, targetProject: string): Promise<void> {
-  await openContrabassList(page, '/contrabass/management/project', targetProject);
+  await openContrabassMenuList(page, CONTRABASS_MENU.project, targetProject);
   const projectRow = await findTableRow(page, targetProject);
   await openRowAction(page, projectRow, /멤버 관리|Manage Members/);
   const modal = page.locator('.ant-modal:visible').last();
@@ -41,6 +42,7 @@ async function assignAdminRoleToAllUsers(page: Page, targetProject: string): Pro
     const semanticCheckbox = middleList.getByRole('checkbox', { name: /admin/i }).first();
     if (await semanticCheckbox.isVisible().catch(() => false)) {
       if (!await semanticCheckbox.isChecked()) await semanticCheckbox.check();
+      await expect(semanticCheckbox).toBeChecked();
       continue;
     }
 
@@ -51,6 +53,12 @@ async function assignAdminRoleToAllUsers(page: Page, targetProject: string): Pro
       .locator('.ant-checkbox-checked, input:checked')
       .count();
     if (!checked) await adminRole.click();
+    await expect.poll(async () => (
+      legacyCheckbox.locator('.ant-checkbox-checked, input:checked').count()
+    ), {
+      timeout: 5_000,
+      message: `${user} 사용자의 admin 역할이 선택되지 않았습니다.`,
+    }).toBeGreaterThan(0);
   }
   await modal.getByRole('button', { name: /확인|Confirm/ }).click();
   await expect(modal).toBeHidden({ timeout: 15_000 });
@@ -66,7 +74,7 @@ export async function createVolumeGroupResources(
   await assignAdminRoleToAllUsers(page, targetProject);
 
   const targetVgtName = generateResourceName('vgt');
-  await openContrabassList(page, '/contrabass/initialization/volume-group-type', targetProject);
+  await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroupType, targetProject);
   await clickListCreate(page);
   const typeForm = await waitForCreateSurface(page, /볼륨 그룹 타입 생성|Create Volume Group Type/);
   await fillPlaceholder(typeForm, /이름/, targetVgtName);
@@ -89,7 +97,7 @@ export async function createVolumeGroupResources(
   saveIdsEnv(IDS_KEYS.VOLUME_GROUP_TYPE_NAME, targetVgtName);
 
   const targetVgName = generateResourceName('vg');
-  await openContrabassList(page, '/contrabass/storage/volume-group', targetProject);
+  await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroup, targetProject);
   await clickListCreate(page);
   const groupForm = await waitForCreateSurface(page, /볼륨 그룹 생성|Create Volume Group/);
   await fillPlaceholder(groupForm, /이름을 입력해 주세요|이름/, targetVgName);
@@ -148,9 +156,8 @@ export async function createVolumeGroupResources(
     `볼륨 그룹 ${targetVgName} 생성`,
   );
   saveIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME, targetVgName);
-  await waitForTableStatus(
+  await waitForListRowStatus(
     page,
-    '/contrabass/storage/volume-group',
     targetVgName,
     /AVAILABLE|사용 가능|사용가능/i,
   );

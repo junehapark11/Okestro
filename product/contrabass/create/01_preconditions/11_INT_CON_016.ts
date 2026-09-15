@@ -9,8 +9,9 @@ import { captureStep } from '../../../../common/utils/actions';
 import { selectedImageName, TEST_ENV } from '../../support/env';
 import {
   assertContrabassResponse,
+  CONTRABASS_MENU,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   openRowAction,
   switchProject,
 } from '../../utils';
@@ -117,9 +118,9 @@ async function openMetadataManagement(
   page: Page,
   imageName: string,
 ): Promise<Locator> {
-  await openContrabassList(
+  await openContrabassMenuList(
     page,
-    '/contrabass/initialization/image',
+    CONTRABASS_MENU.image,
     TEST_ENV.projectName,
   );
   const row = await findTableRow(page, imageName);
