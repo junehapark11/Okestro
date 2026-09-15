@@ -7,7 +7,6 @@ VL_LOG_DELETE_LOADED="true"
 # ids.env 없음·삭제 블록 없음 — 안내 후 로그 tee 종료
 vl_log_delete_abort() {
 	local cause="$1" action="${2:-해당 시나리오 생성을 먼저 실행하세요.}"
-	local scen="${VIOLA_IDS_SCENARIO:-}"
 	echo ""
 	if declare -f ui_divider >/dev/null 2>&1; then
 		ui_divider double
@@ -21,8 +20,6 @@ vl_log_delete_abort() {
 	echo ""
 	echo "   원인: ${cause}"
 	echo "   조치: ${action}"
-	echo ""
-	[[ -n "$scen" ]] && echo -e "${RED}❌ 시나리오 #${scen} 삭제 실패${NC}"
 	echo ""
 	declare -f ui_divider >/dev/null 2>&1 && ui_divider thick
 	export VL_DELETE_ABORTED=1

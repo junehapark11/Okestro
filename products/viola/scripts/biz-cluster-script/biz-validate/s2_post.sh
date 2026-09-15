@@ -34,11 +34,10 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
-if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--cronjob NAME] [--job-success NAME] [--job-fail NAME] [--daemonset NAME] [--stateful-label app=VAL | --stateful-name NAME] [--shared-file /mount/path/test.txt] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ scen2. 배치 Job 및 스케줄 검증 Fail"
-  exit 1
-fi
+_s2p_cli_target=0
+[[ -n "$CRONJOB_ARG" || -n "$DAEMONSET_ARG" || -n "$STATEFUL_LABEL_ARG" \
+  || -n "$STATEFUL_NAME_ARG" || -n "$JOB_SUCCESS_ARG" || -n "$JOB_FAIL_ARG" ]] \
+  && _s2p_cli_target=1
 
 # TC 리포트 경로 및 공통 (biz-common.sh)
 # shellcheck source=/dev/null
@@ -53,10 +52,7 @@ source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 source "$PROJECT_ROOT/scripts/common/logging/vl_log.sh"
 export VL_LOG_AUTO_STEP_PASS=0
 
-_s2p_step_count=0
-_s2p_pass_count=0
-_s2p_fail_count=0
-_s2p_skip_count=0
+_s2p_any_fail=0
 step_count=0
 success_count=0
 failure_count=0
@@ -90,13 +86,11 @@ _s2p_step_open() {
 }
 
 _s2p_kv() {
-  local label="$1" value="${2:-}"
-  [[ -z "$value" || "$value" == "null" ]] && return 0
-  printf '     %-*s : %s\n' 20 "$label" "$value"
+  biz_common_post_kv "$1" "$2" omit
 }
 
 _s2p_wait() {
-  printf '  ⏳ %s\n' "$1"
+  vl_log_wait "$1"
 }
 
 # PASS: ✅ PASS | INT | 제목  (AT 코드는 TC 리포트에만 기록)
@@ -121,34 +115,18 @@ _s2p_finish_fail() {
 _s2p_tc_finish() {
   local at="$1" int="$2" title="$3" ok="$4" fail_msg="$5"
   local step_label="[${at}] ${title}"
-  ((_s2p_step_count++)) || true
-  step_count=$_s2p_step_count
   if [[ "$ok" == "1" ]]; then
-    viola_tc_report_append_post "$at" "PASS" ""
-    ((_s2p_pass_count++)) || true
-    success_count=$_s2p_pass_count
+    biz_common_post_record_tc "$at" "1" "" "$step_label"
     _s2p_finish_pass "$int" "$title"
   else
-    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
-    ((_s2p_fail_count++)) || true
-    failure_count=$_s2p_fail_count
-    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
+    biz_common_post_record_tc "$at" "0" "$fail_msg" "$step_label"
     _s2p_finish_fail "$int" "$title" "$fail_msg"
   fi
   vl_log_phase_sep
 }
 
-_s2p_print_scenario_summary() {
-  local duration
-  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
-  echo ""
-  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
-    "$_s2p_step_count" "$_s2p_pass_count" "$_s2p_fail_count" "$_s2p_skip_count"
-}
-
 _s2p_exit() {
-  _s2p_print_scenario_summary
-  exit "${1:-0}"
+  biz_common_post_exit "$SCENARIO_NAME_DISPLAY" "${1:-0}"
 }
 
 # Pod | 로그 표 출력 (PODS / POD_LOGS 배열 사용; 폭은 파드명·로그 내용 기준)
@@ -326,18 +304,41 @@ collect_pod_logs_match() {
 # 검증 대상 리소스 결정
 # =============================================================================
 
-CRONJOB_NAME=${CRONJOB_ARG:-$(get_first_cronjob "$NAMESPACE")}
-DAEMONSET_NAME=${DAEMONSET_ARG:-$(get_first_daemonset "$NAMESPACE")}
-JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG}"
-JOB_FAIL_NAME="${JOB_FAIL_ARG}"
+_s2p_has_create_run=0
+biz_common_post_has_create_run 2 && _s2p_has_create_run=1
+if [[ "$_s2p_has_create_run" -eq 0 && "$_s2p_cli_target" -eq 0 ]]; then
+  echo "  📄 검증 대상"
+  biz_common_post_kv "namespace" "$NAMESPACE"
+  biz_common_post_kv "cronJob" ""
+  biz_common_post_abort "검증 대상 리소스를 확인할 수 없습니다." \
+    "해당 시나리오의 리소스 생성을 먼저 실행하세요."
+fi
+
+if [[ "$_s2p_has_create_run" -eq 1 ]]; then
+  CRONJOB_NAME="${CRONJOB_ARG:-${CRONJOB_NAME:-}}"
+  DAEMONSET_NAME="${DAEMONSET_ARG:-${DAEMONSET_NAME:-}}"
+  JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG:-${JOB1_NAME:-}}"
+  JOB_FAIL_NAME="${JOB_FAIL_ARG:-${JOB2_NAME:-}}"
+  [[ -z "$CRONJOB_NAME" ]] && CRONJOB_NAME=$(get_first_cronjob "$NAMESPACE")
+  [[ -z "$DAEMONSET_NAME" ]] && DAEMONSET_NAME=$(get_first_daemonset "$NAMESPACE")
+else
+  CRONJOB_NAME="$CRONJOB_ARG"
+  DAEMONSET_NAME="$DAEMONSET_ARG"
+  JOB_SUCCESS_NAME="$JOB_SUCCESS_ARG"
+  JOB_FAIL_NAME="$JOB_FAIL_ARG"
+fi
 
 if [[ -n "$STATEFUL_NAME_ARG" ]]; then
   SS_NAME="$STATEFUL_NAME_ARG"
 elif [[ -n "$STATEFUL_LABEL_ARG" ]]; then
   SS_NAME=$(kubectl get statefulset -n "$NAMESPACE" -l "$STATEFUL_LABEL_ARG" \
     --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' 2>/dev/null)
-else
+elif [[ "$_s2p_has_create_run" -eq 1 && -n "${STATEFULSET_NAME:-}" ]]; then
+  SS_NAME="$STATEFULSET_NAME"
+elif [[ "$_s2p_has_create_run" -eq 1 ]]; then
   SS_NAME=$(get_first_statefulset "$NAMESPACE")
+else
+  SS_NAME=""
 fi
 
 echo "  📄 검증 대상"
@@ -379,7 +380,7 @@ _s2p_tc_finish "AT-VLA-S02-005" "INT-VLA-024" "Job 실행 및 Job Pod 동작 확
 _s2p_phase_header "2. (INT-VLA-025) Job 단독 생성 및 정상 실행"
 _s2p_step_open "2-1. Job 실행 결과 확인 (SCRIPT)"
 
-if [[ -z "$JOB_SUCCESS_NAME" ]]; then
+if [[ -z "$JOB_SUCCESS_NAME" && "$_s2p_has_create_run" -eq 1 ]]; then
   JOB_SUCCESS_NAME=$(find_recent_standalone_job_by_status "$NAMESPACE" "succeeded" "$CRONJOB_NAME")
 fi
 
@@ -412,7 +413,7 @@ _s2p_tc_finish "AT-VLA-S02-009" "INT-VLA-025" "Job 단독 생성 및 정상 실�
 _s2p_phase_header "3. (INT-VLA-026) Job 단독 생성 및 실행 실패 확인"
 _s2p_step_open "3-1. Job 실패 상태 확인 (SCRIPT)"
 
-if [[ -z "$JOB_FAIL_NAME" ]]; then
+if [[ -z "$JOB_FAIL_NAME" && "$_s2p_has_create_run" -eq 1 ]]; then
   JOB_FAIL_NAME=$(find_recent_standalone_job_by_status "$NAMESPACE" "failed" "$CRONJOB_NAME")
 fi
 

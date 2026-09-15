@@ -26,6 +26,9 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+_s1p_cli_target=0
+[[ -n "$DEPLOYMENT_NAME_ARG" || -n "$LABEL_SELECTOR_ARG" || -n "$PREFIX_ARG" ]] \
+  && _s1p_cli_target=1
 
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/biz-common.sh" 2>/dev/null || true
@@ -68,9 +71,7 @@ _s1p_step_open() {
 
 # key-value 한 줄 (빈 값·null 생략)
 _s1p_kv() {
-  local label="$1" value="${2:-}"
-  [[ -z "$value" || "$value" == "null" ]] && return 0
-  printf '     %-*s : %s\n' 20 "$label" "$value"
+  biz_common_post_kv "$1" "$2" omit
 }
 
 _s1p_kv_multiline() {
@@ -102,7 +103,7 @@ _s1p_kv_exp_act() {
 }
 
 _s1p_wait() {
-  printf '  ⏳ %s\n' "$1"
+  vl_log_wait "$1"
 }
 
 # PASS/FAIL/SKIP 결과 블록 + TC 라인
@@ -145,12 +146,7 @@ _s1p_tc_finish() {
 }
 
 _s1p_exit() {
-  local duration rc="${1:-0}"
-  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
-  echo ""
-  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
-    "$step_count" "$success_count" "$failure_count" "$skip_count"
-  exit "$rc"
+  biz_common_post_exit "$SCENARIO_NAME_DISPLAY" "${1:-0}"
 }
 
 # key expected actual 삼중 나열 → 첫 실패 message
@@ -336,6 +332,15 @@ LABEL_VALUE=""
 : "${SECRET_NAME:=}"
 SERVICEACCOUNT_NAME_COMPUTED="${SERVICEACCOUNT_NAME_COMPUTED:-${SERVICEACCOUNT_NAME:-}}"
 [[ -z "$PREFIX_ARG" && -n "${RESOURCE_PREFIX_NAME:-}" ]] && PREFIX_ARG="$RESOURCE_PREFIX_NAME"
+
+if ! biz_common_post_has_create_run 1 && [[ "$_s1p_cli_target" -eq 0 ]]; then
+  echo "  📄 검증 대상"
+  biz_common_post_kv "namespace" "$NAMESPACE"
+  biz_common_post_kv "label" ""
+  biz_common_post_kv "sharedPath" ""
+  biz_common_post_abort "검증 대상 리소스를 확인할 수 없습니다." \
+    "해당 시나리오의 리소스 생성을 먼저 실행하세요."
+fi
 
 if [[ -n "$DEPLOYMENT_NAME" ]]; then
   LABEL_VALUE=$(kubectl get deploy "$DEPLOYMENT_NAME" -n "$NAMESPACE" \

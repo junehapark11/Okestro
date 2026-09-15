@@ -16,11 +16,6 @@ fi
 # 입력 파싱: NAMESPACE 및 대상 앱/라벨/Ingress/망 옵션
 NAMESPACE="$1"
 shift || true
-if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--app-a NAME] [--app-b NAME] [--app-c NAME] [--ingress-host HOST] [--prefix PREFIX] [--label-a app=VAL] [--label-b app=VAL] [--label-c app=VAL] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ scen3. 네트워크/Ingress/네트워크정책 검증 Fail"
-  exit 1
-fi
 
 APP_A=""; APP_B=""; APP_C=""; INGRESS_HOST=""; PREFIX_ARG=""
 LABEL_A=""; LABEL_B=""; LABEL_C=""; TC_REPORT_ENV_ARG=""
@@ -38,6 +33,10 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+_s3p_cli_target=0
+[[ -n "$APP_A" || -n "$APP_B" || -n "$APP_C" || -n "$INGRESS_HOST" \
+  || -n "$PREFIX_ARG" || -n "$LABEL_A" || -n "$LABEL_B" || -n "$LABEL_C" ]] \
+  && _s3p_cli_target=1
 
 # TC 리포트·UI·타이머 초기화
 # shellcheck source=/dev/null
@@ -47,10 +46,7 @@ declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_co
 # shellcheck source=/dev/null
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 
-_s3p_step_count=0
-_s3p_pass_count=0
-_s3p_fail_count=0
-_s3p_skip_count=0
+_s3p_any_fail=0
 step_count=0
 success_count=0
 failure_count=0
@@ -73,30 +69,13 @@ S03_CURL_MAX_TIME=5
 
 # TC PASS/FAIL 집계 및 실패 목록 기록
 _s3p_record_tc() {
-  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
-  ((_s3p_step_count++)) || true
-  step_count=$_s3p_step_count
-  if [[ "$ok" == "1" ]]; then
-    viola_tc_report_append_post "$at" "PASS" ""
-    ((_s3p_pass_count++)) || true
-    success_count=$_s3p_pass_count
-  else
-    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
-    ((_s3p_fail_count++)) || true
-    failure_count=$_s3p_fail_count
-    _s3p_any_fail=1
-    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
-  fi
+  biz_common_post_record_tc "$@"
+  [[ "$2" != "1" ]] && _s3p_any_fail=1
 }
 
 # 시나리오 결과 요약 출력 후 종료
 _s3p_exit() {
-  local duration
-  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
-  echo ""
-  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
-    "$_s3p_step_count" "$_s3p_pass_count" "$_s3p_fail_count" "$_s3p_skip_count"
-  exit "${1:-0}"
+  biz_common_post_exit "$SCENARIO_NAME_DISPLAY" "${1:-0}"
 }
 
 # 단계 헤더(구분선 + 제목) 출력
@@ -187,6 +166,22 @@ _s3p_np_print_row() {
 
 # 대상 파드·서비스 결정
 
+_s3p_has_create_run=0
+biz_common_post_has_create_run 3 && _s3p_has_create_run=1
+if [[ "$_s3p_has_create_run" -eq 0 && "$_s3p_cli_target" -eq 0 ]]; then
+  echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
+  echo ""
+  echo "📋 검증 대상 파드 (Run: N/A)"
+  _s3p_kv "namespace" "$NAMESPACE"
+  _s3p_kv "prefix" "-"
+  biz_common_post_abort "검증 대상 리소스를 확인할 수 없습니다." \
+    "해당 시나리오의 리소스 생성을 먼저 실행하세요."
+fi
+
+if [[ "$_s3p_has_create_run" -eq 1 && -z "$PREFIX_ARG" ]]; then
+  PREFIX_ARG="${RESOURCE_PREFIX_NAME:-}"
+fi
+
 # prefix/app 옵션으로 app= 라벨 구성
 if [[ -n "$PREFIX_ARG" ]]; then
   APP_A="${APP_A:-${PREFIX_ARG}-a}"
@@ -197,8 +192,9 @@ fi
 [[ -n "$APP_B" && -z "$LABEL_B" ]] && LABEL_B="app=$APP_B"
 [[ -n "$APP_C" && -z "$LABEL_C" ]] && LABEL_C="app=$APP_C"
 
-# 라벨 미지정 시 네임스페이스 app 라벨 자동 탐색(스탬프·deploy-1..3 우선)
-if [[ -z "$LABEL_A" || -z "$LABEL_B" || -z "$LABEL_C" ]]; then
+# ids run이 있을 때만 네임스페이스 app 라벨 자동 탐색(스탬프·deploy-1..3 우선)
+if [[ "$_s3p_has_create_run" -eq 1 ]] \
+  && { [[ -z "$LABEL_A" ]] || [[ -z "$LABEL_B" ]] || [[ -z "$LABEL_C" ]]; }; then
   mapfile -t UNIQUE_APPS < <(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.labels.app}{"\n"}{end}' | sed '/^$/d' | sort -u)
   if [[ -n "$S3_POST_RUN_STAMP_FILTER" ]]; then
     mapfile -t _S3_FILTERED_APPS < <(printf '%s\n' "${UNIQUE_APPS[@]}" | grep -F "$S3_POST_RUN_STAMP_FILTER" | grep -E -- '-deploy-[123]$' | LC_ALL=C sort -u)

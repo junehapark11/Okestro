@@ -16,11 +16,6 @@ fi
 # 입력/옵션 파싱
 NAMESPACE="$1"
 shift || true
-if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--deploy NAME | --label app=VALUE] [--hpa NAME] [--duration SEC] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ scen4. HPA 기반 오토스케일링 검증 Fail"
-  exit 1
-fi
 
 DEPLOYMENT_NAME_ARG=""; LABEL_SELECTOR_ARG=""; HPA_NAME_ARG=""; DURATION=180; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
@@ -33,6 +28,9 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+_s4p_cli_target=0
+[[ -n "$DEPLOYMENT_NAME_ARG" || -n "$LABEL_SELECTOR_ARG" || -n "$HPA_NAME_ARG" ]] \
+  && _s4p_cli_target=1
 
 # TC 리포트·UI·타이머 초기화
 # shellcheck source=/dev/null
@@ -42,10 +40,6 @@ declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_co
 # shellcheck source=/dev/null
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 
-_s4p_step_count=0
-_s4p_pass_count=0
-_s4p_fail_count=0
-_s4p_skip_count=0
 step_count=0
 success_count=0
 failure_count=0
@@ -69,49 +63,20 @@ declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 \
 # =============================================================================
 
 _s4p_kv() {
-  local label="$1" value="${2:-}"
-  [[ -z "$value" || "$value" == "null" ]] && return 0
-  printf '     %-*s : %s\n' 20 "$label" "$value"
+  biz_common_post_kv "$1" "$2" omit
 }
 
 _s4p_record_tc() {
-  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
-  ((_s4p_step_count++)) || true
-  step_count=$_s4p_step_count
-  if [[ "$ok" == "1" ]]; then
-    viola_tc_report_append_post "$at" "PASS" ""
-    ((_s4p_pass_count++)) || true
-    success_count=$_s4p_pass_count
-  else
-    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
-    ((_s4p_fail_count++)) || true
-    failure_count=$_s4p_fail_count
-    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
-  fi
+  biz_common_post_record_tc "$@"
 }
 
 _s4p_exit() {
-  local duration
-  duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
-  echo ""
-  print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
-    "$_s4p_step_count" "$_s4p_pass_count" "$_s4p_fail_count" "$_s4p_skip_count"
-  exit "${1:-0}"
+  biz_common_post_exit "$SCENARIO_NAME_DISPLAY" "${1:-0}"
 }
 
 # 조기 중단 (TC FAIL 아님)
 _s4p_abort() {
-  local cause="$1" action="$2"
-  echo ""
-  ui_divider double
-  echo "⛔ 시나리오 검증을 중단합니다."
-  ui_divider double
-  echo ""
-  echo "   원인: ${cause}"
-  echo "   조치: ${action}"
-  echo ""
-  ui_divider thick
-  exit 1
+  biz_common_post_abort "$1" "$2"
 }
 
 # running_pods 전역 → pods 목록 출력
@@ -387,6 +352,18 @@ _s4p_054_fail_msg() {
 # 본문
 # =============================================================================
 
+_s4p_has_create_run=0
+biz_common_post_has_create_run 4 && _s4p_has_create_run=1
+if [[ "$_s4p_has_create_run" -eq 0 && "$_s4p_cli_target" -eq 0 ]]; then
+  echo "  📄 검증 대상"
+  biz_common_post_kv "namespace" "$NAMESPACE"
+  biz_common_post_kv "label" ""
+  biz_common_post_kv "pod" ""
+  biz_common_post_kv "hpa" ""
+  _s4p_abort "검증 대상 리소스를 확인할 수 없습니다." \
+    "해당 시나리오의 리소스 생성을 먼저 실행하세요."
+fi
+
 # 대상 Deployment/라벨 결정
 LABEL_SELECTOR=""
 if [[ -n "$DEPLOYMENT_NAME_ARG" ]]; then
@@ -395,14 +372,23 @@ if [[ -n "$DEPLOYMENT_NAME_ARG" ]]; then
   LABEL_SELECTOR="$label_key=$label_value"
 elif [[ -n "$LABEL_SELECTOR_ARG" ]]; then
   LABEL_SELECTOR="$LABEL_SELECTOR_ARG"
-else
+elif [[ "$_s4p_has_create_run" -eq 1 && -n "${DEPLOYMENT_NAME:-}" ]]; then
+  label_key=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.selector.matchLabels}' | grep -o '"[^"]*"' | head -n 1 | tr -d '"')
+  label_value=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath="{.spec.selector.matchLabels.$label_key}")
+  LABEL_SELECTOR="$label_key=$label_value"
+elif [[ "$_s4p_has_create_run" -eq 1 ]]; then
   LABEL_SELECTOR="app=autoscale"
+else
+  LABEL_SELECTOR=""
 fi
 
-POD_TARGET=$(kubectl get pod -n "$NAMESPACE" -l "$LABEL_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
+POD_TARGET=""
+[[ -n "$LABEL_SELECTOR" ]] && POD_TARGET=$(kubectl get pod -n "$NAMESPACE" -l "$LABEL_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
 
 # HPA 대상 결정
-if [[ -z "$HPA_NAME_ARG" ]]; then
+if [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 && -n "${HPA_NAME:-}" ]]; then
+  HPA_NAME_ARG="$HPA_NAME"
+elif [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 ]]; then
   HPA_NAME_ARG=$(kubectl get hpa -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
 fi
 

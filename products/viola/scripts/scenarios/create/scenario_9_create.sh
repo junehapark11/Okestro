@@ -352,11 +352,10 @@ scen9_select_storageclass() {
 	lbody="$API_PARSE_RESPONSE_BODY"
 
 	echo "  📄 조회 결과"
-	_s9_table_row 5 "#" 32 "Name" 24 "Provisioner" 10 "Reclaim" 12 "Binding"
-	_s9_table_row 5 "---" 32 "--------------------------------" 24 "------------------------" 10 "----------" 12 "------------"
+
+	local rows_tsv="" w_name
 
 	if _viola_api_response_ok "$lcode" "$lbody"; then
-		local rows_tsv
 		rows_tsv=$(echo "$lbody" | jq -r '
 			(.data // [])
 			| to_entries[]
@@ -371,14 +370,24 @@ scen9_select_storageclass() {
 			while IFS=$'\t' read -r n p r v; do
 				[[ -z "$n" || "$n" == "-" ]] && continue
 				sc_names+=("$n")
-				_s9_table_row 5 "$((idx + 1))" 32 "$n" 24 "${p:--}" 10 "${r:--}" 12 "${v:--}"
 				idx=$((idx + 1))
 			done <<< "$rows_tsv"
 		fi
 	fi
 
+	w_name=$(_s9_max_width "Name" "(없음)" "${sc_names[@]}")
+	_s9_table_row 5 "#" "$w_name" "Name" 24 "Provisioner" 10 "Reclaim" 12 "Binding"
+	_s9_table_row 5 "---" "$w_name" "$(_s9_repeat_char "$w_name")" 24 "------------------------" 10 "----------" 12 "------------"
+
 	if (( idx == 0 )); then
-		_s9_table_row 5 "-" 32 "(없음)" 24 "-" 10 "-" 12 "-"
+		_s9_table_row 5 "-" "$w_name" "(없음)" 24 "-" 10 "-" 12 "-"
+	else
+		idx=0
+		while IFS=$'\t' read -r n p r v; do
+			[[ -z "$n" || "$n" == "-" ]] && continue
+			idx=$((idx + 1))
+			_s9_table_row 5 "$idx" "$w_name" "$n" 24 "${p:--}" 10 "${r:--}" 12 "${v:--}"
+		done <<< "$rows_tsv"
 	fi
 	echo ""
 
@@ -476,6 +485,22 @@ _s9_table_row() {
 	printf "${pad}${fmt% }\n" "${vals[@]}"
 }
 
+# 인자 문자열 중 가장 긴 길이 (열 너비)
+_s9_max_width() {
+	local max=0 s
+	for s in "$@"; do
+		(( ${#s} > max )) && max=${#s}
+	done
+	printf '%d' "$max"
+}
+
+_s9_repeat_char() {
+	local n="$1" ch="${2:--}" out=""
+	(( n > 0 )) || { printf ''; return 0; }
+	printf -v out '%*s' "$n" ''
+	printf '%s' "${out// /$ch}"
+}
+
 # Harbor artifacts 조회(조용히). SCEN9_HV_HTTP / HAS_PATH / VERSIONS / VERSIONS_DISPLAY 설정
 _s9_harbor_inspect_project() {
 	local harbor_prefix="$1" project="$2" image_name="$3"
@@ -537,12 +562,15 @@ _s9_print_harbor_get_table() {
 	local image_name="$1"
 	local charts_ver="$2" charts_result="$3"
 	local lib_ver="$4" lib_result="$5"
+	local w3
+
+	w3=$(_s9_max_width "Version/Tag" "$charts_ver" "$lib_ver")
 
 	echo "  📄 GET 결과"
-	_s9_table_row 20 "Project" 20 "Repository" 20 "Version/Tag" 10 "Result"
-	_s9_table_row 20 "--------------------" 20 "--------------------" 20 "--------------------" 10 "----------"
-	_s9_table_row 20 "charts" 20 "$image_name" 20 "$charts_ver" 10 "$charts_result"
-	_s9_table_row 20 "library" 20 "$image_name" 20 "$lib_ver" 10 "$lib_result"
+	_s9_table_row 15 "Project" 15 "Repository" "$w3" "Version/Tag" 10 "Result"
+	_s9_table_row 15 "---------------" 15 "---------------" "$w3" "$(_s9_repeat_char "$w3")" 10 "----------"
+	_s9_table_row 15 "charts" 15 "$image_name" "$w3" "$charts_ver" 10 "$charts_result"
+	_s9_table_row 15 "library" 15 "$image_name" "$w3" "$lib_ver" 10 "$lib_result"
 	echo ""
 }
 

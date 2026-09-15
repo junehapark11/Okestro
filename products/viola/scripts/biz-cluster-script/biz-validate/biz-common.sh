@@ -186,3 +186,81 @@ biz_common_post_init_tc_report() {
   biz_common_export_tc_report_raw_tsv_for_scenario "$scen"
   biz_common_source_tc_report_stack
 }
+
+# 해당 시나리오 ids 파일에 Create run 식별 정보가 있는지 확인한다.
+# 현재 셸에 남은 환경변수가 아니라 ids 파일 자체를 검사한다.
+biz_common_post_has_create_run() {
+  local scen="$1" ids_file=""
+  case "$scen" in
+    abn | 90 | ABN) ids_file="${PROJECT_ROOT}/config/ids/s_abn_id.env" ;;
+    *) ids_file="${PROJECT_ROOT}/config/ids/s${scen}_id.env" ;;
+  esac
+  [[ -f "$ids_file" ]] || return 1
+  awk '
+    /^export[[:space:]]+RESOURCE_PREFIX_NAME=/ {
+      value=$0
+      sub(/^[^=]*=/, "", value)
+      gsub(/^["'\'']|["'\'']$/, "", value)
+      if (length(value) > 0) found=1
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$ids_file"
+}
+
+# Post 검증 공통 key-value 출력
+# $3=omit 이면 빈 값/null 줄을 생략하고, 그 외에는 "-" 로 표시
+biz_common_post_kv() {
+  local label="$1" value="${2:-}" empty_policy="${3:-dash}"
+  if [[ -z "$value" || "$value" == "null" ]]; then
+    [[ "$empty_policy" == "omit" ]] && return 0
+    value="-"
+  fi
+  printf '     %-*s : %s\n' 20 "$label" "$value"
+}
+
+# Post TC 결과 기록. 호출부의 공통 카운터/실패 배열을 갱신한다.
+biz_common_post_record_tc() {
+  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
+  ((step_count++)) || true
+  if [[ "$ok" == "1" ]]; then
+    viola_tc_report_append_post "$at" "PASS" ""
+    ((success_count++)) || true
+    return 0
+  fi
+
+  viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
+  ((failure_count++)) || true
+  declare -f record_failure >/dev/null 2>&1 \
+    && record_failure "$step_label" "-" "$fail_msg"
+}
+
+# Post 검증 결과 출력 후 종료
+biz_common_post_exit() {
+  local scenario_name="$1" rc="${2:-0}" duration
+  duration=$(end_scenario_timer "$scenario_name")
+  echo ""
+  print_scenario_result "$scenario_name" "$duration" \
+    "$step_count" "$success_count" "$failure_count" "$skip_count"
+  exit "$rc"
+}
+
+# 공통 환경 비정상으로 Post 검증을 진행할 수 없을 때 중단 (TC FAIL 아님)
+# $3 이 있으면 원인/조치 아래에 ❌ 라벨을 추가로 출력
+biz_common_post_abort() {
+  local cause="$1" action="$2" fail_label="${3:-}"
+  biz_common_ensure_ui
+  echo ""
+  ui_divider double
+  echo "⛔ 시나리오 검증을 중단합니다."
+  ui_divider double
+  echo ""
+  echo "   원인: ${cause}"
+  echo "   조치: ${action}"
+  echo ""
+  if [[ -n "$fail_label" ]]; then
+    echo "❌ ${fail_label}"
+    echo ""
+  fi
+  ui_divider thick
+  exit 1
+}

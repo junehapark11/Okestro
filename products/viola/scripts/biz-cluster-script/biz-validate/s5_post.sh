@@ -12,11 +12,6 @@ SCENARIO_FAIL_LABEL="scen5. VPA 기반 오토스케일링 검증 Fail"
 # 입력/옵션 파싱
 NAMESPACE="$1"
 shift || true
-if [[ -z "$NAMESPACE" ]]; then
-  echo "사용법: $0 <NAMESPACE> [--vpa-auto NAME] [--vpa-initial NAME] [--vpa-off NAME] [--duration SEC] [--tc-report-environment|-e \"망이름\"]"
-  echo "❌ ${SCENARIO_FAIL_LABEL}"
-  exit 1
-fi
 
 VPA_AUTO_ARG=""; VPA_INITIAL_ARG=""; VPA_OFF_ARG=""; DURATION=180; TC_REPORT_ENV_ARG=""
 while [[ $# -gt 0 ]]; do
@@ -29,6 +24,9 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+_s5p_cli_target=0
+[[ -n "$VPA_AUTO_ARG" || -n "$VPA_INITIAL_ARG" || -n "$VPA_OFF_ARG" ]] \
+  && _s5p_cli_target=1
 
 # TC 리포트·UI·타이머 초기화
 # shellcheck source=/dev/null
@@ -38,10 +36,6 @@ declare -F biz_common_set_run_stamp_from_tc_report_dir >/dev/null 2>&1 && biz_co
 # shellcheck source=/dev/null
 source "$PROJECT_ROOT/scripts/common/scenario_common.sh"
 
-_s5p_step_count=0
-_s5p_pass_count=0
-_s5p_fail_count=0
-_s5p_skip_count=0
 step_count=0
 success_count=0
 failure_count=0
@@ -65,25 +59,11 @@ declare -F viola_tc_report_ensure_writable_raw_tsv >/dev/null 2>&1 \
 # =============================================================================
 
 _s5p_kv() {
-  local label="$1" value="${2:-}"
-  [[ -z "$value" || "$value" == "null" ]] && return 0
-  printf '     %-*s : %s\n' 20 "$label" "$value"
+  biz_common_post_kv "$1" "$2" omit
 }
 
 _s5p_record_tc() {
-  local at="$1" ok="$2" fail_msg="${3:-}" step_label="${4:-[$at]}"
-  ((_s5p_step_count++)) || true
-  step_count=$_s5p_step_count
-  if [[ "$ok" == "1" ]]; then
-    viola_tc_report_append_post "$at" "PASS" ""
-    ((_s5p_pass_count++)) || true
-    success_count=$_s5p_pass_count
-  else
-    viola_tc_report_append_post "$at" "FAIL" "$fail_msg"
-    ((_s5p_fail_count++)) || true
-    failure_count=$_s5p_fail_count
-    declare -f record_failure >/dev/null 2>&1 && record_failure "$step_label" "-" "$fail_msg"
-  fi
+  biz_common_post_record_tc "$@"
 }
 
 # 동일 FAIL 메시지·복수 AT ID 기록
@@ -91,7 +71,7 @@ _s5p_record_tc_multi() {
   local ok="$1" fail_msg="$2"; shift 2
   local at
   for at in "$@"; do
-    _s5p_record_tc "$at" "$ok" "$fail_msg" "[${at}]"
+    biz_common_post_record_tc "$at" "$ok" "$fail_msg" "[${at}]"
   done
 }
 
@@ -100,42 +80,27 @@ _s5p_exit() {
   duration=$(end_scenario_timer "$SCENARIO_NAME_DISPLAY")
   echo ""
   print_scenario_result "$SCENARIO_NAME_DISPLAY" "$duration" \
-    "$_s5p_step_count" "$_s5p_pass_count" "$_s5p_fail_count" "$_s5p_skip_count"
+    "$step_count" "$success_count" "$failure_count" "$skip_count"
   if [[ -n "${TC_REPORT_RAW_TSV:-}" && "${TC_REPORT_DISABLE:-0}" != "1" ]] \
     && declare -F tc_report_write_final >/dev/null 2>&1; then
     tc_report_write_final && echo "📊 TC 리포트 CSV 갱신: ${TC_REPORT_RUN_DIR:-$(dirname "$TC_REPORT_RAW_TSV")}"
   fi
   if [[ -z "$rc" ]]; then
-    [[ "${_s5p_fail_count:-0}" -gt 0 ]] && rc=1 || rc=0
+    [[ "${failure_count:-0}" -gt 0 ]] && rc=1 || rc=0
   fi
   exit "$rc"
 }
 
 # 조기 중단 — 공통 환경 비정상으로 모든 모드 검증이 불가능할 때만
 _s5p_abort() {
-  local cause="$1" action="$2"
-  declare -F biz_common_ensure_ui >/dev/null 2>&1 && biz_common_ensure_ui
-  echo ""
-  ui_divider double
-  echo "⛔ 시나리오 검증을 중단합니다."
-  ui_divider double
-  echo ""
-  echo "   원인: ${cause}"
-  echo "   조치: ${action}"
-  echo ""
-  echo "❌ ${SCENARIO_FAIL_LABEL}"
-  echo ""
-  ui_divider thick
-  exit 1
+  biz_common_post_abort "$1" "$2" "${3:-}"
 }
 
 _s5p_record_skip() {
   local at="$1" msg="${2:-선행 TC 실패로 생략}"
-  ((_s5p_step_count++)) || true
-  step_count=$_s5p_step_count
+  ((step_count++)) || true
   viola_tc_report_append_post "$at" "SKIP" "$msg"
-  ((_s5p_skip_count++)) || true
-  skip_count=$_s5p_skip_count
+  ((skip_count++)) || true
 }
 
 # PASS/FAIL 라인 + TC 기록 (FAIL 시 return 1, 시나리오는 종료하지 않음)
@@ -778,9 +743,17 @@ _s5p_countdown() {
 # VPA 대상 결정
 # =============================================================================
 
-AUTO_NAME="${VPA_AUTO_ARG:-${VPA_AUTO_NAME:-}}"
-INIT_NAME="${VPA_INITIAL_ARG:-${VPA_INITIAL_NAME:-}}"
-OFF_NAME="${VPA_OFF_ARG:-${VPA_OFF_NAME:-}}"
+_s5p_has_create_run=0
+biz_common_post_has_create_run 5 && _s5p_has_create_run=1
+if [[ "$_s5p_has_create_run" -eq 1 ]]; then
+  AUTO_NAME="${VPA_AUTO_ARG:-${VPA_AUTO_NAME:-}}"
+  INIT_NAME="${VPA_INITIAL_ARG:-${VPA_INITIAL_NAME:-}}"
+  OFF_NAME="${VPA_OFF_ARG:-${VPA_OFF_NAME:-}}"
+else
+  AUTO_NAME="$VPA_AUTO_ARG"
+  INIT_NAME="$VPA_INITIAL_ARG"
+  OFF_NAME="$VPA_OFF_ARG"
+fi
 
 _s5p_print_targets() {
   echo "  📄 검증 대상"
@@ -798,8 +771,15 @@ if ! command -v kubectl >/dev/null 2>&1; then
   _s5p_abort "kubectl 명령을 찾을 수 없습니다." "PATH에 kubectl이 포함되어 있는지 확인하세요."
 fi
 
+if [[ "$_s5p_has_create_run" -eq 0 && "$_s5p_cli_target" -eq 0 ]]; then
+  _s5p_print_targets
+  _s5p_abort "검증 대상 리소스를 확인할 수 없습니다." \
+    "해당 시나리오의 리소스 생성을 먼저 실행하세요."
+fi
+
 VPA_LINES=""
-if [[ -z "$AUTO_NAME" || -z "$INIT_NAME" || -z "$OFF_NAME" ]]; then
+if [[ "$_s5p_has_create_run" -eq 1 ]] \
+  && { [[ -z "$AUTO_NAME" ]] || [[ -z "$INIT_NAME" ]] || [[ -z "$OFF_NAME" ]]; }; then
   VPA_LINES=$(kubectl get vpa -n "$NAMESPACE" -o custom-columns=NAME:.metadata.name,MODE:.spec.updatePolicy.updateMode --no-headers 2>/dev/null | sed '/^$/d')
 fi
 
@@ -809,7 +789,8 @@ if [[ -n "$S5_POST_RUN_STAMP_FILTER" && -n "$VPA_LINES" ]]; then
   [[ -z "$OFF_NAME" ]] && OFF_NAME=$(echo "$VPA_LINES" | awk '$2=="Off"{print $1}' | grep -F "$S5_POST_RUN_STAMP_FILTER" | head -n1)
 fi
 
-if [[ -z "$AUTO_NAME" || -z "$INIT_NAME" || -z "$OFF_NAME" ]]; then
+if [[ "$_s5p_has_create_run" -eq 1 ]] \
+  && { [[ -z "$AUTO_NAME" ]] || [[ -z "$INIT_NAME" ]] || [[ -z "$OFF_NAME" ]]; }; then
   [[ -z "$VPA_LINES" ]] && VPA_LINES=$(kubectl get vpa -n "$NAMESPACE" -o custom-columns=NAME:.metadata.name,MODE:.spec.updatePolicy.updateMode --no-headers 2>/dev/null | sed '/^$/d')
   AUTO_NAME=${AUTO_NAME:-$(echo "$VPA_LINES" | awk '$2=="Auto"{print $1}' | head -n1)}
   INIT_NAME=${INIT_NAME:-$(echo "$VPA_LINES" | awk '$2=="Initial"{print $1}' | head -n1)}
@@ -830,7 +811,9 @@ if [[ -z "$AUTO_NAME" || -z "$INIT_NAME" || -z "$OFF_NAME" ]]; then
     [[ -z "$OFF_NAME" ]] && missing+=("Off")
     local_cause="VPA 모드($(IFS=,; echo "${missing[*]}"))를 확인할 수 없습니다."
   fi
-  _s5p_abort "$local_cause" "시나리오 5 Create 수행 결과와 --vpa-auto/--vpa-initial/--vpa-off 옵션을 확인하세요."
+  _s5p_abort "$local_cause" \
+    "시나리오 5 Create 수행 결과와 --vpa-auto/--vpa-initial/--vpa-off 옵션을 확인하세요." \
+    "$SCENARIO_FAIL_LABEL"
 fi
 
 # =============================================================================

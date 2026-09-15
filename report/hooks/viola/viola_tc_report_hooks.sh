@@ -262,6 +262,7 @@ viola_tc_report__warn_create_results_missing() {
     echo "   새 결과 기록 경로: ${TC_REPORT_RUN_DIR}" >&2
     echo "   Create 결과 없이 Post 결과만 기록됩니다." >&2
     echo "   전체 결과가 필요한 경우 Create 단계부터 다시 수행해주세요." >&2
+    echo "" >&2
 }
 
 _viola_tc_report__writable_dir() {

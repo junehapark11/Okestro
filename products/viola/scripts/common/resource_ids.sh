@@ -178,42 +178,67 @@ _viola_ids_var_matches_type() {
     esac
 }
 
+# export 줄 → _VIOLA_IDS_LINE_VAR / _VIOLA_IDS_LINE_VAL (export 줄이 아니면 빈 문자열)
+_viola_ids_parse_export_line() {
+    _VIOLA_IDS_LINE_VAR=""
+    _VIOLA_IDS_LINE_VAL=""
+    if [[ "$1" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
+        _VIOLA_IDS_LINE_VAR="${BASH_REMATCH[1]}"
+        _VIOLA_IDS_LINE_VAL="${BASH_REMATCH[2]}"
+    elif [[ "$1" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
+        _VIOLA_IDS_LINE_VAR="${BASH_REMATCH[1]}"
+        _VIOLA_IDS_LINE_VAL="${BASH_REMATCH[2]}"
+        _VIOLA_IDS_LINE_VAL="${_VIOLA_IDS_LINE_VAL%\"}"
+        _VIOLA_IDS_LINE_VAL="${_VIOLA_IDS_LINE_VAL#\"}"
+    fi
+}
+
 # 한 ids 파일에서 type+name 에 해당하는 export 줄만 제거 (실패 항목은 유지)
-# ServiceCatalog: CATALOG_ID로 지워도 같은 run의 CATALOG_NAME을 함께 제거
+# ServiceCatalog: CATALOG_ID / CATALOG_NAME 은 같은 run 블록에서 함께 제거 (파일 내 순서 무관)
 _viola_ids_drop_entry_in_file() {
     local resource_type="$1" resource_name="$2" ids_file="$3"
-    local line var val tmp dropped=0 catalog_drop=0
+    local line tmp dropped=0 blk=0 i pair_var="" pair_blk=""
+    local -a lines=() line_blk=() line_var=() line_val=() drop=()
 
     [[ -n "$resource_name" && -f "$ids_file" ]] || return 0
-    tmp="${ids_file}.tmp.$$"
-    : >"$tmp" || return 1
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
-        var=""
-        val=""
-        if [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=\"([^\"]*)\" ]]; then
-            var="${BASH_REMATCH[1]}"
-            val="${BASH_REMATCH[2]}"
-        elif [[ "$line" =~ ^export[[:space:]]+([A-Z0-9_]+)=([^[:space:]]+) ]]; then
-            var="${BASH_REMATCH[1]}"
-            val="${BASH_REMATCH[2]}"
-            val="${val%\"}"
-            val="${val#\"}"
-        fi
-        if [[ "$catalog_drop" -eq 1 && "$var" == "CATALOG_NAME" ]]; then
-            dropped=1
-            unset CATALOG_NAME 2>/dev/null || true
-            continue
-        fi
-        if [[ -n "$var" && "$val" == "$resource_name" ]] && _viola_ids_var_matches_type "$var" "$resource_type"; then
-            dropped=1
-            unset "$var" 2>/dev/null || true
-            [[ "$var" == "CATALOG_ID" ]] && catalog_drop=1
-            continue
-        fi
-        printf '%s\n' "$line" >>"$tmp"
+        [[ "$line" =~ ^#[[:space:]]+-{20,}[[:space:]]*$ ]] && blk=$((blk + 1))
+        _viola_ids_parse_export_line "$line"
+        lines+=("$line")
+        line_blk+=("$blk")
+        line_var+=("$_VIOLA_IDS_LINE_VAR")
+        line_val+=("$_VIOLA_IDS_LINE_VAL")
+        drop+=(0)
     done <"$ids_file"
+
+    for i in "${!lines[@]}"; do
+        [[ -n "${line_var[i]}" && "${line_val[i]}" == "$resource_name" ]] || continue
+        _viola_ids_var_matches_type "${line_var[i]}" "$resource_type" || continue
+        drop[i]=1
+        case "${line_var[i]}" in
+            CATALOG_ID) pair_var="CATALOG_NAME"; pair_blk="${line_blk[i]}" ;;
+            CATALOG_NAME) pair_var="CATALOG_ID"; pair_blk="${line_blk[i]}" ;;
+        esac
+    done
+
+    if [[ -n "$pair_var" ]]; then
+        for i in "${!lines[@]}"; do
+            [[ "${line_var[i]}" == "$pair_var" && "${line_blk[i]}" == "$pair_blk" ]] && drop[i]=1
+        done
+    fi
+
+    tmp="${ids_file}.tmp.$$"
+    : >"$tmp" || return 1
+    for i in "${!lines[@]}"; do
+        if [[ "${drop[i]}" -eq 1 ]]; then
+            dropped=1
+            unset "${line_var[i]}" 2>/dev/null || true
+            continue
+        fi
+        printf '%s\n' "${lines[i]}" >>"$tmp"
+    done
 
     if [[ "$dropped" -eq 1 ]]; then
         mv "$tmp" "$ids_file"

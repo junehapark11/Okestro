@@ -408,6 +408,7 @@ _s6_run_post_get() {
 			get_ok=true
 		fi
 	fi
+	echo ""
 	[[ "$post_ok" == true && "$get_ok" == true ]] && _stage_ok=true
 }
 
@@ -464,7 +465,6 @@ scenario_6_service_mesh_create() {
 
 	# 2. ConfigMap (INT-VLA-083)
 	vl_log_phase_header "2.(INT-VLA-083) Service Mesh 사전 설정 2 - ConfigMap 생성"
-	echo ""
 	stage2_ok=true
 	_s6_run_configmap_version "v1" "$CONFIG_1_NAME" "$TEMPLATE_DIR/config1.json" "CONFIG_1_NAME" \
 		"2-1. [AT-VLA-S06-003] ConfigMap(v1) 생성 (POST)" \
@@ -520,6 +520,7 @@ scenario_6_service_mesh_create() {
 			vs_get=true
 		fi
 	fi
+	echo ""
 	[[ "$vs_post" == true && "$vs_get" == true ]] && stage5_ok=true
 	_s6_finish_stage stage5_ok
 

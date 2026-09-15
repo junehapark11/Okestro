@@ -169,7 +169,7 @@ _vl_menu_normalize_input() {
 # Enter 대기 후 복귀 (메뉴 재표시는 menu_loop의 show_menu에 위임)
 _vl_menu_pause_show() {
 	echo ""
-	echo -e "${BLUE}계속하려면 Enter를 누르세요...${NC}"
+	echo -e "${CYAN}[Enter]${NC} 이전 메뉴로 돌아가기"
 	read -r
 }
 
@@ -321,8 +321,8 @@ select_scenario_action() {
 		echo "▶  실행할 작업을 선택하세요."
 		ui_divider thin
 		echo ""
-		echo -e "  ${CYAN}[1]${NC} 리소스 생성 + Post 검증 (Create → Post)"
-		echo -e "  ${CYAN}[2]${NC} 리소스 삭제 (Delete)"
+		echo -e "  ${CYAN}[1]${NC} 리소스 생성 + Post 검증"
+		echo -e "  ${CYAN}[2]${NC} 리소스 삭제"
 		echo ""
 		echo -e "  ${CYAN}[0]${NC} 뒤로가기"
 		echo ""
@@ -531,7 +531,7 @@ menu_loop() {
 					_batch_rc=1
 				fi
 				[[ "$_batch_rc" -eq 2 ]] && continue
-				read -rp "계속하려면 Enter를 누르세요..." _
+				_vl_menu_pause_show
 				;;
 			100)
 				echo -e "${BLUE}🔄 환경 재선택 (Auth/Bearer) 중...${NC}"
@@ -563,7 +563,7 @@ menu_loop() {
 				else
 					echo -e "${RED}❌ ${SCENARIOS_BASE}/delete/all_scenarios_delete.sh 파일이 없습니다.${NC}"
 				fi
-				read -rp "계속하려면 Enter를 누르세요..." _
+				_vl_menu_pause_show
 				;;
 		esac
 		echo ""
