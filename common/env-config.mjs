@@ -33,6 +33,8 @@ export function createEnvironmentManager(rootDir) {
   const envTemplatePath = resolve(rootDir, 'common', '.env.template');
   const excludedConfigKeys = new Set([
     'SCRIPT_VERSION',
+    'TEST_VOLUME_TYPE_MODE',
+    'TEST_VOLUME_TYPE_ID',
   ]);
   const keepEnvConfigLabel = '기존 설정 유지';
   const continueTestConfigLabel = '현재 설정으로 테스트 계속';
@@ -266,9 +268,12 @@ export function createEnvironmentManager(rootDir) {
       const valueColor = changedKeys.has(key)
         ? color.green
         : color.magenta;
+      const displayValue = key === 'TEST_VOLUME_TYPE_NAME' && value === ''
+        ? '(사전조건에서 생성한 볼륨 타입 사용)'
+        : value;
 
       stdout.write(
-        `  • ${key.padEnd(keyWidth)} : ${valueColor}${value}${color.reset}\n`,
+        `  • ${key.padEnd(keyWidth)} : ${valueColor}${displayValue}${color.reset}\n`,
       );
     }
   }
@@ -283,13 +288,52 @@ export function createEnvironmentManager(rootDir) {
     return value;
   }
 
-  function updateEnvFile(path, updates) {
+  function insertSectionAssignments(
+    lines,
+    sectionName,
+    assignments,
+  ) {
+    if (assignments.length === 0) return;
+
+    const normalizedSectionName = sectionName.toLowerCase();
+    const sectionHeaderIndex = normalizedSectionName === 'root'
+      ? -1
+      : lines.findIndex(rawLine => {
+        const match = rawLine.trim().match(
+          /^#\s*([A-Za-z0-9_-]+)\s*$/,
+        );
+        return match?.[1].toLowerCase() === normalizedSectionName;
+      });
+
+    if (normalizedSectionName !== 'root' && sectionHeaderIndex < 0) {
+      if (lines.at(-1)?.trim()) lines.push('');
+      lines.push(`#${sectionName}`, ...assignments);
+      return;
+    }
+
+    const sectionStart = sectionHeaderIndex + 1;
+    const nextSectionOffset = lines
+      .slice(sectionStart)
+      .findIndex(rawLine => /^#\s*[A-Za-z0-9_-]+\s*$/.test(rawLine.trim()));
+    let insertIndex = nextSectionOffset < 0
+      ? lines.length
+      : sectionStart + nextSectionOffset;
+
+    while (insertIndex > sectionStart && !lines[insertIndex - 1].trim()) {
+      insertIndex -= 1;
+    }
+
+    lines.splice(insertIndex, 0, ...assignments);
+  }
+
+  function updateEnvFile(path, updates, sectionNames) {
     const content = readFileSync(path, 'utf8');
     const newline = content.includes('\r\n')
       ? '\r\n'
       : '\n';
     const lines = content.split(/\r?\n/);
 
+    const updatedKeys = new Set();
     const nextLines = lines.map(rawLine => {
       const trimmed = rawLine.trim();
 
@@ -311,8 +355,42 @@ export function createEnvironmentManager(rootDir) {
         return rawLine;
       }
 
+      updatedKeys.add(key);
       return `${key}=${formatEnvValue(updates[key])}`;
     });
+
+    const missingKeys = Object.keys(updates)
+      .filter(key => !updatedKeys.has(key));
+
+    if (missingKeys.length > 0) {
+      const templateSections = loadEnvSections(envTemplatePath).sections;
+
+      for (const sectionName of sectionNames) {
+        const templateValues = templateSections.get(
+          sectionName.toLowerCase(),
+        ) ?? {};
+        const sectionKeys = missingKeys.filter(key => key in templateValues);
+
+        insertSectionAssignments(
+          nextLines,
+          sectionName,
+          sectionKeys.map(key => (
+            `${key}=${formatEnvValue(updates[key])}`
+          )),
+        );
+        sectionKeys.forEach(key => updatedKeys.add(key));
+      }
+
+      const unmatchedKeys = missingKeys
+        .filter(key => !updatedKeys.has(key));
+      insertSectionAssignments(
+        nextLines,
+        sectionNames.at(-1) ?? 'root',
+        unmatchedKeys.map(key => (
+          `${key}=${formatEnvValue(updates[key])}`
+        )),
+      );
+    }
 
     writeFileSync(
       path,
@@ -402,10 +480,11 @@ export function createEnvironmentManager(rootDir) {
 
     while (true) {
       let env = loadEnvSections(envPath);
-      const sectionValues = collectSectionValues(
-        env.sections,
-        sectionNames,
-      );
+      const template = loadEnvSections(envTemplatePath);
+      const sectionValues = {
+        ...collectSectionValues(template.sections, sectionNames),
+        ...collectSectionValues(env.sections, sectionNames),
+      };
 
       const keepLabel = configureFromApi
         ? continueTestConfigLabel
@@ -555,7 +634,7 @@ export function createEnvironmentManager(rootDir) {
       }
 
       if (Object.keys(updates).length > 0) {
-        updateEnvFile(envPath, updates);
+        updateEnvFile(envPath, updates, sectionNames);
       }
 
       env = loadEnvSections(envPath);

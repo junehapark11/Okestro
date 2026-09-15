@@ -161,6 +161,63 @@ export function parseImages(payload: unknown): ContrabassResourceOption[] {
   );
 }
 
+function volumeTypeArray(payload: unknown): unknown[] {
+  const payloadRecord = asRecord(payload);
+  const data = payloadRecord?.data;
+  const dataRecord = asRecord(data);
+
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(dataRecord?.volumeTypes)) return dataRecord.volumeTypes;
+  if (Array.isArray(dataRecord?.list)) return dataRecord.list;
+  if (dataRecord?.volumeType !== undefined) return [dataRecord.volumeType];
+  if (Array.isArray(payloadRecord?.volumeTypes)) return payloadRecord.volumeTypes;
+  if (Array.isArray(payloadRecord?.content)) return payloadRecord.content;
+  return asArray(payload);
+}
+
+export function parseVolumeTypes(payload: unknown): ContrabassResourceOption[] {
+  return uniqueResources(
+    volumeTypeArray(payload)
+      .map(item => {
+        const record = asRecord(item);
+        const nested = asRecord(record?.volumeType);
+        const nestedAgain = asRecord(nested?.volumeType);
+        const id = firstNonEmptyString(
+          record?.id,
+          record?.volumeTypeId,
+          nested?.id,
+          nested?.volumeTypeId,
+          nestedAgain?.id,
+        );
+        if (!id) return undefined;
+
+        return {
+          id,
+          name: firstNonEmptyString(
+            record?.name,
+            record?.displayName,
+            record?.label,
+            record?.volumeTypeLabel,
+            record?.typeName,
+            record?.volumeTypeName,
+            nested?.name,
+            nested?.displayName,
+            nestedAgain?.name,
+          ) ?? id,
+        };
+      })
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  ).sort((left, right) => {
+    const normalizeName = (name: string) => (
+      name.replaceAll('*', '').replaceAll('_', '').trim().toLowerCase()
+    );
+    const leftIsDefault = normalizeName(left.name) === 'default';
+    const rightIsDefault = normalizeName(right.name) === 'default';
+    if (leftIsDefault !== rightIsDefault) return leftIsDefault ? -1 : 1;
+    return left.name.localeCompare(right.name, 'ko');
+  });
+}
+
 function storageBackendItems(payload: unknown): unknown[] {
   const data = asRecord(payload)?.data;
 
@@ -305,6 +362,22 @@ export class ContrabassResourceClient {
       },
     );
     return parseImages(payload);
+  }
+
+  async listVolumeTypes(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<ContrabassResourceOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/block-storage/volumes/volume-type?size=${PAGE_SIZE}&page=0`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+    );
+    return parseVolumeTypes(payload);
   }
 
   async listStorageBackends(

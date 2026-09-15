@@ -24,18 +24,29 @@ import {
 } from '../support/api-response.mts';
 
 const BOOTFACTORY_LOGIN_TIMEOUT = 30_000;
+const PRECONDITION_VOLUME_TYPE = {
+  id: '__PRECONDITION__',
+  name: '사전조건에서 생성한 볼륨 타입 사용',
+};
 
-function resourceChoiceLabels(resources) {
+function isDefaultVolumeType(resource) {
+  return resource.name.replaceAll('*', '').replaceAll('_', '').trim().toLowerCase() === 'default';
+}
+
+function resourceChoiceLabels(resources, showIds = false) {
   const nameCounts = resources.reduce((counts, resource) => {
     counts.set(resource.name, (counts.get(resource.name) ?? 0) + 1);
     return counts;
   }, new Map());
 
-  return resources.map(resource => (
-    nameCounts.get(resource.name) > 1
+  const maxNameWidth = Math.max(...resources.map(resource => resource.name.length));
+  return resources.map(resource => {
+    if (resource.id === PRECONDITION_VOLUME_TYPE.id) return resource.name;
+    if (showIds) return `${resource.name.padEnd(maxNameWidth)}  (${resource.id})`;
+    return nameCounts.get(resource.name) > 1
       ? `${resource.name} (${resource.id})`
-      : resource.name
-  ));
+      : resource.name;
+  });
 }
 
 function buildPendingEnvValues(selections) {
@@ -57,6 +68,15 @@ function buildPendingEnvValues(selections) {
 
   if (selections.image) {
     apply('TEST_IMAGE_NAME', selections.image.name);
+  }
+
+  if (selections.volumeType) {
+    apply(
+      'TEST_VOLUME_TYPE_NAME',
+      selections.volumeType.id === PRECONDITION_VOLUME_TYPE.id
+        ? ''
+        : selections.volumeType.name,
+    );
   }
 
   if (selections.storageProtocol) {
@@ -82,6 +102,9 @@ async function selectResource(
     displayEnvState,
     selections,
     envValues,
+    currentValue,
+    showIds = false,
+    notice,
   },
 ) {
   if (resources.length === 0) {
@@ -90,11 +113,11 @@ async function selectResource(
     );
   }
 
-  const labels = resourceChoiceLabels(resources);
+  const labels = resourceChoiceLabels(resources, showIds);
   const { pending } = buildPendingEnvValues(selections);
-  const currentValue = pending[envKey] ?? envValues[envKey] ?? '';
+  const resolvedCurrentValue = currentValue ?? pending[envKey] ?? envValues[envKey] ?? '';
   const currentResourceIndex = resources.findIndex(resource => (
-    resource.id === currentValue || resource.name === currentValue
+    resource.id === resolvedCurrentValue || resource.name === resolvedCurrentValue
   ));
   const defaultChoice = currentResourceIndex >= 0
     ? labels[currentResourceIndex]
@@ -109,6 +132,7 @@ async function selectResource(
         selections,
       );
       displayEnvState?.(nextPending, changedKeys);
+      if (notice) stdout.write(`\nℹ️ ${notice}\n`);
       printEnvPromptGuide('CONTRABASS', {
         quitAction: '취소',
       });
@@ -116,7 +140,9 @@ async function selectResource(
         index: stepIndex,
         total: CONTRABASS_API_ENV_TOTAL,
         key: stepLabel,
-        value: nextPending[envKey] ?? envValues[envKey] ?? '',
+        value: nextPending[envKey]
+          ?? (currentResourceIndex >= 0 ? resources[currentResourceIndex].name : envValues[envKey])
+          ?? '',
       });
     },
   });
@@ -281,6 +307,7 @@ export async function configureContrabassFromApi(
         if (project === BACK) continue providerLoop;
         selections.project = project;
         delete selections.image;
+        delete selections.volumeType;
         delete selections.storageProtocol;
 
         const images = await resourceClient.listImages(provider, project);
@@ -298,40 +325,78 @@ export async function configureContrabassFromApi(
           if (image === BACK) {
             delete selections.project;
             delete selections.image;
+            delete selections.volumeType;
             delete selections.storageProtocol;
             continue projectLoop;
           }
           selections.image = image;
+          delete selections.volumeType;
           delete selections.storageProtocol;
 
-          const storageBackendOptions = await resourceClient
-            .listStorageBackends(project);
+          const volumeTypes = [
+            ...await resourceClient.listVolumeTypes(provider, project),
+            PRECONDITION_VOLUME_TYPE,
+          ];
 
-          const selectedStorageProtocol = await selectResource(
-            input,
-            storageBackendOptions,
-            {
+          volumeTypeLoop: while (true) {
+            const configuredVolumeTypeName = env.values.TEST_VOLUME_TYPE_NAME?.trim();
+            const configuredVolumeType = !configuredVolumeTypeName
+              ? PRECONDITION_VOLUME_TYPE.id
+              : isDefaultVolumeType({ name: configuredVolumeTypeName })
+                ? volumeTypes.find(isDefaultVolumeType)?.id
+                : configuredVolumeTypeName;
+            const volumeType = await selectResource(input, volumeTypes, {
               stepIndex: 4,
-              stepLabel: '스토리지',
-              envKey: 'TEST_STORAGE_BACKEND_NAME',
+              stepLabel: '볼륨 타입',
+              envKey: 'TEST_VOLUME_TYPE_NAME',
               displayEnvState,
               selections,
               envValues: env.values,
-            },
-          );
-          if (selectedStorageProtocol === QUIT) return QUIT;
-          if (selectedStorageProtocol === BACK) {
-            delete selections.image;
+              currentValue: configuredVolumeType,
+              showIds: true,
+            });
+            if (volumeType === QUIT) return QUIT;
+            if (volumeType === BACK) {
+              delete selections.image;
+              delete selections.volumeType;
+              delete selections.storageProtocol;
+              continue imageLoop;
+            }
+            selections.volumeType = volumeType;
             delete selections.storageProtocol;
-            continue imageLoop;
-          }
 
-          return {
-            TEST_PROVIDER_NAME: provider.name,
-            TEST_PROJECT_NAME: project.name,
-            TEST_IMAGE_NAME: image.name,
-            TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
-          };
+            const storageBackendOptions = await resourceClient
+              .listStorageBackends(project);
+            const selectedStorageProtocol = await selectResource(
+              input,
+              storageBackendOptions,
+              {
+                stepIndex: 5,
+                stepLabel: '스토리지',
+                envKey: 'TEST_STORAGE_BACKEND_NAME',
+                displayEnvState,
+                selections,
+                envValues: env.values,
+                notice: '선택한 스토리지 백엔드는 새로 생성하는 볼륨 타입에만 적용됩니다.',
+              },
+            );
+            if (selectedStorageProtocol === QUIT) return QUIT;
+            if (selectedStorageProtocol === BACK) {
+              delete selections.volumeType;
+              delete selections.storageProtocol;
+              continue volumeTypeLoop;
+            }
+
+            return {
+              TEST_PROVIDER_NAME: provider.name,
+              TEST_PROJECT_NAME: project.name,
+              TEST_IMAGE_NAME: image.name,
+              TEST_VOLUME_TYPE_NAME: volumeType.id === PRECONDITION_VOLUME_TYPE.id
+                ? ''
+                : volumeType.name,
+              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
+            };
+          }
         }
       }
     }

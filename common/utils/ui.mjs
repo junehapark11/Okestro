@@ -99,7 +99,7 @@ export function printSelectMenu(
 
 export const CONTRABASS_ENV_TOTAL = 8;
 
-export const CONTRABASS_API_ENV_TOTAL = 4;
+export const CONTRABASS_API_ENV_TOTAL = 5;
 
 export function printContrabassEnvSetupGuide() {
   stdout.write(
