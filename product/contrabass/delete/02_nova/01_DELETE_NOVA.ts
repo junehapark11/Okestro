@@ -5,6 +5,7 @@ import {
   IDS_KEYS,
   removeIdsEnv,
   requireIdsEnv,
+  saveIdsEnv,
 } from '../../support/env';
 import { deleteListResource, switchProject } from '../../utils';
 
@@ -19,6 +20,16 @@ type NovaResource = {
 };
 
 const INSTANCE_RESOURCES: NovaResource[] = [
+  {
+    label: '배치 그룹 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.BATCH_INSTANCE_NAMES,
+  },
+  {
+    label: '스냅샷 복원 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.SNAPSHOT_INSTANCE_NAME,
+  },
   {
     label: 'DHCP 인스턴스',
     path: '/contrabass/compute/instance',
@@ -79,8 +90,8 @@ const REMAINING_RESOURCES: NovaResource[] = [
 export async function deleteNovaResources(page: Page): Promise<void> {
   const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   const resources = [
-    ...SNAPSHOT_RESOURCES,
     ...INSTANCE_RESOURCES,
+    ...SNAPSHOT_RESOURCES,
     ...REMAINING_RESOURCES,
   ];
   if (!resources.some(resource => getIdsEnv(resource.key) ?? resource.fallbackName?.())) {
@@ -90,16 +101,25 @@ export async function deleteNovaResources(page: Page): Promise<void> {
   await switchProject(page, projectName);
   const failures: string[] = [];
   for (const resource of resources) {
-    const name = getIdsEnv(resource.key) ?? resource.fallbackName?.();
-    if (!name) continue;
-    try {
-      await deleteListResource(page, resource.path, name);
-      removeIdsEnv(resource.key);
-      for (const stateKey of resource.stateKeys ?? []) removeIdsEnv(stateKey);
-    } catch (error) {
-      failures.push(
-        `${resource.label} "${name}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+    const rawName = getIdsEnv(resource.key) ?? resource.fallbackName?.();
+    if (!rawName) continue;
+    const names = rawName.split(',').map(name => name.trim()).filter(Boolean);
+    const remainingNames = [...names];
+    for (const name of names) {
+      try {
+        await deleteListResource(page, resource.path, name);
+        remainingNames.splice(remainingNames.indexOf(name), 1);
+        if (remainingNames.length > 0) {
+          saveIdsEnv(resource.key, remainingNames.join(','));
+        } else {
+          removeIdsEnv(resource.key);
+          for (const stateKey of resource.stateKeys ?? []) removeIdsEnv(stateKey);
+        }
+      } catch (error) {
+        failures.push(
+          `${resource.label} "${name}": ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   }
 
