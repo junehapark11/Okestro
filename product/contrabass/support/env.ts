@@ -39,6 +39,7 @@ export const TEST_ENV = {
   guestUsername: process.env.TEST_GUEST_USERNAME?.trim() || undefined,
   guestPassword: process.env.TEST_GUEST_PASSWORD || undefined,
   storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
+  liveBlockMigration: process.env.TEST_LIVE_BLOCK_MIGRATION?.trim().toLowerCase(),
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
 

@@ -1,6 +1,6 @@
 import { test } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
-import { verifyInstancePowerControls } from './10_INT_CON_029';
+import { verifyInstancePowerControls } from './11_INT_CON_029';
 
 const TC_TITLE = 'INT_CON_029 | 인스턴스 종료·시작·Soft/Hard Reboot 검증';
 

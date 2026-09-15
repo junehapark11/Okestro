@@ -97,7 +97,7 @@ export function printSelectMenu(
   stdout.write('\n');
 }
 
-export const CONTRABASS_ENV_TOTAL = 8;
+export const CONTRABASS_ENV_TOTAL = 10;
 
 export const CONTRABASS_API_ENV_TOTAL = 5;
 
@@ -149,6 +149,12 @@ export function printEnvPromptItem({
   if (key === 'BF_EMAIL_CODE') {
     stdout.write(
       `\n   ⏳${color.dim}이메일 확인 코드가 있으면 입력하고, 없으면 Enter로 건너뛰세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'TEST_LIVE_BLOCK_MIGRATION') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}로컬 스토리지는 true, 공유 스토리지는 false로 설정하세요.${color.reset}\n`,
     );
   }
 }

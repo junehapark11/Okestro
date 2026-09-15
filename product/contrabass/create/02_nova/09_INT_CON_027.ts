@@ -11,6 +11,7 @@ import {
   CONTRABASS_MENU,
   clickListCreate,
   clickListRefresh,
+  countEnabledUpComputeHosts,
   createNovaInstance,
   fillPlaceholder,
   findTableRow,
@@ -45,40 +46,6 @@ async function selectPlacementPolicy(root: Page | Locator): Promise<void> {
   await selectByLabel(root, /배치 방식|배치 정책|정책/, POLICY);
   const selected = page.locator('.ant-select-selection-item').filter({ hasText: POLICY }).first();
   await expect(selected).toBeVisible({ timeout: 10_000 });
-}
-
-function isEnabledUpHost(rowText: string): boolean {
-  const text = rowText.replace(/\s+/g, ' ');
-  if (/disabled/i.test(text) || /\bdown\b/i.test(text)) return false;
-  return /\benabled\b/i.test(text) && /\bup\b/i.test(text);
-}
-
-async function countEnabledUpComputeHosts(page: Page, testInfo: TestInfo): Promise<number> {
-  await openContrabassMenuList(page, CONTRABASS_MENU.host);
-  const computeTab = page.getByRole('tab', { name: /^컴퓨트$|^Compute$/ }).first();
-  await expect(computeTab).toBeVisible({ timeout: 15_000 });
-  await computeTab.click();
-  await waitForContrabassListReady(page);
-
-  let total = 0;
-  for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
-    const rows = page.locator('tbody tr');
-    const count = await rows.count();
-    for (let index = 0; index < count; index += 1) {
-      const text = (await rows.nth(index).innerText()).trim();
-      if (!text || /데이터 없음|no data/i.test(text)) continue;
-      if (isEnabledUpHost(text)) total += 1;
-    }
-    const next = page.locator('.ant-pagination-next:not(.ant-pagination-disabled)').first();
-    if (!(await next.isVisible().catch(() => false))) break;
-    await next.click();
-    await waitForContrabassListReady(page);
-  }
-  if (total < 1) {
-    throw new Error('[관리 > 호스트 > 컴퓨트]에서 Enabled 이면서 Up인 호스트가 없습니다.');
-  }
-  await captureStep(page, testInfo, 'INT_CON_027-available-hosts');
-  return total;
 }
 
 async function createPlacementGroupInstance(
@@ -207,7 +174,11 @@ export async function createAntiAffinityServerGroup(
   await expect(groupRow).toContainText(POLICY);
   await captureStep(page, testInfo, 'INT_CON_027-group');
 
-  const hostCount = await countEnabledUpComputeHosts(page, testInfo);
+  const hostCount = await countEnabledUpComputeHosts(page);
+  if (hostCount < 1) {
+    throw new Error('[관리 > 호스트 > 컴퓨트]에서 Enabled 이면서 Up인 호스트가 없습니다.');
+  }
+  await captureStep(page, testInfo, 'INT_CON_027-available-hosts');
   const stamp = generateResourceName('batch');
   const names = Array.from({ length: hostCount }, (_, index) => `${stamp}-${index + 1}`);
   const overflowName = `${stamp}-${hostCount + 1}`;

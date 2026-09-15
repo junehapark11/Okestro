@@ -40,16 +40,20 @@ export function createEnvironmentManager(rootDir) {
   const continueTestConfigLabel = '현재 설정으로 테스트 계속';
   const verificationEnvConfigLabel = '검증 환경 설정';
   const testEnvConfigLabel = '테스트 환경 설정';
+  const apiEnvConfigLabel = 'API 목록에서 설정';
+  const manualEnvConfigLabel = '직접 입력';
   const contrabassVerificationEnvKeys = [
     'TEST_PROVIDER_NAME',
     'TEST_PROJECT_NAME',
     'TEST_IMAGE_NAME',
+    'TEST_VOLUME_TYPE_NAME',
     'TEST_STORAGE_BACKEND_NAME',
   ];
   const contrabassTestEnvKeys = [
     'TEST_GUEST_USERNAME',
     'TEST_GUEST_PASSWORD',
     'TEST_RESOURCE_PREFIX',
+    'TEST_LIVE_BLOCK_MIGRATION',
     'TEST_SSL_CERT_PATH',
   ];
   const contrabassEnvGroups = [
@@ -191,9 +195,12 @@ export function createEnvironmentManager(rootDir) {
         const valueColor = changedKeys.has(key)
           ? color.green
           : color.magenta;
+        const displayValue = key === 'TEST_VOLUME_TYPE_NAME' && value === ''
+          ? '(사전조건에서 생성한 볼륨 타입 사용)'
+          : value;
 
         stdout.write(
-          `   • ${key.padEnd(keyWidth)} : ${valueColor}${value}${color.reset}\n`,
+          `   • ${key.padEnd(keyWidth)} : ${valueColor}${displayValue}${color.reset}\n`,
         );
       }
     }
@@ -458,9 +465,23 @@ export function createEnvironmentManager(rootDir) {
         continue;
       }
 
+      if (
+        key === 'TEST_LIVE_BLOCK_MIGRATION'
+        && answer !== ''
+        && !/^(true|false)$/i.test(answer)
+      ) {
+        stdout.write(
+          `\n${color.red}❌ TEST_LIVE_BLOCK_MIGRATION은 true 또는 false만 입력할 수 있습니다.${color.reset}\n\n`,
+        );
+        await input.question('계속하려면 Enter를 누르세요...');
+        continue;
+      }
+
       updates[key] = answer === ''
         ? value
-        : answer;
+        : key === 'TEST_LIVE_BLOCK_MIGRATION'
+          ? command
+          : answer;
       index += 1;
     }
 
@@ -582,19 +603,70 @@ export function createEnvironmentManager(rootDir) {
 
       let updates;
       if (action === verificationEnvConfigLabel) {
-        try {
-          updates = await configureFromApi(
-            input,
-            env,
-            displayEnvState,
-          );
-        } catch (error) {
+        const verificationAction = await select(
+          input,
+          [
+            apiEnvConfigLabel,
+            manualEnvConfigLabel,
+            keepEnvConfigLabel,
+          ],
+          {
+            backLabel: '이전 메뉴로 돌아가기',
+            redraw: () => {
+              displayEnvState();
+              stdout.write(`\n▶ ${verificationEnvConfigLabel}\n`);
+            },
+          },
+        );
+
+        if (
+          verificationAction === BACK
+          || verificationAction === keepEnvConfigLabel
+        ) {
+          showSelectionMenu = true;
           redraw?.();
-          stdout.write(
-            `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
-          );
-          await input.question('계속하려면 Enter를 누르세요...');
           continue;
+        }
+
+        if (verificationAction === apiEnvConfigLabel) {
+          try {
+            updates = await configureFromApi(
+              input,
+              env,
+              displayEnvState,
+            );
+          } catch (error) {
+            redraw?.();
+            stdout.write(
+              `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
+            );
+            await input.question('계속하려면 Enter를 누르세요...');
+            continue;
+          }
+        } else {
+          const verificationValues = Object.fromEntries(
+            contrabassVerificationEnvKeys.map(key => [
+              key,
+              sectionValues[key] ?? '',
+            ]),
+          );
+          updates = await promptEnvUpdates(
+            input,
+            verificationValues,
+            `${promptLabel} 검증`,
+            (currentValues, changedKeys) => {
+              redraw?.();
+              displayEnvSection(
+                contextLabel,
+                {
+                  ...sectionValues,
+                  ...currentValues,
+                },
+                changedKeys,
+                sectionNames,
+              );
+            },
+          );
         }
       } else {
         const valuesToPrompt = (

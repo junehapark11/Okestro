@@ -1158,6 +1158,92 @@ export async function findInstanceRow(
   return findTableRow(page, instanceName);
 }
 
+/** 관리 화면에서 Enabled 및 Up 상태인 컴퓨트 호스트 수를 센다. */
+export async function countEnabledUpComputeHosts(page: Page): Promise<number> {
+  await openContrabassMenuList(page, CONTRABASS_MENU.host);
+  const computeTab = page.getByRole('tab', { name: /^컴퓨트$|^Compute$/ }).first();
+  await expect(computeTab).toBeVisible({ timeout: 15_000 });
+  await computeTab.click();
+  await waitForContrabassListReady(page);
+
+  let total = 0;
+  for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+    const rows = page.locator('tbody tr');
+    const count = await rows.count();
+    for (let index = 0; index < count; index += 1) {
+      const text = (await rows.nth(index).innerText()).replace(/\s+/g, ' ').trim();
+      if (!text || /데이터 없음|no data/i.test(text)) continue;
+      if (/disabled/i.test(text) || /\bdown\b/i.test(text)) continue;
+      if (/\benabled\b/i.test(text) && /\bup\b/i.test(text)) total += 1;
+    }
+
+    const next = page.locator('.ant-pagination-next:not(.ant-pagination-disabled)').first();
+    if (!(await next.isVisible().catch(() => false))) break;
+    await next.click();
+    await waitForContrabassListReady(page);
+  }
+  return total;
+}
+
+/** 인스턴스 목록 행에서 헤더 이름을 기준으로 호스트 값을 읽는다. */
+export async function readInstanceHost(page: Page, row: Locator): Promise<string> {
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  const table = page.locator('table').filter({ has: row }).first();
+  await expect(table).toBeVisible({ timeout: 20_000 });
+  const headers = (await table.locator('thead th').allInnerTexts())
+    .map(header => header.replace(/\s+/g, ' ').trim());
+  const hostColumnIndex = headers.findIndex(header => /^호스트$|^Host$/i.test(header));
+  if (hostColumnIndex < 0) {
+    throw new Error(`인스턴스 목록에서 호스트 열을 찾지 못했습니다: ${headers.join(' | ')}`);
+  }
+  const host = (await row.locator('td').nth(hostColumnIndex).innerText())
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!host || host === '-') {
+    throw new Error('인스턴스의 호스트 정보가 비어 있습니다.');
+  }
+  return host;
+}
+
+/** 마이그레이션 후 ACTIVE/RUNNING 상태와 호스트 변경을 함께 기다린다. */
+export async function waitForInstanceHostChange(
+  page: Page,
+  instanceName: string,
+  previousHost: string,
+  timeout = 10 * 60_000,
+): Promise<{ host: string; row: Locator }> {
+  if (!new URL(page.url()).pathname.startsWith('/contrabass/compute/instance')) {
+    await openInstanceListByMenu(page);
+  }
+
+  let changedHost = '';
+  await expect.poll(async () => {
+    await refreshContrabassMenuList(page);
+    const row = await optionalRow(page, instanceName);
+    if (!row) return false;
+    const rowText = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+      throw new Error(`${instanceName} entered an error state: ${rowText}`);
+    }
+    if (!/ACTIVE|활성/i.test(rowText) || !/RUNNING|실행|가동/i.test(rowText)) {
+      return false;
+    }
+    const host = await readInstanceHost(page, row);
+    if (host === previousHost) return false;
+    changedHost = host;
+    return true;
+  }, {
+    timeout,
+    intervals: [30_000],
+    message: `${instanceName}의 호스트가 ${previousHost}에서 변경되지 않았습니다.`,
+  }).toBe(true);
+
+  return {
+    host: changedHost,
+    row: await findTableRow(page, instanceName),
+  };
+}
+
 export async function waitForInstanceStatus(
   page: Page,
   instanceName: string,
