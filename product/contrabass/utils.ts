@@ -184,6 +184,11 @@ export const CONTRABASS_MENU = {
     item: '볼륨 그룹 타입',
     pathPrefix: '/contrabass/initialization/volume-group-type',
   },
+  volume: {
+    group: '스토리지',
+    item: '볼륨',
+    pathPrefix: '/contrabass/storage/volume',
+  },
   volumeType: {
     group: '스토리지',
     item: '볼륨 타입',
