@@ -1150,12 +1150,98 @@ export async function openInstanceListByMenu(page: Page): Promise<void> {
   await openContrabassMenuList(page, CONTRABASS_MENU.instance);
 }
 
+/** 왼쪽 메뉴를 이용해 CONTRABASS 대시보드로 이동한다. */
+export async function openContrabassDashboardByMenu(page: Page): Promise<void> {
+  const pathname = new URL(page.url()).pathname.replace(/\/$/, '');
+  if (pathname !== '/contrabass/dashboard') {
+    await clickMenuItem(page, '대시보드');
+  }
+  await waitForContrabassReady(page);
+  await expect(page.getByText(/가상\s*자원\s*개요|Virtual\s*Resource/i).first())
+    .toBeVisible({ timeout: 60_000 });
+}
+
 export async function findInstanceRow(
   page: Page,
   instanceName: string,
 ): Promise<Locator> {
   await openInstanceListByMenu(page);
   return findTableRow(page, instanceName);
+}
+
+/** 인스턴스 상세로 진입한 뒤 표시 문구를 기준으로 탭을 연다. */
+export async function openInstanceDetailTab(
+  page: Page,
+  instanceName: string,
+  tabName: string | RegExp,
+): Promise<void> {
+  const row = await findInstanceRow(page, instanceName);
+  const link = row.getByRole('link', { name: instanceName, exact: true }).first();
+  await expect(link).toBeVisible({ timeout: 20_000 });
+  await link.click();
+
+  const roleTab = page.getByRole('tab', { name: tabName }).first();
+  const textTab = page.getByText(tabName, { exact: true }).filter({ visible: true }).first();
+  const tab = await roleTab.isVisible().catch(() => false) ? roleTab : textTab;
+  await expect(tab).toBeVisible({ timeout: 30_000 });
+  await tab.click();
+  await waitForContrabassListReady(page).catch(() => undefined);
+}
+
+async function clickMetricRefresh(page: Page): Promise<void> {
+  const semanticRefresh = page
+    .getByRole('button', { name: /refresh.*기준|기준.*refresh|기준/i })
+    .filter({ visible: true })
+    .first();
+  const textRefresh = page
+    .locator('button')
+    .filter({ hasText: /기준/ })
+    .filter({ has: page.getByText('refresh', { exact: true }) })
+    .filter({ visible: true })
+    .first();
+  const refresh = await semanticRefresh.isVisible().catch(() => false)
+    ? semanticRefresh
+    : textRefresh;
+
+  await expect(refresh).toBeVisible({ timeout: 30_000 });
+  await expect(refresh).toBeEnabled({ timeout: 60_000 });
+  await refresh.click();
+  await expect(refresh).toBeEnabled({ timeout: 60_000 });
+  await expect.poll(async () => page.locator('.ant-card-loading:visible').count(), {
+    timeout: 60_000,
+    intervals: [250, 500, 1_000],
+    message: '인스턴스 모니터링 지표 새로고침이 완료되어야 합니다.',
+  }).toBe(0);
+}
+
+/** 인스턴스 모니터링 화면의 기준 시각 옆 새로고침 버튼을 실제 클릭한다. */
+export async function refreshInstanceMonitoring(page: Page): Promise<void> {
+  await clickMetricRefresh(page);
+}
+
+/** 대시보드의 기준 시각 옆 새로고침 버튼을 실제 클릭한다. */
+export async function refreshContrabassDashboard(page: Page): Promise<void> {
+  await clickMetricRefresh(page);
+}
+
+/** 인스턴스 작업 메뉴의 전원 동작을 실행하고 목표 상태까지 기다린다. */
+export async function performInstancePowerAction(
+  page: Page,
+  instanceName: string,
+  action: RegExp,
+  responsePath: RegExp,
+  expectedStatus: RegExp,
+): Promise<void> {
+  const row = await findInstanceRow(page, instanceName);
+  await openRowAction(page, row, action);
+  const responsePromise = page.waitForResponse(response => (
+    ['POST', 'PUT'].includes(response.request().method())
+    && responsePath.test(response.url())
+    && response.status() !== 401
+  ), { timeout: 45_000 });
+  await confirmVisibleModal(page);
+  await assertContrabassResponse(await responsePromise, `${instanceName} ${action}`);
+  await waitForInstanceStatus(page, instanceName, expectedStatus, 5 * 60_000);
 }
 
 /** 관리 화면에서 Enabled 및 Up 상태인 컴퓨트 호스트 수를 센다. */
