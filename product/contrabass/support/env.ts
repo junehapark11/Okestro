@@ -75,6 +75,13 @@ export const IDS_KEYS = {
   VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
   UPLOADED_IMAGE_NAME: 'PW_UPLOADED_IMAGE_NAME',
   ACTIVE_IMAGE_NAME: 'PW_ACTIVE_IMAGE_NAME',
+
+  OCTAVIA_INSTANCE1_NAME: 'PW_OCTAVIA_INSTANCE1_NAME',
+  OCTAVIA_INSTANCE2_NAME: 'PW_OCTAVIA_INSTANCE2_NAME',
+  OCTAVIA_INSTANCE3_NAME: 'PW_OCTAVIA_INSTANCE3_NAME',
+  OCTAVIA_LB_NAME: 'PW_OCTAVIA_LB_NAME',
+  OCTAVIA_LB_VIP: 'PW_OCTAVIA_LB_VIP',
+  OCTAVIA_THRESHOLD_LB_NAME: 'PW_OCTAVIA_THRESHOLD_LB_NAME',
 } as const;
 
 const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');
@@ -214,4 +221,15 @@ export function requireIdsEnv(key: string): string {
 /** 업로드 이미지가 선택된 경우 우선 사용하고, 없으면 환경설정 이미지를 사용한다. */
 export function selectedImageName(): string {
   return getIdsEnv(IDS_KEYS.ACTIVE_IMAGE_NAME)?.trim() || TEST_ENV.imageName;
+}
+
+/** 옥타비아 인스턴스가 쓸 이미지. 런처에서 고른 활성 이미지, 없으면 TEST_IMAGE_NAME. */
+export function requireMetadataImageName(): string {
+  const name = selectedImageName().trim();
+  if (!name) {
+    throw new Error(
+      '[ids.env] 인스턴스에 쓸 이미지가 없습니다. 사전조건에서 이미지를 고르거나 TEST_IMAGE_NAME을 설정하세요.',
+    );
+  }
+  return name;
 }
