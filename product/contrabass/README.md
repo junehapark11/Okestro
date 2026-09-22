@@ -1,0 +1,69 @@
+# Contrabass UI 테스트
+
+Contrabass는 `fixtures.ts`에서 저장된 인증으로 진입하고 프로젝트를 전환합니다. 각 TC는 preconditions와 동일하게 `번호_TC.spec.ts` + `번호_TC.ts`로 나누며, spec은 제품 fixture의 `test`와 `runStep('TC번호 | TC이름', ...)`을 사용합니다. 동작 함수는 검증이 끝난 화면을 `captureStep`으로 저장합니다.
+
+## Cinder 실행
+
+1. `.env`의 접속 정보와 `TEST_PROJECT_NAME`을 설정하고 `npm run test:contrabass:preconditions`를 실행합니다.
+2. `npm test` → `contrabass` → `이미지 업로드`로 `INT_CON_004`를 실행합니다. 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다.
+3. `npm test` → `contrabass` → `생성` → `03_cinder`, 또는 아래 생성 명령을 실행합니다.
+4. 삭제는 `03_cinder`를 먼저 실행한 뒤 `01_preconditions`를 실행합니다. Cinder 생성과 삭제를 동시에 실행하지 않습니다.
+
+```bash
+npm run test:contrabass:cinder:list
+npm run test:contrabass:cinder
+npm run test:contrabass:cinder:delete:list
+npm run test:contrabass:cinder:delete
+```
+
+생성·삭제 명령은 `contrabass-chromium`, `--workers=1`로 파일 번호 순서대로 실행합니다. 공유 자원을 사용하는 TC가 있으므로 병렬 실행하거나 재시도를 켜지 않습니다. 단일 TC는 `npm run test:contrabass:scenario -- product/contrabass/create/03_cinder/03_INT_CON_039.spec.ts`처럼 실행합니다.
+
+## 사전조건 데이터
+
+원본 `playwright-project`의 manifest, 환경별 자원명, 이미지는 가져오지 않습니다. `.playwright/contrabass/ids.env`에서 현재 프로젝트가 생성한 이름을 읽으며 필수 값이 없으면 누락된 키와 함께 실패합니다.
+
+| 자원 | 사전조건 TC | ids.env 키 |
+| --- | --- | --- |
+| 프로젝트 | INT_CON_001 | `PW_PROJECT_NAME` |
+| 볼륨 그룹 | INT_CON_037 | `PW_VOLUME_GROUP_NAME` |
+| 업로드한 이미지 | INT_CON_004 | `PW_UPLOADED_IMAGE_NAME` |
+| 인스턴스 유형 | INT_CON_005 | `PW_FLAVOR_NAME` |
+| DHCP 네트워크 | INT_CON_006 | `PW_DHCP_NETWORK_NAME` |
+| 확장 TC의 STATIC 네트워크·서브넷·포트 | INT_CON_006 | `PW_STATIC_NETWORK_NAME`, `PW_STATIC_SUBNET_NAME`, `PW_STATIC_PORT_NAME` |
+
+이미지를 사용하는 Cinder TC는 업로드한 이미지를 필수로 사용합니다. `TEST_IMAGE_NAME`이나 `PW_ACTIVE_IMAGE_NAME`으로 대체하지 않습니다. 키페어를 사용하는 SSH 검증은 원본 Cinder 범위에 없어 추가하지 않았습니다.
+
+041·039·017·059는 자원 생성 전에 선택한 프로젝트의 이미지 API 응답에서 업로드 이미지의 존재 여부와 ACTIVE 상태를 확인합니다. `ids.env`에 이름만 남고 실제 이미지가 삭제되었다면 검색 시간 초과 대신 사전조건 오류로 중단합니다. 이 경우 `INT_CON_004`로 이미지를 다시 업로드해 기록을 갱신한 뒤 실행합니다.
+
+## 이관한 TC
+
+| 생성 파일 | 검증 내용 | 의존 관계 |
+| --- | --- | --- |
+| `01_INT_CON_041` | Cinder 전용 볼륨 타입과 QoS 생성, read/write IOPS 메타데이터 연결, 인스턴스 2대 생성 | 사전조건 볼륨 그룹·이미지·인스턴스 유형·DHCP 네트워크 |
+| `02_INT_CON_038` | Multiattach 볼륨 타입 생성·메타데이터 추가 후 041 인스턴스 2대에 동일 볼륨 연결 | 041에서 생성한 인스턴스 2대 재사용 |
+| `03_INT_CON_039` | 인스턴스 1대에 데이터 볼륨 2개 연결 및 용량 검증 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, 041의 Cinder 볼륨 타입 |
+| `04_INT_CON_040` | 루트 볼륨 스냅샷으로 인스턴스 복원 및 RUNNING 확인 | 039의 원본 인스턴스 재사용 |
+| `05_INT_CON_017` | 부팅 볼륨으로 인스턴스 생성, 사전조건 STATIC 포트·설정 드라이브 사용, 연결 상태에서 용량 확장 | 사전조건 이미지·인스턴스 유형·STATIC 네트워크·서브넷·포트, 041의 Cinder 볼륨 타입 |
+| `06_INT_CON_058` | 빈 볼륨 스냅샷 및 스냅샷 기반 볼륨 복원 | 사전조건 프로젝트, 041의 Cinder 볼륨 타입 |
+| `07_INT_CON_059` | 이미지 기반 볼륨 → QCOW2 이미지 → 인스턴스 생성 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, 041의 Cinder 볼륨 타입 |
+
+원본 TC ID는 그대로 보존합니다. 017·058·059의 보고서 ID는 `INT-CON-...`이며 파일 이름에는 기존 preconditions의 `INT_CON_...` 양식을 사용합니다. Cinder 전용 볼륨 타입은 041에서 생성하며, 볼륨 그룹은 `01_preconditions`의 037을 사용합니다.
+
+삭제 순서는 059 → 058 → 017 → 040 → 039 → 038 → 041입니다. 복원 인스턴스·볼륨, 스냅샷, 원본 자원을 의존 순서대로 정리하고, 마지막에 QoS를 분리·삭제합니다. 사전조건 자원은 해당 삭제 시나리오가 정리합니다.
+
+## 설정·재실행·증적
+
+용량과 IOPS는 원본 TC의 입력값을 따릅니다. 초기 부팅 볼륨은 10GiB, 다중 연결·확장 볼륨은 20GiB, 독립 볼륨은 12GiB, IOPS는 100입니다. 가용성 존은 UI에서 사용 가능한 첫 번째 값을 선택합니다.
+
+preconditions와 동일한 `generateResourceName(type)`을 사용해 `접두사-종류-YYMMDDHHMMSS` 형식으로 이름을 생성합니다(예: `sj-qos-260910132428`, `sj-inst-multi1-260910132428`). 별도 난수나 Cinder 전용 이름 생성기는 사용하지 않습니다. 생성 전에 30자 제한을 확인하며, 접두사를 포함해 초과하면 설정 오류로 중단합니다.
+
+생성이 확인된 이름을 `PW_CINDER_*_NAME` 키에 저장합니다. 저장된 이름이 있으면 덮어쓰지 않고 삭제 시 기존 이름을 그대로 사용합니다. 삭제 실패 시 이름을 유지하고, 삭제에 성공했거나 자원이 존재하지 않는 이름만 제거합니다.
+
+TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder/{TC 파일 이름에서 번호를 제거한 값}/`에 저장합니다. 실패 화면·trace는 제품 fixture와 Playwright 설정을 사용합니다.
+
+## 공통 구현
+
+- `support/cinder.ts`: 원본 Page Object의 Cinder 화면 동작을 현재 프로젝트의 목록·검색·상태 대기·생성 유틸과 조합합니다. 인스턴스 생성 단계와 볼륨 생성 폼을 재사용합니다. 확장·포트 지정·설정 드라이브 locator는 원본 Page Object 및 locator dictionary를 기준으로 옮겼습니다.
+- `support/cinder-data.ts`: 사전조건 조회, 설정 검증, 고유 자원명 생성·기록, 덮어쓰기 방지 및 삭제 의존성 처리를 제공합니다.
+- `delete/03_cinder/cleanup.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 삭제합니다.
+- `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.

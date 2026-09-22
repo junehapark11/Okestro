@@ -11,14 +11,17 @@ import {
   saveIdsEnv,
 } from '../../support/env';
 import {
+  CONTRABASS_MENU,
+  clickListCreate,
   connectSubnetToRouter,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   pageCreateSurface,
   submitCreateForm,
   switchProject,
-  waitForContrabassReady,
+  waitForContrabassListReady,
+  waitForCreateSurface,
 } from '../../utils';
 
 export async function createRouterWithInterfaces(
@@ -28,16 +31,21 @@ export async function createRouterWithInterfaces(
   const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   await switchProject(page, targetProject);
   const routerName = generateResourceName('rt');
-  await page.goto('/contrabass/network/router/create', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page, targetProject);
-  await fillPlaceholder(page, /이름을 입력해 주세요|이름/, routerName);
+  await openContrabassMenuList(page, CONTRABASS_MENU.router, targetProject);
+  await clickListCreate(page);
+  const surface = await waitForCreateSurface(page, /라우터 생성|Create Router/i);
+  await fillPlaceholder(surface, /이름을 입력해 주세요|이름/, routerName);
   await submitCreateForm(
     page,
     pageCreateSurface(page),
     (url, method) => method === 'POST' && /\/network\/routers(?:\?|$)/.test(url),
     `라우터 ${routerName} 생성`,
   );
-  await openContrabassList(page, '/contrabass/network/router', targetProject);
+  await page.waitForURL(
+    url => url.pathname.replace(/\/$/, '') === CONTRABASS_MENU.router.pathPrefix,
+    { timeout: 25_000 },
+  );
+  await waitForContrabassListReady(page);
   await findTableRow(page, routerName);
   saveIdsEnv(IDS_KEYS.ROUTER_NAME, routerName);
   await connectSubnetToRouter(

@@ -12,22 +12,27 @@ import {
 import {
   basename,
   dirname,
-  resolve,
 } from 'node:path';
 
 import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
+import {
+  contrabassLogContextFromTestFile,
+  end_log,
+  init_log,
+} from '../../common/utils/log';
 import {
   reportArtifactPath,
   saveScenarioVideo,
   takeScreenshot,
 } from '../../common/utils/screenshot';
-import { openStoredContrabassSession } from './support/auth';
+import { CONTRABASS_AUTH_STATE_PATH, openStoredContrabassSession } from './support/auth';
 import { TEST_ENV } from './support/env';
 import { switchProject } from './utils';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
   allowStartScreenReset: boolean;
+  contrabassLog: Awaited<ReturnType<typeof init_log>> | undefined;
   scenarioLifecycle: void;
 };
 
@@ -37,11 +42,6 @@ type BrowserCloseState = {
 };
 
 const browserCloseStates = new WeakMap<Page, BrowserCloseState>();
-const CONTRABASS_AUTH_STATE_PATH = resolve(
-  '.playwright',
-  'auth',
-  'contrabass.json',
-);
 
 function beginBrowserCloseMonitoring(page: Page): void {
   const state: BrowserCloseState = { active: true };
@@ -70,6 +70,31 @@ function scenarioId(testInfo: TestInfo): string {
 
 export const test = base.extend<ContrabassFixtures>({
   allowStartScreenReset: [true, { option: true }],
+
+  /*
+   * run.mjs 실행 시에는 PW_LOG_FILE로 중복을 막고,
+   * npx playwright test 직접 실행 시 Contrabass 로그 fallback을 제공합니다.
+   */
+  contrabassLog: [
+    async ({}, use, testInfo) => {
+      const context = contrabassLogContextFromTestFile(
+        testInfo.file,
+      );
+
+      if (!context) {
+        await use(undefined);
+        return;
+      }
+
+      const handle = await init_log(context);
+
+      await use(handle);
+      await end_log(handle);
+    },
+    {
+      auto: true,
+    },
+  ],
 
   page: [
     async ({ page, allowStartScreenReset }, use, testInfo) => {

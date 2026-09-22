@@ -15,9 +15,10 @@ import {
 } from '../../support/env';
 import {
   clickListCreate,
+  CONTRABASS_MENU,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   submitCreateForm,
   switchProject,
   waitForCreateSurface,
@@ -36,7 +37,7 @@ export async function createVolumeType(
   const volumeTypeName = generateResourceName('vt');
   const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   await switchProject(page, targetProject);
-  await openContrabassList(page, '/contrabass/storage/volume-type', targetProject);
+  await openContrabassMenuList(page, CONTRABASS_MENU.volumeType, targetProject);
   await clickListCreate(page);
   const modal = await waitForCreateSurface(page, /볼륨 타입 생성|Create Volume Type/);
   await fillPlaceholder(modal, /이름/, volumeTypeName);
@@ -88,7 +89,6 @@ export async function createVolumeType(
     (url, method) => method === 'POST' && /\/block-storage\/volumes\/volume-type(?:\?|$)/.test(url),
     '볼륨 타입 생성',
   );
-  await openContrabassList(page, '/contrabass/storage/volume-type', targetProject);
   const tableRow = await findTableRow(page, volumeTypeName);
   await expect(tableRow).toContainText(selectedBackend);
   saveIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME, volumeTypeName);

@@ -103,10 +103,13 @@ export async function expectTableNameCount(
   const range = isRange
     ? countOrStatus
     : undefined;
-  const resolvedStatus =
+  const resolvedStatus: string | RegExp | undefined =
     typeof countOrStatus === 'number' || isRange
       ? status
-      : countOrStatus;
+      : typeof countOrStatus === 'string'
+        || countOrStatus instanceof RegExp
+        ? countOrStatus
+        : undefined;
 
   const namespace = getNamespace();
   let rows = namespaceTableRows(
@@ -155,6 +158,10 @@ export async function expectTableNameCount(
     }).toPass({
       timeout: UI_TIMEOUT,
     });
+    return;
+  }
+
+  if (count === undefined) {
     return;
   }
 
@@ -673,15 +680,43 @@ function terminalContains(
     : match.test(text);
 }
 
-/* 파드 터미널에서 명령을 실행합니다. expectText가 있으면 해당 출력까지 기다립니다.
- * retryUntil을 주면 그 출력이 보일 때까지 같은 명령을 다시 입력합니다.
- * retryUntil을 생략하면 기존과 동일합니다. */
+/* 터미널 출력에 기대 문자열이 나타날 때까지 폴링합니다. */
+async function waitForTerminalOutput(
+  page: Page,
+  match: string | RegExp,
+  timeout = 180_000,
+) {
+  const rows = page
+    .locator('.xterm-rows')
+    .first();
+  const deadline = Date.now() + timeout;
+
+  while (Date.now() < deadline) {
+    const output = await rows.innerText();
+
+    if (terminalContains(output, match)) {
+      return;
+    }
+
+    await page.waitForTimeout(500);
+  }
+
+  throw new Error(
+    `파드 터미널에서 기대 출력을 찾지 못했습니다 (기대: ${String(match)})`,
+  );
+}
+
+/* 파드 터미널에서 명령을 실행합니다.
+ * expectText 또는 retryUntil이 있으면 해당 출력이 보일 때까지 기다립니다.
+ * retry: true(기본)이면 출력이 없을 때 같은 명령을 재입력합니다.
+ * retry: false이면 1회만 실행하고 출력만 폴링합니다. (stress-ng 등 장시간 명령용) */
 export async function runPodTerminalCommand(
   page: Page,
   command: string,
   expectText?: string | RegExp,
   options?: {
     retryUntil?: string | RegExp;
+    retry?: boolean;
     timeout?: number;
   },
 ) {
@@ -698,21 +733,28 @@ export async function runPodTerminalCommand(
     await page.keyboard.press('Enter');
   };
 
-  if (!options?.retryUntil) {
+  const waitCondition =
+    options?.retryUntil ?? expectText;
+  const shouldRetry = options?.retry ?? true;
+  const timeout = options?.timeout ?? 180_000;
+
+  if (!waitCondition) {
     await sendCommand();
-
-    if (expectText) {
-      await expect(rows).toContainText(expectText, {
-        timeout: UI_TIMEOUT,
-      });
-      return;
-    }
-
     await waitForTerminalIdle(page);
     return;
   }
 
-  const deadline = Date.now() + (options.timeout ?? 180_000);
+  if (!shouldRetry) {
+    await sendCommand();
+    await waitForTerminalOutput(
+      page,
+      waitCondition,
+      timeout,
+    );
+    return;
+  }
+
+  const deadline = Date.now() + timeout;
 
   while (Date.now() < deadline) {
     await sendCommand();
@@ -720,8 +762,12 @@ export async function runPodTerminalCommand(
 
     const output = await rows.innerText();
 
-    if (terminalContains(output, options.retryUntil)) {
-      if (expectText) {
+    if (terminalContains(output, waitCondition)) {
+      if (
+        expectText &&
+        options?.retryUntil &&
+        expectText !== options.retryUntil
+      ) {
         await expect(rows).toContainText(expectText, {
           timeout: UI_TIMEOUT,
         });
@@ -732,7 +778,7 @@ export async function runPodTerminalCommand(
   }
 
   throw new Error(
-    `파드 터미널에서 접속이 준비될 때까지 명령을 재시도하지 못했습니다: ${command}`,
+    `파드 터미널에서 기대 출력이 나타날 때까지 명령을 재시도하지 못했습니다: ${command} (기대: ${String(waitCondition)})`,
   );
 }
 

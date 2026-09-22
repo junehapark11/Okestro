@@ -94,7 +94,7 @@ function toNamePattern(
   return name;
 }
 
-function parseCpuValue(
+function parseResourceValue(
   text: string,
 ) {
   const normalized = text
@@ -114,7 +114,40 @@ function parseCpuValue(
   return Number(match[1]);
 }
 
-/* 이름에 맞는 행 중 CPU(mCore)가 가장 큰 파드를 클릭합니다. */
+async function readResourceValue(
+  row: ReturnType<Page['locator']>,
+  selector: string,
+) {
+  const cell = row
+    .locator(selector)
+    .first();
+
+  if (await cell.count() === 0) {
+    return 0;
+  }
+
+  return parseResourceValue(
+    (await cell.getAttribute('title'))
+    ?? '',
+  );
+}
+
+async function readRowPeakResource(
+  row: ReturnType<Page['locator']>,
+) {
+  const cpu = await readResourceValue(
+    row,
+    'td[title*="mCore"]',
+  );
+  const memory = await readResourceValue(
+    row,
+    'td[title*="MiB"], td[title*="GiB"], td[title*="KiB"], td[title*="Mi"]',
+  );
+
+  return Math.max(cpu, memory);
+}
+
+/* 이름에 맞는 행 중 CPU·메모리 사용량이 가장 큰 파드를 클릭합니다. */
 export async function clickTableNameWithCpu(
   page: Page,
   name: string | RegExp,
@@ -141,35 +174,22 @@ export async function clickTableNameWithCpu(
 
   await expect(async () => {
     const count = await rows.count();
-    let bestCpu = 0;
-    let found = false;
+    let bestPeak = -1;
 
     for (let index = 0; index < count; index++) {
       const row = rows.nth(index);
-      const cpuCell = row
-        .locator('td[title*="mCore"]')
-        .first();
+      const peak = await readRowPeakResource(row);
 
-      if (await cpuCell.count() === 0) {
-        continue;
-      }
-
-      const cpu = parseCpuValue(
-        (await cpuCell.getAttribute('title'))
-        ?? '',
-      );
-
-      if (cpu > bestCpu) {
-        bestCpu = cpu;
+      if (peak > bestPeak) {
+        bestPeak = peak;
         targetRow = row;
-        found = true;
       }
     }
 
     expect(
-      found,
-      `이름 "${String(name)}" 중 CPU가 0이 아닌 파드가 없습니다`,
-    ).toBe(true);
+      count,
+      `이름 "${String(name)}"에 해당하는 행이 없습니다`,
+    ).toBeGreaterThan(0);
   }).toPass({
     timeout: UI_TIMEOUT,
   });

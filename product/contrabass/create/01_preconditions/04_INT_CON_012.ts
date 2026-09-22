@@ -19,9 +19,10 @@ import {
   saveIdsEnv,
 } from '../../support/env';
 import {
+  CONTRABASS_MENU,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   submitCreateForm,
   switchProject,
   waitForCreateSurface,
@@ -43,7 +44,7 @@ export async function importPublicKey(
     const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
     const targetKeypairName = generateResourceName('pubkey');
     await switchProject(page, targetProject);
-    await openContrabassList(page, '/contrabass/initialization/key-pair', targetProject);
+    await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
     await page.getByRole('button', { name: /공개 키 불러오기|Import/ }).click();
     const modal = await waitForCreateSurface(page, /공개 키|Import/);
     await fillPlaceholder(modal, /이름/, targetKeypairName);
@@ -68,7 +69,6 @@ export async function importPublicKey(
       `공개 키 ${targetKeypairName} 등록`,
     );
     saveIdsEnv(IDS_KEYS.IMPORTED_KEYPAIR_NAME, targetKeypairName);
-    await openContrabassList(page, '/contrabass/initialization/key-pair', targetProject);
     await findTableRow(page, targetKeypairName);
     await captureStep(page, testInfo, 'INT_CON_012-success');
   } finally {

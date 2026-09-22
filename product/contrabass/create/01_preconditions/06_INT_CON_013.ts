@@ -29,6 +29,28 @@ import {
   waitForCreateSurface,
 } from '../../utils';
 
+async function checkRadioByText(page: Page, label: RegExp): Promise<void> {
+  const semanticRadio = page.getByRole('radio', { name: label }).first();
+  if (await semanticRadio.isVisible().catch(() => false)) {
+    await semanticRadio.check();
+    await expect(semanticRadio).toBeChecked();
+    return;
+  }
+
+  // 3.0.5 호환: accessible name이 없는 Ant radio는 표시 문구로 wrapper를 찾는다.
+  const wrapper = page.locator('.ant-radio-wrapper').filter({ hasText: label }).first();
+  await expect(wrapper).toBeVisible({ timeout: 10_000 });
+  const input = wrapper.locator('input[type="radio"]').first();
+  if (await input.isVisible().catch(() => false)) await input.check({ force: true });
+  else await wrapper.click();
+  await expect.poll(async () => (
+    wrapper.locator('.ant-radio-checked, input:checked').count()
+  ), {
+    timeout: 5_000,
+    message: `${String(label)} 라디오가 선택되지 않았습니다.`,
+  }).toBeGreaterThan(0);
+}
+
 export async function createSecurityGroupWithIngress(
   page: Page,
   testInfo: TestInfo,
@@ -59,12 +81,8 @@ export async function createSecurityGroupWithIngress(
 
   await selectByLabel(page, /프로토콜|Protocol/, /^Any$/i);
   await selectByLabel(page, /경로|Direction/, /^Ingress$/i);
-  const allPorts = page.getByRole('radio', { name: /모든 포트|All Ports/ })
-    .or(page.locator('.ant-radio-wrapper').filter({ hasText: /모든 포트|All Ports/ }));
-  await allPorts.first().click();
-  const cidr = page.getByRole('radio', { name: /^CIDR/i })
-    .or(page.locator('.ant-radio-wrapper').filter({ hasText: /^CIDR/i }));
-  await cidr.first().click();
+  await checkRadioByText(page, /모든 포트|All Ports/);
+  await checkRadioByText(page, /^CIDR/i);
   const ipInput = page.getByPlaceholder(/원격|CIDR|IP/).last();
   await expect(ipInput).toBeVisible({ timeout: 10_000 });
   await ipInput.fill('0.0.0.0/0');

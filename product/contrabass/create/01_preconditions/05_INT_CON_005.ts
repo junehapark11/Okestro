@@ -10,13 +10,15 @@ import {
   saveIdsEnv,
 } from '../../support/env';
 import {
+  CONTRABASS_MENU,
+  clickListCreate,
   fillNumberByLabel,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   pageCreateSurface,
   submitCreateForm,
-  waitForContrabassReady,
+  waitForCreateSurface,
 } from '../../utils';
 
 async function createFlavor(
@@ -25,9 +27,9 @@ async function createFlavor(
   vcpus: string,
   ram: string,
 ): Promise<void> {
-  await page.goto('/contrabass/initialization/flavor/create', { waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page);
-  await fillPlaceholder(page, /이름을 입력해 주세요|이름/, name);
+  await clickListCreate(page);
+  const surface = await waitForCreateSurface(page, /인스턴스 유형 생성|Create Flavor|Flavor/i);
+  await fillPlaceholder(surface, /이름을 입력해 주세요|이름/, name);
   await fillNumberByLabel(page, /^vCPU|가상 CPU/, 'vCPU를 입력해 주세요.', vcpus);
   await fillNumberByLabel(page, /^vMemory|가상 메모리/, 'vMemory를 입력해 주세요.', ram);
   await fillNumberByLabel(page, /^루트 디스크/, '루트 디스크를 입력해 주세요.', '0');
@@ -47,7 +49,7 @@ async function createFlavor(
     (url, method) => method === 'POST' && /\/compute\/flavors(?:\?|$)/.test(url),
     `Flavor ${name} 생성`,
   );
-  await page.waitForURL(url => url.pathname === '/contrabass/initialization/flavor', {
+  await page.waitForURL(url => url.pathname === CONTRABASS_MENU.flavor.pathPrefix, {
     timeout: 25_000,
   });
   await findTableRow(page, name);
@@ -57,7 +59,7 @@ export async function createInstanceTypes(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  await openContrabassList(page, '/contrabass/initialization/flavor');
+  await openContrabassMenuList(page, CONTRABASS_MENU.flavor);
   const basic = generateResourceName('flv');
   const mig = generateResourceName('flv-mig');
   const nonstop = generateResourceName('flv-ns');

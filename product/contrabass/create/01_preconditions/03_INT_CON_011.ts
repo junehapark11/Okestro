@@ -18,9 +18,10 @@ import {
 } from '../../support/env';
 import {
   clickListCreate,
+  CONTRABASS_MENU,
   fillPlaceholder,
   findTableRow,
-  openContrabassList,
+  openContrabassMenuList,
   submitCreateForm,
   switchProject,
   waitForCreateSurface,
@@ -34,7 +35,7 @@ export async function createKeypair(
   const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   const targetKeypairName = generateResourceName('key');
   await switchProject(page, targetProject);
-  await openContrabassList(page, '/contrabass/initialization/key-pair', targetProject);
+  await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
   await clickListCreate(page);
   const modal = await waitForCreateSurface(page, /키\s*페어 생성|키\s*타입 생성|Create Key/);
   await fillPlaceholder(modal, /이름을 입력해 주세요/, targetKeypairName);
@@ -68,7 +69,6 @@ export async function createKeypair(
   await download.saveAs(downloadPath);
   expect(existsSync(downloadPath)).toBe(true);
 
-  await openContrabassList(page, '/contrabass/initialization/key-pair', targetProject);
   const row = await findTableRow(page, targetKeypairName);
   const fingerprintText = (await row.locator('td').nth(3).innerText()).trim();
   expect(fingerprintText.length).toBeGreaterThan(0);

@@ -404,7 +404,7 @@ test(
           page,
           'bqa-s2-*-statefulset-*',
         );
-        await runPodTerminalCommand(page, 'cat /usr/share/senario/test.txt')
+        await runPodTerminalCommand(page, 'cat /usr/share/senario/test.txt','hello')
         await captureStep(
           page,
           testInfo,
@@ -443,7 +443,7 @@ test(
           'bqa-s2-*-statefulset-*',
         );
 
-        await runPodTerminalCommand(page, 'cat /usr/share/senario/test.txt')
+        await runPodTerminalCommand(page, 'cat /usr/share/senario/test.txt','hello')
         await captureStep(
           page,
           testInfo,

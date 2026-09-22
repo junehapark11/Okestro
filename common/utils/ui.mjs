@@ -14,10 +14,12 @@ export const color = {
   dim: '\x1b[2m',
 };
 
+const LINE_WIDTH = 110;
+
 export const line = {
-  single: `${color.blue}${'─'.repeat(56)}${color.reset}`,
-  double: `${color.blue}${'═'.repeat(56)}${color.reset}`,
-  thin: `${color.white}${'─'.repeat(56)}${color.reset}`,
+  single: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,
+  double: `${color.blue}${'═'.repeat(LINE_WIDTH)}${color.reset}`,
+  thin: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,
 };
 
 export function printHeader(
@@ -29,15 +31,19 @@ export function printHeader(
     .join(' · ');
 
   stdout.write('\n');
+  stdout.write(`${line.double}\n`);
   stdout.write(
     `${color.blue}💻 Playwright Automation Tool${color.reset}\n`,
   );
-  stdout.write(`${line.single}\n`);
+  stdout.write(`${line.double}\n`);
   stdout.write(
     `📄 Script Version     : ${version}\n`,
   );
   stdout.write(
-    `👤 Maintained by      : BQA Team\n`,
+    `🏢 Provider           : OKESTRO\n`,
+  );
+  stdout.write(
+    `👤 Maintainer         : 클라우드SRE팀 | 사업QA파트\n`,
   );
   stdout.write(`${line.double}\n`);
 }
@@ -49,6 +55,10 @@ export function printSelectMenu(
     backLabel,
     backPosition = 'bottom',
     letterChoices = [],
+    formatChoice,
+    menuGuide,
+    spacerAfterIndexes = [],
+    spacerBeforeBackLabel = false,
   } = {},
 ) {
   if (showDivider) {
@@ -57,12 +67,19 @@ export function printSelectMenu(
     stdout.write('\n');
   }
 
+  menuGuide?.();
+
   if (backLabel && backPosition === 'top') {
     stdout.write(`[0] ${backLabel}\n\n`);
   }
 
   choices.forEach((choice, index) => {
-    stdout.write(`[${index + 1}] ${choice}\n`);
+    const label = formatChoice ? formatChoice(choice) : choice;
+    stdout.write(`[${index + 1}] ${label}\n`);
+
+    if (spacerAfterIndexes.includes(index)) {
+      stdout.write('\n');
+    }
   });
 
   if (letterChoices.length > 0) {
@@ -73,13 +90,29 @@ export function printSelectMenu(
   }
 
   if (backLabel && backPosition !== 'top') {
-    stdout.write(`\n[0] ${backLabel}\n`);
+    stdout.write(spacerBeforeBackLabel ? '\n\n' : '\n');
+    stdout.write(`[0] ${backLabel}\n`);
   }
 
   stdout.write('\n');
 }
 
-export function printEnvPromptGuide(promptLabel) {
+export const CONTRABASS_ENV_TOTAL = 10;
+
+export const CONTRABASS_API_ENV_TOTAL = 5;
+
+export function printContrabassEnvSetupGuide() {
+  stdout.write(
+    `\n  ${color.yellow}💡${color.reset} 1 → 2 순서로 설정이 필요합니다.\n\n`,
+  );
+}
+
+export function printEnvPromptGuide(
+  promptLabel,
+  {
+    quitAction = '스크립트 종료',
+  } = {},
+) {
   stdout.write(`\n${line.thin}\n\n`);
   stdout.write(
     `   💡 ${color.yellow}[Enter]${color.reset}: 현재값 유지\n`,
@@ -91,7 +124,7 @@ export function printEnvPromptGuide(promptLabel) {
     `      ${color.yellow}[b]${color.reset}    : 이전 항목으로\n`,
   );
   stdout.write(
-    `      ${color.yellow}[q]${color.reset}    : 스크립트 종료\n\n`,
+    `      ${color.yellow}[q]${color.reset}    : ${quitAction}\n\n`,
   );
   stdout.write(
     `${color.green}>>>>${color.reset} ${promptLabel} 환경변수를 설정합니다\n`,
@@ -116,6 +149,12 @@ export function printEnvPromptItem({
   if (key === 'BF_EMAIL_CODE') {
     stdout.write(
       `\n   ⏳${color.dim}이메일 확인 코드가 있으면 입력하고, 없으면 Enter로 건너뛰세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'TEST_LIVE_BLOCK_MIGRATION') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}로컬 스토리지는 true, 공유 스토리지는 false로 설정하세요.${color.reset}\n`,
     );
   }
 }

@@ -1,0 +1,406 @@
+import {
+  stdout,
+} from 'node:process';
+
+import {
+  chromium,
+} from '@playwright/test';
+
+import {
+  BACK,
+  QUIT,
+  select,
+} from '../../../common/utils/menu.mjs';
+import {
+  CONTRABASS_API_ENV_TOTAL,
+  line,
+  printEnvPromptGuide,
+  printEnvPromptItem,
+} from '../../../common/utils/ui.mjs';
+import {
+  ContrabassResourceClient,
+  readBootFactoryAccessToken,
+  waitForBootFactoryAccessToken,
+} from '../support/api-response.mts';
+
+const BOOTFACTORY_LOGIN_TIMEOUT = 30_000;
+const PRECONDITION_VOLUME_TYPE = {
+  id: '__PRECONDITION__',
+  name: '사전조건에서 생성한 볼륨 타입 사용',
+};
+
+function isDefaultVolumeType(resource) {
+  return resource.name.replaceAll('*', '').replaceAll('_', '').trim().toLowerCase() === 'default';
+}
+
+function resourceChoiceLabels(resources, showIds = false) {
+  const nameCounts = resources.reduce((counts, resource) => {
+    counts.set(resource.name, (counts.get(resource.name) ?? 0) + 1);
+    return counts;
+  }, new Map());
+
+  const maxNameWidth = Math.max(...resources.map(resource => resource.name.length));
+  return resources.map(resource => {
+    if (resource.id === PRECONDITION_VOLUME_TYPE.id) return resource.name;
+    if (showIds) return `${resource.name.padEnd(maxNameWidth)}  (${resource.id})`;
+    return nameCounts.get(resource.name) > 1
+      ? `${resource.name} (${resource.id})`
+      : resource.name;
+  });
+}
+
+function buildPendingEnvValues(selections) {
+  const pending = {};
+  const changedKeys = new Set();
+
+  const apply = (key, value) => {
+    pending[key] = value;
+    changedKeys.add(key);
+  };
+
+  if (selections.provider) {
+    apply('TEST_PROVIDER_NAME', selections.provider.name);
+  }
+
+  if (selections.project) {
+    apply('TEST_PROJECT_NAME', selections.project.name);
+  }
+
+  if (selections.image) {
+    apply('TEST_IMAGE_NAME', selections.image.name);
+  }
+
+  if (selections.volumeType) {
+    apply(
+      'TEST_VOLUME_TYPE_NAME',
+      selections.volumeType.id === PRECONDITION_VOLUME_TYPE.id
+        ? ''
+        : selections.volumeType.name,
+    );
+  }
+
+  if (selections.storageProtocol) {
+    apply(
+      'TEST_STORAGE_BACKEND_NAME',
+      selections.storageProtocol.id,
+    );
+  }
+
+  return {
+    pending,
+    changedKeys,
+  };
+}
+
+async function selectResource(
+  input,
+  resources,
+  {
+    stepIndex,
+    stepLabel,
+    envKey,
+    displayEnvState,
+    selections,
+    envValues,
+    currentValue,
+    showIds = false,
+    notice,
+  },
+) {
+  if (resources.length === 0) {
+    throw new Error(
+      `[Contrabass 환경설정] 조회된 ${stepLabel} 항목이 없습니다. 대상 환경의 권한과 리소스를 확인해 주세요.`,
+    );
+  }
+
+  const labels = resourceChoiceLabels(resources, showIds);
+  const { pending } = buildPendingEnvValues(selections);
+  const resolvedCurrentValue = currentValue ?? pending[envKey] ?? envValues[envKey] ?? '';
+  const currentResourceIndex = resources.findIndex(resource => (
+    resource.id === resolvedCurrentValue || resource.name === resolvedCurrentValue
+  ));
+  const defaultChoice = currentResourceIndex >= 0
+    ? labels[currentResourceIndex]
+    : undefined;
+  const choice = await select(input, labels, {
+    showDivider: false,
+    allowBackCommand: true,
+    allowQuit: true,
+    defaultChoice,
+    redraw: () => {
+      const { pending: nextPending, changedKeys } = buildPendingEnvValues(
+        selections,
+      );
+      displayEnvState?.(nextPending, changedKeys);
+      if (notice) stdout.write(`\nℹ️ ${notice}\n`);
+      printEnvPromptGuide('CONTRABASS', {
+        quitAction: '취소',
+      });
+      printEnvPromptItem({
+        index: stepIndex,
+        total: CONTRABASS_API_ENV_TOTAL,
+        key: stepLabel,
+        value: nextPending[envKey]
+          ?? (currentResourceIndex >= 0 ? resources[currentResourceIndex].name : envValues[envKey])
+          ?? '',
+      });
+    },
+  });
+
+  if (choice === BACK || choice === QUIT) return choice;
+  return resources[labels.indexOf(choice)];
+}
+
+async function authenticateBootFactory(
+  page,
+  {
+    username,
+    password,
+    emailCode,
+  },
+) {
+  const missingVariables = [
+    !username && 'USERNAME',
+    !password && 'PASSWORD',
+  ].filter(Boolean);
+
+  if (missingVariables.length > 0) {
+    throw new Error(
+      `.env 파일에 다음 값을 설정해 주세요: ${missingVariables.join(', ')}`,
+    );
+  }
+
+  try {
+    await page.goto('/login', {
+      waitUntil: 'domcontentloaded',
+      timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+    });
+  } catch (error) {
+    if (new URL(page.url()).pathname.includes('/login')) throw error;
+  }
+
+  if (!new URL(page.url()).pathname.includes('/login')) return;
+
+  const usernameInput = page.locator('input[name="username"]').first();
+  const passwordInput = page.locator('input[name="password"]').first();
+  await usernameInput.waitFor({
+    state: 'visible',
+    timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+  });
+  await passwordInput.waitFor({
+    state: 'visible',
+    timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+  });
+  await usernameInput.fill(username);
+  await passwordInput.fill(password);
+  await page
+    .locator(
+      'button[type="submit"], button:has-text("Login"), button:has-text("로그인")',
+    )
+    .first()
+    .click();
+
+  const otpInput = page
+    .locator(
+      'input[placeholder*="verification code"], input[placeholder*="인증"], input[placeholder*="otp"], input[placeholder*="OTP"]',
+    )
+    .first();
+  const passwordChangeText = page
+    .getByText('비밀번호 변경', { exact: true })
+    .first();
+
+  await Promise.race([
+    otpInput.waitFor({ state: 'visible', timeout: BOOTFACTORY_LOGIN_TIMEOUT }),
+    passwordChangeText.waitFor({
+      state: 'visible',
+      timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+    }),
+    waitForBootFactoryAccessToken(page, BOOTFACTORY_LOGIN_TIMEOUT),
+    page.waitForURL(
+      url => !url.pathname.includes('/login'),
+      { timeout: BOOTFACTORY_LOGIN_TIMEOUT },
+    ),
+  ]).catch(() => {
+    throw new Error(
+      '[Contrabass 환경설정] BootFactory 로그인 결과를 확인하지 못했습니다.',
+    );
+  });
+
+  if (await passwordChangeText.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: '취소' }).first().click();
+    await otpInput.waitFor({
+      state: 'visible',
+      timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+    });
+  }
+
+  if (await otpInput.isVisible().catch(() => false)) {
+    if (!emailCode) {
+      throw new Error(
+        '이메일 인증이 필요합니다. .env 파일에 BF_EMAIL_CODE를 설정해 주세요.',
+      );
+    }
+    await otpInput.fill(emailCode);
+    await otpInput.press('Enter');
+  }
+
+  await waitForBootFactoryAccessToken(page, BOOTFACTORY_LOGIN_TIMEOUT);
+}
+
+export async function configureContrabassFromApi(
+  input,
+  env,
+  displayEnvState,
+) {
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+  
+    displayEnvState?.();
+    stdout.write(`\n${line.thin}\n`);
+    stdout.write('\n 🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
+
+    const context = await browser.newContext({
+      baseURL: env.values.BASE_URL,
+      ignoreHTTPSErrors: true,
+      locale: 'ko-KR',
+    });
+    const page = await context.newPage();
+    await authenticateBootFactory(page, {
+      username: env.values.USERNAME,
+      password: env.values.PASSWORD,
+      emailCode: env.values.BF_EMAIL_CODE,
+    });
+    const accessToken = await readBootFactoryAccessToken(page);
+    const resourceClient = new ContrabassResourceClient(
+      context.request,
+      accessToken,
+    );
+    const providers = await resourceClient.listProviders();
+
+    providerLoop: while (true) {
+      const selections = {};
+      const provider = await selectResource(input, providers, {
+        stepIndex: 1,
+        stepLabel: '공급자',
+        envKey: 'TEST_PROVIDER_NAME',
+        displayEnvState,
+        selections,
+        envValues: env.values,
+      });
+      if (provider === QUIT) return QUIT;
+      if (provider === BACK) return BACK;
+      selections.provider = provider;
+
+      const projects = await resourceClient.listProjects(provider);
+
+      projectLoop: while (true) {
+        const project = await selectResource(input, projects, {
+          stepIndex: 2,
+          stepLabel: '프로젝트',
+          envKey: 'TEST_PROJECT_NAME',
+          displayEnvState,
+          selections,
+          envValues: env.values,
+        });
+        if (project === QUIT) return QUIT;
+        if (project === BACK) continue providerLoop;
+        selections.project = project;
+        delete selections.image;
+        delete selections.volumeType;
+        delete selections.storageProtocol;
+
+        const images = await resourceClient.listImages(provider, project);
+
+        imageLoop: while (true) {
+          const image = await selectResource(input, images, {
+            stepIndex: 3,
+            stepLabel: '이미지',
+            envKey: 'TEST_IMAGE_NAME',
+            displayEnvState,
+            selections,
+            envValues: env.values,
+          });
+          if (image === QUIT) return QUIT;
+          if (image === BACK) {
+            delete selections.project;
+            delete selections.image;
+            delete selections.volumeType;
+            delete selections.storageProtocol;
+            continue projectLoop;
+          }
+          selections.image = image;
+          delete selections.volumeType;
+          delete selections.storageProtocol;
+
+          const volumeTypes = [
+            ...await resourceClient.listVolumeTypes(provider, project),
+            PRECONDITION_VOLUME_TYPE,
+          ];
+
+          volumeTypeLoop: while (true) {
+            const configuredVolumeTypeName = env.values.TEST_VOLUME_TYPE_NAME?.trim();
+            const configuredVolumeType = !configuredVolumeTypeName
+              ? PRECONDITION_VOLUME_TYPE.id
+              : isDefaultVolumeType({ name: configuredVolumeTypeName })
+                ? volumeTypes.find(isDefaultVolumeType)?.id
+                : configuredVolumeTypeName;
+            const volumeType = await selectResource(input, volumeTypes, {
+              stepIndex: 4,
+              stepLabel: '볼륨 타입',
+              envKey: 'TEST_VOLUME_TYPE_NAME',
+              displayEnvState,
+              selections,
+              envValues: env.values,
+              currentValue: configuredVolumeType,
+              showIds: true,
+            });
+            if (volumeType === QUIT) return QUIT;
+            if (volumeType === BACK) {
+              delete selections.image;
+              delete selections.volumeType;
+              delete selections.storageProtocol;
+              continue imageLoop;
+            }
+            selections.volumeType = volumeType;
+            delete selections.storageProtocol;
+
+            const storageBackendOptions = await resourceClient
+              .listStorageBackends(project);
+            const selectedStorageProtocol = await selectResource(
+              input,
+              storageBackendOptions,
+              {
+                stepIndex: 5,
+                stepLabel: '스토리지',
+                envKey: 'TEST_STORAGE_BACKEND_NAME',
+                displayEnvState,
+                selections,
+                envValues: env.values,
+                notice: '선택한 스토리지 백엔드는 새로 생성하는 볼륨 타입에만 적용됩니다.',
+              },
+            );
+            if (selectedStorageProtocol === QUIT) return QUIT;
+            if (selectedStorageProtocol === BACK) {
+              delete selections.volumeType;
+              delete selections.storageProtocol;
+              continue volumeTypeLoop;
+            }
+
+            return {
+              TEST_PROVIDER_NAME: provider.name,
+              TEST_PROJECT_NAME: project.name,
+              TEST_IMAGE_NAME: image.name,
+              TEST_VOLUME_TYPE_NAME: volumeType.id === PRECONDITION_VOLUME_TYPE.id
+                ? ''
+                : volumeType.name,
+              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
+            };
+          }
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}

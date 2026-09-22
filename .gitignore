@@ -8,6 +8,7 @@ node_modules/
 /playwright/.cache/
 /.playwright/auth/
 /.playwright/contrabass/
+/codegen-output/
 
 # Reports
 /report/

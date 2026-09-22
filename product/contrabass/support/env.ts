@@ -8,8 +8,7 @@ export const getTimestampString = () => {
   const dd = String(d.getDate()).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const min = String(d.getMinutes()).padStart(2, '0');
-  const sec = String(d.getSeconds()).padStart(2, '0');
-  return `${yy}${mm}${dd}${hh}${min}${sec}`;
+  return `${yy}${mm}${dd}${hh}${min}`;
 };
 
 // 필수 환경 변수가 지정되지 않았을 경우 명시적 오류 발생
@@ -36,11 +35,15 @@ export const TEST_ENV = {
   resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'gw-',
   projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
   imageName: getRequiredEnv('TEST_IMAGE_NAME'),
+  volumeTypeName: process.env.TEST_VOLUME_TYPE_NAME?.trim() || undefined,
+  guestUsername: process.env.TEST_GUEST_USERNAME?.trim() || undefined,
+  guestPassword: process.env.TEST_GUEST_PASSWORD || undefined,
   storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
+  liveBlockMigration: process.env.TEST_LIVE_BLOCK_MIGRATION?.trim().toLowerCase(),
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
 
-/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMMSS) */
+/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMM) */
 export function generateResourceName(type: string): string {
   const prefix = TEST_ENV.resourcePrefix.endsWith('-') ? TEST_ENV.resourcePrefix : `${TEST_ENV.resourcePrefix}-`;
   return `${prefix}${type}-${getTimestampString()}`;
@@ -75,6 +78,43 @@ export const IDS_KEYS = {
   VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
   UPLOADED_IMAGE_NAME: 'PW_UPLOADED_IMAGE_NAME',
   ACTIVE_IMAGE_NAME: 'PW_ACTIVE_IMAGE_NAME',
+
+  DHCP_INSTANCE_NAME: 'PW_DHCP_INSTANCE_NAME',
+  MANUAL_INSTANCE_NAME: 'PW_MANUAL_INSTANCE_NAME',
+  MANUAL_INSTANCE_IP: 'PW_MANUAL_INSTANCE_IP',
+  NONSTOP_INSTANCE_NAME: 'PW_NONSTOP_INSTANCE_NAME',
+  INSTANCE_SNAPSHOT_NAME: 'PW_INSTANCE_SNAPSHOT_NAME',
+  SNAPSHOT_INSTANCE_NAME: 'PW_SNAPSHOT_INSTANCE_NAME',
+  INSTANCE_VOLUME_SNAPSHOT_NAME: 'PW_INSTANCE_VOLUME_SNAPSHOT_NAME',
+  SCHEDULED_INSTANCE_SNAPSHOT_NAME: 'PW_SCHEDULED_INSTANCE_SNAPSHOT_NAME',
+  SCHEDULED_VOLUME_SNAPSHOT_NAME: 'PW_SCHEDULED_VOLUME_SNAPSHOT_NAME',
+  SERVER_GROUP_NAME: 'PW_SERVER_GROUP_NAME',
+  BATCH_INSTANCE_NAMES: 'PW_BATCH_INSTANCE_NAMES',
+
+  CINDER_VOLUME_TYPE_NAME: 'PW_CINDER_VOLUME_TYPE_NAME',
+  CINDER_QOS_NAME: 'PW_CINDER_QOS_NAME',
+  CINDER_MULTI_INSTANCE_1_NAME: 'PW_CINDER_MULTI_INSTANCE_1_NAME',
+  CINDER_MULTI_INSTANCE_2_NAME: 'PW_CINDER_MULTI_INSTANCE_2_NAME',
+  CINDER_MULTI_VOLUME_TYPE_NAME: 'PW_CINDER_MULTI_VOLUME_TYPE_NAME',
+  CINDER_MULTI_VOLUME_NAME: 'PW_CINDER_MULTI_VOLUME_NAME',
+  CINDER_SINGLE_INSTANCE_NAME: 'PW_CINDER_SINGLE_INSTANCE_NAME',
+  CINDER_DATA_VOLUME_1_NAME: 'PW_CINDER_DATA_VOLUME_1_NAME',
+  CINDER_DATA_VOLUME_2_NAME: 'PW_CINDER_DATA_VOLUME_2_NAME',
+  CINDER_ROOT_SNAPSHOT_NAME: 'PW_CINDER_ROOT_SNAPSHOT_NAME',
+  CINDER_RESTORED_INSTANCE_NAME: 'PW_CINDER_RESTORED_INSTANCE_NAME',
+  CINDER_058_SOURCE_VOLUME_NAME: 'PW_CINDER_058_SOURCE_VOLUME_NAME',
+  CINDER_058_SNAPSHOT_NAME: 'PW_CINDER_058_SNAPSHOT_NAME',
+  CINDER_058_RESTORED_VOLUME_NAME: 'PW_CINDER_058_RESTORED_VOLUME_NAME',
+  CINDER_059_SOURCE_VOLUME_NAME: 'PW_CINDER_059_SOURCE_VOLUME_NAME',
+  CINDER_059_IMAGE_NAME: 'PW_CINDER_059_IMAGE_NAME',
+  CINDER_059_INSTANCE_NAME: 'PW_CINDER_059_INSTANCE_NAME',
+  CINDER_017_VOLUME_NAME: 'PW_CINDER_017_VOLUME_NAME',
+  CINDER_017_INSTANCE_NAME: 'PW_CINDER_017_INSTANCE_NAME',
+
+  THRESHOLD_ALARM_NAME: 'PW_THRESHOLD_ALARM_NAME',
+  THRESHOLD_ALARM_INSTANCE_NAME: 'PW_THRESHOLD_ALARM_INSTANCE_NAME',
+  /** 이번 런에서 새로 만든 임계치 알람이면 true. 기존 정책 재사용이면 false. */
+  THRESHOLD_ALARM_CREATED: 'PW_THRESHOLD_ALARM_CREATED',
 
   OCTAVIA_INSTANCE1_NAME: 'PW_OCTAVIA_INSTANCE1_NAME',
   OCTAVIA_INSTANCE2_NAME: 'PW_OCTAVIA_INSTANCE2_NAME',
@@ -220,7 +260,9 @@ export function requireIdsEnv(key: string): string {
 
 /** 업로드 이미지가 선택된 경우 우선 사용하고, 없으면 환경설정 이미지를 사용한다. */
 export function selectedImageName(): string {
-  return getIdsEnv(IDS_KEYS.ACTIVE_IMAGE_NAME)?.trim() || TEST_ENV.imageName;
+  return getIdsEnv(IDS_KEYS.ACTIVE_IMAGE_NAME)?.trim()
+    || getIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME)?.trim()
+    || TEST_ENV.imageName;
 }
 
 /** 옥타비아 인스턴스가 쓸 이미지. 런처에서 고른 활성 이미지, 없으면 TEST_IMAGE_NAME. */

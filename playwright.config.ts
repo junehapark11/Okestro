@@ -18,8 +18,10 @@ export default defineConfig({
   testDir: './product',
   outputDir: `./report/test-results/${runId}`,
   globalSetup: require.resolve('./common/global-setup'),
+  globalTeardown: require.resolve('./common/report/merge-contrabass-create-teardown'),
 
   reporter: [
+    ['list'],
     [
       'html',
       {

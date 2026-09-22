@@ -212,6 +212,7 @@ playwright/
 
 - [common/README.md](common/README.md)
 - [product/viola/README.md](product/viola/README.md)
+- [product/contrabass/README.md](product/contrabass/README.md) — Cinder 생성·삭제 TC, 사전조건 데이터와 실행 순서
 
 ---
 
