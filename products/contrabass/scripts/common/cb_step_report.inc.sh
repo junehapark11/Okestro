@@ -1656,7 +1656,7 @@ cb_wait_resources_settled() {
   local ids=()
   local settled=()
   local statuses=()
-  local i k id url resp status all_settled
+  local i k id url status all_settled
 
   CB_WAIT_SUCCESS_COUNT=0
   CB_WAIT_FAILURE_COUNT=0
@@ -1683,8 +1683,8 @@ cb_wait_resources_settled() {
       [[ "${settled[$k]}" == "1" ]] && continue
       id="${ids[$k]}"
       url=$(printf "$url_template" "$id")
-      resp=$(curl "${CURL_OPTS[@]}" -s -X GET "$url" 2>/dev/null)
-      status=$(echo "$resp" | $JQ_CMD -r "$jq_filter // empty" 2>/dev/null || echo "")
+      _cb_step_fetch_poll_status "$url" "$jq_filter"
+      status="${_CB_STEP_POLL_STATUS:-}"
       statuses[$k]="$status"
       if cb_status_matches "$status" "$success_statuses"; then
         settled[$k]=1
