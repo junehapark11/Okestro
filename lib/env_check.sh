@@ -92,9 +92,11 @@ _check_curl() {
 }
 
 # tools/ 바이너리를 PATH 선두에 추가 (시나리오 스크립트의 bare jq 호출 지원)
+# tools/jq 는 Linux ELF. Linux(WSL)에서만 앞에 두고, macOS는 시스템 jq를 쓴다.
 _env_check_prepend_tools_path() {
   local tools_dir="${COMMON_TOOLS_ROOT}/tools"
   [[ -d "$tools_dir" ]] || return 0
+  [[ "$(uname -s)" == "Linux" ]] || return 0
   case ":$PATH:" in
     *":$tools_dir:"*) ;;
     *) export PATH="$tools_dir:$PATH" ;;
