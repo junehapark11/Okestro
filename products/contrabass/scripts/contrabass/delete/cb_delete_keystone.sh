@@ -237,8 +237,9 @@ delete_keystone_resources() {
       _CB_DELETE_LAST_RC="${code:-200}"
       export _CB_DELETE_LAST_HTTP _CB_DELETE_LAST_RC
       _cb_delete_emit_delete_result_kv
-      if ! cb_delete_wait_resource_deleted \
-          "$DOMAIN/identity/projects/$QUOTA_PROJECT_ID?providerId=$PROVIDER_ID" \
+      if ! cb_delete_wait_provider_project_absent \
+          "${DOMAIN%/}/provider/projects?page=0&size=2000" \
+          "$PROVIDER_ID" "$QUOTA_PROJECT_ID" \
           "${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}" "" 1 \
           "쿼터 테스트 프로젝트"; then
         return 1

@@ -395,6 +395,78 @@ cb_delete_wait_list_empty() {
   return 1
 }
 
+# Provider 프로젝트 목록에서 지정한 프로젝트가 사라질 때까지 확인.
+# $1=list_url $2=provider_id $3=project_id $4=timeout $5=interval $6=visible $7=title
+cb_delete_wait_provider_project_absent() {
+  local url="${1:?}" provider_id="${2:?}" project_id="${3:?}"
+  local timeout="${4:-${CB_DELETE_VERIFY_MAX_SEC_FAST:-${CB_DELETE_VERIFY_MAX_SEC_SHORT:-120}}}"
+  local interval visible="${6:-0}" title="${7:-프로젝트}"
+  local attempts i elapsed=0 rem resp http count=-1
+
+  interval="$(_cb_delete_verify_interval "${5:-}")"
+  attempts="$(_cb_timeout_to_poll_attempts "$timeout" "$interval")"
+  [[ "$visible" == "1" ]] && {
+    export CB_STEP_POLL_PROGRESS_INDENT=7
+    _cb_step_poll_print_header 0 "${title} 삭제 확인" "$timeout" "$interval" ""
+    cb_step_poll_progress_init "$timeout"
+  }
+
+  for ((i = 1; i <= attempts; i++)); do
+    resp=""
+    _cb_delete_poll_get_into resp "$url" default \
+      --connect-timeout "${CB_STATUS_POLL_CONNECT_TIMEOUT_SEC:-15}" \
+      --max-time "${CB_STATUS_POLL_MAX_TIME_SEC:-45}"
+    http="${SAFE_CURL_HTTP_CODE:-?}"
+    count=-1
+
+    if [[ "$http" == 2* ]]; then
+      count=$(printf '%s' "$resp" | ${JQ_CMD:-jq} -r \
+        --arg provider_id "$provider_id" --arg project_id "$project_id" '
+          if (.data | type) != "array" then
+            error("project tree not found")
+          else
+            [.data[]?.providers[]? | select((.id // "") == $provider_id)] as $providers
+            | if ($providers | length) == 0 then
+                error("provider not found")
+              else
+                [$providers[] | (.children // [])[]?
+                  | select((.id // "") == $project_id)]
+                | length
+              end
+          end
+        ' 2>/dev/null)
+      [[ "$count" =~ ^[0-9]+$ ]] || count=-1
+      if [[ "$count" == "0" ]]; then
+        [[ "$visible" == "1" ]] && { unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true; }
+        return 0
+      fi
+    fi
+
+    elapsed=$(((i - 1) * interval)); rem=$((timeout - elapsed)); ((rem < 0)) && rem=0
+    [[ "$visible" == "1" ]] && cb_step_poll_progress_maybe_emit "$rem" "waiting" "$elapsed"
+    if ((i < attempts)); then
+      if [[ "$visible" == "1" ]]; then
+        cb_step_poll_sleep_or_skip "$interval" || {
+          unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+          return 1
+        }
+      elif declare -F cb_sleep_or_skip >/dev/null 2>&1; then
+        cb_sleep_or_skip "$interval" || return 1
+      else
+        sleep "$interval"
+      fi
+    fi
+  done
+
+  [[ "$visible" == "1" ]] && {
+    unset CB_STEP_POLL_PROGRESS_INDENT 2>/dev/null || true
+    cb_step_fail_validate_here \
+      "Message" "DELETE는 성공했지만 ${timeout}초 내 프로젝트 목록에서 대상 ID가 제거되지 않았습니다." \
+      "Note" "Provider ID: ${provider_id} | Project ID: ${project_id} | Matching projects: $([[ "$count" -ge 0 ]] 2>/dev/null && printf '%s' "$count" || printf '%s' unknown)"
+  }
+  return 1
+}
+
 # Router 포트 목록에서 지정한 Router/Subnet Interface가 사라질 때까지 확인.
 # $1=ports_url $2=router_id $3=subnet_id $4=timeout $5=interval $6=visible $7=title
 cb_delete_wait_router_interface_absent() {
