@@ -674,7 +674,7 @@ collect_by_name() {
 
   resp=$(api_get_list "$label" "$list_endpoint") || return 0
 
-  rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg needle "$match" '
+  rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg needle "$match" --arg label "$label" '
     def values:
       [
         .data?,
@@ -742,11 +742,22 @@ collect_by_name() {
         // empty
       ) as $id
     | (
-        $item.fixedIps[0].ipAddress
-        // $item.fixedIps[0].ip_address
-        // $item.fixed_ips[0].ip_address
-        // $item.fixedIps[0].ip
-        // ""
+        (if $label == "볼륨" then
+          $item.volumeTypeName
+          // $item.volume_type_name
+          // ($item.volumeType | if type == "object" then .name // .id else . end)
+          // $item.volume_type
+          // $item.volumeTypeId
+          // $item.volume_type_id
+          // ""
+        else
+          $item.fixedIps[0].ipAddress
+          // $item.fixedIps[0].ip_address
+          // $item.fixed_ips[0].ip_address
+          // $item.fixedIps[0].ip
+          // ""
+        end)
+        | if type == "string" then . else "" end
       ) as $extra
     | (
         $item.status
@@ -866,7 +877,7 @@ _cb_delete_all_print_candidate_groups() {
   shift
   local i count label group_count name_w max_name_w=0 status_w max_status_w=0
   local -a group_order=() group_indices=() kvs=("$@")
-  local seen name_pad status_pad st
+  local seen name_pad status_pad st volume_type
   local kv_i g gi
 
   count=$(candidate_count)
@@ -928,7 +939,12 @@ _cb_delete_all_print_candidate_groups() {
       st="${candidate_statuses[$gi]:--}"
       [[ -z "$st" ]] && st="-"
       status_pad="$(_cb_delete_all_pad_display "$st" "$max_status_w")"
-      _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s  %s' "$((gi + 1))" "$name_pad" "$status_pad" "${candidate_ids[$gi]}")"
+      if [[ "$title" == "프로젝트 Cinder 잔여" && "$label" == "볼륨" ]]; then
+        volume_type="${candidate_extras[$gi]:-—}"
+        _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s  %s  %s' "$((gi + 1))" "$name_pad" "$status_pad" "${candidate_ids[$gi]}" "$volume_type")"
+      else
+        _cb_delete_all_ui_echo "$(printf '   %02d. %s  %s  %s' "$((gi + 1))" "$name_pad" "$status_pad" "${candidate_ids[$gi]}")"
+      fi
     done
   done
 
