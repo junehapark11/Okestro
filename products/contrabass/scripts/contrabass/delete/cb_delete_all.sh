@@ -49,7 +49,7 @@ _cb_delete_all_in_try_step() {
 _cb_delete_all_ui_echo() {
   # tee 모드: stdout에 쓰면 화면에 한 번 + tty에 또 한 번 → 이중 출력.
   # 화면은 /dev/tty만, 로그는 CB_STEP_LOG_FILE append만.
-  if [[ ! -t 1 && -w /dev/tty ]]; then
+  if [[ ! -t 1 ]] && printf '' 2>/dev/null >/dev/tty; then
     echo -e "$@" >/dev/tty
     if [[ -n "${CB_STEP_LOG_FILE:-}" ]]; then
       echo -e "$@" >> "$CB_STEP_LOG_FILE"
@@ -103,26 +103,37 @@ _cb_delete_all_prompt_read() {
   fi
 }
 
+# 잘못된 입력은 잠시 보여준 뒤 현재 프롬프트 줄부터 지운다 (메인 메뉴와 동일).
+_cb_delete_all_retry_prompt() {
+  local message="$1"
+  _cb_delete_all_ui_echo "$message"
+  if [[ "${TERM:-dumb}" != "dumb" ]] && printf '' 2>/dev/null >/dev/tty; then
+    sleep 1.5
+    printf '\033[2A\r\033[0J' >/dev/tty
+  fi
+}
+
 # 쉼표·공백으로 구분한 번호를 전부 검증한 뒤 결과 배열에 저장한다.
 _cb_delete_all_parse_indices() {
   local input="${1//,/ }" count="$2" idx number message
   local -a raw=() parsed=()
   _CB_DELETE_ALL_PARSED_INDICES=()
   message="⚠️ 1~${count} 사이의 번호를 입력하세요. 여러 개는 쉼표 또는 공백으로 구분합니다."
+  _CB_DELETE_ALL_PARSE_ERROR=""
   IFS=$' \t' read -r -a raw <<< "$input"
   if ((${#raw[@]} == 0)); then
-    _cb_delete_all_ui_echo "$message"
+    _CB_DELETE_ALL_PARSE_ERROR="$message"
     return 1
   fi
   for idx in "${raw[@]}"; do
     if [[ ! "$idx" =~ ^[0-9]+$ ]]; then
-      _cb_delete_all_ui_echo "$message"
+      _CB_DELETE_ALL_PARSE_ERROR="$message"
       return 1
     fi
     number="${idx#"${idx%%[!0]*}"}"
     [[ -n "$number" ]] || number=0
     if ((${#number} > ${#count})) || ((number < 1 || number > count)); then
-      _cb_delete_all_ui_echo "$message"
+      _CB_DELETE_ALL_PARSE_ERROR="$message"
       return 1
     fi
     parsed+=("$number")
@@ -2201,7 +2212,7 @@ delete_remaining_project_cinder_resources() {
     _cb_delete_all_prompt_read answer
     case "$answer" in
       1|a|A|all|ALL|2|s|S|select|SELECT|3|"") break ;;
-      *) _cb_delete_all_ui_echo "⚠️ 1, 2 또는 3을 선택하세요." ;;
+      *) _cb_delete_all_retry_prompt "⚠️ 1, 2 또는 3을 선택하세요." ;;
     esac
   done
   case "$answer" in
@@ -2225,6 +2236,7 @@ delete_remaining_project_cinder_resources() {
           select_indices=("${_CB_DELETE_ALL_PARSED_INDICES[@]}")
           break
         fi
+        _cb_delete_all_retry_prompt "$_CB_DELETE_ALL_PARSE_ERROR"
       done
       if [[ -n "$select_input" ]]; then
         selected=()
@@ -2350,10 +2362,10 @@ delete_all_resources() {
               _cb_delete_all_ui_echo ""
               break 2
             fi
-            _cb_delete_all_ui_echo "⚠️ 이름을 입력하세요."
+            _cb_delete_all_retry_prompt "⚠️ 이름을 입력하세요."
           done
           ;;
-        *) _cb_delete_all_ui_echo "⚠️ 1 또는 2를 선택하세요." ;;
+        *) _cb_delete_all_retry_prompt "⚠️ 1 또는 2를 선택하세요." ;;
       esac
     done
   fi
@@ -2465,6 +2477,7 @@ delete_all_resources() {
               do_exclude=1
               break 2
             fi
+            _cb_delete_all_retry_prompt "$_CB_DELETE_ALL_PARSE_ERROR"
           done
           ;;
         c|C|cancel|CANCEL)
@@ -2472,7 +2485,7 @@ delete_all_resources() {
           cb_step_log_finish_on_abort
           return 0
           ;;
-        *) _cb_delete_all_ui_echo "⚠️ 1, 2 또는 c를 선택하세요." ;;
+        *) _cb_delete_all_retry_prompt "⚠️ 1, 2 또는 c를 선택하세요." ;;
       esac
     done
 
@@ -2584,7 +2597,7 @@ delete_all_resources() {
           cb_step_log_finish_on_abort
           return 0
           ;;
-        *) _cb_delete_all_ui_echo "⚠️ y 또는 n을 선택하세요." ;;
+        *) _cb_delete_all_retry_prompt "⚠️ y 또는 n을 선택하세요." ;;
       esac
     done
   fi
