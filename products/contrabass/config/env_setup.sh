@@ -985,7 +985,7 @@ _cb_prompt_tier2_resync_if_needed() {
   echo "   [2] 테스트 환경 설정을 다시 실행하는 것을 권장합니다."
   echo ""
   local ans
-  read -rp "그래도 계속하시겠습니까? (y/N) > " ans
+  read -rp "그래도 계속하시겠습니까? (y/n, Enter=n) > " ans
   [[ "$ans" == "y" || "$ans" == "Y" ]]
 }
 
