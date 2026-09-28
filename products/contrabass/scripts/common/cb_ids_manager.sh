@@ -27,7 +27,7 @@ _cb_ids_env_ensure_logger() {
 
 _cb_ids_env_path() {
   local root="${1:?product root}" filename="${2:?ids filename}"
-  printf '%s/config/ids/%s' "$root" "$filename"
+  printf '%s/ids/%s' "${CB_CONFIG_DIR:-$root/config}" "$filename"
 }
 
 # $2=created(자동 생성) | cleared(초기화)

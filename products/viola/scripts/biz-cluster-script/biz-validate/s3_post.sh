@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
-source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
+source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh" 2>/dev/null || true
 SCENARIO_NAME_DISPLAY="scen3. 네트워크/Ingress/네트워크정책 검증 (post-script)"
 
 if ! command -v kubectl >/dev/null 2>&1; then

@@ -3,7 +3,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}}"
-ENV_FILE="$_ROOT/config/env.sh"
+ENV_FILE="${CB_CONFIG_DIR:-$_ROOT/config}/env.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/cb_select_http.inc.sh"
 

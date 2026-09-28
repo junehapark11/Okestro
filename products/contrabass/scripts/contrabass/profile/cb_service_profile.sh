@@ -10,12 +10,17 @@ declare -A _cb_prof_on
 
 # 프로필 env 파일 경로
 _cb_service_profile_path() {
-  printf '%s' "${CB_ROOT}/config/cb_service_profile.env"
+  printf '%s' "${CB_CONFIG_DIR:-${CB_ROOT}/config}/cb_service_profile.env"
 }
 
 # template 경로
 _cb_service_profile_template_path() {
-  printf '%s' "${CB_ROOT}/config/cb_service_profile.env.template"
+  local config_dir="${CB_CONFIG_DIR:-${CB_ROOT}/config}"
+  if [[ -f "$config_dir/cb_service_profile.env.template" ]]; then
+    printf '%s' "$config_dir/cb_service_profile.env.template"
+  else
+    printf '%s' "${CB_ROOT}/config/cb_service_profile.env.template"
+  fi
 }
 
 # Windows(CRLF) 편집 파일도 WSL source 오류 없이 로드

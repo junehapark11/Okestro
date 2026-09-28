@@ -6,7 +6,7 @@ CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
 # 단계 성공 시 ID·이름 기록 파일
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_CONFIG_DIR:-${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config}/ids/ids.contrabass.env"
 
 CB_CREATE_TITLE_OCTAVIA="Octavia (로드밸런서) 리소스 생성"
 
@@ -23,7 +23,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
-CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/hooks/contrabass"
+CB_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$_ROOT/../.." && pwd)}/report/hooks/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 

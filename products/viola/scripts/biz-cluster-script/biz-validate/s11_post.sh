@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$PROJECT_ROOT/../../lib/logger.sh" 2>/dev/null || true
-source "$PROJECT_ROOT/config/env.sh" 2>/dev/null || true
+source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh" 2>/dev/null || true
 
 SCENARIO_NAME_DISPLAY="scen11. 고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 사후 점검 (post-script)"
 

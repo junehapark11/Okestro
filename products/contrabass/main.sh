@@ -4,10 +4,22 @@
 # Bootstrap: 루트/경로 초기화
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PROJECT_ROOT
-LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}"
+_AU_LAYOUT="$(cd "$PROJECT_ROOT/../../lib" 2>/dev/null && pwd)/layout.sh"
+[[ -f "$_AU_LAYOUT" ]] && source "$_AU_LAYOUT"
+declare -f au_init_layout >/dev/null 2>&1 && au_init_layout "${AU_DATA_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)}"
+unset _AU_LAYOUT
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}}"
 export LOG_ROOT
-LIB_ROOT="$(cd "$PROJECT_ROOT/../../lib" && pwd)"
+LIB_ROOT="${LIB_ROOT:-$(cd "$PROJECT_ROOT/../../lib" && pwd)}"
 export LIB_ROOT
+if [[ -n "${AU_CONFIG_ROOT:-}" && -f "$AU_CONFIG_ROOT/contrabass/env.sh.template" ]]; then
+  CB_CONFIG_DIR="$AU_CONFIG_ROOT/contrabass"
+elif [[ -f "$PROJECT_ROOT/config/env.sh.template" ]]; then
+  CB_CONFIG_DIR="$PROJECT_ROOT/config"
+else
+  CB_CONFIG_DIR="$(au_product_config_dir contrabass 2>/dev/null || printf '%s' "$PROJECT_ROOT/config")"
+fi
+export CB_CONFIG_DIR
 SCRIPT_DIR="$PROJECT_ROOT"
 export SCRIPT_DIR
 cd "$PROJECT_ROOT"
@@ -64,7 +76,7 @@ cleanup_on_exit() {
     export CLEANUP_DONE=true
     local log_dir="${LOG_ROOT:-}"
     [[ -z "$log_dir" ]] && log_dir="$(cd "${PROJECT_ROOT:-$(pwd)}/../.." 2>/dev/null && pwd)/logs"
-    local _env="${ENV_FILE:-$PROJECT_ROOT/config/env.sh}"
+    local _env="${ENV_FILE:-$CB_CONFIG_DIR/env.sh}"
     if declare -f cleanup_token_on_exit >/dev/null 2>&1; then
         cleanup_token_on_exit "$log_dir" "token_cli.sh daemon" "$_env"
     else
@@ -76,7 +88,7 @@ cleanup_on_exit() {
 # Contrabass 선택 단계 실패 시에만 데몬 정리 (Cookie 모드 생략은 stop_contrabass_token_daemon에서 처리)
 _abort_contrabass_after_token_daemon() {
     TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
-    source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
+    source "${ENV_FILE:-$CB_CONFIG_DIR/env.sh}" 2>/dev/null || true
     stop_contrabass_token_daemon
 }
 
@@ -111,7 +123,7 @@ _cb_contrabass_start_token_daemon_if_needed() {
 _cb_print_wizard_domain_line() {
   : "${PURPLE:=}" "${YELLOW:=}" "${NC:=}"
   # shellcheck source=/dev/null
-  source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
+  source "${ENV_FILE:-$CB_CONFIG_DIR/env.sh}" 2>/dev/null || true
   if [[ -n "${DOMAIN:-}" ]]; then
     printf '   • %-6s : ' "DOMAIN"
     echo -e "${PURPLE}${DOMAIN}${NC}"
@@ -507,7 +519,7 @@ _cb_run_contrabass_resource_wizard_from_env_menu() {
 _cb_ceph_print_wizard_api_lines() {
   : "${PURPLE:=}" "${YELLOW:=}" "${NC:=}"
   # shellcheck source=/dev/null
-  source "${ENV_FILE:-$PROJECT_ROOT/config/env.sh}" 2>/dev/null || true
+  source "${ENV_FILE:-$CB_CONFIG_DIR/env.sh}" 2>/dev/null || true
   if [[ -n "${CEPH_DOMAIN:-}" ]]; then
     printf '   • %-10s : ' "DOMAIN"
     echo -e "${PURPLE}${CEPH_DOMAIN}${NC}"
@@ -796,12 +808,12 @@ while true; do
     if [[ -f "$PROJECT_ROOT/config/env_setup.sh" ]]; then
       source "$PROJECT_ROOT/config/env_setup.sh"
     fi
-    ENV_FILE="$PROJECT_ROOT/config/env.sh"
+    ENV_FILE="$CB_CONFIG_DIR/env.sh"
     source "$ENV_FILE" 2>/dev/null || true
     # env.sh 변수 쓰기/갱신 — _write_env_vars_flush 는 env_setup.sh
     # env.sh가 없으면 template 기반으로 생성
     if [[ ! -f "$ENV_FILE" ]]; then
-      _env_tpl="${PROJECT_ROOT}/config/env.sh.template"
+      _env_tpl="${CB_CONFIG_DIR}/env.sh.template"
       if [[ -f "$_env_tpl" ]]; then
         cp "$_env_tpl" "$ENV_FILE"
         echo -e "${GREEN}✅ env.sh가 template을 기반으로 생성되었습니다.${NC}"

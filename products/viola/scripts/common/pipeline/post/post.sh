@@ -152,7 +152,7 @@ pipeline_step_post_script() {
 		return 1
 	fi
 	remote_reports="${biz_au}/report/runs/viola"
-	local_reports="$(cd "$root/../.." && pwd)/report/runs/viola"
+	local_reports="${TC_REPORT_RESULTS_ROOT:-$(cd "$root/../.." && pwd)/report}/runs/viola"
 
 	_pipeline_ui_section "Deploy → Biz 파일 동기화"
 	echo "   리소스 ID 파일"
@@ -328,9 +328,9 @@ _post_wizard_run() {
 
 run_post_wizard() {
 	local root="${PROJECT_ROOT:-$PIPELINE_PROJECT_ROOT}"
-	if [[ -f "${root}/config/env.sh" ]]; then
+	if [[ -f "${VL_CONFIG_DIR:-${root}/config}/env.sh" ]]; then
 		# shellcheck disable=SC1090
-		source "${root}/config/env.sh"
+		source "${VL_CONFIG_DIR:-${root}/config}/env.sh"
 		root="${PROJECT_ROOT:-$root}"
 	fi
 	_post_wizard_run "$root"

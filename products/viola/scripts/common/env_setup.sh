@@ -146,7 +146,7 @@ _vl_env_upsert() {
 _vl_env_set() {
     local sdir="$1" key="$2" value="$3"
     export "${key}=${value}"
-    _vl_env_upsert "$key" "$value" "$sdir/config/env.sh"
+    _vl_env_upsert "$key" "$value" "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 }
 
 # 접미사 없으면 붙임 (끝 슬래시 제거)
@@ -189,7 +189,7 @@ _vl_env_save_namespace() {
     local ns="$2"
     _vl_env_set "$sdir" "NAMESPACE" "$ns"
     log_execution "NAMESPACE 설정" "NAMESPACE=$ns"
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 }
 
 # X_PROVIDER_* env.sh 저장
@@ -235,7 +235,7 @@ is_valid_viola_domain_input() {
 _vl_redraw_domain_wizard_screen() {
     local sdir="$1"
     local total_steps="${2:-}"
-    [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
+    [[ -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     _vl_env_wizard_clear
     _vl_env_print_header
     _print_current_env_block
@@ -273,7 +273,7 @@ change_domain() {
     echo -e "\n✅ DOMAIN이 변경되었습니다: $DOMAIN"
     log_execution "DOMAIN 변경" "DOMAIN을 $processed_domain으로 변경"
     _print_env_saved_message
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     echo ""
     echo ">> Viola 자동화 스크립트를 실행하기 위해 /etc/hosts에 최초 등록이 필요합니다."
     read -r -p "   현재 DOMAIN 호스트를 /etc/hosts에 추가하시겠습니까? (y/N): " add_hosts_choice
@@ -329,7 +329,7 @@ _vl_env_token_prompt_and_read() {
 # AUTH_COOKIE 또는 ACCESS_TOKEN 입력
 change_token() {
     local sdir="$1" _tok_rc=0
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 
     if [[ "$ENVIRONMENT" == "Auth" ]]; then
         declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
@@ -342,11 +342,11 @@ change_token() {
             /^export AUTH_COOKIE=/ { print "export AUTH_COOKIE=\"" v "\""; h=1; next }
             { print }
             END { if (h != 1) print "export AUTH_COOKIE=\"" v "\"" }
-        ' "$sdir/config/env.sh" > "$sdir/config/env.sh.tmp" && mv "$sdir/config/env.sh.tmp" "$sdir/config/env.sh"
+        ' "${VL_CONFIG_DIR:-$sdir/config}/env.sh" > "${VL_CONFIG_DIR:-$sdir/config}/env.sh.tmp" && mv "${VL_CONFIG_DIR:-$sdir/config}/env.sh.tmp" "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         echo -e "\n✅ AUTH_COOKIE 변경 완료"
         log_execution "AUTH_COOKIE 변경" "AUTH_COOKIE 변경 완료"
         _print_env_saved_message
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
     elif [[ "$ENVIRONMENT" == "Bearer" ]]; then
         local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
@@ -358,7 +358,7 @@ change_token() {
         printf '현재 ACCESS_TOKEN: %b%s%b\n' "${LIGHT_MAGENTA}" "$(preview_secret "$ACCESS_TOKEN")" "${NC}"
         log_execution "ACCESS_TOKEN 변경" "ACCESS_TOKEN 변경 완료"
         _print_env_saved_message
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     else
         echo -e "   ${YELLOW}⚠️ 현재 환경에서는 AUTH_COOKIE/ACCESS_TOKEN을 변경할 수 없습니다. (Auth/Bearer만 지원)${NC}"
     fi
@@ -400,7 +400,7 @@ change_user_and_password() {
             fi
         fi
         log_execution "USER 정보 변경" "ENV=${ENVIRONMENT}, 입력=${new_user_input}"
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         if [[ "$ENVIRONMENT" == "Bearer" ]]; then
             echo ""
             echo -e "   ${YELLOW}⚠️ USER_ID가 변경되면 새 계정에 맞는 PASSWORD 입력이 필요합니다.${NC}"
@@ -429,8 +429,8 @@ change_user_and_password() {
                 # 이전 계정 토큰으로 refresh하지 않도록 비움 → 새 USER_ID/PASSWORD로 발급
                 for _tk in ACCESS_TOKEN REFRESH_TOKEN BEARER_TOKEN; do
                     unset "$_tk"
-                    if grep -qE "^[[:space:]]*export[[:space:]]+${_tk}=" "$sdir/config/env.sh" 2>/dev/null; then
-                        update_env_var_impl "$_tk" "" "$sdir/config/env.sh"
+                    if grep -qE "^[[:space:]]*export[[:space:]]+${_tk}=" "${VL_CONFIG_DIR:-$sdir/config}/env.sh" 2>/dev/null; then
+                        update_env_var_impl "$_tk" "" "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
                     fi
                 done
                 # 상세 과정은 token_viola.log만 — 화면에는 성공/실패 한 줄
@@ -439,7 +439,7 @@ change_user_and_password() {
                    TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_log_root/token_viola.log}" \
                    start_token_refresh_daemon 2>/dev/null; then
                     # shellcheck source=/dev/null
-                    source "$sdir/config/env.sh"
+                    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
                     echo "✅ ACCESS_TOKEN 발급 완료"
                 else
                     echo -e "   ${RED}❌ Bearer 토큰 발급에 실패했습니다. USER_ID/PASSWORD를 확인하세요.${NC}"
@@ -521,7 +521,7 @@ change_user_and_password() {
     elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
         echo -e "   ${YELLOW}⚠️ vl_http.sh 파일을 찾을 수 없어 사용자 조회를 생략합니다.${NC}"
     fi
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     sleep 4
 }
 
@@ -641,7 +641,7 @@ _change_provider_from_cluster_list() {
         _vl_env_print_kv_line "X_PROVIDER_NAME" "${X_PROVIDER_NAME:-}"
         _vl_env_print_kv_line "X_PROVIDER_ID" "${X_PROVIDER_ID:-}"
         log_execution "클러스터 선택" "NAME=${X_PROVIDER_NAME} ID=${X_PROVIDER_ID}"
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         return 0
     done
 }
@@ -659,7 +659,7 @@ _vl_env_record_schedulable_node() {
 # 클러스터 선택 및 노드 자동 설정
 change_provider_id() {
     local sdir="$1"
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 
     local _cl_ret=0
     _change_provider_from_cluster_list "$sdir" || _cl_ret=$?
@@ -788,7 +788,7 @@ change_provider_id() {
     fi
     echo ""
     echo "✅ config/env.sh 저장 완료"
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     sleep 4
 }
 
@@ -863,7 +863,7 @@ _change_namespace_create() {
     if [[ "$get_code" =~ ^(200|201|202)$ && "$get_ok" == "true" ]]; then
         _vl_env_set "$sdir" "NAMESPACE" "$new_namespace"
         log_execution "NAMESPACE 설정" "NAMESPACE=$new_namespace"
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         echo "   ✅ NAMESPACE 설정 완료"
         printf '      %-20s: %s\n' "NAMESPACE" "${NAMESPACE}"
         printf '      %-20s: %s\n' "status.phase" "${ns_phase:-"(unknown)"}"
@@ -984,7 +984,7 @@ _change_namespace_select_from_list() {
 # NAMESPACE 생성 또는 목록 선택
 change_namespace() {
     local sdir="$1"
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 
     printf '현재 NAMESPACE: %b%s%b\n' "${LIGHT_MAGENTA}" "${NAMESPACE:-설정값 없음}" "${NC}"
     echo ""
@@ -1039,7 +1039,7 @@ change_image_repo() {
         echo -e "\n✅ IMAGE_REPO 변경 완료"
         _print_env_saved_message
         log_execution "IMAGE_REPO 변경" "IMAGE_REPO를 $new_image_name으로 변경"
-        source "$sdir/config/env.sh"
+        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
     else
         _print_keep_message "IMAGE_REPO를"
     fi
@@ -1097,11 +1097,11 @@ env_settings_menu() {
     fi
     unset _ENV_LOGGER_LIB
 
-    if [[ ! -f "$sdir/config/env.sh" ]]; then
+    if [[ ! -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]]; then
         echo "❌ 환경 설정 파일을 찾을 수 없습니다: $sdir/config/env.sh" 1>&2
         return 1
     fi
-    source "$sdir/config/env.sh"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 
     log_execution "환경 설정 변경" "환경 설정 순차 진행 (Domain부터)"
 
@@ -1115,7 +1115,7 @@ env_settings_menu() {
     local current_step=1
 
     while [[ "$current_step" -le "$total_steps" ]]; do
-        [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
+        [[ -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
         _vl_env_wizard_clear
         _vl_env_print_header
         _print_current_env_block
@@ -1124,7 +1124,7 @@ env_settings_menu() {
         local step_ret=0
         _vl_env_run_wizard_step "$sdir" "$total_steps" "$current_step" "${step_keys[$((current_step - 1))]}" || step_ret=$?
 
-        [[ -f "$sdir/config/env.sh" ]] && source "$sdir/config/env.sh"
+        [[ -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
 
         if [[ "$step_ret" -eq 2 ]]; then
             if [[ "$current_step" -gt 1 ]]; then

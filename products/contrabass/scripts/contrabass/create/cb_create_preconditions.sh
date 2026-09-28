@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_CONFIG_DIR:-${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config}/ids/ids.contrabass.env"
 
 # cb_step_emit_summary 시나리오 제목
 CB_CREATE_TITLE_PRECONDITIONS="사전조건 리소스 생성 및 설정"
@@ -22,7 +22,7 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 # shellcheck source=/dev/null
 source "$CB_COMMON_DIR/cb_storage_backend.inc.sh"
 
-CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/hooks/contrabass"
+CB_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$_ROOT/../.." && pwd)}/report/hooks/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 

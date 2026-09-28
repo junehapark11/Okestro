@@ -204,7 +204,7 @@ _vl_fetch_solution_version_string() {
 			&& ! { declare -f portal_cookie_auth_active >/dev/null 2>&1 && portal_cookie_auth_active; }; then
 			local _vl_token_cli="${TOKEN_CLI:-${_lib}/token_cli.sh}"
 			if [[ -f "$_vl_token_cli" ]]; then
-				TOKEN_QUIET=1 TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${__MENU_ROOT}/config/env.sh}" \
+				TOKEN_QUIET=1 TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${VL_CONFIG_DIR:-${__MENU_ROOT}/config}/env.sh}" \
 					TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" \
 					bash "$_vl_token_cli" ensure_valid_token >/dev/null 2>&1 || true
 				declare -f reload_token_env >/dev/null 2>&1 && reload_token_env 2>/dev/null || true
@@ -539,9 +539,9 @@ menu_loop() {
 				if [[ "$BEARER_MODE_ENABLED" == "true" ]] && declare -f stop_token_refresh_daemon >/dev/null 2>&1; then
 					stop_token_refresh_daemon
 				fi
-				if [[ -f "${__MENU_ROOT}/config/env.sh" ]]; then
+				if [[ -f "${VL_CONFIG_DIR:-${__MENU_ROOT}/config}/env.sh" ]]; then
 					# shellcheck disable=SC1090
-					source "${__MENU_ROOT}/config/env.sh"
+					source "${VL_CONFIG_DIR:-${__MENU_ROOT}/config}/env.sh"
 					declare -f vl_normalize_portal_auth_env >/dev/null && vl_normalize_portal_auth_env
 				fi
 				unset ENVIRONMENT

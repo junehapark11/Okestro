@@ -121,6 +121,14 @@ get_all_env_var_keys() {
 
 # config/env.sh 절대 경로 반환
 get_env_file_path() {
+  if [[ -n "${ENV_FILE:-}" ]]; then
+    echo "$ENV_FILE"
+    return
+  fi
+  if [[ -n "${CB_CONFIG_DIR:-}" ]]; then
+    echo "$CB_CONFIG_DIR/env.sh"
+    return
+  fi
   if [[ -n "${PROJECT_ROOT:-}" ]]; then
     echo "$PROJECT_ROOT/config/env.sh"
     return

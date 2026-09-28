@@ -13,7 +13,7 @@ _LIB="$(cd "$_SCRIPT_DIR/../../../lib" 2>/dev/null && pwd)"
 if [[ -z "${TOKEN_ENV_FILE:-}" ]]; then
   _ROOT="${PROJECT_ROOT:-$(cd "$_SCRIPT_DIR/../.." && pwd)}"
   _WS_LOGS="${LOG_ROOT:-$(cd "$(dirname "$(dirname "$_ROOT")")" 2>/dev/null && pwd)/logs}"
-  export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$_ROOT/config/env.sh}"
+  export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${VL_CONFIG_DIR:-$_ROOT/config}/env.sh}"
   export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_WS_LOGS/token_viola.log}"
   export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$_WS_LOGS/token_daemon_vl.pid}"
   export TOKEN_BEARER_MODE="true"

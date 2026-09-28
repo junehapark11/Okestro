@@ -11,7 +11,7 @@ if [[ -z "${PROJECT_ROOT:-}" ]]; then
     unset _LOGGER_REPO
 fi
 if [[ -n "${PROJECT_ROOT:-}" ]]; then
-    LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}"
+    LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." 2>/dev/null && pwd)/logs}}"
 else
     LOG_ROOT="${LOG_ROOT:-$(cd "${LOGGER_DIR}/.." 2>/dev/null && pwd)/logs}"
 fi

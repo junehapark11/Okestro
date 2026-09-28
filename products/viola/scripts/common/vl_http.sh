@@ -9,15 +9,15 @@ PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_VH_DIR}/../.." && pwd)}"
 unset _VH_DIR
 
 # 환경 변수 로드 (경로가 현재 셸에서 접근 불가 시 스크립트 기준 경로로 재시도, WSL/Windows 불일치 대응)
-if [[ -f "$PROJECT_ROOT/config/env.sh" ]]; then
-    source "$PROJECT_ROOT/config/env.sh"
+if [[ -f "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh" ]]; then
+    source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
 else
     _vh_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
     if [[ -f "$_vh_root/config/env.sh" ]]; then
         PROJECT_ROOT="$_vh_root"
-        source "$PROJECT_ROOT/config/env.sh"
+        source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
     else
-        echo "❌ config/env.sh 파일을 찾을 수 없습니다: $PROJECT_ROOT/config/env.sh"
+        echo "❌ config/env.sh 파일을 찾을 수 없습니다: ${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
         exit 1
     fi
     unset _vh_root

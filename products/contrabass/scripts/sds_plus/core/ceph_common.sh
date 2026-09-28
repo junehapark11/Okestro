@@ -13,8 +13,8 @@ fi
 export CEPH_COMMON_LOADED="true"
 
 _ROOT="${PROJECT_ROOT:-$(dirname "$(dirname "$_SDS_PLUS_ROOT")")}"
-LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
-ENV_FILE="$_ROOT/config/env.sh"
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}}"
+ENV_FILE="${ENV_FILE:-${CB_CONFIG_DIR:-$_ROOT/config}/env.sh}"
 
 _LIB="${LIB_ROOT:-}"
 [[ -z "$_LIB" || ! -f "$_LIB/env_check.sh" ]] && _LIB="$(cd "$_ROOT/../../lib" 2>/dev/null && pwd)"
@@ -36,7 +36,7 @@ fi
 
 CEPH_ROOT="${CEPH_ROOT:-$_ROOT}"
 export CEPH_ROOT
-CEPH_IDS_FILE="${CEPH_IDS_FILE:-$CEPH_ROOT/config/ids/ids.ceph.env}"
+CEPH_IDS_FILE="${CEPH_IDS_FILE:-${CB_CONFIG_DIR:-$CEPH_ROOT/config}/ids/ids.ceph.env}"
 IDS_FILE="$CEPH_IDS_FILE"
 export CEPH_IDS_FILE IDS_FILE
 

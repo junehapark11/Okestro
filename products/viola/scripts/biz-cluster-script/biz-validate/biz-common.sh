@@ -21,7 +21,7 @@ biz_common_clear_screen() {
 }
 
 _biz_common_resolve_ids_file() {
-  local _ids_dir="${PROJECT_ROOT}/config/ids" _f=""
+  local _ids_dir="${VL_CONFIG_DIR:-${PROJECT_ROOT}/config}/ids" _f=""
   if [[ -n "${VIOLA_IDS_FILE:-}" && -f "${VIOLA_IDS_FILE}" ]]; then
     echo "$VIOLA_IDS_FILE"
     return 0
@@ -192,8 +192,8 @@ biz_common_post_init_tc_report() {
 biz_common_post_has_create_run() {
   local scen="$1" ids_file=""
   case "$scen" in
-    abn | 90 | ABN) ids_file="${PROJECT_ROOT}/config/ids/s_abn_id.env" ;;
-    *) ids_file="${PROJECT_ROOT}/config/ids/s${scen}_id.env" ;;
+    abn | 90 | ABN) ids_file="${VL_CONFIG_DIR:-${PROJECT_ROOT}/config}/ids/s_abn_id.env" ;;
+    *) ids_file="${VL_CONFIG_DIR:-${PROJECT_ROOT}/config}/ids/s${scen}_id.env" ;;
   esac
   [[ -f "$ids_file" ]] || return 1
   awk '

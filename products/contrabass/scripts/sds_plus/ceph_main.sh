@@ -7,13 +7,13 @@ CEPH_MENU_DIR="${CEPH_MENU_DIR:-$CEPH_SCRIPT_DIR/menu}"
 CEPH_SDS_CORE_DIR="${CEPH_SDS_CORE_DIR:-$CEPH_SCRIPT_DIR/core}"
 CEPH_CREATE_DIR="${CEPH_CREATE_DIR:-$CEPH_SCRIPT_DIR/create}"
 CEPH_DELETE_DIR="${CEPH_DELETE_DIR:-$CEPH_SCRIPT_DIR/delete}"
-LOG_ROOT="${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}"
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/logs}}"
 CEPH_LIB="${LIB_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/lib}"
 
 export CEPH_ROOT PROJECT_ROOT="$CEPH_ROOT" CEPH_MENU_DIR CEPH_SDS_CORE_DIR CEPH_CREATE_DIR CEPH_DELETE_DIR
 CEPH_COMMON_DIR="${CEPH_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 export CEPH_COMMON_DIR
-export TOKEN_ENV_FILE="$CEPH_ROOT/config/env.sh" ENV_FILE="$CEPH_ROOT/config/env.sh"
+export TOKEN_ENV_FILE="${CB_CONFIG_DIR:-$CEPH_ROOT/config}/env.sh" ENV_FILE="${CB_CONFIG_DIR:-$CEPH_ROOT/config}/env.sh"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_ceph.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-$CEPH_LIB/token_cli.sh}"

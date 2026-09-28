@@ -2,10 +2,21 @@
 # run.sh — 공용 진입: 메뉴에서 제품 선택 후 products/<제품>/main.sh 실행
 # 제품별 경로·설정은 각 main.sh에서 처리. 종료 시 토큰 데몬 정리.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_ROOT="$SCRIPT_DIR/lib"
-LOG_ROOT="$SCRIPT_DIR/logs"
-cd "$SCRIPT_DIR"
+LAUNCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$LAUNCH_DIR/lib/layout.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "$LAUNCH_DIR/lib/layout.sh"
+fi
+if [[ -z "${AU_DATA_ROOT:-}" || -z "${AU_RUNTIME_ROOT:-}" ]]; then
+  au_init_layout "$LAUNCH_DIR" || {
+    echo "❌ 실행 경로를 초기화할 수 없습니다." >&2
+    exit 1
+  }
+fi
+SCRIPT_DIR="$AU_RUNTIME_ROOT"
+LIB_ROOT="$AU_RUNTIME_ROOT/lib"
+LOG_ROOT="$AU_LOG_ROOT"
+cd "$AU_DATA_ROOT"
 
 # lib · UI
 unset LIB_UI_LOADED
@@ -68,12 +79,22 @@ cleanup_on_exit() {
 run_product_main() {
   local product_main="$1"
   case "$product_main" in
-    *contrabass*) export _LAST_PRODUCT_ENV_FILE="$SCRIPT_DIR/products/contrabass/config/env.sh" ;;
-    *viola*)      export _LAST_PRODUCT_ENV_FILE="$SCRIPT_DIR/products/viola/config/env.sh" ;;
+    *contrabass*) export _LAST_PRODUCT_ENV_FILE="$(au_product_config_dir contrabass)/env.sh" ;;
+    *viola*)      export _LAST_PRODUCT_ENV_FILE="$(au_product_config_dir viola)/env.sh" ;;
     *)            unset _LAST_PRODUCT_ENV_FILE ;;
   esac
   RUN_CLEANUP_DONE=false
-  LIB_UI_LOADED= LIB_TOKEN_LOADED= bash "$product_main"
+  LIB_UI_LOADED= LIB_TOKEN_LOADED= \
+    AU_RUNTIME_ROOT="$AU_RUNTIME_ROOT" \
+    AU_DATA_ROOT="$AU_DATA_ROOT" \
+    AU_CONFIG_ROOT="$AU_CONFIG_ROOT" \
+    AU_LOG_ROOT="$AU_LOG_ROOT" \
+    AU_RESULTS_ROOT="$AU_RESULTS_ROOT" \
+    TC_REPORT_REPO_ROOT="$AU_RUNTIME_ROOT" \
+    TC_REPORT_RESULTS_ROOT="$AU_RESULTS_ROOT" \
+    REPORT_MERGE_REPO_ROOT="$AU_RUNTIME_ROOT" \
+    REPORT_MERGE_RESULTS_ROOT="$AU_RESULTS_ROOT" \
+    bash "$product_main"
   local rc=$?
   RUN_CLEANUP_DONE=false
   SUPPRESS_CLEANUP_MESSAGE=1 cleanup_on_exit

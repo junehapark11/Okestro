@@ -227,7 +227,11 @@ tc_report_init() {
     local root
     root=$(tc_report__repo_root) || return 1
 
-    local base="${TC_REPORT_BASE_DIR:-$root/report/runs/${TC_REPORT_PRODUCT}}"
+    local results_root="${TC_REPORT_RESULTS_ROOT:-}"
+    if [[ -z "$results_root" && -d "$root/../report/runs" ]]; then
+        results_root="$(cd "$root/../report" && pwd)"
+    fi
+    local base="${TC_REPORT_BASE_DIR:-${results_root:-$root/report}/runs/${TC_REPORT_PRODUCT}}"
     if [[ "${TC_REPORT_REUSE_RUN_DIR:-0}" == "1" && -n "${TC_REPORT_RUN_DIR:-}" && -d "${TC_REPORT_RUN_DIR}" ]]; then
         :
     else

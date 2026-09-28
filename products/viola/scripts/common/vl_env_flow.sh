@@ -48,7 +48,7 @@ _vl_flow_normalize_choice() {
 
 # env.sh 경로
 _vl_flow_env_file() {
-	printf '%s' "${TOKEN_ENV_FILE:-${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}/config/env.sh}"
+	printf '%s' "${TOKEN_ENV_FILE:-${VL_CONFIG_DIR:-${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}/config}/env.sh}"
 }
 
 # env.sh export 갱신·추가 (셸 export 포함)
@@ -148,9 +148,9 @@ _vl_flow_apply_auth_mode_to_env() {
 # 마법사 후 env.sh 재로드 ($1=Auth|Bearer)
 _vl_flow_reload_env_after_wizard() {
 	local mode="$1"
-	[[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]] || return 0
+	[[ -n "${VL_CONFIG_DIR:-}" && -f "${VL_CONFIG_DIR}/env.sh" ]] || [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/config/env.sh" ]] || return 0
 	# shellcheck source=/dev/null
-	source "${SCRIPT_DIR}/config/env.sh"
+	source "${VL_CONFIG_DIR:-${SCRIPT_DIR}/config}/env.sh"
 	if [[ "$mode" == "Auth" ]]; then
 		vl_normalize_portal_auth_env
 	else

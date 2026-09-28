@@ -131,7 +131,7 @@ pipeline_read_value_default() {
 
 # config/env.sh 절대 경로 반환
 pipeline_env_resolve_env_file() {
-	echo "${1:?}/config/env.sh"
+	echo "${VL_CONFIG_DIR:-${1:?}/config}/env.sh"
 }
 
 # update_env_var_impl 로드 (env_check.sh)
@@ -614,7 +614,7 @@ pipeline_prompt_select_tc_report_folder() {
 	local i sel _n
 
 	repo_root="$(cd "$viola_root/../.." && pwd)" || return 1
-	base="$repo_root/report/runs/viola"
+	base="${TC_REPORT_RESULTS_ROOT:-$repo_root/report}/runs/viola"
 	mkdir -p "$base" 2>/dev/null || true
 
 	if [[ ! -t 0 ]]; then

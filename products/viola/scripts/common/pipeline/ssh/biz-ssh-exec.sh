@@ -116,12 +116,12 @@ pipeline_biz_resolve_deploy_ids_file() {
 			abn | 90 | ABN) base="s_abn_id.env" ;;
 			[0-9]*) base="s${VIOLA_IDS_SCENARIO}_id.env" ;;
 		esac
-		if [[ -n "$base" && -f "${root}/config/ids/${base}" ]]; then
-			echo "${root}/config/ids/${base}"
+		if [[ -n "$base" && -f "${VL_CONFIG_DIR:-${root}/config}/ids/${base}" ]]; then
+			echo "${VL_CONFIG_DIR:-${root}/config}/ids/${base}"
 			return 0
 		fi
 	fi
-	[[ -f "${root}/config/ids/ids.env" ]] && echo "${root}/config/ids/ids.env" && return 0
+	[[ -f "${VL_CONFIG_DIR:-${root}/config}/ids/ids.env" ]] && echo "${VL_CONFIG_DIR:-${root}/config}/ids/ids.env" && return 0
 	return 1
 }
 

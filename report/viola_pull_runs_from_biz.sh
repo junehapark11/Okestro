@@ -7,12 +7,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VL_ROOT="$REPO_ROOT/products/viola"
 
-if [[ ! -f "$VL_ROOT/config/env.sh" ]]; then
-  echo "❌ env.sh 없음: $VL_ROOT/config/env.sh" >&2
+VL_ENV_FILE="${VL_CONFIG_DIR:-$VL_ROOT/config}/env.sh"
+if [[ ! -f "$VL_ENV_FILE" ]]; then
+  echo "❌ env.sh 없음: $VL_ENV_FILE" >&2
   exit 1
 fi
 # shellcheck source=/dev/null
-source "$VL_ROOT/config/env.sh"
+source "$VL_ENV_FILE"
 
 [[ -z "${BIZ_SSH_HOST:-}" ]] && { echo "❌ BIZ_SSH_HOST 가 비어 있습니다." >&2; exit 1; }
 [[ -z "${BIZ_TOOL_ROOT:-}" ]] && { echo "❌ BIZ_TOOL_ROOT 가 비어 있습니다." >&2; exit 1; }
@@ -59,7 +60,7 @@ _resolve_biz_repo_root() {
 
 BIZ_REPO="$(_resolve_biz_repo_root)" || exit 1
 REMOTE_REPORTS="${BIZ_REPO}/report/runs/viola"
-LOCAL_BASE="${TC_REPORT_PULL_LOCAL:-$REPO_ROOT/report/runs/viola}"
+LOCAL_BASE="${TC_REPORT_PULL_LOCAL:-${TC_REPORT_RESULTS_ROOT:-$REPO_ROOT/report}/runs/viola}"
 
 mkdir -p "$LOCAL_BASE"
 

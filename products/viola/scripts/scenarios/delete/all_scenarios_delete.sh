@@ -41,7 +41,7 @@ _all_delete_print_viola_header() {
         # shellcheck source=/dev/null
         source "${LIB_ROOT}/ui.sh"
     fi
-    [[ -f "$PROJECT_ROOT/config/env.sh" ]] && source "$PROJECT_ROOT/config/env.sh"
+    [[ -f "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
     clear
     if declare -f print_header >/dev/null 2>&1; then
         print_header

@@ -31,8 +31,8 @@ EOF
 
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
-ENV_FILE="$PROJECT_ROOT/config/env.sh"
-TMPL="$PROJECT_ROOT/config/env.sh.template"
+ENV_FILE="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
+TMPL="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh.template"
 if [[ ! -f "$ENV_FILE" && -f "$TMPL" ]]; then
 	cp "$TMPL" "$ENV_FILE"
 	echo "ℹ️  config/env.sh 생성 (template 복사)" >&2
@@ -234,7 +234,7 @@ process_tar() {
 # --- 메인 ---
 
 require_cmd nerdctl
-DEFAULT_DIR="$PROJECT_ROOT/config/images/docker"
+DEFAULT_DIR="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/images/docker"
 INPUT_PATH="${1:-$DEFAULT_DIR}"
 SOURCE_IMAGE_OVERRIDE="${2:-}"
 

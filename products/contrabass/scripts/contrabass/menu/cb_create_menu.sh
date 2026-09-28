@@ -3,7 +3,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_CREATE_DIR="${CB_CREATE_DIR:-$(dirname "$SCRIPT_DIR")}"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_CONFIG_DIR:-${CB_ROOT:-$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")}/config}/ids/ids.contrabass.env"
 
 _cb_ensure_ids_env() {
   declare -f cb_ids_env_show &>/dev/null && return 0

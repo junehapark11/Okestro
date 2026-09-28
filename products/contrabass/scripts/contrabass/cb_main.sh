@@ -11,9 +11,9 @@ CB_MENU_DIR="${CB_MENU_DIR:-$CB_SCRIPT_ROOT/menu}"
 CB_CREATE_DIR="${CB_CREATE_DIR:-$CB_SCRIPT_ROOT/create}"
 CB_DELETE_DIR="${CB_DELETE_DIR:-$CB_SCRIPT_ROOT/delete}"
 export CB_SCRIPT_ROOT CB_ROOT SCRIPTS_COMMON_DIR CB_COMMON_DIR CB_PROFILE_DIR CB_MENU_DIR CB_CREATE_DIR CB_DELETE_DIR
-LOG_ROOT="${LOG_ROOT:-$(cd "$CB_ROOT/../.." 2>/dev/null && pwd)/logs}"
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$CB_ROOT/../.." 2>/dev/null && pwd)/logs}}"
 
-export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}"
+export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${CB_CONFIG_DIR:-$CB_ROOT/config}/env.sh}"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_contrabass.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_contrabass.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}/token_cli.sh}"

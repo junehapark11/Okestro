@@ -15,8 +15,12 @@ esac
 _RM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _RM_REPO_ROOT="${REPORT_MERGE_REPO_ROOT:-$(cd "${_RM_SCRIPT_DIR}/.." && pwd)}"
 _RM_AWK="${_RM_SCRIPT_DIR}/report_merge.awk"
-_RM_PRODUCT_BASE="${_RM_REPO_ROOT}/report/runs"
-_RM_OUT_BASE="${_RM_REPO_ROOT}/report/output"
+if [[ -z "${REPORT_MERGE_RESULTS_ROOT:-}" && -d "${_RM_REPO_ROOT}/../report/runs" ]]; then
+    REPORT_MERGE_RESULTS_ROOT="$(cd "${_RM_REPO_ROOT}/../report" && pwd)"
+fi
+_RM_RESULTS_ROOT="${REPORT_MERGE_RESULTS_ROOT:-${_RM_REPO_ROOT}/report}"
+_RM_PRODUCT_BASE="${_RM_RESULTS_ROOT}/runs"
+_RM_OUT_BASE="${_RM_RESULTS_ROOT}/output"
 _RM_MASTER_TC_TEMPLATE="${_RM_REPO_ROOT}/report/templates/Integration_Test_Result_Template.xlsx"
 
 # shellcheck source=/dev/null

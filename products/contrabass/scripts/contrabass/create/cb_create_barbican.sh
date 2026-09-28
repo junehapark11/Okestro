@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_CONFIG_DIR:-${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config}/ids/ids.contrabass.env"
 
 CB_CREATE_TITLE_BARBICAN="Barbican SSL 인증서 업로드"
 
@@ -22,7 +22,7 @@ fi
 source "$CB_COMMON_DIR/cb_step_common.sh"
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 
-CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/hooks/contrabass"
+CB_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$_ROOT/../.." && pwd)}/report/hooks/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 
@@ -51,7 +51,7 @@ create_barbican_resources() {
   unset _BARBICAN_BATCH_ACTIVE_WAIT_DONE CB_WAIT_FINAL_STATUSES \
     CB_WAIT_SUCCESS_COUNT CB_WAIT_FAILURE_COUNT 2>/dev/null || true
 
-  local CERT_FILE="$_ROOT/config/certs/server.pfx"
+  local CERT_FILE="${CB_CONFIG_DIR:-$_ROOT/config}/certs/server.pfx"
 
   TS=$(date +%y%m%d%H%M)
   prefix="$(cb_res_prefix)"

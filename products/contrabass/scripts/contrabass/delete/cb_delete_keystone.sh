@@ -6,7 +6,7 @@ CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
 CB_DELETE_DIR="${CB_DELETE_DIR:-$SCRIPT_DIR}"
-IDS_FILE="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config/ids/ids.contrabass.env"
+IDS_FILE="${CB_CONFIG_DIR:-${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}/config}/ids/ids.contrabass.env"
 
 CB_DELETE_TITLE_KEYSTONE="Keystone 테스트 리소스 삭제"
 
@@ -25,7 +25,7 @@ source "$CB_COMMON_DIR/cb_step_common.sh"
 source "$CB_COMMON_DIR/cb_step_report.inc.sh"
 source "$CB_COMMON_DIR/cb_delete_verify.inc.sh"
 
-CB_REPORT_DIR="$(cd "$_ROOT/../.." && pwd)/report/hooks/contrabass"
+CB_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$_ROOT/../.." && pwd)}/report/hooks/contrabass"
 # shellcheck source=/dev/null
 [[ -f "$CB_REPORT_DIR/cb_tc_report_hooks.sh" ]] && source "$CB_REPORT_DIR/cb_tc_report_hooks.sh"
 # shellcheck source=/dev/null

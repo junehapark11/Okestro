@@ -5,8 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
-IDS_FILE="${IDS_FILE:-$CB_ROOT/config/ids/ids.contrabass.env}"
-CB_IMAGE_DIR="${CB_IMAGE_DIR:-$CB_ROOT/config/image}"
+IDS_FILE="${IDS_FILE:-${CB_CONFIG_DIR:-$CB_ROOT/config}/ids/ids.contrabass.env}"
+CB_IMAGE_DIR="${CB_IMAGE_DIR:-${CB_CONFIG_DIR:-$CB_ROOT/config}/image}"
 CB_CREATE_TITLE_IMAGE_UPLOAD="이미지 업로드"
 
 if [[ "${CB_COMMON_LOADED:-}" != "true" ]]; then
@@ -176,15 +176,15 @@ _cb_select_image_file() {
 # IMAGE_ID/NAME 를 env.sh 에 등록 (스크립트에서 사용)
 _cb_register_image_to_env() {
   local id="${1:-}" name="${2:-}"
-  local env_file="${ENV_FILE:-${TOKEN_ENV_FILE:-$CB_ROOT/config/env.sh}}"
+  local env_file="${ENV_FILE:-${TOKEN_ENV_FILE:-${CB_CONFIG_DIR:-$CB_ROOT/config}/env.sh}}"
 
   [[ -z "$id" || "$id" == "null" ]] && return 1
   [[ -z "$name" ]] && name="$id"
 
   if ! declare -F _write_env_vars_flush >/dev/null 2>&1; then
-    if [[ -f "$CB_ROOT/config/env_setup.sh" ]]; then
+    if [[ -f "$CB_ROOT/config/env_setup.sh" || -f "${CB_CONFIG_DIR:-}/env_setup.sh" ]]; then
       # shellcheck source=/dev/null
-      source "$CB_ROOT/config/env_setup.sh"
+      source "${CB_CONFIG_DIR:-$CB_ROOT/config}/env_setup.sh"
     fi
   fi
 

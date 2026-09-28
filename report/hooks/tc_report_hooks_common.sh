@@ -26,6 +26,9 @@ tc_report_hooks_source_lib() {
     tc_sh="${root}/report/tc_report.sh"
     [[ -f "$tc_sh" ]] || return 1
     export TC_REPORT_REPO_ROOT="${TC_REPORT_REPO_ROOT:-$root}"
+    if [[ -z "${TC_REPORT_RESULTS_ROOT:-}" && -d "${TC_REPORT_REPO_ROOT}/../report/runs" ]]; then
+        export TC_REPORT_RESULTS_ROOT="$(cd "${TC_REPORT_REPO_ROOT}/../report" && pwd)"
+    fi
     export TC_REPORT_PRODUCT="$product"
     # shellcheck source=/dev/null
     source "$tc_sh" || return 1

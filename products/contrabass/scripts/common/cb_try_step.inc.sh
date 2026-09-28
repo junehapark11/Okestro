@@ -54,7 +54,7 @@ _cb_try_step_reload_curl_opts() {
   fi
   # cb_common 미로드 시 최소 폴백
   # shellcheck source=/dev/null
-  [[ -f "${_ROOT}/config/env.sh" ]] && source "${_ROOT}/config/env.sh"
+  [[ -f "${ENV_FILE:-${CB_CONFIG_DIR:-${_ROOT}/config}/env.sh}" ]] && source "${ENV_FILE:-${CB_CONFIG_DIR:-${_ROOT}/config}/env.sh}"
   export ACCESS_TOKEN REFRESH_TOKEN DOMAIN PROJECT_ID PROVIDER_ID AUTH_COOKIE
   CURL_OPTS=(-ks -H "Content-Type: application/json" -H "X-Project-Id: ${PROJECT_ID:-}" -H "X-Provider-Id: ${PROVIDER_ID:-}")
   if [[ -n "${ACCESS_TOKEN:-}" ]]; then

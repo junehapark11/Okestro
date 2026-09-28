@@ -26,8 +26,8 @@ EOF
 
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$THIS_DIR/../../.." && pwd)"
-ENV_FILE="$PROJECT_ROOT/config/env.sh"
-TMPL="$PROJECT_ROOT/config/env.sh.template"
+ENV_FILE="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
+TMPL="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh.template"
 if [[ ! -f "$ENV_FILE" && -f "$TMPL" ]]; then
 	cp "$TMPL" "$ENV_FILE"
 	echo "ℹ️  config/env.sh 생성 (template 복사)" >&2
@@ -155,7 +155,7 @@ confirm_or_edit_harbor_settings() {
 
 require_cmd helm
 
-DEFAULT_CHART_DIR="$PROJECT_ROOT/config/images/helm"
+DEFAULT_CHART_DIR="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/images/helm"
 PROJECT_NAME="${1:-charts}"
 HARBOR_REGISTRY="$(derive_harbor_url "${2:-}")" || exit 1
 confirm_or_edit_harbor_settings

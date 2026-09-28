@@ -251,8 +251,8 @@ usage() {
 
 docker_src="$1"
 helm_src="$2"
-ddir="$PROJECT_ROOT/config/images/docker"
-hdir="$PROJECT_ROOT/config/images/helm"
+ddir="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/images/docker"
+hdir="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/images/helm"
 
 # 단일 소스 → dest (디렉터리 복사·압축 해제)
 extract_one() {

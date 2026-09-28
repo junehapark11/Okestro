@@ -24,7 +24,7 @@ viola_ids_basename() {
 }
 
 viola_ids_dir() {
-    echo "${PROJECT_ROOT}/config/ids"
+    echo "${VL_CONFIG_DIR:-${PROJECT_ROOT}/config}/ids"
 }
 
 # 시나리오 ID 파일 절대경로. 인자 있으면 해당 시나리오, 없으면 현재(VIOLA_IDS_FILE) 사용
@@ -92,7 +92,7 @@ rewrite_resource_id() {
     variable_name="$(_resource_ids_var_name "$resource_type")"
     line="export ${variable_name}=\"${resource_name}\""
 
-    mkdir -p "$PROJECT_ROOT/config/ids"
+    mkdir -p "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/ids"
     if [[ ! -f "$ids_file" ]]; then
         echo "$line" >> "$ids_file"
         return 0

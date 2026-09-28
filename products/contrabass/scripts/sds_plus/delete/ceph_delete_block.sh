@@ -17,7 +17,7 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
 fi
 
 # TC 리포트 훅 (report/hooks/ceph) — 미존재 시 조용히 생략
-CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/hooks/ceph}"
+CEPH_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)}/report/hooks/ceph"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 

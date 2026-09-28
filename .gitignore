@@ -1,5 +1,6 @@
 # 공용 로그
 logs/
+dist/
 *.log
 
 # # docs 폴더 내 md 파일 (임시)

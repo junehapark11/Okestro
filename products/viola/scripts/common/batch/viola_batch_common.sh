@@ -110,7 +110,7 @@ viola_batch_scenario_key() {
 
 # 배치 run 디렉터리
 viola_batch_run_dir() {
-	printf '%s\n' "${VL_BATCH_PROJECT_ROOT}/config/ids/batch"
+	printf '%s\n' "${VL_CONFIG_DIR:-${VL_BATCH_PROJECT_ROOT}/config}/ids/batch"
 }
 
 # --- base ctx (S10이 ns·cluster·repo 덮어쓰기 방지) ---
@@ -277,7 +277,7 @@ viola_batch_snapshot_ids() {
 	if declare -f viola_ids_file >/dev/null 2>&1; then
 		src="$(viola_ids_file "$scen")"
 	else
-		src="${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env"
+		src="${VL_CONFIG_DIR:-${VL_BATCH_PROJECT_ROOT}/config}/ids/ids.env"
 	fi
 	[[ -f "$src" ]] || return 1
 	cp "$src" "$snap"
@@ -292,7 +292,7 @@ viola_batch_restore_ids() {
 	if declare -f viola_ids_file >/dev/null 2>&1; then
 		dest="$(viola_ids_file "$scen")"
 	else
-		dest="${VL_BATCH_PROJECT_ROOT}/config/ids/ids.env"
+		dest="${VL_CONFIG_DIR:-${VL_BATCH_PROJECT_ROOT}/config}/ids/ids.env"
 	fi
 	mkdir -p "$(dirname "$dest")"
 	cp "$snap" "$dest"
@@ -307,7 +307,7 @@ viola_batch_tc_leaf_from_run_dir() {
 	[[ -n "$rd" ]] || return 1
 	local repo_root scen_key run_id parent base
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
-	base="${repo_root}/report/runs/viola"
+	base="${TC_REPORT_RESULTS_ROOT:-$repo_root/report}/runs/viola"
 	rd="${rd%/}"
 	case "$rd" in
 		"$base"/*/*)
@@ -399,7 +399,7 @@ viola_batch_select_tc_leaf_for_post() {
 
 	scen_key="$(viola_batch_scenario_key "$scen")"
 	repo_root="$(cd "${VL_BATCH_PROJECT_ROOT}/../.." && pwd)" || return 1
-	base="${repo_root}/report/runs/viola"
+	base="${TC_REPORT_RESULTS_ROOT:-$repo_root/report}/runs/viola"
 
 	ids_leaf="$(viola_batch_tc_leaf_from_ids_snapshot "$scen" 2>/dev/null || true)"
 	if [[ -z "$ids_leaf" ]]; then

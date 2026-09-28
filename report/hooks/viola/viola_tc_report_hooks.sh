@@ -63,7 +63,7 @@ viola_tc_report__write_ids_env() {
         if declare -f viola_ids_file >/dev/null 2>&1; then
             ids_file="$(viola_ids_file)"
         else
-            ids_file="$PROJECT_ROOT/config/ids/ids.env"
+            ids_file="${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/ids/ids.env"
         fi
     fi
     [[ -n "$ids_file" ]] || return 0
@@ -296,7 +296,7 @@ viola_tc_report_ensure_writable_raw_tsv() {
     fi
     [[ -z "$repo_root" || ! -d "$repo_root" ]] && return 0
 
-    local base="${TC_REPORT_BASE_DIR:-$repo_root/report/runs/${TC_REPORT_PRODUCT:-viola}}"
+    local base="${TC_REPORT_BASE_DIR:-${TC_REPORT_RESULTS_ROOT:-$repo_root/report}/runs/${TC_REPORT_PRODUCT:-viola}}"
     local tsv="${TC_REPORT_RAW_TSV:-}"
     if [[ -n "$tsv" && -f "$tsv" ]] && { [[ -w "$tsv" ]] || [[ -w "$(dirname "$tsv")" ]]; }; then
         export TC_REPORT_RUN_DIR="${TC_REPORT_RUN_DIR:-$(dirname "$tsv")}"

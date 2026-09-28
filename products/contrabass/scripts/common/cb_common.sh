@@ -11,8 +11,8 @@ SCRIPT_DIR="$CB_COMMON_DIR"
 _ROOT="${CB_ROOT:-${PROJECT_ROOT:-$(dirname "$(dirname "$CB_COMMON_DIR")")}}"
 CB_ROOT="$_ROOT"
 export CB_COMMON_DIR CB_ROOT
-LOG_ROOT="${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}"
-ENV_FILE="$_ROOT/config/env.sh"
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$_ROOT/../.." 2>/dev/null && pwd)/logs}}"
+ENV_FILE="${ENV_FILE:-${CB_CONFIG_DIR:-$_ROOT/config}/env.sh}"
 
 # lib 경로 (LIB_ROOT → _ROOT/../../lib → _ROOT/lib 순)
 # _ROOT = products/contrabass, repo root lib = _ROOT/../../lib

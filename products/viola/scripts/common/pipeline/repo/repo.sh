@@ -479,9 +479,9 @@ _repo_wizard_run_push() {
 # Docker·Helm 이미지 Push 진입점 (메뉴 [i])
 run_repo_wizard() {
 	local root="${PROJECT_ROOT:-$PIPELINE_PROJECT_ROOT}"
-	if [[ -f "${root}/config/env.sh" ]]; then
+	if [[ -f "${VL_CONFIG_DIR:-${root}/config}/env.sh" ]]; then
 		# shellcheck disable=SC1090
-		source "${root}/config/env.sh"
+		source "${VL_CONFIG_DIR:-${root}/config}/env.sh"
 		root="${PROJECT_ROOT:-$root}"
 	fi
 

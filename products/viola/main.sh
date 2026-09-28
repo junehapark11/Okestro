@@ -11,8 +11,12 @@
 # -----------------------------------------------------------------------------
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PROJECT_ROOT
+_AU_LAYOUT="$(cd "$PROJECT_ROOT/../../lib" 2>/dev/null && pwd)/layout.sh"
+[[ -f "$_AU_LAYOUT" ]] && source "$_AU_LAYOUT"
+declare -f au_init_layout >/dev/null 2>&1 && au_init_layout "${AU_DATA_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)}"
+unset _AU_LAYOUT
 # automation-unified/logs (products/viola → ../../logs)
-LOG_ROOT="${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}"
+LOG_ROOT="${AU_LOG_ROOT:-${LOG_ROOT:-$(cd "$PROJECT_ROOT/../.." && pwd)/logs}}"
 export LOG_ROOT
 LOG_CREATE_DIR="${LOG_CREATE_DIR:-$LOG_ROOT/viola/create}"
 LOG_DELETE_DIR="${LOG_DELETE_DIR:-$LOG_ROOT/viola/delete}"
@@ -20,11 +24,19 @@ export LOG_CREATE_DIR LOG_DELETE_DIR
 # 로그/토큰 디렉터리 사전 생성 (시나리오·토큰 데몬 실행 전에도 폴더 존재 보장)
 mkdir -p "$LOG_ROOT" "$LOG_CREATE_DIR" "$LOG_DELETE_DIR" 2>/dev/null || true
 # automation-unified/lib (products/viola → ../../lib)
-LIB_ROOT="$(cd "$PROJECT_ROOT/../../lib" && pwd)"
+LIB_ROOT="${LIB_ROOT:-$(cd "$PROJECT_ROOT/../../lib" && pwd)}"
 SCRIPT_DIR="$PROJECT_ROOT"
 export LIB_ROOT SCRIPT_DIR
 # 토큰 공용 경로 (lib/token.sh, token_cli.sh)
-export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$PROJECT_ROOT/config/env.sh}"
+if [[ -n "${AU_CONFIG_ROOT:-}" && -f "$AU_CONFIG_ROOT/viola/env.sh.template" ]]; then
+  VL_CONFIG_DIR="$AU_CONFIG_ROOT/viola"
+elif [[ -f "$PROJECT_ROOT/config/env.sh.template" ]]; then
+  VL_CONFIG_DIR="$PROJECT_ROOT/config"
+else
+  VL_CONFIG_DIR="$(au_product_config_dir viola 2>/dev/null || printf '%s' "$PROJECT_ROOT/config")"
+fi
+export VL_CONFIG_DIR
+export TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$VL_CONFIG_DIR/env.sh}"
 export TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$LOG_ROOT/token_viola.log}"
 export TOKEN_PID_FILE="${TOKEN_PID_FILE:-$LOG_ROOT/token_daemon_vl.pid}"
 export TOKEN_CLI="${TOKEN_CLI:-$LIB_ROOT/token_cli.sh}"
@@ -64,8 +76,8 @@ if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
 fi
 
 # env.sh 없으면 template에서 자동 생성
-VL_ENV_FILE="$PROJECT_ROOT/config/env.sh"
-VL_ENV_TEMPLATE="$PROJECT_ROOT/config/env.sh.template"
+VL_ENV_FILE="$VL_CONFIG_DIR/env.sh"
+VL_ENV_TEMPLATE="$VL_CONFIG_DIR/env.sh.template"
 if [[ ! -f "$VL_ENV_FILE" ]]; then
   if [[ -f "$VL_ENV_TEMPLATE" ]]; then
     cp "$VL_ENV_TEMPLATE" "$VL_ENV_FILE"
@@ -151,11 +163,11 @@ main() {
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     # 실행 위치를 프로젝트 루트로 고정하여 메뉴/시나리오 상대경로가 항상 유효하도록 보정
     cd "$script_dir" >/dev/null 2>&1 || true
-    if [[ -f "$script_dir/config/env.sh" ]]; then
-        source "$script_dir/config/env.sh"
+    if [[ -f "$VL_CONFIG_DIR/env.sh" ]]; then
+        source "$VL_CONFIG_DIR/env.sh"
         declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
     else
-        echo -e "${RED}❌ 환경 설정 파일을 찾을 수 없습니다: $script_dir/config/env.sh${NC}"
+        echo -e "${RED}❌ 환경 설정 파일을 찾을 수 없습니다: $VL_CONFIG_DIR/env.sh${NC}"
         exit 1
     fi
     
@@ -169,7 +181,7 @@ main() {
                 unset ENVIRONMENT
                 select_environment
                 # 최신 env 값을 다시 로드 (AUTH_COOKIE·ACCESS_TOKEN·X_PROVIDER_ID 등)
-                source "$script_dir/config/env.sh"
+                source "$VL_CONFIG_DIR/env.sh"
                 declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
 
                 case "$ENVIRONMENT" in

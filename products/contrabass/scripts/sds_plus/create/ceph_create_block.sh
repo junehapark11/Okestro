@@ -5,7 +5,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEPH_SCRIPT_ROOT="${CEPH_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CEPH_ROOT="${CEPH_ROOT:-$(dirname "$(dirname "$CEPH_SCRIPT_ROOT")")}"
-IDS_FILE="${CEPH_IDS_FILE:-$CEPH_ROOT/config/ids/ids.ceph.env}"
+IDS_FILE="${CEPH_IDS_FILE:-${CB_CONFIG_DIR:-$CEPH_ROOT/config}/ids/ids.ceph.env}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CEPH_ROOT/scripts/common}"
 
 if [[ "${CEPH_COMMON_LOADED:-}" != "true" ]]; then
@@ -18,7 +18,7 @@ if ! declare -f cb_step_safe_curl_into &>/dev/null; then
 fi
 
 # TC 리포트 훅 (report/hooks/ceph) — 미존재 시 조용히 생략
-CEPH_REPORT_DIR="${CEPH_REPORT_DIR:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)/report/hooks/ceph}"
+CEPH_REPORT_DIR="${AU_RUNTIME_ROOT:-$(cd "$CEPH_ROOT/../.." 2>/dev/null && pwd)}/report/hooks/ceph"
 # shellcheck source=/dev/null
 [[ -f "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh" ]] && source "$CEPH_REPORT_DIR/ceph_tc_report_hooks.sh"
 
