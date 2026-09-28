@@ -2100,7 +2100,7 @@ delete_remaining_project_cinder_resources() {
   # 사후 Cinder 청소는 ORIGINAL_PROJECT_ID(단일 프로젝트) 기준
   local saved_project_id="$PROJECT_ID"
   local saved_curl_opts=("${CURL_OPTS[@]}")
-  local i answer=""
+  local i answer="" show_candidate_list=1
   local select_input="" select_indices=() selected=() idx zero_idx
   local temp_labels=() temp_ids=() temp_names=() temp_statuses=()
   local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
@@ -2198,25 +2198,32 @@ delete_remaining_project_cinder_resources() {
     return 0
   fi
 
-  _cb_delete_all_print_candidate_groups "프로젝트 Cinder 잔여" \
-    "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}" \
-    "Delete Targets" "$count"
+  while true; do
+  if [[ "$show_candidate_list" -eq 1 ]]; then
+    _cb_delete_all_print_candidate_groups "프로젝트 Cinder 잔여" \
+      "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}" \
+      "Delete Targets" "$count"
+  else
+    _cb_delete_all_prompt_block "프로젝트 Cinder 잔여" \
+      "$(printf '   %-20s : %s' "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}")" \
+      "$(printf '   %-20s : %s' "Delete Targets" "$count")"
+  fi
 
   answer=""
   _cb_delete_all_ui_echo ""
   _cb_delete_all_opt_line 1 "전체 삭제"
   _cb_delete_all_opt_line 2 "선택하여 삭제"
-  _cb_delete_all_opt_line 3 "건너뛰기 (기본)"
+  _cb_delete_all_opt_line 3 "건너뛰기"
   _cb_delete_all_ui_echo ""
   while true; do
     _cb_delete_all_prompt_read answer
     case "$answer" in
-      1|a|A|all|ALL|2|s|S|select|SELECT|3|"") break ;;
+      1|2|3) break ;;
       *) _cb_delete_all_retry_prompt "⚠️ 1, 2 또는 3을 선택하세요." ;;
     esac
   done
   case "$answer" in
-    1|a|A|all|ALL)
+    1)
       echo ""
       echo "🧹 남은 Cinder 자원 전체 삭제를 시작합니다..."
 
@@ -2225,13 +2232,22 @@ delete_remaining_project_cinder_resources() {
       _cb_delete_all_try_batch "AT-CON-DELALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
       _cb_delete_all_try_batch "AT-CON-DELALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
       ;;
-    2|s|S|select|SELECT)
+    2)
+      if [[ "$show_candidate_list" -eq 0 ]]; then
+        _cb_delete_all_print_candidate_groups "프로젝트 Cinder 잔여" \
+          "Project" "${ORIGINAL_PROJECT_ID:-$PROJECT_ID}" \
+          "Delete Targets" "$count"
+      fi
+      show_candidate_list=1
       _cb_delete_all_prompt_block "삭제할 번호 선택" \
         "  번호 입력 (예: 1,3,5 또는 1 3 5)" \
-        "  Enter=취소 (입력 없음)"
+        "  Enter=이전 단계로 돌아가기"
       while true; do
         _cb_delete_all_prompt_read select_input "번호 > "
-        [[ -z "$select_input" ]] && break
+        if [[ -z "$select_input" ]]; then
+          show_candidate_list=0
+          continue 2
+        fi
         if _cb_delete_all_parse_indices "$select_input" "$count"; then
           select_indices=("${_CB_DELETE_ALL_PARSED_INDICES[@]}")
           break
@@ -2293,16 +2309,15 @@ delete_remaining_project_cinder_resources() {
           _cb_delete_all_try_batch "AT-CON-DELALL-025" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8
           _cb_delete_all_try_batch "AT-CON-DELALL-026" "볼륨" "$DOMAIN/block-storage/volumes" "volumeIds" 5
         fi
-      else
-        _cb_delete_all_ui_echo "입력이 비어 있어 삭제를 취소합니다."
-        _cb_delete_all_ui_echo ""
       fi
       ;;
-    3|"")
+    3)
       _cb_delete_all_ui_echo "남은 Cinder 자원 삭제를 건너뜁니다."
       _cb_delete_all_ui_echo ""
       ;;
   esac
+  break
+  done
 
   # 글로벌 후보 배열 복원
   candidate_labels=("${backup_labels[@]}")
@@ -2333,10 +2348,14 @@ delete_all_resources() {
   local timestamp log_file count answer
   local run_started_compact
   local input_match="" exclude_input="" nm_choice=""
-  local ex_choice="" do_exclude=0
+  local ex_choice="" do_exclude=0 show_exclude_list=1
   local exclude_indices=() excluded=() i idx zero_idx
   local temp_labels=() temp_ids=() temp_names=() temp_statuses=()
   local temp_delete_urls=() temp_payload_keys=() temp_delays=() temp_extras=()
+  local base_labels=() base_ids=() base_names=() base_statuses=()
+  local base_delete_urls=() base_payload_keys=() base_delays=() base_extras=()
+  local base_router_ids=() base_router_names=() base_subnet_ids=() base_subnet_names=()
+  local base_static_port_ids=() base_static_port_names=() base_static_port_ips=()
   local label id name extra
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -2454,10 +2473,29 @@ delete_all_resources() {
     return 0
   fi
 
+  base_labels=("${candidate_labels[@]}")
+  base_ids=("${candidate_ids[@]}")
+  base_names=("${candidate_names[@]}")
+  base_statuses=("${candidate_statuses[@]}")
+  base_delete_urls=("${candidate_delete_urls[@]}")
+  base_payload_keys=("${candidate_payload_keys[@]}")
+  base_delays=("${candidate_delays[@]}")
+  base_extras=("${candidate_extras[@]}")
+  base_router_ids=("${router_ids[@]}")
+  base_router_names=("${router_names[@]}")
+  base_subnet_ids=("${subnet_ids[@]}")
+  base_subnet_names=("${subnet_names[@]}")
+  base_static_port_ids=("${static_port_ids[@]}")
+  base_static_port_names=("${static_port_names[@]}")
+  base_static_port_ips=("${static_port_ips[@]}")
+
+  while true; do
+  do_exclude=0
+  exclude_indices=()
   if [[ "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" && "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
-    _cb_delete_all_ui_echo ""
-    _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
-    _cb_delete_all_ui_echo ""
+    _cb_delete_all_prompt_block "제외할 번호 선택" \
+      "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")" \
+      "$(printf '   %-20s : %s' "Delete Targets" "$count")"
     _cb_delete_all_opt_line 1 "모두 삭제"
     _cb_delete_all_opt_line 2 "번호로 제외"
     _cb_delete_all_opt_line c "취소"
@@ -2470,6 +2508,10 @@ delete_all_resources() {
           break
           ;;
         2)
+          if [[ "$show_exclude_list" -eq 0 ]]; then
+            print_candidates
+          fi
+          show_exclude_list=1
           while true; do
             _cb_delete_all_prompt_read exclude_input "번호 > "
             if _cb_delete_all_parse_indices "$exclude_input" "$count"; then
@@ -2482,7 +2524,8 @@ delete_all_resources() {
           ;;
         c|C|cancel|CANCEL)
           _cb_delete_all_ui_echo "사용자 취소: 삭제 작업을 취소하고 중단합니다."
-          cb_step_log_finish_on_abort
+          sleep 1.5
+          cb_step_log_restore_stdout
           return 0
           ;;
         *) _cb_delete_all_retry_prompt "⚠️ 1, 2 또는 c를 선택하세요." ;;
@@ -2580,27 +2623,43 @@ delete_all_resources() {
     fi
   fi
 
-  # [1] 모두 삭제면 확인 스킵; [2] 번호 제외 후에만 y/N
+  # [1] 모두 삭제면 확인 스킵; [2] 번호 제외 후에만 y/n
   if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${do_exclude:-0}" -eq 1 ]]; then
-    local answer=""
     _cb_delete_all_prompt_block "삭제 확인" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
     _cb_delete_all_opt_line y "삭제 실행"
-    _cb_delete_all_opt_line n "취소 (기본)"
+    _cb_delete_all_opt_line n "이전 단계로 돌아가기"
     _cb_delete_all_ui_echo ""
     while true; do
       _cb_delete_all_prompt_read answer
       case "$answer" in
         y|Y|yes|YES) break ;;
-        n|N|no|NO|"")
-          _cb_delete_all_ui_echo "사용자 취소: 삭제를 실행하지 않습니다."
-          cb_step_log_finish_on_abort
-          return 0
+        n|N|no|NO)
+          candidate_labels=("${base_labels[@]}")
+          candidate_ids=("${base_ids[@]}")
+          candidate_names=("${base_names[@]}")
+          candidate_statuses=("${base_statuses[@]}")
+          candidate_delete_urls=("${base_delete_urls[@]}")
+          candidate_payload_keys=("${base_payload_keys[@]}")
+          candidate_delays=("${base_delays[@]}")
+          candidate_extras=("${base_extras[@]}")
+          router_ids=("${base_router_ids[@]}")
+          router_names=("${base_router_names[@]}")
+          subnet_ids=("${base_subnet_ids[@]}")
+          subnet_names=("${base_subnet_names[@]}")
+          static_port_ids=("${base_static_port_ids[@]}")
+          static_port_names=("${base_static_port_names[@]}")
+          static_port_ips=("${base_static_port_ips[@]}")
+          count=$(candidate_count)
+          show_exclude_list=0
+          continue 2
           ;;
         *) _cb_delete_all_retry_prompt "⚠️ y 또는 n을 선택하세요." ;;
       esac
     done
   fi
+  break
+  done
 
   echo ""
   echo "▶ 의존성 순서 기반 삭제 실행"
