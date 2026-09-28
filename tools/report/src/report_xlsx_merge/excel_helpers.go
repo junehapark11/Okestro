@@ -384,6 +384,91 @@ func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount in
 	return nil
 }
 
+// copyResultConditionalFormats copies rules scoped to the original result
+// column onto each inserted result column. InsertCols only shifts ranges that
+// move right, so an M-only rule stays on M.
+func copyResultConditionalFormats(f *excelize.File, sheet string, envCount int) error {
+	if envCount <= 1 {
+		return nil
+	}
+	formats, err := f.GetConditionalFormats(sheet)
+	if err != nil {
+		return err
+	}
+	srcName := colName(colResult)
+	type copied struct {
+		refs []string
+		opts []excelize.ConditionalFormatOptions
+	}
+	var rules []copied
+	for sqref, opts := range formats {
+		if len(opts) == 0 {
+			continue
+		}
+		var refs []string
+		for _, part := range strings.Fields(strings.ReplaceAll(sqref, ",", " ")) {
+			if ref, ok := resultColumnRef(part); ok {
+				refs = append(refs, ref)
+			}
+		}
+		if len(refs) == 0 {
+			continue
+		}
+		rules = append(rules, copied{refs: refs, opts: opts})
+	}
+	for i := 1; i < envCount; i++ {
+		dstName := colName(colResult + i)
+		for _, rule := range rules {
+			shifted := make([]string, len(rule.refs))
+			for j, ref := range rule.refs {
+				shifted[j] = strings.ReplaceAll(ref, srcName, dstName)
+			}
+			opts := make([]excelize.ConditionalFormatOptions, len(rule.opts))
+			for j, opt := range rule.opts {
+				opts[j] = opt
+				if opt.Type == "formula" && opt.Criteria != "" {
+					opts[j].Criteria = shiftFormulaColumn(opt.Criteria, srcName, dstName)
+				}
+			}
+			if err := f.SetConditionalFormat(sheet, strings.Join(shifted, " "), opts); err != nil {
+				return fmt.Errorf("조건부 서식 복사 실패 (%s): %w", dstName, err)
+			}
+		}
+	}
+	return nil
+}
+
+func resultColumnRef(ref string) (string, bool) {
+	ref = strings.ReplaceAll(ref, "$", "")
+	parts := strings.Split(ref, ":")
+	switch len(parts) {
+	case 1:
+		c, r, err := excelize.CellNameToCoordinates(parts[0])
+		if err != nil || c != colResult {
+			return "", false
+		}
+		return fmt.Sprintf("%s%d", colName(colResult), r), true
+	case 2:
+		c1, r1, err1 := excelize.CellNameToCoordinates(parts[0])
+		c2, r2, err2 := excelize.CellNameToCoordinates(parts[1])
+		if err1 != nil || err2 != nil || c1 != colResult || c2 != colResult {
+			return "", false
+		}
+		if r1 > r2 {
+			r1, r2 = r2, r1
+		}
+		name := colName(colResult)
+		return fmt.Sprintf("%s%d:%s%d", name, r1, name, r2), true
+	default:
+		return "", false
+	}
+}
+
+func shiftFormulaColumn(formula, srcCol, dstCol string) string {
+	re := regexp.MustCompile(`(^|[^A-Za-z])(\$?)` + regexp.QuoteMeta(srcCol) + `(\$?[0-9]+)`)
+	return re.ReplaceAllString(formula, "${1}${2}"+dstCol+"${3}")
+}
+
 func expandResultColumns(f *excelize.File, sheet string, envNames []string) error {
 	n := len(envNames)
 	if n >= 1 {
@@ -418,5 +503,8 @@ func expandResultColumns(f *excelize.File, sheet string, envNames []string) erro
 			copyCellStyle(f, sheet, colResult, colResult+i, row)
 		}
 	}
-	return cloneResultColumnVerticalMerges(f, sheet, n)
+	if err := cloneResultColumnVerticalMerges(f, sheet, n); err != nil {
+		return err
+	}
+	return copyResultConditionalFormats(f, sheet, n)
 }

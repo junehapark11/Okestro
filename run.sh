@@ -101,36 +101,42 @@ while true; do
   echo ""
   echo -e "  ${CYAN}[0]${NC} 종료하기"
   echo ""
-  read -rp "Select > " choice
-  choice="${choice//[[:space:]]/}"
+  while true; do
+    read -rp "Select > " choice
+    choice="${choice//[[:space:]]/}"
 
-  case "$choice" in
-    1)
-      # contrabass: 자식 EXIT에서 정리됨 — 비정상 종료 시 run.sh EXIT와 메시지 중복 방지
-      run_product_main "$SCRIPT_DIR/products/contrabass/main.sh" \
-        || { export SUPPRESS_CLEANUP_MESSAGE=1; exit "$?"; }
-      ;;
-    2)
-      run_product_main "$SCRIPT_DIR/products/viola/main.sh" || exit "$?"
-      ;;
-    3)
-      if [[ -f "$SCRIPT_DIR/report/report_merge.sh" ]]; then
-        # shellcheck source=/dev/null
-        source "$SCRIPT_DIR/report/report_merge.sh"
-        report_merge_wizard
-      else
-        echo "❌ report/report_merge.sh 를 찾을 수 없습니다." >&2
-        sleep 2
-      fi
-      ;;
-    0)
-      echo ""
-      echo "[X] 스크립트를 종료합니다."
-      exit 0
-      ;;
-    *)
-      echo "⚠️ 잘못된 입력입니다. 다시 선택해 주세요."
-      sleep 1
-      ;;
-  esac
+    case "$choice" in
+      1)
+        # contrabass: 자식 EXIT에서 정리됨 — 비정상 종료 시 run.sh EXIT와 메시지 중복 방지
+        run_product_main "$SCRIPT_DIR/products/contrabass/main.sh" \
+          || { export SUPPRESS_CLEANUP_MESSAGE=1; exit "$?"; }
+        break
+        ;;
+      2)
+        run_product_main "$SCRIPT_DIR/products/viola/main.sh" || exit "$?"
+        break
+        ;;
+      3)
+        if [[ -f "$SCRIPT_DIR/report/report_merge.sh" ]]; then
+          # shellcheck source=/dev/null
+          source "$SCRIPT_DIR/report/report_merge.sh"
+          report_merge_wizard
+        else
+          echo "❌ report/report_merge.sh 를 찾을 수 없습니다." >&2
+          sleep 2
+        fi
+        break
+        ;;
+      0)
+        echo ""
+        echo "[X] 스크립트를 종료합니다."
+        exit 0
+        ;;
+      *)
+        echo "⚠️ 잘못된 입력입니다. 다시 선택해 주세요."
+        sleep 1
+        printf '\033[2A\033[J'
+        ;;
+    esac
+  done
 done

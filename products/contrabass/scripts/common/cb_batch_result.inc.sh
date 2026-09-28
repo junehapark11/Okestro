@@ -66,6 +66,16 @@ _cb_batch_result_append_row() {
   CB_BATCH_RES_FAILED+=("$7")
 }
 
+# 미실행 서비스. Total·SKIP 은 SKIP 으로 기록한 TC 수.
+# emit 의 mark_not_run 은 이미 있는 키를 다시 넣지 않는다.
+cb_batch_result_note_not_run() {
+  local key="$1" n="${2:-0}"
+  [[ -n "${CB_BATCH_RES_MODE:-}" ]] || return 0
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  _cb_batch_result_index_of_key "$key" >/dev/null 2>&1 && return 0
+  _cb_batch_result_append_row "$key" "$n" 0 0 "$n" "NOT_RUN" ""
+}
+
 # 미실행 planned → NOT_RUN 행
 _cb_batch_result_mark_not_run() {
   local k

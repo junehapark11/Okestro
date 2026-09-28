@@ -55,6 +55,34 @@ _cb_submenu_admin_dispatch() {
   esac
 }
 
+# 선행 실패로 시작하지 못한 선택 서비스 TC 를 BLOCK(raw SKIP)으로 남긴다.
+# $1=rc $2=실패한 서비스 키  나머지=이번 배치에 켜진 서비스 키
+_cb_create_batch_after_fail() {
+  local rc="$1" failed="$2"
+  shift 2
+  local -a enabled=("$@")
+  local -a started=(preconditions) unrun=()
+  local k past=0
+  if [[ "$failed" != "preconditions" ]]; then
+    for k in "${enabled[@]}"; do
+      started+=("$k")
+      [[ "$k" == "$failed" ]] && break
+    done
+    for k in "${enabled[@]}"; do
+      [[ "$past" -eq 1 ]] && unrun+=("$k")
+      [[ "$k" == "$failed" ]] && past=1
+    done
+  elif ((${#enabled[@]} > 0)); then
+    unrun=("${enabled[@]}")
+  fi
+  if [[ "$rc" -ne 2 && "${CB_TC_REPORT_BATCH_ENV_DONE:-}" == "1" && ${#unrun[@]} -gt 0 ]]; then
+    if declare -F cb_tc_report_block_unstarted >/dev/null 2>&1; then
+      cb_tc_report_block_unstarted "$failed" "${started[@]}" -- "${unrun[@]}"
+    fi
+  fi
+  _cb_create_batch_finish "$rc"
+}
+
 # 배치 생성 종료 — CLI 취합 화면 + Enter, 플래그 정리
 _cb_create_batch_finish() {
   local _rc="${1:-0}"
@@ -99,7 +127,7 @@ create_resources_batch() {
   unset CB_TC_REPORT_BATCH_ENV_DONE
   _cb_ensure_create_preconditions_loaded
   create_preconditions || {
-    _cb_create_batch_finish $?
+    _cb_create_batch_after_fail $? preconditions "${_cb_batch_service_keys[@]}"
     return $?
   }
 
@@ -114,31 +142,31 @@ create_resources_batch() {
     case "$k" in
       nova)
         create_nova_resources || {
-          _cb_create_batch_finish $?
+          _cb_create_batch_after_fail $? nova "${_cb_batch_service_keys[@]}"
           return $?
         }
         ;;
       cinder)
         create_cinder_resources || {
-          _cb_create_batch_finish $?
+          _cb_create_batch_after_fail $? cinder "${_cb_batch_service_keys[@]}"
           return $?
         }
         ;;
       keystone)
         create_keystone_resources || {
-          _cb_create_batch_finish $?
+          _cb_create_batch_after_fail $? keystone "${_cb_batch_service_keys[@]}"
           return $?
         }
         ;;
       swift)
         create_swift_resources || {
-          _cb_create_batch_finish $?
+          _cb_create_batch_after_fail $? swift "${_cb_batch_service_keys[@]}"
           return $?
         }
         ;;
       octavia)
         create_octavia_resources || {
-          _cb_create_batch_finish $?
+          _cb_create_batch_after_fail $? octavia "${_cb_batch_service_keys[@]}"
           return $?
         }
         ;;
@@ -148,7 +176,7 @@ create_resources_batch() {
         fi
         if declare -f create_barbican_resources &>/dev/null; then
           create_barbican_resources || {
-            _cb_create_batch_finish $?
+            _cb_create_batch_after_fail $? barbican "${_cb_batch_service_keys[@]}"
             return $?
           }
         else

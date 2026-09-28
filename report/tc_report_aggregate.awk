@@ -164,8 +164,6 @@ END {
         } else if (tc_any_skip[tid]) {
             res = "BLOCK"
             atcol = tc_skip_ats[tid]
-            if (atcol == "")
-                atcol = "(automation_id 미상)"
             nnote = tc_skip_notes[tid]
             if (tid in tc_skip_name && tc_skip_name[tid] != "")
                 tname = final_tc_name_strip_suffix(tc_skip_name[tid], prod)

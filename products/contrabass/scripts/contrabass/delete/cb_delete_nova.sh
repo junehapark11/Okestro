@@ -316,7 +316,7 @@ del_nova_batch_instances() {
     done
     if ((_one_fail > 0)); then
       cb_step_fail_reason_here "배치 인스턴스 개별 삭제 실패" \
-        "성공: ${_one_ok}/${#batch_instance_ids_array[@]}" "실패: ${_one_fail}"
+        "Success: ${_one_ok}/${#batch_instance_ids_array[@]}" "Failed: ${_one_fail}"
       return 1
     fi
     _batch_ok=1

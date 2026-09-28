@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -38,7 +39,7 @@ const (
 	startRow  = 5
 	headerRow = 4 // "결과" / 망명
 
-	summarySheetName = "1. 요약"
+	summarySheetName  = "1. 요약"
 	summaryBlockStart = 9
 	summaryBlockEnd   = 14
 	summaryBlockGap   = 2 // 블록 사이 빈 행
@@ -219,6 +220,91 @@ func cloneResultColumnVerticalMerges(f *excelize.File, sheet string, envCount in
 	return nil
 }
 
+// copyResultConditionalFormats copies rules scoped to the original result
+// column onto each inserted result column. InsertCols only shifts ranges that
+// move right, so an M-only rule stays on M.
+func copyResultConditionalFormats(f *excelize.File, sheet string, envCount int) error {
+	if envCount <= 1 {
+		return nil
+	}
+	formats, err := f.GetConditionalFormats(sheet)
+	if err != nil {
+		return err
+	}
+	srcName := colName(colResult)
+	type copied struct {
+		refs []string
+		opts []excelize.ConditionalFormatOptions
+	}
+	var rules []copied
+	for sqref, opts := range formats {
+		if len(opts) == 0 {
+			continue
+		}
+		var refs []string
+		for _, part := range strings.Fields(strings.ReplaceAll(sqref, ",", " ")) {
+			if ref, ok := resultColumnRef(part); ok {
+				refs = append(refs, ref)
+			}
+		}
+		if len(refs) == 0 {
+			continue
+		}
+		rules = append(rules, copied{refs: refs, opts: opts})
+	}
+	for i := 1; i < envCount; i++ {
+		dstName := colName(colResult + i)
+		for _, rule := range rules {
+			shifted := make([]string, len(rule.refs))
+			for j, ref := range rule.refs {
+				shifted[j] = strings.ReplaceAll(ref, srcName, dstName)
+			}
+			opts := make([]excelize.ConditionalFormatOptions, len(rule.opts))
+			for j, opt := range rule.opts {
+				opts[j] = opt
+				if opt.Type == "formula" && opt.Criteria != "" {
+					opts[j].Criteria = shiftFormulaColumn(opt.Criteria, srcName, dstName)
+				}
+			}
+			if err := f.SetConditionalFormat(sheet, strings.Join(shifted, " "), opts); err != nil {
+				return fmt.Errorf("조건부 서식 복사 실패 (%s): %w", dstName, err)
+			}
+		}
+	}
+	return nil
+}
+
+func resultColumnRef(ref string) (string, bool) {
+	ref = strings.ReplaceAll(ref, "$", "")
+	parts := strings.Split(ref, ":")
+	switch len(parts) {
+	case 1:
+		c, r, err := excelize.CellNameToCoordinates(parts[0])
+		if err != nil || c != colResult {
+			return "", false
+		}
+		return fmt.Sprintf("%s%d", colName(colResult), r), true
+	case 2:
+		c1, r1, err1 := excelize.CellNameToCoordinates(parts[0])
+		c2, r2, err2 := excelize.CellNameToCoordinates(parts[1])
+		if err1 != nil || err2 != nil || c1 != colResult || c2 != colResult {
+			return "", false
+		}
+		if r1 > r2 {
+			r1, r2 = r2, r1
+		}
+		name := colName(colResult)
+		return fmt.Sprintf("%s%d:%s%d", name, r1, name, r2), true
+	default:
+		return "", false
+	}
+}
+
+func shiftFormulaColumn(formula, srcCol, dstCol string) string {
+	re := regexp.MustCompile(`(^|[^A-Za-z])(\$?)` + regexp.QuoteMeta(srcCol) + `(\$?[0-9]+)`)
+	return re.ReplaceAllString(formula, "${1}${2}"+dstCol+"${3}")
+}
+
 // expandResultColumns: M 다음에 (n-1)열 삽입. M=첫 망, 이후 추가 망 Result.
 // 단일 망이어도 M4 헤더는 템플릿 "결과" → 망 이름(예: 내부망)으로 교체한다.
 func expandResultColumns(f *excelize.File, sheet string, envNames []string) (noteCol int, err error) {
@@ -266,6 +352,9 @@ func expandResultColumns(f *excelize.File, sheet string, envNames []string) (not
 	if err := cloneResultColumnVerticalMerges(f, sheet, n); err != nil {
 		return 0, err
 	}
+	if err := copyResultConditionalFormats(f, sheet, n); err != nil {
+		return 0, err
+	}
 	return noteCol, nil
 }
 
@@ -275,9 +364,9 @@ func fillSheetMulti(f *excelize.File, sheet string, envs []envCSV, noteCol int, 
 		return nil, err
 	}
 	st := &fillStats{
-		sheet: sheet,
+		sheet:  sheet,
 		xlsxTC: len(tcIndex),
-		multi: len(envs) > 1,
+		multi:  len(envs) > 1,
 	}
 	for _, e := range envs {
 		st.envs = append(st.envs, e.env)
@@ -386,7 +475,6 @@ func printStats(st *fillStats, _ string, _ []string, _ bool) {
 		}
 	}
 }
-
 
 func main() {
 	xlsxPath := flag.String("xlsx", "", "대상 xlsx (복사본). 원본 템플릿 금지.")

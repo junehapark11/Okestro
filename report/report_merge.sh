@@ -424,18 +424,6 @@ rm__index_keys_for_scenario() {
     done
 }
 
-rm__index_keys_for_scenario_selected_envs() {
-    local target_scen="$1"
-    local -n _out_ref=$2
-    _out_ref=()
-    local env partial=()
-    for env in "${_RM_SELECTED_ENVS[@]}"; do
-        partial=()
-        rm__index_keys_for_scenario "$target_scen" "$env" partial
-        ((${#partial[@]})) && _out_ref+=("${partial[@]}")
-    done
-}
-
 rm__collect_environments() {
     local -A _env_map=()
     local env i
@@ -729,7 +717,7 @@ rm__run_fill_master_tc() {
     done
     fill_bin="$(rm__report_xlsx_fill_bin)" || return 1
 
-    local -a args=(--xlsx "$xlsx" --produc_4t "$product")
+    local -a args=(--xlsx "$xlsx" --product "$product")
     for c in "${csvs[@]}"; do
         args+=(--csv "$c")
     done
@@ -962,6 +950,7 @@ rm__final_screen_xlsx() {
 
 rm__wizard_final_xlsx() {
     local pick_rc xlsx_one prod_one
+    local -a product_labels
 
     _RM_FINAL_XLSX_PATHS=()
     _RM_FINAL_PRODUCTS=()
@@ -974,11 +963,15 @@ rm__wizard_final_xlsx() {
         [[ "$pick_rc" -eq 10 ]] && return 10
         [[ "$pick_rc" -ne 0 ]] && continue
 
+        product_labels=()
+        for prod_one in "${_RM_FINAL_PRODUCTS[@]}"; do
+            product_labels+=("$(rm__fill_product_filename "$prod_one")")
+        done
         rm__screen_open \
             "메인 메뉴 ｜ 결과서 생성 ｜ 최종 통합 결과서 생성 ｜ 결과서 생성" \
             "최종 통합 결과서를 생성합니다." \
             "선택한 제품별 Excel 결과서를 병합하여 최종 통합 결과서를 생성합니다." \
-            "선택 제품: $(rm__join ", " $(for prod_one in "${_RM_FINAL_PRODUCTS[@]}"; do rm__fill_product_filename "$prod_one"; done))"
+            "선택 제품: $(rm__join ", " "${product_labels[@]}")"
         echo "  📄 입력 파일"
         for xlsx_one in "${_RM_FINAL_XLSX_PATHS[@]}"; do
             echo "     ${xlsx_one##*/}"
@@ -1022,21 +1015,25 @@ rm__wizard_final_xlsx() {
 # ---------------------------------------------------------------------------
 rm__fill_screen_product() {
     local choice pair
+    rm__screen_open \
+        "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ 제품 선택" \
+        "제품을 선택하세요." \
+        "취합된 테스트 결과를 사용하여 Excel 통합 결과서를 생성합니다." \
+        "결과서를 생성할 제품을 선택하세요."
+    rm__print_product_options
+    echo ""
+    rm__nav_back_main
     while true; do
-        rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ 제품 선택" \
-            "제품을 선택하세요." \
-            "취합된 테스트 결과를 사용하여 Excel 통합 결과서를 생성합니다." \
-            "결과서를 생성할 제품을 선택하세요."
-        rm__print_product_options
-        echo ""
-        rm__nav_back_main
         choice="$(rm__read_choice)"
         case "$choice" in
             b) return 1 ;;
             0) return 10 ;;
             *)
-                pair="$(rm__product_choice "$choice")" || { rm__pause_invalid; continue; }
+                pair="$(rm__product_choice "$choice")" || {
+                    rm__pause_invalid
+                    printf '\033[2A\033[J'
+                    continue
+                }
                 _RM_FILL_PRODUCT="${pair%%$'\t'*}"
                 _RM_FILL_PRODUCT_LABEL="${pair#*$'\t'}"
                 return 0
@@ -1191,29 +1188,32 @@ rm__wizard_fill_xlsx() {
 # return 0=merge, 2=제품별 fill, 3=최종 merge, 1=메인
 rm__screen_work() {
     local choice
+    rm__screen_open \
+        "메인 메뉴 ｜ 결과서 생성 ｜ 작업 선택" \
+        "실행할 작업을 선택하세요." \
+        "시나리오별 수행 결과를 취합하여 통합 결과서를 생성할 수 있습니다." \
+        "테스트 결과 취합 후, 취합된 결과를 사용하여 Excel 결과서를 생성합니다."
+    echo "📥 결과 취합"
+    rm__opt 1 "테스트 결과 취합"
+    echo ""
+    echo "📄 결과서 생성"
+    rm__opt 2 "제품별 통합결과서 생성"
+    rm__opt 3 "최종 통합 결과서 생성"
+    echo ""
+    echo "🔙 이동"
+    rm__opt 0 "메인 메뉴로 돌아가기"
+    echo ""
     while true; do
-        rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 작업 선택" \
-            "실행할 작업을 선택하세요." \
-            "시나리오별 수행 결과를 취합하여 통합 결과서를 생성할 수 있습니다." \
-            "테스트 결과 취합 후, 취합된 결과를 사용하여 Excel 결과서를 생성합니다."
-        echo "📥 결과 취합"
-        rm__opt 1 "테스트 결과 취합"
-        echo ""
-        echo "📄 결과서 생성"
-        rm__opt 2 "제품별 통합결과서 생성"
-        rm__opt 3 "최종 통합 결과서 생성"
-        echo ""
-        echo "🔙 이동"
-        rm__opt 0 "메인 메뉴로 돌아가기"
-        echo ""
         choice="$(rm__read_choice)"
         case "$choice" in
             1) return 0 ;;
             2) return 2 ;;
             3) return 3 ;;
             0) return 1 ;;
-            *) rm__pause_invalid ;;
+            *)
+                rm__pause_invalid
+                printf '\033[2A\033[J'
+                ;;
         esac
     done
 }
@@ -1233,12 +1233,16 @@ rm__screen_product() {
         echo "🔙 이동"
         rm__opt 0 "이전 메뉴로 돌아가기"
         echo ""
-        choice="$(rm__read_choice)"
-        pair="$(rm__product_choice "$choice")" || {
-            [[ "$choice" == "0" ]] && return 1
-            rm__pause_invalid
-            continue
-        }
+        while true; do
+            choice="$(rm__read_choice)"
+            pair="$(rm__product_choice "$choice")" || {
+                [[ "$choice" == "0" ]] && return 1
+                rm__pause_invalid
+                printf '\033[2A\033[J'
+                continue
+            }
+            break
+        done
         _RM_PRODUCT="${pair%%$'\t'*}"
         _RM_PRODUCT_LABEL="${pair#*$'\t'}"
 
@@ -1257,26 +1261,27 @@ rm__screen_product() {
 rm__screen_environment() {
     local choice i env idx
     rm__collect_environments
+    rm__screen_open \
+        "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 환경 선택" \
+        "결과를 취합할 환경을 선택하세요." \
+        "테스트 결과는 수행 환경별로 취합됩니다." \
+        "결과를 취합할 환경을 선택하세요."
+    if ((${#ENV_LIST[@]} == 0)); then
+        echo -e "  ${YELLOW:-}⚠️ 취합 가능한 환경별 수행 결과가 없습니다.${NC:-}"
+        echo ""
+    else
+        i=1
+        for env in "${ENV_LIST[@]}"; do
+            rm__opt "$i" "$env"
+            ((i++)) || true
+        done
+        echo ""
+        rm__opt a "전체 선택"
+        echo ""
+    fi
+    rm__nav_back_main
+
     while true; do
-        rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 환경 선택" \
-            "결과를 취합할 환경을 선택하세요." \
-            "테스트 결과는 수행 환경별로 취합됩니다." \
-            "결과를 취합할 환경을 선택하세요."
-        if ((${#ENV_LIST[@]} == 0)); then
-            echo -e "  ${YELLOW:-}⚠️ 취합 가능한 환경별 수행 결과가 없습니다.${NC:-}"
-            echo ""
-        else
-            i=1
-            for env in "${ENV_LIST[@]}"; do
-                rm__opt "$i" "$env"
-                ((i++)) || true
-            done
-            echo ""
-            rm__opt a "전체 선택"
-            echo ""
-        fi
-        rm__nav_back_main
         choice="$(rm__read_choice)"
 
         case "$choice" in
@@ -1285,6 +1290,7 @@ rm__screen_environment() {
             a)
                 if ((${#ENV_LIST[@]} == 0)); then
                     rm__pause_invalid
+                    printf '\033[2A\033[J'
                     continue
                 fi
                 _RM_SELECTED_ENVS=("${ENV_LIST[@]}")
@@ -1293,12 +1299,9 @@ rm__screen_environment() {
                 ;;
         esac
 
-        if ((${#ENV_LIST[@]} == 0)); then
+        if ((${#ENV_LIST[@]} == 0)) || ! rm__parse_multi_choice "$choice" "${#ENV_LIST[@]}"; then
             rm__pause_invalid
-            continue
-        fi
-        if ! rm__parse_multi_choice "$choice" "${#ENV_LIST[@]}"; then
-            rm__pause_invalid
+            printf '\033[2A\033[J'
             continue
         fi
         [[ "${PARSE_IDXS[0]}" == "0" ]] && return 10
@@ -1326,7 +1329,7 @@ rm__screen_pick_runs() {
 
     local -A _decided=()
     local -a _decision_order=()
-    local scen choice indices run_count i key n line _last _dec _ord_len
+    local scen env choice indices run_count i key n line _last _dec _ord_len dec_key saw
 
     while true; do
         rm__clear_picks
@@ -1334,96 +1337,103 @@ rm__screen_pick_runs() {
             "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 수행 결과 선택" \
             "시나리오별 수행 결과를 선택하세요." \
             "선택 환경: ${LIGHT_MAGENTA:-}${env_guide}${NC:-}" \
-            "수행 결과가 1개인 시나리오는 자동 선택되며, 여러 개인 경우 직접 선택합니다."
+            "환경별로 수행 결과가 1개이면 자동 선택되며, 한 환경에 여러 개이면 그 환경만 직접 선택합니다."
 
         for scen in "${_RM_SCENARIOS[@]}"; do
-            rm__index_keys_for_scenario_selected_envs "$scen" indices
-            run_count="${#indices[@]}"
-
             echo -e "${BLUE:-}━━ ${scen} ━━${NC:-}"
             echo ""
+            saw=0
 
-            if (( run_count == 0 )); then
+            for env in "${_RM_SELECTED_ENVS[@]}"; do
+                rm__index_keys_for_scenario "$scen" "$env" indices
+                run_count="${#indices[@]}"
+                (( run_count == 0 )) && continue
+                saw=1
+                dec_key="${env}|${scen}"
+
+                if (( run_count == 1 )); then
+                    rm__assign_pick "${indices[0]}" "$scen"
+                    echo "  ✓ ${_RM_PICK_LINE}  (자동 선택)"
+                    echo ""
+                    continue
+                fi
+
+                if [[ -n "${_decided[$dec_key]+x}" ]]; then
+                    _dec="${_decided[$dec_key]}"
+                    if [[ "$_dec" == "skip" ]]; then
+                        echo "  → ${env}의 이 시나리오 제외"
+                        echo ""
+                    else
+                        rm__assign_pick "${indices[$((_dec - 1))]}" "$scen"
+                        echo "  ✓ ${_RM_PICK_LINE}"
+                        echo ""
+                    fi
+                    continue
+                fi
+
+                echo "  ${env} 수행 결과가 여러 개 있습니다."
+                echo ""
+                n=1
+                for i in "${indices[@]}"; do
+                    key="${_RM_KEYS[$i]}"
+                    line="$(rm__format_pass_fail_line "${key#*|}" \
+                        "${_RM_PASS_COUNTS[$i]}" "${_RM_FAIL_COUNTS[$i]}" "${_RM_SKIP_COUNTS[$i]:-0}" \
+                        "${_RM_ENVIRONMENTS[$i]}")"
+                    rm__opt "$n" "$line"
+                    ((n++)) || true
+                done
+                echo ""
+                rm__opt s "${env}의 이 시나리오 제외"
+                rm__nav_back_main
+
+                while true; do
+                    choice="$(rm__read_choice)"
+                    if [[ "$choice" == "0" ]]; then
+                        return 10
+                    fi
+                    if [[ "$choice" == "b" ]]; then
+                        if ((${#_decision_order[@]} == 0)); then
+                            rm__clear_picks
+                            for _s in "${!_snap_run[@]}"; do
+                                _RM_PICKED_RUN["$_s"]="${_snap_run[$_s]}"
+                                _RM_PICKED_CSV["$_s"]="${_snap_csv[$_s]}"
+                                _RM_PICKED_ENV["$_s"]="${_snap_env[$_s]}"
+                            done
+                            return 1
+                        fi
+                        _ord_len=${#_decision_order[@]}
+                        _last="${_decision_order[$((_ord_len - 1))]}"
+                        unset "_decided[$_last]"
+                        _decision_order=("${_decision_order[@]:0:$((_ord_len - 1))}")
+                        continue 4
+                    fi
+                    if [[ "$choice" == "s" ]]; then
+                        _decided["$dec_key"]="skip"
+                        _decision_order+=("$dec_key")
+                        echo ""
+                        echo "  → ${env}의 이 시나리오 제외"
+                        echo ""
+                        break
+                    fi
+                    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= run_count )); then
+                        rm__assign_pick "${indices[$((choice - 1))]}" "$scen"
+                        _decided["$dec_key"]="$choice"
+                        _decision_order+=("$dec_key")
+                        echo ""
+                        echo "  ✓ ${_RM_PICK_LINE}"
+                        echo ""
+                        break
+                    fi
+                    echo -e "  ${YELLOW:-}⚠️  [1-${run_count}] · s(제외) · b(이전) · 0(메인)${NC:-}"
+                    sleep 1
+                    printf '\033[2A\033[J'
+                done
+            done
+
+            if (( saw == 0 )); then
                 echo "  → (선택 환경에 해당하는 결과 없음 — 건너뜀)"
                 echo ""
-                continue
             fi
-
-            if (( run_count == 1 )); then
-                rm__assign_pick "${indices[0]}" "$scen"
-                echo "  ✓ ${_RM_PICK_LINE}  (자동 선택)"
-                echo ""
-                continue
-            fi
-
-            if [[ -n "${_decided[$scen]+x}" ]]; then
-                _dec="${_decided[$scen]}"
-                if [[ "$_dec" == "skip" ]]; then
-                    echo "  → 이 시나리오 제외"
-                    echo ""
-                else
-                    rm__assign_pick "${indices[$((_dec - 1))]}" "$scen"
-                    echo "  ✓ ${_RM_PICK_LINE}"
-                    echo ""
-                fi
-                continue
-            fi
-
-            echo "  수행 결과가 여러 개 있습니다."
-            echo ""
-            n=1
-            for i in "${indices[@]}"; do
-                key="${_RM_KEYS[$i]}"
-                line="$(rm__format_pass_fail_line "${key#*|}" \
-                    "${_RM_PASS_COUNTS[$i]}" "${_RM_FAIL_COUNTS[$i]}" "${_RM_SKIP_COUNTS[$i]:-0}" \
-                    "${_RM_ENVIRONMENTS[$i]}")"
-                rm__opt "$n" "$line"
-                ((n++)) || true
-            done
-            echo ""
-            rm__opt s "이 시나리오 제외"
-            rm__nav_back_main
-
-            while true; do
-                choice="$(rm__read_choice)"
-                if [[ "$choice" == "0" ]]; then
-                    return 10
-                fi
-                if [[ "$choice" == "b" ]]; then
-                    if ((${#_decision_order[@]} == 0)); then
-                        rm__clear_picks
-                        for _s in "${!_snap_run[@]}"; do
-                            _RM_PICKED_RUN["$_s"]="${_snap_run[$_s]}"
-                            _RM_PICKED_CSV["$_s"]="${_snap_csv[$_s]}"
-                            _RM_PICKED_ENV["$_s"]="${_snap_env[$_s]}"
-                        done
-                        return 1
-                    fi
-                    _ord_len=${#_decision_order[@]}
-                    _last="${_decision_order[$((_ord_len - 1))]}"
-                    unset "_decided[$_last]"
-                    _decision_order=("${_decision_order[@]:0:$((_ord_len - 1))}")
-                    continue 3
-                fi
-                if [[ "$choice" == "s" ]]; then
-                    _decided["$scen"]="skip"
-                    _decision_order+=("$scen")
-                    echo ""
-                    echo "  → 이 시나리오 제외"
-                    echo ""
-                    break
-                fi
-                if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= run_count )); then
-                    rm__assign_pick "${indices[$((choice - 1))]}" "$scen"
-                    _decided["$scen"]="$choice"
-                    _decision_order+=("$scen")
-                    echo ""
-                    echo "  ✓ ${_RM_PICK_LINE}"
-                    echo ""
-                    break
-                fi
-                echo -e "  ${YELLOW:-}⚠️  [1-${run_count}] · s(제외) · b(이전) · 0(메인)${NC:-}"
-            done
         done
 
         rm__picked_keys_sorted
@@ -1434,9 +1444,8 @@ rm__screen_pick_runs() {
 
         echo -e "${GREEN:-}✓ 모든 시나리오의 수행 결과 선택이 완료되었습니다.${NC:-}"
         echo ""
-        echo "  선택 결과 확인 화면으로 이동합니다..."
-        echo ""
-        sleep 1
+        echo -e "  ${CYAN:-}[Enter]${NC:-} 선택 결과 확인 화면으로 이동"
+        read -rp "" _
         return 0
     done
 }
@@ -1530,51 +1539,51 @@ rm__screen_preview() {
     env_guide="$(rm__selected_envs_guide)"
 
     local n k rid pass fail skip csv stamp env scen scen_disp result_s out choice scen_rule
+    rm__screen_open \
+        "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 선택 결과 확인" \
+        "선택한 수행 결과를 확인하세요." \
+        "선택 환경: ${LIGHT_MAGENTA:-}${env_guide}${NC:-}" \
+        "아래 수행 결과와 저장 파일을 확인한 후 결과 취합을 실행하세요."
+
+    scen_rule="$(printf '%*s' "$_RM_PREVIEW_SCENARIO_WIDTH" '' | tr ' ' '-')"
+    printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "No." "Scenario" "Run Time" "Result" "Env"
+    printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "---" "$scen_rule" "----------------" "--------------------------" "----------"
+
+    n=1
+    for k in "${PICKED_KEYS[@]}"; do
+        rid="${_RM_PICKED_RUN[$k]}"
+        csv="${_RM_PICKED_CSV[$k]}"
+        env="${_RM_PICKED_ENV[$k]}"
+        scen="${k#*|}"
+        rm__load_pass_fail "$csv" pass fail skip
+        stamp="$(rm__format_run_stamp "$rid")"
+        result_s="PASS ${pass} / FAIL ${fail} / SKIP ${skip}"
+        scen_disp="$(rm__preview_scenario_cell "$scen")"
+        printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "$n" "$scen_disp" "$stamp" "$result_s" "$env"
+        ((n++)) || true
+    done
+    echo ""
+
+    echo "  📄 저장 파일"
+    for env in "${_RM_ENV_GROUP_ORDER[@]}"; do
+        out="$(rm__output_path_for_env "$env")"
+        echo "     ${out}"
+    done
+    echo ""
+
+    rm__thin_div
+    echo "▶  다음 작업을 선택하세요."
+    rm__thin_div
+    echo ""
+    echo -e "  ${CYAN:-}[Enter]${NC:-} 결과 취합"
+    echo ""
+    rm__opt 1 "수행 결과 다시 선택"
+    rm__opt 2 "환경 다시 선택"
+    echo ""
+    rm__opt 0 "메인 메뉴로 돌아가기"
+    echo ""
+
     while true; do
-        rm__screen_open \
-            "메인 메뉴 ｜ 결과서 생성 ｜ 테스트 결과 취합 ｜ ${_RM_PRODUCT_LABEL} ｜ 선택 결과 확인" \
-            "선택한 수행 결과를 확인하세요." \
-            "선택 환경: ${LIGHT_MAGENTA:-}${env_guide}${NC:-}" \
-            "아래 수행 결과와 저장 파일을 확인한 후 결과 취합을 실행하세요."
-
-        scen_rule="$(printf '%*s' "$_RM_PREVIEW_SCENARIO_WIDTH" '' | tr ' ' '-')"
-        printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "No." "Scenario" "Run Time" "Result" "Env"
-        printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "---" "$scen_rule" "----------------" "--------------------------" "----------"
-
-        n=1
-        for k in "${PICKED_KEYS[@]}"; do
-            rid="${_RM_PICKED_RUN[$k]}"
-            csv="${_RM_PICKED_CSV[$k]}"
-            env="${_RM_PICKED_ENV[$k]}"
-            scen="${k#*|}"
-            rm__load_pass_fail "$csv" pass fail skip
-            stamp="$(rm__format_run_stamp "$rid")"
-            result_s="PASS ${pass} / FAIL ${fail} / SKIP ${skip}"
-            scen_disp="$(rm__preview_scenario_cell "$scen")"
-            printf "  %-4s %-${_RM_PREVIEW_SCENARIO_WIDTH}s %-18s %-28s %s\n" "$n" "$scen_disp" "$stamp" "$result_s" "$env"
-            ((n++)) || true
-        done
-        echo ""
-
-        echo "  📄 저장 파일"
-        for env in "${_RM_ENV_GROUP_ORDER[@]}"; do
-            out="$(rm__output_path_for_env "$env")"
-            echo "     ${out}"
-        done
-        echo ""
-
-        rm__thin_div
-        echo "▶  다음 작업을 선택하세요."
-        rm__thin_div
-        echo ""
-        echo -e "  ${CYAN:-}[Enter]${NC:-} 결과 취합"
-        echo ""
-        rm__opt 1 "수행 결과 다시 선택"
-        rm__opt 2 "환경 다시 선택"
-        echo ""
-        rm__opt 0 "메인 메뉴로 돌아가기"
-        echo ""
-
         choice="$(rm__read_choice)"
         case "$choice" in
             0) return 10 ;;
@@ -1584,7 +1593,10 @@ rm__screen_preview() {
                 rm__execute_merge
                 return 3
                 ;;
-            *) rm__pause_invalid ;;
+            *)
+                rm__pause_invalid
+                printf '\033[2A\033[J'
+                ;;
         esac
     done
 }

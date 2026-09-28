@@ -1532,7 +1532,8 @@ cb_step_poll_lb_until_ready() {
   if [[ "$poll_ui" -eq 1 ]]; then
     echo ""
   fi
-  cb_step_fail_validate_here "${stage_label} ACTIVE 대기 시간 초과" "Last status: ${st:-TIMEOUT}"
+  cb_step_fail_validate_here \
+    "${stage_label} 시간 초과 (Last status: ${st:-TIMEOUT})"
   return 1
 }
 

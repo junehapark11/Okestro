@@ -90,13 +90,13 @@ function normalize_env(s,    t) {
     return t
 }
 
-# 알려진 망 이름으로 통일 (U+FFFD 등 깨진 접두사: 외부 → 외부)
+# 알려진 망 이름으로 통일 (U+FFFD 등 깨진 접두사 제거 후)
 function canonical_env(s,    t) {
     t = normalize_env(s)
     if (t == "") return "(미지정)"
     if (index(t, "내부") > 0) return "내부망"
-    if (index(t, "외부") > 0) return "외부"
-    if (tolower(t) == "dmz") return "dmz"
+    if (index(t, "외부") > 0) return "외부망"
+    if (tolower(t) == "dmz") return "DMZ"
     return t
 }
 

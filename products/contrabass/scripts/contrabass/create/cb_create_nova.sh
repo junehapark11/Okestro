@@ -107,15 +107,28 @@ _nova_quiet_get_server() {
 }
 
 # 볼륨 스냅샷 목록에서 조건에 맞는 최신 1건 선택
+# $3=이름 접두사. $4가 있으면 접두사는 쓰지 않고 volumeId 우선, 없으면 이름 정확 일치.
 _cb_nova_pick_latest_volume_snapshot() {
-  local resp="$1" volume_id="$2" name_prefix="${3:-}"
+  local resp="$1" volume_id="$2" name_prefix="${3:-}" exact_name="${4:-}"
 
-  echo "$resp" | $JQ_CMD -r --arg volume_id "$volume_id" --arg snap_pref "$name_prefix" '
-    (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.snapshots // []) else [] end)
-    | map(select(.volumeId == $volume_id or ($snap_pref != "" and (.name | startswith($snap_pref)))))
-    | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
-    | reverse
-    | .[0]
+  echo "$resp" | $JQ_CMD -r \
+    --arg volume_id "$volume_id" --arg snap_pref "$name_prefix" --arg exact_name "$exact_name" '
+    def _newest:
+      sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
+      | reverse | .[0];
+    (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.snapshots // []) else [] end) as $items
+    | if $exact_name != "" then
+        ($items | map(select($volume_id != "" and .volumeId == $volume_id))) as $by_vol
+        | if ($by_vol | length) > 0 then $by_vol
+          else ($items | map(select((.name // "") == $exact_name)))
+          end
+      else
+        $items | map(select(
+          ($volume_id != "" and .volumeId == $volume_id) or
+          ($snap_pref != "" and ((.name // "") | startswith($snap_pref)))
+        ))
+      end
+    | _newest
   ' 2>/dev/null
 }
 
@@ -135,25 +148,21 @@ _cb_nova_emit_snapshot_probe_block() {
 
 # 인스턴스 스냅샷 목록에서 조건에 맞는 최신 1건 선택
 _cb_nova_pick_latest_instance_snapshot() {
-  local resp="$1" instance_id="$2" instance_created_at="$3" name_prefix="$4"
+  local resp="$1" instance_created_at="$3" name_prefix="$4"
 
-  echo "$resp" | $JQ_CMD -r --arg instance_id "$instance_id" --arg instance_created_at "$instance_created_at" --arg static_p "$name_prefix" '
+  echo "$resp" | $JQ_CMD -r --arg instance_created_at "$instance_created_at" --arg static_p "$name_prefix" '
+    def _iso: type == "string" and test("^[0-9]{4}-");
+    def _after_instance:
+      if $instance_created_at == "" or .createdAt == null then true
+      elif (.createdAt | _iso) and ($instance_created_at | _iso) then (.createdAt > $instance_created_at)
+      elif (.createdAt | type) == "number" or ((.createdAt | type) == "string" and (.createdAt | test("^[0-9]+$"))) then
+        ((.createdAt | tonumber) > ($instance_created_at | tonumber))
+      else false end;
     (.data // null | if . == null then [] elif type == "array" then . elif type == "object" then (.images // []) else [] end)
     | map(select(
-        (.name | startswith($static_p)) and
-        (
-          (.serverId == $instance_id or .instanceId == $instance_id) or
-          (($instance_created_at != "") and (.createdAt != null) and (
-            if (.createdAt | type) == "string" and (.createdAt | test("^[0-9]{4}-")) then
-              .createdAt > $instance_created_at
-            elif (.createdAt | type) == "number" or (.createdAt | test("^[0-9]+$")) then
-              ((.createdAt | tonumber) > ($instance_created_at | tonumber))
-            else
-              false
-            end
-          )) or
-          (($instance_created_at == "") or (.createdAt == null))
-        )
+        ((.name // "") | startswith($static_p)) and
+        _after_instance and
+        ((.autoCreateYn == true) or (.creationInfo.creationType == "SCHEDULED"))
       ))
     | sort_by(.createdAt // "" | if type == "string" and test("^[0-9]{4}-") then . elif type == "number" or test("^[0-9]+$") then tonumber else "" end)
     | reverse
@@ -309,7 +318,6 @@ create_nova_resources() {
     CB_WAIT_SUCCESS_COUNT CB_WAIT_FAILURE_COUNT 2>/dev/null || true
   NOVA_JQ_VOL_SNAP_FOR_INST1_PREFIX="snapshot for ${INSTANCE_SNAPSHOT_NAME}"
   NOVA_JQ_STATIC_NAME_PREFIX="${prefix}static-"
-  NOVA_JQ_VOL_SNAP_STATIC_PREFIX="snapshot for ${INSTANCE_NAME2}"
 
   cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
@@ -1845,19 +1853,20 @@ create_nova_resources() {
     fi
 
     local latest_snapshot latest_volume_snapshot
+    local snapshot_name="" created_at="" volume_snapshot_name="" volume_created_at=""
+    local backup_snapshot_id="" backup_volume_snapshot_id="" linked_volume_name=""
+
     latest_snapshot=$(_cb_nova_pick_latest_instance_snapshot \
       "$resp" "$NOVA1_INSTANCE2_ID" "$instance_created_at" "$NOVA_JQ_STATIC_NAME_PREFIX")
-    latest_volume_snapshot=$(_cb_nova_pick_latest_volume_snapshot \
-      "$volume_resp" "$INSTANCE2_VOLUME_ID" "$NOVA_JQ_VOL_SNAP_STATIC_PREFIX")
-
-    local snapshot_name="" created_at="" volume_snapshot_name="" volume_created_at=""
-    local backup_snapshot_id="" backup_volume_snapshot_id=""
-
     if [[ -n "$latest_snapshot" && "$latest_snapshot" != "null" ]]; then
       backup_snapshot_id=$(safe_jq '.id' "$latest_snapshot")
       snapshot_name=$(safe_jq '.name' "$latest_snapshot")
       created_at=$(safe_jq '.createdAt' "$latest_snapshot")
+      [[ -n "$snapshot_name" && "$snapshot_name" != "null" ]] && \
+        linked_volume_name="snapshot for ${snapshot_name}"
     fi
+    latest_volume_snapshot=$(_cb_nova_pick_latest_volume_snapshot \
+      "$volume_resp" "$INSTANCE2_VOLUME_ID" "" "$linked_volume_name")
 
     if [[ -n "$latest_volume_snapshot" && "$latest_volume_snapshot" != "null" ]]; then
       backup_volume_snapshot_id=$(safe_jq '.id' "$latest_volume_snapshot")
