@@ -103,6 +103,33 @@ _cb_delete_all_prompt_read() {
   fi
 }
 
+# 쉼표·공백으로 구분한 번호를 전부 검증한 뒤 결과 배열에 저장한다.
+_cb_delete_all_parse_indices() {
+  local input="${1//,/ }" count="$2" idx number message
+  local -a raw=() parsed=()
+  _CB_DELETE_ALL_PARSED_INDICES=()
+  message="⚠️ 1~${count} 사이의 번호를 입력하세요. 여러 개는 쉼표 또는 공백으로 구분합니다."
+  IFS=$' \t' read -r -a raw <<< "$input"
+  if ((${#raw[@]} == 0)); then
+    _cb_delete_all_ui_echo "$message"
+    return 1
+  fi
+  for idx in "${raw[@]}"; do
+    if [[ ! "$idx" =~ ^[0-9]+$ ]]; then
+      _cb_delete_all_ui_echo "$message"
+      return 1
+    fi
+    number="${idx#"${idx%%[!0]*}"}"
+    [[ -n "$number" ]] || number=0
+    if ((${#number} > ${#count})) || ((number < 1 || number > count)); then
+      _cb_delete_all_ui_echo "$message"
+      return 1
+    fi
+    parsed+=("$number")
+  done
+  _CB_DELETE_ALL_PARSED_INDICES=("${parsed[@]}")
+}
+
 # 후보가 있을 때만 try_step으로 배치 삭제
 # AT를 TC 슬롯이 아닌 automation_id 슬롯에 두기 위한 try_step 래퍼
 _cb_delete_all_try_step() {
@@ -870,7 +897,7 @@ _cb_delete_all_pad_display() {
 
 # 후보 배열을 리소스 타입별 그룹으로 출력
 # 그룹 헤더 3칸, 후보 항목 3칸 들여쓰기 / 번호. 이름  상태  ID
-# 이름·상태 컬럼 폭은 전체 후보 중 최대 표시 폭 기준 (그룹 간 정렬)
+# 이름·상태 컬럼 폭은 각 그룹의 최대 표시 폭 기준
 # $1=화면 제목(예: 삭제 후보), 이후 key value 쌍(요약 KV)
 _cb_delete_all_print_candidate_groups() {
   local title="$1"
@@ -897,15 +924,8 @@ _cb_delete_all_print_candidate_groups() {
     return 0
   fi
 
-  # 전체 후보 최대 이름/상태 폭 + 최초 등장 순서로 라벨 그룹
+  # 최초 등장 순서로 라벨 그룹 수집
   for ((i = 0; i < count; i++)); do
-    name_w="$(_cb_delete_all_display_width "${candidate_names[$i]}")"
-    (( name_w > max_name_w )) && max_name_w=$name_w
-    st="${candidate_statuses[$i]:--}"
-    [[ -z "$st" ]] && st="-"
-    status_w="$(_cb_delete_all_display_width "$st")"
-    (( status_w > max_status_w )) && max_status_w=$status_w
-
     label="${candidate_labels[$i]}"
     seen=0
     for ((g = 0; g < ${#group_order[@]}; g++)); do
@@ -921,9 +941,17 @@ _cb_delete_all_print_candidate_groups() {
   for ((g = 0; g < ${#group_order[@]}; g++)); do
     label="${group_order[$g]}"
     group_indices=()
+    max_name_w=0
+    max_status_w=0
     for ((i = 0; i < count; i++)); do
       if [[ "${candidate_labels[$i]}" == "$label" ]]; then
         group_indices+=("$i")
+        name_w="$(_cb_delete_all_display_width "${candidate_names[$i]}")"
+        (( name_w > max_name_w )) && max_name_w=$name_w
+        st="${candidate_statuses[$i]:--}"
+        [[ -z "$st" ]] && st="-"
+        status_w="$(_cb_delete_all_display_width "$st")"
+        (( status_w > max_status_w )) && max_status_w=$status_w
       fi
     done
     group_count=${#group_indices[@]}
@@ -2169,7 +2197,13 @@ delete_remaining_project_cinder_resources() {
   _cb_delete_all_opt_line 2 "선택하여 삭제"
   _cb_delete_all_opt_line 3 "건너뛰기 (기본)"
   _cb_delete_all_ui_echo ""
-  _cb_delete_all_prompt_read answer
+  while true; do
+    _cb_delete_all_prompt_read answer
+    case "$answer" in
+      1|a|A|all|ALL|2|s|S|select|SELECT|3|"") break ;;
+      *) _cb_delete_all_ui_echo "⚠️ 1, 2 또는 3을 선택하세요." ;;
+    esac
+  done
   case "$answer" in
     1|a|A|all|ALL)
       echo ""
@@ -2184,26 +2218,23 @@ delete_remaining_project_cinder_resources() {
       _cb_delete_all_prompt_block "삭제할 번호 선택" \
         "  번호 입력 (예: 1,3,5 또는 1 3 5)" \
         "  Enter=취소 (입력 없음)"
-      _cb_delete_all_prompt_read select_input "번호 > "
+      while true; do
+        _cb_delete_all_prompt_read select_input "번호 > "
+        [[ -z "$select_input" ]] && break
+        if _cb_delete_all_parse_indices "$select_input" "$count"; then
+          select_indices=("${_CB_DELETE_ALL_PARSED_INDICES[@]}")
+          break
+        fi
+      done
       if [[ -n "$select_input" ]]; then
-        select_input="${select_input//,/ }"
-        select_indices=($select_input)
         selected=()
         for ((i = 0; i < count; i++)); do
           selected[$i]=0
         done
 
         for idx in "${select_indices[@]}"; do
-          if [[ "$idx" =~ ^[0-9]+$ ]]; then
-            zero_idx=$((idx - 1))
-            if (( zero_idx >= 0 && zero_idx < count )); then
-              selected[$zero_idx]=1
-            else
-              _cb_delete_all_ui_echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
-            fi
-          else
-            _cb_delete_all_ui_echo "⚠️  숫자가 아닙니다: $idx"
-          fi
+          zero_idx=$((idx - 1))
+          selected[$zero_idx]=1
         done
 
         temp_labels=()
@@ -2255,7 +2286,7 @@ delete_remaining_project_cinder_resources() {
         _cb_delete_all_ui_echo ""
       fi
       ;;
-    *)
+    3|"")
       _cb_delete_all_ui_echo "남은 Cinder 자원 삭제를 건너뜁니다."
       _cb_delete_all_ui_echo ""
       ;;
@@ -2298,12 +2329,12 @@ delete_all_resources() {
   run_started_compact=$(date '+%Y-%m-%d %H:%M:%S')
 
   if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
+    _cb_delete_all_prompt_block "이름 매칭" \
+      "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
+    _cb_delete_all_opt_line 1 "그대로 진행"
+    _cb_delete_all_opt_line 2 "새 이름 입력"
+    _cb_delete_all_ui_echo ""
     while true; do
-      _cb_delete_all_prompt_block "이름 매칭" \
-        "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
-      _cb_delete_all_opt_line 1 "그대로 진행"
-      _cb_delete_all_opt_line 2 "새 이름 입력"
-      _cb_delete_all_ui_echo ""
       _cb_delete_all_prompt_read nm_choice
       nm_choice="${nm_choice//[[:space:]]/}"
       case "$nm_choice" in
@@ -2319,16 +2350,10 @@ delete_all_resources() {
               _cb_delete_all_ui_echo ""
               break 2
             fi
-            _cb_delete_all_ui_echo "⚠️ 이름이 비어 있습니다. 다시 입력하세요."
+            _cb_delete_all_ui_echo "⚠️ 이름을 입력하세요."
           done
           ;;
-        *)
-          if [[ -z "$nm_choice" ]]; then
-            _cb_delete_all_ui_echo "⚠️ 입력이 비어 있습니다. 1 또는 2를 선택하세요."
-          else
-            _cb_delete_all_ui_echo "⚠️ 잘못된 입력입니다. 1 또는 2를 선택하세요."
-          fi
-          ;;
+        *) _cb_delete_all_ui_echo "⚠️ 1 또는 2를 선택하세요." ;;
       esac
     done
   fi
@@ -2418,14 +2443,14 @@ delete_all_resources() {
   fi
 
   if [[ "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" && "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
+    _cb_delete_all_ui_echo ""
+    _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
+    _cb_delete_all_ui_echo ""
+    _cb_delete_all_opt_line 1 "모두 삭제"
+    _cb_delete_all_opt_line 2 "번호로 제외"
+    _cb_delete_all_opt_line c "취소"
+    _cb_delete_all_ui_echo ""
     while true; do
-      _cb_delete_all_ui_echo ""
-      _cb_delete_all_ui_echo "📍 잔여 리소스 삭제 ｜ 제외할 번호 선택"
-      _cb_delete_all_ui_echo ""
-      _cb_delete_all_opt_line 1 "모두 삭제"
-      _cb_delete_all_opt_line 2 "번호로 제외"
-      _cb_delete_all_opt_line c "취소"
-      _cb_delete_all_ui_echo ""
       _cb_delete_all_prompt_read ex_choice
       ex_choice="${ex_choice//[[:space:]]/}"
       case "$ex_choice" in
@@ -2435,11 +2460,11 @@ delete_all_resources() {
         2)
           while true; do
             _cb_delete_all_prompt_read exclude_input "번호 > "
-            if [[ -n "$exclude_input" ]]; then
+            if _cb_delete_all_parse_indices "$exclude_input" "$count"; then
+              exclude_indices=("${_CB_DELETE_ALL_PARSED_INDICES[@]}")
               do_exclude=1
               break 2
             fi
-            _cb_delete_all_ui_echo "⚠️ 번호가 비어 있습니다. 다시 입력하세요."
           done
           ;;
         c|C|cancel|CANCEL)
@@ -2447,36 +2472,20 @@ delete_all_resources() {
           cb_step_log_finish_on_abort
           return 0
           ;;
-        *)
-          if [[ -z "$ex_choice" ]]; then
-            _cb_delete_all_ui_echo "⚠️ 입력이 비어 있습니다. 1, 2 또는 c를 선택하세요."
-          else
-            _cb_delete_all_ui_echo "⚠️ 잘못된 입력입니다. 1, 2 또는 c를 선택하세요."
-          fi
-          ;;
+        *) _cb_delete_all_ui_echo "⚠️ 1, 2 또는 c를 선택하세요." ;;
       esac
     done
 
     if [[ "$do_exclude" -eq 1 ]]; then
-      exclude_input="${exclude_input//,/ }"
-      exclude_indices=($exclude_input)
       excluded=()
       for ((i = 0; i < count; i++)); do
         excluded[$i]=0
       done
 
       for idx in "${exclude_indices[@]}"; do
-        if [[ "$idx" =~ ^[0-9]+$ ]]; then
-          zero_idx=$((idx - 1))
-          if (( zero_idx >= 0 && zero_idx < count )); then
-            excluded[$zero_idx]=1
-            _cb_delete_all_ui_echo "➖ 제외 대상 등록: #${idx} [${candidate_labels[$zero_idx]}] ${candidate_names[$zero_idx]}"
-          else
-            _cb_delete_all_ui_echo "⚠️  유효하지 않은 번호입니다 (범위 초과): $idx"
-          fi
-        else
-          _cb_delete_all_ui_echo "⚠️  숫자가 아닙니다: $idx"
-        fi
+        zero_idx=$((idx - 1))
+        excluded[$zero_idx]=1
+        _cb_delete_all_ui_echo "➖ 제외 대상 등록: #${idx} [${candidate_labels[$zero_idx]}] ${candidate_names[$zero_idx]}"
       done
 
       temp_labels=()
@@ -2564,18 +2573,20 @@ delete_all_resources() {
     _cb_delete_all_prompt_block "삭제 확인" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
     _cb_delete_all_opt_line y "삭제 실행"
-    _cb_delete_all_opt_line N "취소 (기본)"
+    _cb_delete_all_opt_line n "취소 (기본)"
     _cb_delete_all_ui_echo ""
-    _cb_delete_all_prompt_read answer
-    case "$answer" in
-      y|Y|yes|YES)
-        ;;
-      *)
-        _cb_delete_all_ui_echo "사용자 취소: 삭제를 실행하지 않습니다."
-        cb_step_log_finish_on_abort
-        return 0
-        ;;
-    esac
+    while true; do
+      _cb_delete_all_prompt_read answer
+      case "$answer" in
+        y|Y|yes|YES) break ;;
+        n|N|no|NO|"")
+          _cb_delete_all_ui_echo "사용자 취소: 삭제를 실행하지 않습니다."
+          cb_step_log_finish_on_abort
+          return 0
+          ;;
+        *) _cb_delete_all_ui_echo "⚠️ y 또는 n을 선택하세요." ;;
+      esac
+    done
   fi
 
   echo ""
