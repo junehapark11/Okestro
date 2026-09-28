@@ -55,19 +55,32 @@ func colName(n int) string {
 }
 
 func findProductSheet(f *excelize.File, product string) (string, error) {
-	hints, ok := productSheetHints[product]
-	if !ok {
+	if _, ok := productSheetHints[product]; !ok {
 		return "", fmt.Errorf("알 수 없는 product: %s", product)
 	}
 	for _, name := range f.GetSheetList() {
-		u := strings.ToUpper(name)
-		for _, h := range hints {
-			if strings.Contains(u, strings.ToUpper(h)) {
-				return name, nil
-			}
+		if isProductSheet(name, product) {
+			return name, nil
 		}
 	}
 	return "", fmt.Errorf("제품 시트를 찾지 못함 (product=%s). sheets=%v", product, f.GetSheetList())
+}
+
+func isProductSheet(sheet, product string) bool {
+	u := strings.ToUpper(sheet)
+	switch product {
+	case "contrabass":
+		// "CONTRABASS SDS+" 시트가 일반 CONTRABASS 시트로 오인되지 않도록 구분한다.
+		return strings.Contains(u, "CONTRABASS") &&
+			!strings.Contains(u, "SDS+") &&
+			!strings.Contains(u, "CEPH")
+	case "viola":
+		return strings.Contains(u, "VIOLA")
+	case "ceph":
+		return strings.Contains(u, "SDS+") || strings.Contains(u, "CEPH")
+	default:
+		return false
+	}
 }
 
 func findSummarySheet(f *excelize.File) (string, error) {

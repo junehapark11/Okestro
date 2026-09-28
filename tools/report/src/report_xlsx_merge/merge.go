@@ -1,7 +1,13 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/xml"
 	"fmt"
+	"io"
+	"os"
+	"regexp"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -113,11 +119,163 @@ func mergeWorkbooks(templatePath, outputPath string, sources []productSource) er
 
 	mergeAllSummaries(dst, sources)
 
+	if err := removeUnselectedProductSheets(dst, sources); err != nil {
+		return err
+	}
 	if err := prepareWorkbookForExcelRecalc(dst); err != nil {
 		return err
 	}
+	remainingSheets := dst.GetSheetList()
 	if err := dst.SaveAs(outputPath); err != nil {
 		return fmt.Errorf("저장 실패 (Excel에서 열려 있으면 닫고 재시도): %s (%w)", outputPath, err)
+	}
+	if err := syncAppSheetTitles(outputPath, remainingSheets); err != nil {
+		return err
+	}
+	return nil
+}
+
+func removeUnselectedProductSheets(dst *excelize.File, sources []productSource) error {
+	selected := make(map[string]struct{}, len(sources))
+	for _, ps := range sources {
+		selected[ps.product] = struct{}{}
+	}
+
+	for _, product := range []string{"contrabass", "viola", "ceph"} {
+		if _, ok := selected[product]; ok {
+			continue
+		}
+		sheets := append([]string(nil), dst.GetSheetList()...)
+		for _, sheet := range sheets {
+			if !isProductSheet(sheet, product) {
+				continue
+			}
+			if err := dst.DeleteSheet(sheet); err != nil {
+				return fmt.Errorf("미취합 제품 시트 삭제 실패 (%s, %s): %w", product, sheet, err)
+			}
+		}
+	}
+	for _, sheet := range dst.GetSheetList() {
+		for _, product := range []string{"contrabass", "viola", "ceph"} {
+			if _, selected := selected[product]; selected || !isProductSheet(sheet, product) {
+				continue
+			}
+			return fmt.Errorf("미취합 제품 시트가 남아 있음: %s", sheet)
+		}
+	}
+	return nil
+}
+
+var (
+	reAppSheetCount = regexp.MustCompile(`(<vt:lpstr>워크시트</vt:lpstr></vt:variant><vt:variant><vt:i4>)\d+(</vt:i4>)`)
+	reAppSheetNames = regexp.MustCompile(`(?s)(<TitlesOfParts><vt:vector size=")\d+(" baseType="lpstr">).*?(</vt:vector></TitlesOfParts>)`)
+)
+
+// Excel은 docProps/app.xml의 시트 목록을 워크시트 탭과 별도로 보관한다.
+// 시트 삭제 후 이 목록이 남으면 열 때 삭제된 시트가 다시 보일 수 있다.
+func syncAppSheetTitles(path string, sheets []string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+	}
+
+	var appXML []byte
+	for _, file := range reader.File {
+		if file.Name != "docProps/app.xml" {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+		}
+		appXML, err = io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+		}
+		break
+	}
+	if len(appXML) == 0 {
+		return nil
+	}
+
+	if !bytes.Contains(appXML, []byte("<TitlesOfParts>")) {
+		return nil
+	}
+	names := make([]string, len(sheets))
+	for i, sheet := range sheets {
+		var escaped bytes.Buffer
+		_ = xml.EscapeText(&escaped, []byte(sheet))
+		names[i] = "<vt:lpstr>" + escaped.String() + "</vt:lpstr>"
+	}
+	titleBlock := fmt.Sprintf("<TitlesOfParts><vt:vector size=\"%d\" baseType=\"lpstr\">%s</vt:vector></TitlesOfParts>", len(sheets), strings.Join(names, ""))
+	updated := reAppSheetCount.ReplaceAll(appXML, []byte(fmt.Sprintf("${1}%d${2}", len(sheets))))
+	updated = reAppSheetNames.ReplaceAll(updated, []byte("${1}"+fmt.Sprint(len(sheets))+"${2}"+strings.Join(names, "")+"${3}"))
+	if !bytes.Contains(updated, []byte(titleBlock)) {
+		return fmt.Errorf("결과서 시트 목록을 정리하지 못했습니다")
+	}
+	if bytes.Equal(updated, appXML) {
+		return nil
+	}
+
+	tmp := path + ".tmp"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+	}
+	zw := zip.NewWriter(out)
+	for _, file := range reader.File {
+		w, err := zw.Create(file.Name)
+		if err != nil {
+			_ = zw.Close()
+			_ = out.Close()
+			_ = os.Remove(tmp)
+			return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+		}
+		if file.Name == "docProps/app.xml" {
+			if _, err := w.Write(updated); err != nil {
+				_ = zw.Close()
+				_ = out.Close()
+				_ = os.Remove(tmp)
+				return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+			}
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			_ = zw.Close()
+			_ = out.Close()
+			_ = os.Remove(tmp)
+			return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+		}
+		_, copyErr := io.Copy(w, rc)
+		_ = rc.Close()
+		if copyErr != nil {
+			_ = zw.Close()
+			_ = out.Close()
+			_ = os.Remove(tmp)
+			return fmt.Errorf("결과서 시트 목록 정리 실패: %w", copyErr)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("결과서 시트 목록 정리 실패: %w", err)
+	}
+	if err := os.Remove(path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("결과서 시트 목록 정리 실패 (Excel에서 열려 있으면 닫고 재시도): %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("결과서 시트 목록 정리 실패 (Excel에서 열려 있으면 닫고 재시도): %w", err)
 	}
 	return nil
 }
