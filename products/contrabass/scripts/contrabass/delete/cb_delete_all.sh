@@ -2241,7 +2241,7 @@ delete_remaining_project_cinder_resources() {
       show_candidate_list=1
       _cb_delete_all_prompt_block "삭제할 번호 선택" \
         "  번호 입력 (예: 1,3,5 또는 1 3 5)" \
-        "  Enter=이전 단계로 돌아가기"
+        "  Enter=프로젝트 Cinder 잔여 선택으로 돌아가기"
       while true; do
         _cb_delete_all_prompt_read select_input "번호 > "
         if [[ -z "$select_input" ]]; then
@@ -2376,6 +2376,7 @@ delete_all_resources() {
           while true; do
             _cb_delete_all_prompt_read input_match "Name match > "
             if [[ -n "$input_match" ]]; then
+              [[ "$input_match" =~ ^[A-Za-z0-9]{1,6}$ ]] && input_match="${input_match}-"
               DELETE_NAME_MATCH="$input_match"
               _cb_delete_all_ui_echo "👉 이름 매칭 기준이 '${DELETE_NAME_MATCH}'(으)로 변경되었습니다."
               _cb_delete_all_ui_echo ""
@@ -2628,7 +2629,7 @@ delete_all_resources() {
     _cb_delete_all_prompt_block "삭제 확인" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
     _cb_delete_all_opt_line y "삭제 실행"
-    _cb_delete_all_opt_line n "이전 단계로 돌아가기"
+    _cb_delete_all_opt_line n "제외할 번호 선택으로 돌아가기"
     _cb_delete_all_ui_echo ""
     while true; do
       _cb_delete_all_prompt_read answer
