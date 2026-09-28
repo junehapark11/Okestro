@@ -24,7 +24,8 @@ export const CINDER_SETTINGS = {
 export function cinderVolumePrerequisites() {
   return {
     projectName: requireIdsEnv(IDS_KEYS.PROJECT_NAME),
-    volumeTypeName: requireIdsEnv(IDS_KEYS.CINDER_VOLUME_TYPE_NAME),
+    // 041보다 앞선 TC·공통 경로는 preconditions 볼륨 타입을 사용한다.
+    volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
   };
 }
 

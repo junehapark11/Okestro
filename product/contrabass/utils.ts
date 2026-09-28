@@ -500,31 +500,53 @@ export async function captureImageApiHeaders(
   page: Page,
   expectedProject?: string,
 ): Promise<ImageListHeaders> {
-  const requestPromise = page.waitForRequest(isImageListRequest, {
-    timeout: 30_000,
-  }).catch(() => undefined);
-  await openContrabassMenuList(
-    page,
-    CONTRABASS_MENU.image,
-    expectedProject,
-    true,
-  );
-  const request = await requestPromise;
-  if (!request) {
-    throw new Error('이미지 상태 확인에 필요한 목록 API 요청을 확인하지 못했습니다.');
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const requestPromise = page.waitForRequest(isImageListRequest, {
+      timeout: 90_000,
+    }).catch(() => undefined);
+    await openContrabassMenuList(
+      page,
+      CONTRABASS_MENU.image,
+      expectedProject,
+      true,
+    );
+    let request = await requestPromise;
+    // 메뉴 전환이 느려 첫 요청을 놓친 경우 새로고침으로 목록 API를 다시 유도한다.
+    if (!request && await clickListRefresh(page)) {
+      request = await page.waitForRequest(isImageListRequest, {
+        timeout: 60_000,
+      }).catch(() => undefined);
+    }
+    if (request) {
+      const headers = imageApiHeaders(request);
+      if (!headers.authorization) {
+        const accessToken = (await page.context().cookies()).find(cookie => (
+          cookie.name === 'accessToken'
+        ))?.value;
+        if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+      }
+      if (!headers.authorization) {
+        throw new Error('이미지 상태 확인에 필요한 인증 토큰을 확인하지 못했습니다.');
+      }
+      return headers;
+    }
+    console.warn(
+      `[이미지] 목록 API 헤더 캡처 실패 (${attempt}/${maxAttempts}). 재시도합니다.`,
+    );
   }
 
-  const headers = imageApiHeaders(request);
-  if (!headers.authorization) {
-    const accessToken = (await page.context().cookies()).find(cookie => (
-      cookie.name === 'accessToken'
-    ))?.value;
-    if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+  // 업로드(INT_CON_004)와 같이 cookie만으로라도 ACTIVE 폴링은 진행한다.
+  const accessToken = (await page.context().cookies()).find(cookie => (
+    cookie.name === 'accessToken'
+  ))?.value;
+  if (accessToken) {
+    console.warn(
+      '[이미지] 목록 API를 가로채지 못해 cookie 인증으로 이미지 상태를 확인합니다.',
+    );
+    return { authorization: `Bearer ${accessToken}` };
   }
-  if (!headers.authorization) {
-    throw new Error('이미지 상태 확인에 필요한 인증 토큰을 확인하지 못했습니다.');
-  }
-  return headers;
+  throw new Error('이미지 상태 확인에 필요한 목록 API 요청을 확인하지 못했습니다.');
 }
 
 async function currentImageApiHeaders(
@@ -1393,6 +1415,7 @@ export async function openInstanceWebConsole(
   context: BrowserContext,
   instanceName: string,
   instanceRow?: Locator,
+  waitForGuestPrompt = true,
 ): Promise<Page> {
   if (!instanceRow) {
     await openInstanceListByMenu(page);
@@ -1441,8 +1464,11 @@ export async function openInstanceWebConsole(
 
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
   await expect(canvas).toBeVisible({ timeout: 30_000 });
-  // noVNC canvas는 게스트의 login 프롬프트보다 먼저 표시될 수 있다.
-  await consolePage.waitForTimeout(30_000);
+  // 최초 진입 시 noVNC canvas가 게스트 login 프롬프트보다 먼저 표시될 수 있다.
+  // 같은 TC에서 이미 로그인한 뒤 재진입할 때는 기다리지 않는다.
+  if (waitForGuestPrompt) {
+    await consolePage.waitForTimeout(30_000);
+  }
   await canvas.click({ force: true });
   return consolePage;
 }

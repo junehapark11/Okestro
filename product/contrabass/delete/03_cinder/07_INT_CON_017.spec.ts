@@ -1,6 +1,6 @@
 import { test } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
-import { deleteExtendedVolumeResources } from './03_INT_CON_017';
+import { deleteExtendedVolumeResources } from './07_INT_CON_017';
 
 const TC_TITLE = 'INT-CON-017 | Cinder 확장 부팅 볼륨 및 인스턴스 삭제';
 const TEST_TIMEOUT_MS = 30 * 60_000;

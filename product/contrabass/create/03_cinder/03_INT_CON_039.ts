@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import { CinderPage } from '../../support/cinder';
 import {
@@ -7,10 +7,38 @@ import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
-import { IDS_KEYS } from '../../support/env';
-import { switchProject } from '../../utils';
+import { IDS_KEYS, TEST_ENV } from '../../support/env';
+import {
+  loginGuestConsole,
+  openInstanceWebConsole,
+  runGuestConsoleCommands,
+  switchProject,
+} from '../../utils';
 
-export async function createMultipleAttachedVolumes(page: Page, testInfo: TestInfo): Promise<void> {
+async function captureAttachedVolumesOnConsole(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+  instanceName: string,
+): Promise<void> {
+  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
+    throw new Error('INT_CON_039 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  try {
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await runGuestConsoleCommands(consolePage, ['lsblk']);
+    await captureStep(consolePage, testInfo, 'INT_CON_039-01-lsblk');
+  } finally {
+    await consolePage.close().catch(() => undefined);
+  }
+}
+
+export async function createMultipleAttachedVolumes(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+): Promise<void> {
   const data = cinderInstancePrerequisites();
   const settings = CINDER_SETTINGS;
   assertCinderResourcesClean([
@@ -37,10 +65,15 @@ export async function createMultipleAttachedVolumes(page: Page, testInfo: TestIn
         volumeTypeName: data.volumeTypeName,
         sizeGiB: settings.bootVolumeSizeGiB,
       }));
-    await cinder.expectVolumeAvailable(volumeName);
-    await cinder.attachVolume(instanceName, volumeName);
     volumes.push({ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB });
   }
+  for (const volume of volumes) {
+    await cinder.expectVolumeAvailable(volume.name);
+  }
+  for (const volume of volumes) {
+    await cinder.attachVolume(instanceName, volume.name);
+  }
   await cinder.expectInstanceAttachedVolumes(instanceName, volumes);
+  await captureAttachedVolumesOnConsole(page, context, testInfo, instanceName);
   await captureStep(page, testInfo, 'INT_CON_039-success');
 }

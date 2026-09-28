@@ -1,17 +1,60 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import { CinderPage } from '../../support/cinder';
 import {
   assertCinderResourcesClean,
-  cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
-import { IDS_KEYS, requireIdsEnv } from '../../support/env';
-import { switchProject } from '../../utils';
+import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import {
+  loginGuestConsole,
+  openInstanceWebConsole,
+  runGuestConsoleCommands,
+  switchProject,
+} from '../../utils';
 
-export async function extendInstanceBootVolume(page: Page, testInfo: TestInfo): Promise<void> {
-  const data = cinderInstancePrerequisites();
+async function captureBootVolumeOnConsole(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+  instanceName: string,
+  stepName: string,
+  login: boolean,
+): Promise<void> {
+  if (login && (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword)) {
+    throw new Error('INT-CON-017 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+  const consolePage = await openInstanceWebConsole(
+    page,
+    context,
+    instanceName,
+    undefined,
+    login,
+  );
+  try {
+    if (login) {
+      await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!);
+    }
+    await runGuestConsoleCommands(consolePage, ['lsblk']);
+    await captureStep(consolePage, testInfo, stepName);
+  } finally {
+    await consolePage.close().catch(() => undefined);
+  }
+}
+
+export async function extendInstanceBootVolume(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+): Promise<void> {
+  const data = {
+    projectName: requireIdsEnv(IDS_KEYS.PROJECT_NAME),
+    volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
+    imageName: requireIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME),
+    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
+    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
+  };
   const settings = CINDER_SETTINGS;
   const networkName = requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME);
@@ -35,7 +78,9 @@ export async function extendInstanceBootVolume(page: Page, testInfo: TestInfo): 
     }));
   await cinder.expectInstanceRunning(instanceName);
   await cinder.expectInstanceAttachedVolumes(instanceName, [{ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB }]);
+  await captureBootVolumeOnConsole(page, context, testInfo, instanceName, 'INT-CON-017-01-lsblk', true);
   await cinder.extendVolume(volumeName, settings.extendedSizeGiB);
   await cinder.expectInstanceAttachedVolumes(instanceName, [{ name: volumeName, sizeGiB: settings.extendedSizeGiB }]);
+  await captureBootVolumeOnConsole(page, context, testInfo, instanceName, 'INT-CON-017-02-lsblk', false);
   await captureStep(page, testInfo, 'INT-CON-017-success');
 }

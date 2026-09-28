@@ -227,7 +227,10 @@ export async function selectContrabassRequest({
     return {
       kind: 'run',
       targets: runTargets(targets),
-      values: env.values,
+      values: {
+        ...env.values,
+        ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
+      },
       successMessage: '시나리오 수행 성공',
       failureMessage: '시나리오 수행 실패',
     };
