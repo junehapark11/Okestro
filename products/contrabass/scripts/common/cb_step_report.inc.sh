@@ -457,27 +457,34 @@ cb_delete_abort_no_ids() {
   return 1
 }
 
-# 필수 env 미설정 시 FAIL 출력 (배치 중간 단계는 Enter 생략)
+# 필수 env 미설정 시 생성 테스트 중단 안내 (배치 중간 단계는 Enter 생략)
 cb_step_require_env_vars() {
   local scenario_title="$1"
   shift
 
-  local var missing=0
+  local var service="${scenario_title%% *}" missing_vars
+  local -a missing=()
 
   for var in "$@"; do
-    [[ -z "${!var:-}" ]] && missing=1
+    [[ -z "${!var:-}" ]] && missing+=("$var")
   done
 
-  (( missing == 0 )) && return 0
+  ((${#missing[@]} == 0)) && return 0
 
-  local -a lines=()
-
-  for var in "$@"; do
-    lines+=("$var: ${!var:-<없음>}")
-  done
-
-  cb_step_fail_reason "-" "$scenario_title" "사전조건이 충족되지 않았습니다." "${lines[@]}" \
-    "→ 사전조건 단계를 먼저 완료하세요."
+  printf -v missing_vars '%s, ' "${missing[@]}"
+  missing_vars="${missing_vars%, }"
+  : "${RED:=}" "${NC:=}"
+  echo ""
+  ui_divider double
+  echo -e "${RED}⛔ ${service} 생성 테스트를 중단합니다.${NC}"
+  ui_divider double
+  echo ""
+  echo "   원인"
+  echo "     • 필요한 사전조건 값이 없습니다: ${missing_vars}"
+  echo ""
+  echo "   조치"
+  echo "     • 환경 설정과 [1] 사전조건 리소스 생성을 확인한 후 ${service} 생성 테스트를 다시 실행하세요."
+  echo ""
 
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     cb_step_read_enter_to_continue
