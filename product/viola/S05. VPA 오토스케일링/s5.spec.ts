@@ -129,7 +129,7 @@ test(
         await searchByKeyword(page, '-auto');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: false });
         await page.waitForTimeout(2_000); //명령어 오입력 방지를 위한 2초 대기
         await runPodTerminalCommand(
           page,
@@ -263,7 +263,7 @@ test(
         await searchByKeyword(page, '-initial');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: false });
         await page.waitForTimeout(2_000);  //명령어 오입력 방지를 위한 2초 대기
         await runPodTerminalCommand(
           page,
@@ -325,7 +325,7 @@ test(
         await searchByKeyword(page, '-off');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef');
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: false });
         await page.waitForTimeout(2_000); //명령어 오입력 방지를 위한 2초 대기
         await runPodTerminalCommand(
           page,

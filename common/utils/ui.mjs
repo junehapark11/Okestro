@@ -152,6 +152,12 @@ export function printEnvPromptItem({
     );
   }
 
+  if (key === 'MINIO_URL') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}http:// 또는 https://를 포함해 전체 주소를 입력하세요. 예: http://10.255.57.72:9001${color.reset}\n`,
+    );
+  }
+
   if (key === 'TEST_LIVE_BLOCK_MIGRATION') {
     stdout.write(
       `\n   ℹ️ ${color.dim}로컬 스토리지는 true, 공유 스토리지는 false로 설정하세요.${color.reset}\n`,

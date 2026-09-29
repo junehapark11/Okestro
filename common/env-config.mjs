@@ -477,11 +477,28 @@ export function createEnvironmentManager(rootDir) {
         continue;
       }
 
-      updates[key] = answer === ''
+      const nextValue = answer === ''
         ? value
         : key === 'TEST_LIVE_BLOCK_MIGRATION'
           ? command
           : answer;
+
+      if (
+        key === 'MINIO_URL'
+        && String(nextValue).trim() !== ''
+        && !/^https?:\/\//i.test(String(nextValue).trim())
+      ) {
+        stdout.write(
+          `\n${color.red}❌ MINIO_URL에는 http:// 또는 https://를 포함해 작성해주세요.${color.reset}\n`,
+        );
+        stdout.write(
+          `   예: http://10.255.57.72:9001\n\n`,
+        );
+        await input.question('계속하려면 Enter를 누르세요...');
+        continue;
+      }
+
+      updates[key] = nextValue;
       index += 1;
     }
 

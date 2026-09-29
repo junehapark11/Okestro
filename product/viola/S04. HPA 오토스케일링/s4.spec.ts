@@ -94,7 +94,7 @@ test(
 
         await clickTableName( page, 'bqa-s4-*-hpa-*' );
 
-        await runPodTerminalCommand(page, 'ps -ef');
+        await runPodTerminalCommand(page, 'ps -ef','ps -ef',{ retry: false });
         await runPodTerminalCommand(
           page,
           'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',

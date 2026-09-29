@@ -446,11 +446,11 @@ export async function scrollYamlEditor(
   }
 }
 
-/* 디플로이먼트 상세에서 수정으로 들어가 YAML replicas를 바꾸고 저장합니다. */
+/* 디플로이먼트 상세에서 수정으로 들어가
+ * 현재 YAML의 spec.replicas 값을 읽고 +1 한 뒤 저장합니다.
+ */
 export async function editDeploymentReplicas(
   page: Page,
-  from = 1,
-  to = 2,
 ) {
   const headerEdit = page
     .locator('.panel-header')
@@ -465,6 +465,7 @@ export async function editDeploymentReplicas(
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
+
   await headerEdit.click();
 
   const validate = page.getByRole('button', {
@@ -479,16 +480,20 @@ export async function editDeploymentReplicas(
     timeout: UI_TIMEOUT,
   });
 
-  const editor = page.locator('.monaco-editor').first();
+  const editor = page
+    .locator('.monaco-editor')
+    .first();
 
   await expect(editor).toBeVisible({
     timeout: UI_TIMEOUT,
   });
 
+  let from = 0;
+  let to = 0;
+
   try {
     await expect(async () => {
-      const ok = await page.evaluate(
-      ({ fromValue, toValue }) => {
+      const result = await page.evaluate(() => {
         const monaco = (
           window as Window & {
             monaco?: {
@@ -504,6 +509,7 @@ export async function editDeploymentReplicas(
                     setValue: (next: string) => void;
                   } | null;
                 }[];
+
                 getModels?: () => {
                   getValue: () => string;
                   setValue: (next: string) => void;
@@ -515,16 +521,24 @@ export async function editDeploymentReplicas(
 
         const replaceRootSpecReplicas = (
           yaml: string,
-          fromValue: number,
-          toValue: number,
         ) => {
           const lines = yaml.split(/\r?\n/);
+
           let inRootSpec = false;
           let rootIndent = -1;
 
-          for (let index = 0; index < lines.length; index++) {
+          for (
+            let index = 0;
+            index < lines.length;
+            index++
+          ) {
             const line = lines[index];
-            const indent = (line.match(/^(\s*)/)?.[1] ?? '').length;
+
+            const indent = (
+              line.match(/^(\s*)/)?.[1]
+              ?? ''
+            ).length;
+
             const trimmed = line.trim();
 
             if (trimmed === 'spec:') {
@@ -551,6 +565,11 @@ export async function editDeploymentReplicas(
               continue;
             }
 
+            /*
+             * Deployment의 root spec 안에서만 찾고
+             * template.spec 아래 replicas를 잘못 찾지 않도록
+             * template 진입 전까지만 탐색
+             */
             if (trimmed.startsWith('template:')) {
               break;
             }
@@ -559,103 +578,184 @@ export async function editDeploymentReplicas(
               /^replicas:\s*["']?(\d+)["']?/,
             );
 
-            if (
-              !match
-              || Number(match[1]) !== fromValue
-            ) {
+            if (!match) {
               continue;
             }
 
+            const currentReplicas =
+              Number(match[1]);
+
+            const nextReplicas =
+              currentReplicas + 1;
+
             lines[index] = line.replace(
               /replicas:\s*["']?\d+["']?/,
-              `replicas: ${toValue}`,
+              `replicas: ${nextReplicas}`,
             );
-            return lines.join('\n');
+
+            return {
+              yaml: lines.join('\n'),
+              from: currentReplicas,
+              to: nextReplicas,
+            };
           }
 
           return null;
         };
 
-        const editors = monaco?.editor.getEditors?.() ?? [];
+        /*
+         * 현재 활성화된 Monaco Editor 우선
+         */
+        const editors =
+          monaco?.editor.getEditors?.()
+          ?? [];
 
         for (const item of editors) {
           const current =
             item.getModel?.()?.getValue()
             ?? item.getValue?.()
             ?? '';
-          const next = replaceRootSpecReplicas(
-            current,
-            fromValue,
-            toValue,
-          );
 
-          if (!next) {
+          const result =
+            replaceRootSpecReplicas(current);
+
+          if (!result) {
             continue;
           }
 
-          item.getModel?.()?.setValue(next);
-          item.setValue?.(next);
-          return true;
+          /*
+           * 동일 editor에 model + setValue가 모두 있을 수 있으므로
+           * model 우선 사용
+           */
+          const model =
+            item.getModel?.();
+
+          if (model) {
+            model.setValue(result.yaml);
+          } else {
+            item.setValue?.(result.yaml);
+          }
+
+          return {
+            ok: true,
+            from: result.from,
+            to: result.to,
+          };
         }
 
-        const models = monaco?.editor.getModels?.() ?? [];
+        /*
+         * Editor 객체에서 못 찾은 경우
+         * Monaco model 직접 탐색
+         */
+        const models =
+          monaco?.editor.getModels?.()
+          ?? [];
 
         for (const model of models) {
-          const next = replaceRootSpecReplicas(
-            model.getValue(),
-            fromValue,
-            toValue,
-          );
+          const current =
+            model.getValue();
 
-          if (!next) {
+          const result =
+            replaceRootSpecReplicas(current);
+
+          if (!result) {
             continue;
           }
 
-          model.setValue(next);
-          return true;
+          model.setValue(result.yaml);
+
+          return {
+            ok: true,
+            from: result.from,
+            to: result.to,
+          };
         }
 
-        return false;
-      },
-      {
-        fromValue: from,
-        toValue: to,
-      },
-    );
+        return {
+          ok: false,
+          from: 0,
+          to: 0,
+        };
+      });
 
-    expect(
-      ok,
-      `YAML spec 아래 replicas: ${from}을(를) 찾지 못했습니다`,
-    ).toBe(true);
-  }).toPass({
-    timeout: 8_000,
-  });
+      expect(
+        result.ok,
+        'YAML spec 아래 replicas 값을 찾지 못했습니다',
+      ).toBe(true);
+
+      from = result.from;
+      to = result.to;
+    }).toPass({
+      timeout: 8_000,
+    });
   } catch {
+    /*
+     * Monaco API 접근 실패 시
+     * 화면에 렌더링된 replicas 라인을 직접 수정
+     */
     const replicaLine = page
-      .locator('.monaco-editor .view-lines .view-line')
+      .locator(
+        '.monaco-editor .view-lines .view-line',
+      )
       .filter({
-        hasText: new RegExp(
-          `replicas:\\s*${from}(?!\\d)`,
-        ),
+        hasText: /replicas:\s*\d+/,
       })
       .first();
 
     await expect(
       replicaLine,
-      `YAML spec 아래 replicas: ${from}을(를) 찾지 못했습니다`,
+      'YAML spec 아래 replicas 값을 찾지 못했습니다',
     ).toBeVisible({
       timeout: UI_TIMEOUT,
     });
+
+    const text =
+      (await replicaLine.textContent())
+      ?? '';
+
+    const match =
+      text.match(/replicas:\s*(\d+)/);
+
+    if (!match) {
+      throw new Error(
+        'replicas 현재 값을 확인할 수 없습니다',
+      );
+    }
+
+    from = Number(match[1]);
+    to = from + 1;
+
     await replicaLine.click();
+
+    /*
+     * replicas: 숫자 전체를 직접 선택하기 어려우므로
+     * End 이동 후 기존 숫자 길이만큼 삭제
+     */
     await page.keyboard.press('End');
-    await page.keyboard.press('Backspace');
-    await page.keyboard.type(String(to));
+
+    for (
+      let index = 0;
+      index < String(from).length;
+      index++
+    ) {
+      await page.keyboard.press('Backspace');
+    }
+
+    await page.keyboard.type(
+      String(to),
+    );
   }
+
+  console.log(
+    `\nDeployment replicas 변경: ${from} → ${to}`,
+  );
 
   await validate.click();
 
   await expect(
-    page.getByText('The requested YAML can be updated.'),
+    page.getByText(
+      'The requested YAML can be updated.',
+    ),
     'YAML 유효성 검사에 실패했습니다',
   ).toBeVisible({
     timeout: UI_TIMEOUT,
@@ -668,9 +768,12 @@ export async function editDeploymentReplicas(
     })
     .last();
 
-  await expect(submit).toBeEnabled({
+  await expect(
+    submit,
+  ).toBeEnabled({
     timeout: UI_TIMEOUT,
   });
+
   await submit.click();
 
   const confirmDialog = page
@@ -687,22 +790,30 @@ export async function editDeploymentReplicas(
     timeout: UI_TIMEOUT,
   });
 
-  const confirm = confirmDialog.getByRole(
-    'button',
-    {
-      name: '확인',
-      exact: true,
-    },
-  );
+  const confirm =
+    confirmDialog.getByRole(
+      'button',
+      {
+        name: '확인',
+        exact: true,
+      },
+    );
 
-  await expect(confirm).toBeEnabled({
+  await expect(
+    confirm,
+  ).toBeEnabled({
     timeout: UI_TIMEOUT,
   });
+
   await confirm.click();
 
-  await expect(confirmDialog).toBeHidden({
+  await expect(
+    confirmDialog,
+  ).toBeHidden({
     timeout: UI_TIMEOUT,
   });
+
+  console.log(
+    `Deployment replicas 수정 완료: ${from} → ${to}`,
+  );
 }
-
-
