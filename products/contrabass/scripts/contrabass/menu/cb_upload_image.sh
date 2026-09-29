@@ -1,5 +1,5 @@
 #!/bin/bash
-# Contrabass 이미지 업로드 — config/image 파일 선택 후 생성·업로드·ACTIVE 확인
+# Contrabass 이미지 업로드 — 이미지 파일 선택 후 생성·업로드·ACTIVE 확인
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
@@ -88,7 +88,7 @@ _cb_img_upload_auth_error() {
   return 1
 }
 
-# config/image 파일 조회·선택 → UPLOAD_IMAGE_* 설정 (0=완료, 2=취소)
+# 이미지 파일 조회·선택 → UPLOAD_IMAGE_* 설정 (0=완료, 2=취소)
 _cb_select_image_file() {
   local -a files=()
   local f
@@ -127,8 +127,11 @@ _cb_select_image_file() {
     return 2
   fi
 
+  local display_root="${AU_DATA_ROOT:-$(dirname "$(dirname "$CB_ROOT")")}" display_path="$CB_IMAGE_DIR"
+  [[ "$display_path" == "$display_root/"* ]] && display_path="${display_path#"$display_root"/}"
+
   echo ""
-  echo "🔎 업로드 가능한 이미지 파일 (config/image)"
+  echo "🔎 업로드 가능한 이미지 파일 ($display_path)"
   echo ""
   : "${CYAN:=}" "${NC:=}"
   local i name size
