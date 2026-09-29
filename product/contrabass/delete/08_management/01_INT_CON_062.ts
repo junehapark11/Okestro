@@ -21,7 +21,7 @@ export async function deleteThresholdAlarmResources(
 
   if (!instanceName && !alarmName) {
     throw new Error(
-      '삭제할 INT_CON_062 자원이 ids.env에 없습니다. create/08_management/04_INT_CON_062를 먼저 실행하세요.',
+      '삭제할 INT_CON_062 자원이 ids.env에 없습니다. create/08_management/05_INT_CON_062를 먼저 실행하세요.',
     );
   }
 
