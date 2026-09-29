@@ -50,9 +50,8 @@ declare -a _RM_UTF8_CSV_TEMPS=()
 
 _RM_FILL_PRODUCT=""
 _RM_FILL_PRODUCT_LABEL=""
-_RM_FILL_ENV_SLUG=""
 declare -a _RM_FILL_CSVS=()
-declare -a _RM_FILL_ENV_SLUGS=()
+declare -a _RM_FILL_ENVS=()
 _RM_MASTER_TC_TARGET=""
 declare -a _RM_FINAL_XLSX_PATHS=()
 declare -a _RM_FINAL_PRODUCTS=()
@@ -226,10 +225,6 @@ rm__env_filename_slug() {
     printf '%s' "$slug"
 }
 
-rm__env_slug_display() {
-    printf '%s' "${1//_/ }"
-}
-
 rm__output_path_for_env() {
     local slug pname
     slug="$(rm__env_filename_slug "$1")"
@@ -246,11 +241,7 @@ rm__selected_envs_guide() {
 }
 
 rm__fill_selected_results_guide() {
-    local s out=()
-    for s in "${_RM_FILL_ENV_SLUGS[@]}"; do
-        out+=("$(rm__env_slug_display "$s")")
-    done
-    rm__join ", " "${out[@]}"
+    rm__join ", " "${_RM_FILL_ENVS[@]}"
 }
 
 # ---------------------------------------------------------------------------
@@ -567,24 +558,9 @@ rm__group_picks_by_env() {
 # ---------------------------------------------------------------------------
 rm__master_tc_output_path() {
     local product="$1"
-    local env_slug="${2:-통합}"
     local pname
     pname="$(rm__fill_product_filename "$product")"
-    [[ -z "$env_slug" ]] && env_slug="통합"
-    printf '%s' "${_RM_OUT_BASE}/${pname}_통합테스트결과서_${env_slug}.xlsx"
-}
-
-rm__merge_csv_env_slug() {
-    local product="$1"
-    local path="$2"
-    local pname base rest
-    pname="$(rm__fill_product_filename "$product")"
-    base="${path##*/}"
-    rest="${base#${pname}_통합테스트결과_}"
-    rest="${rest%.csv}"
-    rest="${rest%.CSV}"
-    [[ -z "$rest" ]] && rest="unknown"
-    printf '%s' "$rest"
+    printf '%s' "${_RM_OUT_BASE}/${pname}_통합테스트결과서_통합.xlsx"
 }
 
 rm__list_merge_csvs() {
@@ -1056,7 +1032,7 @@ rm__fill_screen_csv() {
         return $?
     fi
 
-    local i csv pass fail skip total choice j idx slug_one
+    local i csv pass fail skip total choice j idx env_one
     while true; do
         rm__screen_open \
             "메인 메뉴 ｜ 결과서 생성 ｜ 제품별 통합결과서 생성 ｜ ${_RM_FILL_PRODUCT_LABEL} ｜ 결과 선택" \
@@ -1097,19 +1073,13 @@ rm__fill_screen_csv() {
         esac
 
         _RM_FILL_CSVS=()
-        _RM_FILL_ENV_SLUGS=()
+        _RM_FILL_ENVS=()
         for idx in "${PARSE_IDXS[@]}"; do
             csv="${MERGE_CSV_LIST[$((idx - 1))]}"
-            slug_one="$(rm__merge_csv_env_slug "$product" "$csv")"
+            env_one="$(rm__csv_primary_environment "$csv")"
             _RM_FILL_CSVS+=("$csv")
-            _RM_FILL_ENV_SLUGS+=("$slug_one")
+            _RM_FILL_ENVS+=("$env_one")
         done
-
-        if ((${#_RM_FILL_CSVS[@]} == 1)); then
-            _RM_FILL_ENV_SLUG="${_RM_FILL_ENV_SLUGS[0]}"
-        else
-            _RM_FILL_ENV_SLUG="통합"
-        fi
         return 0
     done
 }
@@ -1119,9 +1089,8 @@ rm__wizard_fill_xlsx() {
 
     _RM_FILL_PRODUCT=""
     _RM_FILL_PRODUCT_LABEL=""
-    _RM_FILL_ENV_SLUG=""
     _RM_FILL_CSVS=()
-    _RM_FILL_ENV_SLUGS=()
+    _RM_FILL_ENVS=()
     _RM_MASTER_TC_TARGET=""
 
     while true; do
@@ -1138,7 +1107,7 @@ rm__wizard_fill_xlsx() {
             [[ "$csv_rc" -eq 10 ]] && return 10
             [[ "$csv_rc" -ne 0 ]] && continue
 
-            _RM_MASTER_TC_TARGET="$(rm__master_tc_output_path "$_RM_FILL_PRODUCT" "$_RM_FILL_ENV_SLUG")"
+            _RM_MASTER_TC_TARGET="$(rm__master_tc_output_path "$_RM_FILL_PRODUCT")"
             env_guide="$(rm__fill_selected_results_guide)"
             sheet_name="$(rm__resolve_product_sheet "$_RM_MASTER_TC_TEMPLATE" "$_RM_FILL_PRODUCT" 2>/dev/null || true)"
             [[ -n "$sheet_name" ]] || sheet_name="(시트 확인 실패)"

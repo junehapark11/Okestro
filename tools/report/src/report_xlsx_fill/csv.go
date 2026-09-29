@@ -130,10 +130,10 @@ func pickCol(fieldMap map[string]int, names ...string) int {
 	return -1
 }
 
-func loadCSVResults(path string) (map[string]rowData, error) {
+func loadCSVResults(path string) (map[string]rowData, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer f.Close()
 
@@ -143,7 +143,7 @@ func loadCSVResults(path string) (map[string]rowData, error) {
 
 	header, err := r.Read()
 	if err != nil {
-		return nil, fmt.Errorf("CSV 헤더 없음: %w", err)
+		return nil, "", fmt.Errorf("CSV 헤더 없음: %w", err)
 	}
 	fieldMap := make(map[string]int, len(header))
 	for i, h := range header {
@@ -151,15 +151,16 @@ func loadCSVResults(path string) (map[string]rowData, error) {
 	}
 	cTC := pickCol(fieldMap, "tc_id", "TC ID", "TC_ID")
 	cRes := pickCol(fieldMap, "result", "Result", "결과")
+	cEnv := pickCol(fieldMap, "environment", "Environment", "환경")
 	cAT := pickCol(fieldMap, "automation_id", "automation id", "AT")
 	cNote := pickCol(fieldMap, "Note", "note", "NOTE", "비고")
 	cRun := pickCol(fieldMap, "source_run_id", "source_run")
-	if cTC < 0 || cRes < 0 {
+	if cTC < 0 || cRes < 0 || cEnv < 0 {
 		keys := make([]string, 0, len(fieldMap))
 		for k := range fieldMap {
 			keys = append(keys, k)
 		}
-		return nil, fmt.Errorf("CSV에 tc_id/result 열 필요. headers=%v", keys)
+		return nil, "", fmt.Errorf("CSV에 tc_id/result/environment 열 필요. headers=%v", keys)
 	}
 
 	get := func(rec []string, idx int) string {
@@ -170,18 +171,27 @@ func loadCSVResults(path string) (map[string]rowData, error) {
 	}
 
 	rows := make(map[string]rowData)
+	environment := ""
 	for {
 		rec, err := r.Read()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		tc := get(rec, cTC)
 		if tc == "" || !reINT.MatchString(tc) {
 			continue
 		}
+		rowEnvironment := get(rec, cEnv)
+		if rowEnvironment == "" {
+			return nil, "", fmt.Errorf("CSV environment 값 없음 (tc_id=%s)", tc)
+		}
+		if environment != "" && environment != rowEnvironment {
+			return nil, "", fmt.Errorf("CSV에 서로 다른 environment 값이 포함됨: %s, %s", environment, rowEnvironment)
+		}
+		environment = rowEnvironment
 		res := normResult(get(rec, cRes))
 		at := get(rec, cAT)
 		note := get(rec, cNote)
@@ -192,7 +202,7 @@ func loadCSVResults(path string) (map[string]rowData, error) {
 			performDate: runIDToISODate(get(rec, cRun)),
 		}
 	}
-	return rows, nil
+	return rows, environment, nil
 }
 
 func cellStr(v string) string {

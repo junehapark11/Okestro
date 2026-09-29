@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -19,12 +18,6 @@ var productSheetHints = map[string][]string{
 	"contrabass": {"CONTRABASS"},
 	"viola":      {"VIOLA"},
 	"ceph":       {"SDS+", "CEPH", "sds+"},
-}
-
-var productFilePrefix = map[string]string{
-	"contrabass": "CONTRABASS",
-	"viola":      "VIOLA",
-	"ceph":       "SDS+",
 }
 
 var resultAllowed = map[string]struct{}{
@@ -92,30 +85,6 @@ func colName(n int) string {
 		return ""
 	}
 	return name
-}
-
-func envSlugFromCSV(product, path string) string {
-	prefix := productFilePrefix[product]
-	base := filepath.Base(path)
-	needle := prefix + "_통합테스트결과_"
-	if !strings.HasPrefix(base, needle) {
-		// 느슨 매칭: 첫 '_' 이후 패턴
-		idx := strings.Index(base, "_통합테스트결과_")
-		if idx < 0 {
-			return strings.TrimSuffix(strings.TrimSuffix(base, ".csv"), ".CSV")
-		}
-		rest := base[idx+len("_통합테스트결과_"):]
-		rest = strings.TrimSuffix(strings.TrimSuffix(rest, ".csv"), ".CSV")
-		return rest
-	}
-	rest := strings.TrimPrefix(base, needle)
-	rest = strings.TrimSuffix(strings.TrimSuffix(rest, ".csv"), ".CSV")
-	return rest
-}
-
-// 사용자 표시용 환경명 (파일명 slug A_환경 → A 환경). Excel 기입용 slug는 변경하지 않음.
-func envDisplayName(slug string) string {
-	return strings.ReplaceAll(slug, "_", " ")
 }
 
 func findProductSheet(f *excelize.File, product string) (string, error) {
@@ -421,7 +390,7 @@ func fillSheetMulti(f *excelize.File, sheet string, envs []envCSV, noteCol int, 
 				res = d.result
 				if res != "" {
 					if _, ok := resultAllowed[res]; !ok {
-						fmt.Fprintf(os.Stderr, "⚠️ 비표준 Result 기록: [%s] %s = %s\n", envDisplayName(e.env), tc, res)
+						fmt.Fprintf(os.Stderr, "⚠️ 비표준 Result 기록: [%s] %s = %s\n", e.env, tc, res)
 					}
 				}
 			}
@@ -520,16 +489,12 @@ func main() {
 		if _, err := os.Stat(p); err != nil {
 			die(fmt.Sprintf("csv 없음: %s", p))
 		}
-		rows, err := loadCSVResults(p)
+		rows, env, err := loadCSVResults(p)
 		if err != nil {
 			die(err.Error())
 		}
 		if len(rows) == 0 {
 			die(fmt.Sprintf("CSV에서 INT-* tc_id 행을 찾지 못함: %s", p))
-		}
-		env := envSlugFromCSV(*product, p)
-		if env == "" {
-			die(fmt.Sprintf("CSV 파일명에서 망을 읽을 수 없음: %s", p))
 		}
 		envs = append(envs, envCSV{path: p, env: env, rows: rows})
 	}
