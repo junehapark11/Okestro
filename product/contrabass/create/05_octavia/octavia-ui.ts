@@ -8,6 +8,7 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../../common/utils/actions';
+import { TEST_ENV } from '../../support/env';
 import {
   assertContrabassResponse,
   clickListCreate,
@@ -709,10 +710,22 @@ export const SCALE_CONSOLE_STEPS: ConsoleMenuStep[] = [
   { keys: '2', enter: true },
 ];
 
+function requireGuestCredentials(): { username: string; password: string } {
+  const username = TEST_ENV.guestUsername?.trim();
+  const password = TEST_ENV.guestPassword;
+  if (!username || !password) {
+    throw new Error(
+      '옥타비아 웹콘솔 접속에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다. 런처의 테스트 환경 설정에서 저장하세요.',
+    );
+  }
+  return { username, password };
+}
+
 async function connectNoVncAndLogin(
   page: Page,
   afterMain: ConsoleMenuStep[] = SCALE_CONSOLE_STEPS,
 ): Promise<Page> {
+  const { username, password } = requireGuestCredentials();
   const vnc = await resolveVncPage(page);
   await clickNoVncConnectIfNeeded(vnc);
 
@@ -721,10 +734,10 @@ async function connectNoVncAndLogin(
   await canvas.click({ position: { x: 40, y: 40 } });
   await vnc.waitForTimeout(800);
 
-  await vnc.keyboard.type('root', { delay: 120 });
+  await vnc.keyboard.type(username, { delay: 120 });
   await vnc.keyboard.press('Enter');
   await vnc.waitForTimeout(1_500);
-  await vnc.keyboard.type('cloud1234', { delay: 120 });
+  await vnc.keyboard.type(password, { delay: 120 });
   await vnc.keyboard.press('Enter');
   await vnc.waitForTimeout(2_000);
   await vnc.keyboard.type('./main.sh', { delay: 80 });

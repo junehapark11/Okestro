@@ -13,6 +13,7 @@ import {
 import {
   CONTRABASS_MENU,
   clickListCreate,
+  addRouterStaticRoute,
   connectSubnetToRouter,
   fillPlaceholder,
   findTableRow,
@@ -23,6 +24,14 @@ import {
   waitForContrabassListReady,
   waitForCreateSurface,
 } from '../../utils';
+
+function hostInCidr(cidr: string, host: number): string {
+  const [address] = cidr.split('/');
+  const octets = address.split('.');
+  if (octets.length !== 4) throw new Error(`STATIC 서브넷 CIDR이 올바르지 않습니다: ${cidr}`);
+  octets[3] = String(host);
+  return octets.join('.');
+}
 
 export async function createRouterWithInterfaces(
   page: Page,
@@ -59,6 +68,11 @@ export async function createRouterWithInterfaces(
     routerName,
     requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME),
     requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME),
+  );
+  await addRouterStaticRoute(
+    page,
+    routerName,
+    hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), 20),
   );
   await captureStep(page, testInfo, 'INT_CON_032-success');
 }

@@ -159,6 +159,11 @@ export const CONTRABASS_MENU = {
     item: '보안 그룹',
     pathPrefix: '/contrabass/network/security-group',
   },
+  loadBalancer: {
+    group: 'VPC',
+    item: '로드밸런서',
+    pathPrefix: '/contrabass/network/load-balancer',
+  },
   flavor: {
     group: '기본 설정',
     item: '인스턴스 유형',
@@ -1434,6 +1439,7 @@ export async function openInstanceWebConsole(
   await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
   const consolePage = await popupPromise;
   await consolePage.waitForLoadState('domcontentloaded');
+  await focusGuestConsole(consolePage);
 
   const advancedByRole = consolePage
     .getByRole('button', { name: /고급|Advanced/ })
@@ -1453,6 +1459,7 @@ export async function openInstanceWebConsole(
     await expect(proceed).toBeVisible({ timeout: 10_000 });
     await proceed.click();
     await consolePage.waitForLoadState('domcontentloaded');
+    await focusGuestConsole(consolePage);
   }
 
   const connect = consolePage
@@ -1460,17 +1467,27 @@ export async function openInstanceWebConsole(
     .or(consolePage.locator('#noVNC_connect_button'))
     .first();
   await expect(connect).toBeVisible({ timeout: 30_000 });
-  await connect.evaluate((element: HTMLElement) => element.click());
+  await focusGuestConsole(consolePage);
+  await connect.click({ force: true });
 
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
   await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await focusGuestConsole(consolePage);
   // 최초 진입 시 noVNC canvas가 게스트 login 프롬프트보다 먼저 표시될 수 있다.
   // 같은 TC에서 이미 로그인한 뒤 재진입할 때는 기다리지 않는다.
   if (waitForGuestPrompt) {
     await consolePage.waitForTimeout(30_000);
   }
-  await canvas.click({ force: true });
+  await focusGuestConsole(consolePage);
   return consolePage;
+}
+
+async function focusGuestConsole(consolePage: Page): Promise<void> {
+  await consolePage.bringToFront();
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  if (await canvas.isVisible().catch(() => false)) {
+    await canvas.click({ position: { x: 40, y: 40 }, force: true });
+  }
 }
 
 /** noVNC 콘솔의 로그인 프롬프트에 게스트 계정 정보를 입력한다. */
@@ -1479,6 +1496,7 @@ export async function loginGuestConsole(
   username: string,
   password: string,
 ): Promise<void> {
+  await focusGuestConsole(consolePage);
   await consolePage.keyboard.press('Enter');
   await consolePage.waitForTimeout(3_000);
   await consolePage.keyboard.type(username, { delay: 100 });
@@ -1493,13 +1511,16 @@ export async function loginGuestConsole(
 export async function runGuestConsoleCommands(
   consolePage: Page,
   commands: readonly string[],
+  extraEnterAfterLastMs?: number,
 ): Promise<void> {
-  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
-  await expect(canvas).toBeVisible({ timeout: 30_000 });
-  await canvas.click({ force: true });
-  for (const command of commands) {
-    await typeGuestConsoleCommand(consolePage, command);
+  await focusGuestConsole(consolePage);
+  for (let index = 0; index < commands.length; index += 1) {
+    await typeGuestConsoleCommand(consolePage, commands[index]);
     await consolePage.keyboard.press('Enter');
+    if (extraEnterAfterLastMs !== undefined && index === commands.length - 1) {
+      await consolePage.waitForTimeout(extraEnterAfterLastMs);
+      await consolePage.keyboard.press('Enter');
+    }
     await consolePage.waitForTimeout(1_500);
   }
   await consolePage.waitForTimeout(3_000);
@@ -1628,6 +1649,73 @@ async function selectNovaNamedRow(root: Page | Locator, name: string): Promise<v
   await selectTableRow(root.locator('tbody tr').filter({ hasText: name }).first());
 }
 
+async function clickVisibleDropdownOption(
+  dropdown: Locator,
+  selector: Locator,
+  option: string | RegExp,
+): Promise<boolean> {
+  const roleOption = dropdown.getByRole('option', { name: option }).first();
+  if (await roleOption.isVisible().catch(() => false)) {
+    await roleOption.click();
+    await expect(selector.locator('.ant-select-selection-item').first()).toHaveText(option);
+    return true;
+  }
+
+  const fallbackOption = dropdown
+    .locator('.ant-select-item-option')
+    .filter({ hasText: option })
+    .first();
+  if (await fallbackOption.isVisible().catch(() => false)) {
+    await fallbackOption.click();
+    await expect(selector.locator('.ant-select-selection-item').first()).toHaveText(option);
+    return true;
+  }
+  return false;
+}
+
+/** 볼륨 타입 목록은 연 뒤 맨 위에서 한 줄씩 내려가며 찾는다. */
+async function scanDropdownOption(
+  selector: Locator,
+  option: string | RegExp,
+): Promise<void> {
+  await expect(selector).toBeVisible({ timeout: 15_000 });
+  await selector.click();
+  const page = selector.page();
+  const dropdown = page.locator('.ant-select-dropdown:visible').last();
+  await expect(dropdown).toBeVisible({ timeout: 10_000 });
+  const holder = dropdown.locator('.rc-virtual-list-holder').first();
+
+  if (await holder.isVisible().catch(() => false)) {
+    await holder.evaluate((element: HTMLElement) => {
+      element.scrollTop = 0;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForTimeout(400);
+  }
+
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (await clickVisibleDropdownOption(dropdown, selector, option)) return;
+
+    if (!(await holder.isVisible().catch(() => false))) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(280);
+      continue;
+    }
+
+    const reachedEnd = await holder.evaluate((element: HTMLElement) => {
+      const maxScroll = Math.max(element.scrollHeight - element.clientHeight, 0);
+      if (element.scrollTop >= maxScroll) return true;
+      element.scrollTop = Math.min(element.scrollTop + 28, maxScroll);
+      element.dispatchEvent(new Event('scroll'));
+      return false;
+    });
+    await page.waitForTimeout(280);
+    if (reachedEnd) break;
+  }
+
+  throw new Error(`드롭다운 옵션을 찾지 못했습니다: ${String(option)}`);
+}
+
 function selectedNovaVolumeTypeName(): string {
   const configuredName = TEST_ENV.volumeTypeName;
   if (!configuredName) return requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
@@ -1652,7 +1740,7 @@ async function selectNovaVolumeType(page: Page): Promise<void> {
     );
   const volumeTypeSelect = volumeType.locator('.ant-select').first();
   if (await volumeTypeSelect.isVisible().catch(() => false)) {
-    await selectDropdownOption(volumeTypeSelect, optionPattern);
+    await scanDropdownOption(volumeTypeSelect, optionPattern);
     return;
   }
 
@@ -2941,6 +3029,92 @@ export async function connectSubnetToRouter(
     await updatedPanel.getByText(networkName, { exact: true }).count()
     + await updatedPanel.getByText(subnetName, { exact: true }).count()
   ), { timeout: 20_000 }).toBeGreaterThan(0);
+}
+
+/** api-auto INT-CON-033과 같은 라우터 정적 경로 대상. */
+export const ROUTER_STATIC_ROUTE_DESTINATION = '100.100.100.0/24';
+
+const ROUTER_STATIC_ROUTE_TAB = /정적\s*경로|Static Route/;
+
+async function fillRouteField(
+  root: Locator,
+  label: RegExp,
+  placeholder: RegExp,
+  value: string,
+): Promise<void> {
+  const labeled = root.locator('.ant-form-item, .form-item').filter({ hasText: label }).locator('input').first();
+  const input = await labeled.isVisible().catch(() => false)
+    ? labeled
+    : root.getByPlaceholder(placeholder).first();
+  await expect(input, `${value} 입력`).toBeVisible({ timeout: 10_000 });
+  await input.fill(value);
+}
+
+/** 라우터 상세의 정적 경로 탭에 destination CIDR과 Next hop을 등록한다. */
+export async function addRouterStaticRoute(
+  page: Page,
+  routerName: string,
+  nexthop: string,
+  destination = ROUTER_STATIC_ROUTE_DESTINATION,
+): Promise<void> {
+  await openRouterDetail(page, routerName);
+  const tab = page.getByRole('tab', { name: ROUTER_STATIC_ROUTE_TAB }).first();
+  await expect(tab, '정적 경로 탭').toBeVisible({ timeout: 15_000 });
+  await tab.click();
+  const panel = page.getByRole('tabpanel', { name: ROUTER_STATIC_ROUTE_TAB }).first()
+    .or(page.locator('.ant-tabs-tabpane-active:visible').first());
+  const addButton = panel.getByRole('button', { name: /정적 경로 추가|경로 추가|\+\s*생성|생성|추가|Add/ }).first();
+  await expect(addButton, '정적 경로 추가').toBeVisible({ timeout: 10_000 });
+  await addButton.click();
+
+  const surface = await waitForCreateSurface(page, /정적\s*경로|Static Route/);
+  await fillRouteField(surface, /대상|Destination|CIDR/, /CIDR|대상|100\./, destination);
+  await fillRouteField(surface, /Next\s*hop|넥스트\s*홉|다음 홉/, /Next|hop|넥스트|다음 홉/, nexthop);
+
+  const responsePromise = page.waitForResponse(response => (
+    response.request().method() === 'PUT'
+    && /\/network\/routers\/[^/]+\/add-extraroutes(?:\?|$)/.test(response.url())
+  ), { timeout: 30_000 });
+  const submit = surface.getByRole('button', { name: /^(추가|저장|생성|확인|Add|Save|Create)$/ }).last();
+  await expect(submit).toBeEnabled({ timeout: 10_000 });
+  await submit.click();
+  await assertContrabassResponse(await responsePromise, `라우터 ${routerName} 정적 경로 ${destination}`);
+
+  await expect(panel.getByText(destination, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByText(nexthop, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+}
+
+/** 라우터 정적 경로를 제거한다. 경로가 없으면 그대로 반환한다. */
+export async function removeRouterStaticRoute(
+  page: Page,
+  routerName: string,
+  destination = ROUTER_STATIC_ROUTE_DESTINATION,
+): Promise<void> {
+  if (!await openParentDetailTab(
+    page,
+    CONTRABASS_MENU.router.pathPrefix,
+    routerName,
+    ROUTER_STATIC_ROUTE_TAB,
+  )) {
+    return;
+  }
+  const panel = page.getByRole('tabpanel', { name: ROUTER_STATIC_ROUTE_TAB }).first()
+    .or(page.locator('.ant-tabs-tabpane-active:visible').first());
+  const row = panel.locator('tbody tr').filter({ hasText: destination }).first();
+  if (!await row.isVisible().catch(() => false)) return;
+
+  await openDeleteModal(page, row, destination);
+  const responsePromise = page.waitForResponse(response => {
+    const method = response.request().method();
+    return (method === 'PUT' || method === 'DELETE')
+      && /\/network\/routers\/[^/]+\/(?:remove-extraroutes|extraroutes|routes)(?:\?|$)/.test(response.url());
+  }, { timeout: 30_000 });
+  const [, modal] = await Promise.all([
+    responsePromise.then(response => assertContrabassResponse(response, `[삭제] 정적 경로 ${destination}`)),
+    confirmDelete(page, destination, {}),
+  ]);
+  await expect(modal).toBeHidden({ timeout: 30_000 });
+  await expect(row).toBeHidden({ timeout: 20_000 });
 }
 
 async function selectRadioByText(root: Page | Locator, text: RegExp): Promise<void> {

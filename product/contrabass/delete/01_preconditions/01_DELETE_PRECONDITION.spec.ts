@@ -7,6 +7,7 @@ import {
   deleteDetailTabResource,
   deleteListResource,
   detachRouterNonHaInterfaces,
+  removeRouterStaticRoute,
   switchProject,
   type DeleteResourceOptions,
 } from '../../utils';
@@ -93,15 +94,24 @@ async function deletePreconditionResources(page: Page): Promise<void> {
     failures.push(`${label}: ${message}`);
   };
 
-  // 1. 현재 사전조건에는 라우터 정적 경로 생성 항목이 없어 생략한다.
-  // 2. 라우터 IP 대역에서 HA 서브넷을 제외한 포트만 해제한다.
+  // 1. 정적 경로를 먼저 제거해야 라우터 인터페이스를 지울 수 있다.
   const routerName = getIdsEnv(IDS_KEYS.ROUTER_NAME);
   const staticSubnetName = getIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME) ?? getIdsEnv(IDS_KEYS.SUBNET_NAME);
-  let routerInterfacesDeleted = true;
+  let staticRouteDeleted = true;
   if (routerName) {
+    staticRouteDeleted = await cleanup(`라우터 "${routerName}" 정적 경로`, async () => {
+      await removeRouterStaticRoute(page, routerName);
+    });
+  }
+
+  // 2. 라우터 IP 대역에서 HA 서브넷을 제외한 포트만 해제한다.
+  let routerInterfacesDeleted = !routerName;
+  if (routerName && staticRouteDeleted) {
     routerInterfacesDeleted = await cleanup(`라우터 "${routerName}" 비HA IP 대역 해제`, () => (
       detachRouterNonHaInterfaces(page, routerName)
     ));
+  } else if (routerName) {
+    await skipForDependency(`라우터 "${routerName}" IP 대역`, '정적 경로');
   }
 
   // 3. 라우터 삭제
