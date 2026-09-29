@@ -165,7 +165,30 @@ _s4p_start_stress() {
 
   echo "$ps_out" | grep -q '[s]tress-ng'
 }
+_s4p_wait_stress_end() {
+  local namespace="$1"
+  local pod="$2"
+  local timeout_sec="$3"
 
+  local remaining=$timeout_sec
+
+  while (( remaining > 0 )); do
+    if ! kubectl exec -n "$namespace" "$pod" -- sh -c \
+      "pgrep -f '[s]tress-ng' >/dev/null 2>&1" >/dev/null 2>&1; then
+
+      echo -e "\n  ✅ stress-ng 종료 확인\n"
+      return 0
+    fi
+
+    sleep 1
+    ((remaining--)) || true
+  done
+
+  echo ""
+  echo "  ⚠️ stress-ng 종료 대기 시간이 초과되었습니다."
+  echo ""
+  return 1
+}
 # Running Pod 목록 → running_pods / pod_count
 _s4p_list_running_pods() {
   local namespace="$1" selector="$2"
@@ -496,7 +519,8 @@ echo ""
 _s4p_print_pods
 
 if [[ "$S04_PODS_AFTER" -gt "$S04_PODS_BEFORE" && "$S04_DESIRED_AFTER" -gt "$S04_DESIRED_BEFORE" ]]; then
-  _s4p_finish_tc "INT-VLA-048" "$S04_048_TITLE" "AT-VLA-S04-008" "1"
+   _s4p_wait_stress_end "$NAMESPACE" "$POD_TARGET"  $((S04_STRESS_TIMEOUT + 30))
+   _s4p_finish_tc "INT-VLA-048" "$S04_048_TITLE" "AT-VLA-S04-008" "1"
 else
   _s4p_finish_tc "INT-VLA-048" "$S04_048_TITLE" "AT-VLA-S04-008" "0" \
     "$(_s4p_048_fail_msg "$S04_PODS_BEFORE" "$S04_PODS_AFTER" "$S04_DESIRED_BEFORE" "$S04_DESIRED_AFTER")"
