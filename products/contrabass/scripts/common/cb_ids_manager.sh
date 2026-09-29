@@ -120,22 +120,18 @@ _cb_ids_env_list_sections() {
 
 _cb_ids_env_print_clear_summary() {
   local path="$1" filename="$2"
-  local export_count sections hint line
+  local export_count sections hint
 
   export_count="$(_cb_ids_env_count_exports "$path")"
   sections="$(_cb_ids_env_list_sections "$path")"
   hint="$(_cb_ids_env_show_menu_hint "$filename")"
 
-  if [[ "$export_count" -eq 0 ]]; then
-    line="저장된 export: 없음"
-  else
-    line="저장된 export: ${export_count}줄"
-  fi
+  echo "   저장된 export 항목: ${export_count}줄"
   if [[ -n "$sections" ]]; then
-    line="${line} · 섹션: ${sections}"
+    echo "   대상 섹션: ${sections}"
   fi
-  echo "   $line"
-  echo "   (상세 내용은 ${hint}에서 확인하세요.)"
+  echo ""
+  echo "   ※ 상세 내용은 ${hint}에서 확인할 수 있습니다."
 }
 
 # Contrabass/Ceph 진입: 없으면 템플릿 생성 → source → 안내 (신규 생성 시에만 pause)

@@ -5,7 +5,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CB_SCRIPT_ROOT="${CB_SCRIPT_ROOT:-$(dirname "$SCRIPT_DIR")}"
 CB_ROOT="${CB_ROOT:-$(dirname "$(dirname "$CB_SCRIPT_ROOT")")}"
 CB_COMMON_DIR="${CB_COMMON_DIR:-$CB_ROOT/scripts/common}"
-IDS_FILE="${IDS_FILE:-${CB_CONFIG_DIR:-$CB_ROOT/config}/ids/ids.contrabass.env}"
 CB_IMAGE_DIR="${CB_IMAGE_DIR:-${CB_CONFIG_DIR:-$CB_ROOT/config}/image}"
 CB_CREATE_TITLE_IMAGE_UPLOAD="이미지 업로드"
 
@@ -294,15 +293,6 @@ upload_contrabass_image() {
   source "$CB_COMMON_DIR/cb_try_step.inc.sh"
   export CB_TRY_STEP_SKIP_TC_REPORT=1
 
-  local _cb_img_ids_header_done=0
-  _cb_img_append_ids_exports() {
-    declare -F cb_append_ids_exports_incremental >/dev/null 2>&1 || return 0
-    cb_append_ids_exports_incremental \
-      "업로드 이미지 (단계 성공 시 기록)" \
-      _cb_img_ids_header_done \
-      "$@"
-  }
-
   # 이미지 레코드 생성 (POST)
   create_image_record() {
     local tc="${CB_TRY_STEP_TC_ID:-}"
@@ -341,7 +331,6 @@ upload_contrabass_image() {
     fi
     cb_step_emit_create_result_pass "$tc" "$title" "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
       "Name" "$UPLOAD_IMAGE_NAME" "ID" "$UPLOAD_IMAGE_ID" "Disk Format" "$UPLOAD_IMAGE_DISK_FORMAT"
-    _cb_img_append_ids_exports UPLOAD_IMAGE_ID UPLOAD_IMAGE_NAME
     return 0
   }
 
