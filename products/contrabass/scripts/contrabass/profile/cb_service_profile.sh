@@ -166,6 +166,7 @@ cb_service_profile_menu() {
     fi
     ui_divider thin
     echo " ▶  서비스를 선택하세요."
+    echo "    복수 선택: 1,2,3 또는 1 2 3"
     ui_divider thin
     echo ""
     local max_name=0 _l
@@ -193,14 +194,6 @@ cb_service_profile_menu() {
     echo ""
 
     case "${choice,,}" in
-      1|2|3|4|5|6)
-        k="${CB_PROFILE_SERVICE_KEYS[$((choice - 1))]}"
-        if [[ "${_cb_prof_on[$k]:-0}" == "1" ]]; then
-          _cb_prof_on["$k"]=0
-        else
-          _cb_prof_on["$k"]=1
-        fi
-        ;;
       a|A) _cb_profile_set_all 1 ;;
       x|X) _cb_profile_set_all 0 ;;
       s|S)
@@ -212,7 +205,26 @@ cb_service_profile_menu() {
         return 0
         ;;
       q|Q) return 0 ;;
-      *) echo "⚠️ 잘못된 입력입니다."; sleep 1 ;;
+      *)
+        if [[ "$choice" =~ ^[[:space:]]*[1-6]([[:space:]]*,[[:space:]]*[1-6]|[[:space:]]+[1-6])*[[:space:]]*$ ]]; then
+          local -a indices=()
+          local idx seen=" "
+          read -r -a indices <<< "${choice//,/ }"
+          for idx in "${indices[@]}"; do
+            [[ "$seen" == *" $idx "* ]] && continue
+            seen+="$idx "
+            k="${CB_PROFILE_SERVICE_KEYS[$((idx - 1))]}"
+            if [[ "${_cb_prof_on[$k]:-0}" == "1" ]]; then
+              _cb_prof_on["$k"]=0
+            else
+              _cb_prof_on["$k"]=1
+            fi
+          done
+        else
+          echo "⚠️ 잘못된 입력입니다. 1-6 번호를 쉼표 또는 공백으로 구분해 입력하세요."
+          sleep 1
+        fi
+        ;;
     esac
   done
 }
