@@ -175,6 +175,38 @@ _cb_tc_report_collect_new_ids() {
     done <"$file"
 }
 
+# 필수 값이 없어 시작하지 못한 현재 서비스의 고유 TC 를 SKIP 으로 남긴다.
+# 집계가 SKIP 을 BLOCK 으로 바꾼다. cb_tc_report_begin 으로 세션이 열린 뒤에만 호출할 것.
+# $1=서비스 키(nova 등) $2=Note
+cb_tc_report_block_missing_preconditions() {
+    local svc="${1:-}" note="${2:-}"
+    [[ -n "$svc" && -n "$note" ]] || return 0
+    [[ "${TC_REPORT_DISABLE:-0}" == "1" ]] && return 0
+    [[ "${CB_TC_REPORT_ACTIVE:-0}" == "1" ]] || return 0
+    declare -F tc_report_append_raw >/dev/null 2>&1 || return 0
+
+    local regdir tsv file
+    regdir="$(_cb_tc_registry_dir)" || return 0
+    tsv="$(_cb_tc_report_create_tsv "$svc")" || return 0
+    file="${regdir}/${tsv}"
+
+    declare -A seen=() block_name=()
+    local -a block_ids=()
+    _cb_tc_report_collect_new_ids "$file" seen block_name block_ids
+    local n=${#block_ids[@]}
+    ((n > 0)) || return 0
+
+    local id tname
+    for id in "${block_ids[@]}"; do
+        tname="${block_name[$id]}"
+        tc_report_append_raw api "$id" "" "$tname" SKIP "$note" || true
+    done
+
+    if [[ "${CB_BATCH_CREATE_RESOURCES:-}" == "1" ]] && declare -F cb_batch_result_note_not_run >/dev/null 2>&1; then
+        cb_batch_result_note_not_run "$svc" "$n"
+    fi
+}
+
 # 생성 배치에서 시작하지 못한 서비스의 고유 TC 를 SKIP 으로 남긴다.
 # 집계가 SKIP 을 BLOCK 으로 바꾼다. 이미 수행한 서비스 레지스트리에 있는 ID 는 제외한다.
 # 호출: cb_tc_report_block_unstarted <실패서비스> <수행한키...> -- <미수행키...>

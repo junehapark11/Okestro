@@ -462,7 +462,7 @@ cb_step_require_env_vars() {
   local scenario_title="$1"
   shift
 
-  local var service="${scenario_title%% *}" missing_vars
+  local var service="${scenario_title%% *}"
   local -a missing=()
 
   for var in "$@"; do
@@ -471,8 +471,6 @@ cb_step_require_env_vars() {
 
   ((${#missing[@]} == 0)) && return 0
 
-  printf -v missing_vars '%s, ' "${missing[@]}"
-  missing_vars="${missing_vars%, }"
   : "${RED:=}" "${NC:=}"
   echo ""
   ui_divider double
@@ -480,11 +478,34 @@ cb_step_require_env_vars() {
   ui_divider double
   echo ""
   echo "   원인"
-  echo "     • 필요한 사전조건 값이 없습니다: ${missing_vars}"
+  if ((${#missing[@]} <= 1)); then
+    echo "     • 필요한 사전조건 값이 없습니다: ${missing[0]}"
+  else
+    local mid=$(( (${#missing[@]} + 1) / 2 ))
+    local line1 line2
+    printf -v line1 '%s, ' "${missing[@]:0:mid}"
+    printf -v line2 '%s, ' "${missing[@]:mid}"
+    line1="${line1%, }"
+    line2="${line2%, }"
+    echo "     • 필요한 사전조건 값이 없습니다:"
+    echo "       ${line1}"
+    echo "       ${line2}"
+  fi
   echo ""
   echo "   조치"
   echo "     • 환경 설정과 [1] 사전조건 리소스 생성을 확인한 후 ${service} 생성 테스트를 다시 실행하세요."
   echo ""
+
+  local _cb_missing_note _cb_missing_svc
+  printf -v _cb_missing_note '%s, ' "${missing[@]}"
+  _cb_missing_note="필요한 사전조건 값이 없습니다: ${_cb_missing_note%, }"
+  _cb_missing_svc="${service,,}"
+  if declare -F cb_tc_report_block_missing_preconditions >/dev/null 2>&1; then
+    cb_tc_report_block_missing_preconditions "$_cb_missing_svc" "$_cb_missing_note"
+  fi
+  if declare -F cb_tc_report_finish >/dev/null 2>&1; then
+    cb_tc_report_finish
+  fi
 
   if [[ "${CB_BATCH_CREATE_RESOURCES:-}" != "1" ]] || [[ "${CB_BATCH_FINAL_STEP:-}" == "1" ]]; then
     cb_step_read_enter_to_continue

@@ -13,6 +13,10 @@ env.sh
 
 # Contrabass/Viola 서비스 구성
 products/contrabass/config/cb_service_profile.env
+
+# Contrabass 업로드용 이미지 (폴더만 유지)
+products/contrabass/config/image/*
+!products/contrabass/config/image/.gitkeep
 product/viola/config/ids/batch
 product/viola/config/ids/ssh-control
 

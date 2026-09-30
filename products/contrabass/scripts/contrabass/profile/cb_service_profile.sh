@@ -166,7 +166,6 @@ cb_service_profile_menu() {
     fi
     ui_divider thin
     echo " ▶  서비스를 선택하세요."
-    echo "    복수 선택: 1,2,3 또는 1 2 3"
     ui_divider thin
     echo ""
     local max_name=0 _l
@@ -180,6 +179,7 @@ cb_service_profile_menu() {
       _cb_profile_print_row "$i" "$label" "${_cb_prof_on[$k]:-0}" "$max_name"
     done
     echo ""
+    echo "  ※ 복수 선택: 1,2,3 또는 1 2 3"
     ui_divider thin
     echo ""
     echo -e "  ${BOLD}🔧 일괄 설정${NC}"
@@ -190,41 +190,44 @@ cb_service_profile_menu() {
     echo -e "    ${CYAN}[q]${NC}  취소 (저장 안 함)"
     echo ""
     ui_divider thin
-    read -rp "선택 (1-6 / a / x / s / q) > " choice
-    echo ""
+    while true; do
+      read -rp "선택 (1-6 / a / x / s / q) > " choice
 
-    case "${choice,,}" in
-      a|A) _cb_profile_set_all 1 ;;
-      x|X) _cb_profile_set_all 0 ;;
-      s|S)
-        _cb_profile_save "$profile_file"
-        export CB_ENABLED_SERVICES="$(_cb_profile_enabled_to_string)"
-        echo "✅ 저장했습니다."
-        echo "   $profile_file"
-        sleep 1
-        return 0
-        ;;
-      q|Q) return 0 ;;
-      *)
-        if [[ "$choice" =~ ^[[:space:]]*[1-6]([[:space:]]*,[[:space:]]*[1-6]|[[:space:]]+[1-6])*[[:space:]]*$ ]]; then
-          local -a indices=()
-          local idx seen=" "
-          read -r -a indices <<< "${choice//,/ }"
-          for idx in "${indices[@]}"; do
-            [[ "$seen" == *" $idx "* ]] && continue
-            seen+="$idx "
-            k="${CB_PROFILE_SERVICE_KEYS[$((idx - 1))]}"
-            if [[ "${_cb_prof_on[$k]:-0}" == "1" ]]; then
-              _cb_prof_on["$k"]=0
-            else
-              _cb_prof_on["$k"]=1
-            fi
-          done
-        else
+      case "${choice,,}" in
+        a|A) _cb_profile_set_all 1; break ;;
+        x|X) _cb_profile_set_all 0; break ;;
+        s|S)
+          echo ""
+          _cb_profile_save "$profile_file"
+          export CB_ENABLED_SERVICES="$(_cb_profile_enabled_to_string)"
+          echo "✅ 저장했습니다."
+          echo "   $profile_file"
+          sleep 1
+          return 0
+          ;;
+        q|Q) return 0 ;;
+        *)
+          if [[ "$choice" =~ ^[[:space:]]*[1-6]([[:space:]]*,[[:space:]]*[1-6]|[[:space:]]+[1-6])*[[:space:]]*$ ]]; then
+            local -a indices=()
+            local idx seen=" "
+            read -r -a indices <<< "${choice//,/ }"
+            for idx in "${indices[@]}"; do
+              [[ "$seen" == *" $idx "* ]] && continue
+              seen+="$idx "
+              k="${CB_PROFILE_SERVICE_KEYS[$((idx - 1))]}"
+              if [[ "${_cb_prof_on[$k]:-0}" == "1" ]]; then
+                _cb_prof_on["$k"]=0
+              else
+                _cb_prof_on["$k"]=1
+              fi
+            done
+            break
+          fi
           echo "⚠️ 잘못된 입력입니다. 1-6 번호를 쉼표 또는 공백으로 구분해 입력하세요."
           sleep 1
-        fi
-        ;;
-    esac
+          printf '\033[1A\033[2K\033[1A\033[2K'
+          ;;
+      esac
+    done
   done
 }
