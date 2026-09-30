@@ -204,10 +204,8 @@ _cb_register_image_to_env() {
 
   export IMAGE_ID="$id"
   export IMAGE_NAME="$name"
-  echo ""
-  echo "→ env.sh에 IMAGE_ID, IMAGE_NAME 반영됨"
-  echo "   IMAGE_NAME : $name"
-  echo "   IMAGE_ID   : $id"
+  : "${GREEN:=}" "${NC:=}"
+  echo -e "${GREEN}✅ env.sh에 등록했습니다.${NC}"
   return 0
 }
 
@@ -230,10 +228,14 @@ _cb_ask_register_uploaded_image() {
     case "$ans" in
       y|yes)
         _cb_register_image_to_env "$id" "$name"
-        return $?
+        local _reg_rc=$?
+        sleep 1
+        return "$_reg_rc"
         ;;
       n|no)
-        echo "→ env 등록을 건너뛰었습니다. (필요하면 환경 설정의 이미지 선택에서 등록할 수 있습니다.)"
+        : "${GREEN:=}" "${NC:=}"
+        echo -e "${GREEN}✅ env.sh 등록을 건너뛰었습니다.${NC}"
+        sleep 1
         return 0
         ;;
       *)
