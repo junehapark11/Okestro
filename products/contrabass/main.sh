@@ -851,7 +851,7 @@ while true; do
       ui_divider thin
       echo ""
       echo "📋 설정 항목"
-      echo "   ※ 권장: [1] → [2] 순서로 설정"
+      echo "   ※ 필수 순서: [1] 연결/인증 설정 → [2] 테스트 환경 설정"
       echo ""
       echo -e "  ${CYAN}[1]${NC} 연결/인증 설정"
       echo -e "  ${CYAN}[2]${NC} 테스트 환경 설정"

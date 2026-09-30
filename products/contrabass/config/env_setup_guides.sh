@@ -19,7 +19,7 @@ print_env_var_guide() {
       echo "   ℹ️  PASSWORD_BASE64 설정 가이드"
       echo "      • 웹 포털에서 개발자 도구(F12)를 연 상태로 로그인"
       echo "      • Network 탭에서 로그인 요청(issue, session 등)을 선택"
-      echo "      • Payload의 BASE64 인코딩된 password 값을 그대로 입력"
+      echo "      • Payload의 password 값을 그대로 입력 (포털이 암호화한 값)"
       ;;
     "AUTH_COOKIE")
       echo "   ℹ️  AUTH_COOKIE 설정 가이드"
@@ -38,8 +38,8 @@ _cb_print_env_manual_edit_guides() {
   echo ""
   echo "권장:"
   echo " • DOMAIN, 인증 정보는 [1] 연결/인증 설정을 이용하세요."
-  echo " • PROVIDER, PROJECT, IMAGE, VOLUME TYPE은 [2] 테스트 환경 설정을 이용하세요."
-  echo " • PREFIX, JQ_PATH 등 그 외 환경변수만 이 화면에서 수정하세요."
+  echo " • 공급자·프로젝트 등 테스트 환경 값은 [2] 테스트 환경 설정을 이용하세요."
+  echo " • 리소스 생성·삭제 완료 대기 시간 등 위 메뉴에 없는 환경변수만 이 화면에서 수정하세요."
 }
 
 # Prefix 입력 위저드 가이드 출력
