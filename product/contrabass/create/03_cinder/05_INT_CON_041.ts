@@ -6,7 +6,7 @@ import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
-import { getIdsEnv, IDS_KEYS, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
+import { getIdsEnv, IDS_KEYS, requireIdsEnv, saveIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import {
   loginGuestConsole,
   openInstanceWebConsole,
@@ -82,7 +82,7 @@ export async function createQosVolumeResources(
     'vt-cinder',
     name => cinder.createMultiAttachVolumeType(name, TEST_ENV.storageBackendName),
   );
-  const imageName = requireIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME);
+  const imageName = selectedImageName();
   await cinder.expectPrerequisiteImageAvailable(projectName, imageName);
   await cinder.expectPrerequisiteVolumeGroupAvailable(volumeGroupName);
 

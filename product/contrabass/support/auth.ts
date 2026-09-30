@@ -16,6 +16,14 @@ export const CONTRABASS_AUTH_STATE_PATH = resolve(
 
 const OTP_INPUT_SELECTOR =
   'input[placeholder*="verification code"], input[placeholder*="인증"], input[placeholder*="otp"], input[placeholder*="OTP"]';
+const LOGIN_RESULT_TIMEOUT = 30_000;
+
+function otpInputLocator(page: Page): Locator {
+  return page
+    .getByRole('textbox', { name: /인증 코드를 입력해 주세요|verification code/i })
+    .or(page.locator(OTP_INPUT_SELECTOR))
+    .first();
+}
 
 const AUTHENTICATED_UI_SELECTOR = '.btn-navigator .name-sub, #okestro-contrabass, a[href^="/contrabass/"]';
 
@@ -260,17 +268,22 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   await page.fill('input[name="username"]', TEST_ENV.username);
   await page.fill('input[name="password"]', TEST_ENV.password);
 
-  await page.click('button:has-text("Login"), button:has-text("로그인"), button[type="submit"]');
+  const loginButton = page.getByRole('button', { name: '로그인', exact: true });
+  if (await loginButton.isVisible().catch(() => false)) {
+    await loginButton.click();
+  } else {
+    await page.locator('button:has-text("Login"), button[type="submit"]').first().click();
+  }
 
-  const otpInput = page.locator(OTP_INPUT_SELECTOR).first();
+  const otpInput = otpInputLocator(page);
   const passwordChangeText = page.getByText('비밀번호 변경', { exact: true }).first();
   const mandatoryResetModal = getStartScreenResetDialog(page);
 
   await Promise.race([
-    otpInput.waitFor({ state: 'visible', timeout: 15000 }),
-    passwordChangeText.waitFor({ state: 'visible', timeout: 15000 }),
-    mandatoryResetModal.waitFor({ state: 'visible', timeout: 15000 }),
-    page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 15000 }),
+    otpInput.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
+    passwordChangeText.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
+    mandatoryResetModal.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
+    page.waitForURL(url => !url.pathname.includes('/login'), { timeout: LOGIN_RESULT_TIMEOUT }),
   ]).catch(() => {});
 
   if (await passwordChangeText.isVisible().catch(() => false)) {
@@ -287,7 +300,10 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
       await mandatoryResetModal.isVisible().catch(() => false)
       || !new URL(page.url()).pathname.includes('/login');
     if (!authenticatedWithoutOtp) {
-      throw new Error('[Auth] 로그인 후 OTP 또는 시작 화면 재설정 화면으로 전환되지 않았습니다.');
+      const notice = page.locator('.ant-message-notice, .ant-alert, [role="alert"]').first();
+      const noticeText = (await notice.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      const detail = noticeText ? ` 화면 메시지: ${noticeText}` : ` 현재 주소: ${page.url()}`;
+      throw new Error(`[Auth] 로그인 후 OTP 또는 시작 화면 재설정 화면으로 전환되지 않았습니다.${detail}`);
     }
   }
 

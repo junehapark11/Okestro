@@ -1,4 +1,4 @@
-import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv } from './env';
+import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, selectedImageName } from './env';
 const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;
 
 export function assertValidCinderResourceName(name: string): void {
@@ -32,7 +32,7 @@ export function cinderVolumePrerequisites() {
 export function cinderInstancePrerequisites() {
   return {
     ...cinderVolumePrerequisites(),
-    imageName: requireIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME),
+    imageName: selectedImageName(),
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
   };

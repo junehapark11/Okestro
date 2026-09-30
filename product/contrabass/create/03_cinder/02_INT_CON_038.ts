@@ -6,7 +6,7 @@ import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
-import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import { IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import {
   loginGuestConsole,
   openInstanceWebConsole,
@@ -50,7 +50,7 @@ export async function createMultiAttachResources(
   const data = {
     projectName,
     volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
-    imageName: requireIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME),
+    imageName: selectedImageName(),
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
   };

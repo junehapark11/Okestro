@@ -132,14 +132,14 @@ export class CinderPage {
     if (matches.length !== 1) {
       const incomplete = Number(payload.totalCount) > payload.data.length;
       throw new Error(
-        `[Cinder 사전조건] 프로젝트 "${projectName}"에서 업로드 이미지 "${imageName}"를 확인할 수 없습니다. `
+        `[Cinder 사전조건] 프로젝트 "${projectName}"에서 이미지 "${imageName}"를 확인할 수 없습니다. `
         + (incomplete ? '이미지 목록이 일부만 조회되었습니다. ' : `일치하는 이미지: ${matches.length}개. `)
-        + 'preconditions/INT_CON_004의 이미지와 PW_UPLOADED_IMAGE_NAME을 확인하세요. '
-        + '요청한 사전조건 자원 대신 다른 이미지를 선택하지 않습니다.',
+        + '검증 환경의 TEST_IMAGE_NAME 또는 선택된 이미지를 확인하세요. '
+        + '요청한 이미지 대신 다른 이미지를 선택하지 않습니다.',
       );
     }
     await expect(matches[0].status?.toUpperCase(),
-      `[Cinder 사전조건] 업로드 이미지 "${imageName}"가 ACTIVE여야 합니다. preconditions/INT_CON_004를 확인하세요.`,
+      `[Cinder 사전조건] 이미지 "${imageName}"가 ACTIVE여야 합니다. 검증 환경에서 고른 이미지를 확인하세요.`,
     ).toBe('ACTIVE');
   }
 
