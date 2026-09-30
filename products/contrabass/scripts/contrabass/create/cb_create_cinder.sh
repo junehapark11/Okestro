@@ -767,11 +767,12 @@ create_cinder_resources() {
       return 1
     fi
     local resp rc msg
-    local instance_name status flavor_id
+    local instance_name status flavor_id detail_http
     local attached_ids vol_id vol_resp vol_rc bootable failed_volume_id=""
     local _d_name _d_status _d_flavor _d_vol
 
     cb_step_safe_curl_into resp "Cinder 인스턴스 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/compute/servers/$CINDER_INSTANCE_ID" || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+    detail_http="${SAFE_CURL_HTTP_CODE:-?}"
 
     rc=$(safe_jq '.returnCode // empty' "$resp")
     msg=$(safe_jq '.message // .data.message // empty' "$resp")
@@ -805,7 +806,7 @@ create_cinder_resources() {
       local attempt=0 fetch_ok=0
       while ((attempt < 3)); do
         attempt=$((attempt + 1))
-        if vol_resp=$(curl -s "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vol_id" 2>/dev/null); then
+        if cb_step_safe_curl_into vol_resp "연결된 볼륨 상세조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/$vol_id"; then
           vol_rc=$(safe_jq '.returnCode // empty' "$vol_resp")
           if [[ -n "$vol_resp" ]] && { [[ -z "$vol_rc" ]] || cb_step_rc_ok "$vol_rc"; }; then
             fetch_ok=1
@@ -847,7 +848,7 @@ create_cinder_resources() {
 
     _cb_cinder_append_ids_exports CINDER_VOLUME_ID
     cb_step_emit_verify_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "HTTP" "$detail_http" "returnCode" "${rc:-200}" \
       "Name" "$_d_name" "ID" "$CINDER_INSTANCE_ID" "Status" "$_d_status" \
       "Flavor ID" "$_d_flavor" "Boot Volume ID" "$_d_vol"
     return 0
@@ -877,10 +878,10 @@ create_cinder_resources() {
       return 1
     fi
 
-    local volume_snapshot_id _snap_list
+    local volume_snapshot_id _snap_list snapshot_http="${SAFE_CURL_HTTP_CODE:-?}"
     volume_snapshot_id=$(safe_jq '.data.snapshot.id // .data.volumeSnapshot.id // .data.id // .id' "$resp")
     if [[ -z "$volume_snapshot_id" || "$volume_snapshot_id" == "null" ]]; then
-      _snap_list=$(curl "${CURL_OPTS[@]}" -s -X GET "$DOMAIN/block-storage/volumes/snapshots" 2>/dev/null) || true
+      cb_step_safe_curl_into _snap_list "Cinder 볼륨 스냅샷 목록 조회" "${CURL_OPTS[@]}" -X GET "$DOMAIN/block-storage/volumes/snapshots" || { cb_step_fail_after_safe_curl "$_snap_list"; return 1; }
       volume_snapshot_id=$(echo "$_snap_list" | $JQ_CMD -r --arg n "$CINDER_VOLUME_SNAPSHOT_NAME" '
         (.data // [] | if type == "array" then . else .snapshots // [] end)
         | map(select(.name == $n)) | .[0].id // empty' 2>/dev/null)
@@ -892,7 +893,7 @@ create_cinder_resources() {
     CINDER_VOLUME_SNAPSHOT_ID="$volume_snapshot_id"
 
     cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
-      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "HTTP" "$snapshot_http" "returnCode" "${rc:-200}" \
       "Name" "${CINDER_VOLUME_SNAPSHOT_NAME:-}" "ID" "$volume_snapshot_id"
     _cb_cinder_append_ids_exports CINDER_VOLUME_SNAPSHOT_ID CINDER_VOLUME_SNAPSHOT_NAME
     return 0

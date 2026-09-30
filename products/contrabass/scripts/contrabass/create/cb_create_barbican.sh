@@ -229,7 +229,7 @@ create_barbican_resources() {
     )
 
     stderr_file=$(mktemp 2>/dev/null) || stderr_file="/dev/null"
-    http_response=$($curl_cmd -s -L -w "\n%{http_code}" "${multipart_opts[@]}" \
+    http_response=$("$curl_cmd" -s -L -w "\n%{http_code}" "${multipart_opts[@]}" \
       "$DOMAIN/key-manager/secret/file" 2>"$stderr_file") || curl_rc=$?
     if [[ "$stderr_file" != /dev/null ]]; then
       [[ -s "$stderr_file" ]] && curl_stderr=$(<"$stderr_file")
