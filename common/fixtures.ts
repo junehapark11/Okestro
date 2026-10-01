@@ -14,7 +14,7 @@ import {
   end_log,
   init_log,
   violaScenarioFromTestFile,
-} from './utils/log';
+} from './log/log';
 import { saveScenarioVideo } from './utils/screenshot';
 
 //시나리오 스펙에서 사용하는 공용 test 객체

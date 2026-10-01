@@ -35,7 +35,7 @@ import {
   resolveViolaLogContext,
   writeRunPreamble,
   writeRunResult,
-} from './common/utils/scenario-log.mjs';
+} from './common/log/scenario-log.mjs';
 import {
   contrabassSpecLabel,
 } from './product/contrabass/launcher/config.mjs';

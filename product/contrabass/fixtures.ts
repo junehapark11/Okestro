@@ -19,7 +19,7 @@ import {
   contrabassLogContextFromTestFile,
   end_log,
   init_log,
-} from '../../common/utils/log';
+} from '../../common/log/log';
 import {
   reportArtifactPath,
   saveScenarioVideo,

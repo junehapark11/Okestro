@@ -18,7 +18,7 @@ import {
 import {
   color,
   line,
-} from './ui.mjs';
+} from '../utils/ui.mjs';
 
 export const LOG_BORDER = '═'.repeat(120);
 
