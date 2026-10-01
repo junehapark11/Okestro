@@ -11,8 +11,9 @@ import {
 } from 'node:path';
 
 import {
-  loginBootFactory,
-} from '../product/bootfactory/login';
+  loginWithCredentials,
+  waitForLoggedInMenu,
+} from './login';
 
 export const AUTH_STATE_PATH = resolve(
   '.playwright',
@@ -62,7 +63,8 @@ export default async function globalSetup(
         allowStartScreenReset: true,
       });
     } else {
-      await loginBootFactory(page);
+      await loginWithCredentials(page);
+      await waitForLoggedInMenu(page);
     }
 
     const authStatePath = isContrabass

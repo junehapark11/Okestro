@@ -3,7 +3,7 @@ import {
   expect,
 } from '@playwright/test';
 
-import { loginBootFactory } from './login';
+import { loginWithCredentials, waitForLoggedInMenu } from './login';
 
 test.use({
   ignoreHTTPSErrors: true,
@@ -14,15 +14,13 @@ test.use({
 });
 
 test(
-  'BootFactory 한국어 로그인 성공',
+  '공통 로그인 성공',
   async ({ page }) => {
     test.setTimeout(60_000);
 
-    await loginBootFactory(page);
+    await loginWithCredentials(page);
+    await waitForLoggedInMenu(page);
 
-    /*
-     * 로그인 완료 검증
-     */
     await expect(page).not.toHaveURL(
       /\/login/i,
     );

@@ -178,6 +178,8 @@ playwright/
   common/              제품 공통
     fixtures.ts        공용 test (제품 화면 전환, 끝날 때 영상/엑셀 저장)
     global-setup.ts    테스트 시작 전 로그인해서 인증 정보를 저장
+    login.ts           공통 로그인
+    login.spec.ts      공통 로그인 확인
     utils/             메뉴 클릭, 검색, 스크린샷 등
     report/            엑셀 파일 경로와 작성
   product/
@@ -186,7 +188,6 @@ playwright/
       s1/s1.spec.ts    시나리오 본체
       s1/s1.ts         s1 에서만 쓰는 보조 코드 (예: MinIO)
     contrabass/
-    bootfactory/       로그인용. npm test 제품 목록에는 안 나옴
   report/              실행 결과 (엑셀, 캡처, 영상, HTML)
 ```
 

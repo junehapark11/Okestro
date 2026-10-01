@@ -61,8 +61,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-
-      testIgnore: '**/contrabass/**/*.spec.ts',
+      testDir: '.',
+      testMatch: ['product/**/*.spec.ts', 'common/login.spec.ts'],
+      testIgnore: [
+        '**/node_modules/**',
+        '**/contrabass/**/*.spec.ts',
+        '**/report/**',
+      ],
 
       use: {
         launchOptions: {

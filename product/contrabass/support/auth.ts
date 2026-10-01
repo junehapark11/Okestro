@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { selectLanguage } from '../../../common/utils/actions';
+import { loginWithCredentials } from '../../../common/login';
 import { TEST_ENV } from './env';
 import { isSuccessfulReturnCode } from './api-response';
 import { waitForContrabassReady } from '../utils';
@@ -13,17 +13,6 @@ export const CONTRABASS_AUTH_STATE_PATH = resolve(
   'auth',
   'contrabass.json',
 );
-
-const OTP_INPUT_SELECTOR =
-  'input[placeholder*="verification code"], input[placeholder*="인증"], input[placeholder*="otp"], input[placeholder*="OTP"]';
-const LOGIN_RESULT_TIMEOUT = 30_000;
-
-function otpInputLocator(page: Page): Locator {
-  return page
-    .getByRole('textbox', { name: /인증 코드를 입력해 주세요|verification code/i })
-    .or(page.locator(OTP_INPUT_SELECTOR))
-    .first();
-}
 
 const AUTHENTICATED_UI_SELECTOR = '.btn-navigator .name-sub, #okestro-contrabass, a[href^="/contrabass/"]';
 
@@ -247,73 +236,14 @@ async function selectProviderAllProjects(modal: Locator, option: ProviderOption)
 /** ID / 비밀번호 / OTP 로그인 */
 export async function performLogin(page: Page, options: LoginOptions = {}): Promise<void> {
   const allowStartScreenReset = options.allowStartScreenReset ?? false;
-  try {
-    await page.goto(TEST_ENV.loginUrl, { waitUntil: 'load' });
-  } catch (error) {
-    const redirectedFromLogin = !new URL(page.url()).pathname.includes('/login');
-    if (!(error instanceof Error && error.message.includes('net::ERR_ABORTED') && redirectedFromLogin)) {
-      throw error;
-    }
-  }
-  // 이미 인증된 세션은 현재 시작 화면을 거치지 않고 즉시 CONTRABASS 진입을 시도한다.
-  // 시작 화면 재설정 필요 여부는 openContrabassDashboard에서 확인한다.
-  const currentUrl = page.url();
-  if (!currentUrl.includes('/login') || await page.locator(AUTHENTICATED_UI_SELECTOR).first().isVisible().catch(() => false)) {
-    await openContrabassDashboard(page, allowStartScreenReset);
-    return;
-  }
+  await loginWithCredentials(page);
 
-  await selectLanguage(page, '한국어');
-  await page.waitForSelector('input[name="username"]', { timeout: 15000 });
-  await page.fill('input[name="username"]', TEST_ENV.username);
-  await page.fill('input[name="password"]', TEST_ENV.password);
-
-  const loginButton = page.getByRole('button', { name: '로그인', exact: true });
-  if (await loginButton.isVisible().catch(() => false)) {
-    await loginButton.click();
-  } else {
-    await page.locator('button:has-text("Login"), button[type="submit"]').first().click();
-  }
-
-  const otpInput = otpInputLocator(page);
-  const passwordChangeText = page.getByText('비밀번호 변경', { exact: true }).first();
   const mandatoryResetModal = getStartScreenResetDialog(page);
-
-  await Promise.race([
-    otpInput.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
-    passwordChangeText.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
-    mandatoryResetModal.waitFor({ state: 'visible', timeout: LOGIN_RESULT_TIMEOUT }),
-    page.waitForURL(url => !url.pathname.includes('/login'), { timeout: LOGIN_RESULT_TIMEOUT }),
-  ]).catch(() => {});
-
-  if (await passwordChangeText.isVisible().catch(() => false)) {
-    await page.locator('button:has-text("취소")').first().click();
-    await expect(otpInput).toBeVisible({ timeout: 10000 });
-  }
-
-  if (await otpInput.isVisible().catch(() => false)) {
-    await otpInput.fill(TEST_ENV.otpCode);
-    await otpInput.press('Enter');
-    await page.waitForTimeout(3000);
-  } else {
-    const authenticatedWithoutOtp =
-      await mandatoryResetModal.isVisible().catch(() => false)
-      || !new URL(page.url()).pathname.includes('/login');
-    if (!authenticatedWithoutOtp) {
-      const notice = page.locator('.ant-message-notice, .ant-alert, [role="alert"]').first();
-      const noticeText = (await notice.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-      const detail = noticeText ? ` 화면 메시지: ${noticeText}` : ` 현재 주소: ${page.url()}`;
-      throw new Error(`[Auth] 로그인 후 OTP 또는 시작 화면 재설정 화면으로 전환되지 않았습니다.${detail}`);
-    }
-  }
-
-  // 로그인 완료 직후 시작 화면 설정 검사 및 CONTRABASS 변경
   if (await mandatoryResetModal.isVisible().catch(() => false)) {
     if (!allowStartScreenReset) throw new Error(START_SCREEN_PREREQUISITE_ERROR);
     await configureStartScreenToContrabass(page);
   }
 
-  // Contrabass 대시보드로 이동 보장
   await openContrabassDashboard(page, allowStartScreenReset);
 }
 

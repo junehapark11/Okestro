@@ -50,9 +50,6 @@ const productOrder = [
   'contrabass',
   'viola',
 ];
-const hiddenProducts = new Set([
-  'bootfactory',
-]);
 const environment = createEnvironmentManager(rootDir);
 const runTests = createRunner({
   rootDir,
@@ -76,8 +73,7 @@ function listProducts(directory) {
     .filter(name => {
       const path = resolve(directory, name);
 
-      return statSync(path).isDirectory()
-        && !hiddenProducts.has(name);
+      return statSync(path).isDirectory();
     })
     .sort((a, b) => {
       const orderA = productOrder.indexOf(a);
