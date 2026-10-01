@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { loginWithCredentials } from '../../../common/login';
+import { loginWithCredentials } from '../../../common/login/login';
 import { TEST_ENV } from './env';
 import { isSuccessfulReturnCode } from './api-response';
 import { waitForContrabassReady } from '../utils';

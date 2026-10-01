@@ -6,7 +6,7 @@ import {
 
 import {
   selectLanguage,
-} from './utils/actions';
+} from '../utils/actions';
 
 const LOGIN_RESULT_TIMEOUT = 30_000;
 

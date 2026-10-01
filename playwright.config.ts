@@ -62,7 +62,7 @@ export default defineConfig({
     {
       name: 'chromium',
       testDir: '.',
-      testMatch: ['product/**/*.spec.ts', 'common/login.spec.ts'],
+      testMatch: ['product/**/*.spec.ts', 'common/login/login.spec.ts'],
       testIgnore: [
         '**/node_modules/**',
         '**/contrabass/**/*.spec.ts',

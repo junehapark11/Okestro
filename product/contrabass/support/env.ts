@@ -27,10 +27,6 @@ const getRequiredTrimmedEnv = (key: string): string => {
 };
 
 export const TEST_ENV = {
-  loginUrl: new URL('/login', getRequiredEnv('BASE_URL')).toString(),
-  username: getRequiredEnv('USERNAME'),
-  password: getRequiredEnv('PASSWORD'),
-  otpCode: process.env.BF_EMAIL_CODE || '123456',
   providerName: process.env.TEST_PROVIDER_NAME?.trim() || undefined,
   resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'gw-',
   projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),

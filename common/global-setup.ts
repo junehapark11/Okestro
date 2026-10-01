@@ -13,7 +13,7 @@ import {
 import {
   loginWithCredentials,
   waitForLoggedInMenu,
-} from './login';
+} from './login/login';
 
 export const AUTH_STATE_PATH = resolve(
   '.playwright',
