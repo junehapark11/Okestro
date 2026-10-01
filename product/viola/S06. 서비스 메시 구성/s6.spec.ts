@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -32,6 +34,7 @@ test(
   'Viola S06. 서비스 메시 구성',
   async ({ page }, testInfo) => {
     test.setTimeout(1_800_000); 
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-082 | Service-Mesh Pre-Setting 1 - Namespace에 ISTIO 비활성화 > 활성화로 변경',

@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -30,6 +32,7 @@ test(
   'Viola S2. 배치 작업 및 스케줄',
   async ({ page }, testInfo) => {
     test.setTimeout(420_000); // 시나리오 수행 시 소요되는 시간 설정
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-022 |  Cronjob 스케줄 작성',

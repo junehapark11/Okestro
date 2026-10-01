@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -35,6 +37,7 @@ test(
   'Viola S4. HPA 오토스케일링',
   async ({ page }, testInfo) => {
     test.setTimeout(1_200_000); // 과부하 1분 + scale down 8분 + 나머지 단계 여유 (20분)
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-045 |  임계치 설정',

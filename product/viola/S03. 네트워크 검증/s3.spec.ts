@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -38,6 +40,7 @@ test(
   'Viola S3. 네트워크 검증',
   async ({ page }, testInfo) => {
     test.setTimeout(420_000); // 시나리오 수행 시 소요되는 시간 설정
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-031 | Nginx Deployment 생성',

@@ -3,6 +3,8 @@ import {
   expect,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   UI_TIMEOUT,
   captureStep,
@@ -39,6 +41,7 @@ test(
   'Viola S1. 기본 리소스 생성·배포 및 스케줄 백업/복원',
   async ({ page }, testInfo) => {
     test.setTimeout(420_000); // 시나리오 수행 시 소요되는 시간 설정(해당 부분 없으면 playwright 기본 30초로 설정됨)
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-009 | ResourceQuota 생성',

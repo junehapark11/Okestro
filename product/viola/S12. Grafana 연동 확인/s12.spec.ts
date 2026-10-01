@@ -7,6 +7,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   openMenuGroup,
@@ -59,6 +61,7 @@ test(
   'Viola S12. Grafana 연동 확인',
   async ({ page }, testInfo) => {
     test.setTimeout(120_000);
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-121 | [Grafana 연동 확인1] 대시보드 Grafana 연동 확인',

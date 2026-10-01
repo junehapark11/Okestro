@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -22,6 +24,7 @@ test(
   'Viola S11. CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 완료',
   async ({ page }, testInfo) => {
     test.setTimeout(600_000); 
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-113 | [CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 1] 고객사 CSI StorageClass 설치 확인',

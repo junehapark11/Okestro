@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   openMenuGroup,
@@ -21,6 +23,7 @@ test(
   'Viola S7. 대시보드 확인',
   async ({ page }, testInfo) => {
     test.setTimeout(60_000); 
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-090 | 대시보드 확인',

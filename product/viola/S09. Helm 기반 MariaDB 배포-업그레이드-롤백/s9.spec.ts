@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -26,6 +28,7 @@ test(
   'Viola S9. Helm 기반 MariaDB 배포·업그레이드·롤백',
   async ({ page }, testInfo) => {
     test.setTimeout(600_000); 
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-095 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백1] mariabd helm chart 이미지 추가 및 확인',

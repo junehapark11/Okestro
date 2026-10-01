@@ -10,12 +10,98 @@ import { dirname } from 'node:path';
 import {
   UI_TIMEOUT,
   clickTab,
+  ensureProduct,
   globToRegExp,
 } from '../../../common/utils/actions';
 
 import {
   reportArtifactPath,
 } from '../../../common/utils/screenshot';
+
+/* 우측 상단 클러스터 선택 팝업에서 CLUSTER_NAME을 선택하고 적용합니다. */
+export async function selectViolaNavigatorCluster(
+  page: Page,
+) {
+  const clusterName = process.env.CLUSTER_NAME?.trim();
+
+  if (!clusterName) {
+    throw new Error(
+      '.env 파일에 CLUSTER_NAME 값을 설정해주세요',
+    );
+  }
+
+  const navigator = page
+    .locator('.btn-navigator')
+    .filter({
+      visible: true,
+    });
+  const currentCluster = navigator.locator(
+    '.btn-navigator-name .name-main',
+  );
+
+  await expect(currentCluster).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await expect(currentCluster).toHaveText(/\S/, {
+    timeout: UI_TIMEOUT,
+  });
+
+  if ((await currentCluster.innerText()).trim() === clusterName) {
+    return;
+  }
+
+  await navigator.click({
+    timeout: UI_TIMEOUT,
+  });
+
+  const popover = page
+    .locator('.ant-popover')
+    .filter({
+      has: page.getByText('클러스터 선택', {
+        exact: true,
+      }),
+      visible: true,
+    });
+
+  await expect(popover).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await popover.getByRole('textbox').fill(clusterName, {
+    timeout: UI_TIMEOUT,
+  });
+
+  const option = popover.getByText(clusterName, {
+    exact: true,
+  });
+
+  await expect(
+    option,
+    `클러스터 선택 팝업에 "${clusterName}" 클러스터가 없습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await option.click({
+    timeout: UI_TIMEOUT,
+  });
+  await popover.getByRole('button', {
+    name: '확인',
+    exact: true,
+  }).click({
+    timeout: UI_TIMEOUT,
+  });
+
+  await expect(popover).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+  await expect(currentCluster).toHaveText(clusterName, {
+    timeout: UI_TIMEOUT,
+  });
+}
+
+/* 현재 세션에서 .env의 CLUSTER_NAME 클러스터를 선택합니다. */
+export async function ensureViolaCluster(page: Page): Promise<void> {
+  await selectViolaNavigatorCluster(page);
+}
 
 /* .env의 NAMESPACE 값을 읽습니다. */
 export function getNamespace() {

@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -17,6 +19,7 @@ test(
   'Viola S8. 추가 클러스터 생성 및 검증',
   async ({ page }, testInfo) => {  //신규 클러스터 생성 화면 진입 까지만 캡쳐(증적용)
     test.setTimeout(90_000); 
+    await ensureViolaCluster(page);
 
     await console.log("\n >> 본 시나리오는 신규 클러스터 생성 화면 진입 까지만 캡쳐를 진행합니다.");
 

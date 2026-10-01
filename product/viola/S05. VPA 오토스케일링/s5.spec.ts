@@ -2,6 +2,8 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { ensureViolaCluster } from '../viola-common/utils';
+
 import {
   captureStep,
   clickMenuItem,
@@ -35,6 +37,8 @@ test(
   'Viola S5. VPA 오토스케일링',
   async ({ page }, testInfo) => {
     test.setTimeout(1_800_000); // 고정 대기 ~12분 + 과부하 3회 터미널 + UI 여유 (30분)
+
+    await ensureViolaCluster(page);
 
     await runStep(
       'INT-VLA-057 | VPA mode 설정 - auto ) AutoScaling VPA 리소스 생성',
