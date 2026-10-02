@@ -24,9 +24,14 @@ _pb_is_viola_root() {
 
 # Biz 쪽 automation-unified 루트 — 로컬(Biz에서 직접 실행) 또는 SSH(Deploy에서 실행)
 _resolve_biz_repo_root() {
-  local base="${BIZ_TOOL_ROOT:-}"
+  local base="${BIZ_TOOL_ROOT:-}" runtime
   if _pb_is_viola_root "$base"; then
-    (cd "$base/../.." && pwd)
+    runtime="$(cd "$base/../.." && pwd)"
+    printf '%s\n' "${runtime%/.runtime}"
+    return 0
+  fi
+  if _pb_is_viola_root "$base/.runtime/products/viola"; then
+    echo "$base"
     return 0
   fi
   if _pb_is_viola_root "$base/automation-unified/products/viola"; then
@@ -49,7 +54,7 @@ _resolve_biz_repo_root() {
     local remote_proj=""
     if declare -f pipeline_biz_resolve_remote_project_for_deploy >/dev/null 2>&1 \
       && remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$VL_ROOT")"; then
-      echo "${remote_proj%/products/viola}"
+      pipeline_biz_data_root "$remote_proj"
       return 0
     fi
   fi

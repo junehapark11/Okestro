@@ -76,6 +76,33 @@ _pipeline_biz_scp_to_remote() {
 	scp -q $ssh_opts -P "$port" "$local_file" "${target}:${remote_path}"
 }
 
+# 원격 코드 루트에서 사용자 데이터·설정 경로 계산 (로컬 파일 탐색 없음).
+pipeline_biz_data_root() {
+	local proj="$1" runtime="${1%/products/viola}"
+	if [[ "$runtime" == "$proj" ]]; then
+		return 1
+	fi
+	printf '%s\n' "${runtime%/.runtime}"
+}
+
+pipeline_biz_config_dir() {
+	if [[ "$1" == */.runtime/products/viola ]]; then
+		printf '%s/config/viola\n' "${1%/.runtime/products/viola}"
+	else
+		printf '%s/config\n' "$1"
+	fi
+}
+
+# 원격 프로세스에 Biz 전용 경로를 전달해 Deploy 경로의 상속을 방지한다.
+pipeline_biz_prepare_command() {
+	local proj="$1" data cfg runtime
+	data="$(pipeline_biz_data_root "$proj")" || return 1
+	cfg="$(pipeline_biz_config_dir "$proj")"
+	runtime="${proj%/products/viola}"
+	printf 'export AU_RUNTIME_ROOT=%q AU_DATA_ROOT=%q AU_CONFIG_ROOT=%q AU_LOG_ROOT=%q AU_RESULTS_ROOT=%q VL_CONFIG_DIR=%q TC_REPORT_REPO_ROOT=%q TC_REPORT_RESULTS_ROOT=%q REPORT_MERGE_REPO_ROOT=%q REPORT_MERGE_RESULTS_ROOT=%q && cd %q && set -a && source %q && set +a' \
+		"$runtime" "$data" "$data/config" "$data/logs" "$data/report" "$cfg" "$runtime" "$data/report" "$runtime" "$data/report" "$proj" "$cfg/env.sh"
+}
+
 # Deploy env.sh → Biz config/env.sh
 pipeline_biz_scp_deploy_env_sh() {
 	local root="$1" remote_proj="$2"
@@ -91,7 +118,7 @@ pipeline_biz_scp_deploy_env_sh() {
 		return 1
 	}
 
-	r_cfg="${remote_proj}/config"
+	r_cfg="$(pipeline_biz_config_dir "$remote_proj")"
 	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_cfg")" || return 1
 	_pipeline_biz_scp_to_remote "$env_file" "${r_cfg}/env.sh" || {
 		echo -e "   ${RED:-}❌ env.sh 전송 실패${NC:-}" >&2
@@ -143,7 +170,7 @@ pipeline_biz_scp_deploy_ids_env() {
 		return 1
 	}
 
-	remote_au="${remote_proj%/products/viola}"
+	remote_au="$(pipeline_biz_data_root "$remote_proj")" || return 1
 	if [[ "$remote_au" == "$remote_proj" ]]; then
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
@@ -180,7 +207,7 @@ pipeline_biz_scp_deploy_ids_env() {
 		printf '%s\n' "$line"
 	done <"$ids_file" >"$tmp_ids"
 
-	r_ids="${remote_proj}/config/ids"
+	r_ids="$(pipeline_biz_config_dir "$remote_proj")/ids"
 	pipeline_biz_ssh_bash "mkdir -p $(printf '%q' "$r_ids")" || return 1
 	_pipeline_biz_scp_to_remote "$tmp_ids" "${r_ids}/${ids_base}" || {
 		echo -e "   ${RED:-}❌ ${ids_base} 전송 실패${NC:-}" >&2

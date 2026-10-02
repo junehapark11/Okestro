@@ -348,13 +348,12 @@ pipeline_step_harbor_push() {
 
 	_pipeline_ui_section "Deploy 환경 설정 복사"
 	echo "⏳ Biz-cluster로 env.sh 복사 중..."
-	echo "   >> ${remote_proj}/config/env.sh"
+	echo "   >> $(pipeline_biz_config_dir "$remote_proj")/env.sh"
 	pipeline_biz_scp_deploy_env_sh "$root" "$remote_proj" || return 1
 	sleep 3
 
-	local qr remote_prepare line_docker line_helm line_helm_after_docker
-	qr="$(printf '%q' "$remote_proj")"
-	remote_prepare="cd $qr && set -a && source config/env.sh && set +a"
+	local remote_prepare line_docker line_helm line_helm_after_docker
+	remote_prepare="$(pipeline_biz_prepare_command "$remote_proj")" || return 1
 	line_docker="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/docker-image-push.sh"
 	line_helm="${remote_prepare} && bash scripts/biz-cluster-script/harbor-image-push/helm-push.sh"
 	# [3] 연속 실행 시 Helm 확인 UI 생략

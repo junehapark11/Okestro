@@ -32,6 +32,10 @@ _pb_resolve_project_root() {
 		echo "${base}/products/viola"
 		return 0
 	fi
+	if _pb_is_viola_tool_root "${base}/.runtime/products/viola"; then
+		echo "${base}/.runtime/products/viola"
+		return 0
+	fi
 	# tar 한 겹: TOOL_ROOT/automation-unified/products/viola
 	if _pb_is_viola_tool_root "${base}/automation-unified/products/viola"; then
 		echo "${base}/automation-unified/products/viola"
@@ -47,6 +51,8 @@ _pb_resolve_project_root() {
 			cand="$d"
 		elif _pb_is_viola_tool_root "$d"; then
 			cand="$d"
+		elif _pb_is_viola_tool_root "$d/.runtime/products/viola"; then
+			cand="$d/.runtime/products/viola"
 		else
 			vroot="$d/products/viola"
 			_pb_is_viola_tool_root "$vroot" && cand="$vroot"
@@ -65,7 +71,7 @@ _pb_resolve_project_root() {
 		echo "$found"
 		return 0
 	fi
-	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·pipeline-lib.sh, 또는 config/images/docker·helm)" >&2
+	echo "   ❌ ${base} 에서 VIOLA 자동화 툴 루트를 찾지 못했습니다. (기대: .../products/viola 에 main.sh·pipeline-lib.sh, .runtime/products/viola, 또는 config/images/docker·helm)" >&2
 	return 1
 }
 
@@ -169,8 +175,12 @@ _pb_pipeline_bundle_to_images() {
 	local proj
 	proj="$(_pb_resolve_project_root "$tool_root")" || exit 1
 
-	local DDIR="${proj}/config/images/docker"
-	local HDIR="${proj}/config/images/helm"
+	local cfg="${proj}/config"
+	if [[ "$proj" == */.runtime/products/viola ]]; then
+		cfg="${proj%/.runtime/products/viola}/config/viola"
+	fi
+	local DDIR="${cfg}/images/docker"
+	local HDIR="${cfg}/images/helm"
 	local stage
 	stage="$(mktemp -d)"
 	trap "rm -rf $(printf '%q' "$stage")" EXIT

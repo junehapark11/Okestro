@@ -140,13 +140,13 @@ _post_end_logging() {
 pipeline_step_post_script() {
 	local root="$1" post_script="$2" ns="$3" tc_leaf="${4:-}"
 	local remote_proj biz_au remote_reports local_reports
-	local qr qns remote_export="" remote_line
+	local qns remote_export="" remote_line
 
 	[[ -n "$post_script" ]] || return 0
 	pipeline_biz_ssh_ensure_session_for_work || true
 
 	remote_proj="$(pipeline_biz_resolve_remote_project_for_deploy "$root")" || return 1
-	biz_au="${remote_proj%/products/viola}"
+	biz_au="$(pipeline_biz_data_root "$remote_proj")" || return 1
 	if [[ "$biz_au" == "$remote_proj" ]]; then
 		echo -e "   ${RED:-}❌ 원격 프로젝트 경로가 .../products/viola 로 끝나지 않습니다: ${remote_proj}${NC:-}" >&2
 		return 1
@@ -158,14 +158,13 @@ pipeline_step_post_script() {
 	echo "   리소스 ID 파일"
 	pipeline_biz_scp_deploy_ids_env "$root" "$remote_proj" || return 1
 
-	qr="$(printf '%q' "$remote_proj")"
 	qns="$(printf '%q' "$ns")"
 	if [[ -n "$tc_leaf" ]]; then
 		remote_export="$(_post_sync_tc_to_biz "$tc_leaf" "$local_reports" "$remote_reports")" || return 1
 	fi
 
 	echo ""
-	remote_line="${remote_export}cd $qr && set -a && source config/env.sh && set +a && export BIZ_POST_SKIP_CLEAR=1 && bash scripts/biz-cluster-script/biz-validate/${post_script} $qns"
+	remote_line="$(pipeline_biz_prepare_command "$remote_proj") && ${remote_export}export BIZ_POST_SKIP_CLEAR=1 && bash scripts/biz-cluster-script/biz-validate/${post_script} $qns"
 
 	local post_rc=0
 	_post_begin_logging "$post_script" "$ns"
