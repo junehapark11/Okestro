@@ -484,15 +484,15 @@ export function createEnvironmentManager(rootDir) {
           : answer;
 
       if (
-        key === 'MINIO_URL'
+        key === 'BACKUP_REPO_URL'
         && String(nextValue).trim() !== ''
         && !/^https?:\/\//i.test(String(nextValue).trim())
       ) {
         stdout.write(
-          `\n${color.red}❌ MINIO_URL에는 http:// 또는 https://를 포함해 작성해주세요.${color.reset}\n`,
+          `\n${color.red}❌ BACKUP_REPO_URL에는 http:// 또는 https://를 포함해 작성해주세요.${color.reset}\n`,
         );
         stdout.write(
-          `   예: http://10.255.57.72:9001\n\n`,
+          `   예: http://10.255.57.72:9001 or http://10.255.12.231:8888/\n\n`,
         );
         await input.question('계속하려면 Enter를 누르세요...');
         continue;

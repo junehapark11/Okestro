@@ -11,111 +11,66 @@ import {
   getNamespace,
 } from '../viola-common/utils';
 
-export function getMinioConfig() {
-  const url =
-    process.env.MINIO_URL
-    ?? process.env.MINION_URL;
-  const username = process.env.MINIO_ID;
-  const password = process.env.MINIO_PW;
-  const clusterName = process.env.CLUSTER_NAME;
+/** SeaweedFS Filer 접속 정보 (.env). */
+export function getBackupRepoConfig() {
+  const url = process.env.BACKUP_REPO_URL?.trim();
+  const username = process.env.BACKUP_REPO_ID;
+  const password = process.env.BACKUP_REPO_PW;
+  const clusterName = getClusterName();
 
-  if (!url || !username || !password) {
-    throw new Error(
-      '.env 파일에 MINIO_URL(또는 MINION_URL), MINIO_ID, MINIO_PW 값을 설정해주세요',
-    );
+  if (!url) {
+    throw new Error('.env 파일에 BACKUP_REPO_URL 값을 설정해주세요');
   }
 
   return {
-    url,
+    url: url.replace(/\/+$/, ''),
     username,
     password,
-    bucket:
-      process.env.MINIO_BUCKET
-      ?? clusterName,
+    clusterName,
   };
 }
 
-export async function dismissMinioLicense(
-  minioPage: Page,
+/** 기존 MinIO에서 사용하던 라이선스 확인 처리. 호출부 호환성을 위해 유지합니다. */
+export async function dismissBackupRepoLicense(
+  backupRepoPage: Page,
 ) {
-  const acknowledge = minioPage.getByRole(
-    'button',
-    {
-      name: 'Acknowledge',
-      exact: true,
-    },
-  );
+  const acknowledge = backupRepoPage.getByRole('button', {
+    name: 'Acknowledge',
+    exact: true,
+  });
 
-  const deadline = Date.now() + 3_000;
-
-  while (Date.now() < deadline) {
-    if (await acknowledge.isVisible()) {
-      await acknowledge.click();
-      await expect(acknowledge).toBeHidden({
-        timeout: UI_TIMEOUT,
-      });
-      return;
-    }
-
-    await minioPage.waitForTimeout(200);
+  if (await acknowledge.isVisible()) {
+    await acknowledge.click();
+    await expect(acknowledge).toBeHidden({ timeout: UI_TIMEOUT });
   }
 }
 
-export async function openMinioWeb(
-  page: Page,
-) {
-  const {
-    url,
-    username,
-    password,
-  } = getMinioConfig();
-  const minioPage = await page.context().newPage();
+/** SeaweedFS Filer를 별도 탭에서 열고 루트 디렉터리를 확인합니다. */
+export async function openBackupRepoWeb(page: Page) {
+  const { url } = getBackupRepoConfig();
+  const backupRepoPage = await page.context().newPage();
 
-  await minioPage.goto(url, {
-    waitUntil: 'domcontentloaded',
-  });
+  try {
+    await backupRepoPage.goto(`${url}/`, {
+      waitUntil: 'domcontentloaded',
+      timeout: UI_TIMEOUT,
+    });
 
-  const accessKey = minioPage
-    .locator('#accessKey')
-    .or(minioPage.getByPlaceholder(/username|access/i))
-    .first();
-  const secretKey = minioPage
-    .locator('#secretKey')
-    .or(minioPage.getByPlaceholder(/password|secret/i))
-    .first();
+    await expect(
+      backupRepoPage,
+      'SeaweedFS Filer 웹 화면을 열지 못했습니다',
+    ).toHaveTitle(/SeaweedFS Filer/i, { timeout: UI_TIMEOUT });
 
-  const loginVisible = await accessKey
-    .waitFor({
-      state: 'visible',
-      timeout: 5_000,
-    })
-    .then(() => true)
-    .catch(() => false);
+    await expect(
+      backupRepoPage.getByRole('link', { name: 'buckets', exact: true }),
+      'SeaweedFS 루트에서 buckets 폴더를 찾지 못했습니다',
+    ).toBeVisible({ timeout: UI_TIMEOUT });
 
-  if (loginVisible) {
-    await accessKey.fill(username);
-    await secretKey.fill(password);
-
-    const loginButton = minioPage
-      .getByRole('button', {
-        name: /log ?in|로그인/i,
-      })
-      .or(minioPage.locator('button[type="submit"]'))
-      .first();
-
-    await loginButton.click();
+    return backupRepoPage;
+  } catch (error) {
+    await backupRepoPage.close();
+    throw error;
   }
-
-  await dismissMinioLicense(minioPage);
-
-  await expect(
-    minioPage.getByText(/create bucket|filter buckets/i).first(),
-    'MinIO 웹 콘솔 로그인 후 버킷 목록을 찾지 못했습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  return minioPage;
 }
 
 function getClusterName() {
@@ -429,55 +384,93 @@ export async function createResourceQuota(
   });
 }
 
-export async function openMinioBucket(
-  minioPage: Page,
+/** Filer 루트 → buckets → CLUSTER_NAME 폴더로 이동합니다. */
+export async function openBackupRepoBucket(
+  backupRepoPage: Page,
+  clusterName: string = getClusterName(),
 ) {
-  const { bucket } = getMinioConfig();
+  const { url } = getBackupRepoConfig();
 
-  const bucketButton = minioPage.locator(
-    `#manageBucket-${bucket}`,
-  );
-
-  await expect(
-    bucketButton,
-    `MinIO에서 버킷 "${bucket}"을 찾지 못했습니다`,
-  ).toBeVisible({
+  // 이전에 backups/restores 안에 들어가 있더라도 동일하게 동작합니다.
+  await backupRepoPage.goto(`${url}/`, {
+    waitUntil: 'domcontentloaded',
     timeout: UI_TIMEOUT,
   });
 
-  await bucketButton.click();
-  await minioPage.waitForURL(
-    new RegExp(`/browser/${bucket}(?:/)?$`),
-    {
-      timeout: UI_TIMEOUT,
-    },
+  const buckets = backupRepoPage.getByRole('link', {
+    name: 'buckets',
+    exact: true,
+  });
+  await expect(buckets, 'buckets 폴더를 찾지 못했습니다').toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await buckets.click();
+  await backupRepoPage.waitForURL(
+    current => current.pathname.replace(/\/+$/, '') === '/buckets',
+    { timeout: UI_TIMEOUT },
+  );
+
+  const cluster = backupRepoPage.getByRole('link', {
+    name: clusterName,
+    exact: true,
+  });
+  await expect(
+    cluster,
+    `buckets 아래에서 클러스터 폴더 "${clusterName}"을 찾지 못했습니다`,
+  ).toBeVisible({ timeout: UI_TIMEOUT });
+  await cluster.click();
+  await backupRepoPage.waitForURL(
+    current => current.pathname.replace(/\/+$/, '') ===
+      `/buckets/${encodeURIComponent(clusterName)}`,
+    { timeout: UI_TIMEOUT },
   );
 }
 
-export async function openMinioFolder(
-  minioPage: Page,
+/** CLUSTER_NAME 폴더에서 backups 또는 restores를 클릭합니다. */
+export async function openBackupRepoFolder(
+  backupRepoPage: Page,
+  clusterName: string ,
   folderName: string,
 ) {
-  const { bucket } = getMinioConfig();
-  const folder = minioPage
-    .getByRole('gridcell', {
-      name: folderName,
-      exact: true,
-    })
-    .first();
+  const expectedParent = `/buckets/${encodeURIComponent(clusterName)}`;
+  const actualParent = new URL(backupRepoPage.url()).pathname.replace(/\/+$/, '');
 
+  if (actualParent !== expectedParent) {
+    throw new Error(
+      `폴더 이동 전 경로가 올바르지 않습니다: ${actualParent} (예상: ${expectedParent})`,
+    );
+  }
+
+  const folder = backupRepoPage.getByRole('link', {
+    name: folderName,
+    exact: true,
+  });
   await expect(
     folder,
-    `MinIO에서 "${folderName}" 폴더를 찾지 못했습니다`,
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
+    `클러스터 "${clusterName}"에서 "${folderName}" 폴더를 찾지 못했습니다`,
+  ).toBeVisible({ timeout: UI_TIMEOUT });
 
   await folder.click();
-  await minioPage.waitForURL(
-    new RegExp(`/browser/${bucket}/${folderName}`),
-    {
-      timeout: UI_TIMEOUT,
-    },
+  await backupRepoPage.waitForURL(
+    current => current.pathname.replace(/\/+$/, '') ===
+      `${expectedParent}/${encodeURIComponent(folderName)}`,
+    { timeout: UI_TIMEOUT },
+  );
+}
+
+/** 현재 클러스터 디렉터리로 복귀합니다 (브라우저 히스토리 무관). */
+export async function returnToBackupRepoCluster(
+  backupRepoPage: Page,
+  clusterName: string = getClusterName(),
+) {
+  const { url } = getBackupRepoConfig();
+  const path = `/buckets/${encodeURIComponent(clusterName)}`;
+  await backupRepoPage.goto(`${url}${path}/`, {
+    waitUntil: 'domcontentloaded',
+    timeout: UI_TIMEOUT,
+  });
+  await backupRepoPage.waitForURL(
+    current => current.pathname.replace(/\/+$/, '') === path,
+    { timeout: UI_TIMEOUT },
   );
 }

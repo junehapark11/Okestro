@@ -28,9 +28,11 @@ import {
 
 import {
   createResourceQuota,
-  openMinioBucket,
-  openMinioFolder,
-  openMinioWeb,
+  getBackupRepoConfig,
+  openBackupRepoBucket,
+  openBackupRepoFolder,
+  openBackupRepoWeb,
+  returnToBackupRepoCluster,
 } from './s1';
 
 test.use({
@@ -414,20 +416,32 @@ test(
       },
     );
 
+    
     await runStep(
-      'INT-VLA-124 | MinIO & 솔루션 포탈 정합성 확인',
-      async () => {
-        const minioPage = await openMinioWeb(page);
-        await openMinioBucket(minioPage);
+      'INT-VLA-124 | 백업 정합성 확인',
+     async () => {
+        const clusterName = getBackupRepoConfig().clusterName;
+       const backupRepoPage = await openBackupRepoWeb(page);
 
-        await openMinioFolder(minioPage, 'backups');
-        await captureStep(minioPage, testInfo, '124-minio-backups');
+        try {
+         // buckets → CLUSTER_NAME
+         await openBackupRepoBucket( backupRepoPage, clusterName);
 
-        await openMinioBucket(minioPage);
-        await openMinioFolder(minioPage, 'restores');
-        await captureStep(minioPage, testInfo, '124-minio-restores');
+         // backups 확인 및 캡처
+         await openBackupRepoFolder( backupRepoPage, clusterName,'backups');
 
-        await minioPage.close();
+          await captureStep( backupRepoPage,testInfo,'124-backup-repo-backups');
+
+          // CLUSTER_NAME 폴더로 복귀
+          await returnToBackupRepoCluster(backupRepoPage, clusterName);
+
+          // restores 확인 및 캡처
+          await openBackupRepoFolder(backupRepoPage, clusterName, 'restores');
+
+          await captureStep(backupRepoPage, testInfo, '124-backup-repo-restores');
+        } finally {
+          await backupRepoPage.close();
+        }
       },
     );
   },
