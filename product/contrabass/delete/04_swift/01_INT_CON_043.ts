@@ -7,7 +7,9 @@ import {
   clickListRefresh,
   deleteListResource,
   openRowAction,
+  optionalRow,
   switchProject,
+  waitForContrabassListReady,
   type DeleteResourceOptions,
 } from '../../utils';
 
@@ -27,13 +29,16 @@ const VOLUME_DELETE: DeleteResourceOptions = {
   timeout: 15 * 60_000,
 };
 
+/** 목록 로딩이 끝난 뒤 이름으로 검색해 행을 찾는다. 로딩 중에 "없음"으로 판단하지 않는다. */
 async function visibleRowByHint(page: Page, hint: string): Promise<Locator | undefined> {
-  const row = page.locator('tbody tr').filter({ hasText: hint }).first();
-  return await row.isVisible().catch(() => false) ? row : undefined;
+  await waitForContrabassListReady(page);
+  return optionalRow(page, hint);
 }
 
-async function findOptionalRow(page: Page, hint: string): Promise<Locator | undefined> {
-  return visibleRowByHint(page, hint);
+async function openStorageList(page: Page, menuName: string): Promise<void> {
+  await openMenuGroup(page, '스토리지');
+  await clickMenuItem(page, menuName);
+  await waitForContrabassListReady(page);
 }
 
 async function confirmResourceDelete(page: Page, resourceName: string): Promise<void> {
@@ -58,10 +63,12 @@ async function deleteVisibleRow(page: Page, row: Locator, resourceName: string):
 }
 
 async function deleteMenuResource(page: Page, menuName: string, resourceName: string): Promise<void> {
-  await openMenuGroup(page, '스토리지');
-  await clickMenuItem(page, menuName);
-  const row = await findOptionalRow(page, resourceName);
-  if (!row) return;
+  await openStorageList(page, menuName);
+  const row = await visibleRowByHint(page, resourceName);
+  if (!row) {
+    console.log(`[Swift 삭제] ${menuName}에 ${resourceName}이(가) 없어 삭제를 건너뜁니다.`);
+    return;
+  }
   await deleteVisibleRow(page, row, resourceName);
   await expect.poll(async () => {
     await clickListRefresh(page);
@@ -69,12 +76,24 @@ async function deleteMenuResource(page: Page, menuName: string, resourceName: st
   }, { timeout: 5 * 60_000, intervals: [2_000, 5_000, 10_000] }).toBe(false);
 }
 
+/*
+ * 백업 목록 검색이 볼륨 이름 칸까지 찾는지 보장되지 않으므로,
+ * 검색으로 못 찾으면 검색을 풀고 현재 목록에서 행 텍스트로 다시 찾는다.
+ */
+async function findBackupRow(page: Page, hint: string): Promise<Locator | undefined> {
+  const searched = await visibleRowByHint(page, hint);
+  if (searched) return searched;
+  await optionalRow(page, '');
+  const row = page.locator('tbody tr').filter({ hasText: hint }).first();
+  return await row.isVisible().catch(() => false) ? row : undefined;
+}
+
 async function waitForDeletableBackup(page: Page, hints: readonly string[]): Promise<Locator | undefined> {
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
     let sawRow = false;
     for (const hint of hints) {
-      const row = await visibleRowByHint(page, hint);
+      const row = await findBackupRow(page, hint);
       if (!row) continue;
       sawRow = true;
       const text = (await row.innerText()).replace(/\s+/g, ' ');
@@ -90,15 +109,22 @@ async function waitForDeletableBackup(page: Page, hints: readonly string[]): Pro
   throw new Error(`볼륨 백업이 삭제 가능 상태가 되지 않았습니다: ${hints.join(', ')}`);
 }
 
-async function deleteVolumeBackups(page: Page, hints: readonly string[]): Promise<void> {
+async function deleteVolumeBackups(page: Page, hints: readonly string[], maxBackups = 5): Promise<void> {
   if (hints.length === 0) return;
-  await openMenuGroup(page, '스토리지');
-  await clickMenuItem(page, '볼륨 백업');
-  for (let index = 0; index < 5; index += 1) {
+  await openStorageList(page, '볼륨 백업');
+  for (let index = 0; index < maxBackups; index += 1) {
     const row = await waitForDeletableBackup(page, hints);
-    if (!row) return;
+    if (!row) {
+      console.log(`[Swift 삭제] 남은 볼륨 백업이 없습니다 (${index}개 삭제): ${hints.join(', ')}`);
+      return;
+    }
     await deleteVisibleRow(page, row, '볼륨 백업');
     await page.waitForTimeout(2_000);
+  }
+  for (const hint of hints) {
+    if (await findBackupRow(page, hint)) {
+      throw new Error(`볼륨 백업을 ${maxBackups}개 삭제한 뒤에도 남아 있습니다: ${hint}`);
+    }
   }
 }
 
@@ -117,23 +143,41 @@ async function deleteTrackedVolume(page: Page, key: string): Promise<void> {
   removeIdsEnv(key);
 }
 
-export async function deleteSwiftVolumeBackupResources(page: Page, testInfo: TestInfo): Promise<void> {
+/** Swift 백업 삭제 대상. resources는 배열 순서대로 삭제한다. */
+export type SwiftBackupCleanup = {
+  tcId: string;
+  volumeKey: string;
+  scheduleKey: string;
+  resources: readonly [label: string, kind: 'instance' | 'volume', key: string][];
+  maxBackups?: number;
+};
+
+/** 백업 스케줄 → 볼륨 백업 → 인스턴스 → 볼륨 순으로 정리한다. 실패한 자원은 ids.env에 남긴다. */
+export async function deleteSwiftBackupResources(
+  page: Page,
+  testInfo: TestInfo,
+  cleanup: SwiftBackupCleanup,
+): Promise<void> {
   await switchProject(page, requireIdsEnv(IDS_KEYS.PROJECT_NAME));
-  const volumeName = getIdsEnv(IDS_KEYS.SWIFT_VOLUME_NAME);
-  const scheduleName = getIdsEnv(IDS_KEYS.SWIFT_BACKUP_SCHEDULE_NAME);
+  const volumeName = getIdsEnv(cleanup.volumeKey);
+  const scheduleName = getIdsEnv(cleanup.scheduleKey);
   const failures: string[] = [];
 
   const steps: Array<[string, () => Promise<void>]> = [
     ['백업 스케줄', async () => {
       if (!scheduleName) return;
       await deleteMenuResource(page, '볼륨 백업 스케줄', scheduleName);
-      removeIdsEnv(IDS_KEYS.SWIFT_BACKUP_SCHEDULE_NAME);
+      removeIdsEnv(cleanup.scheduleKey);
     }],
-    ['볼륨 백업', () => deleteVolumeBackups(page, [volumeName, scheduleName].filter((name): name is string => Boolean(name)))],
-    ['복원 인스턴스', () => deleteTrackedInstance(page, IDS_KEYS.SWIFT_RESTORE_INSTANCE_NAME)],
-    ['복원 볼륨', () => deleteTrackedVolume(page, IDS_KEYS.SWIFT_RESTORED_VOLUME_NAME)],
-    ['원본 인스턴스', () => deleteTrackedInstance(page, IDS_KEYS.SWIFT_INSTANCE_NAME)],
-    ['연결 볼륨', () => deleteTrackedVolume(page, IDS_KEYS.SWIFT_VOLUME_NAME)],
+    ['볼륨 백업', () => deleteVolumeBackups(
+      page,
+      [volumeName, scheduleName].filter((name): name is string => Boolean(name)),
+      cleanup.maxBackups,
+    )],
+    ...cleanup.resources.map(([label, kind, key]): [string, () => Promise<void>] => [
+      label,
+      () => kind === 'instance' ? deleteTrackedInstance(page, key) : deleteTrackedVolume(page, key),
+    ]),
   ];
 
   for (const [label, step] of steps) {
@@ -147,5 +191,21 @@ export async function deleteSwiftVolumeBackupResources(page: Page, testInfo: Tes
   if (failures.length > 0) {
     throw new Error(`Swift 삭제 ${failures.length}건 실패. 실패한 자원은 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`);
   }
-  await captureStep(page, testInfo, 'INT-CON-043-delete-success');
+  await captureStep(page, testInfo, `${cleanup.tcId}-delete-success`);
+}
+
+export async function deleteSwiftVolumeBackupResources(page: Page, testInfo: TestInfo): Promise<void> {
+  await deleteSwiftBackupResources(page, testInfo, {
+    tcId: 'INT-CON-043',
+    volumeKey: IDS_KEYS.SWIFT_VOLUME_NAME,
+    scheduleKey: IDS_KEYS.SWIFT_BACKUP_SCHEDULE_NAME,
+    // 복원 볼륨이 원본 인스턴스에 연결되므로 인스턴스를 먼저 지워 연결을 해제한다.
+    // 복원 인스턴스는 이전 방식(새 인스턴스 확인)으로 남은 자원 정리용이다.
+    resources: [
+      ['복원 인스턴스', 'instance', IDS_KEYS.SWIFT_RESTORE_INSTANCE_NAME],
+      ['원본 인스턴스', 'instance', IDS_KEYS.SWIFT_INSTANCE_NAME],
+      ['복원 볼륨', 'volume', IDS_KEYS.SWIFT_RESTORED_VOLUME_NAME],
+      ['연결 볼륨', 'volume', IDS_KEYS.SWIFT_VOLUME_NAME],
+    ],
+  });
 }

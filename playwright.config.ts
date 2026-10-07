@@ -86,6 +86,11 @@ export default defineConfig({
         locale: 'ko-KR',
         storageState: './.playwright/auth/contrabass.json',
         trace: 'retain-on-failure',
+        /*
+         * click/innerText 등 시간을 따로 주지 않은 동작의 최대 대기 시간.
+         * 기본값(0)은 무제한이라 팝업·오버레이에 가려지면 시나리오가 끝없이 멈춥니다.
+         */
+        actionTimeout: 60_000,
         launchOptions: {
           headless: false,
           slowMo: 500,

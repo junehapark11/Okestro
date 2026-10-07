@@ -1507,8 +1507,14 @@ export async function openInstanceWebConsole(
 async function focusGuestConsole(consolePage: Page): Promise<void> {
   await consolePage.bringToFront();
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
-  if (await canvas.isVisible().catch(() => false)) {
-    await canvas.click({ position: { x: 40, y: 40 }, force: true });
+  if (!await canvas.isVisible().catch(() => false)) return;
+
+  // 좌상단 강제 클릭은 noVNC 툴바(Esc 등 특수키 버튼)를 누를 수 있어 포커스만 준다.
+  await canvas.focus().catch(() => undefined);
+  const focused = await canvas.evaluate(element => element === document.activeElement).catch(() => false);
+  if (!focused) {
+    // 포커스가 안 잡히면 다른 요소에 가려지지 않은 경우에만 canvas 중앙을 클릭한다.
+    await canvas.click({ timeout: 3_000 }).catch(() => undefined);
   }
 }
 
@@ -1529,15 +1535,21 @@ export async function loginGuestConsole(
   await consolePage.waitForTimeout(5_000);
 }
 
+export type GuestConsoleCommandOptions = {
+  /** Shift 조합이 아닌 연속 글자를 한 번에 입력해 slowMo 대기를 줄인다. 기본값 false(한 글자씩). */
+  fastTyping?: boolean;
+};
+
 /** 로그인된 noVNC 콘솔에서 명령을 차례로 실행한다. */
 export async function runGuestConsoleCommands(
   consolePage: Page,
   commands: readonly string[],
   extraEnterAfterLastMs?: number,
+  options: GuestConsoleCommandOptions = {},
 ): Promise<void> {
   await focusGuestConsole(consolePage);
   for (let index = 0; index < commands.length; index += 1) {
-    await typeGuestConsoleCommand(consolePage, commands[index]);
+    await typeGuestConsoleCommand(consolePage, commands[index], options.fastTyping);
     await consolePage.keyboard.press('Enter');
     if (extraEnterAfterLastMs !== undefined && index === commands.length - 1) {
       await consolePage.waitForTimeout(extraEnterAfterLastMs);
@@ -1575,14 +1587,28 @@ const SHIFTED_CONSOLE_KEYS: Readonly<Record<string, string>> = {
 async function typeGuestConsoleCommand(
   consolePage: Page,
   command: string,
+  fastTyping = false,
 ): Promise<void> {
+  // fastTyping: slowMo는 키보드 호출마다 적용되므로 연속 글자를 묶어 입력한다. 키 순서는 같다.
+  let pending = '';
   for (const character of command) {
     const shiftedKey = SHIFTED_CONSOLE_KEYS[character];
+    if (!shiftedKey && fastTyping) {
+      pending += character;
+      continue;
+    }
+    if (pending) {
+      await consolePage.keyboard.type(pending);
+      pending = '';
+    }
     if (shiftedKey) {
       await consolePage.keyboard.press(shiftedKey);
     } else {
       await consolePage.keyboard.type(character);
     }
+  }
+  if (pending) {
+    await consolePage.keyboard.type(pending);
   }
 }
 
@@ -2344,7 +2370,8 @@ async function applySearch(page: Page, name: string): Promise<void> {
   await waitForContrabassListReady(page);
 }
 
-async function optionalRow(page: Page, name: string): Promise<Locator | undefined> {
+/** 목록을 이름으로 검색하고 로딩이 끝난 뒤 행을 찾는다. 없으면 undefined. */
+export async function optionalRow(page: Page, name: string): Promise<Locator | undefined> {
   await applySearch(page, name);
   const row = page.locator('tbody tr').filter({ hasText: name }).first();
   return await row.isVisible().catch(() => false) ? row : undefined;

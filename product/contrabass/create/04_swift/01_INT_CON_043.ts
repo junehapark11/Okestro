@@ -36,19 +36,17 @@ const MOUNT_COMMANDS = [
   'lsblk',
 ] as const;
 
+// 복원 볼륨은 원본 인스턴스에 두 번째로 연결되므로 /dev/vdc로 붙는다.
 const RESTORED_VOLUME_COMMANDS = [
   'lsblk',
   'mkdir -p /mnt/mydata',
-  'mount /dev/vdb /mnt/mydata',
+  'mount /dev/vdc /mnt/mydata',
   'lsblk',
   'ls /mnt/mydata',
   'cat /mnt/mydata/hhh.txt',
   'umount /mnt/mydata',
   'lsblk',
 ] as const;
-
-const RESTORE_GUEST_USERNAME = 'root';
-const RESTORE_GUEST_PASSWORD = 'cloud1234';
 
 type SwiftResourceKey =
   | typeof IDS_KEYS.SWIFT_INSTANCE_NAME
@@ -124,6 +122,7 @@ async function createVolumeBackupSchedule(
   page: Page,
   context: BrowserContext,
   testInfo: TestInfo,
+  instanceName: string,
   volumeName: string,
 ): Promise<void> {
   await page.bringToFront();
@@ -175,7 +174,7 @@ async function createVolumeBackupSchedule(
 
   await expect(await findTableRow(page, scheduleName)).toBeVisible();
   await captureStep(page, testInfo, 'INT-CON-043-backup-schedule');
-  await restoreVolumeFromBackup(page, context, testInfo, volumeName, scheduleName);
+  await restoreVolumeFromBackup(page, context, testInfo, instanceName, volumeName, scheduleName);
 }
 
 const BACKUP_READY = /AVAILABLE|사용\s*가능/i;
@@ -186,16 +185,21 @@ async function waitForBackupRow(
   hints: readonly string[],
 ): Promise<Locator> {
   const deadline = Date.now() + 10 * 60_000;
-  while (Date.now() < deadline) {
+  for (let attempt = 1; Date.now() < deadline; attempt += 1) {
+    let lastStatus = '행 없음';
     for (const hint of hints) {
       const row = page.locator('tbody tr').filter({ hasText: hint }).first();
       if (!await row.isVisible().catch(() => false)) continue;
-      const text = (await row.innerText()).replace(/\s+/g, ' ');
+      // 새로고침 중 행이 사라지면 innerText가 다시 나타날 때까지 기다리므로 짧게 끊는다.
+      const text = (await row.innerText({ timeout: 5_000 }).catch(() => '')).replace(/\s+/g, ' ');
+      if (!text) continue;
       if (BACKUP_FAILED.test(text)) {
         throw new Error(`볼륨 백업이 실패했습니다: ${text}`);
       }
       if (BACKUP_READY.test(text)) return row;
+      lastStatus = text;
     }
+    console.log(`[INT-CON-043] 볼륨 백업 상태 확인 ${attempt}회차: ${lastStatus.slice(0, 120)}`);
     await clickListRefresh(page);
     await page.waitForTimeout(10_000);
   }
@@ -206,14 +210,17 @@ async function restoreVolumeFromBackup(
   page: Page,
   context: BrowserContext,
   testInfo: TestInfo,
+  instanceName: string,
   volumeName: string,
   scheduleName: string,
 ): Promise<void> {
   console.log('[INT-CON-043] 볼륨 백업 생성 대기 2분 30초');
   await page.waitForTimeout(150_000);
+  console.log('[INT-CON-043] 볼륨 백업 목록에서 백업 상태 확인 시작');
   await openMenuGroup(page, '스토리지');
   await clickMenuItem(page, '볼륨 백업');
   const backupRow = await waitForBackupRow(page, [volumeName, scheduleName]);
+  console.log('[INT-CON-043] 볼륨 백업 AVAILABLE 확인, 복원 시작');
   await openRowAction(page, backupRow, /복원|Restore/i);
 
   const volumeTypeName = cinderInstancePrerequisites().volumeTypeName;
@@ -226,38 +233,25 @@ async function restoreVolumeFromBackup(
   const ui = new CinderPage(page);
   await ui.expectVolumeAvailable(restoredName);
   await captureStep(page, testInfo, 'INT-CON-043-backup-restore');
-  await verifyRestoredVolumeOnNewInstance(page, context, testInfo, restoredName);
+  await verifyRestoredVolumeOnInstance(page, context, testInfo, instanceName, restoredName);
 }
 
-async function verifyRestoredVolumeOnNewInstance(
+/** 복원 볼륨을 앞에서 만든 인스턴스에 연결해 웹콘솔에서 데이터를 확인한다. */
+async function verifyRestoredVolumeOnInstance(
   page: Page,
   context: BrowserContext,
   testInfo: TestInfo,
+  instanceName: string,
   restoredVolumeName: string,
 ): Promise<void> {
-  const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
   await page.bringToFront();
-  const instanceName = await createTrackedSwiftResource(
-    IDS_KEYS.SWIFT_RESTORE_INSTANCE_NAME,
-    'inst-rst',
-    name => ui.createInstance({
-      name,
-      imageName: data.imageName,
-      flavorName: data.flavorName,
-      networkName: data.networkName,
-      bootVolumeSizeGiB: VOLUME_SIZE_GIB,
-    }),
-  );
-  await ui.expectInstanceRunning(instanceName);
   await ui.attachVolume(instanceName, restoredVolumeName);
 
-  console.log(`[INT-CON-043] ${instanceName} 복원 볼륨 확인 전 게스트 부팅 대기 90초`);
-  await page.waitForTimeout(90_000);
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  // 첫 웹콘솔 접속에서 로그인한 세션이 유지되므로 부팅·프롬프트 대기와 재로그인은 하지 않는다.
+  const consolePage = await openInstanceWebConsole(page, context, instanceName, undefined, false);
   try {
-    await loginGuestConsole(consolePage, RESTORE_GUEST_USERNAME, RESTORE_GUEST_PASSWORD);
-    await runGuestConsoleCommands(consolePage, RESTORED_VOLUME_COMMANDS);
+    await runGuestConsoleCommands(consolePage, RESTORED_VOLUME_COMMANDS, undefined, { fastTyping: true });
     await captureStep(consolePage, testInfo, 'INT-CON-043-restore-mount');
   } finally {
     await consolePage.close().catch(() => undefined);
@@ -357,11 +351,11 @@ export async function mountAdditionalVolumeOnConsole(
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
     await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
-    await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS);
+    await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS, undefined, { fastTyping: true });
     await captureStep(consolePage, testInfo, 'INT-CON-043-mount');
   } finally {
     await consolePage.close().catch(() => undefined);
   }
 
-  await createVolumeBackupSchedule(page, context, testInfo, volumeName);
+  await createVolumeBackupSchedule(page, context, testInfo, instanceName, volumeName);
 }
