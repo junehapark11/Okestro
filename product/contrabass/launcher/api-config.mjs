@@ -253,6 +253,20 @@ async function authenticateBootFactory(
  * INT-CON-045 다중 마이그레이션 이동 호스트 선택에 쓴다.
  */
 export async function listContrabassComputeHosts(envValues) {
+  return withContrabassProject(envValues, async (client, provider, project) => (
+    (await client.listComputeHosts(provider, project)).map(host => host.name)
+  ));
+}
+
+/** 같은 기준으로 HA 설정(Masakari 세그먼트) 이름을 조회한다. INT-CON-054에서 쓴다. */
+export async function listContrabassMasakariSegments(envValues) {
+  return withContrabassProject(envValues, async (client, provider, project) => (
+    (await client.listMasakariSegments(provider, project)).map(segment => segment.name)
+  ));
+}
+
+/** BootFactory 로그인 후 .env의 공급자·프로젝트를 찾아 API 조회 함수를 실행한다. */
+async function withContrabassProject(envValues, run) {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({
@@ -277,7 +291,7 @@ export async function listContrabassComputeHosts(envValues) {
       : providers.length === 1 ? providers[0] : undefined;
     if (!provider) {
       throw new Error(
-        `[Contrabass API] 호스트를 조회할 공급자를 정하지 못했습니다. TEST_PROVIDER_NAME=${providerName ?? ''} / 공급자: ${providers.map(candidate => candidate.name).join(', ')}`,
+        `[Contrabass API] 조회할 공급자를 정하지 못했습니다. TEST_PROVIDER_NAME=${providerName ?? ''} / 공급자: ${providers.map(candidate => candidate.name).join(', ')}`,
       );
     }
     const projects = await client.listProjects(provider);
@@ -288,7 +302,7 @@ export async function listContrabassComputeHosts(envValues) {
         `[Contrabass API] TEST_PROJECT_NAME=${projectName ?? ''} 프로젝트를 ${provider.name} 공급자에서 찾지 못했습니다.`,
       );
     }
-    return (await client.listComputeHosts(provider, project)).map(host => host.name);
+    return await run(client, provider, project);
   } finally {
     await browser.close();
   }

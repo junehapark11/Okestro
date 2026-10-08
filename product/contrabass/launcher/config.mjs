@@ -22,6 +22,7 @@ export const CONTRABASS_SCENARIO_ORDER = [
   '06_barbican',
   '07_keystone',
   '08_management',
+  '09_masakari',
 ];
 
 export const CONTRABASS_RESOURCE_INFO_LABEL = '저장된 리소스 정보 보기';

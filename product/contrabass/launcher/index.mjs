@@ -190,6 +190,54 @@ async function askBlockMigration(input, showTitle) {
   return { PW_MIGRATION_BLOCK: choice === LOCAL_DISK_MIGRATION_LABEL ? '1' : '0' };
 }
 
+const MASAKARI_FIRST_SEGMENT_LABEL = 'HA 설정 목록의 첫 번째 항목';
+
+/** 생성 전체, 09_masakari 전체, INT-CON-054 개별 실행에 HA 화면 확인(054)이 포함된다. */
+function includesMasakari(targets) {
+  return targets.some(target => (
+    target === 'product/contrabass/create'
+    || target === 'product/contrabass/create/09_masakari'
+    || /\/09_masakari\/\d+_INT_CON_054\.spec\.ts$/.test(target)
+  ));
+}
+
+/**
+ * INT-CON-054에서 확인할 HA 설정을 고른다. 결과는 PW_MASAKARI_SEGMENT로 전달하며,
+ * 비어 있으면 054가 HA 설정 목록의 첫 번째 항목을 연다.
+ */
+async function askMasakariSegment(input, showTitle, envValues) {
+  const printNotice = () => {
+    stdout.write('\n▶ INT-CON-054 HA 설정 선택\n');
+    stdout.write(`${color.yellow}※ 09_masakari는 HA 설정·HA 호스트 화면을 캡처만 합니다. 자원을 생성하거나 변경하지 않습니다.${color.reset}\n`);
+  };
+  showTitle();
+  printNotice();
+  stdout.write('\n 🔑 HA 설정 목록을 조회합니다...\n');
+
+  let segments = [];
+  try {
+    const { listContrabassMasakariSegments } = await import('./api-config.mjs');
+    segments = await listContrabassMasakariSegments(envValues);
+  } catch (error) {
+    stdout.write(
+      `\n${color.yellow}ℹ️ HA 설정 목록을 조회하지 못해 첫 번째 항목만 선택 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
+    );
+    await input.question('계속하려면 Enter를 누르세요...');
+  }
+
+  const choice = await select(input, [MASAKARI_FIRST_SEGMENT_LABEL, ...segments], {
+    showDivider: false,
+    backLabel: '이전 메뉴로 돌아가기',
+    backPosition: 'top',
+    redraw: () => {
+      showTitle();
+      printNotice();
+    },
+  });
+  if (choice === BACK) return BACK;
+  return { PW_MASAKARI_SEGMENT: choice === MASAKARI_FIRST_SEGMENT_LABEL ? '' : choice };
+}
+
 function runTargets(targets) {
   return targets.map(target => ({
     target,
@@ -312,6 +360,23 @@ export async function selectContrabassRequest({
       migrationValues = { ...hostAnswer, ...blockAnswer };
     }
 
+    let masakariValues = {};
+    if (includesMasakari(targets)) {
+      const segmentAnswer = await askMasakariSegment(input, showTitle, env.values);
+      if (segmentAnswer === BACK) continue;
+      masakariValues = segmentAnswer;
+    }
+
+    const notices = [
+      includesMultiMigration(targets)
+        ? `INT-CON-045 이동 호스트: ${migrationValues.PW_MIGRATION_TARGET_HOST || '사용량이 가장 낮은 호스트 자동 선택'}`
+          + ` / 블록 마이그레이션: ${migrationValues.PW_MIGRATION_BLOCK === '1' ? '사용' : '사용 안 함'}`
+        : '',
+      includesMasakari(targets)
+        ? `INT-CON-054 HA 설정: ${masakariValues.PW_MASAKARI_SEGMENT || MASAKARI_FIRST_SEGMENT_LABEL} (화면 캡처만 진행)`
+        : '',
+    ].filter(Boolean);
+
     return {
       kind: 'run',
       targets: runTargets(targets),
@@ -319,11 +384,9 @@ export async function selectContrabassRequest({
         ...env.values,
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
         ...migrationValues,
+        ...masakariValues,
       },
-      ...(includesMultiMigration(targets) ? {
-        notice: `INT-CON-045 이동 호스트: ${migrationValues.PW_MIGRATION_TARGET_HOST || '사용량이 가장 낮은 호스트 자동 선택'}`
-          + ` / 블록 마이그레이션: ${migrationValues.PW_MIGRATION_BLOCK === '1' ? '사용' : '사용 안 함'}`,
-      } : {}),
+      ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),
       successMessage: '시나리오 수행 성공',
       failureMessage: '시나리오 수행 실패',
     };

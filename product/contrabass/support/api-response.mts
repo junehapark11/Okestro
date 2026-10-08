@@ -272,6 +272,18 @@ export function parseComputeHosts(payload: unknown): ContrabassResourceOption[] 
   ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
+/** HA 설정(Masakari 세그먼트) 목록에서 삭제되지 않은 항목의 이름을 읽는다. */
+export function parseMasakariSegments(payload: unknown): ContrabassResourceOption[] {
+  const data = asRecord(payload)?.data;
+  return uniqueResources(
+    asArray(Array.isArray(data) ? data : payload)
+      .map(item => asRecord(item))
+      .filter((record): record is JsonRecord => Boolean(record) && record?.deleted !== true)
+      .map(record => normalizeResource(record, ['uuid', 'id'], ['name']))
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  );
+}
+
 function responseMessage(payload: unknown): string | undefined {
   const payloadRecord = asRecord(payload);
   if (!payloadRecord) return undefined;
@@ -414,6 +426,22 @@ export class ContrabassResourceClient {
       },
     );
     return parseComputeHosts(payload);
+  }
+
+  async listMasakariSegments(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<ContrabassResourceOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/masakari/segments?size=${PAGE_SIZE}&page=0`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+    );
+    return parseMasakariSegments(payload);
   }
 
   async listStorageBackends(
