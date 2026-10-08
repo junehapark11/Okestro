@@ -12,11 +12,17 @@ import {
   clickTab,
   ensureProduct,
   globToRegExp,
+  reloadPage,
+  searchByKeyword,
 } from '../../../common/utils/actions';
 
 import {
   reportArtifactPath,
 } from '../../../common/utils/screenshot';
+
+import {
+  loadYamlText,
+} from './yaml/yaml';
 
 /* 우측 상단 클러스터 선택 팝업에서 CLUSTER_NAME을 선택하고 적용합니다. */
 export async function selectViolaNavigatorCluster(
@@ -198,29 +204,57 @@ export async function expectTableNameCount(
         : undefined;
 
   const namespace = getNamespace();
-  let rows = namespaceTableRows(
-    page,
-    namespace,
-    name,
-  );
+  const rows = () => {
+    let matched = namespaceTableRows(
+      page,
+      namespace,
+      name,
+    );
 
-  if (resolvedStatus) {
-    rows = rows.filter({
-      hasText: resolvedStatus,
-    });
-  }
+    if (resolvedStatus) {
+      matched = matched.filter({
+        hasText: resolvedStatus,
+      });
+    }
+
+    return matched;
+  };
+
+  const retryIfNotRunning = String(resolvedStatus).toUpperCase() === 'RUNNING';
+
+  const refreshAndSearch = async () => {
+    await reloadPage(page);
+
+    if (typeof name === 'string') {
+      await searchByKeyword(page, name);
+    }
+  };
 
   if (count === undefined && range === undefined) {
     const target = resolvedStatus
       ? `네임스페이스 "${namespace}", 이름 "${String(name)}", 상태 "${String(resolvedStatus)}"에 해당하는 행이 없습니다`
       : `네임스페이스 "${namespace}", 이름 "${String(name)}"에 해당하는 행이 없습니다`;
 
-    await expect(
-      rows.first(),
-      target,
-    ).toBeVisible({
-      timeout: UI_TIMEOUT,
-    });
+    try {
+      await expect(
+        rows().first(),
+        target,
+      ).toBeVisible({
+        timeout: retryIfNotRunning ? 10_000 : UI_TIMEOUT,
+      });
+    } catch (error) {
+      if (!retryIfNotRunning) {
+        throw error;
+      }
+
+      await refreshAndSearch();
+      await expect(
+        rows().first(),
+        target,
+      ).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+    }
     return;
   }
 
@@ -230,8 +264,8 @@ export async function expectTableNameCount(
       ? `네임스페이스 "${namespace}", 이름 "${String(name)}", 상태 "${String(resolvedStatus)}"에 해당하는 행이 ${min}~${max}개가 아닙니다`
       : `네임스페이스 "${namespace}", 이름 "${String(name)}"에 해당하는 행이 ${min}~${max}개가 아닙니다`;
 
-    await expect(async () => {
-      const actual = await rows.count();
+    const assertRange = (timeout: number) => expect(async () => {
+      const actual = await rows().count();
 
       expect(
         actual,
@@ -242,8 +276,19 @@ export async function expectTableNameCount(
         target,
       ).toBeLessThanOrEqual(max);
     }).toPass({
-      timeout: UI_TIMEOUT,
+      timeout,
     });
+
+    try {
+      await assertRange(retryIfNotRunning ? 5_000 : UI_TIMEOUT);
+    } catch (error) {
+      if (!retryIfNotRunning) {
+        throw error;
+      }
+
+      await refreshAndSearch();
+      await assertRange(UI_TIMEOUT);
+    }
     return;
   }
 
@@ -255,12 +300,26 @@ export async function expectTableNameCount(
     ? `네임스페이스 "${namespace}", 이름 "${String(name)}", 상태 "${String(resolvedStatus)}"에 해당하는 행이 ${count}개가 아닙니다`
     : `네임스페이스 "${namespace}", 이름 "${String(name)}"에 해당하는 행이 ${count}개가 아닙니다`;
 
-  await expect(
-    rows,
-    target,
-  ).toHaveCount(count, {
-    timeout: UI_TIMEOUT,
-  });
+  try {
+    await expect(
+      rows(),
+      target,
+    ).toHaveCount(count, {
+      timeout: retryIfNotRunning ? 5_000 : UI_TIMEOUT,
+    });
+  } catch (error) {
+    if (!retryIfNotRunning) {
+      throw error;
+    }
+
+    await refreshAndSearch();
+    await expect(
+      rows(),
+      target,
+    ).toHaveCount(count, {
+      timeout: UI_TIMEOUT,
+    });
+  }
 }
 
 function tableRowsByName(
@@ -286,6 +345,7 @@ function tableRowsByName(
 export async function expectVolumeBound(
   page: Page,
   name: string | RegExp = 'bqa-s2-*',
+  timeout = UI_TIMEOUT,
 ) {
   const rows = tableRowsByName(
     page,
@@ -296,7 +356,7 @@ export async function expectVolumeBound(
     rows.first(),
     `이름 "${String(name)}"에 해당하는 볼륨이 없습니다`,
   ).toBeVisible({
-    timeout: UI_TIMEOUT,
+    timeout,
   });
 
   const count = await rows.count();
@@ -308,7 +368,7 @@ export async function expectVolumeBound(
     boundRows,
     `이름 "${String(name)}"에 해당하는 행 ${count}개가 모두 Bound가 아닙니다`,
   ).toHaveCount(count, {
-    timeout: UI_TIMEOUT,
+    timeout,
   });
 }
 
@@ -385,7 +445,7 @@ export async function expectStatusCountMatchesTotal(
 }
 
 /* 삭제 확인 팝업에서 확인 후 삭제를 확정합니다. */
-async function confirmDeleteSelection(
+export async function confirmDeleteSelection(
   page: Page,
 ) {
   const deleteButton = page.getByRole(
@@ -685,10 +745,127 @@ export async function downloadPodLog(
   return filePath;
 }
 
+async function podTerminalDisconnected(
+  page: Page,
+) {
+  const banner = page.getByText('비정상적으로 종료되었습니다');
+
+  return banner.first().isVisible().catch(() => false);
+}
+
+/* 끊긴 파드 터미널을 다시 붙입니다. */
+async function reconnectPodTerminal(
+  page: Page,
+) {
+  const terminalTab = page
+    .getByRole('tab', {
+      name: '터미널',
+      exact: true,
+    })
+    .first();
+
+  await terminalTab.click();
+
+  const reconnect = page
+    .getByRole('button', {
+      name: /다시 연결|재연결/,
+    })
+    .filter({
+      visible: true,
+    });
+
+  if (await reconnect.count() > 0) {
+    await reconnect.first().click();
+  }
+
+  const rows = page.locator('.xterm-rows').first();
+  const deadline = Date.now() + UI_TIMEOUT;
+
+  while (Date.now() < deadline) {
+    const connected = await page
+      .getByText(/접속했습니다/)
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const text = (await rows.innerText()).trimEnd();
+
+    if (connected || /[#$>]\s*$/.test(text)) {
+      await waitForShellPrompt(page);
+      return;
+    }
+
+    await page.waitForTimeout(250);
+  }
+
+  throw new Error('파드 터미널에 다시 연결하지 못했습니다');
+}
+
+/*
+ * xterm은 보이는 줄만 DOM에 그리므로, 위로 스크롤된 상태에서는 프롬프트가 안 보입니다.
+ * 프롬프트를 읽기 전에 항상 맨 아래로 내립니다.
+ */
+async function scrollPodTerminalToBottom(
+  page: Page,
+) {
+  await page
+    .locator('.xterm-viewport')
+    .first()
+    .evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    })
+    .catch(() => undefined);
+}
+
+async function terminalEndsWithPrompt(
+  page: Page,
+) {
+  await scrollPodTerminalToBottom(page);
+
+  const text = (
+    await page.locator('.xterm-rows').first().innerText()
+  ).trimEnd();
+
+  return /[#$>]\s*$/.test(text);
+}
+
+/* 셸 프롬프트가 맨 아래에 올 때까지 기다립니다. */
+async function waitForShellPrompt(
+  page: Page,
+) {
+  const deadline = Date.now() + UI_TIMEOUT;
+
+  while (Date.now() < deadline) {
+    if (await terminalEndsWithPrompt(page)) {
+      return;
+    }
+
+    await page.waitForTimeout(250);
+  }
+
+  throw new Error('파드 터미널 프롬프트를 기다리지 못했습니다');
+}
+
+/* 명령 입력 후 출력이 멈추고 프롬프트가 다시 나올 때까지 기다립니다. */
+async function waitForCommandFinished(
+  page: Page,
+) {
+  await page.waitForTimeout(300);
+  await waitForTerminalIdle(page, 500);
+  await waitForShellPrompt(page);
+}
+
 /* 파드 터미널 탭이 준비될 때까지 기다립니다. */
 async function ensurePodTerminalReady(
   page: Page,
 ) {
+  if (await podTerminalDisconnected(page)) {
+    try {
+      await waitForShellPrompt(page);
+    } catch {
+      await reconnectPodTerminal(page);
+    }
+  }
+
   const terminalTab = page
     .getByRole('tab', {
       name: '터미널',
@@ -709,6 +886,7 @@ async function ensurePodTerminalReady(
     ).toBeVisible({
       timeout: UI_TIMEOUT,
     });
+    await waitForShellPrompt(page);
   }
 
   const terminalInput = page.getByRole(
@@ -811,8 +989,20 @@ export async function runPodTerminalCommand(
   const rows = page.locator('.xterm-rows').first();
 
   const sendCommand = async () => {
+    try {
+      await waitForShellPrompt(page);
+    } catch (error) {
+      if (!(await podTerminalDisconnected(page))) {
+        throw error;
+      }
+
+      await reconnectPodTerminal(page);
+    }
+
     await page.locator('.xterm').first().click();
     await terminalInput.focus();
+    await page.keyboard.press('Control+C');
+    await waitForShellPrompt(page);
     await page.keyboard.type(command, {
       delay: 50,
     });
@@ -825,8 +1015,20 @@ export async function runPodTerminalCommand(
   const timeout = options?.timeout ?? 180_000;
 
   if (!waitCondition) {
-    await sendCommand();
-    await waitForTerminalIdle(page);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await sendCommand();
+        await waitForCommandFinished(page);
+        return;
+      } catch (error) {
+        if (attempt === 2) {
+          throw error;
+        }
+
+        await reconnectPodTerminal(page);
+      }
+    }
+
     return;
   }
 
@@ -918,5 +1120,315 @@ export async function scrollPodTerminalToTop(
     if (settled === 0) {
       return;
     }
+  }
+}
+
+export function getClusterName() {
+  const clusterName = process.env.CLUSTER_NAME?.trim();
+
+  if (!clusterName) {
+    throw new Error(
+      '.env 파일에 CLUSTER_NAME 값을 설정해주세요',
+    );
+  }
+
+  return clusterName;
+}
+
+async function fillYamlEditor(
+  page: Page,
+  yaml: string,
+) {
+  const editor = page.locator('.monaco-editor').first();
+
+  await expect(editor).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const filled = await page.evaluate(value => {
+    const monaco = (
+      window as Window & {
+        monaco?: {
+          editor: {
+            getEditors?: () => {
+              getDomNode?: () => HTMLElement | null;
+              getModel?: () => {
+                setValue: (next: string) => void;
+              } | null;
+              setValue: (next: string) => void;
+            }[];
+            getModels: () => {
+              setValue: (next: string) => void;
+            }[];
+          };
+        };
+      }
+    ).monaco;
+
+    const visible = monaco?.editor.getEditors?.().find(item => {
+      const node = item.getDomNode?.();
+
+      return Boolean(node?.offsetParent);
+    });
+
+    if (visible) {
+      visible.getModel?.()?.setValue(value);
+      visible.setValue(value);
+      return true;
+    }
+
+    const model = monaco?.editor.getModels?.()[0];
+
+    if (model) {
+      model.setValue(value);
+      return true;
+    }
+
+    return false;
+  }, yaml);
+
+  if (filled) {
+    return;
+  }
+
+  await editor.click();
+
+  const modifier = process.platform === 'darwin'
+    ? 'Meta'
+    : 'Control';
+
+  await page.keyboard.press(`${modifier}+A`);
+  await page.keyboard.press('Backspace');
+
+  try {
+    await page.context().grantPermissions([
+      'clipboard-read',
+      'clipboard-write',
+    ]);
+  } catch {
+    /*
+     * 권한 부여가 안 되면 아래 클립보드 붙여넣기를 시도합니다.
+     */
+  }
+
+  await page.evaluate(async text => {
+    await navigator.clipboard.writeText(text);
+  }, yaml);
+  await page.keyboard.press(`${modifier}+V`);
+}
+
+async function selectFormCluster(
+  page: Page,
+  clusterName: string,
+) {
+  const clusterSelect = page
+    .getByText('클러스터', {
+      exact: true,
+    })
+    .last()
+    .locator(
+      'xpath=following::div[contains(@class,"ant-form-item-control")][1]',
+    )
+    .locator('.ant-select')
+    .first();
+
+  await expect(
+    clusterSelect,
+    '클러스터 선택 상자를 찾지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const selected = clusterSelect
+    .locator('.ant-select-selection-item')
+    .first();
+  const current = (
+    (await selected.textContent()) ?? ''
+  ).trim();
+
+  if (current === clusterName) {
+    return;
+  }
+
+  await clusterSelect
+    .locator('.ant-select-selector')
+    .click({
+      force: true,
+    });
+
+  const dropdown = page.locator(
+    '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
+  ).last();
+
+  await expect(
+    dropdown,
+    '클러스터 드롭다운이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const option = dropdown
+    .locator('.ant-select-item-option')
+    .filter({
+      hasText: new RegExp(
+        `^${clusterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      ),
+    })
+    .first();
+
+  await expect(
+    option,
+    `클러스터 "${clusterName}" 옵션을 찾지 못했습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await option.click();
+
+  await expect(
+    dropdown,
+    '클러스터 드롭다운이 닫히지 않았습니다',
+  ).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+  await expect(selected).toHaveText(clusterName, {
+    timeout: UI_TIMEOUT,
+  });
+}
+
+/*
+ * 탭까지 들어온 목록에서 생성을 누르고 yaml/sX 매니페스트를 고급 모드로 적용합니다.
+ * file은 yaml 폴더 기준 경로입니다. 예: s01/configmap.yaml
+ */
+export async function createResourceFromYaml(
+  page: Page,
+  file: string,
+  options?: {
+    vars?: Record<string, string>;
+    createTitle?: string;
+    selectCluster?: boolean;
+    clusterName?: string;
+    directYaml?: boolean;
+  },
+) {
+  const yaml = loadYamlText(file, options?.vars);
+  const listCreate = page
+    .getByRole('button', {
+      name: /생성/,
+    })
+    .filter({
+      hasText: '생성',
+    })
+    .first();
+
+  await expect(listCreate).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await listCreate.click();
+
+  if (options?.createTitle) {
+    await expect(
+      page.getByText(options.createTitle).last(),
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+  }
+
+  if (!options?.directYaml) {
+    const advancedMode = page
+      .getByText('고급 모드', {
+        exact: true,
+      })
+      .first();
+
+    await expect(advancedMode).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await advancedMode.click();
+  }
+
+  await expect(
+    page.locator('.monaco-editor').first(),
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  if (options?.selectCluster) {
+    await selectFormCluster(
+      page,
+      options.clusterName ?? getClusterName(),
+    );
+  }
+
+  await fillYamlEditor(page, yaml);
+
+  const validate = page.getByRole(
+    'button',
+    {
+      name: 'YAML 유효성 검사',
+      exact: true,
+    },
+  );
+
+  await expect(validate).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await validate.click();
+
+  await expect(
+    page.getByText(
+      /The requested YAML can be created|생성할 수 있습니다/,
+    ),
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const footerCreate = page
+    .locator('.footer-group')
+    .getByRole('button', {
+      name: '생성',
+      exact: true,
+    });
+
+  await expect(footerCreate).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await footerCreate.click();
+
+  const confirmDialog = page
+    .getByRole('dialog')
+    .filter({
+      hasText: '알림',
+    })
+    .last();
+
+  await expect(confirmDialog).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const confirmCreate = confirmDialog.getByRole(
+    'button',
+    {
+      name: '확인',
+      exact: true,
+    },
+  );
+
+  await expect(confirmCreate).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await confirmCreate.click();
+
+  await expect(confirmDialog).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+
+  if (options?.createTitle) {
+    await expect(
+      page.getByText(options.createTitle, {
+        exact: true,
+      }).last(),
+    ).toBeHidden({
+      timeout: UI_TIMEOUT,
+    });
   }
 }

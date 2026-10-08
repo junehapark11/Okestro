@@ -2,17 +2,17 @@ import {
   test,
 } from '../../../common/fixtures';
 
+import { openCatalogScreen } from '../viola-common/yaml/create-from-yaml';
+
 import { ensureViolaCluster } from '../viola-common/utils';
 
 import {
   captureStep,
-  openMenuGroup,
   runStep,
 } from '../../../common/utils/actions';
 
 import {
   selectDashboardClusterOrScroll,
-  selectDashboardNamespace,
 } from '../viola-common/s4-s5';
 
 test.use({
@@ -28,7 +28,7 @@ test(
     await runStep(
       'INT-VLA-090 | 대시보드 확인',
       async () => {
-        await openMenuGroup( page, '대시보드', );
+        await openCatalogScreen(page, 'Dashboard');
         await selectDashboardClusterOrScroll( page, '멀티클러스터 대시보드',);
 
         await page.waitForTimeout(20_000);  //그래프 로딩을 위한 20초 대기

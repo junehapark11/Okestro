@@ -1,0 +1,17 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $JOB_FAIL_NAME
+  namespace: $NAMESPACE
+spec:
+  template:
+    metadata:
+      name: $JOB_FAIL_NAME
+    spec:
+      containers:
+        - name: $CONTAINER_NAME
+          image: $IMAGE
+          command:
+            - "-c"
+            - echo Hello from the job-fail
+      restartPolicy: Never

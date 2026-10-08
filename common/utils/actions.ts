@@ -632,8 +632,34 @@ export async function runStep(
         ? error.message
         : String(error);
 
+    const failedStep = parseStepTitle(title);
+    const firstLine = reason
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean) ?? '원인을 확인하지 못했습니다';
+    let failedReason = firstLine;
+
+    if (/Target page, context or browser has been closed/i.test(reason)) {
+      failedReason = '브라우저 또는 페이지가 종료되었습니다';
+    } else if (/toHaveCount\(expected\) failed/i.test(reason)) {
+      failedReason = '기대한 리소스 개수와 일치하지 않습니다';
+    } else if (
+      /toBeVisible\(\) failed/i.test(reason)
+      || /element\(s\) not found/i.test(reason)
+    ) {
+      failedReason = '화면 요소를 찾지 못했습니다';
+    }
+
+    if (failedReason.length > 160) {
+      failedReason = `${failedReason.slice(0, 157)}...`;
+    }
+
+    console.log(
+      `FAILED_STEP\t${failedStep.tcId}\t${failedStep.tcName}\t${failedReason}`,
+    );
+
     recordScenarioStep(testInfo, {
-      ...parseStepTitle(title),
+      ...failedStep,
       result: 'fail',
       error: reason,
     });

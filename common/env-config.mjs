@@ -36,6 +36,7 @@ export function createEnvironmentManager(rootDir) {
     'TEST_VOLUME_TYPE_MODE',
     'TEST_VOLUME_TYPE_ID',
   ]);
+  const harborImageSuffix = '/library/nginx-golden:v1.2';
   const keepEnvConfigLabel = '기존 설정 유지';
   const continueTestConfigLabel = '현재 설정으로 테스트 계속';
   const verificationEnvConfigLabel = '검증 환경 설정';
@@ -72,6 +73,18 @@ export function createEnvironmentManager(rootDir) {
       name => name.toLowerCase() === 'contrabass',
     );
   }
+
+  function isViolaSection(sectionNames) {
+    return sectionNames.some(
+      name => name.toLowerCase() === 'viola',
+    );
+  }
+
+  const violaBackupEnvKeys = [
+    'BACKUP_REPO_URL',
+    'BACKUP_REPO_ID',
+    'BACKUP_REPO_PW',
+  ];
 
   async function ensureEnvFile() {
     if (!existsSync(playwrightConfigPath)) {
@@ -285,6 +298,23 @@ export function createEnvironmentManager(rootDir) {
     }
   }
 
+  function harborImageValue(value) {
+    const withoutScheme = String(value)
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/^https?:\/\//i, '');
+
+    if (!withoutScheme) {
+      return '';
+    }
+
+    if (withoutScheme.toLowerCase().endsWith(harborImageSuffix)) {
+      return withoutScheme;
+    }
+
+    return `${withoutScheme}${harborImageSuffix}`;
+  }
+
   function formatEnvValue(value) {
     if (/[\s#"']/.test(value) || value === '') {
       return `"${value
@@ -410,6 +440,10 @@ export function createEnvironmentManager(rootDir) {
     values,
     promptLabel,
     redraw,
+    {
+      indexOffset = 0,
+      total,
+    } = {},
   ) {
     const entries = Object.entries(values);
 
@@ -441,8 +475,8 @@ export function createEnvironmentManager(rootDir) {
         quitAction: '취소',
       });
       printEnvPromptItem({
-        index: index + 1,
-        total: entries.length,
+        index: indexOffset + index + 1,
+        total: total ?? entries.length,
         key,
         value,
       });
@@ -453,7 +487,7 @@ export function createEnvironmentManager(rootDir) {
       const command = answer.toLowerCase();
 
       if (command === 'q') {
-        return BACK;
+        return QUIT;
       }
 
       if (command === 'b') {
@@ -482,6 +516,25 @@ export function createEnvironmentManager(rootDir) {
         : key === 'TEST_LIVE_BLOCK_MIGRATION'
           ? command
           : answer;
+
+      if (key === 'HARBOR_URL' && answer !== '') {
+        const harborImage = harborImageValue(answer);
+
+        if (!harborImage) {
+          stdout.write(
+            `\n${color.red}❌ HARBOR_URL에 Harbor 주소를 입력해주세요.${color.reset}\n`,
+          );
+          stdout.write(
+            `   예: 306tst.harbor.bf.okestro.cloud\n\n`,
+          );
+          await input.question('계속하려면 Enter를 누르세요...');
+          continue;
+        }
+
+        updates[key] = harborImage;
+        index += 1;
+        continue;
+      }
 
       if (
         key === 'BACKUP_REPO_URL'
@@ -515,6 +568,7 @@ export function createEnvironmentManager(rootDir) {
     configureFromApi,
   ) {
     let showSelectionMenu = false;
+    let emptyConfigNotice = '';
 
     while (true) {
       let env = loadEnvSections(envPath);
@@ -524,10 +578,12 @@ export function createEnvironmentManager(rootDir) {
         ...collectSectionValues(env.sections, sectionNames),
       };
 
-      const keepLabel = configureFromApi
+      const contrabassApiMenu = Boolean(configureFromApi)
+        && isContrabassSection(sectionNames);
+      const keepLabel = contrabassApiMenu
         ? continueTestConfigLabel
         : keepEnvConfigLabel;
-      const actions = configureFromApi
+      const actions = contrabassApiMenu
         ? [
           verificationEnvConfigLabel,
           testEnvConfigLabel,
@@ -542,21 +598,26 @@ export function createEnvironmentManager(rootDir) {
         sectionValues,
         templateDefaults,
       );
+
+      if (hasConfig) {
+        emptyConfigNotice = '';
+      }
+
       let action;
 
-      if (hasConfig || configureFromApi || showSelectionMenu) {
+      if (hasConfig || contrabassApiMenu || showSelectionMenu) {
         action = await select(
           input,
           actions,
           {
             ...selectOptions,
-            menuGuide: configureFromApi
+            menuGuide: contrabassApiMenu
               ? printContrabassEnvSetupGuide
               : undefined,
-            spacerAfterIndexes: configureFromApi
+            spacerAfterIndexes: contrabassApiMenu
               ? [1]
               : [],
-            spacerBeforeBackLabel: Boolean(configureFromApi),
+            spacerBeforeBackLabel: Boolean(contrabassApiMenu),
             redraw: () => {
               redraw?.();
               displayEnvSection(
@@ -565,6 +626,12 @@ export function createEnvironmentManager(rootDir) {
                 new Set(),
                 sectionNames,
               );
+
+              if (emptyConfigNotice) {
+                stdout.write(
+                  `\n${color.red}❌ ${emptyConfigNotice}${color.reset}\n`,
+                );
+              }
             },
           },
         );
@@ -585,17 +652,10 @@ export function createEnvironmentManager(rootDir) {
 
       if (action === keepLabel) {
         if (!hasConfig) {
-          redraw?.();
-          displayEnvSection(
-            contextLabel,
-            sectionValues,
-            new Set(),
-            sectionNames,
-          );
-          stdout.write(
-            `\n${color.red}❌ 설정된 환경변수가 없습니다. 검증 환경 설정 또는 테스트 환경 설정을 진행해 주세요.${color.reset}\n\n`,
-          );
-          await input.question('계속하려면 Enter를 누르세요...');
+          emptyConfigNotice = isContrabassSection(sectionNames)
+            ? '설정된 환경변수가 없습니다. 검증 환경 설정 또는 테스트 환경 설정을 진행해 주세요.'
+            : '설정된 환경변수가 없습니다. 새로운 설정 적용을 진행해 주세요.';
+          showSelectionMenu = true;
           continue;
         }
 
@@ -684,6 +744,83 @@ export function createEnvironmentManager(rootDir) {
               );
             },
           );
+        }
+      } else if (
+        isViolaSection(sectionNames)
+        && action === '새로운 설정 적용'
+        && configureFromApi
+      ) {
+        const backupValues = Object.fromEntries(
+          violaBackupEnvKeys.map(key => [
+            key,
+            sectionValues[key] ?? '',
+          ]),
+        );
+        const promptBackup = async apiUpdates => {
+          const apiChanged = new Set(
+            Object.keys(apiUpdates).filter(
+              name => apiUpdates[name] !== sectionValues[name],
+            ),
+          );
+          const backupUpdates = await promptEnvUpdates(
+            input,
+            backupValues,
+            promptLabel,
+            (currentValues, changedKeys) => {
+              redraw?.();
+              displayEnvSection(
+                contextLabel,
+                {
+                  ...sectionValues,
+                  ...apiUpdates,
+                  ...currentValues,
+                },
+                new Set([
+                  ...apiChanged,
+                  ...changedKeys,
+                ]),
+                sectionNames,
+              );
+            },
+            {
+              indexOffset: Object.keys(apiUpdates).length,
+              total: Object.keys(apiUpdates).length + violaBackupEnvKeys.length,
+            },
+          );
+
+          if (backupUpdates === QUIT || backupUpdates === BACK) {
+            return backupUpdates;
+          }
+
+          return {
+            ...apiUpdates,
+            ...backupUpdates,
+          };
+        };
+
+        try {
+          updates = await configureFromApi(
+            input,
+            {
+              values: {
+                ...env.values,
+                ...sectionValues,
+              },
+            },
+            displayEnvState,
+            {
+              total: 4 + violaBackupEnvKeys.length,
+              onComplete: promptBackup,
+            },
+          );
+        } catch (error) {
+          redraw?.();
+          stdout.write(
+            `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
+          );
+          await input.question('계속하려면 Enter를 누르세요...');
+          showSelectionMenu = true;
+          continue;
         }
       } else {
         const valuesToPrompt = (

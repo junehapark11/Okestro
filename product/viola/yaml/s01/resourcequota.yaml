@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: $RESOURCEQUOTA_NAME
+  namespace: $NAMESPACE
+spec:
+  hard:
+    pods: "$POD_LIMIT"

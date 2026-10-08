@@ -84,6 +84,10 @@ function extractViolaLogSlug(
     return 'ALL';
   }
 
+  if (scenario === '리소스 삭제') {
+    return 'DELETE';
+  }
+
   return sanitizeLogFileSlug(scenario);
 }
 
@@ -159,11 +163,14 @@ export function buildLogHeader(
 function createSessionWriter(
   stream,
 ) {
-  const writeChunk = (
-    chunk,
-    isError = false,
+  const failedSteps = [];
+  let pendingOutput = '';
+  let pendingError = '';
+
+  const writeText = (
+    text,
+    isError,
   ) => {
-    const text = chunk.toString();
     stream.write(stripAnsi(text));
 
     if (isError) {
@@ -174,13 +181,73 @@ function createSessionWriter(
     stdout.write(text);
   };
 
+  const takeLine = (
+    lineText,
+    isError,
+  ) => {
+    const plain = stripAnsi(lineText);
+
+    if (plain.startsWith('FAILED_STEP\t')) {
+      const [
+        ,
+        tcId = '',
+        tcName = '',
+        ...errorParts
+      ] = plain.split('\t');
+
+      failedSteps.push({
+        tcId,
+        tcName,
+        error: errorParts.join('\t'),
+      });
+      return;
+    }
+
+    writeText(`${lineText}\n`, isError);
+  };
+
+  const writeChunk = (
+    chunk,
+    isError = false,
+  ) => {
+    const pending = isError
+      ? pendingError
+      : pendingOutput;
+    const lines = `${pending}${chunk.toString()}`.split(/\r?\n/);
+    const rest = lines.pop() ?? '';
+
+    if (isError) {
+      pendingError = rest;
+    } else {
+      pendingOutput = rest;
+    }
+
+    for (const lineText of lines) {
+      takeLine(lineText, isError);
+    }
+  };
+
   const writeLine = (lineText) => {
     writeChunk(`${lineText}\n`);
+  };
+
+  const flush = () => {
+    if (pendingOutput) {
+      takeLine(pendingOutput, false);
+      pendingOutput = '';
+    }
+
+    if (pendingError) {
+      takeLine(pendingError, true);
+      pendingError = '';
+    }
   };
 
   return {
     writeChunk,
     writeLine,
+    flush,
+    failedSteps,
   };
 }
 
@@ -218,6 +285,8 @@ export async function init_log({
   const {
     writeChunk,
     writeLine,
+    flush,
+    failedSteps,
   } = createSessionWriter(stream);
 
   const close = () => new Promise((resolveClose, reject) => {
@@ -231,6 +300,8 @@ export async function init_log({
     filePath,
     writeChunk,
     writeLine,
+    flush,
+    failedSteps,
     close,
   };
 }
@@ -276,6 +347,7 @@ export function writeRunResult(
     failureMessage = '시나리오 수행 실패',
   } = {},
 ) {
+  session.flush?.();
   session.writeLine('');
 
   if (passed) {
@@ -288,6 +360,12 @@ export function writeRunResult(
   session.writeLine(
     `${color.red}${failureMessage}${color.reset}`,
   );
+
+  for (const step of session.failedSteps ?? []) {
+    session.writeLine(
+      `${step.tcId || '단계 ID 없음'} | ${step.error}`,
+    );
+  }
 }
 
 export function violaScenarioFromTestFile(
@@ -297,6 +375,10 @@ export function violaScenarioFromTestFile(
     '\\',
     '/',
   );
+  if (normalized.includes('/product/viola/viola-common/delete/')) {
+    return '리소스 삭제';
+  }
+
   const match = normalized.match(
     /\/product\/viola\/([^/]+)\//,
   );

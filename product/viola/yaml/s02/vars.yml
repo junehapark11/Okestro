@@ -1,0 +1,17 @@
+# 이름 형식: bqa-s2-{resource_type}-yymmddhhmmss
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+CRONJOB_NAME: bqa-s2-cronjob-$RUN_STAMP
+CRON_SCHEDULE: "*/3 * * * *"
+JOB_SUCCESS_NAME: bqa-s2-job-success-$RUN_STAMP
+JOB_FAIL_NAME: bqa-s2-job-fail-$RUN_STAMP
+DAEMONSET_NAME: bqa-s2-daemonset-$RUN_STAMP
+PV1_NAME: bqa-s2-pv1-$RUN_STAMP
+PV2_NAME: bqa-s2-pv2-$RUN_STAMP
+STATEFULSET_NAME: bqa-s2-statefulset-$RUN_STAMP
+STORAGE_SIZE: 20Gi
+HOST_PATH: /tmp/senario
+MOUNT_PATH: /usr/share/senario
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL

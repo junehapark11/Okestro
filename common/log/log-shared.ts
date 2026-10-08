@@ -63,6 +63,10 @@ function extractViolaLogSlug(
     return 'ALL';
   }
 
+  if (scenario === '리소스 삭제') {
+    return 'DELETE';
+  }
+
   return sanitizeLogFileSlug(scenario);
 }
 
@@ -137,6 +141,10 @@ export function violaScenarioFromTestFile(
     '\\',
     '/',
   );
+  if (normalized.includes('/product/viola/viola-common/delete/')) {
+    return '리소스 삭제';
+  }
+
   const match = normalized.match(
     /\/product\/viola\/([^/]+)\//,
   );

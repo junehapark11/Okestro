@@ -1,0 +1,184 @@
+# kind별 화면 이동. createTitle이 있는 항목만 고급 모드 생성을 실행합니다.
+# item이 없으면 menu만 엽니다.
+
+Dashboard:
+  menu:
+    - 대시보드
+
+ClusterSetting:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 클러스터 설정
+
+Namespace:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 네임스페이스 관리
+
+ResourceQuota:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 리소스 쿼터 설정
+  createTitle: 리소스 쿼터 생성
+  selectCluster: true
+
+ConfigMap:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 구성 관리
+  tab: 컨피그맵
+
+Secret:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 구성 관리
+  tab: 시크릿
+
+PersistentVolume:
+  menu:
+    - 워크플로우
+    - 스토리지
+  item: 볼륨 관리
+  tab: 퍼시스턴트 볼륨
+
+PersistentVolumeClaim:
+  menu:
+    - 워크플로우
+    - 스토리지
+  item: 볼륨 관리
+  tab: 퍼시스턴트 볼륨 클레임
+
+ServiceAccount:
+  menu:
+    - 기본 설정
+    - 보안 및 권한 관리
+  item: 서비스 어카운트 관리
+  directYaml: true
+
+Role:
+  menu:
+    - 기본 설정
+    - 보안 및 권한 관리
+  item: 롤 관리
+  directYaml: true
+
+RoleBinding:
+  menu:
+    - 기본 설정
+    - 보안 및 권한 관리
+  item: 롤 관리
+  tab: 롤 바인딩
+  directYaml: true
+
+ClusterRole:
+  menu:
+    - 기본 설정
+    - 보안 및 권한 관리
+  item: 클러스터 롤 관리
+  directYaml: true
+
+ClusterRoleBinding:
+  menu:
+    - 기본 설정
+    - 보안 및 권한 관리
+  item: 클러스터 롤 관리
+  tab: 클러스터 롤 바인딩
+  directYaml: true
+
+NetworkPolicy:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 네트워크 폴리시
+  directYaml: true
+
+Gateway:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 서비스 메시
+  directYaml: true
+
+VirtualService:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 서비스 메시
+  tab: 가상 서비스
+  directYaml: true
+
+DestinationRule:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 서비스 메시
+  tab: 트래픽 정책
+  directYaml: true
+
+Deployment:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 컨테이너 관리
+  tab: 디플로이먼트
+
+CronJob:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 작업 관리
+  tab: Cron 작업
+
+Job:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 작업 관리
+  tab: 작업
+
+DaemonSet:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 컨테이너 관리
+  tab: 데몬셋
+
+StatefulSet:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 컨테이너 관리
+  tab: 스테이트풀셋
+
+Pod:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 컨테이너 관리
+  tab: 파드
+
+BackupSchedule:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 백업
+  radio: 스케줄
+
+BackupFile:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 백업
+  radio: 백업 파일
+
+BackupRestoreHistory:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 백업
+  radio: 복원 이력

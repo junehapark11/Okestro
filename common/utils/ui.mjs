@@ -59,6 +59,7 @@ export function printSelectMenu(
     menuGuide,
     spacerAfterIndexes = [],
     spacerBeforeBackLabel = false,
+    indent = '',
   } = {},
 ) {
   if (showDivider) {
@@ -75,7 +76,7 @@ export function printSelectMenu(
 
   choices.forEach((choice, index) => {
     const label = formatChoice ? formatChoice(choice) : choice;
-    stdout.write(`[${index + 1}] ${label}\n`);
+    stdout.write(`${indent}[${index + 1}] ${label}\n`);
 
     if (spacerAfterIndexes.includes(index)) {
       stdout.write('\n');
@@ -85,6 +86,9 @@ export function printSelectMenu(
   if (letterChoices.length > 0) {
     stdout.write('\n');
     for (const item of letterChoices) {
+      if (item.spacerBefore) {
+        stdout.write('\n');
+      }
       stdout.write(`[${item.key}] ${item.label}\n`);
     }
   }
@@ -113,19 +117,18 @@ export function printEnvPromptGuide(
     quitAction = '스크립트 종료',
   } = {},
 ) {
+  const hints = [
+    ['Enter', '현재값 유지'],
+    ['입력', '새 값 변경'],
+    ['b', '이전 항목으로'],
+    ['q', quitAction],
+  ];
+  const hintLine = hints.map(([key, label]) => (
+    `${color.yellow}[${key}]${color.reset}: ${label}`
+  )).join('  ·  ');
+
   stdout.write(`\n${line.thin}\n\n`);
-  stdout.write(
-    `   💡 ${color.yellow}[Enter]${color.reset}: 현재값 유지\n`,
-  );
-  stdout.write(
-    `      ${color.yellow}[입력]${color.reset} : 새 값 변경\n`,
-  );
-  stdout.write(
-    `      ${color.yellow}[b]${color.reset}    : 이전 항목으로\n`,
-  );
-  stdout.write(
-    `      ${color.yellow}[q]${color.reset}    : ${quitAction}\n\n`,
-  );
+  stdout.write(`   💡 ${hintLine}\n\n`);
   stdout.write(
     `${color.green}>>>>${color.reset} ${promptLabel} 환경변수를 설정합니다\n`,
   );
@@ -136,6 +139,7 @@ export function printEnvPromptItem({
   total,
   key,
   value,
+  showHint = true,
 }) {
   stdout.write(
     `\n📄 ${color.cyan}[${index}/${total}] ${key}${color.reset}\n`,
@@ -149,6 +153,13 @@ export function printEnvPromptItem({
   if (key === 'BF_EMAIL_CODE') {
     stdout.write(
       `\n   ⏳${color.dim}이메일 확인 코드가 있으면 입력하고, 없으면 Enter로 건너뛰세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'HARBOR_URL') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}Harbor 주소만 입력하세요. 
+      \n     예: 306tst.harbor.bf.okestro.cloud${color.reset}\n`,
     );
   }
 

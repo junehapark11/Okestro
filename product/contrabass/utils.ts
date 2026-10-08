@@ -1024,16 +1024,8 @@ export async function createImageUpload(
   }
 }
 
-function navigatorShowsProject(headerText: string, projectName: string): boolean {
-  const header = headerText.replace(/\s+/g, ' ').trim();
-  return header === projectName
-    || header.endsWith(`/ ${projectName}`)
-    || header.endsWith(` ${projectName}`);
-}
-
 export async function switchProject(page: Page, projectName: string): Promise<void> {
-  const navigator = page.locator('.btn-navigator').first();
-  const current = navigator.locator('.name-sub').first();
+  const current = page.locator('.btn-navigator .name-sub').first();
   if (
     !new URL(page.url()).pathname.startsWith('/contrabass/')
     || !await current.isVisible().catch(() => false)
@@ -1041,33 +1033,19 @@ export async function switchProject(page: Page, projectName: string): Promise<vo
     await page.goto('/contrabass/dashboard', { waitUntil: 'domcontentloaded' });
   }
   await waitForContrabassReady(page);
-  const headerText = await navigator.innerText().catch(() => '');
-  const subText = await current.innerText().catch(() => '');
-  if (subText.trim() === projectName || navigatorShowsProject(headerText, projectName)) {
+  if ((await current.innerText()).trim() === projectName) {
     return;
   }
 
-  await navigator.click();
+  await page.locator('.btn-navigator').first().click();
   const popover = page.locator('.ant-popover.navigator-wrap').first();
   await expect(popover).toBeVisible();
-  const projectPane = popover.locator('div').filter({
-    has: popover.getByText('프로젝트 선택', { exact: true }),
-  }).last();
-  const search = projectPane.locator('input').last();
-  if (await search.isVisible().catch(() => false)) {
-    await search.fill(projectName);
-  }
-
-  const projectLabel = popover.getByText(projectName, { exact: true }).last();
-  await expect(projectLabel).toBeVisible({ timeout: 20_000 });
-  const row = projectLabel.locator('xpath=ancestor::*[.//input[@type="checkbox"]][1]');
-  const checkbox = row.locator('input[type="checkbox"]').first();
-  if (await checkbox.count() && !await checkbox.isChecked()) {
-    await projectLabel.click();
-  } else if (!await checkbox.count()) {
-    await projectLabel.click();
-  }
-  await popover.getByRole('button', { name: /^확인$|^Confirm$/ }).first().click();
+  const search = popover.locator('input').first();
+  await search.fill(projectName);
+  const projectButton = popover.getByRole('button', { name: projectName, exact: true });
+  await expect(projectButton).toBeVisible({ timeout: 20_000 });
+  await projectButton.click();
+  await popover.locator('button').filter({ hasText: /확인|Confirm/ }).first().click();
   await expect(popover).toBeHidden({ timeout: 20_000 });
   await waitForContrabassReady(page, projectName);
 }

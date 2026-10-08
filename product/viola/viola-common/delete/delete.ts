@@ -1,0 +1,725 @@
+import {
+  expect,
+  type Locator,
+  type Page,
+} from '@playwright/test';
+
+import {
+  UI_TIMEOUT,
+  clickMenuItem,
+  clickTab,
+  globToRegExp,
+  openMenuGroup,
+  reloadPage,
+  runStep,
+  searchByKeyword,
+} from '../../../../common/utils/actions';
+
+import {
+  confirmDeleteSelection,
+  getClusterName,
+  getNamespace,
+} from '../utils';
+
+type DeleteScreen = {
+  menu: string[];
+  item: string;
+  tab?: string;
+  radio?: string;
+  scope?: 'cluster';
+  waitBeforeMs?: number;
+  status?: string;
+  deleteBy?: 'rowMenu';
+  matchBy?: 'text';
+};
+
+/*
+ *지우는 순서와 삭제 조건
+ */
+const deleteScreens: DeleteScreen[] = [
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '오토스케일러',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '오토스케일러',
+    tab: 'VPA',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '구성 관리',
+    tab: '컨피그맵',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '구성 관리',
+    tab: '시크릿',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '작업 관리',
+    tab: 'Cron 작업',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '작업 관리',
+    tab: '작업',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '디플로이먼트',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '데몬셋',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '스테이트풀셋',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '파드',
+    waitBeforeMs: 5_000,
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '서비스 메시',
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '서비스 메시',
+    tab: '가상 서비스',
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '서비스 메시',
+    tab: '트래픽 정책',
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '서비스',
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '인그레스',
+  },
+  {
+    menu: ['워크플로우', '네트워크'],
+    item: '네트워크 폴리시',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '롤 관리',
+    tab: '롤 바인딩',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '클러스터 롤 관리',
+    tab: '클러스터 롤 바인딩',
+    scope: 'cluster',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '롤 관리',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '클러스터 롤 관리',
+    scope: 'cluster',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '서비스 어카운트 관리',
+  },
+  {
+    menu: ['기본 설정', '클러스터 관리'],
+    item: '백업',
+  },
+  {
+    menu: ['기본 설정', '클러스터 관리'],
+    item: '백업',
+    radio: '스케줄',
+    scope: 'cluster',
+    matchBy: 'text',
+  },
+  {
+    menu: ['기본 설정', '클러스터 관리'],
+    item: '리소스 쿼터 설정',
+  },
+  {
+    menu: ['기본 설정', '클러스터 관리'],
+    item: '임계치 설정',
+  },
+  {
+    menu: ['워크플로우', '스토리지'],
+    item: '볼륨 관리',
+    tab: '퍼시스턴트 볼륨 클레임',
+  },
+  {
+    menu: ['워크플로우', '스토리지'],
+    item: '볼륨 관리',
+    tab: '퍼시스턴트 볼륨',
+    scope: 'cluster',
+    waitBeforeMs: 30_000,
+    status: 'RELEASED',
+    deleteBy: 'rowMenu',
+  },
+];
+
+/*
+ * S01에서 만든 bqa-s1 리소스만 지웁니다.
+ * 디플로이먼트가 볼륨을 놓은 뒤에 PVC, PV를 지웁니다.
+ */
+const s01DeleteScreens: DeleteScreen[] = [
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '디플로이먼트',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '파드',
+    waitBeforeMs: 5_000,
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '롤 관리',
+    tab: '롤 바인딩',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '클러스터 롤 관리',
+    tab: '클러스터 롤 바인딩',
+    scope: 'cluster',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '롤 관리',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '클러스터 롤 관리',
+    scope: 'cluster',
+  },
+  {
+    menu: ['기본 설정', '보안 및 권한 관리'],
+    item: '서비스 어카운트 관리',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '구성 관리',
+    tab: '컨피그맵',
+  },
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '구성 관리',
+    tab: '시크릿',
+  },
+  {
+    menu: ['기본 설정', '클러스터 관리'],
+    item: '리소스 쿼터 설정',
+  },
+  {
+    menu: ['워크플로우', '스토리지'],
+    item: '볼륨 관리',
+    tab: '퍼시스턴트 볼륨 클레임',
+  },
+  {
+    menu: ['워크플로우', '스토리지'],
+    item: '볼륨 관리',
+    tab: '퍼시스턴트 볼륨',
+    scope: 'cluster',
+    waitBeforeMs: 30_000,
+    status: 'RELEASED',
+    deleteBy: 'rowMenu',
+  },
+];
+
+const resourceKinds: Record<string, string> = {
+  '오토스케일러': 'HPA',
+  'VPA': 'VPA',
+  '컨피그맵': 'ConfigMap',
+  '시크릿': 'Secret',
+  'Cron 작업': 'CronJob',
+  '작업': 'Job',
+  '디플로이먼트': 'Deployment',
+  '데몬셋': 'DaemonSet',
+  '스테이트풀셋': 'StatefulSet',
+  '파드': 'Pod',
+  '서비스 메시': 'Gateway',
+  '가상 서비스': 'VirtualService',
+  '트래픽 정책': 'DestinationRule',
+  '서비스': 'Service',
+  '인그레스': 'Ingress',
+  '네트워크 폴리시': 'NetworkPolicy',
+  '롤 바인딩': 'RoleBinding',
+  '클러스터 롤 바인딩': 'ClusterRoleBinding',
+  '롤 관리': 'Role',
+  '클러스터 롤 관리': 'ClusterRole',
+  '서비스 어카운트 관리': 'ServiceAccount',
+  '백업': 'Backup',
+  '스케줄': 'BackupSchedule',
+  '리소스 쿼터 설정': 'ResourceQuota',
+  '임계치 설정': 'Threshold',
+  '퍼시스턴트 볼륨 클레임': 'PersistentVolumeClaim',
+  '퍼시스턴트 볼륨': 'PersistentVolume',
+};
+
+function resourceKind(screen: DeleteScreen) {
+  const key = screen.radio ?? screen.tab ?? screen.item;
+
+  return resourceKinds[key] ?? key;
+}
+
+function logDeleteResult(
+  kind: string,
+  resourceName: string,
+  error?: unknown,
+) {
+  if (!error) {
+    console.log(`[${kind}] ${resourceName} 삭제 완료`);
+    return;
+  }
+
+  const reason = error instanceof Error
+    ? error.message
+    : String(error);
+
+  console.log(`[${kind}] ${resourceName} 삭제 실패`);
+  console.log(`- 실패사유 : ${reason}`);
+}
+
+async function resourceNameOf(
+  row: Locator,
+  name: RegExp,
+) {
+  const button = row.getByRole('button', { name }).first();
+
+  if (await button.count() > 0) {
+    return (await button.innerText()).trim();
+  }
+
+  const line = (await row.innerText())
+    .split('\n')
+    .map(text => text.trim())
+    .find(text => name.test(text));
+
+  return line ?? '';
+}
+
+function resourceRows(
+  page: Page,
+  name: RegExp,
+  namespace: string,
+  clusterName: string,
+  scope?: 'cluster',
+  status?: string,
+  matchBy?: 'text',
+) {
+  let rows = page
+    .locator('tbody.ant-table-tbody tr.ant-table-row')
+    .filter({
+      visible: true,
+    })
+    .filter({
+      has: page.locator('td').getByText(clusterName, {
+        exact: true,
+      }),
+    });
+
+  if (scope !== 'cluster') {
+    rows = rows.filter({
+      has: page.locator('td').getByText(namespace, {
+        exact: true,
+      }),
+    });
+  }
+
+  if (status) {
+    rows = rows.filter({
+      has: page.locator('td').getByText(status, {
+        exact: true,
+      }),
+    });
+  }
+
+  if (matchBy === 'text') {
+    return rows.filter({
+      hasText: name,
+    });
+  }
+
+  return rows.filter({
+    has: page.getByRole('button', {
+      name,
+    }),
+  });
+}
+
+async function waitForTableSettled(page: Page) {
+  const spinning = page.locator('.ant-spin-spinning');
+
+  if (await spinning.count() > 0) {
+    await expect(spinning.first()).toBeHidden({
+      timeout: UI_TIMEOUT,
+    });
+  }
+}
+
+async function confirmRowDeleteDialog(page: Page) {
+  const dialog = page.getByRole('dialog').last();
+
+  await expect(dialog).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const confirmCheckbox = dialog
+    .locator('label.ant-checkbox-wrapper')
+    .filter({
+      hasText: '확인했습니다',
+    })
+    .first();
+
+  await expect(confirmCheckbox).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await confirmCheckbox.click();
+
+  const confirmDelete = dialog.getByRole('button', {
+    name: '삭제',
+    exact: true,
+  }).last();
+
+  await expect(confirmDelete).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await confirmDelete.click();
+  await expect(page.getByText('확인했습니다')).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+}
+
+async function deleteRowsByMenu(
+  page: Page,
+  name: RegExp,
+  namespace: string,
+  clusterName: string,
+  kind: string,
+  scope?: 'cluster',
+  status?: string,
+  matchBy?: 'text',
+) {
+  let deleted = 0;
+
+  while (true) {
+    const row = resourceRows(
+      page,
+      name,
+      namespace,
+      clusterName,
+      scope,
+      status,
+      matchBy,
+    ).first();
+
+    if (await row.count() === 0) {
+      return deleted;
+    }
+
+    if (deleted >= 30) {
+      throw new Error(
+        `RELEASED 상태 PV를 ${deleted}개 삭제했지만 같은 조건의 행이 계속 남아 있습니다`,
+      );
+    }
+
+    const resourceName = await resourceNameOf(row, name);
+
+    try {
+      const trigger = row
+        .locator('td')
+        .last()
+        .locator('button, .ant-dropdown-trigger')
+        .first();
+
+      await expect(trigger).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+      await trigger.click();
+
+      const dropdown = page
+        .locator('.ant-dropdown:not(.ant-dropdown-hidden)')
+        .last();
+      const menuDelete = dropdown.getByText('삭제', {
+        exact: true,
+      });
+
+      await expect(menuDelete).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+      await menuDelete.click();
+      await confirmRowDeleteDialog(page);
+      await waitForTableSettled(page);
+      logDeleteResult(kind, resourceName);
+    } catch (error) {
+      logDeleteResult(kind, resourceName, error);
+      throw error;
+    }
+
+    deleted += 1;
+  }
+}
+
+async function deleteCurrentPage(
+  page: Page,
+  name: RegExp,
+  namespace: string,
+  clusterName: string,
+  kind: string,
+  scope?: 'cluster',
+  status?: string,
+  deleteBy?: 'rowMenu',
+  matchBy?: 'text',
+) {
+  if (deleteBy === 'rowMenu') {
+    return deleteRowsByMenu(
+      page,
+      name,
+      namespace,
+      clusterName,
+      kind,
+      scope,
+      status,
+      matchBy,
+    );
+  }
+
+  const rows = resourceRows(
+    page,
+    name,
+    namespace,
+    clusterName,
+    scope,
+    status,
+    matchBy,
+  );
+  const count = await rows.count();
+
+  if (count === 0) {
+    return 0;
+  }
+
+  const resourceNames: string[] = [];
+
+  for (let index = 0; index < count; index += 1) {
+    resourceNames.push(
+      await resourceNameOf(rows.nth(index), name),
+    );
+  }
+
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const checkbox = rows
+        .nth(index)
+        .locator('td.ant-table-selection-column label.ant-checkbox-wrapper');
+
+      await expect(checkbox).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+      await checkbox.click();
+    }
+
+    await confirmDeleteSelection(page);
+    await expect(page.getByText('확인했습니다')).toBeHidden({
+      timeout: UI_TIMEOUT,
+    });
+  } catch (error) {
+    for (const resourceName of resourceNames) {
+      logDeleteResult(kind, resourceName, error);
+    }
+    throw error;
+  }
+
+  for (const resourceName of resourceNames) {
+    logDeleteResult(kind, resourceName);
+  }
+
+  return count;
+}
+
+async function openDeleteScreen(
+  page: Page,
+  screen: DeleteScreen,
+) {
+  for (const group of screen.menu) {
+    await openMenuGroup(page, group);
+  }
+
+  await clickMenuItem(page, screen.item);
+
+  if (screen.tab) {
+    await clickTab(page, screen.tab);
+  }
+
+  if (screen.radio) {
+    const radio = page
+      .getByRole('radio', {
+        name: screen.radio,
+        exact: true,
+      })
+      .first()
+      .locator('xpath=ancestor::label[1]');
+
+    await expect(radio).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await radio.click();
+  }
+}
+
+async function deleteScreenResources(
+  page: Page,
+  screen: DeleteScreen,
+  prefix: string,
+  namespace: string,
+  clusterName: string,
+) {
+  await openDeleteScreen(page, screen);
+
+  if (screen.waitBeforeMs) {
+    await page.waitForTimeout(screen.waitBeforeMs);
+  }
+
+  const name = globToRegExp(`${prefix}*`);
+
+  for (let round = 0; round < 15; round += 1) {
+    await searchByKeyword(page, prefix);
+    await waitForTableSettled(page);
+
+    const deleted = await deleteCurrentPage(
+      page,
+      name,
+      namespace,
+      clusterName,
+      resourceKind(screen),
+      screen.scope,
+      screen.status,
+      screen.deleteBy,
+      screen.matchBy,
+    );
+
+    if (deleted === 0) {
+      if (screen.radio === '스케줄') {
+        const leftover = page
+          .locator('tbody.ant-table-tbody tr.ant-table-row')
+          .filter({
+            visible: true,
+            hasText: prefix,
+          })
+          .filter({
+            has: page.locator('td').getByText(clusterName, {
+              exact: true,
+            }),
+          });
+
+        if (await leftover.count() > 0) {
+          throw new Error(
+            `백업 스케줄 화면에 "${prefix}" 행이 남아 있는데 삭제 확인까지 진행하지 않았습니다`,
+          );
+        }
+      }
+
+      return;
+    }
+
+    await page.waitForTimeout(5_000);
+    await reloadPage(page);
+    await openDeleteScreen(page, screen);
+  }
+
+  const scopeLabel = screen.scope === 'cluster'
+    ? `클러스터 "${clusterName}"`
+    : `클러스터 "${clusterName}", 네임스페이스 "${namespace}"`;
+
+  throw new Error(
+    `${screen.item}${screen.tab ? ` / ${screen.tab}` : ''}의 ${scopeLabel}에 "${prefix}" 리소스가 계속 남아 있습니다`,
+  );
+}
+
+/*
+ * bqa-s로 조회한 뒤 삭제하고, 새로고침 후 다시 조회해 남은 리소스가 없는지 확인합니다.
+ * 네임스페이스 리소스는 CLUSTER_NAME과 NAMESPACE를 함께 보고,
+ * PV와 클러스터 롤은 CLUSTER_NAME만 봅니다.
+ */
+export async function deleteBackupSchedule(
+  page: Page,
+  scheduleName: string,
+) {
+  const screen = deleteScreens.find((item) => item.radio === '스케줄');
+
+  if (!screen) {
+    throw new Error('백업 스케줄 삭제 화면 설정이 없습니다');
+  }
+
+  await deleteScreenResources(
+    page,
+    screen,
+    scheduleName,
+    getNamespace(),
+    getClusterName(),
+  );
+}
+
+export async function deleteS01Resources(page: Page) {
+  const prefix = 'bqa-s1';
+  const namespace = getNamespace();
+  const clusterName = getClusterName();
+
+  for (const screen of s01DeleteScreens) {
+    await deleteScreenResources(
+      page,
+      screen,
+      prefix,
+      namespace,
+      clusterName,
+    );
+  }
+}
+
+export async function deleteBqaResources(
+  page: Page,
+  options?: {
+    prefix?: string;
+  },
+) {
+  const prefix = options?.prefix ?? 'bqa-s';
+  const namespace = getNamespace();
+  const clusterName = getClusterName();
+
+  for (const [index, screen] of deleteScreens.entries()) {
+    const label = screen.tab
+      ? `${screen.item} / ${screen.tab}`
+      : screen.radio
+        ? `${screen.item} / ${screen.radio}`
+        : screen.item;
+
+    await runStep(
+      `DEL-${String(index + 1).padStart(2, '0')} | ${label}`,
+      async () => {
+        await deleteScreenResources(
+          page,
+          screen,
+          prefix,
+          namespace,
+          clusterName,
+        );
+      },
+    );
+  }
+}

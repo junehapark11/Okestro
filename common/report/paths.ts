@@ -10,12 +10,27 @@ function scenarioReportParts(
     '\\',
     '/',
   );
+  const violaDeleteMatch = normalized.match(
+    /^(.*)\/product\/viola\/viola-common\/delete\/delete\.spec\.ts$/,
+  );
   const contrabassMatch = normalized.match(
     /^(.*)\/product\/(contrabass)\/(create|delete)\/([^/]+)\/([^/]+)\.spec\.ts$/,
   );
   const match = normalized.match(
     /^(.*)\/product\/([^/]+)\/([^/]+)\//,
   );
+
+  if (violaDeleteMatch) {
+    return {
+      rootDir: normalize(violaDeleteMatch[1]),
+      product: 'viola',
+      scenario: '리소스 삭제',
+      reportParts: [
+        'viola',
+        '리소스 삭제',
+      ],
+    };
+  }
 
   if (contrabassMatch) {
     const scenario = contrabassMatch[5]
@@ -49,22 +64,31 @@ function scenarioReportParts(
 
 /*
  * 스펙 경로에서 시나리오 리포트 디렉터리를 만듭니다.
- * product/viola/s1/s1.spec.ts → report/viola/s1
+ * Viola는 report/viola/{시나리오}/yymmddhhmmss 폴더에 실행 결과를 모읍니다.
  */
 export function scenarioReportDir(
   testFile: string,
 ) {
   const {
     rootDir,
+    product,
     reportParts,
   } = scenarioReportParts(testFile);
+  const parts = product === 'viola'
+    ? [
+        ...reportParts,
+        violaRunStamp(testFile),
+      ]
+    : reportParts;
 
   return join(
     rootDir,
     'report',
-    ...reportParts,
+    ...parts,
   );
 }
+
+const violaRunStampByFile = new Map<string, string>();
 
 function reportTimestamp(
   date = new Date(),
@@ -79,20 +103,34 @@ function reportTimestamp(
   return `${year}${month}${day}${hour}${minute}${second}`;
 }
 
+function violaRunStamp(testFile: string) {
+  const cached = violaRunStampByFile.get(testFile);
+
+  if (cached) {
+    return cached;
+  }
+
+  const stamp = reportTimestamp();
+
+  violaRunStampByFile.set(testFile, stamp);
+
+  return stamp;
+}
+
 export function stepsXlsxPath(
   testFile: string,
   at = new Date(),
 ) {
   const {
-    rootDir,
-    reportParts,
+    product,
     scenario,
   } = scenarioReportParts(testFile);
+  const fileName = product === 'viola'
+    ? `${scenario}.xlsx`
+    : `${scenario}-${reportTimestamp(at)}.xlsx`;
 
   return join(
-    rootDir,
-    'report',
-    ...reportParts,
-    `${scenario}-${reportTimestamp(at)}.xlsx`,
+    scenarioReportDir(testFile),
+    fileName,
   );
 }

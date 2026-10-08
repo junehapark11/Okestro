@@ -42,6 +42,9 @@ import {
 import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
+import {
+  configureViolaFromApi,
+} from './product/viola/viola-common/api-config.mjs';
 
 const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
@@ -101,6 +104,7 @@ function directoriesWithSpecs(directory) {
       const path = resolve(directory, name);
 
       return statSync(path).isDirectory()
+        && name !== 'viola-common'
         && containsSpec(path);
     })
     .sort();
@@ -195,6 +199,11 @@ try {
       const productLauncher = product === 'contrabass'
         ? contrabassLauncher
         : undefined;
+      const configureEnvironment = product === 'contrabass'
+        ? contrabassLauncher.configureEnvironment
+        : product === 'viola'
+          ? configureViolaFromApi
+          : undefined;
 
       while (true) {
         const productEnv = await environment.confirmEnvSection(
@@ -207,7 +216,7 @@ try {
               ?? '이전 단계로 돌아가기',
           },
           showTitle,
-          productLauncher?.configureEnvironment,
+          configureEnvironment,
         );
 
         if (productEnv === QUIT) {
@@ -344,6 +353,14 @@ try {
                   label: '전체 시나리오 실행',
                   value: '전체',
                 },
+                ...(product === 'viola'
+                  ? [{
+                    key: 'd',
+                    label: '리소스 삭제',
+                    value: '삭제',
+                    spacerBefore: true,
+                  }]
+                  : []),
               ],
               redraw: () => {
                 showTitle();
@@ -356,6 +373,7 @@ try {
 
           if (
             scenario !== '전체'
+            && scenario !== '삭제'
             && !containsSpec(resolve(productPath, scenario))
           ) {
             stdout.write(
@@ -365,15 +383,20 @@ try {
             continue;
           }
 
-          const target = scenario === '전체'
-            ? `product/${product}`
-            : `product/${product}/${scenario}`;
+          const isDelete = scenario === '삭제';
+          const target = isDelete
+            ? 'product/viola/viola-common/delete/delete.spec.ts'
+            : scenario === '전체'
+              ? `product/${product}`
+              : `product/${product}/${scenario}`;
 
           input.close();
 
           const logSession = await init_log({
             rootDir,
-            ...resolveViolaLogContext(scenario),
+            ...resolveViolaLogContext(
+              isDelete ? '리소스 삭제' : scenario,
+            ),
           });
 
           writeRunPreamble(
@@ -384,7 +407,12 @@ try {
           const exitCode = await runTests(
             target,
             env.values,
-            { logSession },
+            {
+              logSession,
+              args: scenario === '전체' && product === 'viola'
+                ? ['--grep-invert', '리소스 삭제']
+                : [],
+            },
           );
 
           writeRunResult(

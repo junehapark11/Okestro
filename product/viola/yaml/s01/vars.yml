@@ -1,0 +1,24 @@
+# 이름 형식: bqa-s1-{resource_type}-yymmddhhmmss
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+CONFIGMAP_NAME: bqa-s1-configmap-$RUN_STAMP
+SECRET_NAME: bqa-s1-secret-$RUN_STAMP
+PV_NAME: bqa-s1-pv-$RUN_STAMP
+PVC_NAME: bqa-s1-pvc-$RUN_STAMP
+STORAGE_SIZE: 20Gi
+HOST_PATH: /tmp/senario
+SERVICEACCOUNT_NAME: bqa-s1-sa-$RUN_STAMP
+ROLE_NAME: bqa-s1-role-$RUN_STAMP
+ROLEBINDING_NAME: bqa-s1-rolebinding-$RUN_STAMP
+CLUSTERROLE_NAME: bqa-s1-clusterrole-$RUN_STAMP
+CLUSTERROLEBINDING_NAME: bqa-s1-clusterrolebinding-$RUN_STAMP
+DEPLOYMENT_NAME: bqa-s1-deployment-$RUN_STAMP
+REPLICAS: "5"
+APP_LABEL: $DEPLOYMENT_NAME
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL
+MOUNT_PATH: /tmp/share/senario
+RESOURCEQUOTA_NAME: bqa-s1-quota-$RUN_STAMP
+SCHEDULE_NAME: bqa-s1-$RUN_STAMP
+POD_LIMIT: "4"
