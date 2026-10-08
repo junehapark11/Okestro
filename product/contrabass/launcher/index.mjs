@@ -111,6 +111,85 @@ async function selectIndividualScenario(
   }
 }
 
+const MIGRATION_TARGET_AUTO_LABEL = 'CPU·메모리 사용량이 가장 낮은 호스트로 자동 이동';
+
+/** 생성 전체, 02_nova 전체, INT-CON-045 개별 실행에 다중 마이그레이션(045)이 포함된다. */
+function includesMultiMigration(targets) {
+  return targets.some(target => (
+    target === 'product/contrabass/create'
+    || target === 'product/contrabass/create/02_nova'
+    || /\/02_nova\/\d+_INT_CON_045\.spec\.ts$/.test(target)
+  ));
+}
+
+/**
+ * INT-CON-045 다중 마이그레이션의 이동 호스트를 고른다.
+ * API로 조회한 사용 가능한 컴퓨트 호스트 중 하나를 고르거나, 자동(사용량 최저)을 고른다.
+ * 결과는 PW_MIGRATION_TARGET_HOST로 전달하며, 비어 있으면 045가 사용량이 가장 낮은 호스트를 고른다.
+ */
+async function askMigrationTargetHost(input, showTitle, envValues) {
+  showTitle();
+  stdout.write('\n▶ INT-CON-045 다중 마이그레이션 이동 호스트 선택\n');
+  stdout.write('\n 🔑 컴퓨트 호스트 목록을 조회합니다...\n');
+
+  let hosts = [];
+  try {
+    const { listContrabassComputeHosts } = await import('./api-config.mjs');
+    hosts = await listContrabassComputeHosts(envValues);
+  } catch (error) {
+    stdout.write(
+      `\n${color.yellow}ℹ️ 호스트 목록을 조회하지 못해 자동 선택만 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
+    );
+    await input.question('계속하려면 Enter를 누르세요...');
+  }
+
+  const choice = await select(
+    input,
+    [MIGRATION_TARGET_AUTO_LABEL, ...hosts],
+    {
+      showDivider: false,
+      backLabel: '이전 메뉴로 돌아가기',
+      backPosition: 'top',
+      redraw: () => {
+        showTitle();
+        stdout.write('\n▶ INT-CON-045 다중 마이그레이션 이동 호스트 선택\n');
+        stdout.write(`${color.yellow}※ VM이 생성된 출발 호스트는 이동 대상이 될 수 없습니다. 고른 호스트가 출발 호스트와 같으면 실패합니다.${color.reset}\n`);
+      },
+    },
+  );
+  if (choice === BACK) return BACK;
+  return {
+    PW_MIGRATION_TARGET_HOST: choice === MIGRATION_TARGET_AUTO_LABEL ? '' : choice,
+  };
+}
+
+const SHARED_STORAGE_MIGRATION_LABEL = '공유 스토리지 환경 - 블록 마이그레이션 사용 안 함';
+const LOCAL_DISK_MIGRATION_LABEL = '로컬 디스크 환경 - 블록 마이그레이션 사용';
+
+/**
+ * INT-CON-045 블록 마이그레이션 사용 여부를 묻는다. Config Drive 사용 여부도 같이 정해진다.
+ * 결과는 PW_MIGRATION_BLOCK('1' 사용 / '0' 미사용)으로 전달한다.
+ */
+async function askBlockMigration(input, showTitle) {
+  const choice = await select(
+    input,
+    [SHARED_STORAGE_MIGRATION_LABEL, LOCAL_DISK_MIGRATION_LABEL],
+    {
+      showDivider: false,
+      backLabel: '이전 메뉴로 돌아가기',
+      backPosition: 'top',
+      redraw: () => {
+        showTitle();
+        stdout.write('\n▶ INT-CON-045 다중 마이그레이션 방식 선택\n');
+        stdout.write(`${color.yellow}※ 공유 스토리지(Ceph, NFS 등) 환경: 블록 마이그레이션 미사용\n`);
+        stdout.write(`   호스트 로컬 디스크 환경: 블록 마이그레이션 사용${color.reset}\n`);
+      },
+    },
+  );
+  if (choice === BACK) return BACK;
+  return { PW_MIGRATION_BLOCK: choice === LOCAL_DISK_MIGRATION_LABEL ? '1' : '0' };
+}
+
 function runTargets(targets) {
   return targets.map(target => ({
     target,
@@ -224,13 +303,27 @@ export async function selectContrabassRequest({
           .map(name => `${targetRoot}/${name}`)
         : [scenario === '전체' ? targetRoot : `${targetRoot}/${scenario}`];
 
+    let migrationValues = {};
+    if (includesMultiMigration(targets)) {
+      const hostAnswer = await askMigrationTargetHost(input, showTitle, env.values);
+      if (hostAnswer === BACK) continue;
+      const blockAnswer = await askBlockMigration(input, showTitle);
+      if (blockAnswer === BACK) continue;
+      migrationValues = { ...hostAnswer, ...blockAnswer };
+    }
+
     return {
       kind: 'run',
       targets: runTargets(targets),
       values: {
         ...env.values,
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
+        ...migrationValues,
       },
+      ...(includesMultiMigration(targets) ? {
+        notice: `INT-CON-045 이동 호스트: ${migrationValues.PW_MIGRATION_TARGET_HOST || '사용량이 가장 낮은 호스트 자동 선택'}`
+          + ` / 블록 마이그레이션: ${migrationValues.PW_MIGRATION_BLOCK === '1' ? '사용' : '사용 안 함'}`,
+      } : {}),
       successMessage: '시나리오 수행 성공',
       failureMessage: '시나리오 수행 실패',
     };

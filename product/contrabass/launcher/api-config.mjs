@@ -247,6 +247,53 @@ async function authenticateBootFactory(
   await waitForBootFactoryAccessToken(page, BOOTFACTORY_LOGIN_TIMEOUT);
 }
 
+/**
+ * .env의 공급자(TEST_PROVIDER_NAME, 없으면 유일한 공급자)·프로젝트(TEST_PROJECT_NAME) 기준으로
+ * 사용 가능한 컴퓨트 호스트 이름을 조회한다.
+ * INT-CON-045 다중 마이그레이션 이동 호스트 선택에 쓴다.
+ */
+export async function listContrabassComputeHosts(envValues) {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({
+      baseURL: envValues.BASE_URL,
+      ignoreHTTPSErrors: true,
+      locale: 'ko-KR',
+    });
+    const page = await context.newPage();
+    await authenticateBootFactory(page, {
+      username: envValues.USERNAME,
+      password: envValues.PASSWORD,
+      emailCode: envValues.BF_EMAIL_CODE,
+    });
+    const client = new ContrabassResourceClient(
+      context.request,
+      await readBootFactoryAccessToken(page),
+    );
+    const providers = await client.listProviders();
+    const providerName = envValues.TEST_PROVIDER_NAME?.trim();
+    const provider = providerName
+      ? providers.find(candidate => candidate.name === providerName)
+      : providers.length === 1 ? providers[0] : undefined;
+    if (!provider) {
+      throw new Error(
+        `[Contrabass API] 호스트를 조회할 공급자를 정하지 못했습니다. TEST_PROVIDER_NAME=${providerName ?? ''} / 공급자: ${providers.map(candidate => candidate.name).join(', ')}`,
+      );
+    }
+    const projects = await client.listProjects(provider);
+    const projectName = envValues.TEST_PROJECT_NAME?.trim();
+    const project = projects.find(candidate => candidate.name === projectName);
+    if (!project) {
+      throw new Error(
+        `[Contrabass API] TEST_PROJECT_NAME=${projectName ?? ''} 프로젝트를 ${provider.name} 공급자에서 찾지 못했습니다.`,
+      );
+    }
+    return (await client.listComputeHosts(provider, project)).map(host => host.name);
+  } finally {
+    await browser.close();
+  }
+}
+
 export async function configureContrabassFromApi(
   input,
   env,

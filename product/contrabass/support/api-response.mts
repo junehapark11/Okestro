@@ -253,6 +253,25 @@ export function parseStorageBackends(
   });
 }
 
+/** 컴퓨트 호스트 목록에서 사용 가능한(up·enabled) 호스트 이름만 읽는다. */
+export function parseComputeHosts(payload: unknown): ContrabassResourceOption[] {
+  const data = asRecord(payload)?.data;
+  return uniqueResources(
+    asArray(Array.isArray(data) ? data : payload)
+      .map(item => asRecord(item))
+      .filter((record): record is JsonRecord => Boolean(record))
+      .filter(record => (
+        String(record.state ?? '').toLowerCase() === 'up'
+        && String(record.status ?? '').toLowerCase() === 'enabled'
+      ))
+      .map(record => {
+        const name = firstNonEmptyString(asRecord(record.service)?.host, record.hypervisorHostName);
+        return name ? { id: name, name } : undefined;
+      })
+      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+  ).sort((left, right) => left.name.localeCompare(right.name));
+}
+
 function responseMessage(payload: unknown): string | undefined {
   const payloadRecord = asRecord(payload);
   if (!payloadRecord) return undefined;
@@ -378,6 +397,23 @@ export class ContrabassResourceClient {
       },
     );
     return parseVolumeTypes(payload);
+  }
+
+  async listComputeHosts(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<ContrabassResourceOption[]> {
+    // 콘솔과 같이 공급자·프로젝트 헤더를 모두 보내야 400 없이 응답한다.
+    const payload = await this.#get(
+      `/v1/contrabass/admin/compute/hypervisors/host?providerId=${encodeURIComponent(provider.id)}&page=0&size=${PAGE_SIZE}`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+    );
+    return parseComputeHosts(payload);
   }
 
   async listStorageBackends(

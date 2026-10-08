@@ -1629,6 +1629,12 @@ export type NovaInstanceCreateOptions = {
   verifySecurityGuide?: boolean;
   instanceSnapshotName?: string;
   placementGroupName?: string;
+  /** 호스트 지정 시 고를 컴퓨트 호스트. 없으면 기존처럼 "자동 지정"을 유지한다. */
+  hostName?: string;
+  /** hostName과 함께 고를 가용성 존. 기본값 nova. */
+  availabilityZone?: string;
+  /** "설정 디스크를 붙여서 인스턴스 부팅"(Config Drive) 체크 여부. 기본값 true. */
+  configDrive?: boolean;
   expectFailure?: boolean;
   skipIdsSave?: boolean;
   skipStatusWait?: boolean;
@@ -2042,6 +2048,17 @@ export async function createNovaInstance(
     await expect(host).toBeVisible({ timeout: 15_000 });
     await host.check();
     await expect(host).toBeChecked();
+    if (options.hostName) {
+      // 호스트 선택 상자는 가용성 존을 고른 뒤에야 [가용성 존, 호스트] 두 번째로 나타난다.
+      const hostItem = novaFormItem(page, /^호스트 지정$/);
+      const exact = (value: string) => new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+      await expect(hostItem.locator('.ant-spin-blur')).toHaveCount(0, { timeout: 30_000 });
+      await selectDropdownOption(hostItem.locator('.ant-select').first(), exact(options.availabilityZone ?? 'nova'));
+      const hostSelect = hostItem.locator('.ant-select').nth(1);
+      await expect(hostSelect).toBeVisible({ timeout: 15_000 });
+      await expect(hostItem.locator('.ant-spin-blur')).toHaveCount(0, { timeout: 30_000 });
+      await selectDropdownOption(hostSelect, exact(options.hostName));
+    }
   }
   await nextNovaCreateStep(page);
 
@@ -2062,7 +2079,7 @@ export async function createNovaInstance(
     await autoPartition.check();
     await expect(autoPartition).toBeChecked();
   }
-  await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, true);
+  await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, options.configDrive ?? true);
   if (options.enableSnapshotSchedule) await configureNovaSnapshotSchedule(page);
 
   if (options.expectFailure) {
