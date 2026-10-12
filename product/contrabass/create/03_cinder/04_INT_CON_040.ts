@@ -11,19 +11,11 @@ import { getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, TEST_ENV 
 import {
   ContrabassResponseError,
   loginGuestConsole,
+  loginGuestConsoleIfPrompted,
   openInstanceWebConsole,
   runGuestConsoleCommands,
   switchProject,
 } from '../../utils';
-
-/** UI ACTIVE/RUNNING 이후 게스트 로그인 가능까지 여유 (ms). */
-const GUEST_BOOT_SETTLE_AFTER_CREATE_MS = 90_000;
-const GUEST_BOOT_SETTLE_AFTER_RESTORE_MS = 120_000;
-
-async function waitForGuestBootSettle(page: Page, ms: number): Promise<void> {
-  console.log(`[INT_CON_040] 게스트 OS 부팅 대기 ${ms / 1_000}초`);
-  await page.waitForTimeout(ms);
-}
 
 /** 개별 시나리오(040만) 실행 여부. 스위트(039 직후)가 아니면 소스 인스턴스를 새로 만든다. */
 function isIndividual040Run(): boolean {
@@ -84,6 +76,12 @@ async function runGuestConsoleStep(
   try {
     if (options.login) {
       await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!);
+    } else {
+      await loginGuestConsoleIfPrompted(
+        consolePage,
+        TEST_ENV.guestUsername,
+        TEST_ENV.guestPassword,
+      );
     }
     if (options.prepare) await options.prepare(consolePage);
     if (options.commands?.length) {
@@ -96,7 +94,7 @@ async function runGuestConsoleStep(
   await page.bringToFront();
 }
 
-async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
+async function ensureSourceInstance(cinder: CinderPage): Promise<{
   instanceName: string;
   createdHere: boolean;
 }> {
@@ -122,7 +120,6 @@ async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
   );
   saveIdsEnv(IDS_KEYS.CINDER_040_OWNED_SOURCE, '1');
   await cinder.expectInstanceRunning(instanceName);
-  await waitForGuestBootSettle(page, GUEST_BOOT_SETTLE_AFTER_CREATE_MS);
   return { instanceName, createdHere: true };
 }
 
@@ -138,7 +135,7 @@ export async function restoreInstanceFromRootSnapshot(
   const cinder = new CinderPage(page);
   await switchProject(page, projectName);
 
-  const { instanceName: sourceInstanceName, createdHere } = await ensureSourceInstance(page, cinder);
+  const { instanceName: sourceInstanceName, createdHere } = await ensureSourceInstance(cinder);
   await runGuestConsoleStep(
     page,
     context,
@@ -161,7 +158,6 @@ export async function restoreInstanceFromRootSnapshot(
     name => cinder.createInstanceFromVolumeSnapshot(snapshotName, { name, flavorName, networkName }),
   );
   await cinder.expectInstanceRunning(restoredInstanceName);
-  await waitForGuestBootSettle(page, GUEST_BOOT_SETTLE_AFTER_RESTORE_MS);
 
   await runGuestConsoleStep(
     page,

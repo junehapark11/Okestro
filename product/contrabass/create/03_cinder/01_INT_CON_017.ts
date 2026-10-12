@@ -14,35 +14,6 @@ import {
   switchProject,
 } from '../../utils';
 
-async function captureBootVolumeOnConsole(
-  page: Page,
-  context: BrowserContext,
-  testInfo: TestInfo,
-  instanceName: string,
-  stepName: string,
-  login: boolean,
-): Promise<void> {
-  if (login && (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword)) {
-    throw new Error('INT-CON-017 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
-  }
-  const consolePage = await openInstanceWebConsole(
-    page,
-    context,
-    instanceName,
-    undefined,
-    login,
-  );
-  try {
-    if (login) {
-      await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!);
-    }
-    await runGuestConsoleCommands(consolePage, ['lsblk']);
-    await captureStep(consolePage, testInfo, stepName);
-  } finally {
-    await consolePage.close().catch(() => undefined);
-  }
-}
-
 export async function extendInstanceBootVolume(
   page: Page,
   context: BrowserContext,
@@ -78,9 +49,22 @@ export async function extendInstanceBootVolume(
     }));
   await cinder.expectInstanceRunning(instanceName);
   await cinder.expectInstanceAttachedVolumes(instanceName, [{ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB }]);
-  await captureBootVolumeOnConsole(page, context, testInfo, instanceName, 'INT-CON-017-01-lsblk', true);
-  await cinder.extendVolume(volumeName, settings.extendedSizeGiB);
-  await cinder.expectInstanceAttachedVolumes(instanceName, [{ name: volumeName, sizeGiB: settings.extendedSizeGiB }]);
-  await captureBootVolumeOnConsole(page, context, testInfo, instanceName, 'INT-CON-017-02-lsblk', false);
+  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
+    throw new Error('INT-CON-017 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  try {
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await runGuestConsoleCommands(consolePage, ['lsblk']);
+    await captureStep(consolePage, testInfo, 'INT-CON-017-01-lsblk');
+    await page.bringToFront();
+    await cinder.extendVolume(volumeName, settings.extendedSizeGiB);
+    await cinder.expectInstanceAttachedVolumes(instanceName, [{ name: volumeName, sizeGiB: settings.extendedSizeGiB }]);
+    await consolePage.bringToFront();
+    await runGuestConsoleCommands(consolePage, ['lsblk']);
+    await captureStep(consolePage, testInfo, 'INT-CON-017-02-lsblk');
+  } finally {
+    await consolePage.close().catch(() => undefined);
+  }
   await captureStep(page, testInfo, 'INT-CON-017-success');
 }

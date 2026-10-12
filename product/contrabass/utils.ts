@@ -8,7 +8,8 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import { basename, extname } from 'node:path';
+import { basename, extname, resolve } from 'node:path';
+import { createWorker, PSM, type Worker } from 'tesseract.js';
 
 import {
   captureStep,
@@ -356,6 +357,7 @@ export type ImageUploadOptions = {
 const IMAGE_LIST_API_PATH = '/v1/contrabass/admin/compute/images';
 const IMAGE_UPLOAD_TIMEOUT_MS = 30 * 60_000;
 const IMAGE_STATUS_POLL_INTERVAL_MS = 10_000;
+const IMAGE_ID_MISSING_MS = 5 * 60_000;
 const IMAGE_UPLOAD_GUARD_ID = 'contrabass-image-upload-guard';
 const IMAGE_TERMINAL_FAILURE_STATUSES = new Set([
   'error',
@@ -658,6 +660,22 @@ async function imageListRecords(
     .filter((value): value is ContrabassImageRecord => Boolean(value));
 }
 
+async function extendContrabassSessionIfPrompted(page: Page): Promise<void> {
+  const dialog = page.getByRole('dialog').filter({ visible: true })
+    .filter({ hasText: /로그인 시간이 만료|계속 작업하시려면/ }).last();
+  if (!await dialog.isVisible().catch(() => false)) return;
+  const extend = dialog.getByRole('button', { name: '연장', exact: true });
+  if (!await extend.isVisible().catch(() => false)) return;
+  await extend.click();
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+}
+
+async function recoverContrabassSession(page: Page): Promise<void> {
+  console.warn('[Auth] 이미지 상태 확인 중 세션이 만료되어 다시 로그인합니다.');
+  const { openStoredContrabassSession } = await import('./support/auth.js');
+  await openStoredContrabassSession(page);
+}
+
 async function isImageEngineErrorVisible(page: Page): Promise<boolean> {
   return page.getByRole('dialog')
     .filter({ hasText: /CONTRABASS 엔진 연결 오류|엔진에 오류가 발생했습니다/i })
@@ -666,26 +684,53 @@ async function isImageEngineErrorVisible(page: Page): Promise<boolean> {
     .catch(() => false);
 }
 
+function imageRecordFromScreen(
+  imageId: string,
+  imageName: string,
+  status: string,
+): ContrabassImageRecord | undefined {
+  if (status === 'active') return { id: imageId, name: imageName, status };
+  if (IMAGE_TERMINAL_FAILURE_STATUSES.has(status)) {
+    throw new ImageUploadTerminalError(status, { id: imageId, name: imageName, status });
+  }
+  return undefined;
+}
+
+async function imageStatusOnScreen(
+  page: Page,
+  imageName: string,
+  reopen: boolean,
+): Promise<string | undefined> {
+  const onImageList = new URL(page.url()).pathname.startsWith(CONTRABASS_MENU.image.pathPrefix);
+  if (reopen || !onImageList) {
+    await openContrabassList(page, CONTRABASS_MENU.image.pathPrefix);
+  } else {
+    await refreshContrabassMenuList(page);
+  }
+  const row = await optionalRow(page, imageName);
+  if (!row) return undefined;
+  const text = (await row.innerText()).replace(/\s+/g, ' ');
+  if (/\bACTIVE\b|활성|사용 가능/.test(text)) return 'active';
+  const match = text.match(/\b(queued|saving|uploading|importing|killed|deleted|deactivated|pending_delete|error|failed)\b/i);
+  return match?.[1].toLowerCase() ?? 'unknown';
+}
+
 export async function waitForImageApiActive(
   page: Page,
   baseHeaders: ImageListHeaders,
   imageId: string,
   imageName: string,
 ): Promise<ContrabassImageRecord> {
-  const endpoint = new URL(IMAGE_LIST_API_PATH, page.url());
-  endpoint.searchParams.set('size', '2000');
-  endpoint.searchParams.set('page', '0');
-
   const deadline = Date.now() + IMAGE_UPLOAD_TIMEOUT_MS;
   let consecutiveTransientErrors = 0;
   let lastStatus = 'not-found';
+  let missingSince = 0;
+  let authRetries = 0;
+  let followOnScreen = false;
 
   while (Date.now() < deadline) {
     if (page.isClosed()) {
       throw new Error('[Contrabass] 브라우저 창 또는 탭이 닫혀 현재 시나리오를 중단했습니다.');
-    }
-    if (new URL(page.url()).pathname.includes('/login')) {
-      throw new Error('[Auth] 이미지 상태 확인 중 Contrabass 인증 세션이 만료되었습니다.');
     }
     if (await isImageEngineErrorVisible(page)) {
       throw new Error(
@@ -694,6 +739,18 @@ export async function waitForImageApiActive(
     }
 
     try {
+      await extendContrabassSessionIfPrompted(page);
+      if (new URL(page.url()).pathname.includes('/login')) {
+        if (authRetries >= 2) {
+          throw new Error('[Auth] 이미지 상태 확인 중 Contrabass 인증 세션이 만료되었습니다.');
+        }
+        await recoverContrabassSession(page);
+        authRetries += 1;
+        continue;
+      }
+      const endpoint = new URL(IMAGE_LIST_API_PATH, page.url());
+      endpoint.searchParams.set('size', '2000');
+      endpoint.searchParams.set('page', '0');
       let response: ImageListResponse;
       try {
         response = await page.request.get(endpoint.toString(), {
@@ -708,11 +765,39 @@ export async function waitForImageApiActive(
       }
       const records = await imageListRecords(response);
       consecutiveTransientErrors = 0;
-      // 생성 POST의 ID만 사용해 다른 동명의 이미지를 잘못 선택하지 않는다.
-      const record = records.find(value => value.id === imageId);
+      const byId = records.find(value => value.id === imageId);
+      const byName = records.find(value => value.name === imageName);
+      const record = byId ?? byName;
       if (!record) {
         lastStatus = 'not-found';
+        if (!followOnScreen) {
+          if (missingSince === 0) missingSince = Date.now();
+          if (Date.now() - missingSince >= IMAGE_ID_MISSING_MS) {
+            const screenStatus = await imageStatusOnScreen(page, imageName, true);
+            if (!screenStatus) {
+              throw new Error(
+                `이미지 "${imageName}"(ID ${imageId})가 목록에 없습니다. 마지막 API 상태: not-found`,
+              );
+            }
+            followOnScreen = true;
+            missingSince = 0;
+            lastStatus = screenStatus;
+            const active = imageRecordFromScreen(imageId, imageName, screenStatus);
+            if (active) return active;
+          }
+        } else {
+          const screenStatus = await imageStatusOnScreen(page, imageName, false);
+          if (screenStatus) {
+            lastStatus = screenStatus;
+            const active = imageRecordFromScreen(imageId, imageName, screenStatus);
+            if (active) return active;
+          }
+        }
       } else {
+        missingSince = 0;
+        if (!byId) {
+          console.warn(`[이미지] 생성 응답 ID 대신 이름 "${imageName}"으로 상태를 확인합니다.`);
+        }
         lastStatus = record.status?.trim().toLocaleLowerCase() || 'unknown';
         if (lastStatus === 'active') return record;
         if (IMAGE_TERMINAL_FAILURE_STATUSES.has(lastStatus)) {
@@ -722,7 +807,10 @@ export async function waitForImageApiActive(
     } catch (error) {
       if (error instanceof ImageUploadTerminalError) throw error;
       if (error instanceof Error && /인증 세션이 만료|HTTP (401|403)/.test(error.message)) {
-        throw error;
+        if (authRetries >= 2) throw error;
+        authRetries += 1;
+        await recoverContrabassSession(page);
+        continue;
       }
       if (!(error instanceof ImageStatusTransientError)) throw error;
       consecutiveTransientErrors += 1;
@@ -752,9 +840,7 @@ export async function refreshAndFindActiveImage(
   projectName: string,
   imageName: string,
 ): Promise<Locator> {
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitForContrabassReady(page, projectName);
-  await waitForContrabassListReady(page);
+  await openContrabassList(page, CONTRABASS_MENU.image.pathPrefix, projectName);
   const row = await findTableRow(page, imageName);
   await expect(row.getByText(/^(ACTIVE|활성|사용 가능)$/i).first()).toBeVisible();
   return row;
@@ -1503,24 +1589,69 @@ export async function openInstanceWebConsole(
     await focusGuestConsole(consolePage);
   }
 
-  const connect = consolePage
-    .getByRole('button', { name: /연결|Connect/ })
-    .or(consolePage.locator('#noVNC_connect_button'))
-    .first();
-  await expect(connect).toBeVisible({ timeout: 30_000 });
-  await focusGuestConsole(consolePage);
-  await connect.click({ force: true });
-
-  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
-  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await connectNoVncIfNeeded(consolePage);
   await focusGuestConsole(consolePage);
   // 최초 진입 시 noVNC canvas가 게스트 login 프롬프트보다 먼저 표시될 수 있다.
   // 같은 TC에서 이미 로그인한 뒤 재진입할 때는 기다리지 않는다.
   if (waitForGuestPrompt) {
-    await consolePage.waitForTimeout(30_000);
+    await waitForGuestPromptReady(consolePage, 120_000);
   }
   await focusGuestConsole(consolePage);
   return consolePage;
+}
+
+async function waitForGuestPromptReady(consolePage: Page, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'shell' | 'login' | 'password' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    state = guestConsoleState(await readGuestConsoleText(consolePage));
+    if (state === 'login' || state === 'password' || state === 'shell') return;
+    await consolePage.waitForTimeout(1_000);
+  }
+  throw new Error(
+    `게스트 콘솔 프롬프트가 ${Math.round(timeoutMs / 1000)}초 안에 나타나지 않았습니다. 마지막 상태: ${state}`,
+  );
+}
+
+/**
+ * 306은 #noVNC_connect_button을 보여주고, PS는 버튼 없이 캔버스로 바로 들어간다.
+ * 캔버스가 버튼 아래에 겹쳐 있을 수 있으므로 버튼을 먼저 확인한다.
+ */
+async function clickNoVncConnect(connect: Locator): Promise<void> {
+  try {
+    await connect.click({ timeout: 5_000 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/outside of the viewport/i.test(message)) throw error;
+    await connect.evaluate((element: HTMLElement) => element.click());
+  }
+}
+
+async function connectNoVncIfNeeded(consolePage: Page): Promise<void> {
+  const connect = consolePage.locator('#noVNC_connect_button');
+  const canvas = consolePage.locator(
+    '#noVNC_container canvas, canvas.noVNC_canvas, canvas, #noVNC_canvas',
+  ).first();
+
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await connect.isVisible().catch(() => false)) {
+      await clickNoVncConnect(connect);
+      break;
+    }
+    if (await canvas.isVisible().catch(() => false)) {
+      // 306에서 캔버스보다 연결 버튼이 늦게 그려지는 경우를 한 번 더 본다.
+      const lateConnect = await connect
+        .waitFor({ state: 'visible', timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (lateConnect) await clickNoVncConnect(connect);
+      break;
+    }
+    await consolePage.waitForTimeout(300);
+  }
+
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
 }
 
 async function focusGuestConsole(consolePage: Page): Promise<void> {
@@ -1535,6 +1666,138 @@ async function focusGuestConsole(consolePage: Page): Promise<void> {
     // 포커스가 안 잡히면 다른 요소에 가려지지 않은 경우에만 canvas 중앙을 클릭한다.
     await canvas.click({ timeout: 3_000 }).catch(() => undefined);
   }
+}
+
+const CONSOLE_OCR_CACHE = resolve(process.cwd(), 'node_modules/.cache/tesseract');
+const CONSOLE_FAILURE = /login incorrect|no such file|command not found/i;
+const CONSOLE_EXPECTATION: Record<string, RegExp> = {
+  lsblk: /disk|part/i,
+  'cat /mnt/mydata/test.txt': /hello/i,
+  'cat /mnt/mydata/mat.txt': /multiattach/i,
+};
+
+let consoleOcrWorker: Promise<Worker> | undefined;
+
+function guestConsoleOcr(): Promise<Worker> {
+  consoleOcrWorker ??= (async () => {
+    const worker = await createWorker('eng', 1, {
+      cachePath: CONSOLE_OCR_CACHE,
+      langPath: CONSOLE_OCR_CACHE,
+      gzip: false,
+    });
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    return worker;
+  })();
+  return consoleOcrWorker;
+}
+
+function consoleLines(text: string): string[] {
+  return text.split('\n').map(line => line.trim()).filter(Boolean);
+}
+
+function guestConsoleState(text: string): 'shell' | 'login' | 'password' | 'unknown' {
+  const last = consoleLines(text).at(-1) ?? '';
+  if (/password\s*:/i.test(last)) return 'password';
+  if (/login\s*:/i.test(last)) return 'login';
+  // OCR이 root를 ront처럼 읽어도 프롬프트의 @는 남는다. Password: 에는 @가 없다.
+  if (last.includes('@')) return 'shell';
+  return 'unknown';
+}
+
+function levenshtein(left: string, right: string): number {
+  const rows = Array.from({ length: left.length + 1 }, (_, index) => [index]);
+  for (let column = 1; column <= right.length; column += 1) rows[0][column] = column;
+  for (let row = 1; row <= left.length; row += 1) {
+    for (let column = 1; column <= right.length; column += 1) {
+      const cost = left[row - 1] === right[column - 1] ? 0 : 1;
+      rows[row][column] = Math.min(
+        rows[row - 1][column] + 1,
+        rows[row][column - 1] + 1,
+        rows[row - 1][column - 1] + cost,
+      );
+    }
+  }
+  return rows[left.length][right.length];
+}
+
+function fuzzyIncludes(haystack: string, needle: string): boolean {
+  const normalized = haystack
+    .toLowerCase()
+    .replace(/1/g, 'l')
+    .replace(/0/g, 'o')
+    .replace(/_+(?=\s|$)/g, '');
+  const expected = needle.toLowerCase();
+  if (normalized.includes(expected)) return true;
+  const allowed = expected.length <= 6 ? 1 : 2;
+  return normalized.split(/[^a-z0-9./_-]+/).some(word => levenshtein(word, expected) <= allowed);
+}
+
+async function readGuestConsoleText(consolePage: Page): Promise<string> {
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
+  const worker = await guestConsoleOcr();
+  const { data } = await worker.recognize(image);
+  return data.text;
+}
+
+async function waitForGuestConsoleState(
+  consolePage: Page,
+  timeoutMs: number,
+): Promise<'shell' | 'login' | 'password' | 'unknown'> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'shell' | 'login' | 'password' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    state = guestConsoleState(await readGuestConsoleText(consolePage));
+    if (state !== 'unknown') return state;
+    await consolePage.waitForTimeout(1_000);
+  }
+  return state;
+}
+
+async function typeVisibleConsoleText(consolePage: Page, text: string): Promise<void> {
+  const token = text.split(/\s+/)[0] ?? text;
+  let lastLine = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await typeGuestConsoleCommand(consolePage, text);
+    await consolePage.waitForTimeout(500);
+    const lines = consoleLines(await readGuestConsoleText(consolePage));
+    lastLine = lines.at(-1) ?? '';
+    if (fuzzyIncludes(lines.slice(-3).join(' '), token)) return;
+    await consolePage.keyboard.press('Control+u');
+    await consolePage.waitForTimeout(300);
+  }
+  throw new Error(`콘솔 입력 "${text}"가 화면에 보이지 않습니다. 마지막 줄: ${lastLine}`);
+}
+
+async function assertGuestConsoleResult(consolePage: Page, command: string): Promise<void> {
+  const expected = CONSOLE_EXPECTATION[command];
+  const deadline = Date.now() + (expected ? 15_000 : 1_000);
+  let recent = '';
+  while (Date.now() < deadline) {
+    recent = consoleLines(await readGuestConsoleText(consolePage)).slice(-12).join('\n');
+    if (CONSOLE_FAILURE.test(recent)) {
+      throw new Error(`게스트 콘솔 명령 "${command}"이 실패했습니다.\n${recent}`);
+    }
+    if (!expected || expected.test(recent)) return;
+    await consolePage.waitForTimeout(1_000);
+  }
+  if (expected) {
+    throw new Error(`게스트 콘솔 명령 "${command}" 결과를 화면에서 확인하지 못했습니다.\n${recent}`);
+  }
+}
+
+/** 새 콘솔이 로그인 화면이면 로그인하고, 이미 셸이면 그대로 둔다. */
+export async function loginGuestConsoleIfPrompted(
+  consolePage: Page,
+  username: string | undefined,
+  password: string | undefined,
+): Promise<void> {
+  const state = await waitForGuestConsoleState(consolePage, 15_000);
+  if (state !== 'login' && state !== 'password') return;
+  if (!username || !password) {
+    throw new Error('게스트 콘솔 로그인에 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+  await loginGuestConsole(consolePage, username, password);
 }
 
 /** noVNC 콘솔의 로그인 프롬프트에 게스트 계정 정보를 입력한다. */
@@ -1567,14 +1830,28 @@ export async function runGuestConsoleCommands(
   options: GuestConsoleCommandOptions = {},
 ): Promise<void> {
   await focusGuestConsole(consolePage);
+  if (!options.fastTyping) {
+    const state = await waitForGuestConsoleState(consolePage, 20_000);
+    if (state !== 'shell') {
+      throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+    }
+  }
   for (let index = 0; index < commands.length; index += 1) {
-    await typeGuestConsoleCommand(consolePage, commands[index], options.fastTyping);
+    const command = commands[index];
+    if (options.fastTyping) {
+      await typeGuestConsoleCommand(consolePage, command, true);
+    } else {
+      await typeVisibleConsoleText(consolePage, command);
+    }
     await consolePage.keyboard.press('Enter');
     if (extraEnterAfterLastMs !== undefined && index === commands.length - 1) {
       await consolePage.waitForTimeout(extraEnterAfterLastMs);
       await consolePage.keyboard.press('Enter');
     }
     await consolePage.waitForTimeout(1_500);
+    if (!options.fastTyping) {
+      await assertGuestConsoleResult(consolePage, command);
+    }
   }
   await consolePage.waitForTimeout(3_000);
 }
@@ -1609,26 +1886,27 @@ async function typeGuestConsoleCommand(
   fastTyping = false,
 ): Promise<void> {
   // fastTyping: slowMo는 키보드 호출마다 적용되므로 연속 글자를 묶어 입력한다. 키 순서는 같다.
+  // 그 외에는 일반 문자를 40ms 간격으로 묶어 입력하고, Shift 문자는 개별로 누른다.
   let pending = '';
+  const flushPending = async () => {
+    if (!pending) return;
+    if (fastTyping) {
+      await consolePage.keyboard.type(pending);
+    } else {
+      await consolePage.keyboard.type(pending, { delay: 40 });
+    }
+    pending = '';
+  };
   for (const character of command) {
     const shiftedKey = SHIFTED_CONSOLE_KEYS[character];
-    if (!shiftedKey && fastTyping) {
+    if (!shiftedKey) {
       pending += character;
       continue;
     }
-    if (pending) {
-      await consolePage.keyboard.type(pending);
-      pending = '';
-    }
-    if (shiftedKey) {
-      await consolePage.keyboard.press(shiftedKey);
-    } else {
-      await consolePage.keyboard.type(character);
-    }
+    await flushPending();
+    await consolePage.keyboard.press(shiftedKey);
   }
-  if (pending) {
-    await consolePage.keyboard.type(pending);
-  }
+  await flushPending();
 }
 
 type ContrabassIdsKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
@@ -2321,7 +2599,7 @@ export async function openRowAction(
 
       let menu = await visibleRowActionMenu(page, actionName);
       if (!menu) {
-        await action.click().catch(() => undefined);
+        await action.click({ timeout: 5_000 }).catch(() => undefined);
         menu = await visibleRowActionMenu(page, actionName);
       }
       if (!menu) continue;
@@ -2335,7 +2613,8 @@ export async function openRowAction(
         await expect(item).not.toHaveAttribute('aria-disabled', 'true');
         await expect(item).not.toHaveClass(/ant-dropdown-menu-item-disabled/);
         await item.hover({ force: true });
-        await item.click().catch(() => item.click({ force: true }));
+        await item.click({ timeout: 5_000 })
+          .catch(() => item.click({ force: true, timeout: 5_000 }));
         return;
       } catch (error) {
         if (page.isClosed()) throw error;

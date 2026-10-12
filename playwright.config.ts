@@ -14,6 +14,12 @@ const runId = process.env.PW_RUN_ID || [
   process.pid,
 ].join('');
 
+const browserLaunchOptions = {
+  headless: false,
+  slowMo: 500,
+  args: ['--start-maximized'],
+};
+
 export default defineConfig({
   testDir: './product',
   outputDir: `./report/test-results/${runId}`,
@@ -71,11 +77,7 @@ export default defineConfig({
       ],
 
       use: {
-        launchOptions: {
-          headless: false,
-          slowMo: 500,
-          args: ['--start-maximized'],
-        },
+        launchOptions: browserLaunchOptions,
       },
     },
     {
@@ -92,10 +94,10 @@ export default defineConfig({
          * 기본값(0)은 무제한이라 팝업·오버레이에 가려지면 시나리오가 끝없이 멈춥니다.
          */
         actionTimeout: 60_000,
+        // Cinder는 상태 확인과 콘솔 입력 지연을 따로 두므로 브라우저 slowMo는 적용하지 않는다.
         launchOptions: {
-          headless: false,
-          slowMo: 500,
-          args: ['--start-maximized'],
+          ...browserLaunchOptions,
+          slowMo: 0,
         },
       },
     },

@@ -61,9 +61,8 @@ export async function createMultipleAttachedVolumes(
     const volumeName = await createTrackedCinderResource(key, resourceType,
       name => cinder.createVolume(data.projectName, {
         name,
-        imageName: data.imageName,
-        volumeTypeName: data.volumeTypeName,
         sizeGiB: settings.bootVolumeSizeGiB,
+        nameAndSizeOnly: true,
       }));
     volumes.push({ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB });
   }

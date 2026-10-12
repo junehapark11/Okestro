@@ -18,8 +18,10 @@ import {
   submitCreateForm,
   waitForImageApiActive,
   waitForContrabassListReady,
+  waitForContrabassReady,
   waitForTableStatus,
 } from '../utils';
+import { isSuccessfulReturnCode } from './api-response';
 import { assertValidCinderResourceName } from './cinder-data';
 
 export const CINDER_PATHS = {
@@ -45,8 +47,10 @@ export type CinderVolumeData = {
   name: string;
   sizeGiB: string;
   imageName?: string;
-  volumeTypeName: string;
+  volumeTypeName?: string;
   availabilityZone?: string;
+  /** 이름과 용량만 입력한다. 프로젝트·가용성 존·볼륨 소스·볼륨 타입은 건드리지 않는다. */
+  nameAndSizeOnly?: boolean;
 };
 
 export type AttachedVolume = {
@@ -56,6 +60,18 @@ export type AttachedVolume = {
 
 const RESOURCE_STATUS_TIMEOUT_MS = 10 * 60_000;
 const CREATE_STEP_TIMEOUT_MS = 60_000;
+const SERVER_LIST_API = '/v1/contrabass/admin/compute/servers';
+const VOLUME_LIST_API = '/v1/contrabass/admin/block-storage/volumes';
+const SNAPSHOT_LIST_API = '/v1/contrabass/admin/block-storage/volumes/snapshots';
+const LIST_API_HEADER_NAMES = [
+  'accept',
+  'accept-language',
+  'authorization',
+  'x-project-id',
+  'x-project-name',
+  'x-provider-id',
+  'x-provider-name',
+] as const;
 
 export class CinderPage {
   private readonly page: Page;
@@ -519,29 +535,21 @@ export class CinderPage {
   }
 
   async expectInstanceRunning(name: string): Promise<void> {
-    let lifecycleStatus: string | undefined;
-    let powerStatus: string | undefined;
-    let displayText = '';
-    await expect.poll(async () => {
-      await this.extendSessionIfPrompted();
-      await openContrabassList(this.page, CINDER_PATHS.instance);
-      const row = await findTableRow(this.page, name);
-      const cells = (await row.getByRole('cell').allTextContents())
-        .map(text => text.replace(/\s+/g, ' ').trim())
-        .filter(Boolean);
-      displayText = cells.join(' | ');
-      const normalized = cells.map(text => text.replace(/[\s_-]+/g, '').toUpperCase());
-      lifecycleStatus = normalized.find(status => ['ACTIVE', 'BUILD', 'ERROR', 'NOSTATE'].includes(status));
-      powerStatus = normalized.find(status => ['RUNNING', 'NOSTATE'].includes(status));
-      return lifecycleStatus === 'ERROR' || lifecycleStatus === 'NOSTATE'
-        || (lifecycleStatus === 'ACTIVE' && powerStatus === 'RUNNING');
-    }, {
-      message: `${name} 인스턴스는 ACTIVE 및 전원 RUNNING 상태여야 합니다.`,
-      timeout: RESOURCE_STATUS_TIMEOUT_MS, intervals: [2_000, 5_000, 10_000],
-    }).toBe(true);
-    if (lifecycleStatus === 'ERROR' || lifecycleStatus === 'NOSTATE') {
-      throw new Error(`${name} 인스턴스 생성 실패: ${displayText}`);
-    }
+    await this.waitForApiRecord(
+      CINDER_PATHS.instance,
+      SERVER_LIST_API,
+      name,
+      '인스턴스는 ACTIVE 및 전원 RUNNING 상태여야 합니다.',
+      record => this.instanceStatus(record) === 'ACTIVE' && this.instancePowerRunning(record),
+      status => {
+        const normalized = status.toUpperCase();
+        return normalized === 'ERROR' || normalized === 'NOSTATE';
+      },
+    );
+    await openContrabassList(this.page, CINDER_PATHS.instance);
+    const row = await findTableRow(this.page, name);
+    await expect(row).toContainText(/ACTIVE|활성/i);
+    await expect(row).toContainText(/RUNNING/i);
   }
 
   async createVolume(projectName: string, data: CinderVolumeData): Promise<void> {
@@ -565,28 +573,37 @@ export class CinderPage {
       timeout: 20_000,
     });
 
-    await this.fillVolumeForm(projectName, data);
-    if (data.imageName) {
-      const imageSource = this.surface.getByRole('radio', { name: /이미지|Image/i }).first();
-      if (await imageSource.isVisible()) {
-        await imageSource.check();
-        await expect(imageSource).toBeChecked();
+    if (data.nameAndSizeOnly) {
+      await this.fillResourceName(data.name);
+      await this.volumeSizeInput.fill(data.sizeGiB);
+      await expect(this.volumeSizeInput).toHaveValue(data.sizeGiB);
+    } else {
+      await this.fillVolumeForm(projectName, data);
+      if (data.imageName) {
+        const imageSource = this.surface.getByRole('radio', { name: /이미지|Image/i }).first();
+        if (await imageSource.isVisible()) {
+          await imageSource.check();
+          await expect(imageSource).toBeChecked();
+        }
+        const imageTable = this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i);
+        await expect(imageTable, '볼륨 생성 이미지 표가 표시되어야 합니다.')
+          .toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
+        const imageRow = await this.searchAndSelectRow(
+          imageTable,
+          imageTable.getByRole('textbox', {
+            name: /항목 이름 또는 값을 입력해 주세요\.?|Please enter/i,
+          }).first(),
+          data.imageName,
+          '이미지',
+        );
+        await expect(imageRow).toContainText(/ACTIVE|활성/i);
       }
-      const imageTable = this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i);
-      await expect(imageTable, '볼륨 생성 이미지 표가 표시되어야 합니다.')
-        .toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-      const imageRow = await this.searchAndSelectRow(
-        imageTable,
-        imageTable.getByRole('textbox', {
-          name: /항목 이름 또는 값을 입력해 주세요\.?|Please enter/i,
-        }).first(),
-        data.imageName,
-        '이미지',
-      );
-      await expect(imageRow).toContainText(/ACTIVE|활성/i);
+      await this.waitForFormReady();
+      if (!data.volumeTypeName) {
+        throw new Error(`${data.name} 볼륨 생성에는 볼륨 타입 이름이 필요합니다.`);
+      }
+      await this.selectVolumeType(data.volumeTypeName);
     }
-    await this.waitForFormReady();
-    await this.selectVolumeType(data.volumeTypeName);
     await this.submitVolumeCreation(projectName, data.name, Boolean(data.imageName));
   }
 
@@ -650,45 +667,146 @@ export class CinderPage {
   }
 
   async expectVolumeAvailable(name: string): Promise<void> {
-    await waitForTableStatus(
-      this.page,
-      CINDER_PATHS.volume,
-      name,
-      /AVAILABLE|사용 가능|사용가능/i,
-      RESOURCE_STATUS_TIMEOUT_MS,
-    );
+    await this.waitForVolumeStatus(name, status => status === 'available', 'AVAILABLE 상태여야 합니다.');
+    await this.expectVolumeRow(name, /AVAILABLE|사용 가능|사용가능/i);
   }
 
   async expectBootableVolumeAvailable(name: string): Promise<void> {
-    await expect.poll(async () => {
-      await this.extendSessionIfPrompted();
-      const [response] = await Promise.all([
-        this.page.waitForResponse(candidate => candidate.request().method() === 'GET'
-          && new URL(candidate.url()).pathname === '/v1/contrabass/admin/block-storage/volumes'),
-        openContrabassList(this.page, CINDER_PATHS.volume),
-      ]);
-      const payload = await assertContrabassResponse(response, `부팅 볼륨 ${name} 조회`);
-      if (!Array.isArray(payload.data)) {
-        throw new Error(`부팅 볼륨 ${name} 확인: 목록 응답의 data 배열이 없습니다.`);
-      }
-      const volume = payload.data.find((item: unknown) => (
-        typeof item === 'object' && item !== null && 'name' in item && item.name === name
-      )) as { status?: string; bootable?: boolean } | undefined;
-      if (volume?.status && /ERROR|FAILED/i.test(volume.status)) {
-        throw new Error(`부팅 볼륨 ${name} 생성 실패: ${volume.status}`);
-      }
-      return volume?.status?.toUpperCase() === 'AVAILABLE' && volume.bootable === true;
-    }, {
-      message: `${name} 볼륨은 AVAILABLE 및 bootable=true 상태여야 합니다.`,
-      timeout: RESOURCE_STATUS_TIMEOUT_MS,
-      intervals: [2_000, 5_000, 10_000],
-    }).toBe(true);
+    await this.waitForVolumeStatus(
+      name,
+      (status, record) => status === 'available' && record.bootable === true,
+      'AVAILABLE 및 bootable=true 상태여야 합니다.',
+    );
+    await this.expectVolumeRow(name, /AVAILABLE|사용 가능|사용가능/i);
   }
 
   async resourceExists(path: string, name: string): Promise<boolean> {
     await openContrabassList(this.page, path);
     await this.waitForFormReady();
     return Boolean(await this.optionalTableRow(name));
+  }
+
+  private instanceStatus(record: Record<string, unknown>): string {
+    return String(record.status ?? '').toUpperCase();
+  }
+
+  private instancePowerRunning(record: Record<string, unknown>): boolean {
+    const power = record.osExtStsPowerState;
+    return power === 1 || String(power ?? '').toUpperCase() === 'RUNNING';
+  }
+
+  private volumeAttachmentNames(record: Record<string, unknown>): string[] {
+    if (!Array.isArray(record.attachments)) return [];
+    return record.attachments.flatMap(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+      const serverName = (item as { serverName?: unknown }).serverName;
+      return typeof serverName === 'string' && serverName.trim() ? [serverName] : [];
+    });
+  }
+
+  private async captureListHeaders(
+    uiPath: string,
+    apiPath: string,
+  ): Promise<Record<string, string>> {
+    const requestPromise = this.page.waitForRequest(request => {
+      try {
+        return request.method() === 'GET' && new URL(request.url()).pathname === apiPath;
+      } catch {
+        return false;
+      }
+    }, { timeout: 60_000 });
+    await openContrabassList(this.page, uiPath);
+    const source = (await requestPromise).headers();
+    const headers: Record<string, string> = {};
+    for (const name of LIST_API_HEADER_NAMES) {
+      if (source[name]) headers[name] = source[name];
+    }
+    if (!headers.authorization) {
+      throw new Error(`${apiPath} 상태 확인에 필요한 인증 헤더를 확인하지 못했습니다.`);
+    }
+    return headers;
+  }
+
+  private async fetchNamedRecords(
+    apiPath: string,
+    headers: Record<string, string>,
+  ): Promise<Record<string, unknown>[]> {
+    const endpoint = new URL(apiPath, this.page.url());
+    endpoint.searchParams.set('size', '2000');
+    endpoint.searchParams.set('page', '0');
+    const response = await this.page.request.get(endpoint.toString(), {
+      headers,
+      timeout: 30_000,
+    });
+    if (!response.ok()) {
+      throw new Error(`${apiPath} 목록 요청이 실패했습니다. HTTP ${response.status()}`);
+    }
+    const payload = await response.json() as Record<string, unknown>;
+    if (!isSuccessfulReturnCode(payload.returnCode)) {
+      throw new Error(`${apiPath} returnCode가 실패입니다: ${JSON.stringify(payload.returnCode)}`);
+    }
+    if (!Array.isArray(payload.data)) {
+      throw new Error(`${apiPath} 응답에 data 배열이 없습니다.`);
+    }
+    return payload.data.filter((item): item is Record<string, unknown> => (
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+    ));
+  }
+
+  private async waitForApiRecord(
+    uiPath: string,
+    apiPath: string,
+    name: string,
+    label: string,
+    ready: (record: Record<string, unknown>) => boolean,
+    terminal: (status: string) => boolean = status => /error|failed/i.test(status),
+    timeout = RESOURCE_STATUS_TIMEOUT_MS,
+  ): Promise<void> {
+    const headers = await this.captureListHeaders(uiPath, apiPath);
+    let terminalStatus = '';
+    await expect.poll(async () => {
+      await this.extendSessionIfPrompted();
+      const record = (await this.fetchNamedRecords(apiPath, headers))
+        .find(item => item.name === name);
+      if (!record) return false;
+      const status = String(record.status ?? '');
+      if (terminal(status)) {
+        terminalStatus = status;
+        return true;
+      }
+      return ready(record);
+    }, {
+      message: `${name} ${label}`,
+      timeout,
+      intervals: [2_000, 5_000, 10_000],
+    }).toBe(true);
+    if (terminalStatus) {
+      throw new Error(`${name} ${label} 실패: ${terminalStatus}`);
+    }
+  }
+
+  private async waitForVolumeStatus(
+    name: string,
+    ready: (status: string, record: Record<string, unknown>) => boolean,
+    label: string,
+    timeout = RESOURCE_STATUS_TIMEOUT_MS,
+  ): Promise<void> {
+    await this.waitForApiRecord(
+      CINDER_PATHS.volume,
+      VOLUME_LIST_API,
+      name,
+      label,
+      record => ready(String(record.status ?? '').toLowerCase(), record),
+      status => /error|failed/i.test(status),
+      timeout,
+    );
+  }
+
+  private async expectVolumeRow(name: string, status: RegExp): Promise<Locator> {
+    await openContrabassList(this.page, CINDER_PATHS.volume);
+    const row = await findTableRow(this.page, name);
+    await expect(row).toContainText(status);
+    return row;
   }
 
   private async waitForVolumeServiceRecovery(): Promise<void> {
@@ -800,14 +918,15 @@ export class CinderPage {
     volumeName: string,
     instanceNames: readonly string[],
   ): Promise<void> {
-    await waitForTableStatus(
-      this.page,
-      CINDER_PATHS.volume,
+    await this.waitForVolumeStatus(
       volumeName,
-      /IN[-_]USE|사용 중|사용중/i,
+      (status, record) => status === 'in-use' && instanceNames.every(instanceName => (
+        this.volumeAttachmentNames(record).includes(instanceName)
+      )),
+      `연결 인스턴스 ${instanceNames.join(', ')} 상태여야 합니다.`,
       5 * 60_000,
     );
-    const row = await findTableRow(this.page, volumeName);
+    const row = await this.expectVolumeRow(volumeName, /IN[-_]USE|사용 중|사용중/i);
     for (const instanceName of instanceNames) {
       await expect(row).toContainText(instanceName, { timeout: 120_000 });
     }
@@ -838,7 +957,8 @@ export class CinderPage {
       }
       if (!complete) {
         await this.page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(volumeTab).toBeVisible();
+        await waitForContrabassReady(this.page);
+        await expect(volumeTab).toBeVisible({ timeout: 30_000 });
         await volumeTab.click();
         await this.waitForFormReady();
       }
@@ -878,13 +998,16 @@ export class CinderPage {
   }
 
   async expectSnapshotAvailable(name: string): Promise<void> {
-    await waitForTableStatus(
-      this.page,
+    await this.waitForApiRecord(
       CINDER_PATHS.snapshot,
+      SNAPSHOT_LIST_API,
       name,
-      /AVAILABLE|사용 가능|사용가능/i,
-      RESOURCE_STATUS_TIMEOUT_MS,
+      '스냅샷은 AVAILABLE 상태여야 합니다.',
+      record => String(record.status ?? '').toLowerCase() === 'available',
     );
+    await openContrabassList(this.page, CINDER_PATHS.snapshot);
+    const row = await findTableRow(this.page, name);
+    await expect(row).toContainText(/AVAILABLE|사용 가능|사용가능/i);
   }
 
   async createVolumeFromSnapshot(
@@ -962,17 +1085,17 @@ export class CinderPage {
 
   private createdImageId(payload: Record<string, unknown>): string | undefined {
     const data = payload.data;
-    const records = [payload, data, ...(data && typeof data === 'object' && !Array.isArray(data)
-      ? Object.values(data)
-      : [])];
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+    const nested = data as Record<string, unknown>;
+    const records = [nested, ...Object.values(nested)];
     for (const value of records) {
       if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
       const record = value as Record<string, unknown>;
-      for (const key of ['imageId', 'image_id', 'id']) {
+      for (const key of ['imageId', 'image_id']) {
         if (typeof record[key] === 'string' && record[key].trim()) return record[key].trim();
       }
     }
-    return undefined;
+    return typeof nested.id === 'string' && nested.id.trim() ? nested.id.trim() : undefined;
   }
 
   private async openVolumeTypeTab(): Promise<void> {

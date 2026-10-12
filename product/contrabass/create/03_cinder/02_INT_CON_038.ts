@@ -21,14 +21,9 @@ async function runGuestConsoleStep(
   instanceName: string,
   commands: readonly string[],
   stepName: string,
-  waitBeforeOpen = true,
 ): Promise<void> {
   if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
     throw new Error('INT_CON_038 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
-  }
-  if (waitBeforeOpen) {
-    console.log(`[INT_CON_038] ${instanceName} 웹콘솔 진입 전 게스트 부팅 대기 90초`);
-    await page.waitForTimeout(90_000);
   }
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
@@ -107,7 +102,7 @@ export async function createMultiAttachResources(
     'mkdir -p /mnt/mydata',
     'mount /dev/vdb /mnt/mydata',
     'cat /mnt/mydata/mat.txt',
-  ], 'INT_CON_038-02-read', false);
+  ], 'INT_CON_038-02-read');
 
   await captureStep(page, testInfo, 'INT_CON_038-success');
 }
