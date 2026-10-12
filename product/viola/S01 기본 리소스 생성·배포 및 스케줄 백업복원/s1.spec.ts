@@ -500,10 +500,7 @@ test(
         console.log('\n백업 파일로 Scen1 리소스를 복원합니다....');
         await openCatalogScreen(page, 'BackupFile');
         await searchByKeyword(page, getYamlVar('s01', 'SCHEDULE_NAME'));
-        await restoreBackupFile(
-          page,
-          getYamlVar('s01', 'SCHEDULE_NAME'),
-        );
+        await restoreBackupFile( page, getYamlVar('s01', 'SCHEDULE_NAME'));
 
         const restoredResources = [
           ['ConfigMap', 'CONFIGMAP_NAME'],
@@ -513,7 +510,7 @@ test(
           ['PersistentVolumeClaim', 'PVC_NAME'],
           ['PersistentVolume', 'PV_NAME'],
           ['ServiceAccount', 'SERVICEACCOUNT_NAME'],
-          //['Role', 'ROLE_NAME'],
+          //['Role', 'ROLE_NAME'],     //복구 대상에 없는 리소스들..(백업 생성 시, 해당 리소스들 선택 부분은 없음..)
           //['RoleBinding', 'ROLEBINDING_NAME'],          
           //['ClusterRole', 'CLUSTERROLE_NAME'],
           //['ClusterRoleBinding', 'CLUSTERROLEBINDING_NAME'],
@@ -594,18 +591,16 @@ test(
       },
     );
 
-    await runStep(
+    await runStep(  //연속 생성 test의 경우를 위해 리소스 쿼터, 디플로이먼트, 스케줄 백업 삭제
       ' | ',
       async () => {
         await openCatalogScreen(page, 'ResourceQuota');
-        await deleteTableRowsByNamespace(page, {
-          name: getYamlVar('s01', 'RESOURCEQUOTA_NAME'),
-        });
+        await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'RESOURCEQUOTA_NAME'), });
 
-        await deleteBackupSchedule(
-          page,
-          getYamlVar('s01', 'SCHEDULE_NAME'),
-        );
+        await deleteBackupSchedule(page, getYamlVar('s01', 'SCHEDULE_NAME'));
+
+        await openCatalogScreen(page, 'Deployment');
+        await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'DEPLOYMENT_NAME'), });
       },
     );
   },

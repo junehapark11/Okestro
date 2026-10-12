@@ -434,12 +434,14 @@ class ViolaResourceClient {
   }
 
   async listHarbors(cluster) {
-    const payload = await this.#get(
-      HARBOR_LIST_PATH,
-      this.providerHeaders(cluster),
-    );
+    const result = await this.#exchange('GET', HARBOR_LIST_PATH, {
+      headers: this.providerHeaders(cluster),
+      allowFailure: true,
+    });
+    if (!result.ok) return null;
+
     const harbors = uniqueById(
-      harborRecords(payload)
+      harborRecords(result.payload)
         .filter(record => {
           const clusterName = field(record, ['clusterName', 'cluster']);
           return (
@@ -1116,36 +1118,44 @@ export async function configureViolaFromApi(
             message: 'Harbor 주소 목록 조회 중...',
           });
           const listedHarbors = await client.listHarbors(cluster);
-          const harbors = [
-            ...listedHarbors,
-            {
-              manual: true,
-              id: MANUAL_HARBOR_LABEL,
-              name: MANUAL_HARBOR_LABEL,
-              label: MANUAL_HARBOR_LABEL,
-            },
-          ];
-          const harbor = await selectResource(input, harbors, {
-            stepIndex: 3,
-            stepLabel: 'HARBOR_URL',
-            envKey: 'HARBOR_URL',
-            notice: '선택하면 주소 뒤에 /library/nginx-golden:v1.2가 붙습니다.',
-            currentValue: current.HARBOR_URL,
-            displayEnvState,
-            pending: namespacePending,
-            changedKeys: namespaceChanged,
-            spacerAfterIndexes: listedHarbors.length > 0
-              ? [listedHarbors.length - 1]
-              : [],
-            indent: '   ',
-          });
-          if (harbor === QUIT) return QUIT;
-          if (harbor === BACK) continue namespaceLoop;
-
+          const harborListUnavailable = listedHarbors === null;
           let harborUrl;
-          if (harbor.kept) {
-            harborUrl = harbor.id;
-          } else if (harbor.manual) {
+
+          if (!harborListUnavailable) {
+            const harbors = [
+              ...listedHarbors,
+              {
+                manual: true,
+                id: MANUAL_HARBOR_LABEL,
+                name: MANUAL_HARBOR_LABEL,
+                label: MANUAL_HARBOR_LABEL,
+              },
+            ];
+            const harbor = await selectResource(input, harbors, {
+              stepIndex: 3,
+              stepLabel: 'HARBOR_URL',
+              envKey: 'HARBOR_URL',
+              notice: '선택하면 주소 뒤에 /library/nginx-golden:v1.2가 붙습니다.',
+              currentValue: current.HARBOR_URL,
+              displayEnvState,
+              pending: namespacePending,
+              changedKeys: namespaceChanged,
+              spacerAfterIndexes: listedHarbors.length > 0
+                ? [listedHarbors.length - 1]
+                : [],
+              indent: '   ',
+            });
+            if (harbor === QUIT) return QUIT;
+            if (harbor === BACK) continue namespaceLoop;
+
+            if (harbor.kept) {
+              harborUrl = harbor.id;
+            } else if (!harbor.manual) {
+              harborUrl = harborImage(harbor.id);
+            }
+          }
+
+          if (harborUrl === undefined) {
             const manualUrl = await promptManualHarborUrl(input, {
               stepIndex: 3,
               currentValue: current.HARBOR_URL,
@@ -1154,10 +1164,11 @@ export async function configureViolaFromApi(
               changedKeys: namespaceChanged,
             });
             if (manualUrl === QUIT) return QUIT;
-            if (manualUrl === BACK) continue harborLoop;
+            if (manualUrl === BACK) {
+              if (harborListUnavailable) continue namespaceLoop;
+              continue harborLoop;
+            }
             harborUrl = manualUrl;
-          } else {
-            harborUrl = harborImage(harbor.id);
           }
 
           const harborPending = {
