@@ -253,8 +253,13 @@ export function parseStorageBackends(
   });
 }
 
-/** 컴퓨트 호스트 목록에서 사용 가능한(up·enabled) 호스트 이름만 읽는다. */
-export function parseComputeHosts(payload: unknown): ContrabassResourceOption[] {
+export type ComputeHostOption = ContrabassResourceOption & {
+  /** 호스트에서 실행 중인 VM 수(runningVms). */
+  runningVms?: number;
+};
+
+/** 컴퓨트 호스트 목록에서 사용 가능한(up·enabled) 호스트 이름과 실행 중 VM 수를 읽는다. */
+export function parseComputeHosts(payload: unknown): ComputeHostOption[] {
   const data = asRecord(payload)?.data;
   return uniqueResources(
     asArray(Array.isArray(data) ? data : payload)
@@ -266,9 +271,35 @@ export function parseComputeHosts(payload: unknown): ContrabassResourceOption[] 
       ))
       .map(record => {
         const name = firstNonEmptyString(asRecord(record.service)?.host, record.hypervisorHostName);
-        return name ? { id: name, name } : undefined;
+        const runningVms = Number(record.runningVms);
+        return name
+          ? { id: name, name, ...(Number.isFinite(runningVms) ? { runningVms } : {}) }
+          : undefined;
       })
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .filter((resource): resource is ComputeHostOption => Boolean(resource)),
+  ).sort((left, right) => left.name.localeCompare(right.name));
+}
+
+export type HostServerOption = ContrabassResourceOption & {
+  status?: string;
+  tenantName?: string;
+};
+
+/** 인스턴스 목록에서 지정한 호스트(osExtSrvAttrHost)에 있는 인스턴스의 이름·상태·프로젝트를 읽는다. */
+export function parseServersOnHost(payload: unknown, hostName: string): HostServerOption[] {
+  const data = asRecord(payload)?.data;
+  return uniqueResources(
+    asArray(Array.isArray(data) ? data : payload)
+      .map(item => asRecord(item))
+      .filter((record): record is JsonRecord => Boolean(record))
+      .filter(record => firstNonEmptyString(record.osExtSrvAttrHost, record.osExtSrvAttrHypervisorHostname) === hostName)
+      .map(record => {
+        const resource = normalizeResource(record, ['id'], ['name']);
+        return resource
+          ? { ...resource, status: firstNonEmptyString(record.status), tenantName: firstNonEmptyString(record.tenantName) }
+          : undefined;
+      })
+      .filter((resource): resource is HostServerOption => Boolean(resource)),
   ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
@@ -414,7 +445,7 @@ export class ContrabassResourceClient {
   async listComputeHosts(
     provider: ContrabassResourceOption,
     project: ContrabassResourceOption,
-  ): Promise<ContrabassResourceOption[]> {
+  ): Promise<ComputeHostOption[]> {
     // 콘솔과 같이 공급자·프로젝트 헤더를 모두 보내야 400 없이 응답한다.
     const payload = await this.#get(
       `/v1/contrabass/admin/compute/hypervisors/host?providerId=${encodeURIComponent(provider.id)}&page=0&size=${PAGE_SIZE}`,
@@ -426,6 +457,27 @@ export class ContrabassResourceClient {
       },
     );
     return parseComputeHosts(payload);
+  }
+
+  /**
+   * 지정한 프로젝트에서 호스트에 있는 인스턴스를 조회한다.
+   * 프로젝트 헤더를 비우면 0개, 빼면 400이 나므로 프로젝트는 반드시 지정한다.
+   */
+  async listServersOnHost(
+    provider: ContrabassResourceOption,
+    hostName: string,
+    project: ContrabassResourceOption,
+  ): Promise<HostServerOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/compute/servers?size=${PAGE_SIZE}&page=0`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+    );
+    return parseServersOnHost(payload, hostName);
   }
 
   async listMasakariSegments(

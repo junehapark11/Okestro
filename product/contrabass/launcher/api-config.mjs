@@ -258,6 +258,44 @@ export async function listContrabassComputeHosts(envValues) {
   ));
 }
 
+/** 같은 기준으로 컴퓨트 호스트 이름과 실행 중 VM 수를 조회한다. INT-CON-048 유지보수 모드에서 쓴다. */
+export async function listContrabassComputeHostDetails(envValues) {
+  return withContrabassProject(envValues, async (client, provider, project) => (
+    (await client.listComputeHosts(provider, project)).map(host => ({
+      name: host.name,
+      runningVms: host.runningVms,
+    }))
+  ));
+}
+
+/**
+ * 지정한 호스트에 있는 인스턴스를 전체 프로젝트 기준으로 조회한다. INT-CON-048 VM별 블록 마이그레이션 선택에 쓴다.
+ * 인스턴스 목록 API는 프로젝트 헤더 기준으로만 응답하고(빈 값이면 0개), 프로젝트 없이 부르면 400이 난다.
+ * 그래서 공급자의 조회 가능한 프로젝트마다 불러 ID로 중복을 빼고 합친다.
+ * 반환: { servers: [{ name, status, tenantName }], failedProjects: [프로젝트 이름] }
+ */
+export async function listContrabassServersOnHost(envValues, hostName) {
+  return withContrabassProject(envValues, async (client, provider) => {
+    const byId = new Map();
+    const failedProjects = [];
+    for (const project of await client.listProjects(provider)) {
+      try {
+        for (const server of await client.listServersOnHost(provider, hostName, project)) {
+          if (!byId.has(server.id)) byId.set(server.id, server);
+        }
+      } catch {
+        failedProjects.push(project.name);
+      }
+    }
+    return {
+      failedProjects,
+      servers: [...byId.values()]
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map(server => ({ name: server.name, status: server.status, tenantName: server.tenantName })),
+    };
+  });
+}
+
 /** 같은 기준으로 HA 설정(Masakari 세그먼트) 이름을 조회한다. INT-CON-054에서 쓴다. */
 export async function listContrabassMasakariSegments(envValues) {
   return withContrabassProject(envValues, async (client, provider, project) => (

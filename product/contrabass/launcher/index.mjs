@@ -190,6 +190,158 @@ async function askBlockMigration(input, showTitle) {
   return { PW_MIGRATION_BLOCK: choice === LOCAL_DISK_MIGRATION_LABEL ? '1' : '0' };
 }
 
+/** 생성 전체, 08_management 전체, INT-CON-048 개별 실행에 유지보수 모드(048)가 포함된다. */
+function includesMaintenance(targets) {
+  return targets.some(target => (
+    target === 'product/contrabass/create'
+    || target === 'product/contrabass/create/08_management'
+    || /\/08_management\/\d+_INT_CON_048\.spec\.ts$/.test(target)
+  ));
+}
+
+const MAINTENANCE_BLOCK_CHOICES = [
+  { label: '모두 블록 마이그레이션 체크', value: 'all' },
+  { label: '모두 블록 마이그레이션 체크 안 함', value: 'none' },
+  { label: 'VM별로 선택 (지금 VM마다 정함)', value: 'each' },
+];
+
+/**
+ * 유지보수 호스트의 VM 목록을 조회해 VM마다 블록 마이그레이션 적용 여부를 미리 정한다.
+ * 결과는 { VM 이름: true/false } 형태. 조회 실패·VM 없음이면 BACK.
+ */
+async function askBlockMigrationPerVm(input, envValues, hostName) {
+  stdout.write(`\n 🔑 ${hostName}의 인스턴스 목록을 조회합니다...\n`);
+  let servers = [];
+  let scopeLabel = '';
+  try {
+    const { listContrabassServersOnHost } = await import('./api-config.mjs');
+    const result = await listContrabassServersOnHost(envValues, hostName);
+    servers = result.servers;
+    scopeLabel = result.failedProjects.length === 0
+      ? '전체 프로젝트'
+      : `전체 프로젝트, 조회 실패: ${result.failedProjects.join(', ')}`;
+  } catch (error) {
+    stdout.write(`\n${color.red}❌ 인스턴스 목록을 조회하지 못했습니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`);
+    await input.question('계속하려면 Enter를 누르세요...');
+    return BACK;
+  }
+  if (servers.length === 0) {
+    stdout.write(`\n${color.yellow}ℹ️ ${hostName}에서 조회된 인스턴스가 없습니다. (${scopeLabel})${color.reset}\n`);
+    await input.question('계속하려면 Enter를 누르세요...');
+    return BACK;
+  }
+
+  stdout.write(`\n▶ ${hostName} VM별 블록 마이그레이션 적용 여부 (${servers.length}개, ${scopeLabel})\n`);
+  const stopped = servers.filter(server => server.status && server.status.toUpperCase() !== 'ACTIVE');
+  if (stopped.length > 0) {
+    stdout.write(`${color.yellow}※ ACTIVE가 아닌 VM은 마이그레이션에 실패할 수 있고, 실패하면 TC도 실패합니다: ${stopped.map(server => `${server.name}(${server.status})`).join(', ')}${color.reset}\n`);
+  }
+  const decisions = {};
+  for (const server of servers) {
+    const info = [server.status, server.tenantName].filter(Boolean).join(', ');
+    while (true) {
+      const answer = (await input.question(`  ${server.name}${info ? ` (${info})` : ''}  블록 마이그레이션 적용? [y/n] > `)).trim().toLowerCase();
+      if (answer === 'y' || answer === 'n') {
+        decisions[server.name] = answer === 'y';
+        break;
+      }
+      stdout.write(`${color.red}  y 또는 n을 입력해 주세요.${color.reset}\n`);
+    }
+  }
+  return decisions;
+}
+
+function printMaintenanceCaution() {
+  stdout.write('\n▶ INT-CON-048 유지보수 모드\n');
+  stdout.write(`${color.yellow}※ 주의 사항\n`);
+  stdout.write('  - 선택한 호스트의 VM을 모두 이동 호스트로 마이그레이션하고, 호스트를 유지보수 모드(사용 중지)로 전환합니다.\n');
+  stdout.write('  - 다른 사용자의 VM도 함께 이동됩니다. 공용 환경에서는 사용 중인 VM이 없는지 확인하세요.\n');
+  stdout.write('  - 테스트 마지막에 유지보수 모드를 해제해 호스트를 원래대로 돌려놓습니다.\n');
+  stdout.write(`  - "VM별로 선택"은 지금 VM마다 정합니다. 실행 시점에 새로 생긴 VM은 블록 마이그레이션 체크 안 함으로 처리합니다.${color.reset}\n`);
+}
+
+/**
+ * INT-CON-048 유지보수 대상 호스트, 이동 호스트, 블록 마이그레이션 방식을 고른다.
+ * 결과는 PW_MAINT_SOURCE_HOST, PW_MAINT_TARGET_HOST, PW_MAINT_BLOCK('all' | 'none' | 'each'),
+ * PW_MAINT_BLOCK_VMS('each'일 때 { VM 이름: true/false } JSON)로 전달한다.
+ */
+async function askMaintenanceOptions(input, showTitle, envValues) {
+  showTitle();
+  printMaintenanceCaution();
+  stdout.write('\n 🔑 컴퓨트 호스트 목록을 조회합니다...\n');
+
+  let hosts = [];
+  try {
+    const { listContrabassComputeHostDetails } = await import('./api-config.mjs');
+    hosts = await listContrabassComputeHostDetails(envValues);
+  } catch (error) {
+    stdout.write(
+      `\n${color.red}❌ 호스트 목록을 조회하지 못해 유지보수 모드 테스트를 진행할 수 없습니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
+    );
+    await input.question('계속하려면 Enter를 누르세요...');
+    return BACK;
+  }
+  if (hosts.length < 2) {
+    stdout.write(`\n${color.red}❌ 사용 가능한 호스트가 2개 이상이어야 합니다. 조회된 호스트: ${hosts.map(host => host.name).join(', ')}${color.reset}\n`);
+    await input.question('계속하려면 Enter를 누르세요...');
+    return BACK;
+  }
+
+  const hostLabel = host => `${host.name}  (실행 중 VM ${host.runningVms ?? '?'}개)`;
+  const redraw = step => () => {
+    showTitle();
+    printMaintenanceCaution();
+    stdout.write(`\n${step}\n`);
+  };
+
+  while (true) {
+    const sourceLabels = hosts.map(hostLabel);
+    const source = await select(input, sourceLabels, {
+      showDivider: false,
+      backLabel: '이전 메뉴로 돌아가기',
+      backPosition: 'top',
+      redraw: redraw('[1/3] 유지보수 모드로 전환할 호스트 선택'),
+    });
+    if (source === BACK) return BACK;
+    const sourceHost = hosts[sourceLabels.indexOf(source)];
+
+    const targets = hosts.filter(host => host.name !== sourceHost.name);
+    const targetLabels = targets.map(hostLabel);
+    const target = await select(input, targetLabels, {
+      showDivider: false,
+      backLabel: '유지보수 호스트 선택으로 돌아가기',
+      backPosition: 'top',
+      redraw: redraw(`[2/3] VM을 옮길 이동 호스트 선택 (유지보수 호스트: ${sourceHost.name})`),
+    });
+    if (target === BACK) continue;
+    const targetHost = targets[targetLabels.indexOf(target)];
+
+    const blockLabels = MAINTENANCE_BLOCK_CHOICES.map(choice => choice.label);
+    const block = await select(input, blockLabels, {
+      showDivider: false,
+      backLabel: '유지보수 호스트 선택으로 돌아가기',
+      backPosition: 'top',
+      redraw: redraw(`[3/3] "마이그레이션 가능" VM의 블록 마이그레이션 설정 (${sourceHost.name} → ${targetHost.name})`),
+    });
+    if (block === BACK) continue;
+    const blockMode = MAINTENANCE_BLOCK_CHOICES[blockLabels.indexOf(block)].value;
+
+    let perVm = {};
+    if (blockMode === 'each') {
+      const decisions = await askBlockMigrationPerVm(input, envValues, sourceHost.name);
+      if (decisions === BACK) continue;
+      perVm = decisions;
+    }
+
+    return {
+      PW_MAINT_SOURCE_HOST: sourceHost.name,
+      PW_MAINT_TARGET_HOST: targetHost.name,
+      PW_MAINT_BLOCK: blockMode,
+      PW_MAINT_BLOCK_VMS: blockMode === 'each' ? JSON.stringify(perVm) : '',
+    };
+  }
+}
+
 const MASAKARI_FIRST_SEGMENT_LABEL = 'HA 설정 목록의 첫 번째 항목';
 
 /** 생성 전체, 09_masakari 전체, INT-CON-054 개별 실행에 HA 화면 확인(054)이 포함된다. */
@@ -360,6 +512,13 @@ export async function selectContrabassRequest({
       migrationValues = { ...hostAnswer, ...blockAnswer };
     }
 
+    let maintenanceValues = {};
+    if (includesMaintenance(targets)) {
+      const maintenanceAnswer = await askMaintenanceOptions(input, showTitle, env.values);
+      if (maintenanceAnswer === BACK) continue;
+      maintenanceValues = maintenanceAnswer;
+    }
+
     let masakariValues = {};
     if (includesMasakari(targets)) {
       const segmentAnswer = await askMasakariSegment(input, showTitle, env.values);
@@ -371,6 +530,10 @@ export async function selectContrabassRequest({
       includesMultiMigration(targets)
         ? `INT-CON-045 이동 호스트: ${migrationValues.PW_MIGRATION_TARGET_HOST || '사용량이 가장 낮은 호스트 자동 선택'}`
           + ` / 블록 마이그레이션: ${migrationValues.PW_MIGRATION_BLOCK === '1' ? '사용' : '사용 안 함'}`
+        : '',
+      includesMaintenance(targets)
+        ? `INT-CON-048 유지보수 모드: ${maintenanceValues.PW_MAINT_SOURCE_HOST} → ${maintenanceValues.PW_MAINT_TARGET_HOST}`
+          + ` / 블록 마이그레이션: ${MAINTENANCE_BLOCK_CHOICES.find(choice => choice.value === maintenanceValues.PW_MAINT_BLOCK)?.label}`
         : '',
       includesMasakari(targets)
         ? `INT-CON-054 HA 설정: ${masakariValues.PW_MASAKARI_SEGMENT || MASAKARI_FIRST_SEGMENT_LABEL} (화면 캡처만 진행)`
@@ -384,6 +547,7 @@ export async function selectContrabassRequest({
         ...env.values,
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
         ...migrationValues,
+        ...maintenanceValues,
         ...masakariValues,
       },
       ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),
