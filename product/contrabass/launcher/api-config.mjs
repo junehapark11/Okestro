@@ -24,6 +24,35 @@ import {
 } from '../support/api-response.mts';
 
 const BOOTFACTORY_LOGIN_TIMEOUT = 30_000;
+
+function bootFactoryLaunchOptions(env) {
+  const proxyServer = process.env.PW_PROXY_SERVER
+    || env.values.PW_PROXY_SERVER
+    || '';
+  const args = [];
+
+  if (process.env.PW_HEADLESS === '1') {
+    args.push('--disable-dev-shm-usage', '--disable-gpu');
+    if (process.env.PW_NO_SANDBOX === '1') {
+      args.push('--no-sandbox', '--disable-setuid-sandbox');
+    }
+  }
+
+  if (proxyServer) {
+    // Playwright 가 넣는 규칙은 따옴표 때문에 Chromium 이 해석하지 못합니다.
+    // 뒤에 둔 이 값이 그 규칙을 덮어씁니다.
+    args.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
+  }
+
+  return {
+    headless: true,
+    args,
+    ...(proxyServer
+      ? { proxy: { server: proxyServer, bypass: '127.0.0.1,localhost' } }
+      : {}),
+  };
+}
+
 const PRECONDITION_VOLUME_TYPE = {
   id: '__PRECONDITION__',
   name: '사전조건에서 생성한 볼륨 타입 사용',
@@ -176,7 +205,15 @@ async function authenticateBootFactory(
       timeout: BOOTFACTORY_LOGIN_TIMEOUT,
     });
   } catch (error) {
-    if (new URL(page.url()).pathname.includes('/login')) throw error;
+    const current = page.url();
+    const reachedApp = current.startsWith('http://') || current.startsWith('https://');
+    if (!reachedApp) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `[Contrabass 환경설정] 로그인 페이지를 열지 못했습니다. ${reason}`,
+      );
+    }
+    if (new URL(current).pathname.includes('/login')) throw error;
   }
 
   if (!new URL(page.url()).pathname.includes('/login')) return;
@@ -358,7 +395,7 @@ export async function configureContrabassFromApi(
   env,
   displayEnvState,
 ) {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch(bootFactoryLaunchOptions(env));
 
   try {
   

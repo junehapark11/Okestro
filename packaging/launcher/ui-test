@@ -1,0 +1,126 @@
+#!/bin/bash
+# 패키지 내부 실행기입니다. 사용자는 상위 디렉터리의 ./run 을 실행합니다.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT/runtime/meta.env"
+
+mkdir -p \
+  "$ROOT/var/tmp" \
+  "$ROOT/var/cache" \
+  "$ROOT/var/home" \
+  "$ROOT/var/fontconfig" \
+  "$ROOT/app/report" \
+  "$ROOT/app/.playwright"
+
+if [[ -s "$ROOT/runtime/need-interpreter.txt" ]]; then
+  prefix="$(cat "$ROOT/runtime/interpreter-prefix" 2>/dev/null || true)"
+  if [[ "$prefix" != "$ROOT" ]]; then
+    interp="$ROOT/runtime/syslib/ld-linux-x86-64.so.2"
+    [[ -f "$interp" ]] || {
+      printf '동적 링커가 없습니다: %s\n' "$interp" >&2
+      exit 1
+    }
+    [[ -x "$ROOT/runtime/tools/patchelf" ]] || {
+      printf 'patchelf 가 없습니다: %s\n' "$ROOT/runtime/tools/patchelf" >&2
+      exit 1
+    }
+    while IFS= read -r rel; do
+      [[ -z "$rel" ]] && continue
+      tool_env="$ROOT/runtime/tools"
+      if [[ -d "$tool_env/lib" ]]; then
+        LD_LIBRARY_PATH="$tool_env/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+          "$tool_env/patchelf" --set-interpreter "$interp" "$ROOT/$rel"
+      else
+        "$tool_env/patchelf" --set-interpreter "$interp" "$ROOT/$rel"
+      fi
+    done < "$ROOT/runtime/need-interpreter.txt"
+    printf '%s\n' "$ROOT" > "$ROOT/runtime/interpreter-prefix"
+  fi
+fi
+
+cat > "$ROOT/var/fonts.conf" <<EOF
+<?xml version="1.0"?>
+<fontconfig>
+  <dir>$ROOT/runtime/fonts</dir>
+  <cachedir>$ROOT/var/fontconfig</cachedir>
+</fontconfig>
+EOF
+
+export HOME="$ROOT/var/home"
+export XDG_CACHE_HOME="$ROOT/var/cache"
+export TMPDIR="$ROOT/var/tmp"
+export FONTCONFIG_FILE="$ROOT/var/fonts.conf"
+export SSL_CERT_FILE="$ROOT/runtime/certs/ca-bundle.crt"
+export NODE_EXTRA_CA_CERTS="$ROOT/runtime/certs/ca-bundle.crt"
+export PLAYWRIGHT_BROWSERS_PATH="$ROOT/runtime/browsers"
+export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
+export PW_HEADLESS=1
+export PW_SLOW_MO="${PW_SLOW_MO:-0}"
+export UI_TEST_ROOT="$ROOT"
+export NODE_PATH="$ROOT/app/node_modules${NODE_PATH:+:$NODE_PATH}"
+export PATH="$ROOT/runtime/node/bin:$PATH"
+
+if [[ -f "$ROOT/var/no-sandbox" ]]; then
+  export PW_NO_SANDBOX=1
+fi
+
+audit_browser_libs() {
+  local bin line soname path name failed=0
+  bin=""
+  for name in chrome-headless-shell headless_shell chrome; do
+    bin="$(find "$ROOT/runtime/browsers" -type f -name "$name" -print -quit || true)"
+    [[ -n "$bin" ]] && break
+  done
+  [[ -n "$bin" ]] || {
+    printf '브라우저 실행 파일이 없습니다.\n' >&2
+    exit 1
+  }
+  command -v ldd >/dev/null 2>&1 || return 0
+  while IFS= read -r line; do
+    if [[ "$line" == *"not found"* ]]; then
+      printf '없는 라이브러리: %s\n' "$line" >&2
+      failed=1
+      continue
+    fi
+    [[ "$line" == *"=>"* ]] || continue
+    soname="$(awk '{print $1}' <<< "$line")"
+    path="$(awk '{print $3}' <<< "$line")"
+    [[ "$path" == /* ]] || continue
+    case "$soname" in
+      libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|libresolv.so.2|libutil.so.1|ld-linux-x86-64.so.2|libnss_*)
+        if [[ "${BUNDLED_LIBC:-0}" == 1 && "$path" != "$ROOT"/* ]]; then
+          printf 'glibc 가 번들 밖입니다: %s -> %s\n' "$soname" "$path" >&2
+          failed=1
+        fi
+        ;;
+      *)
+        if [[ "$path" != "$ROOT"/* ]]; then
+          printf '시스템 라이브러리를 사용 중입니다: %s -> %s\n' "$soname" "$path" >&2
+          failed=1
+        fi
+        ;;
+    esac
+  done < <(ldd "$bin" 2>&1 || true)
+  [[ "$failed" -eq 0 ]] || exit 1
+}
+
+cd "$ROOT/app"
+
+run_self_check() {
+  audit_browser_libs
+  "$ROOT/runtime/node/bin/node" "$ROOT/bin/self-check.cjs"
+}
+
+if [[ "${1:-}" == "--self-check" ]]; then
+  run_self_check
+  exit 0
+fi
+
+if [[ ! -f "$ROOT/var/sandbox-ok" && ! -f "$ROOT/var/no-sandbox" ]]; then
+  run_self_check
+fi
+
+exec "$ROOT/runtime/node/bin/node" "$ROOT/app/run.mjs"

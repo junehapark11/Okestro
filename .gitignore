@@ -6,12 +6,12 @@ node_modules/
 /playwright-report/
 /blob-report/
 /playwright/.cache/
-/.playwright/auth/
-/.playwright/contrabass/
+/.playwright/
 /codegen-output/
 
-# Reports
+# Reports and scenario logs
 /report/
+/log/
 
 # Environment / secrets
 .env
@@ -40,6 +40,14 @@ Thumbs.db
 # Temporary
 *.tmp
 *.temp
+
+# Local TUI preview
+/sample/
+
+# Offline package build output and fetched OS libraries
+/packaging/.work/
+/packaging/dist/
+/packaging/cache/
 
 # Contrabass local image upload inputs
 /product/contrabass/images/*
