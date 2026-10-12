@@ -29,6 +29,7 @@ export default defineConfig({
         outputFolder: `./report/product-report/${runId}`,
       },
     ],
+    ['./common/report/failure-summary-reporter.ts'],
   ],
 
   use: {
