@@ -342,6 +342,57 @@ async function askMaintenanceOptions(input, showTitle, envValues) {
   }
 }
 
+const FIRST_HOST_GROUP_LABEL = '호스트 그룹 목록의 첫 번째 항목';
+
+/** 생성 전체, 08_management 전체, INT-CON-049 개별 실행에 최적배치(049)가 포함된다. */
+function includesOptimalPlacement(targets) {
+  return targets.some(target => (
+    target === 'product/contrabass/create'
+    || target === 'product/contrabass/create/08_management'
+    || /\/08_management\/\d+_INT_CON_049\.spec\.ts$/.test(target)
+  ));
+}
+
+/**
+ * INT-CON-049에서 최적배치를 조회할 호스트 그룹을 고른다. 결과는 PW_HOST_GROUP으로 전달하며,
+ * 비어 있으면 049가 호스트 그룹 목록의 첫 번째 항목을 연다.
+ */
+async function askHostGroup(input, showTitle, envValues) {
+  const printNotice = () => {
+    stdout.write('\n▶ INT-CON-049 최적배치 호스트 그룹 선택\n');
+    stdout.write(`${color.yellow}※ 주의 사항\n`);
+    stdout.write('  - 호스트 그룹이 미리 만들어져 있어야 합니다. (관리 > 호스트 그룹)\n');
+    stdout.write(`  - 최적 배치 조회 결과 화면 캡처까지만 진행합니다. 최적배치를 실행(VM 재배치)하지 않습니다.${color.reset}\n`);
+  };
+  showTitle();
+  printNotice();
+  stdout.write('\n 🔑 호스트 그룹 목록을 조회합니다...\n');
+
+  let groups = [];
+  try {
+    const { listContrabassHostGroups } = await import('./api-config.mjs');
+    groups = await listContrabassHostGroups(envValues);
+  } catch (error) {
+    stdout.write(
+      `\n${color.yellow}ℹ️ 호스트 그룹 목록을 조회하지 못해 첫 번째 항목만 선택 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
+    );
+    await input.question('계속하려면 Enter를 누르세요...');
+  }
+
+  const labels = groups.map(group => `${group.name}  (호스트 ${group.hosts.length}개: ${group.hosts.join(', ')})`);
+  const choice = await select(input, [FIRST_HOST_GROUP_LABEL, ...labels], {
+    showDivider: false,
+    backLabel: '이전 메뉴로 돌아가기',
+    backPosition: 'top',
+    redraw: () => {
+      showTitle();
+      printNotice();
+    },
+  });
+  if (choice === BACK) return BACK;
+  return { PW_HOST_GROUP: choice === FIRST_HOST_GROUP_LABEL ? '' : groups[labels.indexOf(choice)].name };
+}
+
 const MASAKARI_FIRST_SEGMENT_LABEL = 'HA 설정 목록의 첫 번째 항목';
 
 /** 생성 전체, 09_masakari 전체, INT-CON-054 개별 실행에 HA 화면 확인(054)이 포함된다. */
@@ -519,6 +570,13 @@ export async function selectContrabassRequest({
       maintenanceValues = maintenanceAnswer;
     }
 
+    let hostGroupValues = {};
+    if (includesOptimalPlacement(targets)) {
+      const hostGroupAnswer = await askHostGroup(input, showTitle, env.values);
+      if (hostGroupAnswer === BACK) continue;
+      hostGroupValues = hostGroupAnswer;
+    }
+
     let masakariValues = {};
     if (includesMasakari(targets)) {
       const segmentAnswer = await askMasakariSegment(input, showTitle, env.values);
@@ -535,6 +593,9 @@ export async function selectContrabassRequest({
         ? `INT-CON-048 유지보수 모드: ${maintenanceValues.PW_MAINT_SOURCE_HOST} → ${maintenanceValues.PW_MAINT_TARGET_HOST}`
           + ` / 블록 마이그레이션: ${MAINTENANCE_BLOCK_CHOICES.find(choice => choice.value === maintenanceValues.PW_MAINT_BLOCK)?.label}`
         : '',
+      includesOptimalPlacement(targets)
+        ? `INT-CON-049 최적배치 호스트 그룹: ${hostGroupValues.PW_HOST_GROUP || FIRST_HOST_GROUP_LABEL} (조회까지만 진행)`
+        : '',
       includesMasakari(targets)
         ? `INT-CON-054 HA 설정: ${masakariValues.PW_MASAKARI_SEGMENT || MASAKARI_FIRST_SEGMENT_LABEL} (화면 캡처만 진행)`
         : '',
@@ -548,6 +609,7 @@ export async function selectContrabassRequest({
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
         ...migrationValues,
         ...maintenanceValues,
+        ...hostGroupValues,
         ...masakariValues,
       },
       ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),

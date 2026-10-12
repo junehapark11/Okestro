@@ -303,6 +303,25 @@ export function parseServersOnHost(payload: unknown, hostName: string): HostServ
   ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
+export type HostGroupOption = ContrabassResourceOption & {
+  hosts: string[];
+};
+
+/** 호스트 그룹 목록에서 삭제되지 않은 그룹의 이름과 소속 호스트를 읽는다. */
+export function parseHostGroups(payload: unknown): HostGroupOption[] {
+  const data = asRecord(payload)?.data;
+  return asArray(Array.isArray(data) ? data : payload)
+    .map(item => asRecord(item))
+    .filter((record): record is JsonRecord => Boolean(record) && record?.deleted !== true)
+    .map(record => {
+      const resource = normalizeResource(record, ['uuid', 'id'], ['name']);
+      return resource
+        ? { ...resource, hosts: asArray(record.hosts).filter((host): host is string => typeof host === 'string') }
+        : undefined;
+    })
+    .filter((resource): resource is HostGroupOption => Boolean(resource));
+}
+
 /** HA 설정(Masakari 세그먼트) 목록에서 삭제되지 않은 항목의 이름을 읽는다. */
 export function parseMasakariSegments(payload: unknown): ContrabassResourceOption[] {
   const data = asRecord(payload)?.data;
@@ -478,6 +497,23 @@ export class ContrabassResourceClient {
       },
     );
     return parseServersOnHost(payload, hostName);
+  }
+
+  /** 호스트 그룹 목록. 콘솔 관리 > 호스트 그룹 화면이 쓰는 GET /compute/hosts 응답이다. */
+  async listHostGroups(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<HostGroupOption[]> {
+    const payload = await this.#get(
+      `/v1/contrabass/admin/compute/hosts?size=${PAGE_SIZE}&page=0`,
+      {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+    );
+    return parseHostGroups(payload);
   }
 
   async listMasakariSegments(

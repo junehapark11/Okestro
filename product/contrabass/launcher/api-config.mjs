@@ -296,6 +296,13 @@ export async function listContrabassServersOnHost(envValues, hostName) {
   });
 }
 
+/** 같은 기준으로 호스트 그룹 이름과 소속 호스트를 조회한다. INT-CON-049 최적배치에서 쓴다. */
+export async function listContrabassHostGroups(envValues) {
+  return withContrabassProject(envValues, async (client, provider, project) => (
+    (await client.listHostGroups(provider, project)).map(group => ({ name: group.name, hosts: group.hosts }))
+  ));
+}
+
 /** 같은 기준으로 HA 설정(Masakari 세그먼트) 이름을 조회한다. INT-CON-054에서 쓴다. */
 export async function listContrabassMasakariSegments(envValues) {
   return withContrabassProject(envValues, async (client, provider, project) => (
