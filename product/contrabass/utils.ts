@@ -82,6 +82,47 @@ export async function waitForContrabassReady(
   }).toBe(true);
 }
 
+let cloudViewAutoPopupLogged = false;
+
+/**
+ * Cloud View "자동 팝업 설정"을 끄고 패널을 닫는다. 생성·삭제 모든 TC 시작 시 매번 확인한다.
+ * 켜져 있으면 알람이 올 때 하단 패널(.content.alarm-center)이 열려
+ * - waitForCreateSurface의 대체 셀렉터가 패널을 폼으로 잡고,
+ * - 'tbody tr' 기반 행 검색이 패널 알람 표의 행을 목록 행으로 착각한다.
+ * 설정은 실패한 실행에서 저장되지 않아 다시 켜질 수 있으므로 한 번 껐다고 건너뛰지 않는다.
+ */
+export async function disableCloudViewAutoPopup(page: Page): Promise<void> {
+  const autoPopupSwitch = page.locator('li.auto-popup [role="switch"]').first();
+  const headerButton = page.locator('button.btn-cloudview').first();
+  const panelCloseButton = page.locator('.cloudview-btns-close button').first();
+
+  if (!await autoPopupSwitch.isVisible().catch(() => false)) {
+    // 화면 준비 직후에는 버튼·패널이 늦게 뜰 수 있어 충분히 기다린다.
+    await expect(headerButton).toBeVisible({ timeout: 30_000 });
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      await headerButton.click();
+      if (await autoPopupSwitch.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false)) break;
+      if (attempt === 2) throw new Error('Cloud View 패널을 열지 못했습니다.');
+    }
+  }
+
+  if (await autoPopupSwitch.getAttribute('aria-checked') === 'true') {
+    await autoPopupSwitch.click();
+    await expect(autoPopupSwitch).toHaveAttribute('aria-checked', 'false');
+    console.log('[Contrabass] Cloud View 자동 팝업 설정을 껐습니다.');
+  } else if (!cloudViewAutoPopupLogged) {
+    console.log('[Contrabass] Cloud View 자동 팝업 설정이 이미 꺼져 있습니다.');
+  }
+  cloudViewAutoPopupLogged = true;
+
+  // 우측 상단 Cloud view 버튼을 한 번 더 누르면 패널이 닫힌다. 안 닫히면 패널의 닫기(X)를 누른다.
+  await headerButton.click();
+  if (!await autoPopupSwitch.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true).catch(() => false)) {
+    await panelCloseButton.click();
+    await expect(autoPopupSwitch).toBeHidden({ timeout: 10_000 });
+  }
+}
+
 /** 목록 데이터 로딩 오버레이가 사라질 때까지 기다린다. */
 export async function waitForContrabassListReady(page: Page): Promise<void> {
   await expect.poll(async () => page.locator('.ant-spin-blur').count(), {
@@ -1610,10 +1651,7 @@ export type NovaInstanceCreateOptions = {
   /** 호스트 지정 시 고를 컴퓨트 호스트. 없으면 기존처럼 "자동 지정"을 유지한다. */
   hostName?: string;
   /** hostName과 함께 고를 가용성 존. 기본값 nova. */
-  availabilityZone?: string;
-  /** "설정 디스크를 붙여서 인스턴스 부팅"(Config Drive) 체크 여부. 기본값 true. */
-  configDrive?: boolean;
-  expectFailure?: boolean;
+  availabilityZone?: string;  expectFailure?: boolean;
   skipIdsSave?: boolean;
   skipStatusWait?: boolean;
 };
@@ -2057,7 +2095,7 @@ export async function createNovaInstance(
     await autoPartition.check();
     await expect(autoPartition).toBeChecked();
   }
-  await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, options.configDrive ?? true);
+  await setNovaCheckboxByText(page, /설정 디스크를 붙여서 인스턴스 부팅/, true);
   if (options.enableSnapshotSchedule) await configureNovaSnapshotSchedule(page);
 
   if (options.expectFailure) {

@@ -39,9 +39,8 @@ function configuredTargetHost(): string | undefined {
 
 /*
  * 블록 마이그레이션 사용 여부. 런처에서 고른 값(PW_MIGRATION_BLOCK)을 쓰고, 런처 없이 실행하면 미사용.
- * - 미사용(공유 스토리지 환경): VM을 Config Drive 없이 만들고 블록 마이그레이션을 끈다.
- * - 사용(로컬 디스크 환경): VM을 Config Drive 포함으로 만들고 블록 마이그레이션을 켠다.
- * Config Drive(로컬 disk.config)가 있는 볼륨 부팅 VM은 공유 스토리지에서 블록 마이그레이션을 켜도 꺼도 실패한다.
+ * - 미사용: 공유 스토리지(Ceph, NFS 등) 환경
+ * - 사용: 호스트 로컬 디스크 환경
  */
 function useBlockMigration(): boolean {
   return process.env.PW_MIGRATION_BLOCK === '1';
@@ -76,7 +75,6 @@ async function createMigrationInstance(
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     hostName,
-    configDrive: useBlockMigration(),
     skipIdsSave: true,
     skipStatusWait: true,
   });

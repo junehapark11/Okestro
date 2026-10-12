@@ -27,7 +27,7 @@ import {
 } from '../../common/utils/screenshot';
 import { CONTRABASS_AUTH_STATE_PATH, openStoredContrabassSession } from './support/auth';
 import { TEST_ENV } from './support/env';
-import { switchProject } from './utils';
+import { disableCloudViewAutoPopup, switchProject } from './utils';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
@@ -102,6 +102,11 @@ export const test = base.extend<ContrabassFixtures>({
       try {
         await openStoredContrabassSession(page, {
           allowStartScreenReset,
+        });
+        // 알람 자동 팝업 패널이 생성·삭제 화면의 표·폼 탐색을 방해하지 않도록 매 TC 끈다.
+        // 끄지 못하면 시나리오는 계속하되, 결과가 패널 때문에 틀어질 수 있어 경고를 남긴다.
+        await disableCloudViewAutoPopup(page).catch(error => {
+          console.warn(`[Contrabass] Cloud View 자동 팝업 설정을 확인하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
         });
         if (scenarioId(testInfo) !== 'INT_CON_001') {
           await switchProject(page, TEST_ENV.projectName);

@@ -167,7 +167,7 @@ const SHARED_STORAGE_MIGRATION_LABEL = '공유 스토리지 환경 - 블록 마�
 const LOCAL_DISK_MIGRATION_LABEL = '로컬 디스크 환경 - 블록 마이그레이션 사용';
 
 /**
- * INT-CON-045 블록 마이그레이션 사용 여부를 묻는다. Config Drive 사용 여부도 같이 정해진다.
+ * INT-CON-045 블록 마이그레이션 사용 여부를 묻는다.
  * 결과는 PW_MIGRATION_BLOCK('1' 사용 / '0' 미사용)으로 전달한다.
  */
 async function askBlockMigration(input, showTitle) {
