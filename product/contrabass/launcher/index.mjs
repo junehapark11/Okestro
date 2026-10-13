@@ -84,7 +84,7 @@ async function selectIndividualScenario(
       stdout.write(
         `\n${color.yellow}ℹ️ ${scenario}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
       );
-      await input.question('계속하려면 Enter를 누르세요...');
+      await input.question('[Enter] 계속 진행');
       continue;
     }
 
@@ -140,7 +140,7 @@ async function askMigrationTargetHost(input, showTitle, envValues) {
     stdout.write(
       `\n${color.yellow}ℹ️ 호스트 목록을 조회하지 못해 자동 선택만 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
     );
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
   }
 
   const choice = await select(
@@ -222,12 +222,12 @@ async function askBlockMigrationPerVm(input, envValues, hostName) {
       : `전체 프로젝트, 조회 실패: ${result.failedProjects.join(', ')}`;
   } catch (error) {
     stdout.write(`\n${color.red}❌ 인스턴스 목록을 조회하지 못했습니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`);
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
     return BACK;
   }
   if (servers.length === 0) {
     stdout.write(`\n${color.yellow}ℹ️ ${hostName}에서 조회된 인스턴스가 없습니다. (${scopeLabel})${color.reset}\n`);
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
     return BACK;
   }
 
@@ -278,12 +278,12 @@ async function askMaintenanceOptions(input, showTitle, envValues) {
     stdout.write(
       `\n${color.red}❌ 호스트 목록을 조회하지 못해 유지보수 모드 테스트를 진행할 수 없습니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
     );
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
     return BACK;
   }
   if (hosts.length < 2) {
     stdout.write(`\n${color.red}❌ 사용 가능한 호스트가 2개 이상이어야 합니다. 조회된 호스트: ${hosts.map(host => host.name).join(', ')}${color.reset}\n`);
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
     return BACK;
   }
 
@@ -376,7 +376,7 @@ async function askHostGroup(input, showTitle, envValues) {
     stdout.write(
       `\n${color.yellow}ℹ️ 호스트 그룹 목록을 조회하지 못해 첫 번째 항목만 선택 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
     );
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
   }
 
   const labels = groups.map(group => `${group.name}  (호스트 ${group.hosts.length}개: ${group.hosts.join(', ')})`);
@@ -425,7 +425,7 @@ async function askMasakariSegment(input, showTitle, envValues) {
     stdout.write(
       `\n${color.yellow}ℹ️ HA 설정 목록을 조회하지 못해 첫 번째 항목만 선택 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
     );
-    await input.question('계속하려면 Enter를 누르세요...');
+    await input.question('[Enter] 계속 진행');
   }
 
   const choice = await select(input, [MASAKARI_FIRST_SEGMENT_LABEL, ...segments], {
@@ -541,7 +541,7 @@ export async function selectContrabassRequest({
       stdout.write(
         `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
       );
-      await input.question('계속하려면 Enter를 누르세요...');
+      await input.question('[Enter] 계속 진행');
       continue;
     }
 

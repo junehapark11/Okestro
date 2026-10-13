@@ -102,11 +102,20 @@ export const test = base.extend<
 
     await use(page);
 
-    await saveScenarioVideo(
-      page,
-      testInfo.file,
-    );
-    await saveScenarioStepsXlsx(testInfo);
+    /*
+     * Viola 리소스 삭제는 정리용이라 xlsx/영상 리포트를 남기지 않습니다.
+     */
+    const isViolaDelete = testInfo.file
+      .replaceAll('\\', '/')
+      .includes('/product/viola/viola-common/delete/delete.spec.ts');
+
+    if (!isViolaDelete) {
+      await saveScenarioVideo(
+        page,
+        testInfo.file,
+      );
+      await saveScenarioStepsXlsx(testInfo);
+    }
   },
 });
 

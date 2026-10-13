@@ -507,7 +507,7 @@ export function createEnvironmentManager(rootDir) {
         stdout.write(
           `\n${color.red}❌ TEST_LIVE_BLOCK_MIGRATION은 true 또는 false만 입력할 수 있습니다.${color.reset}\n\n`,
         );
-        await input.question('계속하려면 Enter를 누르세요...');
+        await input.question('[Enter] 계속 진행');
         continue;
       }
 
@@ -527,7 +527,7 @@ export function createEnvironmentManager(rootDir) {
           stdout.write(
             `   예: 306tst.harbor.bf.okestro.cloud\n\n`,
           );
-          await input.question('계속하려면 Enter를 누르세요...');
+          await input.question('[Enter] 계속 진행');
           continue;
         }
 
@@ -547,7 +547,7 @@ export function createEnvironmentManager(rootDir) {
         stdout.write(
           `   예: http://10.255.57.72:9001 or http://10.255.12.231:8888/\n\n`,
         );
-        await input.question('계속하려면 Enter를 누르세요...');
+        await input.question('[Enter] 계속 진행');
         continue;
       }
 
@@ -717,7 +717,7 @@ export function createEnvironmentManager(rootDir) {
             stdout.write(
               `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
             );
-            await input.question('계속하려면 Enter를 누르세요...');
+            await input.question('[Enter] 계속 진행');
             continue;
           }
         } else {
@@ -818,7 +818,7 @@ export function createEnvironmentManager(rootDir) {
           stdout.write(
             `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
           );
-          await input.question('계속하려면 Enter를 누르세요...');
+          await input.question('[Enter] 계속 진행');
           showSelectionMenu = true;
           continue;
         }

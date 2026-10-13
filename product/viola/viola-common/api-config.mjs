@@ -729,7 +729,7 @@ async function promptManualHarborUrl(
       stdout.write(
         '   예: 306tst.harbor.bf.okestro.cloud\n\n',
       );
-      await input.question('계속하려면 Enter를 누르세요...');
+      await input.question('[Enter] 계속 진행');
       continue;
     }
 
@@ -880,7 +880,7 @@ async function promptNewNamespace(
       stdout.write(
         `\n${color.red}❌ 생성할 NAMESPACE를 입력해주세요.${color.reset}\n\n`,
       );
-      await input.question('계속하려면 Enter를 누르세요...');
+      await input.question('[Enter] 계속 진행');
       continue;
     }
 
@@ -891,7 +891,7 @@ async function promptNewNamespace(
       stdout.write(
         '   예: bhl-namespace\n\n',
       );
-      await input.question('계속하려면 Enter를 누르세요...');
+      await input.question('[Enter] 계속 진행');
       continue;
     }
 
@@ -1030,7 +1030,7 @@ export async function configureViolaFromApi(
               stdout.write(
                 `\n${color.red}❌ NAMESPACE를 만들려면 USERNAME이 필요합니다.${color.reset}\n\n`,
               );
-              await input.question('계속하려면 Enter를 누르세요...');
+              await input.question('[Enter] 계속 진행');
               continue namespaceLoop;
             }
 
@@ -1056,7 +1056,7 @@ export async function configureViolaFromApi(
               stdout.write(
                 `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
               );
-              await input.question('계속하려면 Enter를 누르세요...');
+              await input.question('[Enter] 계속 진행');
               continue namespaceLoop;
             }
           }
@@ -1077,7 +1077,7 @@ export async function configureViolaFromApi(
             stdout.write(
               `\n${color.yellow}⚠️ 조회된 NAMESPACE가 없습니다. [1] 새로 생성을 선택하세요.${color.reset}\n\n`,
             );
-            await input.question('계속하려면 Enter를 누르세요...');
+            await input.question('[Enter] 계속 진행');
             continue namespaceLoop;
           }
 

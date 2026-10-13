@@ -1080,9 +1080,12 @@ async function waitForTerminalOutput(
   );
 }
 
+const POD_TERMINAL_RETRY_LIMIT = 5;
+
 /* 파드 터미널에서 명령을 실행합니다.
  * expectText 또는 retryUntil이 있으면 해당 출력이 보일 때까지 기다립니다.
- * retry: true(기본)이면 출력이 없을 때 같은 명령을 재입력합니다.
+ * retry: true(기본)이면 출력이 없을 때 같은 명령을 최대 5회 재입력합니다.
+ * 5회에도 기대 출력이 없으면 예외를 던져 runStep soft fail 후 다음 단계로 넘어갑니다.
  * retry: false이면 1회만 실행하고 출력만 폴링합니다. (stress-ng 등 장시간 명령용) */
 export async function runPodTerminalCommand(
   page: Page,
@@ -1152,9 +1155,11 @@ export async function runPodTerminalCommand(
     return;
   }
 
-  const deadline = Date.now() + timeout;
-
-  while (Date.now() < deadline) {
+  for (
+    let attempt = 1;
+    attempt <= POD_TERMINAL_RETRY_LIMIT;
+    attempt += 1
+  ) {
     await sendCommand();
     await waitForTerminalIdle(page);
 
@@ -1176,7 +1181,7 @@ export async function runPodTerminalCommand(
   }
 
   throw new Error(
-    `파드 터미널에서 기대 출력이 나타날 때까지 명령을 재시도하지 못했습니다: ${command} (기대: ${String(waitCondition)})`,
+    `파드 터미널에서 기대 출력이 나타날 때까지 명령을 ${POD_TERMINAL_RETRY_LIMIT}회 재시도하지 못했습니다: ${command} (기대: ${String(waitCondition)})`,
   );
 }
 
@@ -1245,7 +1250,7 @@ export function getClusterName() {
   return clusterName;
 }
 
-async function fillYamlEditor(
+export async function fillYamlEditor(
   page: Page,
   yaml: string,
 ) {

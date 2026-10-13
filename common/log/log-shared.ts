@@ -2,7 +2,9 @@ import {
   readFileSync,
 } from 'node:fs';
 
-export const LOG_BORDER = '═'.repeat(120);
+import { LINE_WIDTH } from '../utils/ui.mjs';
+
+export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
 

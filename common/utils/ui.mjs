@@ -14,7 +14,7 @@ export const color = {
   dim: '\x1b[2m',
 };
 
-const LINE_WIDTH = 110;
+export const LINE_WIDTH = 110;
 
 export const line = {
   single: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,

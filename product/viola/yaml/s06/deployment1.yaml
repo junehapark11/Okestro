@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $DEPLOYMENT_1_NAME
+  namespace: $NAMESPACE
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: service-mesh
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: service-mesh
+        version: v1
+    spec:
+      containers:
+        - name: $CONTAINER_NAME
+          image: $IMAGE
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: html
+              mountPath: /usr/share/nginx/html
+      nodeSelector:
+        kubernetes.io/hostname: $WORKER_NODE_NAME
+      volumes:
+        - name: html
+          configMap:
+            name: $CONFIG_1_NAME

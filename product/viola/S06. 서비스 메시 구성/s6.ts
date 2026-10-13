@@ -140,13 +140,45 @@ export async function setIstioInjection(
   console.log(`[S6] Istio Injection: ${status}`);
 }
 
-/* 서비스 상세 리소스 상태에서 ClusterIP를 읽어 서비스 이름 키로 저장합니다. */
-export async function saveServiceClusterIp(
+async function readClusterIpFromBasicInfo(
   page: Page,
-  serviceName: string,
 ) {
-  await clickTab(page, '리소스 상태');
+  const labels = [
+    'Cluster IP',
+    'ClusterIP',
+    '클러스터 IP',
+    '클러스터IP',
+  ];
 
+  for (const label of labels) {
+    const item = page
+      .locator('li.ant-list-item')
+      .filter({
+        has: page.locator('.key-area', {
+          hasText: label,
+        }),
+      })
+      .first();
+
+    if (!(await item.isVisible().catch(() => false))) {
+      continue;
+    }
+
+    const value = (
+      await item.locator('.value-area .text').first().innerText()
+    ).trim();
+
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) {
+      return value;
+    }
+  }
+
+  return undefined;
+}
+
+async function readIpFromAddressTable(
+  page: Page,
+) {
   const table = page
     .locator('.ant-table')
     .filter({
@@ -161,35 +193,54 @@ export async function saveServiceClusterIp(
     })
     .first();
 
-  await expect(
-    table,
-    '서비스 리소스 상태의 IP 테이블이 보이지 않습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
+  if (!(await table.isVisible().catch(() => false))) {
+    return undefined;
+  }
 
-  const row = table
+  /*
+   * istio-gateway처럼 유형이 NodePort여도 IP 컬럼에 ClusterIP 값이 있습니다.
+   * ClusterIP 행을 우선하고, 없으면 첫 행 IP를 사용합니다.
+   */
+  const preferred = table
     .locator('tbody tr.ant-table-row')
     .filter({
       hasText: 'ClusterIP',
     })
     .first();
+  const row = (await preferred.isVisible().catch(() => false))
+    ? preferred
+    : table.locator('tbody tr.ant-table-row').first();
 
-  await expect(
-    row,
-    `"${serviceName}" 서비스의 ClusterIP 행이 보이지 않습니다`,
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
+  if (!(await row.isVisible().catch(() => false))) {
+    return undefined;
+  }
 
-  const clusterIp = (
+  const value = (
     await row.locator('td.ant-table-cell').nth(1).innerText()
   ).trim();
 
-  expect(
-    clusterIp,
-    `"${serviceName}" 서비스의 ClusterIP 값이 IP 형식이 아닙니다: "${clusterIp}"`,
-  ).toMatch(/^\d{1,3}(?:\.\d{1,3}){3}$/);
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)
+    ? value
+    : undefined;
+}
+
+/* 서비스 상세 리소스 상태의 서비스 주소 IP를 읽어 저장합니다. */
+export async function saveServiceClusterIp(
+  page: Page,
+  serviceName: string,
+) {
+  let clusterIp = await readClusterIpFromBasicInfo(page);
+
+  if (!clusterIp) {
+    await clickTab(page, '리소스 상태');
+    clusterIp = await readIpFromAddressTable(page);
+  }
+
+  if (!clusterIp) {
+    throw new Error(
+      `"${serviceName}" 서비스의 IP를 서비스 상세에서 찾지 못했습니다`,
+    );
+  }
 
   serviceClusterIps.set(serviceName, clusterIp);
   console.log(`[S6] ${serviceName} ClusterIP: ${clusterIp}`);

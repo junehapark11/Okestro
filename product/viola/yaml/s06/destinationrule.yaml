@@ -1,0 +1,14 @@
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: $DESTINATION_RULE_NAME
+  namespace: $NAMESPACE
+spec:
+  host: $SERVICE_NAME
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+    - name: v2
+      labels:
+        version: v2

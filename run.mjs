@@ -34,7 +34,6 @@ import {
   resolveContrabassLogContext,
   resolveViolaLogContext,
   writeRunPreamble,
-  writeRunResult,
 } from './common/log/scenario-log.mjs';
 import {
   contrabassSpecLabel,
@@ -120,7 +119,7 @@ function createInput() {
 function waitForEnter() {
   const wait = createInput();
 
-  return wait.question('계속하려면 Enter를 누르세요...').then(() => {
+  return wait.question('[Enter] 계속 진행').then(() => {
     wait.close();
   });
 }
@@ -303,14 +302,6 @@ try {
                 },
               );
 
-              writeRunResult(
-                logSession,
-                exitCode === 0,
-                {
-                  successMessage: request.successMessage,
-                  failureMessage: request.failureMessage,
-                },
-              );
               await end_log(logSession);
 
               if (exitCode !== 0) passed = false;
@@ -324,12 +315,6 @@ try {
               showTitle,
               rootDir,
             });
-            stdout.write('\n');
-            stdout.write(
-              passed
-                ? `${color.green}${request.successMessage}${color.reset}\n`
-                : `${color.red}${request.failureMessage}${color.reset}\n`,
-            );
             input.close();
             await waitForEnter();
             input = createInput();
@@ -379,7 +364,7 @@ try {
             stdout.write(
               `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
             );
-            await input.question('계속하려면 Enter를 누르세요...');
+            await input.question('[Enter] 계속 진행');
             continue;
           }
 
@@ -415,10 +400,6 @@ try {
             },
           );
 
-          writeRunResult(
-            logSession,
-            exitCode === 0,
-          );
           await end_log(logSession);
           await waitForEnter();
           input = createInput();

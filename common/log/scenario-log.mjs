@@ -18,9 +18,10 @@ import {
 import {
   color,
   line,
+  LINE_WIDTH,
 } from '../utils/ui.mjs';
 
-export const LOG_BORDER = '═'.repeat(120);
+export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
 
@@ -316,6 +317,7 @@ export async function end_log(
     return undefined;
   }
 
+  session.flush?.();
   return session.close();
 }
 
@@ -334,38 +336,6 @@ export function writeRunPreamble(
     `▶ 실행: ${target}`,
   );
   session.writeLine('');
-}
-
-/*
- * 시나리오 수행 결과를 콘솔과 로그 파일에 기록합니다.
- */
-export function writeRunResult(
-  session,
-  passed,
-  {
-    successMessage = '시나리오 수행 성공',
-    failureMessage = '시나리오 수행 실패',
-  } = {},
-) {
-  session.flush?.();
-  session.writeLine('');
-
-  if (passed) {
-    session.writeLine(
-      `${color.green}${successMessage}${color.reset}`,
-    );
-    return;
-  }
-
-  session.writeLine(
-    `${color.red}${failureMessage}${color.reset}`,
-  );
-
-  for (const step of session.failedSteps ?? []) {
-    session.writeLine(
-      `${step.tcId || '단계 ID 없음'} | ${step.error}`,
-    );
-  }
 }
 
 export function violaScenarioFromTestFile(

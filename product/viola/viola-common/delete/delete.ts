@@ -82,12 +82,6 @@ const deleteScreens: DeleteScreen[] = [
     tab: '스테이트풀셋',
   },
   {
-    menu: ['워크플로우', '워크로드'],
-    item: '컨테이너 관리',
-    tab: '파드',
-    waitBeforeMs: 5_000,
-  },
-  {
     menu: ['워크플로우', '네트워크'],
     item: '서비스 메시',
   },
@@ -170,6 +164,17 @@ const deleteScreens: DeleteScreen[] = [
     waitBeforeMs: 30_000,
     status: 'RELEASED',
     deleteBy: 'rowMenu',
+  },
+  /*
+   * 컨트롤러 삭제 뒤 남은 잔여 파드만 지웁니다.
+   * bqa-s 검색 결과에 RUNNING인 파드가 있을 때만 삭제합니다.
+   */
+  {
+    menu: ['워크플로우', '워크로드'],
+    item: '컨테이너 관리',
+    tab: '파드',
+    waitBeforeMs: 5_000,
+    status: 'RUNNING',
   },
 ];
 
@@ -277,6 +282,27 @@ function resourceKind(screen: DeleteScreen) {
   const key = screen.radio ?? screen.tab ?? screen.item;
 
   return resourceKinds[key] ?? key;
+}
+
+function deleteScreenLabel(
+  screen: DeleteScreen,
+) {
+  if (screen.tab) {
+    return `${screen.item} / ${screen.tab}`;
+  }
+
+  if (screen.radio) {
+    return `${screen.item} / ${screen.radio}`;
+  }
+
+  return screen.item;
+}
+
+/* 화면별 DEL-xx 제목입니다. 실제 TC 집계는 삭제 1건 이상인 화면만 포함합니다. */
+export function getDeleteStepTitles() {
+  return deleteScreens.map((screen, index) => (
+    `DEL-${String(index + 1).padStart(2, '0')} | ${deleteScreenLabel(screen)}`
+  ));
 }
 
 function logDeleteResult(
@@ -590,7 +616,7 @@ async function deleteScreenResources(
   prefix: string,
   namespace: string,
   clusterName: string,
-) {
+): Promise<number> {
   await openDeleteScreen(page, screen);
 
   if (screen.waitBeforeMs) {
@@ -598,6 +624,7 @@ async function deleteScreenResources(
   }
 
   const name = globToRegExp(`${prefix}*`);
+  let totalDeleted = 0;
 
   for (let round = 0; round < 15; round += 1) {
     await searchByKeyword(page, prefix);
@@ -614,6 +641,8 @@ async function deleteScreenResources(
       screen.deleteBy,
       screen.matchBy,
     );
+
+    totalDeleted += deleted;
 
     if (deleted === 0) {
       if (screen.radio === '스케줄') {
@@ -636,7 +665,7 @@ async function deleteScreenResources(
         }
       }
 
-      return;
+      return totalDeleted;
     }
 
     await page.waitForTimeout(5_000);
@@ -702,25 +731,31 @@ export async function deleteBqaResources(
   const prefix = options?.prefix ?? 'bqa-s';
   const namespace = getNamespace();
   const clusterName = getClusterName();
+  const stepTitles = getDeleteStepTitles();
 
   for (const [index, screen] of deleteScreens.entries()) {
-    const label = screen.tab
-      ? `${screen.item} / ${screen.tab}`
-      : screen.radio
-        ? `${screen.item} / ${screen.radio}`
-        : screen.item;
+    const title = stepTitles[index];
 
-    await runStep(
-      `DEL-${String(index + 1).padStart(2, '0')} | ${label}`,
-      async () => {
-        await deleteScreenResources(
-          page,
-          screen,
-          prefix,
-          namespace,
-          clusterName,
-        );
-      },
-    );
+    try {
+      const deleted = await deleteScreenResources(
+        page,
+        screen,
+        prefix,
+        namespace,
+        clusterName,
+      );
+
+      /*
+       * 삭제한 리소스가 1개 이상일 때만 TC로 집계합니다.
+       * 지울 대상이 없는 화면은 순회만 하고 COUNT에 넣지 않습니다.
+       */
+      if (deleted > 0) {
+        await runStep(title, async () => {});
+      }
+    } catch (error) {
+      await runStep(title, async () => {
+        throw error;
+      });
+    }
   }
 }

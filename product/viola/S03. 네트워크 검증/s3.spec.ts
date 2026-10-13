@@ -7,7 +7,11 @@ import { openCatalogScreen } from '../viola-common/yaml/create-from-yaml';
 import {
   clickTab,
   clickTableName,
+  createResourceFromYaml,
+  deleteTableRowsByNamespace,
   ensureViolaCluster,
+  runPodTerminalCommand,
+  scrollPodTerminalToTop,
   searchByKeyword,
 } from '../viola-common/utils';
 
@@ -17,16 +21,11 @@ import {
 } from '../../../common/utils/actions';
 
 import {
-  createResourceFromYaml,
-  runPodTerminalCommand,
-  scrollPodTerminalToTop,
-} from '../viola-common/utils';
-
-import {
   getYamlVar,
 } from '../viola-common/yaml/yaml';
 
 import {
+  createServiceFromYamlWithPortRetry,
   getIngressHost,
   getNodeInstanceAddress,
   getPodIp,
@@ -54,11 +53,7 @@ test(
       async () => {
         await openCatalogScreen(page, 'Deployment');
         await createResourceFromYaml(page, 's03/deployment1.yaml');
-        await page.waitForTimeout(3_000);
-
-        await openCatalogScreen(page, 'Deployment');
-        await createResourceFromYaml(page, 's03/deployment2.yaml');
-        await page.waitForTimeout(10_000);
+        await page.waitForTimeout(5_000);
 
         await searchByKeyword(page, getYamlVar('s03', 'DEPLOYMENT_1_NAME'));
         await clickTableName(page, getYamlVar('s03', 'DEPLOYMENT_1_NAME'));
@@ -66,6 +61,9 @@ test(
         await captureStep(page, testInfo, '31-deploy1');
 
         await openCatalogScreen(page, 'Deployment');
+        await createResourceFromYaml(page, 's03/deployment2.yaml');
+        await page.waitForTimeout(5_000);
+
         await searchByKeyword(page, getYamlVar('s03', 'DEPLOYMENT_2_NAME'));
         await clickTableName(page, getYamlVar('s03', 'DEPLOYMENT_2_NAME'));
         await page.waitForTimeout(2_000);
@@ -77,11 +75,7 @@ test(
       'INT-VLA-032 | Nginx Service type을 Nodeport로 생성',
       async () => {
         await openCatalogScreen(page, 'Service');
-        await createResourceFromYaml(page, 's03/service1.yaml');
-        await page.waitForTimeout(3_000);
-
-        await openCatalogScreen(page, 'Service');
-        await createResourceFromYaml(page, 's03/service2.yaml');
+        await createServiceFromYamlWithPortRetry(page, 's03/service1.yaml');
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s03', 'SERVICE_1_NAME'));
@@ -91,6 +85,9 @@ test(
         await captureStep(page, testInfo, '32-svc1');
 
         await openCatalogScreen(page, 'Service');
+        await createServiceFromYamlWithPortRetry(page, 's03/service2.yaml');
+        await page.waitForTimeout(3_000);
+
         await searchByKeyword(page, getYamlVar('s03', 'SERVICE_2_NAME'));
         await clickTableName(page, getYamlVar('s03', 'SERVICE_2_NAME'));
         await page.waitForTimeout(2_000);
@@ -118,7 +115,7 @@ test(
 
         await runPodTerminalCommand(
           page,
-          `curl -v http://${getNodeInstanceAddress()}:${getServiceNodePort(getYamlVar('s03', 'SERVICE_1_NAME'))}`,
+          `curl -v http://${getNodeInstanceAddress()}:${getServiceNodePort(getYamlVar('s03', 'SERVICE_1_NAME'))}`,/Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '34-nodeport-test');
@@ -167,7 +164,7 @@ test(
         await runPodTerminalCommand(
           page,
           `grep -q '${getIngressHost()}' /etc/hosts || echo "${getNodeInstanceAddress()} ${getIngressHost()}" >> /etc/hosts; cat /etc/hosts`,
-          undefined,
+          /qa-nginx.okestro.com/,
           {
             retryUntil: `${getNodeInstanceAddress()} ${getIngressHost()}`,
           },
@@ -176,6 +173,7 @@ test(
         await runPodTerminalCommand(
           page,
           `curl -k http://${getIngressHost()}:${getServiceNodePort(getYamlVar('s03', 'SERVICE_2_NAME'))}`,
+          /Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '37-ingress-test-1');
@@ -187,23 +185,22 @@ test(
       async () => {
         await openCatalogScreen(page, 'Deployment');
         await createResourceFromYaml(page, 's03/deployment3.yaml');
-        await page.waitForTimeout(10_000);
+        await page.waitForTimeout(5_000);
+
+        await searchByKeyword(page, getYamlVar('s03', 'DEPLOYMENT_3_NAME'));
+        await clickTableName(page, getYamlVar('s03', 'DEPLOYMENT_3_NAME'));
+        await page.waitForTimeout(2_000);
+        await captureStep(page, testInfo, '39-deploy3');
 
         await openCatalogScreen(page, 'Service');
-        await createResourceFromYaml(page, 's03/service3.yaml');
+        await createServiceFromYamlWithPortRetry(page, 's03/service3.yaml');
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s03', 'SERVICE_3_NAME'));
         await clickTableName(page, getYamlVar('s03', 'SERVICE_3_NAME'));
         await page.waitForTimeout(2_000);
         await saveServiceNodePort(page, getYamlVar('s03', 'SERVICE_3_NAME'));
-        await captureStep(page, testInfo, '39-svc3');
-
-        await openCatalogScreen(page, 'Deployment');
-        await searchByKeyword(page, getYamlVar('s03', 'DEPLOYMENT_3_NAME'));
-        await clickTableName(page, getYamlVar('s03', 'DEPLOYMENT_3_NAME'));
-        await page.waitForTimeout(2_000);
-        await captureStep(page, testInfo, '39-deploy3');
+        await captureStep(page, testInfo, '39-svc3');        
       },
     );
 
@@ -253,6 +250,7 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_1_NAME'))}`,
+          /Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '42-pod3-network-policy-test-1');
@@ -262,6 +260,7 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_2_NAME'))}`,
+          /Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '42-pod3-network-policy-test-2');
@@ -278,11 +277,13 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_3_NAME'))}`,
+          /Timeout was reached/,{ retry: true },
         );
         await page.waitForTimeout(5_000);
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_2_NAME'))}`,
+          /Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '43-pod1-network-policy-test');
@@ -299,14 +300,24 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_1_NAME'))}`,
+          /Timeout was reached/,{ retry: true },
         );
         await page.waitForTimeout(5_000);
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_3_NAME'))}`,
+          /Welcome to nginx!/,{ retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep(page, testInfo, '44-pod2-network-policy-test');
+      },
+    );
+
+    await runStep(
+      ' | ',
+      async () => {
+        await openCatalogScreen(page, 'Ingress');
+        await deleteTableRowsByNamespace(page, { name: getYamlVar('s03', 'INGRESS_NAME'),});
       },
     );
   },

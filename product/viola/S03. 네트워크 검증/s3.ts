@@ -8,11 +8,39 @@ import {
   UI_TIMEOUT,
 } from '../../../common/utils/actions';
 
+import {
+  fillYamlEditor,
+} from '../viola-common/utils';
+
+import {
+  getYamlVar,
+  loadYamlText,
+} from '../viola-common/yaml/yaml';
+
 const serviceNodePorts = new Map<string, string>();
 let savedPodNodeName: string | undefined;
 const podIps = new Map<string, string>();
 let savedNodeInstanceAddress: string | undefined;
 let savedIngressHost: string | undefined;
+
+type NodePortKey = 'NODE_PORT_1' | 'NODE_PORT_2' | 'NODE_PORT_3';
+
+const NODE_PORT_KEYS: NodePortKey[] = [
+  'NODE_PORT_1',
+  'NODE_PORT_2',
+  'NODE_PORT_3',
+];
+
+const PORT_VALIDATE_TIMEOUT = 10_000;
+const PORT_ALLOCATED_PATTERN = /already allocated|port is already|provided port is already allocated/i;
+const YAML_CREATABLE_PATTERN = /The requested YAML can be created|생성할 수 있습니다/;
+
+let nodePorts: Record<NodePortKey, string> | undefined;
+/*
+ * NODE_PORT_1/2/3 +3 재시도는 시나리오 전체에서 1회만 허용합니다.
+ * 서비스 생성 함수를 여러 번 호출해도 포트가 반복해서 올라가지 않습니다.
+ */
+let nodePortBumpUsed = false;
 
 function tableByHeader(
   page: Page,
@@ -95,7 +123,7 @@ export async function saveServiceNodePort(
   ).toMatch(/^\d+$/);
 
   serviceNodePorts.set(serviceName, nodePort);
-  console.log(`[Service] ${serviceName} NodePort: ${nodePort}`);
+  console.log(`[S3] ${serviceName} NodePort: ${nodePort}`);
   console.log(
     `[Service] saved NodePorts: ${JSON.stringify(Object.fromEntries(serviceNodePorts))}`,
   );
@@ -110,7 +138,7 @@ export function getServiceNodePort(
 
   if (!nodePort) {
     throw new Error(
-      `"${serviceName}" 서비스의 NodePort가 저장되어 있지 않습니다. 서비스 상세에서 saveServiceNodePort를 먼저 호출하세요`,
+      `"${serviceName}" 서비스의 NodePort 중복 등의 이유로 Service의 NodePort 확인 불가`,
     );
   }
 
@@ -154,7 +182,7 @@ export async function savePodNode(
   ).not.toBe('');
 
   savedPodNodeName = nodeName;
-  console.log(`[S3] Pod Node: ${nodeName}`);
+  console.log(`\n[S3] Pod Node: ${nodeName}`);
   return nodeName;
 }
 
@@ -162,7 +190,7 @@ export async function savePodNode(
 export function getPodNode() {
   if (!savedPodNodeName) {
     throw new Error(
-      '파드 노드가 저장되어 있지 않습니다. 파드 목록에서 savePodNode를 먼저 호출하세요',
+      '파드 노드가 Running 되지 않거나 ImagePullBackOff 상태로 인한 Pod Node 확인 불가',
     );
   }
 
@@ -209,7 +237,11 @@ export async function savePodIp(
 
   podIps.set(podName, podIp);
   console.log(`[S3] ${podName} Pod IP: ${podIp}`);
-  console.log(`[S3] saved Pod IPs: ${JSON.stringify(Object.fromEntries(podIps))}`);
+
+  const savedLines = [...podIps.entries()]
+    .map(([name, ip]) => `- ${name} : ${ip}`)
+    .join('\n');
+  console.log(`[S3] saved Pod IPs\n${savedLines}`);
   return podIp;
 }
 
@@ -221,7 +253,7 @@ export function getPodIp(
 
   if (!podIp) {
     throw new Error(
-      `"${podName}" 파드의 IP가 저장되어 있지 않습니다. 파드 상세에서 savePodIp를 먼저 호출하세요`,
+      `"${podName}" 파드가 Running 상태가 아니므로 Pod IP 확인 불가`,
     );
   }
 
@@ -355,9 +387,197 @@ export async function saveIngressHost(
 export function getIngressHost() {
   if (!savedIngressHost) {
     throw new Error(
-      '인그레스 호스트가 저장되어 있지 않습니다. 인그레스 상세에서 saveIngressHost를 먼저 호출하세요',
+      'Ingress 생성 실패 등으로 Ingress Host 확인 불가',
     );
   }
 
   return savedIngressHost;
+}
+
+function ensureNodePorts() {
+  if (!nodePorts) {
+    nodePorts = {
+      NODE_PORT_1: getYamlVar('s03', 'NODE_PORT_1'),
+      NODE_PORT_2: getYamlVar('s03', 'NODE_PORT_2'),
+      NODE_PORT_3: getYamlVar('s03', 'NODE_PORT_3'),
+    };
+  }
+
+  return nodePorts;
+}
+
+function bumpNodePortsBy3() {
+  const ports = ensureNodePorts();
+
+  for (const key of NODE_PORT_KEYS) {
+    ports[key] = String(Number(ports[key]) + 3);
+  }
+
+  console.log(
+    `[S3] NodePort 충돌로 포트를 +3 합니다: ${ports.NODE_PORT_1}, ${ports.NODE_PORT_2}, ${ports.NODE_PORT_3}`,
+  );
+}
+
+async function waitYamlValidationResult(
+  page: Page,
+) {
+  const deadline = Date.now() + PORT_VALIDATE_TIMEOUT;
+
+  while (Date.now() < deadline) {
+    const alertText = (
+      await page
+        .locator('.ant-alert, .ant-alert-message, [role="alert"]')
+        .allInnerTexts()
+        .catch(() => [])
+    ).join('\n');
+    const bodyText = await page.locator('body').innerText().catch(() => '');
+    const text = `${alertText}\n${bodyText}`;
+
+    if (YAML_CREATABLE_PATTERN.test(text)) {
+      return 'creatable' as const;
+    }
+
+    if (PORT_ALLOCATED_PATTERN.test(text)) {
+      return 'allocated' as const;
+    }
+
+    await page.waitForTimeout(300);
+  }
+
+  /*
+   * 10초 안에 성공/충돌 문구가 없으면 포트 충돌로 보고 재시도합니다.
+   */
+  return 'timeout' as const;
+}
+
+async function cancelServiceCreateForm(
+  page: Page,
+) {
+  const cancel = page
+    .locator('.footer-group')
+    .getByRole('button', {
+      name: '취소',
+      exact: true,
+    });
+
+  if (await cancel.isVisible().catch(() => false)) {
+    await cancel.click();
+  }
+}
+
+async function openServiceYamlCreateForm(
+  page: Page,
+) {
+  const listCreate = page
+    .getByRole('button', {
+      name: /생성/,
+    })
+    .filter({
+      hasText: '생성',
+    })
+    .first();
+
+  await expect(listCreate).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await listCreate.click();
+
+  const advancedMode = page
+    .getByText('고급 모드', {
+      exact: true,
+    })
+    .first();
+
+  await expect(advancedMode).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await advancedMode.click();
+  await expect(page.locator('.monaco-editor').first()).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+}
+
+async function confirmServiceCreate(
+  page: Page,
+) {
+  const footerCreate = page
+    .locator('.footer-group')
+    .getByRole('button', {
+      name: '생성',
+      exact: true,
+    });
+
+  await expect(footerCreate).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await footerCreate.click();
+
+  const confirmDialog = page
+    .getByRole('dialog')
+    .filter({
+      hasText: '알림',
+    })
+    .last();
+
+  await expect(confirmDialog).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await confirmDialog.getByRole('button', {
+    name: '확인',
+    exact: true,
+  }).click();
+  await expect(confirmDialog).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+}
+
+/*
+ * Service 목록에서 YAML로 NodePort 서비스를 만듭니다.
+ * YAML 유효성 검사에서 포트 충돌이면 NODE_PORT_1/2/3을 +3 하고 재시도합니다.
+ * +3는 시나리오 전체에서 1회만 적용하며, 이후 서비스(039 등)는 그 포트를 그대로 씁니다.
+ * 이미 +3 했는데도 충돌이면 예외를 던져 runStep soft fail로 남깁니다.
+ */
+export async function createServiceFromYamlWithPortRetry(
+  page: Page,
+  file: string,
+) {
+  const ports = ensureNodePorts();
+
+  for (;;) {
+    await openServiceYamlCreateForm(page);
+
+    const validate = page.getByRole('button', {
+      name: 'YAML 유효성 검사',
+      exact: true,
+    });
+
+    await fillYamlEditor(page, loadYamlText(file, ports));
+    await expect(validate).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await validate.click();
+
+    const result = await waitYamlValidationResult(page);
+
+    if (result === 'creatable') {
+      await confirmServiceCreate(page);
+      return;
+    }
+
+    await cancelServiceCreateForm(page);
+
+    /*
+     * already allocated 또는 10초 타임아웃이면 포트 충돌로 봅니다.
+     * 시나리오에서 아직 +3 한 적이 없을 때만 올리고 재시도합니다.
+     */
+    if (!nodePortBumpUsed) {
+      bumpNodePortsBy3();
+      nodePortBumpUsed = true;
+      continue;
+    }
+
+    const message = '재시도 1회 이후에도 NodePort 중복으로 인한 실패';
+    process.stdout.write(`${message}\n`);
+    throw new Error(message);
+  }
 }

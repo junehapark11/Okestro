@@ -361,9 +361,10 @@ export async function runStep(
     /*
      * 소프트 어서션으로 기록해야
      * 남은 단계를 실행하면서도 결과가 실패로 남습니다.
+     * 메시지는 failure-summary에서 "tc_id | error 원인"으로 그대로 씁니다.
      */
     expect
-      .soft(false, `${title}\n${reason}`)
+      .soft(false, `${failedStep.tcId} | ${failedReason}`)
       .toBe(true);
     return false;
   }

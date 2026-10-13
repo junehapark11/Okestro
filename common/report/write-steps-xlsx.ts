@@ -33,6 +33,23 @@ export function parseStepTitle(
   };
 }
 
+/*
+ * 리포트/실행 결과 COUNT에 넣을 TC인지 확인합니다.
+ * "- | 정리"처럼 tc_id 형식만 흉내 낸 runStep은 제외합니다.
+ */
+export function isReportableTcStep(
+  tcId: string,
+  tcName: string,
+) {
+  if (!tcId.trim() || !tcName.trim()) {
+    return false;
+  }
+
+  return /^(?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+)$/i.test(
+    tcId.trim(),
+  );
+}
+
 const passFill: FillPattern = {
   type: 'pattern',
   pattern: 'solid',

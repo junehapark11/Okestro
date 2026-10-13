@@ -1,0 +1,16 @@
+# 이름 형식: bqa-s6-{yymmddhhmmss}-{resource}
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+CONFIG_1_NAME: bqa-s6-$RUN_STAMP-config-v1
+CONFIG_2_NAME: bqa-s6-$RUN_STAMP-config-v2
+DEPLOYMENT_1_NAME: bqa-s6-$RUN_STAMP-deploy-v1
+DEPLOYMENT_2_NAME: bqa-s6-$RUN_STAMP-deploy-v2
+SERVICE_NAME: bqa-s6-$RUN_STAMP-svc
+GATEWAY_NAME: bqa-s6-$RUN_STAMP-gw
+VIRTUAL_SERVICE_NAME: bqa-s6-$RUN_STAMP-vs
+DESTINATION_RULE_NAME: bqa-s6-$RUN_STAMP-dr
+WEIGHT_1: "50"
+WEIGHT_2: "50"
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL
