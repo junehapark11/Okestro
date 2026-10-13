@@ -52,6 +52,52 @@ async function selectAction(input) {
   throw new Error(`❌ 잘못된 선택입니다: ${answer}`);
 }
 
+/*
+ * 생성 흐름에서 일괄 실행하지 않고 개별 시나리오로만 실행하는 모듈.
+ * 08_management는 유지보수 모드 등 호스트에 영향을 주는 시나리오라 하나씩 골라 실행한다.
+ */
+const INDIVIDUAL_ONLY_CREATE_MODULES = ['08_management'];
+
+function isIndividualOnlyModule(flow, scenario) {
+  return flow.directory === 'create' && INDIVIDUAL_ONLY_CREATE_MODULES.includes(scenario);
+}
+
+/** 모듈 안의 시나리오 하나를 고른다. 반환: 실행할 spec 경로 또는 BACK. */
+async function selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow) {
+  const specs = contrabassSpecFiles(resolve(scenarioPath, scenario));
+  if (specs.length === 0) {
+    stdout.write(
+      `\n${color.yellow}ℹ️ ${scenario}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+    );
+    await input.question('[Enter] 계속 진행');
+    return BACK;
+  }
+
+  const labels = specs.map(contrabassSpecLabel);
+  const selected = await select(input, labels, {
+    showDivider: false,
+    backLabel: '모듈 선택으로 돌아가기',
+    backPosition: 'top',
+    redraw: () => {
+      showTitle();
+      stdout.write(`\n▶ ${scenario} 개별 시나리오 선택\n`);
+      if (scenario === '02_nova') {
+        stdout.write(
+          `${color.yellow}※ 일부 시나리오는 앞선 시나리오에서 생성한 자원이 필요합니다.${color.reset}\n`,
+        );
+      }
+      if (isIndividualOnlyModule(flow, scenario)) {
+        stdout.write(
+          `${color.yellow}※ 호스트에 영향을 주는 시나리오가 있어 일괄 실행 없이 하나씩 골라 실행합니다.${color.reset}\n`,
+        );
+      }
+    },
+  });
+
+  if (selected === BACK) return BACK;
+  return relative(rootDir, specs[labels.indexOf(selected)]).replaceAll('\\', '/');
+}
+
 async function selectIndividualScenario(
   input,
   scenarios,
@@ -79,35 +125,9 @@ async function selectIndividualScenario(
 
     if (scenario === BACK) return BACK;
 
-    const specs = contrabassSpecFiles(resolve(scenarioPath, scenario));
-    if (specs.length === 0) {
-      stdout.write(
-        `\n${color.yellow}ℹ️ ${scenario}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
-      );
-      await input.question('[Enter] 계속 진행');
-      continue;
-    }
-
-    const labels = specs.map(contrabassSpecLabel);
-    const selected = await select(input, labels, {
-      showDivider: false,
-      backLabel: '모듈 선택으로 돌아가기',
-      backPosition: 'top',
-      redraw: () => {
-        showTitle();
-        stdout.write(`\n▶ ${scenario} 개별 시나리오 선택\n`);
-        if (scenario === '02_nova') {
-          stdout.write(
-            `${color.yellow}※ 일부 시나리오는 앞선 시나리오에서 생성한 자원이 필요합니다.${color.reset}\n`,
-          );
-        }
-      },
-    });
-
-    if (selected === BACK) continue;
-
-    const selectedIndex = labels.indexOf(selected);
-    return relative(rootDir, specs[selectedIndex]).replaceAll('\\', '/');
+    const target = await selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow);
+    if (target === BACK) continue;
+    return target;
   }
 }
 
@@ -515,6 +535,11 @@ export async function selectContrabassRequest({
       redraw: () => {
         showTitle();
         stdout.write(`\n▶ ${flow.label} 시나리오 선택\n`);
+        if (flow.directory === 'create') {
+          stdout.write(
+            `${color.yellow}※ ${INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')}은(는) 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
+          );
+        }
       },
     });
 
@@ -531,6 +556,10 @@ export async function selectContrabassRequest({
         rootDir,
       );
       if (individualTarget === BACK) continue;
+    } else if (isIndividualOnlyModule(flow, scenario)) {
+      // 일괄 실행하지 않는 모듈은 고르면 바로 그 모듈의 개별 시나리오 선택으로 넘어간다.
+      individualTarget = await selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow);
+      if (individualTarget === BACK) continue;
     }
 
     if (
@@ -545,14 +574,18 @@ export async function selectContrabassRequest({
       continue;
     }
 
+    const runnableModules = [...scenarios]
+      .filter(name => containsContrabassSpec(resolve(scenarioPath, name)));
     const targets = individualTarget
       ? [individualTarget]
       : scenario === '전체' && flow.directory === 'delete'
-        ? [...scenarios]
-          .filter(name => containsContrabassSpec(resolve(scenarioPath, name)))
-          .reverse()
-          .map(name => `${targetRoot}/${name}`)
-        : [scenario === '전체' ? targetRoot : `${targetRoot}/${scenario}`];
+        ? runnableModules.reverse().map(name => `${targetRoot}/${name}`)
+        : scenario === '전체'
+          // 생성 전체 실행은 개별 실행 전용 모듈(08_management)을 빼고 모듈 순서대로 실행한다.
+          ? runnableModules
+            .filter(name => !isIndividualOnlyModule(flow, name))
+            .map(name => `${targetRoot}/${name}`)
+          : [`${targetRoot}/${scenario}`];
 
     let migrationValues = {};
     if (includesMultiMigration(targets)) {

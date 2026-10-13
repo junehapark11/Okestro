@@ -23,12 +23,6 @@ import {
   waitForTableStatus,
 } from '../../utils';
 
-export const INSTANCE_LIST_CANDIDATES = [
-  '/contrabass/compute/instance',
-  '/contrabass/compute/server',
-  '/contrabass/instance',
-];
-
 export const LB_LIST_CANDIDATES = [
   '/contrabass/network/load-balancer',
   '/contrabass/network/loadbalancer',
@@ -514,21 +508,6 @@ async function fillExactLabeledNumber(
     return true;
   }
   return false;
-}
-
-async function checkRowByName(page: Page, name: string): Promise<void> {
-  const row = page.locator('tbody tr').filter({ hasText: name }).first();
-  await expect(row, `목록에서 "${name}"을 찾지 못했습니다`).toBeVisible({
-    timeout: 20_000,
-  });
-  const checkbox = row.locator('input[type="checkbox"]').first();
-  if (await checkbox.isVisible().catch(() => false)) {
-    if (!await checkbox.isChecked()) {
-      await checkbox.check({ force: true });
-    }
-    return;
-  }
-  await row.click();
 }
 
 async function enableConfigDrive(page: Page): Promise<boolean> {
