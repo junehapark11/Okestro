@@ -165,7 +165,7 @@ export function printEnvPromptItem({
 
   if (key === 'BACKUP_REPO_URL') {
     stdout.write(
-      `\n   ℹ️ ${color.dim}http:// 또는 https://를 포함해 전체 주소를 입력하세요.
+      `\n   ℹ️ ${color.dim}http:// 또는 https://를 포함해 SeaweedFS 저장소의 주소를 입력하세요.
       \n     예: http://10.255.57.72:9001 or http://10.255.12.231:8888/${color.reset}\n`,
     );
   }

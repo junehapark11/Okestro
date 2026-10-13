@@ -6,8 +6,11 @@ import {
 
 import {
   UI_TIMEOUT,
-  globToRegExp,
 } from '../../../common/utils/actions';
+
+import {
+  globToRegExp,
+} from '../viola-common/utils';
 
 async function scrollYamlEditorBy(
   editor: Locator,

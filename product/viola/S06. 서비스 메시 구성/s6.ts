@@ -5,8 +5,11 @@ import {
 
 import {
   UI_TIMEOUT,
-  clickTab,
 } from '../../../common/utils/actions';
+
+import {
+  clickTab,
+} from '../viola-common/utils';
 
 const serviceClusterIps = new Map<string, string>();
 

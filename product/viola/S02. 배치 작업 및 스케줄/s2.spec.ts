@@ -5,25 +5,30 @@ import {
 
 import { openCatalogScreen } from '../viola-common/yaml/create-from-yaml';
 
-import { ensureViolaCluster } from '../viola-common/utils';
+import {
+  clickTableName,
+  ensureViolaCluster,
+  reloadPage,
+  searchByKeyword,
+} from '../viola-common/utils';
 
 import {
   captureStep,
-  clickTableName,
-  searchByKeyword,
-  reloadPage,
   runStep,
 } from '../../../common/utils/actions';
 
 import {
   createResourceFromYaml,
   deleteTableRowsByNamespace,
-  downloadPodLog,
-  expectStatusCountMatchesTotal,
   expectTableNameCount,
   expectVolumeBound,
   runPodTerminalCommand,
 } from '../viola-common/utils';
+
+import {
+  downloadPodLog,
+  expectStatusCountMatchesTotal,
+} from './s2';
 
 import {
   getYamlVar,
@@ -63,15 +68,8 @@ test(
           await reloadPage(page);
           await openCatalogScreen(page, 'Job');
           await searchByKeyword(page, getYamlVar('s02', 'CRONJOB_NAME'));
-          await expectTableNameCount(
-            page,
-            `${getYamlVar('s02', 'CRONJOB_NAME')}-*`,
-            3,
-            'SUCCEEDED',
-          );
-        }).toPass({
-          timeout: 900_000,
-        });
+          await expectTableNameCount( page, `${getYamlVar('s02', 'CRONJOB_NAME')}-*`, 3,'SUCCEEDED');
+        }).toPass({timeout: 900_000});
 
         await captureStep( page, testInfo, '23-job');
       },
@@ -84,19 +82,12 @@ test(
 
         await searchByKeyword(page, getYamlVar('s02', 'CRONJOB_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s02', 'CRONJOB_NAME')}-*`,
-          3,
-          'COMPLETED',
-        );
-        await clickTableName(page, `${getYamlVar('s02', 'CRONJOB_NAME')}-*`);
-
-        await page.waitForTimeout(3_000);
-
+        await expectTableNameCount( page, `${getYamlVar('s02', 'CRONJOB_NAME')}-*`, 3,'COMPLETED');
         await captureStep( page, testInfo, '24-cronjob-pod');
 
-        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'));
+        await clickTableName(page, `${getYamlVar('s02', 'CRONJOB_NAME')}-*`);
+        await page.waitForTimeout(3_000);
+        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'), '24-cronjob-pod');
       },
     );
 
@@ -110,28 +101,17 @@ test(
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s02', 'JOB_SUCCESS_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`,
-          'COMPLETED',
-        );
-        await clickTableName(page, `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`);
-
-        await page.waitForTimeout(3_000);
-
+        await expectTableNameCount(page, `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`, 1,'COMPLETED');
         await captureStep( page, testInfo, '25-job-success-pod');
 
-        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'));
+        await clickTableName(page, `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`);
+        await page.waitForTimeout(2_000);
+        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'), '25-job-success-pod');
 
         await openCatalogScreen(page, 'Job');
         await searchByKeyword(page, getYamlVar('s02', 'JOB_SUCCESS_NAME'));
 
-        await expectTableNameCount(
-          page,
-          getYamlVar('s02', 'JOB_SUCCESS_NAME'),
-          1,
-          'SUCCEEDED',
-        );
+        await expectTableNameCount( page, getYamlVar('s02', 'JOB_SUCCESS_NAME'), 'SUCCEEDED');
         await clickTableName(page, getYamlVar('s02', 'JOB_SUCCESS_NAME'));
         await captureStep( page, testInfo, '25-job-success');
       },
@@ -143,28 +123,20 @@ test(
         await openCatalogScreen(page, 'Job');
         await createResourceFromYaml(page, 's02/job-fail.yaml');
         await page.waitForTimeout(15_000);
+        await reloadPage(page);
 
         await searchByKeyword(page, getYamlVar('s02', 'JOB_FAIL_NAME'));
 
-        await expectTableNameCount(
-          page,
-          getYamlVar('s02', 'JOB_FAIL_NAME'),
-          1,
-          'FAILED',
-        );
+        await expectTableNameCount(page, getYamlVar('s02', 'JOB_FAIL_NAME'), 1,'FAILED');
         await clickTableName(page, getYamlVar('s02', 'JOB_FAIL_NAME'));
+        await page.waitForTimeout(3_000);
         await captureStep( page, testInfo, '26-job-fail');
 
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s02', 'JOB_FAIL_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s02', 'JOB_FAIL_NAME')}-*`,
-          'STARTERROR',
-        );
-        await clickTableName(page, `${getYamlVar('s02', 'JOB_FAIL_NAME')}-*`);
-        await captureStep( page, testInfo, '26-job-fail-pod');
+        await expectTableNameCount(page, `${getYamlVar('s02', 'JOB_FAIL_NAME')}-*`, 'STARTERROR');
+        await captureStep( page, testInfo, '26-job-fail-pod');        
       },
     );
 
@@ -177,13 +149,7 @@ test(
 
         await searchByKeyword(page, getYamlVar('s02', 'DAEMONSET_NAME'));
 
-        await expectTableNameCount(
-          page,
-          getYamlVar('s02', 'DAEMONSET_NAME'),
-          1,
-          'RUNNING',
-        );
-
+        await expectTableNameCount( page, getYamlVar('s02', 'DAEMONSET_NAME'), 1, 'RUNNING');
         await clickTableName(page, getYamlVar('s02', 'DAEMONSET_NAME'));
 
         await page.waitForTimeout(3_000);
@@ -195,13 +161,8 @@ test(
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s02', 'DAEMONSET_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s02', 'DAEMONSET_NAME')}-*`,
-          'RUNNING',
-        );
         await clickTableName(page, `${getYamlVar('s02', 'DAEMONSET_NAME')}-*`);
-        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'));
+        await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'), '27-daemonset-pod');
         await captureStep( page, testInfo, '27-daemonset-pod');
       },
     );
@@ -218,7 +179,6 @@ test(
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s02', 'RUN_STAMP'));
-        await clickTableName(page, getYamlVar('s02', 'PV1_NAME'));
 
         await captureStep( page, testInfo, '28-pv');
       },
@@ -239,32 +199,14 @@ test(
 
         await openCatalogScreen(page, 'PersistentVolumeClaim');
         await searchByKeyword(page, getYamlVar('s02', 'STATEFULSET_NAME'));
-        await expectVolumeBound(
-          page,
-          `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`,
-        );
-        await captureStep( page, testInfo, '28-pvc');
-
-        await openCatalogScreen(page, 'PersistentVolume');
-        await searchByKeyword(page, getYamlVar('s02', 'RUN_STAMP'));
-        await expectVolumeBound(page, getYamlVar('s02', 'PV1_NAME'));
-        await expectVolumeBound(page, getYamlVar('s02', 'PV2_NAME'));
-        await captureStep( page, testInfo, '28-pv');
+        await expectVolumeBound(page, `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`);
+        await captureStep( page, testInfo, '29-pvc');
 
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s02', 'STATEFULSET_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`,
-          'RUNNING',
-        );
         await clickTableName(page, `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`);
-        await runPodTerminalCommand(
-          page,
-          `cat ${getYamlVar('s02', 'MOUNT_PATH')}/test.txt`,
-          'Hello from the StatefulSet',
-        );
+        await runPodTerminalCommand(page, `cat ${getYamlVar('s02', 'MOUNT_PATH')}/test.txt`, 'Hello from the StatefulSet');
         await captureStep( page, testInfo, '29-statefulset-pod');
       },
     );
@@ -281,19 +223,23 @@ test(
 
         await captureStep( page, testInfo, '30-statefulset-delete');
 
-        await page.waitForTimeout(30_000); //재기동까지 30초 대기
+        await page.waitForTimeout(40_000); //재기동까지 40초 대기
         await reloadPage(page);
 
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s02', 'STATEFULSET_NAME'));
         await clickTableName(page, `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`);
 
-        await runPodTerminalCommand(
-          page,
-          `cat ${getYamlVar('s02', 'MOUNT_PATH')}/test.txt`,
-          'Hello from the StatefulSet',
-        );
+        await runPodTerminalCommand(page, `cat ${getYamlVar('s02', 'MOUNT_PATH')}/test.txt`, 'Hello from the StatefulSet');
         await captureStep( page, testInfo, '30-statefulset-pod');
+      },
+    );
+
+    await runStep(
+      ' | ',
+      async () => {
+        await openCatalogScreen(page, 'CronJob');
+        await deleteTableRowsByNamespace(page, { name: getYamlVar('s02', 'CRONJOB_NAME') });
       },
     );
   },

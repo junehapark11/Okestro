@@ -12,14 +12,16 @@ import {
   deleteS01Resources,
 } from '../viola-common/delete/delete';
 
-import { ensureViolaCluster } from '../viola-common/utils';
+import {
+  clickTableName,
+  ensureViolaCluster,
+  reloadPage,
+  searchByKeyword,
+} from '../viola-common/utils';
 
 import {
   UI_TIMEOUT,
   captureStep,
-  searchByKeyword,
-  clickTableName,
-  reloadPage,
   runStep,
 } from '../../../common/utils/actions';
 
@@ -290,7 +292,7 @@ test(
         await runPodTerminalCommand(
           page,
           'curl -s --cacert $CACERT -H "Authorization: Bearer $TOKEN" "$APISERVER/api/v1/namespaces/$NAMESPACE/pods/$HOSTNAME"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: false },
+          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '14-01-auth-commands');
@@ -299,7 +301,7 @@ test(
         await runPodTerminalCommand(
           page,
           'curl -s --max-time 5 --cacert $CACERT -H "Authorization: Bearer $TOKEN" "$APISERVER/api/v1/namespaces/$NAMESPACE/pods?watch=true"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: false },
+          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '14-02-auth-commands');
@@ -313,7 +315,7 @@ test(
         await runPodTerminalCommand(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"  "$APISERVER/apis/apps/v1/namespaces/$NAMESPACE/deployments"',
-          /"code": 403/, { retry: false },
+          /"code": 403/, { retry: true },
         );
 
         await captureStep( page, testInfo, '15-role-role-binding');
@@ -327,7 +329,7 @@ test(
         await runPodTerminalCommand(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"  "$APISERVER/apis/apps/v1/namespaces/$NAMESPACE/pods"',
-          /"code": 403/, { retry: false },
+          /"code": 403/, { retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '16-role-role-binding');
@@ -405,7 +407,7 @@ test(
         await runPodTerminalCommand(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"   "$APISERVER/api/v1/namespaces/monitoring/pods"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: false },
+          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '21-auth-commands');

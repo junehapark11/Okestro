@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $NETWORK_POLICY_INGRESS_NAME
+  namespace: $NAMESPACE
+spec:
+  podSelector:
+    matchLabels:
+      app: $DEPLOYMENT_1_NAME
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: $DEPLOYMENT_3_NAME
+      ports:
+        - protocol: TCP
+          port: 80

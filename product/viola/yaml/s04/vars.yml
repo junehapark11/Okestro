@@ -1,0 +1,9 @@
+# 이름 형식: bqa-s4-{resource}-yymmddhhmmss
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+CRITICAL_POINT_NAME: bqa-s4-critical-$RUN_STAMP
+DEPLOYMENT_NAME: bqa-s4-hpa-deploy-$RUN_STAMP
+HPA_NAME: bqa-s4-autoscale-$RUN_STAMP
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL

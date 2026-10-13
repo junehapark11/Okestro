@@ -6,11 +6,11 @@ import {
 import {
   UI_TIMEOUT,
   clickMenuItem,
-  clickTab,
   openMenuGroup,
 } from '../../../../common/utils/actions';
 
 import {
+  clickTab,
   createResourceFromYaml,
 } from '../utils';
 

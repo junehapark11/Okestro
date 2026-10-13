@@ -17,6 +17,18 @@ Namespace:
     - 클러스터 관리
   item: 네임스페이스 관리
 
+CriticalPoint:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 임계치 설정
+
+Node:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 노드 관리
+
 ResourceQuota:
   menu:
     - 기본 설정
@@ -97,6 +109,18 @@ NetworkPolicy:
   item: 네트워크 폴리시
   directYaml: true
 
+Service:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 서비스
+
+Ingress:
+  menu:
+    - 워크플로우
+    - 네트워크
+  item: 인그레스
+
 Gateway:
   menu:
     - 워크플로우
@@ -161,6 +185,17 @@ Pod:
     - 워크로드
   item: 컨테이너 관리
   tab: 파드
+
+HorizontalPodAutoscaler:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 오토스케일러
+
+Event:
+  menu:
+    - 모니터링
+    - 이벤트
 
 BackupSchedule:
   menu:

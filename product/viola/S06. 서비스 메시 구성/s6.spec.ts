@@ -2,14 +2,16 @@ import {
   test,
 } from '../../../common/fixtures';
 
-import { ensureViolaCluster } from '../viola-common/utils';
+import {
+  clickTab,
+  clickTableName,
+  ensureViolaCluster,
+  searchByKeyword,
+} from '../viola-common/utils';
 
 import {
   captureStep,
   clickMenuItem,
-  clickTab,
-  clickTableName,
-  searchByKeyword,
   openMenuGroup,
   runStep,
 } from '../../../common/utils/actions';

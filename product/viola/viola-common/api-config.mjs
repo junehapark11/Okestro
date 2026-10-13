@@ -1114,7 +1114,7 @@ export async function configureViolaFromApi(
             stepIndex: 3,
             stepLabel: 'HARBOR_URL',
             envKey: 'HARBOR_URL',
-            notice: '선택하면 주소 뒤에 /library/nginx-golden:v1.2가 붙습니다.',
+            //notice: '선택하면 주소 뒤에 /library/nginx-golden:v1.2가 붙습니다.',
             message: 'Harbor 주소 목록 조회 중...',
           });
           const listedHarbors = await client.listHarbors(cluster);
@@ -1190,7 +1190,7 @@ export async function configureViolaFromApi(
               stepIndex: 4,
               stepLabel: 'WORKER_NODE_NAME',
               envKey: 'WORKER_NODE_NAME',
-              message: '워커 노드 목록 조회 중...',
+              message: '노드 목록 조회 중...',
             });
             const nodes = await client.listWorkerNodes(cluster);
             const node = await selectResource(input, nodes, {

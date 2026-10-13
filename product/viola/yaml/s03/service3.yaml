@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: $SERVICE_3_NAME
+  namespace: $NAMESPACE
+  labels:
+    app: $DEPLOYMENT_3_NAME
+spec:
+  selector:
+    app: $DEPLOYMENT_3_NAME
+  type: $SERVICE_TYPE
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: $NODE_PORT_3

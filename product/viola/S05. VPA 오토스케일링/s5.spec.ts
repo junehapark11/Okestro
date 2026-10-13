@@ -2,16 +2,18 @@ import {
   test,
 } from '../../../common/fixtures';
 
-import { ensureViolaCluster } from '../viola-common/utils';
+import {
+  clickTab,
+  clickTableName,
+  ensureViolaCluster,
+  reloadPage,
+  searchByKeyword,
+} from '../viola-common/utils';
 
 import {
   captureStep,
   clickMenuItem,
-  clickTab,
-  clickTableName,
-  searchByKeyword,
   openMenuGroup,
-  reloadPage,
   runStep,
 } from '../../../common/utils/actions';
 
@@ -139,7 +141,7 @@ test(
           page,
           'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
           /dispatching hogs/,
-          { retry: false },
+          { retry: true },
         );
 
         await captureStep( page, testInfo, '58-pod-overload-auto',);
@@ -267,13 +269,13 @@ test(
         await searchByKeyword(page, '-initial');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: false });
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: true });
         await page.waitForTimeout(2_000);  //명령어 오입력 방지를 위한 2초 대기
         await runPodTerminalCommand(
           page,
           'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
           /dispatching hogs/,
-          { retry: false },
+          { retry: true },
         );
 
         await captureStep( page, testInfo, '68-pod-overload-initial',);
@@ -329,13 +331,13 @@ test(
         await searchByKeyword(page, '-off');
         await clickTableName(  page, 'bqa-s5-*', );
 
-        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: false });
+        await runPodTerminalCommand(page, 'ps -ef', 'ps -ef',{ retry: true });
         await page.waitForTimeout(2_000); //명령어 오입력 방지를 위한 2초 대기
         await runPodTerminalCommand(
           page,
           'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
           /dispatching hogs/,
-          { retry: false },
+          { retry: true },
         );
 
         await captureStep( page, testInfo, '73-pod-overload-off',);

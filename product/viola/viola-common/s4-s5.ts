@@ -5,11 +5,11 @@ import {
 
 import {
   UI_TIMEOUT,
-  globToRegExp,
 } from '../../../common/utils/actions';
 
 import {
   getNamespace,
+  globToRegExp,
 } from './utils';
 
 const HPA_TRUE_TYPES = [
@@ -816,4 +816,184 @@ export async function editDeploymentReplicas(
   console.log(
     `Deployment replicas 수정 완료: ${from} → ${to}`,
   );
+}
+
+/* 임계치 생성 폼의 .ant-select 순서는 클러스터, 네임스페이스, 초과 여부입니다. */
+function criticalPointForm(page: Page) {
+  return page
+    .locator('.content-body')
+    .filter({
+      has: page.locator('.ant-segmented'),
+    })
+    .first();
+}
+
+async function chooseFormSelect(
+  page: Page,
+  index: number,
+  label: string,
+  value: string,
+) {
+  const select = criticalPointForm(page)
+    .locator('.ant-select')
+    .nth(index);
+
+  await expect(
+    select,
+    `${label} 선택 상자가 보이지 않습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await expect(
+    select,
+    `${label} 선택 상자가 비활성화 상태입니다`,
+  ).not.toHaveClass(/ant-select-disabled/, {
+    timeout: UI_TIMEOUT,
+  });
+
+  const listId = await select
+    .locator('input[role="combobox"]')
+    .getAttribute('aria-controls');
+  const dropdown = page
+    .locator('.ant-select-dropdown')
+    .filter({
+      has: page.locator(`[id="${listId}"]`),
+    });
+
+  await select.locator('.ant-select-selector').click();
+  await expect(
+    dropdown,
+    `${label} 드롭다운이 열리지 않았습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const option = dropdown
+    .locator('.ant-select-item-option')
+    .filter({
+      has: page.locator('.ant-select-item-option-content', {
+        hasText: new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+      }),
+    })
+    .first();
+
+  await expect(
+    option,
+    `${label} "${value}" 옵션이 없습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await option.click();
+
+  await expect(
+    dropdown,
+    `${label} 드롭다운이 닫히지 않았습니다`,
+  ).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+  await expect(
+    select.locator('.ant-select-selection-item'),
+    `${label}가 "${value}"로 선택되지 않았습니다`,
+  ).toHaveText(value, {
+    timeout: UI_TIMEOUT,
+  });
+}
+
+/* 임계치 설정 화면의 생성 폼으로 CPU 2 Core, 50% 초과 규칙을 만듭니다. */
+export async function createCriticalPoint(
+  page: Page,
+  name: string,
+) {
+  await page
+    .getByRole('button', {
+      name: /생성/,
+    })
+    .filter({
+      hasText: '생성',
+    })
+    .first()
+    .click();
+
+  await expect(
+    page.locator('.ellipsis-text', {
+      hasText: /^임계치 생성$/,
+    }),
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const resource = page
+    .locator('.ant-segmented-item')
+    .filter({
+      has: page.locator('.ant-segmented-item-label', {
+        hasText: /^메모리$/,
+      }),
+    });
+
+  await expect(resource).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await resource.click();
+  await expect(resource).toHaveClass(/ant-segmented-item-selected/, {
+    timeout: UI_TIMEOUT,
+  });
+
+  await chooseFormSelect(page, 0, '클러스터', getClusterName());
+  await chooseFormSelect(page, 1, '네임스페이스', getNamespace());
+
+  const nameInput = page.getByPlaceholder('이름을 입력해 주세요.');
+
+  await nameInput.fill(name);
+  await page.getByRole('button', {
+    name: '중복확인',
+    exact: true,
+  }).click();
+  await expect(
+    page.getByText(/사용 가능|사용할 수 있|중복되지/),
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const numberInputs = criticalPointForm(page).locator('.ant-input-number-input');
+  const coreInput = numberInputs.nth(0);
+  const percentInput = numberInputs.nth(1);
+
+  await expect(
+    coreInput,
+    'Core 입력 칸이 보이지 않습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await coreInput.fill('2');
+  await expect(coreInput).toHaveValue('2');
+  await percentInput.fill('25');
+  await expect(percentInput).toHaveValue('25');
+
+  await chooseFormSelect(page, 2, '초과 여부', '초과');
+
+  await page
+    .locator('.footer-group')
+    .getByRole('button', {
+      name: '생성',
+      exact: true,
+    })
+    .click();
+
+  const confirmDialog = page
+    .getByRole('dialog')
+    .filter({
+      hasText: '생성하시겠습니까',
+    })
+    .last();
+
+  await expect(confirmDialog).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await confirmDialog.getByRole('button', {
+    name: '확인',
+    exact: true,
+  }).click();
+  await expect(confirmDialog).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
 }

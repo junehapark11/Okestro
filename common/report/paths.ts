@@ -110,7 +110,16 @@ function violaRunStamp(testFile: string) {
     return cached;
   }
 
-  const stamp = reportTimestamp();
+  /*
+   * 리소스 이름에 쓰는 RUN_STAMP와 리포트 폴더명을 맞춥니다.
+   * 둘 중 먼저 만들어진 쪽의 값을 process.env.RUN_STAMP로 공유합니다.
+   */
+  const fromEnv = process.env.RUN_STAMP?.trim();
+  const stamp = fromEnv || reportTimestamp();
+
+  if (!fromEnv) {
+    process.env.RUN_STAMP = stamp;
+  }
 
   violaRunStampByFile.set(testFile, stamp);
 

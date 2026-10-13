@@ -2,16 +2,18 @@ import {
   test,
 } from '../../../common/fixtures';
 
-import { ensureViolaCluster } from '../viola-common/utils';
+import {
+  clickTab,
+  clickTableName,
+  ensureViolaCluster,
+  searchByKeyword,
+} from '../viola-common/utils';
 
 import {
   captureStep,
   clickMenuItem,
-  clickTab,
-  clickTableName,
   openMenuGroup,
   runStep,
-  searchByKeyword,
 } from '../../../common/utils/actions';
 import { deleteTableRowsByNamespace, getNamespace, runPodTerminalCommand } from '../viola-common/utils';
 import {

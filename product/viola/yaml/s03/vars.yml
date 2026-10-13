@@ -1,0 +1,21 @@
+# 이름 형식: bqa-s3-{resource}-yymmddhhmmss
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+DEPLOYMENT_1_NAME: bqa-s3-deploy-1-$RUN_STAMP
+DEPLOYMENT_2_NAME: bqa-s3-deploy-2-$RUN_STAMP
+DEPLOYMENT_3_NAME: bqa-s3-deploy-3-$RUN_STAMP
+SERVICE_1_NAME: bqa-s3-svc-1-$RUN_STAMP
+SERVICE_2_NAME: bqa-s3-svc-2-$RUN_STAMP
+SERVICE_3_NAME: bqa-s3-svc-3-$RUN_STAMP
+SECRET_NAME: bqa-s3-tls-secret-$RUN_STAMP
+INGRESS_NAME: bqa-s3-ingress-$RUN_STAMP
+NETWORK_POLICY_INGRESS_NAME: bqa-s3-np-ingress-$RUN_STAMP
+NETWORK_POLICY_EGRESS_NAME: bqa-s3-np-egress-$RUN_STAMP
+SERVICE_TYPE: NodePort
+NODE_PORT_1: "30095"
+NODE_PORT_2: "30096"
+NODE_PORT_3: "30097"
+INGRESS_HOST: qa-nginx.okestro.com
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL

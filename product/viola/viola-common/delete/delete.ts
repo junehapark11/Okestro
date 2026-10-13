@@ -7,18 +7,18 @@ import {
 import {
   UI_TIMEOUT,
   clickMenuItem,
-  clickTab,
-  globToRegExp,
   openMenuGroup,
-  reloadPage,
   runStep,
-  searchByKeyword,
 } from '../../../../common/utils/actions';
 
 import {
+  clickTab,
   confirmDeleteSelection,
   getClusterName,
   getNamespace,
+  globToRegExp,
+  reloadPage,
+  searchByKeyword,
 } from '../utils';
 
 type DeleteScreen = {
@@ -155,6 +155,7 @@ const deleteScreens: DeleteScreen[] = [
   {
     menu: ['기본 설정', '클러스터 관리'],
     item: '임계치 설정',
+    matchBy: 'text',
   },
   {
     menu: ['워크플로우', '스토리지'],

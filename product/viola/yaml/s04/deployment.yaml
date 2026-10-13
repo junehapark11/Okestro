@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $DEPLOYMENT_NAME
+  namespace: $NAMESPACE
+  labels:
+    app: autoscale
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: autoscale
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: autoscale
+    spec:
+      containers:
+        - name: $CONTAINER_NAME
+          image: $IMAGE
+          resources:
+            requests:
+              memory: 64Mi
+              cpu: 100m
+            limits:
+              memory: 2048Mi
+              cpu: 1500m

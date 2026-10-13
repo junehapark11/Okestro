@@ -8,6 +8,7 @@ import {
 } from 'node:path';
 
 const yamlRoot = resolve(__dirname, '../../yaml');
+const catalogPath = resolve(__dirname, '../catalog.yml');
 
 const harborImageSuffix = '/library/nginx-golden:v1.2';
 
@@ -43,6 +44,13 @@ function harborImage(value: string) {
 let runStamp: string | undefined;
 
 function localRunStamp() {
+  const fromEnv = process.env.RUN_STAMP?.trim();
+
+  if (fromEnv) {
+    runStamp = fromEnv;
+    return runStamp;
+  }
+
   if (runStamp) {
     return runStamp;
   }
@@ -58,6 +66,7 @@ function localRunStamp() {
     pad(now.getMinutes()),
     pad(now.getSeconds()),
   ].join('');
+  process.env.RUN_STAMP = runStamp;
 
   return runStamp;
 }
@@ -518,7 +527,9 @@ function asCatalogEntry(
 }
 
 export function catalogEntry(kind: string) {
-  const catalog = parseSimpleYaml(readYamlFile('catalog.yml'));
+  const catalog = parseSimpleYaml(
+    readFileSync(catalogPath, 'utf8').replace(/^\uFEFF/, ''),
+  );
   const entry = catalog[kind];
 
   if (!entry) {

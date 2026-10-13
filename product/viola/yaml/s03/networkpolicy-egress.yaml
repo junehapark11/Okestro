@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $NETWORK_POLICY_EGRESS_NAME
+  namespace: $NAMESPACE
+spec:
+  podSelector:
+    matchLabels:
+      app: $DEPLOYMENT_1_NAME
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: $DEPLOYMENT_2_NAME
+      ports:
+        - protocol: TCP
+          port: 80

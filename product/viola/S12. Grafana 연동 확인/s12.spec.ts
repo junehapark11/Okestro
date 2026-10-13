@@ -10,14 +10,14 @@ import {
 import { openCatalogScreen } from '../viola-common/yaml/create-from-yaml';
 
 import {
+  clickTableName,
   ensureViolaCluster,
   getNamespace,
+  searchByKeyword,
 } from '../viola-common/utils';
 
 import {
   captureStep,
-  clickTableName,
-  searchByKeyword,
   runStep,
 } from '../../../common/utils/actions';
 

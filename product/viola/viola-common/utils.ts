@@ -1,28 +1,321 @@
 import {
   expect,
   type Page,
-  type TestInfo,
 } from '@playwright/test';
-
-import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
 
 import {
   UI_TIMEOUT,
-  clickTab,
-  ensureProduct,
-  globToRegExp,
-  reloadPage,
-  searchByKeyword,
 } from '../../../common/utils/actions';
-
-import {
-  reportArtifactPath,
-} from '../../../common/utils/screenshot';
 
 import {
   loadYamlText,
 } from './yaml/yaml';
+
+/*
+ * 본문 상단의 탭을 클릭합니다.
+ */
+export async function clickTab(
+  page: Page,
+  tabName: string,
+) {
+  const tab = page
+    .getByRole('tab', {
+      name: tabName,
+      exact: true,
+    })
+    .first();
+
+  await expect(tab).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  await tab.click();
+}
+
+/*
+ * 목록 상단 검색창에 검색어를 입력하고 조회합니다.
+ */
+export async function searchByKeyword(
+  page: Page,
+  keyword: string,
+) {
+  const query = keyword.includes('*')
+    ? keyword.slice(0, keyword.indexOf('*'))
+    : keyword;
+
+  const searchInput = page
+    .getByPlaceholder(
+      /항목 이름 또는 값을 입력해 주세요|검색어 이름 또는 값을 입력해 주세요/,
+    )
+    .filter({
+      visible: true,
+    })
+    .first();
+
+  await expect(searchInput).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await searchInput.fill(query);
+
+  const searchButton = page.getByRole(
+    'button',
+    {
+      name: '조회',
+      exact: true,
+    },
+  ).filter({
+    visible: true,
+  });
+
+  if (await searchButton.count() > 0) {
+    await searchButton.first().click();
+    return;
+  }
+
+  await searchInput.press('Enter');
+}
+
+/*
+ * 현재 페이지를 새로고침합니다.
+ * 크롬 새로고침과 같습니다.
+ */
+export async function reloadPage(
+  page: Page,
+) {
+  await page.reload({
+    timeout: UI_TIMEOUT,
+    waitUntil: 'domcontentloaded',
+  });
+
+  await expect(
+    page.getByRole('menuitem').first(),
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+}
+
+export function globToRegExp(
+  glob: string,
+) {
+  const escaped = glob.replace(
+    /[.+^${}()|[\]\\]/g,
+    '\\$&',
+  );
+
+  return new RegExp(
+    `^${escaped.replaceAll('*', '.*')}$`,
+  );
+}
+
+function tableNamePattern(
+  name: string | RegExp,
+) {
+  if (typeof name === 'string' && name.includes('*')) {
+    return globToRegExp(name);
+  }
+
+  return name;
+}
+
+function tableRows(
+  page: Page,
+  name?: string | RegExp,
+  namespace?: string,
+) {
+  let rows = page
+    .locator(
+      'tbody.ant-table-tbody tr.ant-table-row',
+    )
+    .filter({
+      visible: true,
+    });
+
+  if (namespace) {
+    rows = rows.filter({
+      has: page.locator('td').getByText(namespace, {
+        exact: true,
+      }),
+    });
+  }
+
+  if (name === undefined || name === '*') {
+    return rows;
+  }
+
+  const pattern = tableNamePattern(name);
+
+  return rows.filter({
+    has: page.getByRole('button', {
+      name: pattern,
+    }),
+  });
+}
+
+function tableNameButton(
+  page: Page,
+  name: string | RegExp,
+  namespace?: string,
+) {
+  const pattern = tableNamePattern(name);
+
+  return tableRows(
+    page,
+    name,
+    namespace,
+  ).getByRole('button', {
+    name: pattern,
+  });
+}
+
+/* 현재 테이블에 보이는 행의 이름(첫 번째 버튼)을 모두 읽습니다. */
+export async function listTableNames(
+  page: Page,
+  name?: string | RegExp,
+  namespace?: string,
+) {
+  const rows = tableRows(
+    page,
+    name,
+    namespace,
+  );
+
+  await expect(
+    rows.first(),
+    '테이블에 해당하는 행이 없습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const count = await rows.count();
+  const names: string[] = [];
+
+  for (let index = 0; index < count; index++) {
+    const text = (
+      await rows
+        .nth(index)
+        .getByRole('button')
+        .first()
+        .innerText()
+    ).trim();
+
+    if (text) {
+      names.push(text);
+    }
+  }
+
+  return names;
+}
+
+async function clickNthTableName(
+  page: Page,
+  index: number,
+  name?: string | RegExp,
+  namespace?: string,
+) {
+  const control = tableRows(
+    page,
+    name,
+    namespace,
+  )
+    .nth(index)
+    .getByRole('button')
+    .first();
+
+  await expect(control).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await control.scrollIntoViewIfNeeded();
+  await control.click();
+}
+
+async function returnToTableList(
+  page: Page,
+) {
+  await page.goBack({
+    waitUntil: 'domcontentloaded',
+  });
+  await expect(
+    tableRows(page).first(),
+    '목록 화면으로 돌아오지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+}
+
+/*
+ * 테이블에서 이름과 맞는 행의 링크(버튼)를 클릭합니다.
+ *
+ * `*-net-st-*`처럼 * 와일드카드를 쓸 수 있습니다.
+ * name을 생략하거나 `*`이면 현재 목록의 모든 행을 대상으로 합니다.
+ * which가 `last`이면 맞는 행 중 맨 아래를 클릭합니다.
+ * which가 `all`이면 목록에서 이름을 읽은 뒤 각 리소스를 열고,
+ * afterEach가 있으면 실행한 다음 목록으로 돌아갑니다.
+ * namespace를 주면 namespaceTableRows와 같이 해당 네임스페이스 행만 고릅니다.
+ */
+export async function clickTableName(
+  page: Page,
+  name: string | RegExp = '*',
+  which: 'first' | 'last' | 'all' = 'first',
+  afterEach?: (
+    name: string,
+    index: number,
+  ) => Promise<void>,
+  namespace?: string,
+) {
+  if (which === 'all') {
+    const names = await listTableNames(
+      page,
+      name,
+      namespace,
+    );
+
+    for (let index = 0; index < names.length; index++) {
+      await clickNthTableName(
+        page,
+        index,
+        name,
+        namespace,
+      );
+      await afterEach?.(
+        names[index],
+        index,
+      );
+
+      if (index < names.length - 1) {
+        await returnToTableList(page);
+      }
+    }
+
+    return names;
+  }
+
+  const buttons = tableNameButton(
+    page,
+    name,
+    namespace,
+  );
+  const control = which === 'last'
+    ? buttons.last()
+    : buttons.first();
+
+  await expect(control).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await control.scrollIntoViewIfNeeded();
+
+  const clickedName = (
+    await control.innerText()
+  ).trim();
+
+  await control.click();
+
+  await afterEach?.(
+    clickedName,
+    0,
+  );
+
+  return [clickedName];
+}
 
 /* 우측 상단 클러스터 선택 팝업에서 CLUSTER_NAME을 선택하고 적용합니다. */
 export async function selectViolaNavigatorCluster(
@@ -141,6 +434,7 @@ export function namespaceTableRows(
   page: Page,
   namespace = getNamespace(),
   name?: string | RegExp,
+  matchBy?: 'text',
 ) {
   let rows = page
     .locator(
@@ -154,7 +448,15 @@ export function namespaceTableRows(
 
   const pattern = toNamePattern(name);
 
-  if (pattern) {
+  if (pattern && matchBy === 'text') {
+    rows = rows.filter({
+      has: typeof pattern === 'string'
+        ? page.locator('td').getByText(pattern, {
+          exact: true,
+        })
+        : page.locator('td').getByText(pattern),
+    });
+  } else if (pattern) {
     rows = rows.filter({
       has: page.getByRole('button', {
         name: pattern,
@@ -372,78 +674,6 @@ export async function expectVolumeBound(
   });
 }
 
-function parsePaginationTotal(
-  text: string,
-) {
-  const match = text
-    .replaceAll(',', '')
-    .match(/(\d+)\s*$/);
-
-  if (!match) {
-    throw new Error(
-      `전체 수를 읽지 못했습니다: "${text}"`,
-    );
-  }
-
-  return Number(match[1]);
-}
-
-export async function expectStatusCountMatchesTotal(
-  page: Page,
-  status = 'RUNNING',
-  section = '파드',
-) {
-  const block = page
-    .locator('div')
-    .filter({
-      has: page.getByText(section, {
-        exact: true,
-      }),
-    })
-    .filter({
-      has: page.locator('p.pagination-total'),
-    })
-    .last();
-
-  const table = block
-    .locator('table')
-    .filter({
-      visible: true,
-    })
-    .first();
-  const statusRows = table
-    .locator(
-      'tbody.ant-table-tbody tr.ant-table-row',
-    )
-    .filter({
-      hasText: status,
-    });
-  const totalLabel = block
-    .locator('p.pagination-total')
-    .filter({
-      visible: true,
-    })
-    .first();
-
-  await expect(totalLabel).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  await expect(async () => {
-    const statusCount = await statusRows.count();
-    const total = parsePaginationTotal(
-      await totalLabel.innerText(),
-    );
-
-    expect(
-      statusCount,
-      `${section} 테이블의 "${status}" 행 수(${statusCount})가 전체 수(${total})와 다릅니다`,
-    ).toBe(total);
-  }).toPass({
-    timeout: UI_TIMEOUT,
-  });
-}
-
 /* 삭제 확인 팝업에서 확인 후 삭제를 확정합니다. */
 export async function confirmDeleteSelection(
   page: Page,
@@ -540,6 +770,7 @@ export async function deleteTableRowsByNamespace(
     namespace?: string;
     name?: string | RegExp;
     limit?: number;
+    matchBy?: 'text';
   },
 ) {
   const namespace =
@@ -550,6 +781,7 @@ export async function deleteTableRowsByNamespace(
     page,
     namespace,
     name,
+    options?.matchBy,
   );
 
   const target = name
@@ -621,128 +853,6 @@ export async function openTopPodByNamespace(
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
-}
-
-export async function downloadPodLog(
-  page: Page,
-  testInfo: TestInfo,
-  container?: string,
-) {
-  await clickTab(
-    page,
-    '로그',
-  );
-
-  const downloadButton = page.getByRole(
-    'button',
-    {
-      name: '로그 다운로드',
-      exact: true,
-    },
-  );
-
-  await expect(downloadButton).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const logPanel = page
-    .getByRole('tabpanel')
-    .filter({
-      has: downloadButton,
-    });
-
-  const containerSelect = logPanel
-    .locator('.ant-select')
-    .first();
-  const selected = containerSelect
-    .locator('.ant-select-selection-item')
-    .first();
-
-  await expect(containerSelect).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const current =
-    (await selected.count()) > 0
-      ? (
-        (await selected.getAttribute('title'))
-        ?? (await selected.textContent())
-        ?? ''
-      ).trim()
-      : '';
-
-  if (current !== container) {
-    await containerSelect.click();
-
-    const dropdown = page
-      .locator(
-        '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
-      )
-      .last();
-
-    await expect(dropdown).toBeVisible({
-      timeout: UI_TIMEOUT,
-    });
-
-    const options = dropdown.locator(
-      '.ant-select-item-option',
-    );
-    const option = container
-      ? options
-        .filter({
-          hasText: container,
-        })
-        .first()
-      : options.first();
-
-    await expect(option).toBeVisible({
-      timeout: UI_TIMEOUT,
-    });
-    await option.click();
-
-    await expect(selected).toBeVisible({
-      timeout: UI_TIMEOUT,
-    });
-
-    if (container) {
-      await expect(selected).toHaveText(
-        container,
-        {
-          timeout: UI_TIMEOUT,
-        },
-      );
-    }
-  }
-
-  /* 컨테이너를 고르기 전에는 다운로드 버튼이 비활성입니다. */
-  await expect(downloadButton).toBeEnabled({
-    timeout: UI_TIMEOUT,
-  });
-
-  const downloadPromise = page.waitForEvent(
-    'download',
-    {
-      timeout: UI_TIMEOUT,
-    },
-  );
-
-  await downloadButton.click();
-
-  const download = await downloadPromise;
-  const filePath = reportArtifactPath(
-    testInfo.file,
-    download.suggestedFilename(),
-  );
-
-  await mkdir(dirname(filePath), {
-    recursive: true,
-  });
-
-  await download.saveAs(filePath);
-
-  console.log(`\n로그 저장: ${filePath}\n`);
-
-  return filePath;
 }
 
 async function podTerminalDisconnected(
