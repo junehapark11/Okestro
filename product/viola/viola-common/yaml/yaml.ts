@@ -19,6 +19,8 @@ const envOverrideKeys = [
   'HARBOR_URL',
   'CONTAINER_NAME',
   'RUN_STAMP',
+  'IMAGE_REGISTRY',
+  'STORAGE_CLASS_NAME',
 ];
 
 function harborImage(value: string) {

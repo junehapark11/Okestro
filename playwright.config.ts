@@ -50,19 +50,16 @@ const launchOptions = {
 
 export default defineConfig({
   testDir: './product',
-  outputDir: `./report/test-results/${runId}`,
+  /*
+   * 실패 스크린샷/트레이스/임시 영상용.
+   * 시나리오 산출물(report/viola/…)과 섞이지 않게 .playwright 아래로 둡니다.
+   */
+  outputDir: `./.playwright/test-results/${runId}`,
   globalSetup: require.resolve('./common/global-setup'),
   globalTeardown: require.resolve('./common/report/merge-contrabass-create-teardown'),
 
   reporter: [
     ['list'],
-    [
-      'html',
-      {
-        open: 'never',
-        outputFolder: `./report/product-report/${runId}`,
-      },
-    ],
     ['./common/report/failure-summary-reporter.ts'],
   ],
 

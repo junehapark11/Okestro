@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: $SERVICE_HEADLESS_NAME
+  namespace: $NAMESPACE
+  labels:
+    app: $STATEFULSET_NAME
+    service-type: headless
+spec:
+  clusterIP: None
+  selector:
+    app: $STATEFULSET_NAME
+  ports:
+    - name: mysql
+      port: $MYSQL_PORT
+      targetPort: $MYSQL_PORT
+      protocol: TCP

@@ -285,6 +285,10 @@ export function createEnvironmentManager(rootDir) {
     );
 
     for (const [key, value] of entries) {
+      if (key === 'BACKUP_REPO_URL') {
+        stdout.write('\n');
+      }
+
       const valueColor = changedKeys.has(key)
         ? color.green
         : color.magenta;
@@ -809,7 +813,7 @@ export function createEnvironmentManager(rootDir) {
             },
             displayEnvState,
             {
-              total: 4 + violaBackupEnvKeys.length,
+              total: 5 + violaBackupEnvKeys.length,
               onComplete: promptBackup,
             },
           );

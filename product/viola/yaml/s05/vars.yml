@@ -1,0 +1,12 @@
+# 이름 형식: bqa-s5-{yymmddhhmmss}-{resource}
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE는 .env의 HARBOR_URL입니다.
+DEPLOYMENT_AUTO_NAME: bqa-s5-vpa-deploy-auto-$RUN_STAMP
+DEPLOYMENT_INITIAL_NAME: bqa-s5-vpa-deploy-initial-$RUN_STAMP
+DEPLOYMENT_OFF_NAME: bqa-s5-vpa-deploy-off-$RUN_STAMP
+VPA_AUTO_NAME: bqa-s5-vpa-auto-$RUN_STAMP
+VPA_INITIAL_NAME: bqa-s5-vpa-initial-$RUN_STAMP
+VPA_OFF_NAME: bqa-s5-vpa-off-$RUN_STAMP
+CONTAINER_NAME: nginx
+IMAGE: $HARBOR_URL

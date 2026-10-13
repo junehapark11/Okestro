@@ -1,0 +1,20 @@
+# 이름 형식: bqa-s11-{yymmddhhmmss}-{resource}
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# STORAGE_CLASS_NAME은 VIOLA 환경설정(API 선택) 값을 사용합니다.
+# IMAGE_REGISTRY는 HARBOR_URL 호스트에서 설정합니다.
+SECRET_NAME: bqa-s11-mariadb-auth-$RUN_STAMP
+CONFIGMAP_NAME: bqa-s11-mariadb-persist-cm-$RUN_STAMP
+SERVICE_HEADLESS_NAME: bqa-s11-mariadb-headless-$RUN_STAMP
+SERVICE_NAME: bqa-s11-mariadb-primary-$RUN_STAMP
+STATEFULSET_NAME: bqa-s11-mariadb-$RUN_STAMP
+SQL_CHECK_JOB_NAME: bqa-s11-mariadb-sql-post-upgrade-$RUN_STAMP
+IMAGE_REPOSITORY: library/mariadb
+IMAGE_TAG_INITIAL: 11.8.2-debian-12-r5
+IMAGE_TAG_UPGRADE: 11.8.3-debian-12-r0
+DB_ROOT_PASSWORD: Cloud1234
+DB_DATABASE: testdb
+DB_USER: bqa
+DB_PASSWORD: Cloud1234
+MYSQL_PORT: "3306"
+PVC_STORAGE_SIZE: 5Gi

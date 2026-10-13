@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $DEPLOYMENT_AUTO_NAME
+  namespace: $NAMESPACE
+  labels:
+    app: $DEPLOYMENT_AUTO_NAME
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: $DEPLOYMENT_AUTO_NAME
+  template:
+    metadata:
+      labels:
+        app: $DEPLOYMENT_AUTO_NAME
+    spec:
+      containers:
+        - name: $CONTAINER_NAME
+          image: $IMAGE
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi

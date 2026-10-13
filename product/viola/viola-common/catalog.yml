@@ -65,6 +65,13 @@ PersistentVolumeClaim:
   item: 볼륨 관리
   tab: 퍼시스턴트 볼륨 클레임
 
+StorageClass:
+  menu:
+    - 워크플로우
+    - 스토리지
+  item: 볼륨 관리
+  tab: 스토리지 클래스
+
 ServiceAccount:
   menu:
     - 기본 설정
@@ -191,6 +198,13 @@ HorizontalPodAutoscaler:
     - 워크플로우
     - 워크로드
   item: 오토스케일러
+
+VerticalPodAutoscaler:
+  menu:
+    - 워크플로우
+    - 워크로드
+  item: 오토스케일러
+  tab: VPA
 
 Event:
   menu:

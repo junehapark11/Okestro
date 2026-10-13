@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $SQL_CHECK_JOB_NAME
+  namespace: $NAMESPACE
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: $SQL_CHECK_JOB_NAME
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mysql-client
+          image: $IMAGE_REGISTRY/$IMAGE_REPOSITORY:$IMAGE_TAG_UPGRADE
+          env:
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: $SECRET_NAME
+                  key: MARIADB_ROOT_PASSWORD
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - |
+              mysql -h $SERVICE_NAME -u root <<'SQL'
+              USE testdb;
+
+              SELECT * FROM t1;
+
+              INSERT INTO t1 VALUES (2, "two")
+              ON DUPLICATE KEY UPDATE v="two";
+
+              SELECT * FROM t1;
+              SQL
