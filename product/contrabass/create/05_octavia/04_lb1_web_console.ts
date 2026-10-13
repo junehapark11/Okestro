@@ -14,6 +14,7 @@ import { switchProject } from '../../utils';
 import {
   openInstanceWebConsole,
   readLoadBalancerVip,
+  waitLoadBalancerReady,
 } from './octavia-ui';
 
 export async function openLb1InstanceWebConsole(
@@ -35,6 +36,8 @@ export async function openLb1InstanceWebConsole(
   }
 
   await switchProject(page, projectName);
+  // 생성 직후에는 기다리지 않으므로, 웹콘솔에서 VIP로 접속하기 전에 로드밸런서 프로비저닝 ACTIVE를 확인한다.
+  await waitLoadBalancerReady(page, lbName, projectName);
   const vip = await readLoadBalancerVip(page, lbName, projectName);
   saveIdsEnv(IDS_KEYS.OCTAVIA_LB_VIP, vip);
 

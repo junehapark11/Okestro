@@ -12,8 +12,10 @@ import { TEST_ENV } from '../../support/env';
 import {
   assertContrabassResponse,
   clickListCreate,
+  CONTRABASS_MENU,
   findTableRow,
   openContrabassList,
+  openContrabassMenuList,
   pageCreateSurface,
   selectByLabel,
   submitCreateForm,
@@ -75,14 +77,21 @@ export async function resolveContrabassListPath(
     return cached;
   }
 
+  const connectionCheck = page.getByText(/접속 정보를 확인하고 있습니다/).first();
   for (const path of candidates) {
     await page.goto(path, { waitUntil: 'domcontentloaded' });
+    /*
+     * 주소 이동은 새로고침이라 "접속 정보를 확인하고 있습니다" 화면이 뜬다.
+     * 화면이 뜨기 직전에 확인하면 끝난 것으로 착각하므로, 뜨는지 잠깐 기다린 뒤 사라질 때까지 기다린다.
+     */
+    await connectionCheck.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
+    await connectionCheck.waitFor({ state: 'hidden', timeout: 120_000 }).catch(() => undefined);
+    await waitForContrabassReady(page).catch(() => undefined);
     await dismissPermissionAlert(page);
     if (await hasPermissionAlert(page)) continue;
-    if (!await listLooksReady(page)) {
-      await page.waitForTimeout(800);
-      if (!await listLooksReady(page)) continue;
-    }
+    const ready = await expect.poll(() => listLooksReady(page), { timeout: 15_000, intervals: [500, 1_000] })
+      .toBe(true).then(() => true).catch(() => false);
+    if (!ready) continue;
     await waitForContrabassReady(page, expectedProject);
     if (await listLooksReady(page)) {
       const pathname = new URL(page.url()).pathname.replace(/\/$/, '') || path;
@@ -98,7 +107,9 @@ export async function openInstanceList(
   page: Page,
   expectedProject?: string,
 ): Promise<string> {
-  return resolveContrabassListPath(page, INSTANCE_LIST_CANDIDATES, expectedProject);
+  // 다른 nova 시나리오와 같이 왼쪽 메뉴로 이동한다(새로고침 없음).
+  await openContrabassMenuList(page, CONTRABASS_MENU.instance, expectedProject);
+  return CONTRABASS_MENU.instance.pathPrefix;
 }
 
 export async function openLoadBalancerList(
@@ -1531,5 +1542,10 @@ export async function waitLoadBalancerReady(
   expectedProject?: string,
 ): Promise<void> {
   const listPath = await openLoadBalancerList(page, expectedProject);
-  await waitForTableStatus(page, listPath, name, /ACTIVE|ONLINE|활성/, 10 * 60_000);
+  /*
+   * 오퍼레이팅 상태(ONLINE)는 프로비저닝이 PENDING_CREATE/PENDING_UPDATE여도 먼저 ONLINE일 수 있다.
+   * 그래서 프로비저닝 상태가 ACTIVE이고 행 어디에도 PENDING이 없을 때만 준비된 것으로 본다.
+   */
+  const provisioningActive = /^(?![\s\S]*PENDING)(?=[\s\S]*\bACTIVE\b)/i;
+  await waitForTableStatus(page, listPath, name, provisioningActive, 10 * 60_000);
 }

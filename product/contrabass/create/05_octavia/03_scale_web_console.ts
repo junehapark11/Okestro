@@ -12,6 +12,7 @@ import {
 import { switchProject } from '../../utils';
 import {
   openInstanceWebConsole,
+  waitLoadBalancerReady,
 } from './octavia-ui';
 
 export async function openScaleInstanceWebConsole(
@@ -27,6 +28,11 @@ export async function openScaleInstanceWebConsole(
   }
 
   await switchProject(page, projectName);
+  // 생성 직후에는 기다리지 않으므로, 웹콘솔 진입 전에 임계치 로드밸런서(lbt) 프로비저닝 ACTIVE를 확인한다.
+  const thresholdLbName = getIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME);
+  if (thresholdLbName) {
+    await waitLoadBalancerReady(page, thresholdLbName, projectName);
+  }
   const consolePage = await openInstanceWebConsole(page, instanceName, projectName);
   await captureStep(consolePage, testInfo, 'scale-web-console-after-main');
 }

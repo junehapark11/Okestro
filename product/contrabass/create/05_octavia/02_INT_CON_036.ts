@@ -16,7 +16,6 @@ import {
   createOctaviaBackendInstance,
   createThresholdLoadBalancer,
   waitInstanceActive,
-  waitLoadBalancerReady,
 } from './octavia-ui';
 
 export async function verifyThresholdAutoscalingLoadBalancer(
@@ -66,6 +65,6 @@ export async function verifyThresholdAutoscalingLoadBalancer(
     scaleOutCount: '3',
   }, projectName);
   saveIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME, lbName);
-  await waitLoadBalancerReady(page, lbName, projectName);
+  // 프로비저닝 ACTIVE는 여기서 기다리지 않고, scale 웹콘솔 진입 전·INT-CON-064 리스너 추가 전에 확인한다.
   await captureStep(page, testInfo, 'INT_CON_036-success');
 }

@@ -16,7 +16,6 @@ import {
   createOctaviaBackendInstance,
   createRoundRobinLoadBalancer,
   waitInstanceActive,
-  waitLoadBalancerReady,
 } from './octavia-ui';
 
 export async function verifyRoundRobinLoadBalancer(
@@ -73,6 +72,6 @@ export async function verifyRoundRobinLoadBalancer(
     referenceInstanceName: instance1,
   }, projectName);
   saveIdsEnv(IDS_KEYS.OCTAVIA_LB_NAME, lbName);
-  await waitLoadBalancerReady(page, lbName, projectName);
+  // 프로비저닝 ACTIVE는 여기서 기다리지 않고, 로드밸런서를 실제로 쓰는 lb1 웹콘솔 진입 전에 확인한다.
   await captureStep(page, testInfo, 'INT_CON_035-success');
 }
