@@ -29,7 +29,7 @@ const launchArgs = serverMode
         ? ['--no-sandbox', '--disable-setuid-sandbox']
         : []),
     ]
-  : ['--start-maximized'];
+  : [];
 if (proxyServer) {
   // Playwright 가 넣는 규칙은 따옴표 때문에 Chromium 이 해석하지 못합니다.
   launchArgs.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
@@ -69,15 +69,12 @@ export default defineConfig({
     storageState: './.playwright/auth/user.json',
 
     /*
-     * 서버 패키지는 1920x1080 으로 고정합니다.
-     * 개발 PC에서는 창 최대화를 위해 viewport 를 끄고,
-     * null 이 아니면 --start-maximized 가 무시됩니다.
+     * 개발 PC와 고객사 패키지 모두 1920x1080 으로 고정합니다.
      */
-    viewport: serverMode ? { width: 1920, height: 1080 } : null,
+    viewport: { width: 1920, height: 1080 },
 
     /*
-     * viewport가 null이면 영상 크기 기본값이 800x450이라
-     * 별도로 지정합니다. 화면 내용은 이 크기에 맞춰 축소됩니다.
+     * 영상도 뷰포트와 같은 1920x1080 으로 저장합니다.
      */
     video: {
       mode: 'on',
