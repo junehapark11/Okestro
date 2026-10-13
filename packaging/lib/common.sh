@@ -73,6 +73,13 @@ read_dep_specs() {
   done < "$file"
 }
 
+package_archive_present() {
+  local name="$1"
+  local dir="$2"
+  local suffix="$3"
+  find "$dir" -name "${name}${suffix}" -print -quit 2>/dev/null | grep -q .
+}
+
 download_one_package() {
   local name="$1"
   case "$PM" in
@@ -83,12 +90,22 @@ download_one_package() {
         -y \
         -o "Dir::Cache::Archives=${DEBDIR}" \
         "$name"
+      # 이미 설치된 패키지는 download-only 가 파일을 받지 않습니다.
+      if ! package_archive_present "$name" "$DEBDIR" '_*.deb'; then
+        (cd "$DEBDIR" && apt-get download "$name")
+      fi
       ;;
     dnf)
       dnf install -y --downloadonly --downloaddir="$RPMDIR" "$name"
+      if ! package_archive_present "$name" "$RPMDIR" '-*.rpm'; then
+        dnf download -y --downloaddir="$RPMDIR" "$name"
+      fi
       ;;
     zypper)
       zypper -n --no-refresh --pkg-cache-dir "$RPMDIR" install --download-only "$name" < /dev/null
+      if ! package_archive_present "$name" "$RPMDIR" '-*.rpm'; then
+        (cd "$RPMDIR" && zypper -n download "$name")
+      fi
       ;;
     *)
       die "알 수 없는 패키지 관리자: $PM"
@@ -313,7 +330,7 @@ copy_nss_modules() {
   do
     [[ -f "$SYSLIB/$name" ]] && continue
     source="$(
-      find "$STAGING" \( -type f -o -type l \) \
+      find "$STAGING" /usr/lib /usr/lib64 /lib /lib64 \( -type f -o -type l \) \
         \( -name "$name" -o -name "$name.*" \) -print -quit 2>/dev/null || true
     )"
     [[ -n "$source" ]] || continue

@@ -1,7 +1,7 @@
 #!/bin/bash
 # 대상 OS에서 공유 라이브러리를 한 번만 모아 packaging/cache/<os>/ 에 저장합니다.
 # 앱이 바뀔 때마다 이 스크립트를 다시 실행하지 않습니다.
-# 이후 패키지는 Linux 한 대(WSL 포함)에서 packaging/pack.sh 로 만듭니다.
+# 이후 패키지는 Windows WSL에서 packaging/pack.sh 로 만듭니다.
 #
 #   sudo bash packaging/collect.sh
 #
@@ -183,7 +183,7 @@ cp "$ca_src" "$cache/ca-bundle.crt"
 } > "$cache/meta.env"
 
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-  chown -R "$SUDO_USER:$SUDO_USER" "$cache"
+  chown -R "$SUDO_USER:$SUDO_USER" "$SCRIPT_DIR/cache"
 fi
 
 log "수집 완료: $cache"
