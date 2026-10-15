@@ -291,6 +291,7 @@ try {
               const logSession = await init_log({
                 rootDir,
                 ...logContext,
+                target: item.target,
               });
 
               writeRunPreamble(
@@ -402,6 +403,7 @@ try {
             ...resolveViolaLogContext(
               isDelete ? '리소스 삭제' : scenario,
             ),
+            target,
           });
 
           writeRunPreamble(

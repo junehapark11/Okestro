@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   createWriteStream,
 } from 'node:fs';
 import {
@@ -36,6 +37,66 @@ type LogHandle = {
   filePath: string;
   restore?: () => void;
 };
+
+let fallbackLogPath: string | undefined;
+
+function inferredLogTarget(
+  logDir: string,
+  scenario: string,
+) {
+  const normalized = logDir.replaceAll(
+    '\\',
+    '/',
+  );
+
+  if (normalized.includes('/viola/')) {
+    if (scenario === '리소스 삭제') {
+      return 'product/viola/viola-common/delete/delete.spec.ts';
+    }
+
+    if (scenario === '전체 시나리오') {
+      return 'product/viola';
+    }
+
+    return `product/viola/${scenario}`;
+  }
+
+  if (normalized.includes('/contrabass/')) {
+    const flow = normalized.includes('/delete')
+      ? 'delete'
+      : 'create';
+
+    if (scenario === '전체 생성' || scenario === '전체 삭제') {
+      return `product/contrabass/${flow}`;
+    }
+
+    if (!scenario.includes('|') && !/INT[-_ ]?CON/i.test(scenario)) {
+      return `product/contrabass/${flow}/${scenario}`;
+    }
+  }
+
+  return '';
+}
+
+/*
+ * 터미널에만 찍힌 사전 확인 같은 줄을 로그 파일에 남깁니다.
+ * run.mjs는 화면에는 다시 찍지 않고 파일에만 기록합니다.
+ */
+export function writeScenarioLogLine(line: string) {
+  if (process.env.PW_LOG_FILE) {
+    process.stdout.write(`LOG_FILE_ONLY\t${line}\n`);
+    return;
+  }
+
+  if (!fallbackLogPath) {
+    return;
+  }
+
+  appendFileSync(
+    fallbackLogPath,
+    `${stripAnsi(line)}\n`,
+  );
+}
 
 function installProcessLogHooks(
   filePath: string,
@@ -101,6 +162,7 @@ export async function init_log(
     rootDir?: string;
     logDir: string;
     scenario: string;
+    target?: string;
   },
 ) {
   const externalFile = process.env.PW_LOG_FILE;
@@ -125,7 +187,18 @@ export async function init_log(
       options.logDir,
     ),
   );
-  const header = buildLogHeader(options.scenario);
+  const header = buildLogHeader(
+    options.scenario,
+    new Date(),
+    {
+      logDir: options.logDir,
+      rootDir,
+      target: options.target || inferredLogTarget(
+        options.logDir,
+        options.scenario,
+      ),
+    },
+  );
 
   await mkdir(directory, {
     recursive: true,
@@ -135,6 +208,7 @@ export async function init_log(
     `${header}\n`,
     'utf8',
   );
+  fallbackLogPath = filePath;
 
   const restore = installProcessLogHooks(filePath);
 
@@ -156,6 +230,7 @@ export async function end_log(
   }
 
   handle.restore?.();
+  fallbackLogPath = undefined;
   stdout.write(
     `\n콘솔 로그 저장: ${handle.filePath}\n\n`,
   );

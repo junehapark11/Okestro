@@ -95,7 +95,10 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
         return;
       }
 
-      const handle = await init_log(context);
+      const handle = await init_log({
+        ...context,
+        target: testInfo.file,
+      });
 
       await use(handle);
       await end_log(handle);

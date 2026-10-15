@@ -1,7 +1,7 @@
 # 이름 형식: bqa-s11-{yymmddhhmmss}-{resource}
 # $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
 # NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
-# STORAGE_CLASS_NAME은 VIOLA 환경설정(API 선택) 값을 사용합니다.
+# STORAGE_CLASS_NAME은 S9/S11 실행 중 선택한 값입니다. .env에는 없습니다.
 # IMAGE_REGISTRY는 HARBOR_URL 호스트에서 설정합니다.
 SECRET_NAME: bqa-s11-mariadb-auth-$RUN_STAMP
 CONFIGMAP_NAME: bqa-s11-mariadb-persist-cm-$RUN_STAMP

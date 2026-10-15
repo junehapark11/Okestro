@@ -1,5 +1,8 @@
 import {
   createWriteStream,
+  readdirSync,
+  readFileSync,
+  statSync,
 } from 'node:fs';
 import {
   mkdir,
@@ -145,20 +148,209 @@ export function buildLogFileName(
   return `${slug}_${timestamp}.log`;
 }
 
+export function productFromLogDir(
+  logDir = '',
+) {
+  const normalized = logDir.replaceAll(
+    '\\',
+    '/',
+  );
+
+  if (normalized.includes('/contrabass/')) {
+    return 'CONTRABASS';
+  }
+
+  if (normalized.includes('/viola/')) {
+    return 'VIOLA';
+  }
+
+  return '';
+}
+
+export function browserModeLabel() {
+  const mode = process.env.PW_HEADLESS === '1'
+    ? 'Headless'
+    : 'Headed';
+
+  return `Chromium · ${mode}`;
+}
+
+function listSpecFiles(
+  absolutePath,
+) {
+  let stat;
+
+  try {
+    stat = statSync(absolutePath);
+  } catch {
+    return [];
+  }
+
+  if (stat.isFile()) {
+    return absolutePath.endsWith('.spec.ts')
+      ? [absolutePath]
+      : [];
+  }
+
+  const files = [];
+  const normalized = absolutePath.replaceAll(
+    '\\',
+    '/',
+  );
+  const skipCommon = normalized.endsWith('/product/viola');
+
+  for (const entry of readdirSync(absolutePath, {
+    withFileTypes: true,
+  })) {
+    if (entry.name === 'node_modules') {
+      continue;
+    }
+
+    if (skipCommon && entry.name === 'viola-common') {
+      continue;
+    }
+
+    const child = resolve(
+      absolutePath,
+      entry.name,
+    );
+
+    if (entry.isDirectory()) {
+      files.push(...listSpecFiles(child));
+      continue;
+    }
+
+    if (entry.name.endsWith('.spec.ts')) {
+      files.push(child);
+    }
+  }
+
+  return files;
+}
+
+function countReportableRunSteps(
+  source,
+) {
+  const constants = new Map();
+
+  for (const match of source.matchAll(
+    /const\s+([A-Z_][A-Z0-9_]*)\s*=\s*(['"`])([^'"`]+)\2/g,
+  )) {
+    constants.set(match[1], match[3]);
+  }
+
+  const seen = new Set();
+  let count = 0;
+
+  for (const match of source.matchAll(
+    /runStep\(\s*(?:([A-Z_][A-Z0-9_]*)|(['"`])([^'"`]+)\2)/g,
+  )) {
+    const title = match[1]
+      ? constants.get(match[1])
+      : match[3];
+
+    if (!title) {
+      continue;
+    }
+
+    const separator = title.indexOf('|');
+
+    if (separator === -1) {
+      continue;
+    }
+
+    const tcId = title.slice(0, separator).trim();
+    const tcName = title.slice(separator + 1).trim();
+
+    if (
+      !tcId
+      || !tcName
+      || !/^(?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+)$/i.test(tcId)
+    ) {
+      continue;
+    }
+
+    const normalizedId = tcId.toUpperCase().replace(/_/g, '-');
+
+    if (seen.has(normalizedId)) {
+      continue;
+    }
+
+    seen.add(normalizedId);
+    count += 1;
+  }
+
+  return count;
+}
+
+/*
+ * 헤더의 Tests 는 실행 전 스펙에 적힌 TC 수입니다.
+ * Viola 는 runStep, Contrabass 는 스펙 파일(TC_TITLE) 하나당 1건입니다.
+ */
+export function countLogTests(
+  rootDir,
+  target = '',
+  logDir = '',
+) {
+  if (!target) {
+    return 0;
+  }
+
+  const absoluteTarget = resolve(
+    rootDir,
+    target,
+  );
+  const files = listSpecFiles(absoluteTarget);
+  const contrabass = productFromLogDir(logDir) === 'CONTRABASS';
+
+  if (contrabass) {
+    return files.length;
+  }
+
+  return files.reduce((total, file) => {
+    try {
+      return total + countReportableRunSteps(
+        readFileSync(file, 'utf8'),
+      );
+    } catch {
+      return total;
+    }
+  }, 0);
+}
+
 export function buildLogHeader(
   scenario,
   date = new Date(),
+  meta = {},
 ) {
   const timestamp = formatLogTimestamp(date);
-
-  return [
+  const product = meta.product
+    || productFromLogDir(meta.logDir);
+  const browser = meta.browser || browserModeLabel();
+  const tests = meta.tests ?? countLogTests(
+    meta.rootDir || process.cwd(),
+    meta.target,
+    meta.logDir,
+  );
+  const lines = [
     LOG_BORDER,
     'New Log Created',
     LOG_BORDER,
+  ];
+
+  if (product) {
+    lines.push(`${product}  /  UI Automation`);
+  }
+
+  lines.push(
     `Timestamp: ${timestamp}`,
     `Scenario: ${scenario}`,
+    `Browser  : ${browser}`,
+    `Tests    : ${tests}`,
     '',
-  ].join('\n');
+  );
+
+  return lines.join('\n');
 }
 
 function createSessionWriter(
@@ -187,6 +379,11 @@ function createSessionWriter(
     isError,
   ) => {
     const plain = stripAnsi(lineText);
+
+    if (plain.startsWith('LOG_FILE_ONLY\t')) {
+      stream.write(`${plain.slice('LOG_FILE_ONLY\t'.length)}\n`);
+      return;
+    }
 
     if (plain.startsWith('FAILED_STEP\t')) {
       const [
@@ -259,6 +456,7 @@ export async function init_log({
   rootDir = process.cwd(),
   logDir,
   scenario,
+  target = '',
 }) {
   const directory = resolve(
     rootDir,
@@ -272,7 +470,15 @@ export async function init_log({
       logDir,
     ),
   );
-  const header = buildLogHeader(scenario);
+  const header = buildLogHeader(
+    scenario,
+    new Date(),
+    {
+      logDir,
+      rootDir,
+      target,
+    },
+  );
 
   await mkdir(directory, {
     recursive: true,

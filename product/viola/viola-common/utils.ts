@@ -1250,6 +1250,44 @@ export function getClusterName() {
   return clusterName;
 }
 
+/* YAML 탭의 에디터를 내립니다. delta는 픽셀입니다. */
+export async function scrollYamlEditor(
+  page: Page,
+  delta = 680,
+) {
+  const editor = page
+    .locator('#editor')
+    .or(page.locator('.monaco-editor'))
+    .first();
+
+  await expect(
+    editor,
+    'YAML 에디터를 찾지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const moved = await editor.evaluate(
+    (root, amount) => {
+      const scroller = root.querySelector(
+        '.monaco-scrollable-element',
+      );
+
+      if (scroller instanceof HTMLElement) {
+        scroller.scrollTop += amount;
+        return true;
+      }
+
+      return false;
+    },
+    delta,
+  );
+
+  if (!moved) {
+    throw new Error('YAML 에디터를 스크롤하지 못했습니다');
+  }
+}
+
 export async function fillYamlEditor(
   page: Page,
   yaml: string,

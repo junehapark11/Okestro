@@ -13,6 +13,7 @@ import {
   getNamespace,
   reloadPage,
   runPodTerminalCommand,
+  scrollYamlEditor,
   searchByKeyword,
 } from '../viola-common/utils';
 
@@ -28,7 +29,6 @@ import {
 import {
   editDeploymentReplicas,
   expectRecommendationProvidedTrue,
-  scrollYamlEditor,
   selectDashboardClusterOrScroll,
   selectDashboardNamespace,
 } from '../viola-common/s4-s5';

@@ -1,0 +1,33 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $JOB_NAME
+  namespace: $NAMESPACE
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mariadb-insert
+          image: $IMAGE_REGISTRY/$IMAGE_REPOSITORY:$IMAGE_TAG
+          env:
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: $SECRET_NAME
+                  key: mariadb-root-password
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - |
+              mysql --protocol=TCP -h $MYSQL_HOST -P 3306 -u root <<'SQL'
+              USE bqa_test_db;
+              SHOW DATABASES;
+              SELECT * FROM customers;
+              INSERT INTO customers(name, email)
+              VALUES ('Cindy','cindy@example.com')
+              ON DUPLICATE KEY UPDATE email=VALUES(email);
+              SELECT * FROM customers;
+              SQL

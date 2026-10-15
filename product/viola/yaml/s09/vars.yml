@@ -1,0 +1,18 @@
+# 이름 형식: bqa-s9-$RUN_STAMP-{resource}
+# $RUN_STAMP는 실행 시각이며 한 실행 안에서 같습니다.
+# NAMESPACE, CLUSTER_NAME, WORKER_NODE_NAME, HARBOR_URL, RUN_STAMP는 .env가 우선합니다.
+# IMAGE_REGISTRY는 HARBOR_URL 호스트에서 설정합니다.
+SECRET_NAME: bqa-s9-mariadb-auth-fixed-$RUN_STAMP
+PV_NAME: bqa-s9-mariadb-pv-$RUN_STAMP
+PVC_NAME: bqa-s9-mariadb-pvc-$RUN_STAMP
+JOB_NAME: bqa-s9-mariadb-insert-job-$RUN_STAMP
+HOST_PATH: /tmp/bqa-s9-mariadb-$RUN_STAMP
+STORAGE_SIZE: 10Gi
+DB_ROOT_PASSWORD: Cloud1234
+DB_PASSWORD: Cloud1234
+DB_REPLICATION_PASSWORD: Cloud1234
+IMAGE_REPOSITORY: library/mariadb
+IMAGE_TAG: 11.8.3-debian-12-r0
+MYSQL_HOST: $CATALOG_STATEFULSET_NAME.$NAMESPACE.svc.cluster.local
+CATALOG_STATEFULSET_NAME: bqa-s9-statefulset-mariadb-$RUN_STAMP
+CATALOG_HUB_NAME: bqa-s9-mariadb-$RUN_STAMP

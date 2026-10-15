@@ -3,6 +3,7 @@ import type { TestInfo } from '@playwright/test';
 import { stepsXlsxPath } from './paths';
 import {
   isReportableTcStep,
+  plannedStepsFromSpec,
   writeStepsXlsx,
   type StepResultRow,
 } from './write-steps-xlsx';
@@ -56,6 +57,54 @@ export function recordScenarioStep(
   rowsByTest.set(key, rows);
 }
 
+function withUnrunSteps(
+  testTitle: string,
+  file: string,
+  recorded: StepResultRow[],
+) {
+  const planned = plannedStepsFromSpec(file);
+
+  if (planned.length === 0) {
+    return recorded;
+  }
+
+  const recordedById = new Map(
+    recorded.map(row => [
+      row.tcId.trim().toUpperCase().replace(/_/g, '-'),
+      row,
+    ]),
+  );
+  const used = new Set<string>();
+  const rows: StepResultRow[] = [];
+
+  for (const plan of planned) {
+    const existing = recordedById.get(plan.tcId);
+
+    if (existing) {
+      rows.push(existing);
+      used.add(plan.tcId);
+      continue;
+    }
+
+    rows.push({
+      testTitle,
+      tcId: plan.tcId,
+      tcName: plan.tcName,
+      result: 'N/A',
+    });
+  }
+
+  for (const row of recorded) {
+    const id = row.tcId.trim().toUpperCase().replace(/_/g, '-');
+
+    if (!used.has(id)) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
+}
+
 export async function saveScenarioStepsXlsx(
   testInfo: TestInfo,
 ) {
@@ -63,9 +112,15 @@ export async function saveScenarioStepsXlsx(
     testInfo.file,
     testInfo.title,
   );
-  const rows = rowsByTest.get(key) ?? [];
+  const recorded = rowsByTest.get(key) ?? [];
 
   rowsByTest.delete(key);
+
+  const rows = withUnrunSteps(
+    testInfo.title,
+    testInfo.file,
+    recorded,
+  );
 
   if (rows.length === 0) {
     return;

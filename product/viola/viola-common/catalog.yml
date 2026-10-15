@@ -231,3 +231,21 @@ BackupRestoreHistory:
     - 클러스터 관리
   item: 백업
   radio: 복원 이력
+
+ImageRepository:
+  menu:
+    - 기본 설정
+    - 클러스터 관리
+  item: 이미지 저장소
+
+CatalogHub:
+  menu:
+    - 서비스 카탈로그
+  item: 카탈로그 관리
+  tab: 카탈로그 허브
+
+CatalogDeploy:
+  menu:
+    - 서비스 카탈로그
+  item: 카탈로그 관리
+  tab: 설치 목록

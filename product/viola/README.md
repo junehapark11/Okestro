@@ -29,6 +29,7 @@ product/viola/
 15. waitForTerminalIdle - 터미널 출력이 더 이상 변하지 않을 때까지 대기
 16. runPodTerminalCommand - 파드 터미널에서 명령 실행 (선택: 출력 대기)
 17. scrollPodTerminalToTop - 터미널 스크롤을 맨 위로 올림
+18. scrollYamlEditor - YAML 탭의 에디터를 픽셀 단위로 내림 (기본 680)
 
 [viola-common/s4-s5.ts]
 1. expectHpaScaleStatusTrue - HPA 상태 정보에서 AbleToScale, ScalingActive가 TRUE인지 확인
@@ -37,8 +38,7 @@ product/viola/
 4. getClusterName - `.env`의 CLUSTER_NAME 값을 읽음
 5. selectDashboardClusterOrScroll - 대시보드에서 지정한 탭(기본값: `.env`의 CLUSTER_NAME)이 선택돼 있는지 확인하고, 아니면 선택 / 맞으면 화면을 한 번 내림
 6. openNotification - 사이드바 알림 메뉴를 클릭하고 알림 팝오버가 열릴 때까지 기다림
-7. scrollYamlEditor - YAML 탭의 에디터를 픽셀 단위로 내림 (기본 800)
-8. editDeploymentReplicas - 디플로이먼트 상세에서 수정 후 YAML replicas를 바꾸고 유효성 검사·저장
+7. editDeploymentReplicas - 디플로이먼트 상세에서 수정 후 YAML replicas를 바꾸고 유효성 검사·저장
 
 [s1/s1.ts]
 1. getMinioConfig - MinIO URL/계정/버킷 설정을 읽음

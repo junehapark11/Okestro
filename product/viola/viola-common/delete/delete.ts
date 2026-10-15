@@ -31,6 +31,7 @@ type DeleteScreen = {
   status?: string;
   deleteBy?: 'rowMenu';
   matchBy?: 'text';
+  nameContains?: boolean;
 };
 
 /*
@@ -155,6 +156,7 @@ const deleteScreens: DeleteScreen[] = [
     menu: ['워크플로우', '스토리지'],
     item: '볼륨 관리',
     tab: '퍼시스턴트 볼륨 클레임',
+    nameContains: true,
   },
   {
     menu: ['워크플로우', '스토리지'],
@@ -236,6 +238,7 @@ const s01DeleteScreens: DeleteScreen[] = [
     menu: ['워크플로우', '스토리지'],
     item: '볼륨 관리',
     tab: '퍼시스턴트 볼륨 클레임',
+    nameContains: true,
   },
   {
     menu: ['워크플로우', '스토리지'],
@@ -623,7 +626,11 @@ async function deleteScreenResources(
     await page.waitForTimeout(screen.waitBeforeMs);
   }
 
-  const name = globToRegExp(`${prefix}*`);
+  const name = globToRegExp(
+    screen.nameContains
+      ? `*${prefix}*`
+      : `${prefix}*`,
+  );
   let totalDeleted = 0;
 
   for (let round = 0; round < 15; round += 1) {

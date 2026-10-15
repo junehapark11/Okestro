@@ -7,6 +7,10 @@ import {
   resolve,
 } from 'node:path';
 
+import {
+  storageClassVars,
+} from '../s9_s11';
+
 const yamlRoot = resolve(__dirname, '../../yaml');
 const catalogPath = resolve(__dirname, '../catalog.yml');
 
@@ -20,7 +24,6 @@ const envOverrideKeys = [
   'CONTAINER_NAME',
   'RUN_STAMP',
   'IMAGE_REGISTRY',
-  'STORAGE_CLASS_NAME',
 ];
 
 function harborImage(value: string) {
@@ -382,6 +385,8 @@ function resolvedVars(
         : value;
     }
   }
+
+  Object.assign(vars, storageClassVars(scenario));
 
   if (extra) {
     Object.assign(vars, extra);

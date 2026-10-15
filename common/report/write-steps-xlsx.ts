@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -9,8 +10,14 @@ export type StepResultRow = {
   testTitle: string;
   tcId: string;
   tcName: string;
-  result: 'pass' | 'fail';
+  result: 'pass' | 'fail' | 'N/A';
   error?: string;
+};
+
+export type PlannedStep = {
+  tcId: string;
+  tcName: string;
+  displayId: string;
 };
 
 export function parseStepTitle(
@@ -62,11 +69,80 @@ const failFill: FillPattern = {
   fgColor: { argb: 'FFFFC7CE' },
 };
 
+const naFill: FillPattern = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFD9D9D9' },
+};
+
 const headerFill: FillPattern = {
   type: 'pattern',
   pattern: 'solid',
   fgColor: { argb: 'FF1F4E79' },
 };
+
+/*
+ * spec의 runStep 제목에서 리포트에 넣을 TC 목록을 뽑습니다.
+ * 실행되지 않은 항목을 N/A로 채울 때 사용합니다.
+ */
+export function plannedStepsFromSpec(
+  file: string,
+): PlannedStep[] {
+  let source = '';
+
+  try {
+    source = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+
+  const constants = new Map<string, string>();
+
+  for (const match of source.matchAll(
+    /const\s+([A-Z_][A-Z0-9_]*)\s*=\s*(['"`])([^'"`]+)\2/g,
+  )) {
+    constants.set(match[1], match[3]);
+  }
+
+  const planned: PlannedStep[] = [];
+  const seen = new Set<string>();
+
+  for (const match of source.matchAll(
+    /runStep\(\s*(?:([A-Z_][A-Z0-9_]*)|(['"`])([^'"`]+)\2)/g,
+  )) {
+    const title = match[1]
+      ? constants.get(match[1])
+      : match[3];
+
+    if (!title) {
+      continue;
+    }
+
+    const {
+      tcId,
+      tcName,
+    } = parseStepTitle(title);
+
+    if (!isReportableTcStep(tcId, tcName)) {
+      continue;
+    }
+
+    const normalizedId = tcId.trim().toUpperCase().replace(/_/g, '-');
+
+    if (seen.has(normalizedId)) {
+      continue;
+    }
+
+    seen.add(normalizedId);
+    planned.push({
+      tcId: normalizedId,
+      displayId: tcId.trim(),
+      tcName,
+    });
+  }
+
+  return planned;
+}
 
 export async function writeStepsXlsx(
   filePath: string,
@@ -135,17 +211,26 @@ export async function writeStepsXlsx(
       'result',
     );
 
-    resultCell.fill =
-      row.result === 'pass'
-        ? passFill
-        : failFill;
+    const resultStyle = row.result === 'pass'
+      ? {
+        fill: passFill,
+        color: 'FF006100',
+      }
+      : row.result === 'N/A'
+        ? {
+          fill: naFill,
+          color: 'FF595959',
+        }
+        : {
+          fill: failFill,
+          color: 'FF9C0006',
+        };
+
+    resultCell.fill = resultStyle.fill;
     resultCell.font = {
       bold: true,
       color: {
-        argb:
-          row.result === 'pass'
-            ? 'FF006100'
-            : 'FF9C0006',
+        argb: resultStyle.color,
       },
     };
     added.alignment = {

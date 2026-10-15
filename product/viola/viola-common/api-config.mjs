@@ -21,12 +21,11 @@ import {
 
 const LOGIN_TIMEOUT = 30_000;
 const API_TIMEOUT = 30_000;
-const VIOLA_API_ENV_TOTAL = 5;
+const VIOLA_API_ENV_TOTAL = 4;
 let violaEnvTotal = VIOLA_API_ENV_TOTAL;
 const HARBOR_IMAGE_SUFFIX = '/library/nginx-golden:v1.2';
 const HARBOR_LIST_PATH = '/v1/viola/admin/v1/k8s/image-registry';
 const NAMESPACE_PATH = '/v1/viola/admin/v1/k8s/namespaces';
-const STORAGE_CLASS_PATH = '/v1/viola/admin/v1/k8s/multi-cluster/storage-class';
 const MANUAL_HARBOR_LABEL = '직접 설정';
 const CREATE_NAMESPACE_LABEL = '새로 생성';
 const SELECT_NAMESPACE_LABEL = '기존 목록에서 선택';
@@ -513,174 +512,6 @@ class ViolaResourceClient {
         ? `${worker.name.padEnd(nameWidth)} |   ${worker.role}`
         : worker.name,
     }));
-  }
-
-  async listStorageClasses(cluster) {
-    const payload = await this.#get(
-      STORAGE_CLASS_PATH,
-      this.providerHeaders(cluster),
-    );
-    const classes = asList(payload)
-      .map(item => {
-        const record = asRecord(item);
-        if (!record) return undefined;
-
-        const nested = asRecord(record.value)
-          ?? asRecord(record.data)
-          ?? record;
-        const name = field(nested, ['name'])
-          || field(asRecord(nested.metadata), ['name']);
-        if (!name) return undefined;
-
-        return {
-          id: name,
-          name,
-          provisioner: field(nested, ['provisioner']) || '-',
-          reclaimPolicy: field(nested, ['reclaimPolicy']) || '-',
-          volumeBindingMode: field(nested, ['volumeBindingMode']) || '-',
-        };
-      })
-      .filter(Boolean);
-
-    const unique = uniqueById(classes);
-    if (unique.length === 0) {
-      return [];
-    }
-
-    return unique.sort((left, right) => {
-      const score = item => {
-        const provisioner = item.provisioner.toLowerCase();
-        if (provisioner.includes('nfs.csi') || provisioner.includes('csi.nfs')) {
-          return 300;
-        }
-        if (provisioner.includes('csi')) return 200;
-        if (provisioner.includes('nfs')) return 100;
-        return 0;
-      };
-
-      return score(right) - score(left) || left.name.localeCompare(right.name);
-    });
-  }
-}
-
-function storageClassTableRow(
-  cells,
-  widths,
-) {
-  return `     ${cells
-    .map((cell, index) => String(cell).padEnd(widths[index]))
-    .join('  ')}`;
-}
-
-function printStorageClassGetResult(
-  storageClasses,
-) {
-  // # / Name / Provisioner / Reclaim / Binding
-  const widths = [3, 31, 27, 7, 21];
-  const headers = ['#', 'Name', 'Provisioner', 'Reclaim', 'Binding'];
-  const separators = widths.map(width => '-'.repeat(width));
-
-  stdout.write('\n');
-  stdout.write(
-    `     ${'total'.padEnd(20)} : ${storageClasses.length}\n`,
-  );
-  stdout.write('\n');
-  stdout.write(`${storageClassTableRow(headers, widths)}\n`);
-  stdout.write(`${storageClassTableRow(separators, widths)}\n`);
-
-  storageClasses.forEach((item, index) => {
-    stdout.write(`${storageClassTableRow([
-      String(index + 1),
-      item.name || '-',
-      item.provisioner || '-',
-      item.reclaimPolicy || '-',
-      item.volumeBindingMode || '-',
-    ], widths)}\n`);
-  });
-
-  stdout.write('\n');
-}
-
-async function selectStorageClass(
-  input,
-  storageClasses,
-  {
-    stepIndex,
-    currentValue,
-    displayEnvState,
-    pending,
-    changedKeys,
-  },
-) {
-  const currentText = textValue(currentValue);
-  const currentIndex = storageClasses.findIndex(item => (
-    item.id === currentValue || item.name === currentValue
-  ));
-  const rangeLabel = storageClasses.length === 1
-    ? '1'
-    : `1-${storageClasses.length}`;
-
-  const paint = () => {
-    displayEnvState?.(pending, changedKeys);
-    printEnvPromptGuide('VIOLA', {
-      quitAction: '취소',
-    });
-    printEnvPromptItem({
-      index: stepIndex,
-      total: violaEnvTotal,
-      key: 'STORAGE_CLASS_NAME',
-      value: pending.STORAGE_CLASS_NAME
-        ?? (currentIndex >= 0 ? storageClasses[currentIndex].name : currentValue)
-        ?? '',
-      showHint: false,
-    });
-    printStorageClassGetResult(storageClasses);
-  };
-
-  paint();
-
-  while (true) {
-    const answer = (
-      await input.question(
-        `  사용할 StorageClass 번호 선택 (${rangeLabel}) > `,
-      )
-    ).trim();
-    const command = answer.toLowerCase();
-
-    if (command === 'q') return QUIT;
-    if (command === 'b') return BACK;
-
-    if (answer === '') {
-      if (currentIndex >= 0) {
-        return storageClasses[currentIndex];
-      }
-      if (currentText) {
-        return {
-          id: currentText,
-          name: currentText,
-          kept: true,
-        };
-      }
-    }
-
-    const selected = Number(answer);
-    if (
-      answer !== ''
-      && Number.isInteger(selected)
-      && selected >= 1
-      && selected <= storageClasses.length
-    ) {
-      return storageClasses[selected - 1];
-    }
-
-    stdout.write(
-      `\n${color.red}❌ 목록 ${rangeLabel} 사이 번호를 입력해 주세요.${color.reset}\n`,
-    );
-    stdout.write(
-      `${color.yellow}다시 입력해 주세요.${color.reset}\n`,
-    );
-    await sleep(3000);
-    paint();
   }
 }
 
@@ -1376,81 +1207,19 @@ export async function configureViolaFromApi(
             if (node === BACK) continue harborLoop;
 
             selectedNode = node.name;
-            const nodePending = {
-              ...harborPending,
+
+            const apiValues = {
+              CLUSTER_NAME: cluster.name,
+              NAMESPACE: namespaceName,
+              HARBOR_URL: harborUrl,
               WORKER_NODE_NAME: node.name,
             };
-            const nodeChanged = new Set([
-              ...harborChanged,
-              'WORKER_NODE_NAME',
-            ]);
-            let selectedStorageClass = current.STORAGE_CLASS_NAME;
 
-            while (true) {
-              showStepLoading({
-                displayEnvState,
-                pending: nodePending,
-                changedKeys: nodeChanged,
-                stepIndex: 5,
-                stepLabel: 'STORAGE_CLASS_NAME',
-                envKey: 'STORAGE_CLASS_NAME',
-                message: 'StorageClass 목록 조회 중...',
-              });
-              const storageClasses = await client.listStorageClasses(cluster);
+            if (!onComplete) return apiValues;
 
-              let storageClassName = '';
-              if (storageClasses.length === 0) {
-                displayEnvState?.(nodePending, nodeChanged);
-                printEnvPromptGuide('VIOLA', {
-                  quitAction: '취소',
-                });
-                printEnvPromptItem({
-                  index: 5,
-                  total: violaEnvTotal,
-                  key: 'STORAGE_CLASS_NAME',
-                  value: '',
-                  showHint: false,
-                });
-                stdout.write('\n');
-                stdout.write(
-                  `     ${'total'.padEnd(20)} : 0\n`,
-                );
-                stdout.write('\n');
-                stdout.write(
-                  `\n${color.yellow}⚠️ 확인 가능한 StorageClass list가 없습니다.${color.reset}\n`,
-                );
-                stdout.write(
-                  `${color.dim}   STORAGE_CLASS_NAME은 비운 채 다음 단계로 진행합니다.${color.reset}\n\n`,
-                );
-                await input.question('[Enter] 계속 진행');
-              } else {
-                const storageClass = await selectStorageClass(input, storageClasses, {
-                  stepIndex: 5,
-                  currentValue: selectedStorageClass,
-                  displayEnvState,
-                  pending: nodePending,
-                  changedKeys: nodeChanged,
-                });
-                if (storageClass === QUIT) return QUIT;
-                if (storageClass === BACK) continue nodeLoop;
-                storageClassName = storageClass.name;
-                selectedStorageClass = storageClassName;
-              }
-
-              const apiValues = {
-                CLUSTER_NAME: cluster.name,
-                NAMESPACE: namespaceName,
-                HARBOR_URL: harborUrl,
-                WORKER_NODE_NAME: node.name,
-                STORAGE_CLASS_NAME: storageClassName,
-              };
-
-              if (!onComplete) return apiValues;
-
-              const result = await onComplete(apiValues);
-              if (result === BACK) continue;
-              return result;
-            }
+            const result = await onComplete(apiValues);
+            if (result === BACK) continue;
+            return result;
           }
         }
       }

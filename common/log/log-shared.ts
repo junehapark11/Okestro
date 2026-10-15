@@ -3,6 +3,11 @@ import {
 } from 'node:fs';
 
 import { LINE_WIDTH } from '../utils/ui.mjs';
+import {
+  browserModeLabel,
+  countLogTests,
+  productFromLogDir,
+} from './scenario-log.mjs';
 
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
@@ -123,17 +128,43 @@ export function buildLogFileName(
 export function buildLogHeader(
   scenario: string,
   date = new Date(),
+  meta: {
+    logDir?: string;
+    rootDir?: string;
+    target?: string;
+    product?: string;
+    browser?: string;
+    tests?: number;
+  } = {},
 ) {
   const timestamp = formatLogTimestamp(date);
-
-  return [
+  const product = meta.product
+    || productFromLogDir(meta.logDir ?? '');
+  const browser = meta.browser || browserModeLabel();
+  const tests = meta.tests ?? countLogTests(
+    meta.rootDir || process.cwd(),
+    meta.target ?? '',
+    meta.logDir ?? '',
+  );
+  const lines = [
     LOG_BORDER,
     'New Log Created',
     LOG_BORDER,
+  ];
+
+  if (product) {
+    lines.push(`${product}  /  UI Automation`);
+  }
+
+  lines.push(
     `Timestamp: ${timestamp}`,
     `Scenario: ${scenario}`,
+    `Browser  : ${browser}`,
+    `Tests    : ${tests}`,
     '',
-  ].join('\n');
+  );
+
+  return lines.join('\n');
 }
 
 export function violaScenarioFromTestFile(

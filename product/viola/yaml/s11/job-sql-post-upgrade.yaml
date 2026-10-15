@@ -30,8 +30,7 @@ spec:
 
               SELECT * FROM t1;
 
-              INSERT INTO t1 VALUES (2, "two")
-              ON DUPLICATE KEY UPDATE v="two";
+              INSERT INTO t1 VALUES (2, "two") ON DUPLICATE KEY UPDATE v="two";
 
               SELECT * FROM t1;
               SQL

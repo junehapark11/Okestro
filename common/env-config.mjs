@@ -813,7 +813,7 @@ export function createEnvironmentManager(rootDir) {
             },
             displayEnvState,
             {
-              total: 5 + violaBackupEnvKeys.length,
+              total: 4 + violaBackupEnvKeys.length,
               onComplete: promptBackup,
             },
           );

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type {
   FullConfig,
@@ -12,53 +11,288 @@ import type {
 import {
   isReportableTcStep,
   parseStepTitle,
+  plannedStepsFromSpec,
 } from './write-steps-xlsx';
 
 /* common/utils/ui.mjs 의 LINE_WIDTH 와 동일. .mjs import는 TS 타입 오류가 나서 여기서 맞춤. */
 const LINE_WIDTH = 110;
 
+/* 헤더 ═ 구분선과 같은 길이. TC 사이에는 ─ 를 쓴다. */
+const TC_RULE = '─'.repeat(LINE_WIDTH);
+
+type TcMark = 'PASS' | 'FAIL' | 'N/A';
+
+type TcEntry = {
+  key: string;
+  index: number;
+  total: number;
+  displayId: string;
+  tcName: string;
+};
+
+type DeleteRow = {
+  id: string;
+  displayId: string;
+  tcName: string;
+  outcome: 'PASS' | 'FAIL';
+  durationMs: number;
+  reason?: string;
+};
+
 /**
- * list 리포터가 통과/실패 수를 출력한 뒤에 TC별 결과와 성공률을 남긴다.
- * Viola/Contrabass 공통: runStep(tc_id | tc_name) 기준으로 집계하고,
- * 상세는 실패·Not Run만 보여 주며 전부 PASS면 한 줄만 출력한다.
- * 테스트 수행 중에는 출력하지 않는다.
+ * TC 시작 시 [순서/총개수] tc_id tc_name 과 구분선을 남기고,
+ * TC가 끝나면 PASS / FAIL / N/A 를 남긴다.
+ * Contrabass는 테스트 제목(TC_TITLE), Viola는 runStep 제목을 사용한다.
+ * 끝나지 않은 항목은 N/A 다.
+ * 실행이 끝나면 집계만 한 번 더 남긴다.
  */
 export default class FailureSummaryReporter implements Reporter {
   private suite: Suite | undefined;
 
+  private entries = new Map<string, TcEntry>();
+
+  private opened = new Set<string>();
+
+  private closed = new Set<string>();
+
+  private deleteRows = new Map<string, DeleteRow[]>();
+
+  printsToStdio(): boolean {
+    return true;
+  }
+
   onBegin(_config: FullConfig, suite: Suite): void {
     this.suite = suite;
+    this.entries = collectTcEntries(suite.allTests());
+  }
+
+  onTestBegin(test: TestCase): void {
+    if (isViolaSpec(test.location.file)) {
+      return;
+    }
+
+    const entry = this.entries.get(test.id);
+
+    if (!entry || this.opened.has(entry.key)) {
+      return;
+    }
+
+    writeTcHeading(entry);
+    this.opened.add(entry.key);
+  }
+
+  onStepBegin(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (!isViolaSpec(test.location.file) || !isTcStep(step)) {
+      return;
+    }
+
+    if (isViolaDeleteSpec(test.location.file)) {
+      return;
+    }
+
+    const entry = this.entries.get(stepKey(test, step));
+
+    if (!entry || this.opened.has(entry.key)) {
+      return;
+    }
+
+    writeTcHeading(entry);
+    this.opened.add(entry.key);
+  }
+
+  onStepEnd(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (!isViolaSpec(test.location.file) || !isTcStep(step)) {
+      return;
+    }
+
+    if (isViolaDeleteSpec(test.location.file)) {
+      this.rememberDeleteStep(test, step);
+      return;
+    }
+
+    const entry = this.entries.get(stepKey(test, step));
+
+    if (!entry) {
+      return;
+    }
+
+    const failed = Boolean(step.error);
+    this.finishEntry(
+      entry,
+      failed ? 'FAIL' : 'PASS',
+      step.duration,
+      failed
+        ? failureReason(entry.displayId, {
+          errors: [step.error ?? {}],
+        } as TestResult)
+        : undefined,
+    );
+  }
+
+  onTestEnd(test: TestCase, result: TestResult): void {
+    if (isViolaDeleteSpec(test.location.file)) {
+      this.flushDelete(test);
+      return;
+    }
+
+    if (!isViolaSpec(test.location.file)) {
+      const entry = this.entries.get(test.id);
+
+      if (!entry) {
+        return;
+      }
+
+      const outcome = testOutcome(result);
+      this.finishEntry(
+        entry,
+        outcome,
+        outcome === 'N/A' ? undefined : result.duration,
+        outcome === 'FAIL'
+          ? failureReason(entry.displayId || test.title, result)
+          : undefined,
+      );
+      return;
+    }
+
+    this.flushUnstarted(test, 'FAIL');
+    this.flushUnstarted(test, 'N/A');
   }
 
   onEnd(): void {
     const tests = this.suite?.allTests() ?? [];
     if (tests.length === 0) return;
 
+    this.flushUnstarted(undefined, 'FAIL');
+    this.flushUnstarted(undefined, 'N/A');
+
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
     const failed = rows.filter(row => row.outcome === 'fail');
-    const notRun = rows.filter(row => row.outcome === 'pending');
+    const pending = rows.filter(row => row.outcome === 'pending');
     const finished = passed.length + failed.length;
     const wallClockMs = wallClockDuration(tests);
 
     const border = '═'.repeat(LINE_WIDTH);
-    const detailRows = formatDetail(rows, runTitle(tests), wallClockMs);
     const lines = [
       titledBorder(runTitle(tests)),
       summaryLine('총 Test Case', String(rows.length)),
       '',
       summaryLine('PASS', String(passed.length)),
       summaryLine('FAIL', String(failed.length)),
-      summaryLine('Not Run', String(notRun.length)),
+      summaryLine('N/A', String(pending.length)),
       '',
       summaryLine('TC 성공률', rate(passed.length, finished)),
       summaryLine('실행 완료율', rate(finished, rows.length)),
       summaryLine('총 수행 시간', formatDuration(wallClockMs)),
-      '',
-      ...detailRows,
       border,
     ];
     process.stdout.write(`\n${lines.join('\n')}\n`);
+  }
+
+  private finishEntry(
+    entry: TcEntry,
+    outcome: TcMark,
+    durationMs?: number,
+    reason?: string,
+  ) {
+    if (this.closed.has(entry.key)) {
+      return;
+    }
+
+    if (!this.opened.has(entry.key)) {
+      writeTcHeading(entry);
+      this.opened.add(entry.key);
+    }
+
+    writeTcResult(
+      outcome,
+      durationMs,
+      outcome === 'FAIL' ? reason : undefined,
+    );
+    this.closed.add(entry.key);
+  }
+
+  private rememberDeleteStep(
+    test: TestCase,
+    step: TestStep,
+  ) {
+    const {
+      tcId,
+      tcName,
+    } = parseStepTitle(step.title);
+    const id = normalizeTcId(tcId);
+    const rows = this.deleteRows.get(test.id) ?? [];
+
+    if (rows.some(row => row.id === id)) {
+      return;
+    }
+
+    const failed = Boolean(step.error);
+    rows.push({
+      id,
+      displayId: tcId.trim(),
+      tcName,
+      outcome: failed ? 'FAIL' : 'PASS',
+      durationMs: step.duration,
+      reason: failed
+        ? failureReason(tcId.trim(), {
+          errors: [step.error ?? {}],
+        } as TestResult)
+        : undefined,
+    });
+    this.deleteRows.set(test.id, rows);
+  }
+
+  private flushDelete(
+    test: TestCase,
+  ) {
+    const rows = this.deleteRows.get(test.id) ?? [];
+    const total = rows.length;
+
+    rows.forEach((row, index) => {
+      this.finishEntry(
+        {
+          key: `${test.id}\0${row.id}`,
+          index: index + 1,
+          total,
+          displayId: row.displayId,
+          tcName: row.tcName,
+        },
+        row.outcome,
+        row.durationMs,
+        row.reason,
+      );
+    });
+  }
+
+  /*
+   * 시작만 하고 끝나지 않은 단계는 FAIL,
+   * 계획에 있으나 호출되지 않은 단계는 N/A 로 닫습니다.
+   */
+  private flushUnstarted(
+    test: TestCase | undefined,
+    mark: 'FAIL' | 'N/A',
+  ) {
+    for (const entry of this.entries.values()) {
+      if (test && !entry.key.startsWith(`${test.id}\0`) && entry.key !== test.id) {
+        continue;
+      }
+
+      const started = this.opened.has(entry.key);
+
+      if (mark === 'FAIL' && !(started && !this.closed.has(entry.key))) {
+        continue;
+      }
+
+      if (mark === 'N/A' && started) {
+        continue;
+      }
+
+      this.finishEntry(
+        entry,
+        mark,
+      );
+    }
   }
 }
 
@@ -66,6 +300,158 @@ export default class FailureSummaryReporter implements Reporter {
  * 터미널에서 한글 등은 글자 1개가 폭 2라서,
  * string.length 대신 표시 폭으로 맞춰 구분선 길이를 맞춥니다.
  */
+function collectTcEntries(
+  tests: TestCase[],
+) {
+  const fixed: Array<Omit<TcEntry, 'index' | 'total'>> = [];
+
+  for (const test of tests) {
+    if (isViolaDeleteSpec(test.location.file)) {
+      continue;
+    }
+
+    if (isViolaSpec(test.location.file)) {
+      for (const plan of plannedStepsFromSpec(test.location.file)) {
+        fixed.push({
+          key: `${test.id}\0${plan.tcId}`,
+          displayId: plan.displayId,
+          tcName: plan.tcName,
+        });
+      }
+      continue;
+    }
+
+    const parsed = parseStepTitle(test.title);
+    fixed.push({
+      key: test.id,
+      displayId: parsed.tcId.trim(),
+      tcName: parsed.tcName.trim() || test.title,
+    });
+  }
+
+  const total = fixed.length;
+  const entries = new Map<string, TcEntry>();
+
+  fixed.forEach((item, index) => {
+    entries.set(item.key, {
+      ...item,
+      index: index + 1,
+      total,
+    });
+  });
+
+  return entries;
+}
+
+function stepKey(
+  test: TestCase,
+  step: TestStep,
+) {
+  const {
+    tcId,
+  } = parseStepTitle(step.title);
+
+  return `${test.id}\0${normalizeTcId(tcId)}`;
+}
+
+function isTcStep(
+  step: TestStep,
+) {
+  if (step.category !== 'test.step') {
+    return false;
+  }
+
+  if (step.parent?.category === 'test.step') {
+    return false;
+  }
+
+  const {
+    tcId,
+    tcName,
+  } = parseStepTitle(step.title);
+
+  return isReportableTcStep(tcId, tcName);
+}
+
+function testOutcome(
+  result: TestResult,
+): TcMark {
+  if (result.status === 'skipped') {
+    return 'N/A';
+  }
+
+  if (result.status === 'passed') {
+    return 'PASS';
+  }
+
+  return 'FAIL';
+}
+
+function formatTcHeading(
+  entry: TcEntry,
+) {
+  const width = Math.max(2, String(Math.max(entry.total, 1)).length);
+  const order = String(entry.index).padStart(width, '0');
+  const count = String(entry.total).padStart(width, '0');
+  const id = entry.displayId.trim();
+  const name = entry.tcName.trim();
+  const label = id && name
+    ? `${id}  ${name}`
+    : (id || name);
+
+  return `[${order}/${count}] ${label}`;
+}
+
+function formatTcClock(
+  ms: number,
+) {
+  const seconds = Math.max(0, ms / 1000);
+
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)}s`;
+  }
+
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+
+  return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+}
+
+function formatResultLine(
+  outcome: TcMark,
+  durationMs?: number,
+) {
+  if (durationMs === undefined) {
+    return `  ${outcome}`;
+  }
+
+  return `  ${outcome}  ·  ${formatTcClock(durationMs)}`;
+}
+
+function writeTcHeading(
+  entry: TcEntry,
+) {
+  process.stdout.write(
+    `\n${TC_RULE}\n\n${formatTcHeading(entry)}\n\n`,
+  );
+}
+
+function writeTcResult(
+  outcome: TcMark,
+  durationMs?: number,
+  reason?: string,
+) {
+  const lines = [
+    formatResultLine(outcome, durationMs),
+  ];
+
+  if (outcome === 'FAIL' && reason && reason !== '오류 내용 없음') {
+    lines.push(`  ${reason}`);
+  }
+
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
 function displayWidth(
   text: string,
 ) {
@@ -99,12 +485,6 @@ function titledBorder(
 }
 
 type TestOutcome = 'pass' | 'fail' | 'pending';
-
-type PlannedTc = {
-  tcId: string;
-  tcName: string;
-  title: string;
-};
 
 type TcRow = {
   testTitle: string;
@@ -160,7 +540,7 @@ function buildTcRows(
       continue;
     }
 
-    const planned = plannedRunSteps(test.location.file);
+    const planned = plannedStepsFromSpec(test.location.file);
 
     if (planned.length === 0) {
       /*
@@ -309,75 +689,6 @@ function summarizeWholeTest(
   };
 }
 
-function plannedRunSteps(
-  file: string,
-): PlannedTc[] {
-  let source = '';
-
-  try {
-    source = readFileSync(file, 'utf8');
-  } catch {
-    return [];
-  }
-
-  const constants = new Map<string, string>();
-
-  for (const match of source.matchAll(
-    /const\s+([A-Z_][A-Z0-9_]*)\s*=\s*(['"`])([^'"`]+)\2/g,
-  )) {
-    constants.set(match[1], match[3]);
-  }
-
-  const titles: string[] = [];
-
-  for (const match of source.matchAll(
-    /runStep\(\s*(?:([A-Z_][A-Z0-9_]*)|(['"`])([^'"`]+)\2)/g,
-  )) {
-    const title = match[1]
-      ? constants.get(match[1])
-      : match[3];
-
-    if (title) {
-      titles.push(title);
-    }
-  }
-
-  return titlesToPlanned(titles);
-}
-
-function titlesToPlanned(
-  titles: string[],
-): PlannedTc[] {
-  const planned: PlannedTc[] = [];
-  const seen = new Set<string>();
-
-  for (const title of titles) {
-    const {
-      tcId,
-      tcName,
-    } = parseStepTitle(title);
-
-    if (!isReportableTcStep(tcId, tcName)) {
-      continue;
-    }
-
-    const normalizedId = normalizeTcId(tcId);
-
-    if (seen.has(normalizedId)) {
-      continue;
-    }
-
-    seen.add(normalizedId);
-    planned.push({
-      tcId: normalizedId,
-      tcName,
-      title,
-    });
-  }
-
-  return planned;
-}
-
 function normalizeTcId(
   tcId: string,
 ) {
@@ -489,93 +800,9 @@ function reasonFromError(
   } as TestResult);
 }
 
-/*
- * Viola/Contrabass 공통.
- * 전부 PASS면 한 줄만 남기고,
- * 실패/Not Run이 있으면 PASS는 생략한 채 상세만 붙입니다.
- */
-function formatDetail(
-  rows: TcRow[],
-  allPassLabel: string,
-  allPassDurationMs: number,
-): string[] {
-  const groups = new Map<string, TcRow[]>();
-
-  for (const row of rows) {
-    const list = groups.get(row.testTitle) ?? [];
-    list.push(row);
-    groups.set(row.testTitle, list);
-  }
-
-  const failedRows = rows.filter(row => row.outcome === 'fail');
-  const pendingRows = rows.filter(row => row.outcome === 'pending');
-
-  if (failedRows.length === 0 && pendingRows.length === 0) {
-    if (groups.size === 1) {
-      const [testTitle, group] = [...groups.entries()][0];
-      return [
-        `[PASS] ${testTitle} | ${formatDuration(group[0]?.testDurationMs ?? 0)}`,
-      ];
-    }
-
-    return [
-      `[PASS] ${allPassLabel.replace(/\s*실행 결과$/, '')} | ${formatDuration(allPassDurationMs)}`,
-    ];
-  }
-
-  const lines: string[] = [];
-
-  for (const [testTitle, group] of groups) {
-    const failed = group.filter(row => row.outcome === 'fail');
-    const pending = group.filter(row => row.outcome === 'pending');
-    const durationMs = group[0]?.testDurationMs ?? 0;
-
-    if (failed.length > 0) {
-      if (lines.length > 0) {
-        lines.push('');
-      }
-      lines.push(
-        `[FAIL] ${testTitle} | ${formatDuration(durationMs)}`,
-      );
-      for (const row of failed) {
-        lines.push(
-          `  ${row.tcId} | ${row.reason ?? '오류 내용 없음'}`,
-        );
-      }
-    }
-
-    if (pending.length > 0) {
-      if (lines.length > 0) {
-        lines.push('');
-      }
-      lines.push(`[Not Run] ${testTitle}`);
-      for (const row of pending) {
-        lines.push(
-          row.tcName
-            ? `  ${row.tcId} | ${row.tcName}`
-            : `  ${row.tcId}`,
-        );
-      }
-    }
-  }
-
-  return lines;
-}
-
-const RUN_ACTION_LABELS: Record<string, string> = {
-  create: '생성',
-  delete: '삭제',
-};
-
-function scenarioRunLabel(file: string): string {
-  const scenario = basename(dirname(file));
-  const action = RUN_ACTION_LABELS[basename(dirname(dirname(file)))];
-  return action ? `${scenario} ${action}` : scenario;
-}
-
 function runTitle(tests: TestCase[]): string {
-  const labels = new Set(tests.map(test => scenarioRunLabel(test.location.file)));
-  if (labels.size === 1) return `${[...labels][0]} 실행 결과`;
+  const folders = new Set(tests.map(test => basename(dirname(test.location.file))));
+  if (folders.size === 1) return `${[...folders][0]} 실행 결과`;
   return '테스트 실행 결과';
 }
 
