@@ -453,6 +453,9 @@ export async function configureContrabassFromApi(
         delete selections.volumeType;
         delete selections.storageProtocol;
 
+        await resourceClient.setFirstPage(provider, project);
+        const startScreenNotice = `시작 화면이 ${provider.name} - ${project.name} 으로 변경되었습니다.`;
+
         const images = await resourceClient.listImages(provider, project);
 
         imageLoop: while (true) {
@@ -463,6 +466,7 @@ export async function configureContrabassFromApi(
             displayEnvState,
             selections,
             envValues: env.values,
+            notice: startScreenNotice,
           });
           if (image === QUIT) return QUIT;
           if (image === BACK) {

@@ -11,7 +11,6 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 export async function extendInstanceBootVolume(
@@ -20,7 +19,7 @@ export async function extendInstanceBootVolume(
   testInfo: TestInfo,
 ): Promise<void> {
   const data = {
-    projectName: requireIdsEnv(IDS_KEYS.PROJECT_NAME),
+    projectName: TEST_ENV.projectName,
     volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
     imageName: selectedImageName(),
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
@@ -32,7 +31,6 @@ export async function extendInstanceBootVolume(
   const portName = requireIdsEnv(IDS_KEYS.STATIC_PORT_NAME);
   assertCinderResourcesClean([IDS_KEYS.CINDER_017_VOLUME_NAME, IDS_KEYS.CINDER_017_INSTANCE_NAME]);
   const cinder = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const volumeName = await createTrackedCinderResource(IDS_KEYS.CINDER_017_VOLUME_NAME, 'vol-boot',
@@ -54,7 +52,9 @@ export async function extendInstanceBootVolume(
   }
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+    });
     await runGuestConsoleCommands(consolePage, ['lsblk']);
     await captureStep(consolePage, testInfo, 'INT-CON-017-01-lsblk');
     await page.bringToFront();

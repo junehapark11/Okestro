@@ -12,7 +12,6 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 async function captureAttachedVolumesOnConsole(
@@ -26,7 +25,9 @@ async function captureAttachedVolumesOnConsole(
   }
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+    });
     await runGuestConsoleCommands(consolePage, ['lsblk']);
     await captureStep(consolePage, testInfo, 'INT_CON_039-01-lsblk');
   } finally {
@@ -47,7 +48,6 @@ export async function createMultipleAttachedVolumes(
     IDS_KEYS.CINDER_DATA_VOLUME_2_NAME,
   ]);
   const cinder = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceName = await createTrackedCinderResource(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, 'inst-vol',

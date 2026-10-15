@@ -19,7 +19,6 @@ import {
   openInstanceListByMenu,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 const LOGIN_PROMPT_TIMEOUT_MS = 30_000;
@@ -199,7 +198,6 @@ export async function runDhcpAndStaticWebConsoles(
     );
   }
 
-  await switchProject(page, TEST_ENV.projectName);
   await openInstanceListByMenu(page);
   for (const instanceName of [dhcpName, staticName]) {
     await expect(

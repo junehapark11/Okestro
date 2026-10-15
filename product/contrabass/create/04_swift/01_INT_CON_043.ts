@@ -20,7 +20,6 @@ import {
   runGuestConsoleCommands,
   selectDropdownOption,
   submitCreateForm,
-  switchProject,
 } from '../../utils';
 
 const VOLUME_SIZE_GIB = '10';
@@ -324,7 +323,6 @@ export async function mountAdditionalVolumeOnConsole(
 
   const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await ui.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceName = await createTrackedSwiftResource(IDS_KEYS.SWIFT_INSTANCE_NAME, 'inst-swift',

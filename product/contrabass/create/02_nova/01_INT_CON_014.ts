@@ -5,11 +5,9 @@ import {
   generateResourceName,
   IDS_KEYS,
   requireIdsEnv,
-  TEST_ENV,
 } from '../../support/env';
 import {
   createNovaInstance,
-  switchProject,
 } from '../../utils';
 
 export async function createDhcpNovaInstance(
@@ -17,7 +15,6 @@ export async function createDhcpNovaInstance(
   testInfo: TestInfo,
 ): Promise<void> {
   const instanceName = generateResourceName('vm-dhcp');
-  await switchProject(page, TEST_ENV.projectName);
   const row = await createNovaInstance(page, {
     role: 'DHCP',
     name: instanceName,

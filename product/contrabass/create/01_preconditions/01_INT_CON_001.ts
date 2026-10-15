@@ -7,10 +7,6 @@ import {
 
 import { captureStep } from '../../../../common/utils/actions';
 import {
-  IDS_KEYS,
-  saveIdsEnv,
-} from '../../support/env';
-import {
   assertContrabassResponse,
   CONTRABASS_MENU,
   clickListCreate,
@@ -20,7 +16,6 @@ import {
   openContrabassMenuList,
   openRowAction,
   submitCreateForm,
-  switchProject,
   waitForContrabassListReady,
   waitForCreateSurface,
 } from '../../utils';
@@ -69,8 +64,6 @@ export async function ensureProjectQuotaUnlimited(
     throw new Error(`대상 프로젝트 "${projectName}"를 찾거나 만들지 못했습니다.`);
   }
 
-  saveIdsEnv(IDS_KEYS.PROJECT_NAME, projectName);
-
   const openQuota = async (row: Locator) => {
     await openRowAction(page, row, /쿼터 수정|Edit Quota/);
     await page.waitForURL(url => url.pathname.includes('/quota/') && url.pathname.includes('/edit'), {
@@ -106,5 +99,4 @@ export async function ensureProjectQuotaUnlimited(
   await expect(await numberInputByLabel(page, /^RAM\s*\*?$/, 'RAM를 입력해 주세요.')).toHaveValue('-1');
   await expect(await numberInputByLabel(page, /^볼륨\s*\*?$/, '볼륨을 입력해 주세요.')).toHaveValue('-1');
   await captureStep(page, testInfo, 'INT_CON_001-success');
-  await switchProject(page, projectName);
 }

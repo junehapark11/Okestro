@@ -10,8 +10,8 @@ import {
   requireIdsEnv,
   requireMetadataImageName,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
-import { switchProject } from '../../utils';
 import {
   createOctaviaBackendInstance,
   createThresholdLoadBalancer,
@@ -22,7 +22,7 @@ export async function verifyThresholdAutoscalingLoadBalancer(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
@@ -30,7 +30,6 @@ export async function verifyThresholdAutoscalingLoadBalancer(
   const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
   const imageName = requireMetadataImageName();
 
-  await switchProject(page, projectName);
 
   const instanceName = generateResourceName('scale');
   await createOctaviaBackendInstance(page, {

@@ -7,10 +7,9 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
-import { switchProject } from '../../utils';
 import {
   openInstanceWebConsole,
   readLoadBalancerVip,
@@ -21,7 +20,7 @@ export async function openLb1InstanceWebConsole(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const instanceName = getIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE1_NAME);
   const lbName = getIdsEnv(IDS_KEYS.OCTAVIA_LB_NAME);
   if (!instanceName) {
@@ -35,7 +34,6 @@ export async function openLb1InstanceWebConsole(
     );
   }
 
-  await switchProject(page, projectName);
   // 생성 직후에는 기다리지 않으므로, 웹콘솔에서 VIP로 접속하기 전에 로드밸런서 프로비저닝 ACTIVE를 확인한다.
   await waitLoadBalancerReady(page, lbName, projectName);
   const vip = await readLoadBalancerVip(page, lbName, projectName);

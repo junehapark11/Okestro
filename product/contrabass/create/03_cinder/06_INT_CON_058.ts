@@ -8,7 +8,6 @@ import {
   createTrackedCinderResource,
 } from '../../support/cinder-data';
 import { IDS_KEYS } from '../../support/env';
-import { switchProject } from '../../utils';
 
 export async function restoreVolumeFromSnapshot(page: Page, testInfo: TestInfo): Promise<void> {
   const data = cinderVolumePrerequisites();
@@ -17,7 +16,6 @@ export async function restoreVolumeFromSnapshot(page: Page, testInfo: TestInfo):
     IDS_KEYS.CINDER_058_SOURCE_VOLUME_NAME, IDS_KEYS.CINDER_058_SNAPSHOT_NAME, IDS_KEYS.CINDER_058_RESTORED_VOLUME_NAME,
   ]);
   const cinder = new CinderPage(page);
-  await switchProject(page, data.projectName);
 
   const volumeName = await createTrackedCinderResource(IDS_KEYS.CINDER_058_SOURCE_VOLUME_NAME, 'vol-snap',
     name => cinder.createVolume(data.projectName, {

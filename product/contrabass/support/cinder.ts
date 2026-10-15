@@ -8,6 +8,7 @@ import {
 import {
   assertContrabassResponse,
   captureImageApiHeaders,
+  waitForClickedDelete,
   ContrabassResponseError,
   clickListCreate,
   findTableRow,
@@ -427,15 +428,10 @@ export class CinderPage {
       }
     }
 
-    const deleteResponsePromise = this.page.waitForResponse(response => (
-      response.request().method() === 'DELETE'
-      && /\/v1\/contrabass\/(?:api|admin)\//.test(response.url())
-    ), { timeout: 30_000 }).catch(() => undefined);
-    await modal
+    const response = await waitForClickedDelete(this.page, () => modal
       .getByRole('button', { name: /삭제|Delete|확인|OK/i, exact: true })
       .last()
-      .click();
-    const response = await deleteResponsePromise;
+      .click());
     if (response) await assertContrabassResponse(response, `QoS Specs ${qosName} 삭제`);
     await expect(modal).toBeHidden({ timeout: 30_000 });
 
@@ -739,7 +735,10 @@ export class CinderPage {
       timeout: 30_000,
     });
     if (!response.ok()) {
-      throw new Error(`${apiPath} 목록 요청이 실패했습니다. HTTP ${response.status()}`);
+      throw new ContrabassResponseError(
+        `${apiPath} 목록 요청이 실패했습니다. HTTP ${response.status()}`,
+        response.status(),
+      );
     }
     const payload = await response.json() as Record<string, unknown>;
     if (!isSuccessfulReturnCode(payload.returnCode)) {
@@ -762,12 +761,30 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    const headers = await this.captureListHeaders(uiPath, apiPath);
+    let headers = await this.captureListHeaders(uiPath, apiPath);
+    let authenticationRecoveries = 0;
     let terminalStatus = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const record = (await this.fetchNamedRecords(apiPath, headers))
-        .find(item => item.name === name);
+      let records: Record<string, unknown>[];
+      try {
+        records = await this.fetchNamedRecords(apiPath, headers);
+      } catch (error) {
+        if (!(error instanceof ContrabassResponseError)
+          || error.status !== 401
+          || authenticationRecoveries >= 1) {
+          throw error;
+        }
+        authenticationRecoveries += 1;
+        console.warn(
+          `[Auth] ${name} 상태 확인 중 인증이 만료되어 세션과 API 헤더를 갱신합니다.`,
+        );
+        const { openStoredContrabassSession } = await import('./auth.js');
+        await openStoredContrabassSession(this.page);
+        headers = await this.captureListHeaders(uiPath, apiPath);
+        return false;
+      }
+      const record = records.find(item => item.name === name);
       if (!record) return false;
       const status = String(record.status ?? '');
       if (terminal(status)) {

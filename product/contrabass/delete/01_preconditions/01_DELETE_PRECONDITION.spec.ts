@@ -1,20 +1,18 @@
 import type { Page } from '@playwright/test';
 
-import { test, expect } from '../../fixtures';
+import { test } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
-import { getIdsEnv, removeIdsEnv, requireIdsEnv, IDS_KEYS } from '../../support/env';
+import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
+import { getIdsEnv, removeIdsEnv, IDS_KEYS } from '../../support/env';
 import {
   deleteDetailTabResource,
   deleteListResource,
   detachRouterNonHaInterfaces,
   removeRouterStaticRoute,
-  switchProject,
   type DeleteResourceOptions,
 } from '../../utils';
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
-
-const TC_TITLE = 'INT_CON_057 | 사전조건 생성 자원 UI 삭제 및 프로젝트 보존';
 
 const CLEANUP_KEYS: IdKey[] = [
   IDS_KEYS.VOLUME_GROUP_NAME,
@@ -44,21 +42,17 @@ function removeKeys(keys: readonly IdKey[]): void {
   keys.forEach(removeIdsEnv);
 }
 
-async function deletePreconditionResources(page: Page): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-  if (!CLEANUP_KEYS.some(key => getIdsEnv(key))) {
-    throw new Error('삭제할 사전조건 자원 이름이 ids.env에 없습니다. 생성 시나리오를 먼저 실행하세요.');
-  }
-
-  await switchProject(page, projectName);
-  const failures: string[] = [];
-  const cleanup = async (label: string, operation: () => Promise<void>): Promise<boolean> => {
+function deletionTracker(page: Page) {
+  const failures: DeleteFailure[] = [];
+  const cleanup = async (name: string, operation: () => Promise<void>): Promise<boolean> => {
     try {
       await operation();
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      failures.push(`${label}: ${message}`);
+      failures.push({
+        name,
+        detail: error instanceof Error ? error.message : String(error),
+      });
       return false;
     }
   };
@@ -70,9 +64,14 @@ async function deletePreconditionResources(page: Page): Promise<void> {
     options: DeleteResourceOptions = {},
   ): Promise<boolean> => {
     if (!name) return true;
-    return cleanup(`${label} "${name}"`, async () => {
-      await deleteListResource(page, path, name, options);
-      removeKeys(keys);
+    return cleanup(name, async () => {
+      try {
+        await deleteListResource(page, path, name, options);
+        removeKeys(keys);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`${label} "${name}": ${message}`);
+      }
     });
   };
   const cleanupDetail = async (
@@ -84,117 +83,134 @@ async function deletePreconditionResources(page: Page): Promise<void> {
     keys: readonly IdKey[],
   ): Promise<boolean> => {
     if (!parentName || !name) return true;
-    return cleanup(`${label} "${name}"`, async () => {
-      await deleteDetailTabResource(page, path, parentName, tabName, name);
-      removeKeys(keys);
+    return cleanup(name, async () => {
+      try {
+        await deleteDetailTabResource(page, path, parentName, tabName, name);
+        removeKeys(keys);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`${label} "${name}": ${message}`);
+      }
     });
   };
-  const skipForDependency = async (label: string, dependency: string): Promise<void> => {
-    const message = `${dependency} 삭제 실패로 ${label} 삭제를 건너뜁니다.`;
-    failures.push(`${label}: ${message}`);
+  const skipForDependency = (name: string, dependency: string): void => {
+    failures.push({
+      name,
+      detail: `${dependency} 삭제 실패로 삭제를 건너뜁니다.`,
+    });
   };
+  const finish = (): void => {
+    if (failures.length) throw deleteFailuresError(failures);
+  };
+  return { cleanup, cleanupList, cleanupDetail, skipForDependency, finish };
+}
 
-  // 1. 정적 경로를 먼저 제거해야 라우터 인터페이스를 지울 수 있다.
+/** INT_CON_032. 정적 경로, 비HA IP 대역, 라우터 순으로 지운다. */
+async function deleteRouterResources(page: Page): Promise<boolean> {
   const routerName = getIdsEnv(IDS_KEYS.ROUTER_NAME);
-  const staticSubnetName = getIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME) ?? getIdsEnv(IDS_KEYS.SUBNET_NAME);
-  let staticRouteDeleted = true;
-  if (routerName) {
-    staticRouteDeleted = await cleanup(`라우터 "${routerName}" 정적 경로`, async () => {
-      await removeRouterStaticRoute(page, routerName);
-    });
+  if (!routerName) return true;
+  const { cleanup, cleanupList, skipForDependency, finish } = deletionTracker(page);
+  const staticRouteDeleted = await cleanup(routerName, async () => {
+    await removeRouterStaticRoute(page, routerName);
+  });
+  let routerInterfacesDeleted = false;
+  if (staticRouteDeleted) {
+    routerInterfacesDeleted = await cleanup(routerName, () => detachRouterNonHaInterfaces(page, routerName));
+  } else {
+    skipForDependency(routerName, '정적 경로');
   }
-
-  // 2. 라우터 IP 대역에서 HA 서브넷을 제외한 포트만 해제한다.
-  let routerInterfacesDeleted = !routerName;
-  if (routerName && staticRouteDeleted) {
-    routerInterfacesDeleted = await cleanup(`라우터 "${routerName}" 비HA IP 대역 해제`, () => (
-      detachRouterNonHaInterfaces(page, routerName)
-    ));
-  } else if (routerName) {
-    await skipForDependency(`라우터 "${routerName}" IP 대역`, '정적 경로');
-  }
-
-  // 3. 라우터 삭제
-  let routerDeleted = !routerName;
   if (routerInterfacesDeleted) {
-    routerDeleted = await cleanupList(
-      '라우터',
-      '/contrabass/network/router',
-      routerName,
-      [IDS_KEYS.ROUTER_NAME],
-    );
-  } else if (routerName) {
-    await skipForDependency(`라우터 "${routerName}"`, '라우터 IP 대역');
+    await cleanupList('라우터', '/contrabass/network/router', routerName, [IDS_KEYS.ROUTER_NAME]);
+  } else {
+    skipForDependency(routerName, '라우터 IP 대역');
   }
-  if (routerName && !routerDeleted) {
-    throw new Error(
-      `라우터 "${routerName}" 삭제에 실패했습니다. 이후 단계는 실행하지 않습니다.\n- ${failures.join('\n- ')}`,
-    );
-  }
-  // 4~5. STATIC 세그먼트 포트 제거 후 세그먼트 삭제
+  finish();
+  return !getIdsEnv(IDS_KEYS.ROUTER_NAME);
+}
+
+/** INT_CON_006. 라우터가 남아 있으면 세그먼트 삭제를 시도하지 않는다. */
+async function deleteNetworkResources(page: Page, routerDeleted: boolean): Promise<void> {
+  const { cleanupList, cleanupDetail, skipForDependency, finish } = deletionTracker(page);
+  const staticSubnetName = getIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME) ?? getIdsEnv(IDS_KEYS.SUBNET_NAME);
   const staticNetworkName = getIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME) ?? getIdsEnv(IDS_KEYS.SEGMENT_NAME);
   const dhcpNetworkName = getIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
-  if (routerDeleted) {
-    const staticPortDeleted = await cleanupDetail('STATIC 세그먼트 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.STATIC_PORT_NAME), [IDS_KEYS.STATIC_PORT_NAME]);
-    const additionalPortDeleted = await cleanupDetail('STATIC 세그먼트 추가 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.ADDITIONAL_PORT_NAME), [IDS_KEYS.ADDITIONAL_PORT_NAME]);
-    let staticSubnetDeleted = false;
-    if (staticPortDeleted && additionalPortDeleted) {
-      staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR]);
-    } else if (staticSubnetName) {
-      await skipForDependency(`STATIC 세그먼트 서브넷 "${staticSubnetName}"`, 'STATIC 세그먼트 포트');
-    }
-    if (staticPortDeleted && additionalPortDeleted && staticSubnetDeleted) {
-      await cleanupList('STATIC 세그먼트', '/contrabass/network/network', staticNetworkName, [IDS_KEYS.STATIC_NETWORK_NAME, IDS_KEYS.SEGMENT_NAME]);
-    } else if (staticNetworkName) {
-      await skipForDependency(`STATIC 세그먼트 "${staticNetworkName}"`, 'STATIC 세그먼트 하위 자원');
-    }
-
-    // 6. DHCP 세그먼트 삭제
-    const dhcpSubnetDeleted = await cleanupDetail('DHCP 세그먼트 서브넷', '/contrabass/network/network', dhcpNetworkName, /서브넷|Subnet/, getIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME), [IDS_KEYS.DHCP_SUBNET_NAME]);
-    if (dhcpSubnetDeleted) {
-      await cleanupList('DHCP 세그먼트', '/contrabass/network/network', dhcpNetworkName, [IDS_KEYS.DHCP_NETWORK_NAME]);
-    } else if (dhcpNetworkName) {
-      await skipForDependency(`DHCP 세그먼트 "${dhcpNetworkName}"`, 'DHCP 세그먼트 서브넷');
-    }
-  } else {
-    if (staticNetworkName) {
-      await skipForDependency(`STATIC 세그먼트 "${staticNetworkName}"`, '라우터');
-    }
-    if (dhcpNetworkName) {
-      await skipForDependency(`DHCP 세그먼트 "${dhcpNetworkName}"`, '라우터');
-    }
+  if (!routerDeleted) {
+    if (staticNetworkName) skipForDependency(staticNetworkName, '라우터');
+    if (dhcpNetworkName) skipForDependency(dhcpNetworkName, '라우터');
+    finish();
+    return;
   }
+  const staticPortDeleted = await cleanupDetail('STATIC 세그먼트 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.STATIC_PORT_NAME), [IDS_KEYS.STATIC_PORT_NAME]);
+  const additionalPortDeleted = await cleanupDetail('STATIC 세그먼트 추가 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.ADDITIONAL_PORT_NAME), [IDS_KEYS.ADDITIONAL_PORT_NAME]);
+  let staticSubnetDeleted = false;
+  if (staticPortDeleted && additionalPortDeleted) {
+    staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR]);
+  } else if (staticSubnetName) {
+    skipForDependency(staticSubnetName, 'STATIC 세그먼트 포트');
+  }
+  if (staticPortDeleted && additionalPortDeleted && staticSubnetDeleted) {
+    await cleanupList('STATIC 세그먼트', '/contrabass/network/network', staticNetworkName, [IDS_KEYS.STATIC_NETWORK_NAME, IDS_KEYS.SEGMENT_NAME]);
+  } else if (staticNetworkName) {
+    skipForDependency(staticNetworkName, 'STATIC 세그먼트 하위 자원');
+  }
+  const dhcpSubnetDeleted = await cleanupDetail('DHCP 세그먼트 서브넷', '/contrabass/network/network', dhcpNetworkName, /서브넷|Subnet/, getIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME), [IDS_KEYS.DHCP_SUBNET_NAME]);
+  if (dhcpSubnetDeleted) {
+    await cleanupList('DHCP 세그먼트', '/contrabass/network/network', dhcpNetworkName, [IDS_KEYS.DHCP_NETWORK_NAME]);
+  } else if (dhcpNetworkName) {
+    skipForDependency(dhcpNetworkName, 'DHCP 세그먼트 서브넷');
+  }
+  finish();
+}
 
-  // 7~8. ids.env에 기록된 볼륨 그룹을 UI로 삭제한 후 그룹 타입 삭제
+/** INT_CON_037. 볼륨 그룹을 지운 뒤에 그룹 타입을 지운다. */
+async function deleteVolumeGroupResources(page: Page): Promise<void> {
+  const { cleanupList, skipForDependency, finish } = deletionTracker(page);
   const volumeGroupTypeName = getIdsEnv(IDS_KEYS.VOLUME_GROUP_TYPE_NAME);
-  const trackedVolumeGroupName = getIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME);
   const volumeGroupDeleted = await cleanupList(
     '볼륨 그룹',
     '/contrabass/storage/volume-group',
-    trackedVolumeGroupName,
+    getIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME),
     [IDS_KEYS.VOLUME_GROUP_NAME],
     {
       confirmationCheckbox: /볼륨 그룹에 포함된 모든 볼륨.*함께 삭제|Delete all volumes.*volume group/i,
+      absenceApiPath: '/v1/contrabass/admin/block-storage/volume-groups',
     },
   );
   if (volumeGroupDeleted) {
     await cleanupList('볼륨 그룹 타입', '/contrabass/initialization/volume-group-type', volumeGroupTypeName, [IDS_KEYS.VOLUME_GROUP_TYPE_NAME]);
   } else if (volumeGroupTypeName) {
-    await skipForDependency(`볼륨 그룹 타입 "${volumeGroupTypeName}"`, '볼륨 그룹');
+    skipForDependency(volumeGroupTypeName, '볼륨 그룹');
   }
+  finish();
+}
 
-  // 9. 볼륨 타입 삭제
+async function deleteVolumeTypeResources(page: Page): Promise<void> {
+  const { cleanupList, finish } = deletionTracker(page);
   const volumeTypeName = getIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME) ?? getIdsEnv(IDS_KEYS.QA_VOLUME_TYPE_NAME);
   await cleanupList('볼륨 타입', '/contrabass/storage/volume-type', volumeTypeName, [IDS_KEYS.VOLUME_TYPE_NAME, IDS_KEYS.QA_VOLUME_TYPE_NAME]);
+  finish();
+}
 
-  // 10. 보안 그룹 삭제
+async function deleteSecurityGroupResources(page: Page): Promise<void> {
+  const { cleanupList, finish } = deletionTracker(page);
   await cleanupList('보안 그룹', '/contrabass/network/security-group', getIdsEnv(IDS_KEYS.SG_NAME), [IDS_KEYS.SG_NAME]);
+  finish();
+}
 
-  // 11. 키페어 삭제
+async function deleteKeypairResources(page: Page): Promise<void> {
+  const { cleanupList, finish } = deletionTracker(page);
   await cleanupList('키페어', '/contrabass/initialization/key-pair', getIdsEnv(IDS_KEYS.KEYPAIR_NAME), [IDS_KEYS.KEYPAIR_NAME]);
-  await cleanupList('불러온 키페어', '/contrabass/initialization/key-pair', getIdsEnv(IDS_KEYS.IMPORTED_KEYPAIR_NAME), [IDS_KEYS.IMPORTED_KEYPAIR_NAME]);
+  finish();
+}
 
-  // 12. 인스턴스 유형 삭제
+async function deleteImportedKeypairResources(page: Page): Promise<void> {
+  const { cleanupList, finish } = deletionTracker(page);
+  await cleanupList('불러온 키페어', '/contrabass/initialization/key-pair', getIdsEnv(IDS_KEYS.IMPORTED_KEYPAIR_NAME), [IDS_KEYS.IMPORTED_KEYPAIR_NAME]);
+  finish();
+}
+
+async function deleteFlavorResources(page: Page): Promise<void> {
+  const { cleanupList, finish } = deletionTracker(page);
   const flavorKeys = [IDS_KEYS.FLAVOR_NAME, IDS_KEYS.MIG_FLAVOR_NAME, IDS_KEYS.RESIZE_FLAVOR_NAME, IDS_KEYS.NONSTOP_FLAVOR_NAME] as const;
   const flavors = new Map<string, IdKey[]>();
   for (const key of flavorKeys) {
@@ -204,21 +220,40 @@ async function deletePreconditionResources(page: Page): Promise<void> {
   for (const [name, keys] of flavors) {
     await cleanupList('인스턴스 유형', '/contrabass/initialization/flavor', name, keys);
   }
-
-  expect(getIdsEnv(IDS_KEYS.PROJECT_NAME)).toBe(projectName);
-  if (failures.length) {
-    throw new Error(`사전조건 UI 삭제 ${failures.length}건이 실패했습니다. 실패한 자원 키는 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`);
-  }
+  finish();
 }
 
 test.describe('사전조건 생성 자원 UI 삭제', () => {
-  test(TC_TITLE, async ({ page }) => {
+  test('사전조건 생성 자원 UI 삭제 및 프로젝트 보존', async ({ page }) => {
     test.setTimeout(30 * 60_000);
-    await runStep(
-      TC_TITLE,
-      async () => {
-        await deletePreconditionResources(page);
-      },
-    );
+    if (!CLEANUP_KEYS.some(key => getIdsEnv(key))) {
+      throw new Error('삭제할 사전조건 자원 이름이 ids.env에 없습니다. 생성 시나리오를 먼저 실행하세요.');
+    }
+
+    let routerDeleted = !getIdsEnv(IDS_KEYS.ROUTER_NAME);
+    await runStep('INT_CON_032 | 라우터 삭제', async () => {
+      routerDeleted = await deleteRouterResources(page);
+    });
+    await runStep('INT_CON_006 | DHCP/STATIC 세그먼트 삭제', async () => {
+      await deleteNetworkResources(page, routerDeleted);
+    });
+    await runStep('INT_CON_037 | 볼륨 그룹 삭제', async () => {
+      await deleteVolumeGroupResources(page);
+    });
+    await runStep('INT_CON_007 | 볼륨 타입 삭제', async () => {
+      await deleteVolumeTypeResources(page);
+    });
+    await runStep('INT_CON_013 | 보안 그룹 삭제', async () => {
+      await deleteSecurityGroupResources(page);
+    });
+    await runStep('INT_CON_011 | 키페어 삭제', async () => {
+      await deleteKeypairResources(page);
+    });
+    await runStep('INT_CON_012 | 불러온 키페어 삭제', async () => {
+      await deleteImportedKeypairResources(page);
+    });
+    await runStep('INT_CON_005 | 인스턴스 유형 삭제', async () => {
+      await deleteFlavorResources(page);
+    });
   });
 });

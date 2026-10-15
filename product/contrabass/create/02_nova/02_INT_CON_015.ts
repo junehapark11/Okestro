@@ -6,11 +6,9 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
-  TEST_ENV,
 } from '../../support/env';
 import {
   createNovaInstance,
-  switchProject,
 } from '../../utils';
 
 function hostInCidr(cidr: string, host: number): string {
@@ -27,7 +25,6 @@ export async function createManualIpNovaInstance(
 ): Promise<void> {
   const instanceName = generateResourceName('vm-static');
   const fixedIp = hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), 20);
-  await switchProject(page, TEST_ENV.projectName);
   const row = await createNovaInstance(page, {
     role: 'STATIC',
     name: instanceName,

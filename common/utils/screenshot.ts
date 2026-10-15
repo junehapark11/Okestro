@@ -2,6 +2,7 @@ import type {
   Locator,
   Page,
   TestInfo,
+  Video,
 } from '@playwright/test';
 
 import { mkdir } from 'node:fs/promises';
@@ -46,7 +47,30 @@ function screenshotOutputPath(
   );
 }
 
-export async function saveScenarioVideo(
+const pendingScenarioVideos: Promise<void>[] = [];
+
+async function persistScenarioVideo(
+  video: Video,
+  testFile: string,
+) {
+  const videoPath = reportArtifactPath(
+    testFile,
+    'video.webm',
+  );
+
+  await mkdir(dirname(videoPath), {
+    recursive: true,
+  });
+  await video.saveAs(videoPath);
+  await video.delete();
+  console.log(`\n영상 저장: ${videoPath}\n`);
+}
+
+/*
+ * 페이지를 닫지 않는다. saveAs는 페이지가 닫힌 뒤에 파일을 확정하므로
+ * 저장은 큐에 넣고, 워커가 끝날 때 flushScenarioVideos가 기다린다.
+ */
+export function saveScenarioVideo(
   page: Page,
   testFile: string,
 ) {
@@ -56,23 +80,18 @@ export async function saveScenarioVideo(
     return;
   }
 
-  const videoPath = reportArtifactPath(
-    testFile,
-    'video.webm',
+  pendingScenarioVideos.push(
+    persistScenarioVideo(video, testFile).catch(error => {
+      console.error('[영상] 저장 실패:', error);
+    }),
   );
+}
 
-  await mkdir(dirname(videoPath), {
-    recursive: true,
-  });
-
-  if (!page.isClosed()) {
-    await page.close();
+export async function flushScenarioVideos() {
+  while (pendingScenarioVideos.length > 0) {
+    const batch = pendingScenarioVideos.splice(0);
+    await Promise.all(batch);
   }
-
-  await video.saveAs(videoPath);
-  await video.delete();
-
-  console.log(`\n영상 저장: ${videoPath}\n`);
 }
 
 export async function takeScreenshot(

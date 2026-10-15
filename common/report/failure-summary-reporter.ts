@@ -20,7 +20,7 @@ const LINE_WIDTH = 110;
 /**
  * list 리포터가 통과/실패 수를 출력한 뒤에 TC별 결과와 성공률을 남긴다.
  * Viola/Contrabass 공통: runStep(tc_id | tc_name) 기준으로 집계하고,
- * 상세는 실패·미실행만 보여 주며 전부 PASS면 한 줄만 출력한다.
+ * 상세는 실패·Not Run만 보여 주며 전부 PASS면 한 줄만 출력한다.
  * 테스트 수행 중에는 출력하지 않는다.
  */
 export default class FailureSummaryReporter implements Reporter {
@@ -37,6 +37,7 @@ export default class FailureSummaryReporter implements Reporter {
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
     const failed = rows.filter(row => row.outcome === 'fail');
+    const notRun = rows.filter(row => row.outcome === 'pending');
     const finished = passed.length + failed.length;
     const wallClockMs = wallClockDuration(tests);
 
@@ -48,6 +49,7 @@ export default class FailureSummaryReporter implements Reporter {
       '',
       summaryLine('PASS', String(passed.length)),
       summaryLine('FAIL', String(failed.length)),
+      summaryLine('Not Run', String(notRun.length)),
       '',
       summaryLine('TC 성공률', rate(passed.length, finished)),
       summaryLine('실행 완료율', rate(finished, rows.length)),
@@ -490,7 +492,7 @@ function reasonFromError(
 /*
  * Viola/Contrabass 공통.
  * 전부 PASS면 한 줄만 남기고,
- * 실패/미실행이 있으면 PASS는 생략한 채 상세만 붙입니다.
+ * 실패/Not Run이 있으면 PASS는 생략한 채 상세만 붙입니다.
  */
 function formatDetail(
   rows: TcRow[],
@@ -546,7 +548,7 @@ function formatDetail(
       if (lines.length > 0) {
         lines.push('');
       }
-      lines.push(`[미실행] ${testTitle}`);
+      lines.push(`[Not Run] ${testTitle}`);
       for (const row of pending) {
         lines.push(
           row.tcName
@@ -560,9 +562,20 @@ function formatDetail(
   return lines;
 }
 
+const RUN_ACTION_LABELS: Record<string, string> = {
+  create: '생성',
+  delete: '삭제',
+};
+
+function scenarioRunLabel(file: string): string {
+  const scenario = basename(dirname(file));
+  const action = RUN_ACTION_LABELS[basename(dirname(dirname(file)))];
+  return action ? `${scenario} ${action}` : scenario;
+}
+
 function runTitle(tests: TestCase[]): string {
-  const folders = new Set(tests.map(test => basename(dirname(test.location.file))));
-  if (folders.size === 1) return `${[...folders][0]} 실행 결과`;
+  const labels = new Set(tests.map(test => scenarioRunLabel(test.location.file)));
+  if (labels.size === 1) return `${[...labels][0]} 실행 결과`;
   return '테스트 실행 결과';
 }
 

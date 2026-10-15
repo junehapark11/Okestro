@@ -4,14 +4,12 @@ import {
   getIdsEnv,
   IDS_KEYS,
   removeIdsEnv,
-  requireIdsEnv,
 } from '../../support/env';
 import {
   CONTRABASS_MENU,
   deleteListResource,
   openContrabassMenuList,
   optionalRow,
-  switchProject,
 } from '../../utils';
 import type { Page } from '@playwright/test';
 
@@ -38,8 +36,6 @@ const TC_TITLE = 'INT_CON_057 | Octavia 로드밸런서 및 백엔드 인스턴�
 test(TC_TITLE, async ({ page }) => {
   test.setTimeout(30 * 60_000);
   await runStep(TC_TITLE, async () => {
-    const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-    await switchProject(page, projectName);
 
     const instancePath = CONTRABASS_MENU.instance.pathPrefix;
     const lbPath = CONTRABASS_MENU.loadBalancer.pathPrefix;

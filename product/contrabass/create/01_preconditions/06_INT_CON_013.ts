@@ -12,8 +12,8 @@ import {
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   clickListCreate,
@@ -23,7 +23,6 @@ import {
   pageCreateSurface,
   selectByLabel,
   submitCreateForm,
-  switchProject,
   waitForContrabassListReady,
   waitForContrabassReady,
   waitForCreateSurface,
@@ -55,9 +54,8 @@ export async function createSecurityGroupWithIngress(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const targetProject = TEST_ENV.projectName;
   const targetSgName = generateResourceName('sg');
-  await switchProject(page, targetProject);
   await openMenuGroup(page, 'VPC');
   await clickMenuItem(page, '보안 그룹');
   await waitForContrabassReady(page, targetProject);

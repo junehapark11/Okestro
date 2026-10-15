@@ -10,8 +10,8 @@ import {
   requireIdsEnv,
   requireMetadataImageName,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
-import { switchProject } from '../../utils';
 import {
   createOctaviaBackendInstance,
   createRoundRobinLoadBalancer,
@@ -22,7 +22,7 @@ export async function verifyRoundRobinLoadBalancer(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
@@ -30,7 +30,6 @@ export async function verifyRoundRobinLoadBalancer(
   const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
   const imageName = requireMetadataImageName();
 
-  await switchProject(page, projectName);
 
   const instance1 = generateResourceName('lb1');
   const instance2 = generateResourceName('lb2');

@@ -10,6 +10,7 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   CONTRABASS_MENU,
@@ -20,7 +21,6 @@ import {
   openRowAction,
   selectByLabel,
   submitCreateForm,
-  switchProject,
   waitForCreateSurface,
   waitForListRowStatus,
 } from '../../utils';
@@ -68,9 +68,8 @@ export async function createVolumeGroupResources(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const targetProject = TEST_ENV.projectName;
   const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
-  await switchProject(page, targetProject);
   await assignAdminRoleToAllUsers(page, targetProject);
 
   const targetVgtName = generateResourceName('vgt');

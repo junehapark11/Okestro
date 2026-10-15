@@ -7,9 +7,8 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
   IDS_KEYS,
-  requireIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
-import { switchProject } from '../../utils';
 import {
   openInstanceWebConsole,
   waitLoadBalancerReady,
@@ -19,7 +18,7 @@ export async function openScaleInstanceWebConsole(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const instanceName = getIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME);
   if (!instanceName) {
     throw new Error(
@@ -27,7 +26,6 @@ export async function openScaleInstanceWebConsole(
     );
   }
 
-  await switchProject(page, projectName);
   // 생성 직후에는 기다리지 않으므로, 웹콘솔 진입 전에 임계치 로드밸런서(lbt) 프로비저닝 ACTIVE를 확인한다.
   const thresholdLbName = getIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME);
   if (thresholdLbName) {

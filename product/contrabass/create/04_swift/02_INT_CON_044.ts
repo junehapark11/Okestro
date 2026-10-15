@@ -20,7 +20,6 @@ import {
   runGuestConsoleCommands,
   selectDropdownOption,
   submitCreateForm,
-  switchProject,
   waitForCreateSurface,
 } from '../../utils';
 
@@ -398,7 +397,6 @@ export async function createIncrementalVolumeBackup(
 
   const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await ui.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceName = await createTrackedResource(IDS_KEYS.SWIFT_INCR_INSTANCE_NAME, 'inst-incr',

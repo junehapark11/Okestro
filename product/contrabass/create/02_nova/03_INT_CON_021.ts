@@ -21,7 +21,6 @@ import {
   openInstanceWebConsole,
   openRowAction,
   runGuestConsoleCommands,
-  switchProject,
   waitForCreateSurface,
   waitForInstanceFlavor,
   waitForInstanceStatus,
@@ -150,7 +149,6 @@ export async function verifyNonstopInstance(
   }
 
   const instanceName = generateResourceName('vm-nonstop');
-  await switchProject(page, TEST_ENV.projectName);
   let row = await createNovaInstance(page, {
     role: 'NONSTOP',
     name: instanceName,

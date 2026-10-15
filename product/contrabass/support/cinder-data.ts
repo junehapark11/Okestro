@@ -1,4 +1,5 @@
-import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, selectedImageName } from './env';
+import { deleteFailuresError, type DeleteFailure } from './delete-failure';
+import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, selectedImageName, TEST_ENV } from './env';
 const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;
 
 export function assertValidCinderResourceName(name: string): void {
@@ -23,7 +24,7 @@ export const CINDER_SETTINGS = {
 
 export function cinderVolumePrerequisites() {
   return {
-    projectName: requireIdsEnv(IDS_KEYS.PROJECT_NAME),
+    projectName: TEST_ENV.projectName,
     // 041보다 앞선 TC·공통 경로는 preconditions 볼륨 타입을 사용한다.
     volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
   };
@@ -71,7 +72,7 @@ export async function cleanupTrackedCinderResources<Target extends TrackedCinder
   targets: readonly Target[],
   remove: (target: Target, name: string) => Promise<void>,
 ): Promise<void> {
-  const failures: string[] = [];
+  const failures: DeleteFailure[] = [];
   for (const target of targets) {
     const name = getIdsEnv(target.key);
     if (!name) continue;
@@ -83,12 +84,13 @@ export async function cleanupTrackedCinderResources<Target extends TrackedCinder
       await remove(target, name);
       removeIdsEnv(target.key);
     } catch (error) {
-      failures.push(`${target.key}: ${error instanceof Error ? error.message : String(error)}`);
+      failures.push({
+        name,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   }
   if (failures.length > 0) {
-    throw new Error(
-      `Cinder 삭제 ${failures.length}건 실패. 실패한 자원은 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`,
-    );
+    throw deleteFailuresError(failures);
   }
 }

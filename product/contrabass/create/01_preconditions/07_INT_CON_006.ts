@@ -14,7 +14,6 @@ import {
   createInternalNetwork,
   createNetworkPort,
   createSubnet,
-  switchProject,
 } from '../../utils';
 
 function hostInCidr(cidr: string, host: number): string {
@@ -28,9 +27,6 @@ export async function createDhcpStaticNetworks(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-  await switchProject(page, targetProject);
-
   const dhcpNetworkName = generateResourceName('net-dhcp');
   const dhcpSubnetName = generateResourceName('snet-dhcp');
   await createInternalNetwork(page, dhcpNetworkName);

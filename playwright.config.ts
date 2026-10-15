@@ -19,7 +19,7 @@ const runId = process.env.PW_RUN_ID || [
  * 개발 PC에서는 변수가 없으므로 기존처럼 창을 띄웁니다.
  */
 const serverMode = process.env.PW_HEADLESS === '1';
-const slowMo = Number(process.env.PW_SLOW_MO ?? (serverMode ? 0 : 500));
+const slowMo = Number(process.env.PW_SLOW_MO ?? (serverMode ? 0 : 250));
 const proxyServer = process.env.PW_PROXY_SERVER || '';
 const launchArgs = serverMode
   ? [

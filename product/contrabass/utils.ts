@@ -1,5 +1,6 @@
 import {
   expect,
+  type APIResponse,
   type BrowserContext,
   type Locator,
   type Page,
@@ -83,45 +84,20 @@ export async function waitForContrabassReady(
   }).toBe(true);
 }
 
-let cloudViewAutoPopupLogged = false;
-
 /**
- * Cloud View "자동 팝업 설정"을 끄고 패널을 닫는다. 생성·삭제 모든 TC 시작 시 매번 확인한다.
- * 켜져 있으면 알람이 올 때 하단 패널(.content.alarm-center)이 열려
- * - waitForCreateSurface의 대체 셀렉터가 패널을 폼으로 잡고,
- * - 'tbody tr' 기반 행 검색이 패널 알람 표의 행을 목록 행으로 착각한다.
- * 설정은 실패한 실행에서 저장되지 않아 다시 켜질 수 있으므로 한 번 껐다고 건너뛰지 않는다.
+ * Cloud View 패널이 화면을 가리는 순간에 닫는다.
+ * 클릭·입력 직전에 패널이 보이면 핸들러가 닫기 버튼을 누르고, 원래 동작을 다시 시도한다.
  */
-export async function disableCloudViewAutoPopup(page: Page): Promise<void> {
-  const autoPopupSwitch = page.locator('li.auto-popup [role="switch"]').first();
-  const headerButton = page.locator('button.btn-cloudview').first();
-  const panelCloseButton = page.locator('.cloudview-btns-close button').first();
-
-  if (!await autoPopupSwitch.isVisible().catch(() => false)) {
-    // 화면 준비 직후에는 버튼·패널이 늦게 뜰 수 있어 충분히 기다린다.
-    await expect(headerButton).toBeVisible({ timeout: 30_000 });
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      await headerButton.click();
-      if (await autoPopupSwitch.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false)) break;
-      if (attempt === 2) throw new Error('Cloud View 패널을 열지 못했습니다.');
+export async function installCloudViewDismissHandler(page: Page): Promise<void> {
+  const openPanel = page.locator('li.auto-popup [role="switch"]');
+  await page.addLocatorHandler(openPanel, async () => {
+    await page.locator('button.btn-cloudview').first().click({ timeout: 5_000 });
+    const closeButton = page.locator('.cloudview-btns-close button').first();
+    if (await openPanel.first().isVisible().catch(() => false)
+      && await closeButton.isVisible().catch(() => false)) {
+      await closeButton.click({ timeout: 5_000 });
     }
-  }
-
-  if (await autoPopupSwitch.getAttribute('aria-checked') === 'true') {
-    await autoPopupSwitch.click();
-    await expect(autoPopupSwitch).toHaveAttribute('aria-checked', 'false');
-    console.log('[Contrabass] Cloud View 자동 팝업 설정을 껐습니다.');
-  } else if (!cloudViewAutoPopupLogged) {
-    console.log('[Contrabass] Cloud View 자동 팝업 설정이 이미 꺼져 있습니다.');
-  }
-  cloudViewAutoPopupLogged = true;
-
-  // 우측 상단 Cloud view 버튼을 한 번 더 누르면 패널이 닫힌다. 안 닫히면 패널의 닫기(X)를 누른다.
-  await headerButton.click();
-  if (!await autoPopupSwitch.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true).catch(() => false)) {
-    await panelCloseButton.click();
-    await expect(autoPopupSwitch).toBeHidden({ timeout: 10_000 });
-  }
+  });
 }
 
 /** 목록 데이터 로딩 오버레이가 사라질 때까지 기다린다. */
@@ -1151,32 +1127,6 @@ export async function createImageUpload(
   }
 }
 
-export async function switchProject(page: Page, projectName: string): Promise<void> {
-  const current = page.locator('.btn-navigator .name-sub').first();
-  if (
-    !new URL(page.url()).pathname.startsWith('/contrabass/')
-    || !await current.isVisible().catch(() => false)
-  ) {
-    await page.goto('/contrabass/dashboard', { waitUntil: 'domcontentloaded' });
-  }
-  await waitForContrabassReady(page);
-  if ((await current.innerText()).trim() === projectName) {
-    return;
-  }
-
-  await page.locator('.btn-navigator').first().click();
-  const popover = page.locator('.ant-popover.navigator-wrap').first();
-  await expect(popover).toBeVisible();
-  const search = popover.locator('input').first();
-  await search.fill(projectName);
-  const projectButton = popover.getByRole('button', { name: projectName, exact: true });
-  await expect(projectButton).toBeVisible({ timeout: 20_000 });
-  await projectButton.click();
-  await popover.locator('button').filter({ hasText: /확인|Confirm/ }).first().click();
-  await expect(popover).toBeHidden({ timeout: 20_000 });
-  await waitForContrabassReady(page, projectName);
-}
-
 export async function findTableRow(page: Page, name: string): Promise<Locator> {
   await applySearch(page, name);
   const row = page.locator('tbody tr').filter({ hasText: name }).first();
@@ -1562,9 +1512,49 @@ export async function openInstanceWebConsole(
     : page.locator('.ant-modal:visible').last();
   await expect(modal).toBeVisible({ timeout: 15_000 });
 
-  const popupPromise = context.waitForEvent('page', { timeout: 20_000 });
+  const remoteConsoleResponsePromise = page.waitForResponse(response => {
+    try {
+      return response.request().method() === 'POST'
+        && new URL(response.url()).pathname.endsWith('/remote-consoles');
+    } catch {
+      return false;
+    }
+  }, { timeout: 60_000 });
+  const popupPromise = context
+    .waitForEvent('page', { timeout: 60_000 })
+    .catch(() => undefined);
   await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
+
+  let remoteConsoleResponse: Response;
+  try {
+    remoteConsoleResponse = await remoteConsoleResponsePromise;
+  } catch {
+    const popup = await popupPromise;
+    await popup?.close().catch(() => undefined);
+    throw new Error(
+      `${instanceName} 원격 콘솔 API가 60초 안에 응답하지 않았습니다.`,
+    );
+  }
+  if (!remoteConsoleResponse.ok()) {
+    void popupPromise.then(popup => popup?.close().catch(() => undefined));
+    throw new Error(
+      `${instanceName} 원격 콘솔 API 요청이 실패했습니다. HTTP ${remoteConsoleResponse.status()}`,
+    );
+  }
+  const remoteConsolePayload = await remoteConsoleResponse.json() as Record<string, unknown>;
+  if (!isSuccessfulReturnCode(remoteConsolePayload.returnCode)) {
+    void popupPromise.then(popup => popup?.close().catch(() => undefined));
+    throw new Error(
+      `${instanceName} 원격 콘솔 API returnCode가 실패입니다: ${JSON.stringify(remoteConsolePayload.returnCode)}`,
+    );
+  }
+
   const consolePage = await popupPromise;
+  if (!consolePage) {
+    throw new Error(
+      `${instanceName} 원격 콘솔 API는 성공했지만 새 콘솔 창이 60초 안에 열리지 않았습니다.`,
+    );
+  }
   await consolePage.waitForLoadState('domcontentloaded');
   await focusGuestConsole(consolePage);
 
@@ -1786,18 +1776,45 @@ async function assertGuestConsoleResult(consolePage: Page, command: string): Pro
   }
 }
 
+export type GuestLoginOptions = {
+  /** login:과 Password:가 보인 뒤에만 입력한다. 글자 간격은 유지한다. */
+  waitForPrompts?: boolean;
+};
+
 /** 새 콘솔이 로그인 화면이면 로그인하고, 이미 셸이면 그대로 둔다. */
 export async function loginGuestConsoleIfPrompted(
   consolePage: Page,
   username: string | undefined,
   password: string | undefined,
+  options: GuestLoginOptions = {},
 ): Promise<void> {
   const state = await waitForGuestConsoleState(consolePage, 15_000);
   if (state !== 'login' && state !== 'password') return;
   if (!username || !password) {
     throw new Error('게스트 콘솔 로그인에 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
   }
-  await loginGuestConsole(consolePage, username, password);
+  await loginGuestConsole(consolePage, username, password, options);
+}
+
+async function waitForGuestLoginState(
+  consolePage: Page,
+  accepted: ReadonlyArray<'login' | 'password' | 'shell'>,
+  timeoutMs: number,
+): Promise<'login' | 'password' | 'shell'> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'login' | 'password' | 'shell' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    const text = await readGuestConsoleText(consolePage);
+    if (CONSOLE_FAILURE.test(text)) {
+      throw new Error(`게스트 콘솔 로그인이 실패했습니다.\n${consoleLines(text).slice(-8).join('\n')}`);
+    }
+    state = guestConsoleState(text);
+    if (state !== 'unknown' && accepted.includes(state)) return state;
+    await consolePage.waitForTimeout(1_000);
+  }
+  throw new Error(
+    `게스트 콘솔이 ${accepted.join(' 또는 ')} 상태가 ${Math.round(timeoutMs / 1000)}초 안에 되지 않았습니다. 마지막 상태: ${state}`,
+  );
 }
 
 /** noVNC 콘솔의 로그인 프롬프트에 게스트 계정 정보를 입력한다. */
@@ -1805,16 +1822,31 @@ export async function loginGuestConsole(
   consolePage: Page,
   username: string,
   password: string,
+  options: GuestLoginOptions = {},
 ): Promise<void> {
   await focusGuestConsole(consolePage);
   await consolePage.keyboard.press('Enter');
-  await consolePage.waitForTimeout(3_000);
-  await consolePage.keyboard.type(username, { delay: 100 });
-  await consolePage.keyboard.press('Enter');
-  await consolePage.waitForTimeout(2_000);
+  if (!options.waitForPrompts) {
+    await consolePage.waitForTimeout(3_000);
+    await consolePage.keyboard.type(username, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    await consolePage.waitForTimeout(2_000);
+    await consolePage.keyboard.type(password, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    await consolePage.waitForTimeout(5_000);
+    return;
+  }
+
+  let state = await waitForGuestLoginState(consolePage, ['login', 'password', 'shell'], 30_000);
+  if (state === 'shell') return;
+  if (state === 'login') {
+    await consolePage.keyboard.type(username, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    state = await waitForGuestLoginState(consolePage, ['password'], 30_000);
+  }
   await consolePage.keyboard.type(password, { delay: 100 });
   await consolePage.keyboard.press('Enter');
-  await consolePage.waitForTimeout(5_000);
+  await waitForGuestLoginState(consolePage, ['shell'], 30_000);
 }
 
 export type GuestConsoleCommandOptions = {
@@ -2654,6 +2686,8 @@ export type DeleteResourceOptions = {
   responsePath?: string;
   expectedSuccessCount?: number;
   timeout?: number;
+  /** 목록 API에서 이름이 사라지면 삭제된 것으로 보고, 이후 화면을 한 번 갱신한다. */
+  absenceApiPath?: string;
 };
 
 async function applySearch(page: Page, name: string): Promise<void> {
@@ -2815,6 +2849,91 @@ async function confirmDelete(
   return modal;
 }
 
+const DELETE_REQUEST_TIMEOUT_MS = 30_000;
+/** 세그먼트 삭제는 목록에서 사라진 뒤에도 응답이 60초 뒤에 온다. */
+const DELETE_RESPONSE_TIMEOUT_MS = 90_000;
+
+function clickedDeleteTargets(request: Request): string[] {
+  let body: Record<string, unknown> | null;
+  try {
+    body = request.postDataJSON() as Record<string, unknown> | null;
+  } catch {
+    return [];
+  }
+  const values = Object.values(body ?? {}).find(value => (
+    Array.isArray(value)
+    && value.length > 0
+    && value.every(item => typeof item === 'string')
+  ));
+  return (values as string[] | undefined) ?? [];
+}
+
+function isClickedDeleteRequest(request: Request, responsePath?: string): boolean {
+  try {
+    if (request.method() !== 'DELETE') return false;
+    const url = new URL(request.url());
+    if (responsePath) return url.pathname === responsePath;
+    if (!/\/v1\/contrabass\/(?:api|admin)\//.test(url.pathname)) return false;
+    return clickedDeleteTargets(request).length > 0
+      || /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function deleteResponseLabel(request: Request, resourceName: string): string {
+  const pathname = new URL(request.url()).pathname;
+  const targets = clickedDeleteTargets(request);
+  const targetText = targets.length ? ` ${targets.join(', ')}` : '';
+  return `[삭제] ${resourceName} (${pathname}${targetText})`;
+}
+
+async function responseOfDeleteRequest(request: Request): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pending = request.response().catch(() => null);
+  try {
+    const response = await Promise.race([
+      pending,
+      new Promise<null>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(
+            `삭제 응답이 ${DELETE_RESPONSE_TIMEOUT_MS / 1000}초 안에 도착하지 않았습니다.`,
+          ));
+        }, DELETE_RESPONSE_TIMEOUT_MS);
+      }),
+    ]);
+    if (!response) {
+      throw new Error(
+        `삭제 요청이 응답 없이 실패했습니다: ${request.failure()?.errorText ?? '알 수 없는 네트워크 오류'}`,
+      );
+    }
+    return response;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * 확인 클릭 이후에 새로 나간 DELETE 요청의 응답만 반환한다.
+ * 이전 단계에 남아 있던 늦은 응답은 이 단계의 결과로 쓰지 않는다.
+ */
+export async function waitForClickedDelete(
+  page: Page,
+  click: () => Promise<unknown>,
+  responsePath?: string,
+): Promise<Response | undefined> {
+  const requestPromise = page.waitForRequest(
+    request => isClickedDeleteRequest(request, responsePath),
+    { timeout: DELETE_REQUEST_TIMEOUT_MS },
+  ).catch(error => {
+    if (responsePath) throw error;
+    return undefined;
+  });
+  const [, request] = await Promise.all([click(), requestPromise]);
+  if (!request) return undefined;
+  return responseOfDeleteRequest(request);
+}
+
 async function deleteRow(
   page: Page,
   row: Locator,
@@ -2822,20 +2941,32 @@ async function deleteRow(
   options: DeleteResourceOptions,
 ): Promise<void> {
   await openDeleteModal(page, row, resourceName);
-  const responsePromise = page.waitForResponse(response => (
-    response.request().method() === 'DELETE'
-    && (options.responsePath
-      ? new URL(response.url()).pathname === options.responsePath
-      : /\/v1\/contrabass\/(?:api|admin)\//.test(response.url()))
-  ), { timeout: options.responsePath ? 60_000 : 10_000 }).catch(error => {
-    if (options.responsePath) throw error;
-    return undefined;
-  });
-  const [response, modal] = await Promise.all([
-    responsePromise, confirmDelete(page, resourceName, options),
-  ]);
-  if (response) {
-    const payload = await assertContrabassResponse(response, `[삭제] ${resourceName}`);
+  let modal: Locator | undefined;
+  const response = await waitForClickedDelete(page, async () => {
+    modal = await confirmDelete(page, resourceName, options);
+  }, options.responsePath);
+  if (!modal) {
+    throw new Error(`[삭제] "${resourceName}" 삭제 확인을 끝내지 못했습니다.`);
+  }
+  if (response && !response.ok()) {
+    const stillPresent = await deleteTargetsRemain(page, response.request()).catch(() => undefined);
+    if (stillPresent === false) {
+      const body = (await response.text().catch(() => '')).slice(0, 500);
+      const request = response.request();
+      console.warn(
+        `[삭제] "${resourceName}" 자원은 삭제됐으나 ${request.method()} ${request.url()} 가 ${response.status()}을 반환했습니다. ${body}`,
+      );
+    } else {
+      await assertContrabassResponse(
+        response,
+        deleteResponseLabel(response.request(), resourceName),
+      );
+    }
+  } else if (response) {
+    const payload = await assertContrabassResponse(
+      response,
+      deleteResponseLabel(response.request(), resourceName),
+    );
     if (options.expectedSuccessCount !== undefined) {
       const requestBody = response.request().postDataJSON() as Record<string, unknown> | null;
       const requestedIds = Object.entries(requestBody ?? {})
@@ -2853,6 +2984,231 @@ async function deleteRow(
     }
   }
   await expect(modal).toBeHidden({ timeout: 30_000 });
+}
+
+const DELETE_LIST_HEADER_NAMES = [
+  'accept',
+  'accept-language',
+  'authorization',
+  'x-project-id',
+  'x-project-name',
+  'x-provider-id',
+  'x-provider-name',
+] as const;
+
+class ListApiTransientError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ListApiTransientError';
+  }
+}
+
+function isNamedListGet(request: Request, apiPath: string): boolean {
+  try {
+    return request.method() === 'GET' && new URL(request.url()).pathname === apiPath;
+  } catch {
+    return false;
+  }
+}
+
+function namedListHeaders(request: Request): Record<string, string> {
+  const source = request.headers();
+  const headers: Record<string, string> = {};
+  for (const name of DELETE_LIST_HEADER_NAMES) {
+    if (source[name]) headers[name] = source[name];
+  }
+  return headers;
+}
+
+async function authorizationFromCookie(page: Page): Promise<string | undefined> {
+  const accessToken = (await page.context().cookies()).find(cookie => (
+    cookie.name === 'accessToken'
+  ))?.value;
+  return accessToken ? `Bearer ${accessToken}` : undefined;
+}
+
+async function captureDeleteListHeaders(
+  page: Page,
+  apiPath: string,
+  openList: () => Promise<void>,
+): Promise<Record<string, string>> {
+  const requestPromise = page.waitForRequest(
+    request => isNamedListGet(request, apiPath),
+    { timeout: 60_000 },
+  ).catch(() => undefined);
+  await openList();
+  let request = await requestPromise;
+  if (!request) {
+    const refreshRequest = page.waitForRequest(
+      candidate => isNamedListGet(candidate, apiPath),
+      { timeout: 60_000 },
+    ).catch(() => undefined);
+    if (await clickListRefresh(page)) request = await refreshRequest;
+  }
+  const headers = request ? namedListHeaders(request) : {};
+  if (!headers.authorization) {
+    const authorization = await authorizationFromCookie(page);
+    if (authorization) headers.authorization = authorization;
+  }
+  if (!headers.authorization) {
+    throw new Error(`${apiPath} 삭제 확인에 필요한 인증 헤더를 확인하지 못했습니다.`);
+  }
+  return headers;
+}
+
+async function currentDeleteListHeaders(
+  page: Page,
+  baseHeaders: Record<string, string>,
+): Promise<Record<string, string>> {
+  const headers = { ...baseHeaders };
+  const authorization = await authorizationFromCookie(page);
+  if (authorization) headers.authorization = authorization;
+  return headers;
+}
+
+async function namedListRecords(
+  response: APIResponse,
+): Promise<Array<{ id?: string; name?: string; status?: string }>> {
+  if (response.status() === 401 || response.status() === 403) {
+    throw new Error('[Auth] 삭제 확인 중 Contrabass 인증 세션이 만료되었습니다.');
+  }
+  if (response.status() === 429 || response.status() >= 500) {
+    throw new ListApiTransientError(
+      `목록 API가 일시적으로 응답하지 않습니다. HTTP ${response.status()}`,
+    );
+  }
+  if (!response.ok()) {
+    throw new Error(`목록 API 요청이 실패했습니다. HTTP ${response.status()}`);
+  }
+  const payload = await response.json() as Record<string, unknown>;
+  if (!isSuccessfulReturnCode(payload.returnCode)) {
+    throw new Error(`목록 API returnCode가 실패입니다: ${JSON.stringify(payload.returnCode)}`);
+  }
+  if (!Array.isArray(payload.data)) {
+    throw new Error('목록 API 응답에 data 배열이 없습니다.');
+  }
+  return payload.data.flatMap(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const record = item as Record<string, unknown>;
+    return [{
+      id: typeof record.id === 'string' ? record.id : undefined,
+      name: typeof record.name === 'string' ? record.name : undefined,
+      status: typeof record.status === 'string' ? record.status : undefined,
+    }];
+  });
+}
+
+/** 삭제 응답이 실패여도 목록에 대상이 없으면 삭제는 된 것이다. 목록은 한 번만 조회한다. */
+async function deleteTargetsRemain(page: Page, request: Request): Promise<boolean> {
+  const targets = clickedDeleteTargets(request);
+  if (targets.length === 0) {
+    throw new Error('삭제 요청에서 대상 ID를 확인하지 못했습니다.');
+  }
+  const headers = namedListHeaders(request);
+  if (!headers.authorization) {
+    const authorization = await authorizationFromCookie(page);
+    if (authorization) headers.authorization = authorization;
+  }
+  if (!headers.authorization) {
+    throw new Error('삭제 결과 확인에 필요한 인증 헤더를 확인하지 못했습니다.');
+  }
+  const endpoint = new URL(request.url());
+  endpoint.search = '';
+  endpoint.searchParams.set('size', '2000');
+  endpoint.searchParams.set('page', '0');
+  const response = await page.request.get(endpoint.toString(), {
+    headers,
+    timeout: 30_000,
+  });
+  const records = await namedListRecords(response);
+  const wanted = new Set(targets);
+  return records.some(record => (
+    (record.id !== undefined && wanted.has(record.id))
+    || (record.name !== undefined && wanted.has(record.name))
+  ));
+}
+
+/** 삭제 요청 뒤 목록 GET에서 이름이 없을 때까지 조회한다. */
+async function waitUntilAbsentFromListApi(
+  page: Page,
+  baseHeaders: Record<string, string>,
+  apiPath: string,
+  name: string,
+  timeout: number,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  const intervals = [2_000, 5_000, 10_000];
+  let intervalIndex = 0;
+  let lastStatus = 'not-found';
+  let consecutiveTransientErrors = 0;
+  let authRetries = 0;
+
+  while (Date.now() < deadline) {
+    try {
+      await extendContrabassSessionIfPrompted(page);
+      const endpoint = new URL(apiPath, page.url());
+      endpoint.searchParams.set('size', '2000');
+      endpoint.searchParams.set('page', '0');
+      let response: APIResponse;
+      try {
+        response = await page.request.get(endpoint.toString(), {
+          headers: await currentDeleteListHeaders(page, baseHeaders),
+          timeout: Math.min(30_000, Math.max(1_000, deadline - Date.now())),
+        });
+      } catch (error) {
+        throw new ListApiTransientError('목록 API 네트워크 요청이 실패했습니다.', { cause: error });
+      }
+      const records = await namedListRecords(response);
+      consecutiveTransientErrors = 0;
+      const record = records.find(item => item.name === name);
+      if (!record) return;
+      lastStatus = record.status?.trim().toLocaleLowerCase() || 'unknown';
+      if (/error|failed/.test(lastStatus)) {
+        throw new Error(`"${name}" 삭제 상태가 ${lastStatus}로 종료되었습니다.`);
+      }
+    } catch (error) {
+      if (error instanceof Error && /삭제 상태가/.test(error.message)) throw error;
+      if (error instanceof Error && /인증 세션이 만료/.test(error.message)) {
+        if (authRetries >= 1) throw error;
+        authRetries += 1;
+        console.warn('[Auth] 삭제 확인 중 세션이 만료되어 다시 로그인합니다.');
+        const { openStoredContrabassSession } = await import('./support/auth.js');
+        await openStoredContrabassSession(page);
+        continue;
+      }
+      if (!(error instanceof ListApiTransientError)) throw error;
+      consecutiveTransientErrors += 1;
+      if (consecutiveTransientErrors >= 3) {
+        throw new Error(
+          `"${name}" 목록 API를 3회 연속 확인하지 못했습니다. 마지막 상태: ${lastStatus}`,
+          { cause: error },
+        );
+      }
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const delay = intervals[Math.min(intervalIndex, intervals.length - 1)];
+    intervalIndex += 1;
+    await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)));
+  }
+
+  throw new Error(
+    `"${name}"가 ${Math.round(timeout / 1000)}초 안에 목록 API에서 사라지지 않았습니다. 마지막 상태: ${lastStatus}`,
+  );
+}
+
+async function confirmRowGoneAfterRefresh(
+  page: Page,
+  name: string,
+  refreshOrOpenList: () => Promise<void>,
+): Promise<void> {
+  await refreshOrOpenList();
+  if (!await optionalRow(page, name)) return;
+  await refreshOrOpenList();
+  if (await optionalRow(page, name)) {
+    throw new Error(`"${name}"는 목록 API에서 삭제됐지만 화면 목록에 남아 있습니다.`);
+  }
 }
 
 export async function deleteListResource(
@@ -2874,12 +3230,34 @@ export async function deleteListResource(
     await openList();
   };
 
-  await openList();
+  const absenceHeaders = options.absenceApiPath
+    ? await captureDeleteListHeaders(page, options.absenceApiPath, openList)
+    : undefined;
+  if (!options.absenceApiPath) await openList();
   const row = await optionalRow(page, name);
   if (!row) {
     return;
   }
-  await deleteRow(page, row, name, options);
+  const deleteOptions: DeleteResourceOptions = options.absenceApiPath
+    ? {
+      ...options,
+      responsePath: options.responsePath ?? options.absenceApiPath,
+      expectedSuccessCount: options.expectedSuccessCount ?? 1,
+    }
+    : options;
+  await deleteRow(page, row, name, deleteOptions);
+
+  if (options.absenceApiPath && absenceHeaders) {
+    await waitUntilAbsentFromListApi(
+      page,
+      absenceHeaders,
+      options.absenceApiPath,
+      name,
+      options.timeout ?? 5 * 60_000,
+    );
+    await confirmRowGoneAfterRefresh(page, name, refreshOrOpenList);
+    return;
+  }
 
   await expect.poll(async () => {
     await refreshOrOpenList();

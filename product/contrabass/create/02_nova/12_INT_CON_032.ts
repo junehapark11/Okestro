@@ -14,7 +14,6 @@ import {
   openInstanceListByMenu,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
   verifyRouterIpRangeConnections,
 } from '../../utils';
 
@@ -57,7 +56,6 @@ export async function verifyInterSegmentConnectivity(
   const staticInstanceName = requireIdsEnv(IDS_KEYS.MANUAL_INSTANCE_NAME);
   const nonstopInstanceName = requireIdsEnv(IDS_KEYS.NONSTOP_INSTANCE_NAME);
 
-  await switchProject(page, TEST_ENV.projectName);
   await verifyRouterIpRangeConnections(page, routerName, [
     { subnetName: staticSubnetName, ipAddress: STATIC_GATEWAY_IP },
     { subnetName: dhcpSubnetName, ipAddress: DHCP_GATEWAY_IP },

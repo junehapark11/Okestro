@@ -7,7 +7,6 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
-  TEST_ENV,
 } from '../../support/env';
 import {
   assertContrabassResponse,
@@ -19,7 +18,6 @@ import {
   openContrabassMenuList,
   openRowAction,
   readInstanceHost,
-  switchProject,
   waitForContrabassListReady,
   waitForCreateSurface,
   waitForInstanceHostChange,
@@ -415,7 +413,6 @@ async function verifyMigrationHistory(
  */
 export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInfo): Promise<void> {
   assertMigrationInstancesClean();
-  await switchProject(page, TEST_ENV.projectName);
   const { names, sourceHost } = await createMigrationInstances(page, testInfo);
   const targetHost = await migrateInstances(page, testInfo, names, sourceHost);
   await waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost);

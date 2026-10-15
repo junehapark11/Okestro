@@ -1,14 +1,15 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
-import { getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv } from '../../support/env';
+import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
+import { getIdsEnv, IDS_KEYS, removeIdsEnv } from '../../support/env';
 import {
   assertContrabassResponse,
   clickListRefresh,
   deleteListResource,
+  waitForClickedDelete,
   openRowAction,
   optionalRow,
-  switchProject,
   waitForContrabassListReady,
   type DeleteResourceOptions,
 } from '../../utils';
@@ -48,11 +49,8 @@ async function confirmResourceDelete(page: Page, resourceName: string): Promise<
   if (await acknowledgement.isVisible().catch(() => false)) {
     await acknowledgement.click();
   }
-  const responsePromise = page.waitForResponse(response => (
-    response.request().method() === 'DELETE' && /\/v1\/contrabass\//.test(response.url())
-  ), { timeout: 30_000 }).catch(() => undefined);
   const confirm = modal.getByRole('button', { name: /^(삭제|Delete|확인|OK)$/i }).last();
-  const [response] = await Promise.all([responsePromise, confirm.click()]);
+  const response = await waitForClickedDelete(page, () => confirm.click());
   if (response) await assertContrabassResponse(response, `${resourceName} 삭제`);
   await expect(modal).toBeHidden({ timeout: 30_000 });
 }
@@ -158,38 +156,43 @@ export async function deleteSwiftBackupResources(
   testInfo: TestInfo,
   cleanup: SwiftBackupCleanup,
 ): Promise<void> {
-  await switchProject(page, requireIdsEnv(IDS_KEYS.PROJECT_NAME));
   const volumeName = getIdsEnv(cleanup.volumeKey);
   const scheduleName = getIdsEnv(cleanup.scheduleKey);
-  const failures: string[] = [];
+  const failures: DeleteFailure[] = [];
+  const backupNames = [volumeName, scheduleName].filter((name): name is string => Boolean(name));
 
-  const steps: Array<[string, () => Promise<void>]> = [
-    ['백업 스케줄', async () => {
-      if (!scheduleName) return;
-      await deleteMenuResource(page, '볼륨 백업 스케줄', scheduleName);
-      removeIdsEnv(cleanup.scheduleKey);
-    }],
-    ['볼륨 백업', () => deleteVolumeBackups(
-      page,
-      [volumeName, scheduleName].filter((name): name is string => Boolean(name)),
-      cleanup.maxBackups,
-    )],
-    ...cleanup.resources.map(([label, kind, key]): [string, () => Promise<void>] => [
-      label,
-      () => kind === 'instance' ? deleteTrackedInstance(page, key) : deleteTrackedVolume(page, key),
-    ]),
+  const steps: Array<{ name: string; run: () => Promise<void> }> = [
+    {
+      name: scheduleName ?? '백업 스케줄',
+      run: async () => {
+        if (!scheduleName) return;
+        await deleteMenuResource(page, '볼륨 백업 스케줄', scheduleName);
+        removeIdsEnv(cleanup.scheduleKey);
+      },
+    },
+    {
+      name: backupNames.join(', ') || '볼륨 백업',
+      run: () => deleteVolumeBackups(page, backupNames, cleanup.maxBackups),
+    },
+    ...cleanup.resources.map(([label, kind, key]) => ({
+      name: getIdsEnv(key) ?? label,
+      run: () => kind === 'instance' ? deleteTrackedInstance(page, key) : deleteTrackedVolume(page, key),
+    })),
   ];
 
-  for (const [label, step] of steps) {
+  for (const step of steps) {
     try {
-      await step();
+      await step.run();
     } catch (error) {
-      failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+      failures.push({
+        name: step.name,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
   if (failures.length > 0) {
-    throw new Error(`Swift 삭제 ${failures.length}건 실패. 실패한 자원은 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`);
+    throw deleteFailuresError(failures);
   }
   await captureStep(page, testInfo, `${cleanup.tcId}-delete-success`);
 }

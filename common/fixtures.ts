@@ -15,7 +15,7 @@ import {
   init_log,
   violaScenarioFromTestFile,
 } from './log/log';
-import { saveScenarioVideo } from './utils/screenshot';
+import { flushScenarioVideos, saveScenarioVideo } from './utils/screenshot';
 
 //시나리오 스펙에서 사용하는 공용 test 객체
 type ScenarioOptions = {
@@ -27,9 +27,19 @@ type ScenarioFixtures = {
   violaLog: Awaited<ReturnType<typeof init_log>> | undefined;
 };
 
+type ScenarioWorkerFixtures = {
+  flushVideos: void;
+};
+
 export const test = base.extend<
-  ScenarioOptions & ScenarioFixtures
+  ScenarioOptions & ScenarioFixtures,
+  ScenarioWorkerFixtures
 >({
+  flushVideos: [async ({}, use) => {
+    await use();
+    await flushScenarioVideos();
+  }, { scope: 'worker', auto: true }],
+
   startPath: [
     '/',
     {

@@ -11,7 +11,6 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 /** 개별 시나리오(041만) 실행 여부. */
@@ -47,7 +46,9 @@ async function runQosFioOnConsole(
   }
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+    });
     await runGuestConsoleCommands(consolePage, ['lsblk']);
     await runGuestConsoleCommands(consolePage, [FIO_COMMAND]);
     // fio --runtime=60 완료까지 대기 (명령 제출 직후 헬퍼 기본 대기만으로는 부족)
@@ -65,7 +66,7 @@ export async function createQosVolumeResources(
   testInfo: TestInfo,
 ): Promise<void> {
   const settings = CINDER_SETTINGS;
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const volumeGroupName = requireIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME);
   const individual = isIndividual041Run();
   assertCinderResourcesClean([
@@ -76,7 +77,6 @@ export async function createQosVolumeResources(
       : []),
   ]);
   const cinder = new CinderPage(page);
-  await switchProject(page, projectName);
   const volumeTypeName = await createTrackedCinderResource(
     IDS_KEYS.CINDER_VOLUME_TYPE_NAME,
     'vt-cinder',
@@ -112,8 +112,6 @@ export async function createQosVolumeResources(
       }),
     );
     await cinder.expectInstanceRunning(instanceName);
-    console.log('[INT_CON_041] 게스트 OS 부팅 대기 90초');
-    await page.waitForTimeout(90_000);
 
     const volumeName = await createTrackedCinderResource(
       IDS_KEYS.CINDER_041_VOLUME_NAME,

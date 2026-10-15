@@ -5,16 +5,15 @@ import {
   getIdsEnv,
   IDS_KEYS,
   removeIdsEnv,
-  requireIdsEnv,
 } from '../../support/env';
+import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { ManagementPage } from '../../support/management';
-import { deleteListResource, switchProject } from '../../utils';
+import { deleteListResource } from '../../utils';
 
 export async function deleteThresholdAlarmResources(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   const instanceName = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_INSTANCE_NAME);
   const alarmName = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_NAME);
   const alarmCreated = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_CREATED) === 'true';
@@ -25,9 +24,8 @@ export async function deleteThresholdAlarmResources(
     );
   }
 
-  await switchProject(page, projectName);
   const management = new ManagementPage(page);
-  const failures: string[] = [];
+  const failures: DeleteFailure[] = [];
 
   if (instanceName) {
     try {
@@ -35,9 +33,10 @@ export async function deleteThresholdAlarmResources(
       removeIdsEnv(IDS_KEYS.THRESHOLD_ALARM_INSTANCE_NAME);
       await captureStep(page, testInfo, 'INT_CON_062-01-인스턴스삭제');
     } catch (error) {
-      failures.push(
-        `인스턴스 "${instanceName}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+      failures.push({
+        name: instanceName,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -46,9 +45,10 @@ export async function deleteThresholdAlarmResources(
       await management.deleteThresholdAlarm(alarmName);
       await captureStep(page, testInfo, 'INT_CON_062-02-알람삭제');
     } catch (error) {
-      failures.push(
-        `임계치 알람 "${alarmName}": ${error instanceof Error ? error.message : String(error)}`,
-      );
+      failures.push({
+        name: alarmName,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   } else if (alarmName) {
     console.log(
@@ -62,8 +62,6 @@ export async function deleteThresholdAlarmResources(
   }
 
   if (failures.length) {
-    throw new Error(
-      `INT_CON_062 삭제 ${failures.length}건이 실패했습니다. 실패한 자원 키는 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`,
-    );
+    throw deleteFailuresError(failures);
   }
 }

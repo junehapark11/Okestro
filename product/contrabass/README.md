@@ -24,7 +24,7 @@ npm run test:contrabass:cinder:delete
 
 | 자원 | 사전조건 TC | ids.env 키 |
 | --- | --- | --- |
-| 프로젝트 | INT_CON_001 | `PW_PROJECT_NAME` |
+| 프로젝트 | INT_CON_001 | `.env`의 `TEST_PROJECT_NAME` |
 | 볼륨 그룹 | INT_CON_037 | `PW_VOLUME_GROUP_NAME` |
 | 업로드한 이미지 | INT_CON_004 | `PW_UPLOADED_IMAGE_NAME` |
 | 인스턴스 유형 | INT_CON_005 | `PW_FLAVOR_NAME` |

@@ -11,7 +11,6 @@ import { IDS_KEYS } from '../../support/env';
 import {
   captureImageApiHeaders,
   refreshAndFindActiveImage,
-  switchProject,
   waitForImageApiActive,
 } from '../../utils';
 
@@ -22,7 +21,6 @@ export async function createInstanceFromVolumeImage(page: Page, testInfo: TestIn
     IDS_KEYS.CINDER_059_SOURCE_VOLUME_NAME, IDS_KEYS.CINDER_059_IMAGE_NAME, IDS_KEYS.CINDER_059_INSTANCE_NAME,
   ]);
   const cinder = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   // 이미지 업로드(INT_CON_004)와 동일하게, 볼륨 작업 전에 목록 API 헤더를 확보한다.

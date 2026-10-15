@@ -3,7 +3,7 @@ import { captureStep } from '../../../../common/utils/actions';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { cleanupTrackedCinderResources, type TrackedCinderCleanupTarget } from '../../support/cinder-data';
 import { getIdsEnv, IDS_KEYS, requireIdsEnv } from '../../support/env';
-import { deleteListResource, switchProject, type DeleteResourceOptions } from '../../utils';
+import { deleteListResource, type DeleteResourceOptions } from '../../utils';
 
 type ResourceKind = 'instance' | 'volume' | 'snapshot' | 'image' | 'qos' | 'volumeType';
 
@@ -60,7 +60,6 @@ export async function cleanupCinderResources(
   tcId: string,
   targets: readonly CinderCleanupTarget[],
 ): Promise<void> {
-  await switchProject(page, requireIdsEnv(IDS_KEYS.PROJECT_NAME));
   const cinder = new CinderPage(page);
   await cleanupTrackedCinderResources(targets, (target, name) => deleteTrackedResource(page, cinder, target, name));
   await captureStep(page, testInfo, `${tcId}-delete-success`);

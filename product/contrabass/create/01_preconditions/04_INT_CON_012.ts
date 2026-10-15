@@ -15,8 +15,8 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   CONTRABASS_MENU,
@@ -24,7 +24,6 @@ import {
   findTableRow,
   openContrabassMenuList,
   submitCreateForm,
-  switchProject,
   waitForCreateSurface,
 } from '../../utils';
 
@@ -41,9 +40,8 @@ export async function importPublicKey(
   execSync(`ssh-keygen -t ed25519 -N "" -f "${keyPath}"`);
 
   try {
-    const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+    const targetProject = TEST_ENV.projectName;
     const targetKeypairName = generateResourceName('pubkey');
-    await switchProject(page, targetProject);
     await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
     await page.getByRole('button', { name: /공개 키 불러오기|Import/ }).click();
     const modal = await waitForCreateSurface(page, /공개 키|Import/);

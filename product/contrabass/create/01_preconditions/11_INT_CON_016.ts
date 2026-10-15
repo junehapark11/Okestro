@@ -13,7 +13,6 @@ import {
   findTableRow,
   openContrabassMenuList,
   openRowAction,
-  switchProject,
 } from '../../utils';
 
 const REQUIRED_METADATA = [
@@ -133,7 +132,6 @@ export async function addImageQemuMetadata(
   testInfo: TestInfo,
 ): Promise<void> {
   const imageName = selectedImageName();
-  await switchProject(page, TEST_ENV.projectName);
   let surface = await openMetadataManagement(page, imageName);
   const changed = await setRequiredMetadata(surface);
 

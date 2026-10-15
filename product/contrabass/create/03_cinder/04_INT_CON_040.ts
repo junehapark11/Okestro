@@ -14,7 +14,6 @@ import {
   loginGuestConsoleIfPrompted,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 /** 개별 시나리오(040만) 실행 여부. 스위트(039 직후)가 아니면 소스 인스턴스를 새로 만든다. */
@@ -75,12 +74,15 @@ async function runGuestConsoleStep(
   );
   try {
     if (options.login) {
-      await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!);
+      await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!, {
+        waitForPrompts: true,
+      });
     } else {
       await loginGuestConsoleIfPrompted(
         consolePage,
         TEST_ENV.guestUsername,
         TEST_ENV.guestPassword,
+        { waitForPrompts: true },
       );
     }
     if (options.prepare) await options.prepare(consolePage);
@@ -128,12 +130,11 @@ export async function restoreInstanceFromRootSnapshot(
   context: BrowserContext,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   assertCinderResourcesClean([IDS_KEYS.CINDER_ROOT_SNAPSHOT_NAME, IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME]);
   const cinder = new CinderPage(page);
-  await switchProject(page, projectName);
 
   const { instanceName: sourceInstanceName, createdHere } = await ensureSourceInstance(cinder);
   await runGuestConsoleStep(

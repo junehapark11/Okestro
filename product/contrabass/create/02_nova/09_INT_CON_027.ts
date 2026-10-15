@@ -6,6 +6,7 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   CONTRABASS_MENU,
@@ -141,7 +142,7 @@ export async function createAntiAffinityServerGroup(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   await openContrabassMenuList(page, CONTRABASS_MENU.serverGroup);
   await clickListCreate(page);
   const form = await waitForCreateSurface(page, /배치 그룹 생성|서버 그룹 생성/);

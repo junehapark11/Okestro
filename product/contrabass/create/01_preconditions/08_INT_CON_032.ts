@@ -9,6 +9,7 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   CONTRABASS_MENU,
@@ -20,7 +21,6 @@ import {
   openContrabassMenuList,
   pageCreateSurface,
   submitCreateForm,
-  switchProject,
   waitForContrabassListReady,
   waitForCreateSurface,
 } from '../../utils';
@@ -37,8 +37,7 @@ export async function createRouterWithInterfaces(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-  await switchProject(page, targetProject);
+  const targetProject = TEST_ENV.projectName;
   const routerName = generateResourceName('rt');
   await openContrabassMenuList(page, CONTRABASS_MENU.router, targetProject);
   await clickListCreate(page);

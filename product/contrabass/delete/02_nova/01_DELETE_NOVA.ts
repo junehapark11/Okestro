@@ -1,13 +1,13 @@
-import { expect, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
 
 import {
   getIdsEnv,
   IDS_KEYS,
   removeIdsEnv,
-  requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import { deleteListResource, switchProject } from '../../utils';
+import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
+import { deleteListResource } from '../../utils';
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 
@@ -93,7 +93,6 @@ const REMAINING_RESOURCES: NovaResource[] = [
 ];
 
 export async function deleteNovaResources(page: Page): Promise<void> {
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
   const resources = [
     ...INSTANCE_RESOURCES,
     ...SNAPSHOT_RESOURCES,
@@ -103,8 +102,7 @@ export async function deleteNovaResources(page: Page): Promise<void> {
     throw new Error('삭제할 Nova 자원 이름이 ids.env에 없습니다. Nova 생성 시나리오를 먼저 실행하세요.');
   }
 
-  await switchProject(page, projectName);
-  const failures: string[] = [];
+  const failures: DeleteFailure[] = [];
   for (const resource of resources) {
     const rawName = getIdsEnv(resource.key) ?? resource.fallbackName?.();
     if (!rawName) continue;
@@ -121,17 +119,15 @@ export async function deleteNovaResources(page: Page): Promise<void> {
           for (const stateKey of resource.stateKeys ?? []) removeIdsEnv(stateKey);
         }
       } catch (error) {
-        failures.push(
-          `${resource.label} "${name}": ${error instanceof Error ? error.message : String(error)}`,
-        );
+        failures.push({
+          name,
+          detail: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
 
-  expect(getIdsEnv(IDS_KEYS.PROJECT_NAME)).toBe(projectName);
   if (failures.length) {
-    throw new Error(
-      `Nova UI 삭제 ${failures.length}건이 실패했습니다. 실패한 자원 키는 ids.env에 유지됩니다.\n- ${failures.join('\n- ')}`,
-    );
+    throw deleteFailuresError(failures);
   }
 }

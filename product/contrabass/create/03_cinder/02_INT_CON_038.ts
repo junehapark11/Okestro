@@ -11,7 +11,6 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  switchProject,
 } from '../../utils';
 
 async function runGuestConsoleStep(
@@ -27,7 +26,9 @@ async function runGuestConsoleStep(
   }
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+    });
     await runGuestConsoleCommands(consolePage, commands);
     await captureStep(consolePage, testInfo, stepName);
   } finally {
@@ -41,7 +42,7 @@ export async function createMultiAttachResources(
   testInfo: TestInfo,
 ): Promise<void> {
   const settings = CINDER_SETTINGS;
-  const projectName = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const projectName = TEST_ENV.projectName;
   const data = {
     projectName,
     volumeTypeName: requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME),
@@ -57,7 +58,6 @@ export async function createMultiAttachResources(
   ]);
 
   const cinder = new CinderPage(page);
-  await switchProject(page, data.projectName);
   await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceNames: string[] = [];

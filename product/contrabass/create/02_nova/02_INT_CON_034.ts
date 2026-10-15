@@ -9,13 +9,11 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
   IDS_KEYS,
-  TEST_ENV,
 } from '../../support/env';
 import {
   findTableRow,
   openInstanceListByMenu,
   openInstanceWebConsole,
-  switchProject,
 } from '../../utils';
 
 const CTRL_C_PRESSES = 3;
@@ -67,7 +65,6 @@ export async function runStaticAndDhcpQosConsole(
     );
   }
 
-  await switchProject(page, TEST_ENV.projectName);
   await openInstanceListByMenu(page);
   for (const instanceName of [staticName, dhcpName]) {
     await expect(

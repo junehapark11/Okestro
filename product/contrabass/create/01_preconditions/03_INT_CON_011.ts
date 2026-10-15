@@ -13,8 +13,8 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import {
   clickListCreate,
@@ -23,7 +23,6 @@ import {
   findTableRow,
   openContrabassMenuList,
   submitCreateForm,
-  switchProject,
   waitForCreateSurface,
 } from '../../utils';
 
@@ -32,9 +31,8 @@ export async function createKeypair(
   testInfo: TestInfo,
   artifactPath: (name: string) => string,
 ): Promise<void> {
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
+  const targetProject = TEST_ENV.projectName;
   const targetKeypairName = generateResourceName('key');
-  await switchProject(page, targetProject);
   await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
   await clickListCreate(page);
   const modal = await waitForCreateSurface(page, /키\s*페어 생성|키\s*타입 생성|Create Key/);

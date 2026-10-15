@@ -47,7 +47,6 @@ export function generateResourceName(type: string): string {
 
 /** 사전조건 시나리오가 생성·재사용하는 ids.env 변수명 */
 export const IDS_KEYS = {
-  PROJECT_NAME: 'PW_PROJECT_NAME',
   KEYPAIR_NAME: 'PW_KEYPAIR_NAME',
   IMPORTED_KEYPAIR_NAME: 'PW_IMPORTED_KEYPAIR_NAME',
   FLAVOR_NAME: 'PW_FLAVOR_NAME',
@@ -159,7 +158,6 @@ function ensureIdsFile(): void {
 
 /** created_resources.json 키 → ids.env 변수명 */
 const LEGACY_KEY_MAP: Record<string, string> = {
-  projectName: IDS_KEYS.PROJECT_NAME,
   flavorName: IDS_KEYS.FLAVOR_NAME,
   segmentName: IDS_KEYS.SEGMENT_NAME,
   subnetName: IDS_KEYS.SUBNET_NAME,

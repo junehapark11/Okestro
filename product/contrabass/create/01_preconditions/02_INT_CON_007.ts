@@ -9,7 +9,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
@@ -20,7 +19,6 @@ import {
   findTableRow,
   openContrabassMenuList,
   submitCreateForm,
-  switchProject,
   waitForCreateSurface,
 } from '../../utils';
 
@@ -35,8 +33,7 @@ export async function createVolumeType(
   testInfo: TestInfo,
 ): Promise<void> {
   const volumeTypeName = generateResourceName('vt');
-  const targetProject = requireIdsEnv(IDS_KEYS.PROJECT_NAME);
-  await switchProject(page, targetProject);
+  const targetProject = TEST_ENV.projectName;
   await openContrabassMenuList(page, CONTRABASS_MENU.volumeType, targetProject);
   await clickListCreate(page);
   const modal = await waitForCreateSurface(page, /볼륨 타입 생성|Create Volume Type/);

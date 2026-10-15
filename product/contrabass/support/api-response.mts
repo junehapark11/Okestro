@@ -375,11 +375,28 @@ export class ContrabassResourceClient {
     headers: Record<string, string> = {},
     timeout = 30_000,
   ): Promise<unknown> {
-    const response = await this.#requestContext.get(path, {
+    return this.#exchange('GET', path, { headers, timeout });
+  }
+
+  async #exchange(
+    method: 'GET' | 'PUT',
+    path: string,
+    {
+      headers = {},
+      data,
+      timeout = 30_000,
+    }: {
+      headers?: Record<string, string>;
+      data?: unknown;
+      timeout?: number;
+    } = {},
+  ): Promise<unknown> {
+    const response = await this.#requestContext[method === 'GET' ? 'get' : 'put'](path, {
       headers: {
         ...this.#baseHeaders,
         ...headers,
       },
+      ...(data === undefined ? {} : { data }),
       timeout,
     });
     let payload: unknown;
@@ -388,25 +405,43 @@ export class ContrabassResourceClient {
       payload = await response.json() as unknown;
     } catch {
       throw new Error(
-        `[Contrabass API] JSON 응답을 읽지 못했습니다: GET ${path} (HTTP ${response.status()})`,
+        `[Contrabass API] JSON 응답을 읽지 못했습니다: ${method} ${path} (HTTP ${response.status()})`,
       );
     }
 
     const message = responseMessage(payload);
     if (!response.ok()) {
       throw new Error(
-        `[Contrabass API] GET ${path} 요청 실패 (HTTP ${response.status()})${message ? `: ${message}` : ''}`,
+        `[Contrabass API] ${method} ${path} 요청 실패 (HTTP ${response.status()})${message ? `: ${message}` : ''}`,
       );
     }
 
     const returnCode = asRecord(payload)?.returnCode;
     if (!isSuccessfulReturnCode(returnCode)) {
       throw new Error(
-        `[Contrabass API] GET ${path} returnCode 실패: ${String(returnCode)}${message ? ` (${message})` : ''}`,
+        `[Contrabass API] ${method} ${path} returnCode 실패: ${String(returnCode)}${message ? ` (${message})` : ''}`,
       );
     }
 
     return payload;
+  }
+
+  /** 로그인한 사용자의 시작 화면을 선택한 공급자·프로젝트로 저장한다. */
+  async setFirstPage(
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+  ): Promise<void> {
+    await this.#exchange('PUT', '/v1/bootfactory/api/user/first-page', {
+      data: {
+        solutionType: 'CONTRABASS',
+        firstProviderId: provider.id,
+        firstProviderName: provider.name,
+        firstProviderType: 'resource.contrabass.provider',
+        firstTenantId: project.id,
+        firstTenantName: project.name,
+        firstTenantType: 'resource.contrabass.project',
+      },
+    });
   }
 
   async listProviders(): Promise<ContrabassResourceOption[]> {
