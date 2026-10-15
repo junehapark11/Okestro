@@ -11,7 +11,7 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import {
-  openInstanceWebConsole,
+  openOctaviaWebConsole,
   readLoadBalancerVip,
   waitLoadBalancerReady,
 } from './octavia-ui';
@@ -39,7 +39,7 @@ export async function openLb1InstanceWebConsole(
   const vip = await readLoadBalancerVip(page, lbName, projectName);
   saveIdsEnv(IDS_KEYS.OCTAVIA_LB_VIP, vip);
 
-  const consolePage = await openInstanceWebConsole(page, instanceName, projectName, [
+  const consolePage = await openOctaviaWebConsole(page, instanceName, projectName, [
     { keys: '5', enter: true },
     { keys: '1', enter: true },
     { keys: '', enter: true },

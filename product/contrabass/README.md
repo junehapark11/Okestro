@@ -61,9 +61,28 @@ preconditions와 동일한 `generateResourceName(type)`을 사용해 `접두사-
 
 TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder/{TC 파일 이름에서 번호를 제거한 값}/`에 저장합니다. 실패 화면·trace는 제품 fixture와 Playwright 설정을 사용합니다.
 
+## 추가 시나리오
+
+| 생성 파일 | 검증 내용 | 비고 |
+| --- | --- | --- |
+| `02_nova/14_INT_CON_045` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 런처에서 이동 호스트·블록 마이그레이션 선택(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
+| `05_octavia/05_INT_CON_064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
+| `08_management/06_INT_CON_048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
+| `08_management/07_INT_CON_049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
+| `08_management/08_INT_CON_061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
+| `09_masakari/01_INT_CON_054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
+
+`08_management`는 호스트에 영향을 주는 시나리오가 있어 생성 전체 실행에서 제외되며, 런처에서 하나씩 골라 실행합니다.
+
 ## 공통 구현
 
 - `support/cinder.ts`: 원본 Page Object의 Cinder 화면 동작을 현재 프로젝트의 목록·검색·상태 대기·생성 유틸과 조합합니다. 인스턴스 생성 단계와 볼륨 생성 폼을 재사용합니다. 확장·포트 지정·설정 드라이브 locator는 원본 Page Object 및 locator dictionary를 기준으로 옮겼습니다.
 - `support/cinder-data.ts`: 사전조건 조회, 설정 검증, 고유 자원명 생성·기록, 덮어쓰기 방지 및 삭제 의존성 처리를 제공합니다.
 - `delete/03_cinder/cleanup.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 삭제합니다.
 - `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.
+- `utils.ts` `disableCloudViewAutoPopup`: fixture가 TC 시작 시 Cloud View 자동 팝업 설정을 끕니다(설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
+- `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
+- `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
+- `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: Octavia 백엔드 VM 웹콘솔에서 `main.sh` 메뉴를 입력합니다(`utils.ts`의 `openInstanceWebConsole`과 별개).
+- `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
+- `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `TEST_PROVIDER_NAME`·`TEST_PROJECT_NAME` 기준으로 API 조회를 실행합니다.

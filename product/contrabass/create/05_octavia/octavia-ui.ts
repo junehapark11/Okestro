@@ -755,7 +755,7 @@ async function confirmOpenWebConsole(page: Page): Promise<Page> {
   return (await popupPromise) ?? page;
 }
 
-export async function openInstanceWebConsole(
+export async function openOctaviaWebConsole(
   page: Page,
   instanceName: string,
   expectedProject?: string,

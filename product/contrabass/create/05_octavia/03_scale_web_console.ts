@@ -10,7 +10,7 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import {
-  openInstanceWebConsole,
+  openOctaviaWebConsole,
   waitLoadBalancerReady,
 } from './octavia-ui';
 
@@ -31,6 +31,6 @@ export async function openScaleInstanceWebConsole(
   if (thresholdLbName) {
     await waitLoadBalancerReady(page, thresholdLbName, projectName);
   }
-  const consolePage = await openInstanceWebConsole(page, instanceName, projectName);
+  const consolePage = await openOctaviaWebConsole(page, instanceName, projectName);
   await captureStep(consolePage, testInfo, 'scale-web-console-after-main');
 }
