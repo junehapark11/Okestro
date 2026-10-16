@@ -17,7 +17,7 @@ node_modules/
 .env
 .env.*
 !.env.example
-!/common/.env.template
+!/common/env/.env.template
 
 # Logs
 *.log
