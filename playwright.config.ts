@@ -61,6 +61,7 @@ export default defineConfig({
   reporter: [
     ['list'],
     ['./common/report/failure-summary-reporter.ts'],
+    ['./common/report/run-log-reporter.ts'],
   ],
 
   use: {
@@ -110,7 +111,11 @@ export default defineConfig({
 
       use: {
         locale: 'ko-KR',
-        storageState: './.playwright/auth/contrabass.json',
+        /*
+         * 상위 storageState(user.json)를 물려받지 않는다.
+         * Contrabass는 워커가 연 탭에서 한 번 로그인한다.
+         */
+        storageState: { cookies: [], origins: [] },
         trace: 'retain-on-failure',
         /*
          * click/innerText 등 시간을 따로 주지 않은 동작의 최대 대기 시간.

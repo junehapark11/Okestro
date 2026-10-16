@@ -259,13 +259,33 @@ export function getIdsEnv(key: string): string | undefined {
   return data[envKey];
 }
 
+const IDS_ENV_MISSING_REASON: Record<string, string> = {
+  PW_DHCP_NETWORK_NAME: 'INT_CON_006이 DHCP 세그먼트 이름을 저장하지 않았습니다',
+  PW_STATIC_NETWORK_NAME: 'INT_CON_006이 STATIC 세그먼트 이름을 저장하지 않았습니다',
+  PW_DHCP_SUBNET_NAME: 'INT_CON_006이 DHCP 서브넷 이름을 저장하지 않았습니다',
+  PW_STATIC_SUBNET_NAME: 'INT_CON_006이 STATIC 서브넷 이름을 저장하지 않았습니다',
+  PW_SEGMENT_NAME: 'INT_CON_006이 세그먼트 이름을 저장하지 않았습니다',
+  PW_SUBNET_NAME: 'INT_CON_006이 서브넷 이름을 저장하지 않았습니다',
+  PW_SUBNET_CIDR: 'INT_CON_006이 STATIC 서브넷 CIDR을 저장하지 않았습니다',
+  PW_STATIC_PORT_NAME: 'INT_CON_006이 STATIC 포트 이름을 저장하지 않았습니다',
+  PW_ADDITIONAL_PORT_NAME: 'INT_CON_006이 추가 포트 이름을 저장하지 않았습니다',
+  PW_VOLUME_TYPE_NAME: 'INT_CON_007이 볼륨 타입 이름을 저장하지 않았습니다',
+  PW_KEYPAIR_NAME: 'INT_CON_011이 키페어 이름을 저장하지 않았습니다',
+  PW_IMPORTED_KEYPAIR_NAME: 'INT_CON_012가 불러온 키페어 이름을 저장하지 않았습니다',
+  PW_FLAVOR_NAME: 'INT_CON_005가 인스턴스 유형 이름을 저장하지 않았습니다',
+  PW_SG_NAME: 'INT_CON_013이 보안 그룹 이름을 저장하지 않았습니다',
+  PW_ROUTER_NAME: 'INT_CON_032가 라우터 이름을 저장하지 않았습니다',
+  PW_VOLUME_GROUP_TYPE_NAME: 'INT_CON_037이 볼륨 그룹 타입 이름을 저장하지 않았습니다',
+  PW_VOLUME_GROUP_NAME: 'INT_CON_037이 볼륨 그룹 이름을 저장하지 않았습니다',
+};
+
 export function requireIdsEnv(key: string): string {
   const envKey = resolveEnvKey(key);
   const value = getIdsEnv(key);
   if (!value) {
-    throw new Error(
-      `[ids.env] Required variable not found: ${envKey}. Run the prerequisite scenario first.`,
-    );
+    const savedBy = IDS_ENV_MISSING_REASON[envKey]
+      ?? '이 값을 저장하는 앞 시나리오가 실패했거나 실행되지 않았습니다';
+    throw new Error(`${envKey}이 없습니다. ${savedBy}.`);
   }
   return value;
 }

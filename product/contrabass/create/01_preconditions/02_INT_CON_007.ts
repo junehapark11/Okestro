@@ -6,6 +6,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -34,9 +35,14 @@ export async function createVolumeType(
 ): Promise<void> {
   const volumeTypeName = generateResourceName('vt');
   const targetProject = TEST_ENV.projectName;
-  await openContrabassMenuList(page, CONTRABASS_MENU.volumeType, targetProject);
-  await clickListCreate(page);
-  const modal = await waitForCreateSurface(page, /볼륨 타입 생성|Create Volume Type/);
+  await step(1, 3, '볼륨 타입 메뉴 진입', async () => {
+    await openContrabassMenuList(page, CONTRABASS_MENU.volumeType, targetProject);
+    await clickListCreate(page);
+  });
+  let modal = page.locator('body');
+  let selectedBackend = '';
+  await step(2, 3, '볼륨 타입 생성 폼 입력', async () => {
+  modal = await waitForCreateSurface(page, /볼륨 타입 생성|Create Volume Type/);
   await fillPlaceholder(modal, /이름/, volumeTypeName);
   const desc = modal.getByPlaceholder(/설명/).first();
   if (await desc.isVisible().catch(() => false)) {
@@ -77,9 +83,12 @@ export async function createVolumeType(
       );
     }
   }
-  const selectedBackend = availableOptions[selectedIndex];
+  selectedBackend = availableOptions[selectedIndex];
   await options.nth(selectedIndex).click();
+  detail({ name: volumeTypeName, project: targetProject, backend: selectedBackend });
+  });
 
+  await step(3, 3, '볼륨 타입 생성 확인', async () => {
   await submitCreateForm(
     page,
     modal,
@@ -89,5 +98,7 @@ export async function createVolumeType(
   const tableRow = await findTableRow(page, volumeTypeName);
   await expect(tableRow).toContainText(selectedBackend);
   saveIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME, volumeTypeName);
+  createdResource(IDS_KEYS.VOLUME_TYPE_NAME, volumeTypeName);
   await captureStep(page, testInfo, 'INT_CON_007-success');
+  });
 }

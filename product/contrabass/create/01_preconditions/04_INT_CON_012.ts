@@ -12,6 +12,7 @@ import {
 import { join } from 'node:path';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -42,9 +43,13 @@ export async function importPublicKey(
   try {
     const targetProject = TEST_ENV.projectName;
     const targetKeypairName = generateResourceName('pubkey');
-    await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
+    await step(1, 3, '키페어 메뉴 진입', async () => {
+      await openContrabassMenuList(page, CONTRABASS_MENU.keypair, targetProject);
+    });
+    let modal = page.locator('body');
+    await step(2, 3, '공개 키 불러오기 폼 입력', async () => {
     await page.getByRole('button', { name: /공개 키 불러오기|Import/ }).click();
-    const modal = await waitForCreateSurface(page, /공개 키|Import/);
+    modal = await waitForCreateSurface(page, /공개 키|Import/);
     await fillPlaceholder(modal, /이름/, targetKeypairName);
     const fileInput = modal.locator('input[type="file"]');
     let supplied = false;
@@ -60,6 +65,9 @@ export async function importPublicKey(
       supplied = true;
     }
     if (!supplied) throw new Error('공개 키 파일 또는 입력란을 찾지 못했습니다.');
+    detail({ name: targetKeypairName, project: targetProject });
+    });
+    await step(3, 3, '공개 키 등록 확인', async () => {
     await submitCreateForm(
       page,
       modal,
@@ -67,8 +75,10 @@ export async function importPublicKey(
       `공개 키 ${targetKeypairName} 등록`,
     );
     saveIdsEnv(IDS_KEYS.IMPORTED_KEYPAIR_NAME, targetKeypairName);
+    createdResource(IDS_KEYS.IMPORTED_KEYPAIR_NAME, targetKeypairName);
     await findTableRow(page, targetKeypairName);
     await captureStep(page, testInfo, 'INT_CON_012-success');
+    });
   } finally {
     if (existsSync(keyPath)) unlinkSync(keyPath);
     if (existsSync(pubKeyPath)) unlinkSync(pubKeyPath);

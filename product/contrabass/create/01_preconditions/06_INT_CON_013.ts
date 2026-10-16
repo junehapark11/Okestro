@@ -9,6 +9,7 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -56,23 +57,33 @@ export async function createSecurityGroupWithIngress(
 ): Promise<void> {
   const targetProject = TEST_ENV.projectName;
   const targetSgName = generateResourceName('sg');
-  await openMenuGroup(page, 'VPC');
-  await clickMenuItem(page, '보안 그룹');
-  await waitForContrabassReady(page, targetProject);
-  await waitForContrabassListReady(page);
-  await clickListCreate(page);
-  const form = await waitForCreateSurface(page, /보안 그룹 생성|Create Security Group/);
-  await fillPlaceholder(form, /이름을 입력해 주세요/, targetSgName);
-  await form.getByPlaceholder(/설명을 입력해 주세요/).fill('BQA Test Security Group');
-  await captureStep(page, testInfo, 'security_group_filled_form');
-  await submitCreateForm(
-    page,
-    form,
-    (url, method) => method === 'POST' && /\/network\/security-groups(?:\?|$)/.test(url),
-    `보안 그룹 ${targetSgName} 생성`,
-  );
-  saveIdsEnv(IDS_KEYS.SG_NAME, targetSgName);
+  await step(1, 4, '보안 그룹 메뉴 진입', async () => {
+    await openMenuGroup(page, 'VPC');
+    await clickMenuItem(page, '보안 그룹');
+    await waitForContrabassReady(page, targetProject);
+    await waitForContrabassListReady(page);
+  });
+  let form = page.locator('body');
+  await step(2, 4, '보안 그룹 생성 폼 입력', async () => {
+    await clickListCreate(page);
+    form = await waitForCreateSurface(page, /보안 그룹 생성|Create Security Group/);
+    await fillPlaceholder(form, /이름을 입력해 주세요/, targetSgName);
+    await form.getByPlaceholder(/설명을 입력해 주세요/).fill('BQA Test Security Group');
+    await captureStep(page, testInfo, 'security_group_filled_form');
+    detail({ name: targetSgName, project: targetProject });
+  });
+  await step(3, 4, '보안 그룹 생성', async () => {
+    await submitCreateForm(
+      page,
+      form,
+      (url, method) => method === 'POST' && /\/network\/security-groups(?:\?|$)/.test(url),
+      `보안 그룹 ${targetSgName} 생성`,
+    );
+    saveIdsEnv(IDS_KEYS.SG_NAME, targetSgName);
+    createdResource(IDS_KEYS.SG_NAME, targetSgName);
+  });
 
+  await step(4, 4, '모든 포트 Ingress 규칙 생성', async () => {
   const row = await findTableRow(page, targetSgName);
   await openRowAction(page, row, /보안 규칙 관리/);
   await page.waitForURL(url => url.pathname.includes('/rule-create'), { timeout: 15_000 });
@@ -101,4 +112,5 @@ export async function createSecurityGroupWithIngress(
     .first();
   await expect(ruleRow).toBeVisible();
   await captureStep(page, testInfo, 'INT_CON_013-success');
+  });
 }

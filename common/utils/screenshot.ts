@@ -12,6 +12,7 @@ import {
 } from 'node:path';
 
 import { scenarioReportDir } from '../report/paths';
+import { artifact, noteVideo } from './logger';
 
 interface ScreenshotOptions {
   mask?: Locator[];
@@ -48,22 +49,30 @@ function screenshotOutputPath(
 }
 
 const pendingScenarioVideos: Promise<void>[] = [];
+const queuedSharedVideos = new WeakSet<Video>();
 
-async function persistScenarioVideo(
+async function persistScenarioVideoFile(
   video: Video,
-  testFile: string,
+  videoPath: string,
 ) {
-  const videoPath = reportArtifactPath(
-    testFile,
-    'video.webm',
-  );
-
   await mkdir(dirname(videoPath), {
     recursive: true,
   });
   await video.saveAs(videoPath);
   await video.delete();
-  console.log(`\n영상 저장: ${videoPath}\n`);
+  if (!noteVideo(videoPath)) {
+    console.log(`\n영상 저장: ${videoPath}\n`);
+  }
+}
+
+async function persistScenarioVideo(
+  video: Video,
+  testFile: string,
+) {
+  await persistScenarioVideoFile(
+    video,
+    reportArtifactPath(testFile, 'video.webm'),
+  );
 }
 
 /*
@@ -82,6 +91,32 @@ export function saveScenarioVideo(
 
   pendingScenarioVideos.push(
     persistScenarioVideo(video, testFile).catch(error => {
+      console.error('[영상] 저장 실패:', error);
+    }),
+  );
+}
+
+/*
+ * 한 탭을 스위트 끝까지 쓰는 경우 영상은 페이지가 닫힐 때 하나다.
+ * 시나리오 폴더에 video.webm 하나로 남긴다.
+ */
+export function queueSharedScenarioVideo(
+  page: Page,
+  testFile: string,
+) {
+  const video = page.video();
+
+  if (!video || queuedSharedVideos.has(video)) {
+    return;
+  }
+
+  queuedSharedVideos.add(video);
+  const videoPath = join(
+    dirname(scenarioReportDir(testFile)),
+    'video.webm',
+  );
+  pendingScenarioVideos.push(
+    persistScenarioVideoFile(video, videoPath).catch(error => {
       console.error('[영상] 저장 실패:', error);
     }),
   );
@@ -122,7 +157,9 @@ export async function takeScreenshot(
     animations: 'disabled',
   });
 
-  console.log(`\n스크린샷 저장: ${screenshotPath}\n`);
+  if (!artifact('screenshot', screenshotPath)) {
+    console.log(`\n스크린샷 저장: ${screenshotPath}\n`);
+  }
 
   return screenshotPath;
 }

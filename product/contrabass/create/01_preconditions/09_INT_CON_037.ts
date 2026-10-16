@@ -5,6 +5,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -70,9 +71,13 @@ export async function createVolumeGroupResources(
 ): Promise<void> {
   const targetProject = TEST_ENV.projectName;
   const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
-  await assignAdminRoleToAllUsers(page, targetProject);
+  await step(1, 4, '프로젝트 멤버 admin 역할 부여', async () => {
+    await assignAdminRoleToAllUsers(page, targetProject);
+    detail({ project: targetProject });
+  });
 
   const targetVgtName = generateResourceName('vgt');
+  await step(2, 4, '볼륨 그룹 타입 생성', async () => {
   await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroupType, targetProject);
   await clickListCreate(page);
   const typeForm = await waitForCreateSurface(page, /볼륨 그룹 타입 생성|Create Volume Group Type/);
@@ -94,8 +99,12 @@ export async function createVolumeGroupResources(
   );
   await findTableRow(page, targetVgtName);
   saveIdsEnv(IDS_KEYS.VOLUME_GROUP_TYPE_NAME, targetVgtName);
+  createdResource(IDS_KEYS.VOLUME_GROUP_TYPE_NAME, targetVgtName);
+  detail({ name: targetVgtName, project: targetProject });
+  });
 
   const targetVgName = generateResourceName('vg');
+  await step(3, 4, '볼륨 그룹 생성', async () => {
   await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroup, targetProject);
   await clickListCreate(page);
   const groupForm = await waitForCreateSurface(page, /볼륨 그룹 생성|Create Volume Group/);
@@ -155,10 +164,15 @@ export async function createVolumeGroupResources(
     `볼륨 그룹 ${targetVgName} 생성`,
   );
   saveIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME, targetVgName);
+  createdResource(IDS_KEYS.VOLUME_GROUP_NAME, targetVgName);
+  detail({ name: targetVgName, type: targetVgtName, volumeType: volumeTypeName });
+  });
+  await step(4, 4, '볼륨 그룹 AVAILABLE 확인', async () => {
   await waitForListRowStatus(
     page,
     targetVgName,
     /AVAILABLE|사용 가능|사용가능/i,
   );
   await captureStep(page, testInfo, 'INT_CON_037-success');
+  });
 }

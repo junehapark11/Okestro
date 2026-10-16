@@ -327,26 +327,7 @@ export async function runStep(
         : String(error);
 
     const failedStep = parseStepTitle(title);
-    const firstLine = reason
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .find(Boolean) ?? '원인을 확인하지 못했습니다';
-    let failedReason = firstLine;
-
-    if (/Target page, context or browser has been closed/i.test(reason)) {
-      failedReason = '브라우저 또는 페이지가 종료되었습니다';
-    } else if (/toHaveCount\(expected\) failed/i.test(reason)) {
-      failedReason = '기대한 리소스 개수와 일치하지 않습니다';
-    } else if (
-      /toBeVisible\(\) failed/i.test(reason)
-      || /element\(s\) not found/i.test(reason)
-    ) {
-      failedReason = '화면 요소를 찾지 못했습니다';
-    }
-
-    if (failedReason.length > 160) {
-      failedReason = `${failedReason.slice(0, 157)}...`;
-    }
+    const failedReason = clipFailureReason(summarizeFailure(reason));
 
     console.log(
       `FAILED_STEP\t${failedStep.tcId}\t${failedStep.tcName}\t${failedReason}`,
@@ -368,6 +349,104 @@ export async function runStep(
       .toBe(true);
     return false;
   }
+}
+
+function summarizeFailure(reason: string): string {
+  if (/Target page, context or browser has been closed/i.test(reason)) {
+    return '브라우저 또는 페이지가 종료되었습니다';
+  }
+
+  if (/toHaveAttribute\(expected\) failed/i.test(reason)) {
+    return describeAttributeFailure(reason);
+  }
+
+  if (/waitForResponse: Timeout \d+ms exceeded/i.test(reason)) {
+    return describeResponseTimeout(reason);
+  }
+
+  if (/toHaveCount\(expected\) failed/i.test(reason)) {
+    const expected = messageField(reason, 'Expected');
+    const received = messageField(reason, 'Received');
+    if (expected && received) {
+      return `${locatorPhrase(reason)} 개수가 기대와 다릅니다. 기대 ${cleanQuoted(expected)}, 실제 ${cleanQuoted(received)}`;
+    }
+    return '기대한 리소스 개수와 일치하지 않습니다';
+  }
+
+  if (
+    /toBeVisible\(\) failed/i.test(reason)
+    || /element\(s\) not found/i.test(reason)
+  ) {
+    const target = locatorPhrase(reason);
+    return target === '화면 요소'
+      ? '화면 요소를 찾지 못했습니다'
+      : `${withSubject(target)} 화면에 없습니다`;
+  }
+
+  return reason
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(Boolean) ?? '원인을 확인하지 못했습니다';
+}
+
+function describeAttributeFailure(reason: string): string {
+  const target = locatorPhrase(reason);
+  const expected = cleanQuoted(messageField(reason, 'Expected'));
+  const received = cleanQuoted(
+    messageField(reason, 'Received')
+    ?? reason.match(/unexpected value "([^"]*)"/)?.[1],
+  );
+  const attribute = /aria-selected="/.test(reason)
+    ? 'aria-selected'
+    : reason.match(/(aria-[a-z0-9-]+)="/)?.[1];
+
+  if (attribute === 'aria-selected' && expected === 'true' && received === 'false') {
+    return `${withSubject(target)} 선택되지 않았습니다. aria-selected 기대 true, 실제 false`;
+  }
+
+  const name = attribute ? `${attribute} ` : '';
+  return `${target} ${name}속성이 기대와 다릅니다. 기대 ${expected}, 실제 ${received}`;
+}
+
+function describeResponseTimeout(reason: string): string {
+  const timeoutMs = reason.match(/Timeout (\d+)ms exceeded/)?.[1];
+  const seconds = timeoutMs ? Math.round(Number(timeoutMs) / 1000) : 0;
+  const wait = seconds > 0 ? `${seconds}초 안에 ` : '';
+  const url = reason.match(/https?:\/\/\S+/)?.[0]?.replace(/[),.;]+$/, '');
+  if (url) return `${url} 응답을 ${wait}받지 못했습니다`;
+  return `기다리던 API 응답을 ${wait}받지 못했습니다`;
+}
+
+function locatorPhrase(reason: string): string {
+  const role = reason.match(/getByRole\('(\w+)',\s*\{\s*name:\s*(?:\/([^/]+)\/|['"]([^'"]+)['"])/);
+  if (!role) return '화면 요소';
+  const name = (role[2] ?? role[3] ?? '').split('|')[0].trim();
+  const noun = role[1] === 'tab'
+    ? '탭'
+    : role[1] === 'button'
+      ? '버튼'
+      : role[1] === 'link'
+        ? '링크'
+        : '요소';
+  return name ? `${name} ${noun}` : noun;
+}
+
+function messageField(reason: string, label: string): string | undefined {
+  return reason.match(new RegExp(`^${label}:\\s*(.+)$`, 'm'))?.[1]?.trim();
+}
+
+function cleanQuoted(value: string | undefined): string {
+  return value?.replace(/^["']|["']$/g, '').trim() || '확인 불가';
+}
+
+function withSubject(name: string): string {
+  const last = name.charCodeAt(name.length - 1);
+  const hasBatchim = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 !== 0;
+  return `${name}${hasBatchim ? '이' : '가'}`;
+}
+
+function clipFailureReason(reason: string): string {
+  return reason.length > 160 ? `${reason.slice(0, 157)}...` : reason;
 }
 
 /*

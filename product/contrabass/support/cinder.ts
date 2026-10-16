@@ -761,29 +761,11 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    let headers = await this.captureListHeaders(uiPath, apiPath);
-    let authenticationRecoveries = 0;
+    const headers = await this.captureListHeaders(uiPath, apiPath);
     let terminalStatus = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      let records: Record<string, unknown>[];
-      try {
-        records = await this.fetchNamedRecords(apiPath, headers);
-      } catch (error) {
-        if (!(error instanceof ContrabassResponseError)
-          || error.status !== 401
-          || authenticationRecoveries >= 1) {
-          throw error;
-        }
-        authenticationRecoveries += 1;
-        console.warn(
-          `[Auth] ${name} 상태 확인 중 인증이 만료되어 세션과 API 헤더를 갱신합니다.`,
-        );
-        const { openStoredContrabassSession } = await import('./auth.js');
-        await openStoredContrabassSession(this.page);
-        headers = await this.captureListHeaders(uiPath, apiPath);
-        return false;
-      }
+      const records = await this.fetchNamedRecords(apiPath, headers);
       const record = records.find(item => item.name === name);
       if (!record) return false;
       const status = String(record.status ?? '');

@@ -194,8 +194,6 @@ async function createIncrementalBackupSchedule(
 
 const BACKUP_READY = /AVAILABLE|사용\s*가능/i;
 const BACKUP_FAILED = /ERROR|FAILED|오류|실패/i;
-const BACKUP_SCHEDULE_WAIT_MS = 150_000;
-
 /*
  * 스케줄 백업 이름은 "{스케줄 이름}-YYYYMMDD-HHmmss" 형식의 일반 텍스트다.
  * 행 안의 링크는 원본 볼륨이므로 이름 패턴으로 백업을 구분한다.
@@ -206,7 +204,7 @@ function backupNameFromRow(text: string, scheduleName: string): string {
 }
 
 /**
- * 스케줄 실행 시각까지 기다린 뒤, knownNames에 없는 새 백업이 AVAILABLE이 될 때까지 기다린다.
+ * knownNames에 없는 새 백업이 AVAILABLE이 될 때까지 기다린다.
  * backupType을 주면 행의 유형(풀 백업/증분 백업)도 확인한다.
  */
 async function waitForNewBackup(
@@ -217,40 +215,40 @@ async function waitForNewBackup(
   label: string,
   backupType?: RegExp,
 ): Promise<{ row: Locator; name: string }> {
-  console.log(`[INT-CON-044] ${label} 볼륨 백업 생성 대기 2분 30초`);
-  await page.waitForTimeout(BACKUP_SCHEDULE_WAIT_MS);
-  console.log(`[INT-CON-044] ${label} 볼륨 백업 상태 확인 시작`);
+  console.log(`[INT-CON-044] ${label} 볼륨 백업 목록에서 새 행을 확인합니다`);
   await openMenuGroup(page, '스토리지');
   await clickMenuItem(page, '볼륨 백업');
 
-  const deadline = Date.now() + 10 * 60_000;
-  for (let attempt = 1; Date.now() < deadline; attempt += 1) {
-    let lastStatus = '새 백업 행 없음';
+  let found: { row: Locator; name: string } | undefined;
+  let failure = '';
+  await expect.poll(async () => {
     const rows = page.locator('tbody tr').filter({ hasText: volumeName });
     const count = await rows.count();
     for (let index = 0; index < count; index += 1) {
       const row = rows.nth(index);
-      // 새로고침 중 행이 사라지면 innerText가 다시 나타날 때까지 기다리므로 짧게 끊는다.
       const text = (await row.innerText({ timeout: 5_000 }).catch(() => '')).replace(/\s+/g, ' ');
       const name = backupNameFromRow(text, scheduleName);
       if (!name || knownNames.has(name)) continue;
       if (BACKUP_FAILED.test(text)) {
-        throw new Error(`${label} 볼륨 백업이 실패했습니다: ${text}`);
+        failure = text;
+        return true;
       }
       if (BACKUP_READY.test(text)) {
         if (backupType && !backupType.test(text)) {
-          throw new Error(`${label} 볼륨 백업 유형이 예상과 다릅니다: ${text}`);
+          failure = `${label} 볼륨 백업 유형이 예상과 다릅니다: ${text}`;
+          return true;
         }
-        console.log(`[INT-CON-044] ${label} 볼륨 백업 AVAILABLE 확인: ${name}`);
-        return { row, name };
+        found = { row, name };
+        return true;
       }
-      lastStatus = text;
     }
-    console.log(`[INT-CON-044] ${label} 볼륨 백업 상태 확인 ${attempt}회차: ${lastStatus.slice(0, 120)}`);
     await clickListRefresh(page);
-    await page.waitForTimeout(10_000);
-  }
-  throw new Error(`${label} 볼륨 백업이 준비되지 않았습니다: ${volumeName}, ${scheduleName}`);
+    return false;
+  }, { timeout: 10 * 60_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
+  if (failure) throw new Error(failure.startsWith(label) ? failure : `${label} 볼륨 백업이 실패했습니다: ${failure}`);
+  if (!found) throw new Error(`${label} 볼륨 백업이 준비되지 않았습니다: ${volumeName}, ${scheduleName}`);
+  console.log(`[INT-CON-044] ${label} 볼륨 백업 AVAILABLE 확인: ${found.name}`);
+  return found;
 }
 
 /** 1차 백업 이후 원본 볼륨(/mnt/mydata)에 증분 데이터(con2.txt)를 추가한다. */
@@ -418,11 +416,12 @@ export async function createIncrementalVolumeBackup(
   await ui.expectVolumeAvailable(volumeName);
   await ui.attachVolume(instanceName, volumeName);
 
-  console.log(`[INT-CON-044] ${instanceName} 웹콘솔 진입 전 게스트 부팅 대기 90초`);
-  await page.waitForTimeout(90_000);
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+      promptTimeoutMs: 90_000,
+    });
     await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS, undefined, { fastTyping: true });
     await captureStep(consolePage, testInfo, 'INT-CON-044-mount');
   } finally {

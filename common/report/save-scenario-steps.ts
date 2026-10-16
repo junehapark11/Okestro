@@ -1,5 +1,6 @@
 import type { TestInfo } from '@playwright/test';
 
+import { artifact, isRunLogActive, warn } from '../utils/logger';
 import { stepsXlsxPath } from './paths';
 import {
   isReportableTcStep,
@@ -132,17 +133,23 @@ export async function saveScenarioStepsXlsx(
 
   try {
     await writeStepsXlsx(filePath, rows);
-    console.log(
-      `\n단계 결과 저장: ${filePath}\n`,
-    );
+    if (!artifact('xlsx', filePath)) {
+      console.log(
+        `\n단계 결과 저장: ${filePath}\n`,
+      );
+    }
   } catch (error) {
     const reason =
       error instanceof Error
         ? error.message
         : String(error);
 
-    console.error(
-      `\n단계 결과 저장 실패: ${filePath}\n${reason}\n`,
-    );
+    if (isRunLogActive()) {
+      warn(`단계 결과 저장 실패: ${reason}`);
+    } else {
+      console.error(
+        `\n단계 결과 저장 실패: ${filePath}\n${reason}\n`,
+      );
+    }
   }
 }

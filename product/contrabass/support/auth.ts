@@ -1,18 +1,10 @@
 import { createReadStream, createWriteStream, openSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { loginWithCredentials } from '../../../common/login/login';
 import { TEST_ENV } from './env';
 import { isSuccessfulReturnCode } from './api-response';
 import { waitForContrabassReady } from '../utils';
-
-export const CONTRABASS_AUTH_STATE_PATH = resolve(
-  '.playwright',
-  'auth',
-  'contrabass.json',
-);
 
 const AUTHENTICATED_UI_SELECTOR = '.btn-navigator .name-sub, #okestro-contrabass, a[href^="/contrabass/"]';
 
@@ -29,13 +21,10 @@ type LoginOptions = {
 
 const START_SCREEN_PREREQUISITE_ERROR =
   '[Auth] 시작 화면 재설정이 필요합니다. INT_CON_001을 먼저 실행해 시작 화면을 설정하세요.';
-const SESSION_EXPIRED_ERROR =
-  '[Auth] Contrabass 인증 세션이 만료되었습니다. 테스트를 다시 실행해 로그인해 주세요.';
 
 async function openContrabassDashboard(
   page: Page,
   allowStartScreenReset: boolean,
-  requireStoredSession = false,
 ): Promise<void> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     await page.goto('/contrabass/dashboard', { waitUntil: 'load' });
@@ -69,9 +58,7 @@ async function openContrabassDashboard(
     }
 
     if (destination === 'login') {
-      throw new Error(requireStoredSession
-        ? SESSION_EXPIRED_ERROR
-        : '[Auth] 로그인 후 CONTRABASS 대시보드로 이동하지 못했습니다.');
+      throw new Error('[Auth] 로그인 후 CONTRABASS 대시보드로 이동하지 못했습니다.');
     }
 
     if (destination === 'dashboard') {
@@ -85,30 +72,6 @@ async function openContrabassDashboard(
   }
 
   throw new Error('[Auth] 시작 화면을 저장한 후에도 CONTRABASS 대시보드에 진입하지 못했습니다.');
-}
-
-async function saveContrabassStorageState(page: Page): Promise<void> {
-  await mkdir(dirname(CONTRABASS_AUTH_STATE_PATH), { recursive: true });
-  await page.context().storageState({ path: CONTRABASS_AUTH_STATE_PATH });
-}
-
-/** 저장된 인증 상태로 CONTRABASS 대시보드에 진입한다. */
-export async function openStoredContrabassSession(
-  page: Page,
-  options: LoginOptions = {},
-): Promise<void> {
-  try {
-    await openContrabassDashboard(
-      page,
-      options.allowStartScreenReset ?? false,
-      true,
-    );
-  } catch (error) {
-    if (!(error instanceof Error) || error.message !== SESSION_EXPIRED_ERROR) throw error;
-    console.warn('[Auth] 저장된 세션이 만료되어 다시 로그인하고 storageState를 갱신합니다.');
-    await performLogin(page, options);
-    await saveContrabassStorageState(page);
-  }
 }
 
 type ProviderOption = {

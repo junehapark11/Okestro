@@ -183,26 +183,29 @@ async function waitForBackupRow(
   page: Page,
   hints: readonly string[],
 ): Promise<Locator> {
-  const deadline = Date.now() + 10 * 60_000;
-  for (let attempt = 1; Date.now() < deadline; attempt += 1) {
-    let lastStatus = '행 없음';
+  let found: Locator | undefined;
+  let failure = '';
+  await expect.poll(async () => {
     for (const hint of hints) {
       const row = page.locator('tbody tr').filter({ hasText: hint }).first();
       if (!await row.isVisible().catch(() => false)) continue;
-      // 새로고침 중 행이 사라지면 innerText가 다시 나타날 때까지 기다리므로 짧게 끊는다.
       const text = (await row.innerText({ timeout: 5_000 }).catch(() => '')).replace(/\s+/g, ' ');
       if (!text) continue;
       if (BACKUP_FAILED.test(text)) {
-        throw new Error(`볼륨 백업이 실패했습니다: ${text}`);
+        failure = text;
+        return true;
       }
-      if (BACKUP_READY.test(text)) return row;
-      lastStatus = text;
+      if (BACKUP_READY.test(text)) {
+        found = row;
+        return true;
+      }
     }
-    console.log(`[INT-CON-043] 볼륨 백업 상태 확인 ${attempt}회차: ${lastStatus.slice(0, 120)}`);
     await clickListRefresh(page);
-    await page.waitForTimeout(10_000);
-  }
-  throw new Error(`볼륨 백업이 준비되지 않았습니다: ${hints.join(', ')}`);
+    return false;
+  }, { timeout: 10 * 60_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
+  if (failure) throw new Error(`볼륨 백업이 실패했습니다: ${failure}`);
+  if (!found) throw new Error(`볼륨 백업이 준비되지 않았습니다: ${hints.join(', ')}`);
+  return found;
 }
 
 async function restoreVolumeFromBackup(
@@ -213,9 +216,7 @@ async function restoreVolumeFromBackup(
   volumeName: string,
   scheduleName: string,
 ): Promise<void> {
-  console.log('[INT-CON-043] 볼륨 백업 생성 대기 2분 30초');
-  await page.waitForTimeout(150_000);
-  console.log('[INT-CON-043] 볼륨 백업 목록에서 백업 상태 확인 시작');
+  console.log('[INT-CON-043] 볼륨 백업 목록에서 준비된 행을 확인합니다');
   await openMenuGroup(page, '스토리지');
   await clickMenuItem(page, '볼륨 백업');
   const backupRow = await waitForBackupRow(page, [volumeName, scheduleName]);
@@ -344,11 +345,12 @@ export async function mountAdditionalVolumeOnConsole(
   await ui.expectVolumeAvailable(volumeName);
   await ui.attachVolume(instanceName, volumeName);
 
-  console.log(`[INT-CON-043] ${instanceName} 웹콘솔 진입 전 게스트 부팅 대기 90초`);
-  await page.waitForTimeout(90_000);
   const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword);
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+      promptTimeoutMs: 90_000,
+    });
     await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS, undefined, { fastTyping: true });
     await captureStep(consolePage, testInfo, 'INT-CON-043-mount');
   } finally {

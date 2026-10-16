@@ -87,24 +87,31 @@ async function findBackupRow(page: Page, hint: string): Promise<Locator | undefi
 }
 
 async function waitForDeletableBackup(page: Page, hints: readonly string[]): Promise<Locator | undefined> {
-  const deadline = Date.now() + 5 * 60_000;
-  while (Date.now() < deadline) {
-    let sawRow = false;
+  let found: Locator | undefined;
+  let failure = '';
+  let sawRow = false;
+  await expect.poll(async () => {
+    sawRow = false;
     for (const hint of hints) {
       const row = await findBackupRow(page, hint);
       if (!row) continue;
       sawRow = true;
       const text = (await row.innerText()).replace(/\s+/g, ' ');
       if (BACKUP_FAILED.test(text)) {
-        throw new Error(`볼륨 백업이 실패 상태입니다: ${text}`);
+        failure = text;
+        return true;
       }
-      if (BACKUP_READY.test(text)) return row;
+      if (BACKUP_READY.test(text)) {
+        found = row;
+        return true;
+      }
     }
-    if (!sawRow) return undefined;
+    if (!sawRow) return true;
     await clickListRefresh(page);
-    await page.waitForTimeout(5_000);
-  }
-  throw new Error(`볼륨 백업이 삭제 가능 상태가 되지 않았습니다: ${hints.join(', ')}`);
+    return false;
+  }, { timeout: 5 * 60_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
+  if (failure) throw new Error(`볼륨 백업이 실패 상태입니다: ${failure}`);
+  return found;
 }
 
 async function deleteVolumeBackups(page: Page, hints: readonly string[], maxBackups = 5): Promise<void> {
@@ -117,7 +124,7 @@ async function deleteVolumeBackups(page: Page, hints: readonly string[], maxBack
       return;
     }
     await deleteVisibleRow(page, row, '볼륨 백업');
-    await page.waitForTimeout(2_000);
+    await expect(row).toHaveCount(0, { timeout: 30_000 });
   }
   for (const hint of hints) {
     if (await findBackupRow(page, hint)) {

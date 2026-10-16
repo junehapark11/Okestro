@@ -4,6 +4,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -29,8 +30,13 @@ export async function createDhcpStaticNetworks(
 ): Promise<void> {
   const dhcpNetworkName = generateResourceName('net-dhcp');
   const dhcpSubnetName = generateResourceName('snet-dhcp');
-  await createInternalNetwork(page, dhcpNetworkName);
-  saveIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME, dhcpNetworkName);
+  await step(1, 4, 'DHCP 세그먼트 생성', async () => {
+    await createInternalNetwork(page, dhcpNetworkName);
+    saveIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME, dhcpNetworkName);
+    createdResource(IDS_KEYS.DHCP_NETWORK_NAME, dhcpNetworkName);
+    detail({ name: dhcpNetworkName });
+  });
+  await step(2, 4, 'DHCP 서브넷 생성', async () => {
   await createSubnet(page, dhcpNetworkName, dhcpSubnetName, {
     cidr: '172.16.0.0/24',
     gatewayIp: '172.16.0.1',
@@ -39,10 +45,14 @@ export async function createDhcpStaticNetworks(
     dnsNameservers: ['8.8.8.8'],
   });
   saveIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME, dhcpSubnetName);
+  createdResource(IDS_KEYS.DHCP_SUBNET_NAME, dhcpSubnetName);
+  detail({ name: dhcpSubnetName, cidr: '172.16.0.0/24', dhcp: 'on' });
+  });
 
   const staticNetworkName = generateResourceName('net-st');
   const staticSubnetName = generateResourceName('snet-st');
   const staticCidr = '192.168.0.0/24';
+  await step(3, 4, 'STATIC 세그먼트와 서브넷 생성', async () => {
   await createInternalNetwork(page, staticNetworkName);
   saveIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME, staticNetworkName);
   await createSubnet(page, staticNetworkName, staticSubnetName, {
@@ -54,7 +64,12 @@ export async function createDhcpStaticNetworks(
   saveIdsEnv(IDS_KEYS.SEGMENT_NAME, staticNetworkName);
   saveIdsEnv(IDS_KEYS.SUBNET_NAME, staticSubnetName);
   saveIdsEnv(IDS_KEYS.SUBNET_CIDR, staticCidr);
+  createdResource(IDS_KEYS.STATIC_NETWORK_NAME, staticNetworkName);
+  createdResource(IDS_KEYS.STATIC_SUBNET_NAME, staticSubnetName);
+  detail({ segment: staticNetworkName, subnet: staticSubnetName, cidr: staticCidr, dhcp: 'off' });
+  });
 
+  await step(4, 4, 'STATIC 포트 생성', async () => {
   for (const [key, name, description, host] of [
     [IDS_KEYS.STATIC_PORT_NAME, generateResourceName('port-st'), 'BQA Test STATIC Port', 10],
     [IDS_KEYS.ADDITIONAL_PORT_NAME, generateResourceName('port-st2'), 'BQA Test Additional STATIC Port', 11],
@@ -68,7 +83,9 @@ export async function createDhcpStaticNetworks(
       fixedIp: hostInCidr(staticCidr, host),
     });
     saveIdsEnv(key, name);
+    createdResource(key, name);
   }
 
   await captureStep(page, testInfo, 'INT_CON_006-success');
+  });
 }

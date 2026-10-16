@@ -11,6 +11,7 @@ import {
 } from 'node:path';
 import { stdout } from 'node:process';
 
+import { hasRunSession } from '../utils/logger';
 import {
   buildLogFileName,
   buildLogHeader,
@@ -231,9 +232,11 @@ export async function end_log(
 
   handle.restore?.();
   fallbackLogPath = undefined;
-  stdout.write(
-    `\n콘솔 로그 저장: ${handle.filePath}\n\n`,
-  );
+  if (!hasRunSession()) {
+    stdout.write(
+      `\n콘솔 로그 저장: ${handle.filePath}\n\n`,
+    );
+  }
 
   return handle.filePath;
 }

@@ -9,12 +9,20 @@ import {
   mkdirSync,
   statSync,
 } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import {
   basename,
   dirname,
+  join,
 } from 'node:path';
 
 import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
+import {
+  bindRunSession,
+  testEnd,
+  testStart,
+  type RunStatus,
+} from '../../common/utils/logger';
 import {
   contrabassLogContextFromTestFile,
   end_log,
@@ -22,21 +30,21 @@ import {
 } from '../../common/log/log';
 import {
   flushScenarioVideos,
+  queueSharedScenarioVideo,
   reportArtifactPath,
-  saveScenarioVideo,
   takeScreenshot,
 } from '../../common/utils/screenshot';
-import { CONTRABASS_AUTH_STATE_PATH, openStoredContrabassSession } from './support/auth';
+import { performLogin } from './support/auth';
 import { installCloudViewDismissHandler } from './utils';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
-  allowStartScreenReset: boolean;
   contrabassLog: Awaited<ReturnType<typeof init_log>> | undefined;
   scenarioLifecycle: void;
 };
 
 type ContrabassWorkerFixtures = {
+  suitePage: Page;
   flushVideos: void;
 };
 
@@ -48,10 +56,18 @@ type BrowserCloseState = {
 const browserCloseStates = new WeakMap<Page, BrowserCloseState>();
 
 function beginBrowserCloseMonitoring(page: Page): void {
+  const existing = browserCloseStates.get(page);
+  if (existing) {
+    existing.active = true;
+    existing.reason = undefined;
+    return;
+  }
+
   const state: BrowserCloseState = { active: true };
   const recordClose = (source: 'page' | 'context') => {
-    if (state.active && !state.reason) {
-      state.reason = source;
+    const current = browserCloseStates.get(page);
+    if (current?.active && !current.reason) {
+      current.reason = source;
     }
   };
 
@@ -72,13 +88,71 @@ function scenarioId(testInfo: TestInfo): string {
     .replace(/^\d+_/, '');
 }
 
+const PRECONDITIONS_SCOPE = '/product/contrabass/create/01_preconditions/';
+
+function isPreconditionsCreate(file: string): boolean {
+  return file.replaceAll('\\', '/').includes(PRECONDITIONS_SCOPE);
+}
+
+function runStatus(testInfo: TestInfo): RunStatus {
+  if (testInfo.status === 'skipped') return 'SKIP';
+  if (
+    testInfo.errors.length > 0
+    || testInfo.status === 'failed'
+    || testInfo.status === 'timedOut'
+    || testInfo.status === 'interrupted'
+  ) {
+    return 'FAIL';
+  }
+  return 'PASS';
+}
+
 export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
+  /*
+   * flushVideos는 워커 시작 시 먼저 준비되고, suitePage는 첫 TC에서 나중에 준비된다.
+   * 종료는 역순이라 suitePage가 탭을 닫은 뒤에 영상 저장을 기다린다.
+   */
   flushVideos: [async ({}, use) => {
     await use();
     await flushScenarioVideos();
   }, { scope: 'worker', auto: true }],
 
-  allowStartScreenReset: [true, { option: true }],
+  suitePage: [async ({ browser }, use, workerInfo) => {
+    const projectUse = workerInfo.project.use;
+    const videoDir = join(workerInfo.project.outputDir, 'contrabass-suite-video');
+    await mkdir(videoDir, { recursive: true });
+    const videoOption = projectUse.video;
+    const videoSize = videoOption
+      && typeof videoOption === 'object'
+      && 'size' in videoOption
+      && videoOption.size
+      ? videoOption.size
+      : { width: 1920, height: 1080 };
+    const context = await browser.newContext({
+      baseURL: projectUse.baseURL,
+      ignoreHTTPSErrors: projectUse.ignoreHTTPSErrors,
+      viewport: projectUse.viewport ?? { width: 1920, height: 1080 },
+      locale: projectUse.locale,
+      recordVideo: {
+        dir: videoDir,
+        size: videoSize,
+      },
+    });
+    const page = await context.newPage();
+    if (projectUse.actionTimeout) {
+      page.setDefaultTimeout(projectUse.actionTimeout);
+    }
+    if (projectUse.navigationTimeout) {
+      page.setDefaultNavigationTimeout(projectUse.navigationTimeout);
+    }
+    await installCloudViewDismissHandler(page);
+    await performLogin(page, { allowStartScreenReset: true });
+    try {
+      await use(page);
+    } finally {
+      await context.close();
+    }
+  }, { scope: 'worker', timeout: 0 }],
 
   /*
    * run.mjs 실행 시에는 PW_LOG_FILE로 중복을 막고,
@@ -109,21 +183,15 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
   ],
 
   page: [
-    async ({ page, allowStartScreenReset }, use, testInfo) => {
-      beginBrowserCloseMonitoring(page);
+    async ({ suitePage }, use) => {
+      beginBrowserCloseMonitoring(suitePage);
       try {
-        await installCloudViewDismissHandler(page);
-        await openStoredContrabassSession(page, {
-          allowStartScreenReset,
-        });
-        await use(page);
+        await use(suitePage);
       } catch (error) {
-        if (endBrowserCloseMonitoring(page)) {
+        if (endBrowserCloseMonitoring(suitePage)) {
           throw new Error('[Contrabass] 브라우저 창 또는 탭이 닫혀 현재 시나리오를 중단했습니다.');
         }
         throw error;
-      } finally {
-        browserCloseStates.delete(page);
       }
     },
     // 이미지 PUT 업로드(최대 30분), ACTIVE 대기(최대 30분)와 인증·리포트 teardown 시간을 함께 확보한다.
@@ -132,6 +200,16 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
 
   scenarioLifecycle: [
     async ({ page }, use, testInfo) => {
+      const preconditions = isPreconditionsCreate(testInfo.file);
+      if (preconditions) {
+        bindRunSession(
+          PRECONDITIONS_SCOPE,
+          join(process.cwd(), 'report', 'contrabass', 'create', '01_preconditions', 'run-session.json'),
+        );
+        const [id, ...titleParts] = testInfo.title.split('|');
+        testStart(id.trim(), titleParts.join('|').trim() || testInfo.title, 'create');
+      }
+      const startedAt = Date.now();
       let executionError: unknown;
       try {
         await use();
@@ -140,23 +218,6 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       }
 
       const browserCloseReason = endBrowserCloseMonitoring(page);
-
-      if (
-        !executionError
-        && testInfo.errors.length === 0
-        && !page.isClosed()
-      ) {
-        try {
-          await page.context().storageState({
-            path: CONTRABASS_AUTH_STATE_PATH,
-          });
-        } catch (error) {
-          executionError = new Error(
-            '[Contrabass] 인증 및 프로젝트 선택 상태를 저장하지 못했습니다.',
-            { cause: error },
-          );
-        }
-      }
 
       try {
         if (!page.isClosed() && (testInfo.errors.length > 0 || executionError)) {
@@ -170,13 +231,12 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
         console.error('[Contrabass] 실패 스크린샷 저장 실패:', error);
       }
 
-      try {
-        await saveScenarioVideo(page, testInfo.file);
-      } catch (error) {
-        console.error('[Contrabass] 영상 저장 실패:', error);
-      }
+      queueSharedScenarioVideo(page, testInfo.file);
 
       await saveScenarioStepsXlsx(testInfo);
+      if (preconditions) {
+        testEnd(runStatus(testInfo), testInfo.duration || Date.now() - startedAt);
+      }
 
       if (browserCloseReason) {
         throw new Error('[Contrabass] 브라우저 창 또는 탭이 닫혀 현재 시나리오를 중단했습니다.');

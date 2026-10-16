@@ -21,12 +21,6 @@ export const AUTH_STATE_PATH = resolve(
   'user.json',
 );
 
-export const CONTRABASS_AUTH_STATE_PATH = resolve(
-  '.playwright',
-  'auth',
-  'contrabass.json',
-);
-
 export default async function globalSetup(
   config: FullConfig,
 ) {
@@ -35,13 +29,11 @@ export default async function globalSetup(
     return;
   }
 
-  const isContrabass =
-    process.env.PW_AUTH_PRODUCT === 'contrabass';
-  const project = isContrabass
-    ? config.projects.find(
-      candidate => candidate.name === 'contrabass-chromium',
-    ) ?? config.projects[0]
-    : config.projects[0];
+  if (process.env.PW_AUTH_PRODUCT === 'contrabass') {
+    return;
+  }
+
+  const project = config.projects[0];
   const browser = await chromium.launch(
     project.use.launchOptions,
   );
@@ -55,21 +47,10 @@ export default async function globalSetup(
     });
     const page = await context.newPage();
 
-    if (isContrabass) {
-      const {
-        performLogin,
-      } = await import('../product/contrabass/support/auth.js');
-      await performLogin(page, {
-        allowStartScreenReset: true,
-      });
-    } else {
-      await loginWithCredentials(page);
-      await waitForLoggedInMenu(page);
-    }
+    await loginWithCredentials(page);
+    await waitForLoggedInMenu(page);
 
-    const authStatePath = isContrabass
-      ? CONTRABASS_AUTH_STATE_PATH
-      : AUTH_STATE_PATH;
+    const authStatePath = AUTH_STATE_PATH;
     await mkdir(dirname(authStatePath), {
       recursive: true,
     });

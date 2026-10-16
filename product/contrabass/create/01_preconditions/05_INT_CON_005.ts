@@ -6,6 +6,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { createdResource, detail, step } from '../../../../common/utils/logger';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -142,18 +143,32 @@ export async function createInstanceTypes(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  await openContrabassMenuList(page, CONTRABASS_MENU.flavor);
   const basic = generateResourceName('flv');
   const mig = generateResourceName('flv-mig');
   const nonstop = generateResourceName('flv-ns');
-  await createFlavor(page, basic, '4', '4');
-  saveIdsEnv(IDS_KEYS.FLAVOR_NAME, basic);
-  await addBasicFlavorQos(page, basic);
-  await openContrabassMenuList(page, CONTRABASS_MENU.flavor);
-  await createFlavor(page, mig, '12', '12');
-  saveIdsEnv(IDS_KEYS.MIG_FLAVOR_NAME, mig);
-  saveIdsEnv(IDS_KEYS.RESIZE_FLAVOR_NAME, mig);
-  await createFlavor(page, nonstop, '8', '8');
-  saveIdsEnv(IDS_KEYS.NONSTOP_FLAVOR_NAME, nonstop);
-  await captureStep(page, testInfo, 'INT_CON_005-success');
+  await step(1, 4, '기본 플레이버 생성', async () => {
+    await openContrabassMenuList(page, CONTRABASS_MENU.flavor);
+    await createFlavor(page, basic, '4', '4');
+    saveIdsEnv(IDS_KEYS.FLAVOR_NAME, basic);
+    createdResource(IDS_KEYS.FLAVOR_NAME, basic);
+    detail({ name: basic, vcpu: 4, ram: 4 });
+  });
+  await step(2, 4, '기본 플레이버 QoS 설정', async () => {
+    await addBasicFlavorQos(page, basic);
+  });
+  await step(3, 4, '마이그레이션 플레이버 생성', async () => {
+    await openContrabassMenuList(page, CONTRABASS_MENU.flavor);
+    await createFlavor(page, mig, '12', '12');
+    saveIdsEnv(IDS_KEYS.MIG_FLAVOR_NAME, mig);
+    saveIdsEnv(IDS_KEYS.RESIZE_FLAVOR_NAME, mig);
+    createdResource(IDS_KEYS.MIG_FLAVOR_NAME, mig);
+    detail({ name: mig, vcpu: 12, ram: 12 });
+  });
+  await step(4, 4, '논스톱 플레이버 생성', async () => {
+    await createFlavor(page, nonstop, '8', '8');
+    saveIdsEnv(IDS_KEYS.NONSTOP_FLAVOR_NAME, nonstop);
+    createdResource(IDS_KEYS.NONSTOP_FLAVOR_NAME, nonstop);
+    detail({ name: nonstop, vcpu: 8, ram: 8 });
+    await captureStep(page, testInfo, 'INT_CON_005-success');
+  });
 }

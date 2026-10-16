@@ -6,6 +6,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
+import { detail, resource, step } from '../../../../common/utils/logger';
 import {
   assertContrabassResponse,
   CONTRABASS_MENU,
@@ -25,16 +26,21 @@ export async function ensureProjectQuotaUnlimited(
   projectName: string,
   testInfo: TestInfo,
 ): Promise<void> {
-  await openContrabassMenuList(page, CONTRABASS_MENU.project);
+  await step(1, 4, '프로젝트 목록 진입', async () => {
+    await openContrabassMenuList(page, CONTRABASS_MENU.project);
+    detail({ project: projectName });
+  });
 
   let projectRow = page.locator('tbody tr').filter({
     has: page.getByText(projectName, { exact: true }),
   }).first();
+  let exists = false;
 
+  await step(2, 4, '프로젝트 확인 또는 생성', async () => {
   await page.getByPlaceholder(/항목 이름|Please enter|입력/).first().fill(projectName);
   await page.keyboard.press('Enter');
   await waitForContrabassListReady(page);
-  let exists = await projectRow.count() > 0;
+  exists = await projectRow.count() > 0;
 
   if (!exists) {
     await clickListCreate(page);
@@ -58,7 +64,9 @@ export async function ensureProjectQuotaUnlimited(
       has: page.getByText(projectName, { exact: true }),
     }).first();
     exists = await projectRow.count() > 0;
+    if (exists) resource('CREATED', 'project', projectName);
   }
+  });
 
   if (!exists) {
     throw new Error(`대상 프로젝트 "${projectName}"를 찾거나 만들지 못했습니다.`);
@@ -71,6 +79,7 @@ export async function ensureProjectQuotaUnlimited(
     });
   };
 
+  await step(3, 4, '프로젝트 쿼터 무제한 수정', async () => {
   await openQuota(projectRow);
   await fillNumberByLabel(page, /^인스턴스\s*\*?$/, '인스턴스를 입력해 주세요.', '-1');
   await fillNumberByLabel(page, /^(vCPU|가상 CPU)\s*\*?$/, 'vCPU를 입력해 주세요.', '-1');
@@ -86,7 +95,9 @@ export async function ensureProjectQuotaUnlimited(
   await page.waitForURL(url => url.pathname === '/contrabass/management/project', {
     timeout: 25_000,
   });
+  });
 
+  await step(4, 4, '쿼터 값 확인', async () => {
   await page.getByPlaceholder(/항목 이름|Please enter/).first().fill(projectName);
   await page.keyboard.press('Enter');
   await waitForContrabassListReady(page);
@@ -99,4 +110,5 @@ export async function ensureProjectQuotaUnlimited(
   await expect(await numberInputByLabel(page, /^RAM\s*\*?$/, 'RAM를 입력해 주세요.')).toHaveValue('-1');
   await expect(await numberInputByLabel(page, /^볼륨\s*\*?$/, '볼륨을 입력해 주세요.')).toHaveValue('-1');
   await captureStep(page, testInfo, 'INT_CON_001-success');
+  });
 }

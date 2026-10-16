@@ -96,7 +96,7 @@ function deletionTracker(page: Page) {
   const skipForDependency = (name: string, dependency: string): void => {
     failures.push({
       name,
-      detail: `${dependency} 삭제 실패로 삭제를 건너뜁니다.`,
+      detail: `${dependency} 삭제가 끝나지 않아 앞 단계 실패로 건너뜀`,
     });
   };
   const finish = (): void => {
@@ -149,13 +149,13 @@ async function deleteNetworkResources(page: Page, routerDeleted: boolean): Promi
     skipForDependency(staticSubnetName, 'STATIC 세그먼트 포트');
   }
   if (staticPortDeleted && additionalPortDeleted && staticSubnetDeleted) {
-    await cleanupList('STATIC 세그먼트', '/contrabass/network/network', staticNetworkName, [IDS_KEYS.STATIC_NETWORK_NAME, IDS_KEYS.SEGMENT_NAME]);
+    await cleanupList('STATIC 세그먼트', '/contrabass/network/network', staticNetworkName, [IDS_KEYS.STATIC_NETWORK_NAME, IDS_KEYS.SEGMENT_NAME], { continueWhenRowGone: true });
   } else if (staticNetworkName) {
     skipForDependency(staticNetworkName, 'STATIC 세그먼트 하위 자원');
   }
   const dhcpSubnetDeleted = await cleanupDetail('DHCP 세그먼트 서브넷', '/contrabass/network/network', dhcpNetworkName, /서브넷|Subnet/, getIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME), [IDS_KEYS.DHCP_SUBNET_NAME]);
   if (dhcpSubnetDeleted) {
-    await cleanupList('DHCP 세그먼트', '/contrabass/network/network', dhcpNetworkName, [IDS_KEYS.DHCP_NETWORK_NAME]);
+    await cleanupList('DHCP 세그먼트', '/contrabass/network/network', dhcpNetworkName, [IDS_KEYS.DHCP_NETWORK_NAME], { continueWhenRowGone: true });
   } else if (dhcpNetworkName) {
     skipForDependency(dhcpNetworkName, 'DHCP 세그먼트 서브넷');
   }
@@ -224,7 +224,7 @@ async function deleteFlavorResources(page: Page): Promise<void> {
 }
 
 test.describe('사전조건 생성 자원 UI 삭제', () => {
-  test('사전조건 생성 자원 UI 삭제 및 프로젝트 보존', async ({ page }) => {
+  test('사전조건 생성 자원 삭제', async ({ page }) => {
     test.setTimeout(30 * 60_000);
     if (!CLEANUP_KEYS.some(key => getIdsEnv(key))) {
       throw new Error('삭제할 사전조건 자원 이름이 ids.env에 없습니다. 생성 시나리오를 먼저 실행하세요.');
