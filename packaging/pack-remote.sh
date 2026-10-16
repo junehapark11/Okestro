@@ -156,9 +156,11 @@ prompt_selection() {
     fi
     TARGET_IDS=()
     for id in "${BUNDLE_IDS[@]}"; do
-      [[ -n "${chosen[$id]:-}" ]] && TARGET_IDS+=("$id")
+      if [[ -n "${chosen[$id]:-}" ]]; then
+        TARGET_IDS+=("$id")
+      fi
     done
-    return
+    return 0
   done
 }
 

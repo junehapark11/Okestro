@@ -8,6 +8,9 @@ import {
   countLogTests,
   productFromLogDir,
 } from './scenario-log.mjs';
+import { formatLogOs } from './format-log-os.mjs';
+
+export { formatLogOs } from './format-log-os.mjs';
 
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
@@ -157,6 +160,7 @@ export function buildLogHeader(
   }
 
   lines.push(
+    `OS: ${formatLogOs()}`,
     `Timestamp: ${timestamp}`,
     `Scenario: ${scenario}`,
     `Browser  : ${browser}`,
