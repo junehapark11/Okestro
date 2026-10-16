@@ -10,14 +10,14 @@ import {
   BACK,
   QUIT,
   select,
-} from '../../../common/utils/menu.mjs';
+} from '../../../../common/utils/menu.mjs';
 import {
   color,
   envPromptQuestion,
   line,
   printEnvPromptGuide,
   printEnvPromptItem,
-} from '../../../common/utils/ui.mjs';
+} from '../../../../common/utils/ui.mjs';
 
 const LOGIN_TIMEOUT = 30_000;
 const API_TIMEOUT = 30_000;

@@ -55,13 +55,13 @@ export default defineConfig({
    * 시나리오 산출물(report/viola/…)과 섞이지 않게 .playwright 아래로 둡니다.
    */
   outputDir: `./.playwright/test-results/${runId}`,
-  globalSetup: require.resolve('./common/global-setup'),
-  globalTeardown: require.resolve('./common/report/merge-contrabass-create-teardown'),
+  globalSetup: require.resolve('./common/login/global-setup'),
+  globalTeardown: require.resolve('./common/report/merge-contrabass-create-module'),
 
   reporter: [
     ['list'],
-    ['./common/report/failure-summary-reporter.ts'],
-    ['./common/report/run-log-reporter.ts'],
+    ['./common/log/failure-summary-reporter.ts'],
+    ['./common/log/contrabass-run-log.ts'],
   ],
 
   use: {

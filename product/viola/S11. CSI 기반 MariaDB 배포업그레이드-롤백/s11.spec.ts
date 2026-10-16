@@ -26,8 +26,8 @@ import {
 } from '../viola-common/yaml/yaml';
 
 import {
-  confirmScenario11Preconditions,
-  editStatefulSetImage,
+  confirmScenarioPreconditions,
+  editSetImage,
   selectStorageClass,
   setImageRegistryFromHarborUrl,
 } from '../viola-common/s9_s11';
@@ -40,7 +40,7 @@ test(
   'Viola S11. CSI 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 완료',
   async ({ page }, testInfo) => {
     test.setTimeout(900_000);
-    await confirmScenario11Preconditions();
+    await confirmScenarioPreconditions('s11');
     await ensureViolaCluster(page);
     setImageRegistryFromHarborUrl();  //harbor url nginx-golden -> mariadb로 변경하는 함수
     await selectStorageClass(page, { includePvPvc: false });  //StorageClass 선택
@@ -151,7 +151,7 @@ test(
         await openCatalogScreen(page, 'StatefulSet');
         await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
         await clickTableName(page, getYamlVar('s11', 'STATEFULSET_NAME'));
-        await editStatefulSetImage( page, getYamlVar('s11', 'IMAGE_TAG_INITIAL'),  getYamlVar('s11', 'IMAGE_TAG_UPGRADE'),);
+        await editSetImage(page, getYamlVar('s11', 'IMAGE_TAG_INITIAL'), getYamlVar('s11', 'IMAGE_TAG_UPGRADE'));
         await page.waitForTimeout(10_000);
 
         await openCatalogScreen(page, 'Job');
@@ -192,7 +192,7 @@ test(
         await openCatalogScreen(page, 'StatefulSet');
         await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
         await clickTableName(page, getYamlVar('s11', 'STATEFULSET_NAME'));
-        await editStatefulSetImage(page, getYamlVar('s11', 'IMAGE_TAG_UPGRADE'), getYamlVar('s11', 'IMAGE_TAG_INITIAL'), );
+        await editSetImage(page, getYamlVar('s11', 'IMAGE_TAG_UPGRADE'), getYamlVar('s11', 'IMAGE_TAG_INITIAL'));
         await page.waitForTimeout(10_000);
         
         await openCatalogScreen(page, 'Pod');

@@ -64,7 +64,8 @@ function scenarioReportParts(
 
 /*
  * 스펙 경로에서 시나리오 리포트 디렉터리를 만듭니다.
- * Viola는 report/viola/{시나리오}/yymmddhhmmss 폴더에 실행 결과를 모읍니다.
+ * Viola는 report/viola/{시나리오}/yymmddhhmmss,
+ * Contrabass는 report/contrabass/{create|delete}/{스위트}/yymmddhhmmss 에 모읍니다.
  */
 export function scenarioReportDir(
   testFile: string,
@@ -74,9 +75,12 @@ export function scenarioReportDir(
     product,
     reportParts,
   } = scenarioReportParts(testFile);
-  const parts = product === 'viola'
+  const folderParts = product === 'contrabass'
+    ? reportParts.slice(0, -1)
+    : reportParts;
+  const parts = product === 'viola' || product === 'contrabass'
     ? [
-        ...reportParts,
+        ...folderParts,
         violaRunStamp(testFile),
       ]
     : reportParts;
@@ -134,7 +138,7 @@ export function stepsXlsxPath(
     product,
     scenario,
   } = scenarioReportParts(testFile);
-  const fileName = product === 'viola'
+  const fileName = product === 'viola' || product === 'contrabass'
     ? `${scenario}.xlsx`
     : `${scenario}-${reportTimestamp(at)}.xlsx`;
 

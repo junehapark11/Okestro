@@ -246,7 +246,7 @@ function countReportableRunSteps(
   let count = 0;
 
   for (const match of source.matchAll(
-    /runStep\(\s*(?:([A-Z_][A-Z0-9_]*)|(['"`])([^'"`]+)\2)/g,
+    /runStep\(\s*(?:\/\/[^\n]*\n\s*)*(?:([A-Z_][A-Z0-9_]*)|(['"`])([^'"`]+)\2)/g,
   )) {
     const title = match[1]
       ? constants.get(match[1])

@@ -24,7 +24,7 @@ import { writeScenarioLogLine } from '../../../common/log/log';
 import {
   listStorageClasses,
   type ViolaStorageClass,
-} from './api';
+} from './api/api';
 
 import {
   getClusterName,
@@ -152,31 +152,48 @@ function openConsole() {
   };
 }
 
-const scenario11Prechecks = [
-  '클러스터에 CSI Driver가 설치되어 있나요?',
-  'CSI Driver가 사용할 스토리지 서버가 정상적으로 동작하고 있나요?',
-];
-
-function scenario11QuestionLine(question: string) {
-  return `  ▪ ${question} (y/n, Enter=y) > `;
-}
+const scenarioPreconditions = {
+  s09: {
+    label: 'S9',
+    number: '9',
+    title: '[사전 확인] 시나리오 9 - Helm',
+    info: '  ℹ️ MariaDB Helm 배포에 필요한 사전 설정을 확인합니다.',
+    promptIndent: '    ',
+    notes: [
+      '    [엔지니어 확인]',
+      '    - Harbor 내에 charts 폴더 생성 및 인증서 확인',
+      '    - BIZ Cluster에 FluxCD 설치 확인',
+      '    - BIZ Cluster에서 Helm Repository가 Harbor와 Nexus 등록 여부 확인',
+      '      (kubectl get helmrepositories.source.toolkit.fluxcd.io -A)',
+      '',
+      '    [QA 확인]',
+      '    - MariaDB chart harbor 업로드 완료',
+    ],
+    questions: [
+      'Helm 관련 설정을 완료했나요?',
+    ],
+  },
+  s11: {
+    label: 'S11',
+    number: '11',
+    title: '[사전 확인] 시나리오 11 - 고객사 CSI / Harbor',
+    info: '  ℹ️ MariaDB 배포에 필요한 사전 환경을 확인합니다.',
+    promptIndent: '  ',
+    notes: [] as string[],
+    questions: [
+      '클러스터에 CSI Driver가 설치되어 있나요?',
+      'CSI Driver가 사용할 스토리지 서버가 정상적으로 동작하고 있나요?',
+    ],
+  },
+};
 
 async function askYesNo(
   reader: Interface,
   write: (line?: string) => void,
   question: string,
-  details: string[] = [],
+  promptIndent: string,
 ) {
-  if (details.length > 0) {
-    write(`  ▪ ${question}`);
-    details.forEach(line => {
-      write(line);
-    });
-  }
-
-  const prompt = details.length > 0
-    ? '  (y/n, Enter=y) > '
-    : scenario11QuestionLine(question);
+  const prompt = `${promptIndent}▪ ${question} (y/n, Enter=y) > `;
 
   while (true) {
     const answer = (
@@ -195,14 +212,15 @@ async function askYesNo(
 }
 
 /*
- * 시나리오 11은 두 사전 확인이 모두 y일 때만 진행합니다.
- * Enter는 y로 처리합니다.
+ * 시나리오 9/11 사전 확인입니다.
+ * 질문이 모두 y일 때만 진행하고, Enter는 y로 처리합니다.
  */
-export async function confirmScenario11Preconditions() {
+export async function confirmScenarioPreconditions(
+  scenario: keyof typeof scenarioPreconditions,
+) {
+  const config = scenarioPreconditions[scenario];
   const consoleInput = openConsole();
-  const title = '[사전 확인] 시나리오 11 - 고객사 CSI / Harbor';
-  const info = '  ℹ️ MariaDB 배포에 필요한 사전 환경을 확인합니다.';
-  const stopped = '  ❌ 사전 확인이 완료되지 않아 시나리오 11을 진행하지 않습니다.';
+  const stopped = `  ❌ 사전 확인이 완료되지 않아 시나리오 ${config.number}를 진행하지 않습니다.`;
   const rule = '─'.repeat(110);
 
   try {
@@ -212,18 +230,26 @@ export async function confirmScenario11Preconditions() {
     };
 
     write(rule);
-    write(title);
+    write(config.title);
     write(rule);
     write('');
-    write(info);
+    write(config.info);
     write('');
+    config.notes.forEach(line => {
+      write(line);
+    });
+
+    if (config.notes.length > 0) {
+      write('');
+    }
 
     const answers = [];
-    for (const question of scenario11Prechecks) {
+    for (const question of config.questions) {
       answers.push(await askYesNo(
         consoleInput.reader,
         write,
         question,
+        config.promptIndent,
       ));
       write('');
     }
@@ -232,74 +258,11 @@ export async function confirmScenario11Preconditions() {
       write(stopped);
       test.skip(
         true,
-        '사전 확인에서 n이 입력되어 시나리오 11을 진행하지 않습니다.',
+        `사전 확인에서 n이 입력되어 시나리오 ${config.number}를 진행하지 않습니다.`,
       );
     }
 
-    console.log('[S11] 사전 확인을 통과했습니다.\n');
-  } finally {
-    consoleInput.close();
-  }
-}
-
-const scenario9Prechecks = [
-  'Helm 관련 설정을 완료했나요?',
-];
-
-const scenario9HelmNotes = [
-  '  [엔지니어 확인]',
-  '  - Harbor 내에 charts 폴더 생성 및 인증서 확인',
-  '  - BIZ Cluster에 FluxCD 설치 확인',
-  '  - BIZ Cluster에서 Helm Repository가 Harbor와 Nexus 등록 여부 확인',
-  '    (kubectl get helmrepositories.source.toolkit.fluxcd.io -A)',
-  '  [QA 확인]',
-  '  - MariaDB chart harbor 업로드 완료',
-];
-
-/*
- * 시나리오 9는 Helm 관련 설정 확인이 y일 때만 진행합니다.
- * Enter는 y로 처리합니다.
- */
-export async function confirmScenario9Preconditions() {
-  const consoleInput = openConsole();
-  const title = '[사전 확인] 시나리오 9 - Helm';
-  const info = '  ℹ️ MariaDB Helm 배포에 필요한 사전 설정을 확인합니다.';
-  const stopped = '  ❌ 사전 확인이 완료되지 않아 시나리오 9를 진행하지 않습니다.';
-  const rule = '─'.repeat(110);
-
-  try {
-    const write = (line = '') => {
-      consoleInput.write(line);
-      writeScenarioLogLine(line);
-    };
-
-    write(rule);
-    write(title);
-    write(rule);
-    write('');
-    write(info);
-    write('');
-
-    const answers = [];
-    for (const question of scenario9Prechecks) {
-      answers.push(await askYesNo(
-        consoleInput.reader,
-        write,
-        question,
-        scenario9HelmNotes,
-      ));
-      write('');
-    }
-
-    if (answers.some(answer => !answer)) {
-      write(stopped);
-      test.skip(
-        true,
-        '사전 확인에서 n이 입력되어 시나리오 9를 진행하지 않습니다.',
-      );
-    }
-
-    console.log('[S9] 사전 확인을 통과했습니다.\n');
+    console.log(`[${config.label}] 사전 확인을 통과했습니다.\n`);
   } finally {
     consoleInput.close();
   }
@@ -593,42 +556,11 @@ async function replaceImageTagInMonaco(
   });
 }
 
-/*
- * StatefulSet 상세에서 수정으로 들어가 컨테이너 image 태그를 바꿉니다.
- * image 줄은 YAML 아래쪽에 있어서 편집기 안을 스크롤한 뒤 변경합니다.
- */
-export async function editStatefulSetImage(
+async function changeImageTag(
   page: Page,
   fromTag: string,
   toTag: string,
 ) {
-  const headerEdit = page
-    .locator('.panel-header')
-    .getByRole('button', {
-      name: '수정',
-      exact: true,
-    });
-
-  await expect(
-    headerEdit,
-    '상세 화면의 수정 버튼을 찾지 못했습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-  await headerEdit.click();
-
-  const validate = page.getByRole('button', {
-    name: 'YAML 유효성 검사',
-    exact: true,
-  });
-
-  await expect(
-    validate,
-    'StatefulSet 수정 화면이 열리지 않았습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
   const editor = page.locator('.monaco-editor').first();
 
   await expect(editor).toBeVisible({
@@ -643,30 +575,17 @@ export async function editStatefulSetImage(
   }
 
   await revealYamlText(page, toTag);
-  console.log(`\nStatefulSet image 변경: ${fromTag} → ${toTag}`);
+  console.log(`\nimage 변경: ${fromTag} → ${toTag}`);
+}
 
-  await validate.click();
-  await expect(
-    page.getByText('The requested YAML can be updated.'),
-    'YAML 유효성 검사에 실패했습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const submit = page.getByRole('button', {
-    name: '수정',
-    exact: true,
-  }).last();
-
-  await expect(submit).toBeEnabled({
-    timeout: UI_TIMEOUT,
-  });
-  await submit.click();
-
+async function confirmImageEdit(
+  page: Page,
+  dialogText: string,
+) {
   const confirmDialog = page
     .getByRole('dialog')
     .filter({
-      hasText: '알림',
+      hasText: dialogText,
     })
     .last();
 
@@ -689,7 +608,106 @@ export async function editStatefulSetImage(
   await expect(confirmDialog).toBeHidden({
     timeout: UI_TIMEOUT,
   });
-  console.log(`StatefulSet image 수정 완료: ${fromTag} → ${toTag}`);
+}
+
+/*
+ * 상세 화면에서 image 태그를 바꿉니다.
+ * catalog 이면 설치 목록 배포 상세의 values.yaml 을 수정합니다.
+ * 아니면 StatefulSet YAML 을 수정합니다.
+ */
+export async function editSetImage(
+  page: Page,
+  fromTag: string,
+  toTag: string,
+  options: {
+    catalog?: boolean;
+  } = {},
+) {
+  if (options.catalog) {
+    const remove = page.getByRole('button', {
+      name: '삭제',
+      exact: true,
+    }).first();
+    const edit = remove.locator('xpath=preceding-sibling::button[1]');
+
+    await expect(
+      edit,
+      '배포 상세의 수정 버튼을 찾지 못했습니다',
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await edit.click();
+    await expect(
+      page.getByText('values.yaml').first(),
+      '배포 수정 화면이 열리지 않았습니다',
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await changeImageTag(page, fromTag, toTag);
+
+    const submit = page
+      .locator('.footer-group')
+      .getByRole('button', {
+        name: '수정',
+        exact: true,
+      });
+
+    await submit.scrollIntoViewIfNeeded();
+    await expect(submit).toBeEnabled({
+      timeout: UI_TIMEOUT,
+    });
+    await submit.click();
+    await confirmImageEdit(page, '배포를 수정하시겠습니까?');
+    console.log(`배포 image 수정 완료: ${fromTag} → ${toTag}`);
+    return;
+  }
+
+  const headerEdit = page
+    .locator('.panel-header')
+    .getByRole('button', {
+      name: '수정',
+      exact: true,
+    });
+
+  await expect(
+    headerEdit,
+    '상세 화면의 수정 버튼을 찾지 못했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await headerEdit.click();
+
+  const validate = page.getByRole('button', {
+    name: 'YAML 유효성 검사',
+    exact: true,
+  });
+
+  await expect(
+    validate,
+    '수정 화면이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await changeImageTag(page, fromTag, toTag);
+  await validate.click();
+  await expect(
+    page.getByText('The requested YAML can be updated.'),
+    'YAML 유효성 검사에 실패했습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  const submit = page.getByRole('button', {
+    name: '수정',
+    exact: true,
+  }).last();
+
+  await expect(submit).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await submit.click();
+  await confirmImageEdit(page, '알림');
+  console.log(`image 수정 완료: ${fromTag} → ${toTag}`);
 }
 
 const S9_HELM_CHART = 'mariadb';
@@ -705,17 +723,53 @@ function labeledFormItem(
   page: Page,
   label: string,
 ) {
+  const labelText = page.getByText(label, {
+    exact: true,
+  });
+
   return page
-    .locator('.ant-form-item')
+    .locator('.form-item')
     .filter({
       visible: true,
-      has: page
-        .locator('.ant-form-item-label')
-        .getByText(label, {
-          exact: true,
-        }),
+      has: page.locator('.item-label').filter({
+        has: labelText,
+      }),
     })
+    .or(
+      page.locator('.ant-form-item').filter({
+        visible: true,
+        has: page.locator('.ant-form-item-label').filter({
+          has: labelText,
+        }),
+      }),
+    )
     .last();
+}
+
+async function openSelectDropdown(
+  page: Page,
+  select: Locator,
+) {
+  const input = select.locator('input').first();
+
+  await select.locator('.ant-select-selector').click();
+
+  const listId = await input.getAttribute('aria-controls');
+  const dropdown = listId
+    ? page.locator('.ant-select-dropdown').filter({
+      has: page.locator(`[id="${listId}"]`),
+    })
+    : page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  const opened = dropdown.last();
+
+  await expect(
+    opened,
+    '선택 목록이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  return opened;
 }
 
 async function ensureHelmChartDeployType(page: Page) {
@@ -769,19 +823,7 @@ async function ensureFormCluster(
     return;
   }
 
-  await select.locator('.ant-select-selector').click();
-
-  const dropdown = page
-    .locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-    .last();
-
-  await expect(
-    dropdown,
-    '클러스터 드롭다운이 열리지 않았습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
+  const dropdown = await openSelectDropdown(page, select);
   const option = dropdown
     .locator('.ant-select-item-option-content')
     .filter({
@@ -835,25 +877,58 @@ async function chooseLabeledSelect(
     return;
   }
 
-  await select.locator('.ant-select-selector').click();
-
-  const dropdown = page
-    .locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-    .last();
-
-  await expect(
-    dropdown,
-    `${label} 드롭다운이 열리지 않았습니다`,
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
+  const multiple = await select.evaluate((element) => {
+    return element.classList.contains('ant-select-multiple');
   });
 
-  const input = select.locator('input').first();
+  if (multiple) {
+    await select.locator('.ant-select-selector').click();
 
-  if (await input.isEditable()) {
-    await input.fill(value);
+    const dropdown = page
+      .locator('.ant-select-dropdown')
+      .filter({
+        visible: true,
+      })
+      .last();
+    const row = dropdown
+      .locator('.multiple-content')
+      .filter({
+        has: page.locator('span', {
+          hasText: new RegExp(`^\\s*${escapeRegExp(value)}\\s*$`),
+        }),
+      })
+      .first();
+    const selected = select
+      .locator('.ant-select-selection-item-content')
+      .filter({
+        hasText: new RegExp(`^\\s*${escapeRegExp(value)}\\s*$`),
+      })
+      .first();
+
+    await expect(
+      dropdown,
+      `${label} 목록이 열리지 않았습니다`,
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await expect(
+      row,
+      `${label}에서 "${value}"를 찾지 못했습니다`,
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await row.locator('.ant-checkbox').click();
+    await expect(
+      selected,
+      `${label}에 "${value}"가 선택되지 않았습니다`,
+    ).toBeVisible({
+      timeout: UI_TIMEOUT,
+    });
+    await page.keyboard.press('Escape');
+    return;
   }
 
+  const dropdown = await openSelectDropdown(page, select);
   const option = dropdown
     .locator('.ant-select-item-option-content')
     .filter({
@@ -922,8 +997,16 @@ export async function createS9HelmCatalog(page: Page) {
   }
 
   const catalogName = getYamlVar('s09', 'CATALOG_HUB_NAME');
+  const storageClassName = getStorageClassName();
+  const useStaticPvc = storageClassName === 'pv/pvc';
   const valuesYaml = loadYamlText('s09/catalog.yml', {
     HARBOR_URL: registry,
+    EXISTING_CLAIM: useStaticPvc
+      ? getYamlVar('s09', 'PVC_NAME')
+      : '""',
+    ...(useStaticPvc
+      ? { STORAGE_CLASS_NAME: '""' }
+      : {}),
   });
   const listCreate = page
     .getByRole('button', {
@@ -980,20 +1063,15 @@ export async function createS9HelmCatalog(page: Page) {
   });
   await next.click();
 
-  const valuesLabel = page.getByText('values.yaml 정의', {
-    exact: true,
-  }).last();
-
-  await expect(
-    valuesLabel,
-    'values.yaml 정의 화면이 열리지 않았습니다',
-  ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const valuesEditor = valuesLabel
-    .locator('xpath=ancestor::*[contains(@class,"ant-form-item")][1]')
-    .locator('.monaco-editor')
+  /*
+   * 상세 정의 에디터는 제목 글자가 아니라
+   * section.section-body 안 #editor > .monaco-editor 입니다.
+   */
+  const valuesEditor = page
+    .locator('#editor .monaco-editor')
+    .filter({
+      visible: true,
+    })
     .first();
 
   await expect(
@@ -1004,7 +1082,7 @@ export async function createS9HelmCatalog(page: Page) {
   });
   await valuesEditor.click();
 
-  const filled = await valuesEditor.evaluate((root, value) => {
+  const filledByApi = await valuesEditor.evaluate((root, value) => {
     const monaco = (
       window as Window & {
         monaco?: {
@@ -1016,26 +1094,81 @@ export async function createS9HelmCatalog(page: Page) {
               } | null;
               setValue: (next: string) => void;
             }[];
+            getModels?: () => {
+              setValue: (next: string) => void;
+            }[];
           };
         };
       }
     ).monaco;
-    const match = monaco?.editor.getEditors?.().find(
-      item => item.getDomNode?.() === root,
-    );
+    const editors = monaco?.editor.getEditors?.() ?? [];
+    const match = editors.find(item => {
+      const node = item.getDomNode?.();
 
-    if (!match) {
-      return false;
+      return node === root
+        || Boolean(node && (node.contains(root) || root.contains(node)));
+    }) ?? editors.find(item => Boolean(item.getDomNode?.()?.offsetParent));
+
+    if (match) {
+      match.getModel?.()?.setValue(value);
+      match.setValue(value);
+      return true;
     }
 
-    match.getModel?.()?.setValue(value);
-    match.setValue(value);
-    return true;
+    const model = monaco?.editor.getModels?.()[0];
+
+    if (model) {
+      model.setValue(value);
+      return true;
+    }
+
+    return false;
   }, valuesYaml);
 
-  if (!filled) {
-    throw new Error('values.yaml 에디터에 catalog.yml을 넣지 못했습니다');
+  if (!filledByApi) {
+    /*
+     * 이 화면은 window.monaco를 노출하지 않습니다.
+     * 에디터를 선택한 뒤 catalog.yml 전체를 붙여 넣습니다.
+     */
+    await valuesEditor.click();
+
+    const modifier = process.platform === 'darwin'
+      ? 'Meta'
+      : 'Control';
+
+    await page.keyboard.press(`${modifier}+A`);
+    await page.keyboard.press('Backspace');
+
+    try {
+      await page.context().grantPermissions([
+        'clipboard-read',
+        'clipboard-write',
+      ]);
+    } catch {
+      /*
+       * 권한 부여가 안 되면 아래 클립보드 붙여넣기를 시도합니다.
+       */
+    }
+
+    await page.evaluate(async text => {
+      await navigator.clipboard.writeText(text);
+    }, valuesYaml);
+    await page.keyboard.press(`${modifier}+V`);
   }
+
+  await valuesEditor.evaluate(root => {
+    const scroller = root.querySelector('.monaco-scrollable-element');
+
+    if (scroller instanceof HTMLElement) {
+      scroller.scrollTop = 0;
+    }
+  });
+  await expect(
+    valuesEditor.locator('.view-line').first(),
+    'values.yaml 에디터에 catalog.yml을 넣지 못했습니다',
+  ).toContainText('global:', {
+    timeout: UI_TIMEOUT,
+  });
 
   const create = page
     .locator('.footer-group')
@@ -1075,7 +1208,7 @@ export async function createS9HelmCatalog(page: Page) {
   await expect(confirmDialog).toBeHidden({
     timeout: UI_TIMEOUT,
   });
-  await expect(valuesLabel).toBeHidden({
+  await expect(valuesEditor).toBeHidden({
     timeout: UI_TIMEOUT,
   });
 }

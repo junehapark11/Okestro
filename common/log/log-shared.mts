@@ -6,11 +6,11 @@ import { LINE_WIDTH } from '../utils/ui.mjs';
 import {
   browserModeLabel,
   countLogTests,
+  formatLogOs,
   productFromLogDir,
 } from './scenario-log.mjs';
-import { formatLogOs } from './format-log-os.mjs';
 
-export { formatLogOs } from './format-log-os.mjs';
+export { formatLogOs } from './scenario-log.mjs';
 
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 

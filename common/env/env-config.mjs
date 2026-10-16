@@ -18,23 +18,28 @@ import {
   BACK,
   QUIT,
   select,
-} from './utils/menu.mjs';
+} from '../utils/menu.mjs';
 import {
   color,
   envPromptQuestion,
   printContrabassEnvSetupGuide,
   printEnvPromptGuide,
   printEnvPromptItem,
-} from './utils/ui.mjs';
+} from '../utils/ui.mjs';
 
 export function createEnvironmentManager(rootDir) {
   const playwrightConfigPath = resolve(rootDir, 'playwright.config.ts');
   const envPath = resolve(dirname(playwrightConfigPath), '.env');
-  const envTemplatePath = resolve(rootDir, 'common', '.env.template');
+  const envTemplatePath = resolve(rootDir, 'common', 'env', '.env.template');
   const excludedConfigKeys = new Set([
     'SCRIPT_VERSION',
     'TEST_VOLUME_TYPE_MODE',
     'TEST_VOLUME_TYPE_ID',
+    'BIZ_SSH_HOST',
+    'BIZ_SSH_USER',
+    'BIZ_SSH_PORT',
+    'BIZ_TOOL_ROOT',
+    'PIPELINE_LOCAL_TOOL_SRC',
   ]);
   const harborImageSuffix = '/library/nginx-golden:v1.2';
   const keepEnvConfigLabel = '기존 설정 유지';
@@ -909,6 +914,10 @@ export function createEnvironmentManager(rootDir) {
     envPath,
     ensureEnvFile,
     loadEnv: () => loadEnvSections(envPath),
+    updateEnv(updates, sectionNames = ['viola']) {
+      updateEnvFile(envPath, updates, sectionNames);
+      return loadEnvSections(envPath);
+    },
     confirmEnvSection,
   };
 }

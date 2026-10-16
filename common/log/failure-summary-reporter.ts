@@ -12,7 +12,9 @@ import {
   isReportableTcStep,
   parseStepTitle,
   plannedStepsFromSpec,
-} from './write-steps-xlsx';
+} from '../report/scenario-steps';
+import { contrabassCreateSummaryTitle } from './contrabass-run-log';
+import { flushEvidence } from './log';
 
 /* common/utils/ui.mjs 의 LINE_WIDTH 와 동일. .mjs import는 TS 타입 오류가 나서 여기서 맞춤. */
 const LINE_WIDTH = 110;
@@ -20,7 +22,7 @@ const LINE_WIDTH = 110;
 /* 헤더 ═ 구분선과 같은 길이. TC 사이에는 ─ 를 쓴다. */
 const TC_RULE = '─'.repeat(LINE_WIDTH);
 
-type TcMark = 'PASS' | 'FAIL' | 'N/A';
+type TcMark = 'PASS' | 'FAIL' | 'N/A' | 'SKIP';
 
 type TcEntry = {
   key: string;
@@ -164,6 +166,7 @@ export default class FailureSummaryReporter implements Reporter {
 
     this.flushUnstarted(undefined, 'FAIL');
     this.flushUnstarted(undefined, 'N/A');
+    flushEvidence();
 
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
@@ -184,6 +187,8 @@ export default class FailureSummaryReporter implements Reporter {
       summaryLine('TC 성공률', rate(passed.length, finished)),
       summaryLine('실행 완료율', rate(finished, rows.length)),
       summaryLine('총 수행 시간', formatDuration(wallClockMs)),
+      '',
+      ...formatDetail(rows, runTitle(tests), wallClockMs),
       border,
     ];
     process.stdout.write(`\n${lines.join('\n')}\n`);
@@ -199,9 +204,13 @@ export default class FailureSummaryReporter implements Reporter {
       return;
     }
 
-    if (!this.opened.has(entry.key)) {
+    const started = this.opened.has(entry.key);
+
+    if (!started) {
       writeTcHeading(entry);
       this.opened.add(entry.key);
+    } else {
+      flushEvidence();
     }
 
     writeTcResult(
@@ -377,7 +386,7 @@ function testOutcome(
   result: TestResult,
 ): TcMark {
   if (result.status === 'skipped') {
-    return 'N/A';
+    return 'SKIP';
   }
 
   if (result.status === 'passed') {
@@ -421,11 +430,17 @@ function formatResultLine(
   outcome: TcMark,
   durationMs?: number,
 ) {
-  if (durationMs === undefined) {
+  if (outcome === 'N/A' || durationMs === undefined) {
     return `  ${outcome}`;
   }
 
-  return `  ${outcome}  ·  ${formatTcClock(durationMs)}`;
+  const mark = outcome === 'PASS'
+    ? '✅'
+    : outcome === 'SKIP'
+      ? '⚠️'
+      : '❌';
+
+  return `  ${mark} ${outcome}  ${formatTcClock(durationMs)}`;
 }
 
 function writeTcHeading(
@@ -800,6 +815,83 @@ function reasonFromError(
   } as TestResult);
 }
 
+/*
+ * 전부 PASS면 시나리오 한 줄만 남깁니다.
+ * 아니면 FAIL·N/A TC만 tc_id | 이유로 붙입니다.
+ */
+function formatDetail(
+  rows: TcRow[],
+  allPassLabel: string,
+  allPassDurationMs: number,
+): string[] {
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const groups = new Map<string, TcRow[]>();
+
+  for (const row of rows) {
+    const list = groups.get(row.testTitle) ?? [];
+    list.push(row);
+    groups.set(row.testTitle, list);
+  }
+
+  const failedRows = rows.filter(row => row.outcome === 'fail');
+  const pendingRows = rows.filter(row => row.outcome === 'pending');
+  const folderLabel = allPassLabel.replace(/\s*실행 결과$/, '');
+
+  if (failedRows.length === 0 && pendingRows.length === 0) {
+    if (groups.size === 1) {
+      const [testTitle, group] = [...groups.entries()][0];
+      return [
+        `[PASS] ${testTitle} | ${formatDuration(groupDuration(testTitle, group, folderLabel, allPassDurationMs))}`,
+      ];
+    }
+
+    return [
+      `[PASS] ${allPassLabel.replace(/\s*실행 결과$/, '')} | ${formatDuration(allPassDurationMs)}`,
+    ];
+  }
+
+  const lines: string[] = [];
+
+  for (const [testTitle, group] of groups) {
+    const failed = group.filter(row => row.outcome === 'fail');
+    const pending = group.filter(row => row.outcome === 'pending');
+    const durationMs = groupDuration(testTitle, group, folderLabel, allPassDurationMs);
+
+    if (failed.length > 0) {
+      if (lines.length > 0) {
+        lines.push('');
+      }
+      lines.push(
+        `[FAIL] ${testTitle} | ${formatDuration(durationMs)}`,
+      );
+      for (const row of failed) {
+        lines.push(
+          `  ${row.tcId} | ${row.reason ?? '오류 내용 없음'}`,
+        );
+      }
+    }
+
+    if (pending.length > 0) {
+      if (lines.length > 0) {
+        lines.push('');
+      }
+      lines.push(`[N/A] ${testTitle}`);
+      for (const row of pending) {
+        lines.push(
+          row.tcName
+            ? `  ${row.tcId} | ${row.tcName}`
+            : `  ${row.tcId}`,
+        );
+      }
+    }
+  }
+
+  return lines;
+}
+
 function runTitle(tests: TestCase[]): string {
   const folders = new Set(tests.map(test => basename(dirname(test.location.file))));
   if (folders.size === 1) return `${[...folders][0]} 실행 결과`;
@@ -807,7 +899,21 @@ function runTitle(tests: TestCase[]): string {
 }
 
 function displayTestTitle(test: TestCase): string {
-  return wholeTestId(test);
+  return contrabassCreateSummaryTitle(test.location.file)
+    ?? wholeTestId(test);
+}
+
+function groupDuration(
+  testTitle: string,
+  group: TcRow[],
+  folderLabel: string,
+  wallClockMs: number,
+): number {
+  if (testTitle === folderLabel) {
+    return wallClockMs;
+  }
+
+  return group[0]?.testDurationMs ?? 0;
 }
 
 function wholeTestId(test: TestCase): string {

@@ -3,7 +3,7 @@
 2. startPath - 시나리오 시작 경로 (기본값 `/`)
 3. expect - Playwright expect 재수출
 
-[global-setup.ts]
+[login/global-setup.ts]
 1. AUTH_STATE_PATH - 인증 상태 저장 경로 (`.playwright/auth/user.json`)
 2. globalSetup - 테스트 전 로그인 후 인증 상태를 저장
 
@@ -35,12 +35,10 @@
 1. scenarioReportDir - 스펙 경로에서 시나리오 리포트 디렉터리 생성 (`report/<제품>/<시나리오>/`)
 2. stepsXlsxPath - 단계 결과 엑셀 경로 (`{시나리오}-YYMMDDhhmmss.xlsx`)
 
-[report/write-steps-xlsx.ts]
-1. writeStepsXlsx - test.step 행을 xlsx로 저장
-
-[report/save-scenario-steps.ts]
+[report/scenario-steps.ts]
 1. recordScenarioStep - 시나리오 단계 결과 기록
 2. saveScenarioStepsXlsx - 시나리오 종료 시 단계 결과를 xlsx로 저장
+3. writeStepsXlsx / readStepsXlsx - 단계 결과 엑셀 저장·읽기
 
 [utils/ui.mjs]
 1. color - ANSI 색상 코드

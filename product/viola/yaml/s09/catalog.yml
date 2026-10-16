@@ -211,10 +211,10 @@ primary:
   resourcesPreset: "small"
   resources: 
     limits:
-      cpu: 100m
+      cpu: "1"
       memory: 512Mi
     requests:
-      cpu: 50m
+      cpu: 250m
       memory: 256Mi
   startupProbe:
     enabled: false
@@ -247,9 +247,9 @@ primary:
   extraEnvVarsSecret: ""
   persistence:
     enabled: true
-    existingClaim: 
+    existingClaim: $EXISTING_CLAIM
     subPath: ""
-    storageClass: bqa-nfs
+    storageClass: $STORAGE_CLASS_NAME
     labels: {}
     annotations: {}
     accessModes:

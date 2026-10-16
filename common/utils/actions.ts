@@ -6,8 +6,10 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import { recordScenarioStep } from '../report/save-scenario-steps';
-import { parseStepTitle } from '../report/write-steps-xlsx';
+import {
+  parseStepTitle,
+  recordScenarioStep,
+} from '../report/scenario-steps';
 import {
   takeScreenshot,
 } from './screenshot';

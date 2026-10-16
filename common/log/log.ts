@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   createWriteStream,
+  readFileSync,
 } from 'node:fs';
 import {
   mkdir,
@@ -11,27 +12,72 @@ import {
 } from 'node:path';
 import { stdout } from 'node:process';
 
-import { hasRunSession } from '../utils/logger';
-import {
-  buildLogFileName,
-  buildLogHeader,
-  contrabassLogContextFromTestFile,
-  stripAnsi,
-  violaScenarioFromTestFile,
-} from './log-shared';
+export type LogContext = {
+  logDir: string;
+  scenario: string;
+};
 
-export {
-  buildLogFileName,
-  buildLogHeader,
-  contrabassLogContextFromTestFile,
-  formatLogTimestamp,
-  LOG_BORDER,
-  sanitizeLogFileSlug,
-  stripAnsi,
-  violaScenarioFromTestFile,
-} from './log-shared';
+function stripAnsi(
+  text: string,
+) {
+  return text.replace(
+    /\x1b\[[0-9;]*m/g,
+    '',
+  );
+}
 
-export type { LogContext } from './log-shared';
+export function violaScenarioFromTestFile(
+  testFile: string,
+) {
+  const normalized = testFile.replaceAll(
+    '\\',
+    '/',
+  );
+
+  if (normalized.includes('/product/viola/viola-common/delete/')) {
+    return '리소스 삭제';
+  }
+
+  const match = normalized.match(
+    /\/product\/viola\/([^/]+)\//,
+  );
+
+  return match?.[1];
+}
+
+function contrabassSpecLabelFromFile(
+  testFile: string,
+) {
+  const content = readFileSync(testFile, 'utf8');
+  const titleMatch = content.match(
+    /const\s+TC_TITLE\s*=\s*(['"`])([^'"`]+)\1/,
+  );
+
+  return titleMatch?.[2]
+    ?? testFile.replaceAll('\\', '/').split('/').pop()?.replace('.spec.ts', '')
+    ?? 'contrabass';
+}
+
+export function contrabassLogContextFromTestFile(
+  testFile: string,
+): LogContext | undefined {
+  const normalized = testFile.replaceAll(
+    '\\',
+    '/',
+  );
+  const flowMatch = normalized.match(
+    /\/product\/contrabass\/(create|delete)\//,
+  );
+
+  if (!flowMatch) {
+    return undefined;
+  }
+
+  return {
+    logDir: `log/contrabass/${flowMatch[1]}`,
+    scenario: contrabassSpecLabelFromFile(testFile),
+  };
+}
 
 type LogHandle = {
   external: boolean;
@@ -97,6 +143,84 @@ export function writeScenarioLogLine(line: string) {
     fallbackLogPath,
     `${stripAnsi(line)}\n`,
   );
+}
+
+type EvidenceItem = {
+  type: string;
+  path: string;
+};
+
+const pendingEvidence: EvidenceItem[] = [];
+
+export function evidencePath(filePath: string): string {
+  const normalized = filePath.replaceAll('\\', '/');
+  const marker = '/report/';
+  const at = normalized.lastIndexOf(marker);
+
+  if (at >= 0) {
+    return normalized.slice(at + marker.length);
+  }
+
+  return normalized;
+}
+
+/*
+ * 시나리오 로그의 증적 묶음입니다.
+ * 같은 종류가 여러 개면 대표 경로 하나와 남은 개수를 남깁니다.
+ */
+export function formatEvidenceLines(
+  items: EvidenceItem[],
+): string[] {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const groups = new Map<string, string[]>();
+
+  for (const item of items) {
+    const list = groups.get(item.type) ?? [];
+    list.push(item.path);
+    groups.set(item.type, list);
+  }
+
+  const lines = [
+    '📎 증적',
+  ];
+
+  for (const [type, paths] of groups) {
+    const preferred = paths.find(path => path.endsWith('-success.png'))
+      ?? paths[0];
+    const extra = paths.length - 1;
+    const suffix = extra > 0
+      ? ` (+${extra})`
+      : '';
+    const pad = Math.max(1, 12 - type.length);
+
+    lines.push(`   ${type}${' '.repeat(pad)}${preferred}${suffix}`);
+  }
+
+  return lines;
+}
+
+export function recordEvidence(
+  type: string,
+  filePath: string,
+): void {
+  pendingEvidence.push({
+    type,
+    path: evidencePath(filePath),
+  });
+}
+
+export function flushEvidence(): void {
+  const lines = formatEvidenceLines(pendingEvidence);
+  pendingEvidence.length = 0;
+
+  if (lines.length === 0) {
+    return;
+  }
+
+  process.stdout.write(`\n${lines.join('\n')}\n`);
 }
 
 function installProcessLogHooks(
@@ -175,6 +299,10 @@ export async function init_log(
     } satisfies LogHandle;
   }
 
+  const {
+    buildLogFileName,
+    buildLogHeader,
+  } = await import('./scenario-log.mjs');
   const rootDir = options.rootDir ?? process.cwd();
   const directory = resolve(
     rootDir,
@@ -232,6 +360,7 @@ export async function end_log(
 
   handle.restore?.();
   fallbackLogPath = undefined;
+  const { hasRunSession } = await import('./contrabass-run-log.js');
   if (!hasRunSession()) {
     stdout.write(
       `\n콘솔 로그 저장: ${handle.filePath}\n\n`,

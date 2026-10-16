@@ -6,13 +6,39 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {
+  basename,
+  dirname,
+  join,
   relative,
   sep,
 } from 'node:path';
+import type {
+  FullConfig,
+  Reporter,
+  Suite,
+} from '@playwright/test/reporter';
+
+import { scenarioReportDir } from '../report/paths';
+import { formatEvidenceLines } from './log';
 
 export type RunKind = 'create' | 'delete';
 export type RunStatus = 'PASS' | 'FAIL' | 'SKIP';
 export type ResourceAction = 'CREATED' | 'DELETED' | 'SKIPPED' | 'LEFTOVER';
+
+/*
+ * Create는 spec 하나가 TC 하나이므로 실행 폴더명으로 묶어야
+ * 최종 FAIL·N/A 요약 아래에 TC가 한 번씩만 표시됩니다.
+ */
+export function contrabassCreateSummaryTitle(
+  file: string,
+): string | undefined {
+  const normalized = file.replaceAll('\\', '/');
+  if (!normalized.includes('/product/contrabass/create/')) {
+    return undefined;
+  }
+
+  return basename(dirname(file));
+}
 
 export type DetectedItem = {
   name: string;
@@ -49,7 +75,6 @@ type SessionFile = {
   scope: string;
 };
 
-const BORDER = '━'.repeat(55);
 const SECRET_KEY = /password|passwd|token|secret|authorization|cookie|bearer|accessToken|bf_at/i;
 
 const CREATED_BY_ENV_KEY: Record<string, string> = {
@@ -277,11 +302,6 @@ export function testStart(
     resources: [],
     artifacts: [],
   };
-  blankLine();
-  writeLine(BORDER);
-  writeLine(`▶ ${id} | ${title}   [${kind}]`);
-  writeLine(BORDER);
-  blankLine();
 }
 
 export async function step<T>(
@@ -442,8 +462,8 @@ function actionMark(action: ResourceAction): string {
 }
 
 export function testEnd(
-  status: RunStatus,
-  durationMs: number,
+  _status: RunStatus,
+  _durationMs: number,
 ): void {
   if (!activeTest) return;
   const current = activeTest;
@@ -456,32 +476,25 @@ export function testEnd(
     }
   }
   printArtifacts(current.artifacts);
-  blankLine();
-  const label = status === 'PASS'
-    ? paint(`✅ PASS  ${formatDuration(durationMs)}`, 32)
-    : status === 'SKIP'
-      ? paint(`⏭ SKIP  ${formatDuration(durationMs)}`, 33)
-      : paint(`❌ FAIL  ${formatDuration(durationMs)}`, 31);
-  writeLine(label);
   activeTest = undefined;
 }
 
 function printArtifacts(artifacts: ArtifactRecord[]): void {
-  if (artifacts.length === 0) return;
-  blankLine();
-  writeLine('📎 증적');
-  const groups = new Map<string, string[]>();
-  for (const item of artifacts) {
-    const list = groups.get(item.type) ?? [];
-    list.push(suiteRelative(item.path));
-    groups.set(item.type, list);
+  const lines = formatEvidenceLines(
+    artifacts.map(item => ({
+      type: item.type,
+      path: suiteRelative(item.path),
+    })),
+  );
+
+  if (lines.length === 0) {
+    return;
   }
-  for (const [type, paths] of groups) {
-    const preferred = paths.find(path => path.endsWith('-success.png')) ?? paths[0];
-    const extra = paths.length - 1;
-    const suffix = extra > 0 ? ` (+${extra})` : '';
-    const pad = Math.max(1, 12 - type.length);
-    writeLine(`   ${type}${' '.repeat(pad)}${preferred}${suffix}`);
+
+  blankLine();
+
+  for (const line of lines) {
+    writeLine(line);
   }
 }
 
@@ -500,12 +513,25 @@ export function prepareSuiteFiles(next: SessionFile): void {
   );
 }
 
-export function runStamp(date = new Date()): string {
-  const year = String(date.getFullYear()).slice(-2);
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hour = String(date.getHours()).padStart(2, '0');
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  const second = String(date.getSeconds()).padStart(2, '0');
-  return `${year}${month}${day}${hour}${minute}${second}`;
+const PRECONDITIONS_SCOPE = '/product/contrabass/create/01_preconditions/';
+
+export default class ContrabassRunLogReporter implements Reporter {
+  onBegin(_config: FullConfig, suite: Suite): void {
+    const testFile = suite.allTests()
+      .map(test => test.location.file)
+      .find(file => file.replaceAll('\\', '/').includes(PRECONDITIONS_SCOPE));
+
+    if (!testFile) {
+      return;
+    }
+
+    const directory = scenarioReportDir(testFile);
+
+    prepareSuiteFiles({
+      suiteDir: directory,
+      logFile: join(directory, `run-${basename(directory)}.log`),
+      startedAt: Date.now(),
+      scope: PRECONDITIONS_SCOPE,
+    });
+  }
 }

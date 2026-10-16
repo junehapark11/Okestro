@@ -29,7 +29,7 @@ type DeleteScreen = {
   scope?: 'cluster';
   waitBeforeMs?: number;
   status?: string;
-  deleteBy?: 'rowMenu';
+  deleteBy?: 'rowMenu' | 'cardMenu';
   matchBy?: 'text';
   nameContains?: boolean;
 };
@@ -38,6 +38,25 @@ type DeleteScreen = {
  *지우는 순서와 삭제 조건
  */
 const deleteScreens: DeleteScreen[] = [
+  /*
+   * HPA, VPA보다 먼저 지웁니다.
+   * 검색된 카드 오른쪽 위의 ... 에서 삭제합니다.
+   */
+  {
+    menu: ['서비스 카탈로그'],
+    item: '카탈로그 관리',
+    tab: '카탈로그 허브',
+    deleteBy: 'cardMenu',
+  },
+  /*
+   * 설치 목록은 PV와 같이 행 오른쪽 메뉴에서 삭제합니다.
+   */
+  {
+    menu: ['서비스 카탈로그'],
+    item: '카탈로그 관리',
+    tab: '설치 목록',
+    deleteBy: 'rowMenu',
+  },
   {
     menu: ['워크플로우', '워크로드'],
     item: '오토스케일러',
@@ -279,6 +298,8 @@ const resourceKinds: Record<string, string> = {
   '임계치 설정': 'Threshold',
   '퍼시스턴트 볼륨 클레임': 'PersistentVolumeClaim',
   '퍼시스턴트 볼륨': 'PersistentVolume',
+  '설치 목록': 'CatalogDeploy',
+  '카탈로그 허브': 'CatalogHub',
 };
 
 function resourceKind(screen: DeleteScreen) {
@@ -465,7 +486,7 @@ async function deleteRowsByMenu(
 
     if (deleted >= 30) {
       throw new Error(
-        `RELEASED 상태 PV를 ${deleted}개 삭제했지만 같은 조건의 행이 계속 남아 있습니다`,
+        `${kind}를 ${deleted}개 삭제했지만 같은 조건의 행이 계속 남아 있습니다`,
       );
     }
 
@@ -506,6 +527,75 @@ async function deleteRowsByMenu(
   }
 }
 
+async function deleteCardsByMenu(
+  page: Page,
+  name: RegExp,
+  clusterName: string,
+  kind: string,
+) {
+  const pattern = new RegExp(
+    name.source.replace(/^\^/, '').replace(/\$$/, ''),
+  );
+  let deleted = 0;
+
+  while (true) {
+    const card = page
+      .locator('.ant-card')
+      .filter({
+        visible: true,
+        hasText: pattern,
+      })
+      .filter({
+        hasText: clusterName,
+      })
+      .first();
+
+    if (await card.count() === 0) {
+      return deleted;
+    }
+
+    if (deleted >= 30) {
+      throw new Error(
+        `${kind}를 ${deleted}개 삭제했지만 같은 조건의 카드가 계속 남아 있습니다`,
+      );
+    }
+
+    const resourceName = await resourceNameOf(card, name);
+
+    try {
+      const trigger = card
+        .locator('.ant-card-extra, .ant-card-head')
+        .locator('button, .ant-dropdown-trigger')
+        .last();
+
+      await expect(trigger).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+      await trigger.click();
+
+      const dropdown = page
+        .locator('.ant-dropdown:not(.ant-dropdown-hidden)')
+        .last();
+      const menuDelete = dropdown.getByText('삭제', {
+        exact: true,
+      });
+
+      await expect(menuDelete).toBeVisible({
+        timeout: UI_TIMEOUT,
+      });
+      await menuDelete.click();
+      await confirmRowDeleteDialog(page);
+      await waitForTableSettled(page);
+      logDeleteResult(kind, resourceName);
+    } catch (error) {
+      logDeleteResult(kind, resourceName, error);
+      throw error;
+    }
+
+    deleted += 1;
+  }
+}
+
 async function deleteCurrentPage(
   page: Page,
   name: RegExp,
@@ -514,9 +604,18 @@ async function deleteCurrentPage(
   kind: string,
   scope?: 'cluster',
   status?: string,
-  deleteBy?: 'rowMenu',
+  deleteBy?: 'rowMenu' | 'cardMenu',
   matchBy?: 'text',
 ) {
+  if (deleteBy === 'cardMenu') {
+    return deleteCardsByMenu(
+      page,
+      name,
+      clusterName,
+      kind,
+    );
+  }
+
   if (deleteBy === 'rowMenu') {
     return deleteRowsByMenu(
       page,

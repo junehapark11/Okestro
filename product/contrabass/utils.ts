@@ -17,7 +17,7 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../common/utils/actions';
-import { debugApi } from '../../common/utils/logger';
+import { debugApi } from '../../common/log/contrabass-run-log';
 import { isSuccessfulReturnCode } from './support/api-response';
 import {
   IDS_KEYS,

@@ -12,7 +12,8 @@ import {
 } from 'node:path';
 
 import { scenarioReportDir } from '../report/paths';
-import { artifact, noteVideo } from './logger';
+import { artifact, noteVideo } from '../log/contrabass-run-log';
+import { recordEvidence } from '../log/log';
 
 interface ScreenshotOptions {
   mask?: Locator[];
@@ -111,8 +112,8 @@ export function queueSharedScenarioVideo(
   }
 
   queuedSharedVideos.add(video);
-  const videoPath = join(
-    dirname(scenarioReportDir(testFile)),
+  const videoPath = reportArtifactPath(
+    testFile,
     'video.webm',
   );
   pendingScenarioVideos.push(
@@ -158,7 +159,7 @@ export async function takeScreenshot(
   });
 
   if (!artifact('screenshot', screenshotPath)) {
-    console.log(`\n스크린샷 저장: ${screenshotPath}\n`);
+    recordEvidence('screenshot', screenshotPath);
   }
 
   return screenshotPath;

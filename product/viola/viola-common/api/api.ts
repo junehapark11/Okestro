@@ -5,7 +5,7 @@ import {
 
 import {
   getClusterName,
-} from './utils';
+} from '../utils';
 
 const API_TIMEOUT = 30_000;
 const CLUSTERS_PATH = '/v1/viola/admin/v2/k8s/management/clusters';

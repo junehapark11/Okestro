@@ -4,30 +4,16 @@ import {
 } from 'node:fs';
 import {
   basename,
+  dirname,
   join,
   resolve,
 } from 'node:path';
 
 import {
   readStepsXlsx,
-} from './read-steps-xlsx';
-import {
   type StepResultRow,
   writeStepsXlsx,
-} from './write-steps-xlsx';
-
-function reportTimestamp(
-  date = new Date(),
-) {
-  const year = String(date.getFullYear()).slice(-2);
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hour = String(date.getHours()).padStart(2, '0');
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  const second = String(date.getSeconds()).padStart(2, '0');
-
-  return `${year}${month}${day}${hour}${minute}${second}`;
-}
+} from './scenario-steps';
 
 function moduleMergeLabel(
   folderName: string,
@@ -99,7 +85,10 @@ function collectRunXlsxFiles(
       entry,
     );
 
-    if (!statSync(subPath).isDirectory()) {
+    if (
+      !/^\d{12}$/.test(entry)
+      || !statSync(subPath).isDirectory()
+    ) {
       continue;
     }
 
@@ -118,14 +107,15 @@ function collectRunXlsxFiles(
         continue;
       }
 
-      const existing = latestByTcId.get(entry);
+      const tcId = basename(file, '.xlsx');
+      const existing = latestByTcId.get(tcId);
 
       if (
         !existing
         || mtimeMs > existing.mtimeMs
       ) {
-        latestByTcId.set(entry, {
-          tcId: entry,
+        latestByTcId.set(tcId, {
+          tcId,
           filePath,
           mtimeMs,
         });
@@ -265,11 +255,11 @@ export async function mergeContrabassCreateModuleReports({
       continue;
     }
 
-    const moduleName = basename(moduleReportDir);
-    const label = moduleMergeLabel(moduleName);
+    const runDir = dirname(xlsxFiles[0].filePath);
+    const label = moduleMergeLabel(basename(moduleReportDir));
     const outputPath = join(
-      moduleReportDir,
-      `${label}-${reportTimestamp()}.xlsx`,
+      runDir,
+      `${label}-${basename(runDir)}.xlsx`,
     );
 
     await writeStepsXlsx(outputPath, allRows);
@@ -280,4 +270,29 @@ export async function mergeContrabassCreateModuleReports({
   }
 
   return mergedPaths;
+}
+
+export default async function mergeContrabassCreateTeardown() {
+  if (process.env.PW_AUTH_PRODUCT !== 'contrabass') {
+    return;
+  }
+
+  const target = process.env.PW_CONTRABASS_MERGE_TARGET;
+  const runStartedAt = Number(
+    process.env.PW_RUN_STARTED_AT ?? '',
+  );
+
+  if (
+    !target?.includes('product/contrabass/create')
+    || !Number.isFinite(runStartedAt)
+    || runStartedAt <= 0
+  ) {
+    return;
+  }
+
+  await mergeContrabassCreateModuleReports({
+    rootDir: process.cwd(),
+    target,
+    runStartedAt,
+  });
 }

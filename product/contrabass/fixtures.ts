@@ -16,13 +16,14 @@ import {
   join,
 } from 'node:path';
 
-import { saveScenarioStepsXlsx } from '../../common/report/save-scenario-steps';
+import { scenarioReportDir } from '../../common/report/paths';
+import { saveScenarioStepsXlsx } from '../../common/report/scenario-steps';
 import {
   bindRunSession,
   testEnd,
   testStart,
   type RunStatus,
-} from '../../common/utils/logger';
+} from '../../common/log/contrabass-run-log';
 import {
   contrabassLogContextFromTestFile,
   end_log,
@@ -204,7 +205,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       if (preconditions) {
         bindRunSession(
           PRECONDITIONS_SCOPE,
-          join(process.cwd(), 'report', 'contrabass', 'create', '01_preconditions', 'run-session.json'),
+          join(scenarioReportDir(testInfo.file), 'run-session.json'),
         );
         const [id, ...titleParts] = testInfo.title.split('|');
         testStart(id.trim(), titleParts.join('|').trim() || testInfo.title, 'create');

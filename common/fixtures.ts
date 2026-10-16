@@ -9,7 +9,7 @@ import {
   productFromTestFile,
 } from './utils/actions';
 
-import { saveScenarioStepsXlsx } from './report/save-scenario-steps';
+import { saveScenarioStepsXlsx } from './report/scenario-steps';
 import {
   end_log,
   init_log,

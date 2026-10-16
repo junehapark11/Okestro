@@ -60,8 +60,20 @@ export function printSelectMenu(
     spacerAfterIndexes = [],
     spacerBeforeBackLabel = false,
     indent = '',
+    sections,
+    heading,
   } = {},
 ) {
+  if (sections) {
+    printSectionMenu(choices, {
+      sections,
+      formatChoice,
+      backLabel,
+      heading,
+    });
+    return;
+  }
+
   if (showDivider) {
     stdout.write(`\n${line.thin}\n`);
   } else {
@@ -70,8 +82,29 @@ export function printSelectMenu(
 
   menuGuide?.();
 
+  const topLetterChoices = letterChoices.filter(
+    item => item.position === 'top',
+  );
+  const bottomLetterChoices = letterChoices.filter(
+    item => item.position !== 'top',
+  );
+
   if (backLabel && backPosition === 'top') {
-    stdout.write(`[0] ${backLabel}\n\n`);
+    stdout.write(`[0] ${backLabel}\n`);
+  }
+
+  if (topLetterChoices.length > 0) {
+    stdout.write('\n');
+    for (const item of topLetterChoices) {
+      stdout.write(`[${item.key}] ${item.label}\n`);
+    }
+  }
+
+  if (
+    (backLabel && backPosition === 'top')
+    || topLetterChoices.length > 0
+  ) {
+    stdout.write('\n');
   }
 
   choices.forEach((choice, index) => {
@@ -83,9 +116,9 @@ export function printSelectMenu(
     }
   });
 
-  if (letterChoices.length > 0) {
+  if (bottomLetterChoices.length > 0) {
     stdout.write('\n');
-    for (const item of letterChoices) {
+    for (const item of bottomLetterChoices) {
       if (item.spacerBefore) {
         stdout.write('\n');
       }
@@ -96,6 +129,46 @@ export function printSelectMenu(
   if (backLabel && backPosition !== 'top') {
     stdout.write(spacerBeforeBackLabel ? '\n\n' : '\n');
     stdout.write(`[0] ${backLabel}\n`);
+  }
+
+  stdout.write('\n');
+}
+
+/*
+ * sections: { [시작 인덱스]: 구역 제목 }
+ * 구역마다 "── 제목" 아래에 번호 항목을 들여 씁니다.
+ */
+function printSectionMenu(
+  choices,
+  {
+    sections,
+    formatChoice,
+    backLabel,
+    heading,
+  },
+) {
+  stdout.write('\n');
+
+  if (heading) {
+    stdout.write(`${heading}\n\n`);
+  }
+
+  choices.forEach((choice, index) => {
+    const title = sections[index];
+
+    if (title) {
+      if (index > 0) {
+        stdout.write('\n');
+      }
+      stdout.write(`  ${color.blue}──${color.reset} ${title}\n`);
+    }
+
+    const label = formatChoice ? formatChoice(choice) : choice;
+    stdout.write(`    ${color.cyan}[${index + 1}]${color.reset} ${label}\n`);
+  });
+
+  if (backLabel) {
+    stdout.write(`\n    ${color.cyan}[0]${color.reset} ${backLabel}\n`);
   }
 
   stdout.write('\n');

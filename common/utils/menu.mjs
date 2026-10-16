@@ -29,7 +29,7 @@ export async function select(
   paint();
 
   while (true) {
-    const answer = (await input.question('Select> ')).trim();
+    const answer = (await input.question(options.prompt ?? 'Select> ')).trim();
     const command = answer.toLowerCase();
 
     if (options.allowQuit && command === 'q') {

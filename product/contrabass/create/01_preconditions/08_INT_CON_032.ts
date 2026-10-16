@@ -4,7 +4,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
-import { createdResource, detail, step } from '../../../../common/utils/logger';
+import { createdResource, detail, step } from '../../../../common/log/contrabass-run-log';
 import {
   generateResourceName,
   IDS_KEYS,

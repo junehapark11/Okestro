@@ -14,7 +14,7 @@ import {
 } from 'node:process';
 import {
   createEnvironmentManager,
-} from './common/env-config.mjs';
+} from './common/env/env-config.mjs';
 import {
   createRunner,
 } from './common/runner.mjs';
@@ -43,10 +43,19 @@ import {
 } from './product/contrabass/launcher/index.mjs';
 import {
   configureViolaFromApi,
-} from './product/viola/viola-common/api-config.mjs';
+} from './product/viola/viola-common/api/api-config.mjs';
+import {
+  runImagePush,
+} from './product/viola/viola-common/ssh/image-push.mjs';
 
 const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
+
+const reportMenus = [
+  '제품별 통합결과서 생성',
+  '최종 통합 결과서 생성',
+  '최종 결과서에 이미지 첨부',
+];
 
 const productOrder = [
   'contrabass',
@@ -70,12 +79,17 @@ function containsSpec(directory) {
   });
 }
 
+const hiddenProducts = new Set([
+  'tc_template',
+]);
+
 function listProducts(directory) {
   return readdirSync(directory)
     .filter(name => {
       const path = resolve(directory, name);
 
-      return statSync(path).isDirectory();
+      return statSync(path).isDirectory()
+        && !hiddenProducts.has(name.toLowerCase());
     })
     .sort((a, b) => {
       const orderA = productOrder.indexOf(a);
@@ -191,20 +205,37 @@ try {
     while (true) {
       product = await select(
         input,
-        products,
+        [
+          ...products,
+          ...reportMenus,
+        ],
         {
-          showDivider: false,
-          backLabel: '이전 메뉴로 돌아가기',
-          formatChoice: name => name.toUpperCase(),
-          redraw: () => {
-            showTitle();
-            stdout.write(`\n▶ 제품 선택\n`);
+          backLabel: '종료하기',
+          prompt: 'Select > ',
+          heading: '▸ 메인 메뉴 ｜ 실행 항목 선택',
+          sections: {
+            0: '테스트 실행',
+            [products.length]: '테스트 결과',
           },
+          formatChoice: choice => (
+            reportMenus.includes(choice)
+              ? choice
+              : choice.toUpperCase()
+          ),
+          redraw: showTitle,
         },
       );
 
       if (product === BACK) {
-        break;
+        quit(input);
+      }
+
+      if (reportMenus.includes(product)) {
+        stdout.write(
+          `\n${color.yellow}ℹ️ ${product}은(는) 아직 지원 예정입니다.${color.reset}\n\n`,
+        );
+        await input.question('[Enter] 계속 진행');
+        continue;
       }
 
       const productLauncher = product === 'contrabass'
@@ -351,6 +382,14 @@ try {
                   : choice
               ),
               letterChoices: [
+                ...(product === 'viola'
+                  ? [{
+                    key: 'i',
+                    label: 'Docker/Helm 이미지 Push - 시나리오 수행 전 실행',
+                    value: '이미지푸시',
+                    position: 'top',
+                  }]
+                  : []),
                 {
                   key: 'a',
                   label: '전체 시나리오 실행',
@@ -373,6 +412,11 @@ try {
           );
 
           if (scenario === BACK) break;
+
+          if (scenario === '이미지푸시') {
+            await runImagePush(input, showTitle, environment);
+            continue;
+          }
 
           if (
             scenario !== '전체'
