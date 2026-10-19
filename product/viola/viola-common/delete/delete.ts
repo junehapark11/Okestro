@@ -32,6 +32,7 @@ type DeleteScreen = {
   deleteBy?: 'rowMenu' | 'cardMenu';
   matchBy?: 'text';
   nameContains?: boolean;
+  waitAfterDeleteMs?: number;
 };
 
 /*
@@ -50,12 +51,15 @@ const deleteScreens: DeleteScreen[] = [
   },
   /*
    * 설치 목록은 PV와 같이 행 오른쪽 메뉴에서 삭제합니다.
+   * 확인 창이 닫혀도 행은 DELETING으로 남으므로,
+   * 한 건 지운 뒤 10초 기다리고 새로고침한 다음 bqa-s를 다시 검색해 확인합니다.
    */
   {
     menu: ['서비스 카탈로그'],
     item: '카탈로그 관리',
     tab: '설치 목록',
     deleteBy: 'rowMenu',
+    waitAfterDeleteMs: 10_000,
   },
   {
     menu: ['워크플로우', '워크로드'],
@@ -466,6 +470,7 @@ async function deleteRowsByMenu(
   scope?: 'cluster',
   status?: string,
   matchBy?: 'text',
+  waitAfterDeleteMs?: number,
 ) {
   let deleted = 0;
 
@@ -524,6 +529,14 @@ async function deleteRowsByMenu(
     }
 
     deleted += 1;
+
+    /*
+     * 설치 목록은 삭제 직후 같은 목록에서 다시 지우지 않습니다.
+     * 호출하는 쪽에서 대기, 새로고침, 재검색으로 삭제 여부를 확인합니다.
+     */
+    if (waitAfterDeleteMs) {
+      return deleted;
+    }
   }
 }
 
@@ -563,22 +576,25 @@ async function deleteCardsByMenu(
     const resourceName = await resourceNameOf(card, name);
 
     try {
-      const trigger = card
-        .locator('.ant-card-extra, .ant-card-head')
-        .locator('button, .ant-dropdown-trigger')
-        .last();
+      const trigger = card.locator(
+        '.ant-card-extra button.ant-dropdown-trigger',
+      );
 
       await expect(trigger).toBeVisible({
         timeout: UI_TIMEOUT,
       });
       await trigger.click();
 
-      const dropdown = page
-        .locator('.ant-dropdown:not(.ant-dropdown-hidden)')
+      /*
+       * 카드 메뉴는 body로 뜨고, 화면에 다른 ant-dropdown이 남아 있으면
+       * .last()가 그 메뉴가 아닙니다. data-menu-id로 열린 삭제 항목을 누릅니다.
+       */
+      const menuDelete = page
+        .locator('.ant-dropdown-menu-item[data-menu-id="delete"]')
+        .filter({
+          visible: true,
+        })
         .last();
-      const menuDelete = dropdown.getByText('삭제', {
-        exact: true,
-      });
 
       await expect(menuDelete).toBeVisible({
         timeout: UI_TIMEOUT,
@@ -606,6 +622,7 @@ async function deleteCurrentPage(
   status?: string,
   deleteBy?: 'rowMenu' | 'cardMenu',
   matchBy?: 'text',
+  waitAfterDeleteMs?: number,
 ) {
   if (deleteBy === 'cardMenu') {
     return deleteCardsByMenu(
@@ -626,6 +643,7 @@ async function deleteCurrentPage(
       scope,
       status,
       matchBy,
+      waitAfterDeleteMs,
     );
   }
 
@@ -746,6 +764,7 @@ async function deleteScreenResources(
       screen.status,
       screen.deleteBy,
       screen.matchBy,
+      screen.waitAfterDeleteMs,
     );
 
     totalDeleted += deleted;
@@ -774,7 +793,19 @@ async function deleteScreenResources(
       return totalDeleted;
     }
 
-    await page.waitForTimeout(5_000);
+    /*
+     * 설치 목록은 삭제 후 10초 기다린 뒤 새로고침하고,
+     * 다음 반복에서 prefix(bqa-s)를 다시 검색해 행이 사라졌는지 확인합니다.
+     */
+    const waitMs = screen.waitAfterDeleteMs ?? 5_000;
+
+    if (screen.waitAfterDeleteMs) {
+      console.log(
+        `[${resourceKind(screen)}] 삭제 확인을 위해 ${waitMs / 1000}초 대기 후 새로고침하고 "${prefix}"를 다시 검색합니다`,
+      );
+    }
+
+    await page.waitForTimeout(waitMs);
     await reloadPage(page);
     await openDeleteScreen(page, screen);
   }

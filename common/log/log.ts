@@ -145,15 +145,45 @@ export function writeScenarioLogLine(line: string) {
   );
 }
 
-type EvidenceItem = {
-  type: string;
-  path: string;
-};
+const TYPE_COLUMN = 12;
 
-const pendingEvidence: EvidenceItem[] = [];
+type EvidenceShortener = (
+  filePath: string,
+) => string | undefined;
 
-export function evidencePath(filePath: string): string {
+let evidenceShortener: EvidenceShortener | undefined;
+
+/*
+ * Contrabass 스위트 폴더 기준 상대 경로가 있으면 그 경로를 우선합니다.
+ */
+export function useEvidencePath(
+  shortener: EvidenceShortener,
+): void {
+  evidenceShortener = shortener;
+}
+
+export function evidencePath(
+  filePath: string,
+): string {
+  const shortened = evidenceShortener?.(filePath);
+
+  if (shortened) {
+    return shortened;
+  }
+
   const normalized = filePath.replaceAll('\\', '/');
+  const stamped = normalized.match(/\/(\d{12})\/(.+)$/);
+
+  if (stamped) {
+    const rest = stamped[2];
+
+    if (rest.includes('/')) {
+      return rest;
+    }
+
+    return `${stamped[1]}/${rest}`;
+  }
+
   const marker = '/report/';
   const at = normalized.lastIndexOf(marker);
 
@@ -165,62 +195,21 @@ export function evidencePath(filePath: string): string {
 }
 
 /*
- * 시나리오 로그의 증적 묶음입니다.
- * 같은 종류가 여러 개면 대표 경로 하나와 남은 개수를 남깁니다.
+ * 스크린샷·영상처럼 파일이 저장된 직후 시나리오 로그에 남깁니다.
+ * 증적: 📎 증적 / screenshot
+ * 영상: 📎 영상 / video
  */
-export function formatEvidenceLines(
-  items: EvidenceItem[],
-): string[] {
-  if (items.length === 0) {
-    return [];
-  }
-
-  const groups = new Map<string, string[]>();
-
-  for (const item of items) {
-    const list = groups.get(item.type) ?? [];
-    list.push(item.path);
-    groups.set(item.type, list);
-  }
-
-  const lines = [
-    '📎 증적',
-  ];
-
-  for (const [type, paths] of groups) {
-    const preferred = paths.find(path => path.endsWith('-success.png'))
-      ?? paths[0];
-    const extra = paths.length - 1;
-    const suffix = extra > 0
-      ? ` (+${extra})`
-      : '';
-    const pad = Math.max(1, 12 - type.length);
-
-    lines.push(`   ${type}${' '.repeat(pad)}${preferred}${suffix}`);
-  }
-
-  return lines;
-}
-
-export function recordEvidence(
+export function writeSavedArtifact(
+  heading: '증적' | '영상',
   type: string,
   filePath: string,
 ): void {
-  pendingEvidence.push({
-    type,
-    path: evidencePath(filePath),
-  });
-}
+  const path = evidencePath(filePath);
+  const pad = Math.max(1, TYPE_COLUMN - type.length);
 
-export function flushEvidence(): void {
-  const lines = formatEvidenceLines(pendingEvidence);
-  pendingEvidence.length = 0;
-
-  if (lines.length === 0) {
-    return;
-  }
-
-  process.stdout.write(`\n${lines.join('\n')}\n`);
+  process.stdout.write(
+    `\n📎 ${heading}\n   ${type}${' '.repeat(pad)}${path}\n`,
+  );
 }
 
 function installProcessLogHooks(

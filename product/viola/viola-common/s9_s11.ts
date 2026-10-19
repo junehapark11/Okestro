@@ -624,11 +624,12 @@ export async function editSetImage(
   } = {},
 ) {
   if (options.catalog) {
-    const remove = page.getByRole('button', {
-      name: '삭제',
-      exact: true,
-    }).first();
-    const edit = remove.locator('xpath=preceding-sibling::button[1]');
+    const edit = page
+      .locator('.group-items')
+      .getByRole('button', {
+        name: '수정',
+        exact: true,
+      });
 
     await expect(
       edit,
@@ -984,6 +985,161 @@ async function fillCatalogNameAndCheckDuplicate(
 }
 
 /*
+ * values.yaml Monaco의 모델 텍스트를 읽습니다.
+ * value를 넘기면 그 내용으로 바꾸고 맨 첫 줄로 옮깁니다.
+ * 이 화면은 window.monaco가 없을 수 있어, 없으면 빈 문자열을 반환합니다.
+ */
+async function syncValuesEditor(
+  editor: Locator,
+  value: string | null = null,
+) {
+  return editor.evaluate((root, next) => {
+    type Editor = {
+      getDomNode?: () => HTMLElement | null;
+      getModel?: () => {
+        getValue: () => string;
+        setValue: (text: string) => void;
+      } | null;
+      getValue?: () => string;
+      setValue?: (text: string) => void;
+      setPosition?: (position: {
+        lineNumber: number;
+        column: number;
+      }) => void;
+      setScrollTop?: (top: number) => void;
+      revealLine?: (line: number) => void;
+    };
+
+    const monaco = (
+      window as Window & {
+        monaco?: {
+          editor: {
+            getEditors?: () => Editor[];
+          };
+        };
+      }
+    ).monaco;
+    const match = (monaco?.editor.getEditors?.() ?? []).find(item => {
+      const node = item.getDomNode?.();
+
+      return node === root
+        || Boolean(node && (node.contains(root) || root.contains(node)));
+    });
+
+    if (!match) {
+      return '';
+    }
+
+    if (typeof next === 'string') {
+      const model = match.getModel?.();
+
+      if (model) {
+        model.setValue(next);
+      }
+
+      match.setValue?.(next);
+    }
+
+    match.setPosition?.({
+      lineNumber: 1,
+      column: 1,
+    });
+    match.setScrollTop?.(0);
+    match.revealLine?.(1);
+
+    return match.getModel?.()?.getValue() ?? match.getValue?.() ?? '';
+  }, value);
+}
+
+/*
+ * window.monaco가 없는 화면입니다.
+ * insertText는 줄바꿈을 Enter로 처리해서 매 줄 들여쓰기가 누적됩니다.
+ * 전체 선택 후 paste 이벤트로 원문 들여쓰기를 유지합니다.
+ */
+async function replaceValuesByPaste(
+  page: Page,
+  editor: Locator,
+  value: string,
+) {
+  const input = editor.locator('textarea').first();
+  const modifier = process.platform === 'darwin'
+    ? 'Meta'
+    : 'Control';
+
+  await editor.click();
+  await input.focus();
+  await page.keyboard.press(`${modifier}+A`);
+  await page.keyboard.press('Backspace');
+  await editor.evaluate((root, text) => {
+    const textarea = root.querySelector('textarea');
+
+    if (!(textarea instanceof HTMLTextAreaElement)) {
+      return;
+    }
+
+    textarea.focus();
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    textarea.dispatchEvent(new ClipboardEvent('paste', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: data,
+    }));
+  }, value);
+  await page.keyboard.press(`${modifier}+Home`);
+}
+
+const CATALOG_VALUES_HEAD = [
+  'global:',
+  '  imageRegistry: ""',
+  '  imagePullSecrets: []',
+  '  defaultStorageClass: ""',
+].join('\n');
+
+function catalogValuesApplied(text: string) {
+  const normalized = text.replace(/\u00a0/g, ' ');
+
+  return normalized.startsWith(`${CATALOG_VALUES_HEAD}\n`)
+    && normalized.includes('\n  database: bqa_test_db\n');
+}
+
+async function readValuesDocument(
+  page: Page,
+  editor: Locator,
+) {
+  const modifier = process.platform === 'darwin'
+    ? 'Meta'
+    : 'Control';
+
+  try {
+    await page.context().grantPermissions([
+      'clipboard-read',
+      'clipboard-write',
+    ]);
+  } catch {
+    /*
+     * 권한 API가 없으면 브라우저 클립보드를 그대로 읽습니다.
+     */
+  }
+
+  await editor.click();
+  await page.keyboard.press(`${modifier}+A`);
+  await page.keyboard.press(`${modifier}+C`);
+
+  const text = await page.evaluate(async () => {
+    try {
+      return await navigator.clipboard.readText();
+    } catch {
+      return '';
+    }
+  });
+
+  await page.keyboard.press(`${modifier}+Home`);
+
+  return text;
+}
+
+/*
  * 카탈로그 허브에서 Helm Chart 카탈로그를 생성합니다.
  * 기본 정보의 README는 건드리지 않고, 상세 정의에는 s09/catalog.yml을 넣습니다.
  */
@@ -1001,6 +1157,7 @@ export async function createS9HelmCatalog(page: Page) {
   const useStaticPvc = storageClassName === 'pv/pvc';
   const valuesYaml = loadYamlText('s09/catalog.yml', {
     HARBOR_URL: registry,
+    IMAGE_TAG: getYamlVar('s09', 'IMAGE_TAG_INITIAL'),
     EXISTING_CLAIM: useStaticPvc
       ? getYamlVar('s09', 'PVC_NAME')
       : '""',
@@ -1080,95 +1237,29 @@ export async function createS9HelmCatalog(page: Page) {
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
-  await valuesEditor.click();
+  /*
+   * 차트 기본값도 global: 로 시작해서, 앞줄만 보면 넣은 것처럼 보입니다.
+   * database 줄이 2칸 들여쓰기인지까지 확인합니다.
+   * insertText는 줄마다 칸이 늘어 저장본이 깨집니다.
+   */
+  await expect.poll(async () => {
+    let text = await readValuesDocument(page, valuesEditor);
 
-  const filledByApi = await valuesEditor.evaluate((root, value) => {
-    const monaco = (
-      window as Window & {
-        monaco?: {
-          editor: {
-            getEditors?: () => {
-              getDomNode?: () => HTMLElement | null;
-              getModel?: () => {
-                setValue: (next: string) => void;
-              } | null;
-              setValue: (next: string) => void;
-            }[];
-            getModels?: () => {
-              setValue: (next: string) => void;
-            }[];
-          };
-        };
+    if (!catalogValuesApplied(text)) {
+      const written = await syncValuesEditor(valuesEditor, valuesYaml);
+
+      if (!catalogValuesApplied(written)) {
+        await replaceValuesByPaste(page, valuesEditor, valuesYaml);
+        text = await readValuesDocument(page, valuesEditor);
       }
-    ).monaco;
-    const editors = monaco?.editor.getEditors?.() ?? [];
-    const match = editors.find(item => {
-      const node = item.getDomNode?.();
-
-      return node === root
-        || Boolean(node && (node.contains(root) || root.contains(node)));
-    }) ?? editors.find(item => Boolean(item.getDomNode?.()?.offsetParent));
-
-    if (match) {
-      match.getModel?.()?.setValue(value);
-      match.setValue(value);
-      return true;
     }
 
-    const model = monaco?.editor.getModels?.()[0];
-
-    if (model) {
-      model.setValue(value);
-      return true;
-    }
-
-    return false;
-  }, valuesYaml);
-
-  if (!filledByApi) {
-    /*
-     * 이 화면은 window.monaco를 노출하지 않습니다.
-     * 에디터를 선택한 뒤 catalog.yml 전체를 붙여 넣습니다.
-     */
-    await valuesEditor.click();
-
-    const modifier = process.platform === 'darwin'
-      ? 'Meta'
-      : 'Control';
-
-    await page.keyboard.press(`${modifier}+A`);
-    await page.keyboard.press('Backspace');
-
-    try {
-      await page.context().grantPermissions([
-        'clipboard-read',
-        'clipboard-write',
-      ]);
-    } catch {
-      /*
-       * 권한 부여가 안 되면 아래 클립보드 붙여넣기를 시도합니다.
-       */
-    }
-
-    await page.evaluate(async text => {
-      await navigator.clipboard.writeText(text);
-    }, valuesYaml);
-    await page.keyboard.press(`${modifier}+V`);
-  }
-
-  await valuesEditor.evaluate(root => {
-    const scroller = root.querySelector('.monaco-scrollable-element');
-
-    if (scroller instanceof HTMLElement) {
-      scroller.scrollTop = 0;
-    }
-  });
-  await expect(
-    valuesEditor.locator('.view-line').first(),
-    'values.yaml 에디터에 catalog.yml을 넣지 못했습니다',
-  ).toContainText('global:', {
+    return catalogValuesApplied(text);
+  }, {
+    message: 'values.yaml 에디터에 catalog.yml을 넣지 못했습니다',
     timeout: UI_TIMEOUT,
-  });
+    intervals: [400, 800, 1_200],
+  }).toBe(true);
 
   const create = page
     .locator('.footer-group')
@@ -1182,33 +1273,18 @@ export async function createS9HelmCatalog(page: Page) {
   });
   await create.click();
 
-  const confirmDialog = page
-    .getByRole('dialog')
-    .filter({
-      hasText: '알림',
-    })
-    .last();
-
+  /*
+   * 생성은 확인 팝업 없이 허브로 돌아갑니다.
+   * 화면에는 "생성되었습니다" 토스트만 잠깐 남습니다.
+   */
+  await page.waitForURL(
+    url => url.pathname.endsWith('/service-catalog/hub'),
+    { timeout: UI_TIMEOUT },
+  );
   await expect(
-    confirmDialog,
-    '카탈로그 생성 확인 알림이 열리지 않았습니다',
+    page.getByText(/생성되었습니다|생성이 완료되었습니다/).first(),
+    '카탈로그 생성 성공 메시지를 찾지 못했습니다',
   ).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const confirm = confirmDialog.getByRole('button', {
-    name: '확인',
-    exact: true,
-  });
-
-  await expect(confirm).toBeEnabled({
-    timeout: UI_TIMEOUT,
-  });
-  await confirm.click();
-  await expect(confirmDialog).toBeHidden({
-    timeout: UI_TIMEOUT,
-  });
-  await expect(valuesEditor).toBeHidden({
     timeout: UI_TIMEOUT,
   });
 }
@@ -1262,37 +1338,28 @@ export async function installS9HelmCatalog(page: Page) {
   });
   await install.click();
 
-  const confirmDialog = page
-    .getByRole('dialog')
-    .filter({
-      hasText: '알림',
-    })
-    .last();
+  /*
+   * 설치도 확인 팝업 없이 설치 목록으로 돌아갑니다.
+   * 목록에 배포 이름이 보이면 설치 요청이 들어간 것입니다.
+   */
+  const deployName = getYamlVar('s09', 'CATALOG_STATEFULSET_NAME');
 
   await expect(
-    confirmDialog,
-    '카탈로그 설치 확인 알림이 열리지 않았습니다',
+    page.getByRole('tab', {
+      name: '설치 목록',
+      selected: true,
+    }),
+    '카탈로그 설치 후 설치 목록으로 이동하지 않았습니다',
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
-
-  const confirm = confirmDialog.getByRole('button', {
-    name: '확인',
-    exact: true,
-  });
-
-  await expect(confirm).toBeEnabled({
-    timeout: UI_TIMEOUT,
-  });
-  await confirm.click();
-  await expect(confirmDialog).toBeHidden({
-    timeout: UI_TIMEOUT,
-  });
   await expect(
-    page.getByText('카탈로그 설치', {
+    page.getByRole('button', {
+      name: deployName,
       exact: true,
-    }).last(),
-  ).toBeHidden({
+    }),
+    '설치 목록에서 배포를 찾지 못했습니다',
+  ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
 }

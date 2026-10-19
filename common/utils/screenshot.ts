@@ -12,8 +12,7 @@ import {
 } from 'node:path';
 
 import { scenarioReportDir } from '../report/paths';
-import { artifact, noteVideo } from '../log/contrabass-run-log';
-import { recordEvidence } from '../log/log';
+import { writeSavedArtifact } from '../log/log';
 
 interface ScreenshotOptions {
   mask?: Locator[];
@@ -61,9 +60,7 @@ async function persistScenarioVideoFile(
   });
   await video.saveAs(videoPath);
   await video.delete();
-  if (!noteVideo(videoPath)) {
-    console.log(`\n영상 저장: ${videoPath}\n`);
-  }
+  writeSavedArtifact('영상', 'video', videoPath);
 }
 
 async function persistScenarioVideo(
@@ -158,9 +155,7 @@ export async function takeScreenshot(
     animations: 'disabled',
   });
 
-  if (!artifact('screenshot', screenshotPath)) {
-    recordEvidence('screenshot', screenshotPath);
-  }
+  writeSavedArtifact('증적', 'screenshot', screenshotPath);
 
   return screenshotPath;
 }

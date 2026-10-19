@@ -18,7 +18,7 @@ import type {
 } from '@playwright/test/reporter';
 
 import { scenarioReportDir } from '../report/paths';
-import { formatEvidenceLines } from './log';
+import { useEvidencePath } from './log';
 
 export type RunKind = 'create' | 'delete';
 export type RunStatus = 'PASS' | 'FAIL' | 'SKIP';
@@ -247,12 +247,18 @@ function appendResource(record: ResourceRecord): void {
   });
 }
 
-export function suiteRelative(filePath: string): string {
+function suiteRelative(filePath: string): string {
   if (!session) return filePath;
   const rel = relative(session.suiteDir, filePath);
   if (!rel || rel.startsWith('..')) return filePath;
   return rel.split(sep).join('/');
 }
+
+useEvidencePath((filePath) => {
+  const relativePath = suiteRelative(filePath);
+  if (!relativePath || relativePath === filePath) return undefined;
+  return relativePath;
+});
 
 export function isRunLogActive(): boolean {
   return Boolean(session && activeTest);
@@ -447,13 +453,6 @@ export function debugApi(
   debug(`${method} ${path} status=${status} body=${body.slice(0, 180)}`);
 }
 
-export function noteVideo(filePath: string): boolean {
-  if (!session) return false;
-  blankLine();
-  writeLine(`영상  ${suiteRelative(filePath)}`);
-  return true;
-}
-
 export function warn(message: string): void {
   writeLine(paint(`⚠ ${maskSecrets(oneLine(message))}`, 33));
 }
@@ -484,27 +483,7 @@ export function testEnd(
       writeLine(`   ${actionMark(item.action)} ${item.action}  ${item.type}  ${item.name}${id}`);
     }
   }
-  printArtifacts(current.artifacts);
   activeTest = undefined;
-}
-
-function printArtifacts(artifacts: ArtifactRecord[]): void {
-  const lines = formatEvidenceLines(
-    artifacts.map(item => ({
-      type: item.type,
-      path: suiteRelative(item.path),
-    })),
-  );
-
-  if (lines.length === 0) {
-    return;
-  }
-
-  blankLine();
-
-  for (const line of lines) {
-    writeLine(line);
-  }
 }
 
 export function prepareSuiteFiles(next: SessionFile): void {

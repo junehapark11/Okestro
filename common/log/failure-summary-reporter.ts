@@ -14,7 +14,6 @@ import {
   plannedStepsFromSpec,
 } from '../report/scenario-steps';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
-import { flushEvidence } from './log';
 
 /* common/utils/ui.mjs 의 LINE_WIDTH 와 동일. .mjs import는 TS 타입 오류가 나서 여기서 맞춤. */
 const LINE_WIDTH = 110;
@@ -30,6 +29,7 @@ type TcEntry = {
   total: number;
   displayId: string;
   tcName: string;
+  unrunMark: 'N/A' | 'SKIP';
 };
 
 type DeleteRow = {
@@ -45,7 +45,7 @@ type DeleteRow = {
  * TC 시작 시 [순서/총개수] tc_id tc_name 과 구분선을 남기고,
  * TC가 끝나면 PASS / FAIL / N/A 를 남긴다.
  * Contrabass는 테스트 제목(TC_TITLE), Viola는 runStep 제목을 사용한다.
- * 끝나지 않은 항목은 N/A 다.
+ * 끝나지 않은 항목은 N/A 다. S09에서 호출되지 않은 단계는 SKIP 이다.
  * 실행이 끝나면 집계만 한 번 더 남긴다.
  */
 export default class FailureSummaryReporter implements Reporter {
@@ -166,11 +166,12 @@ export default class FailureSummaryReporter implements Reporter {
 
     this.flushUnstarted(undefined, 'FAIL');
     this.flushUnstarted(undefined, 'N/A');
-    flushEvidence();
 
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
     const failed = rows.filter(row => row.outcome === 'fail');
+    const pending = rows.filter(row => row.outcome === 'pending');
+    const skipped = rows.filter(row => row.outcome === 'skip');
     const finished = passed.length + failed.length;
     const wallClockMs = wallClockDuration(tests);
 
@@ -181,6 +182,10 @@ export default class FailureSummaryReporter implements Reporter {
       '',
       summaryLine('PASS', String(passed.length)),
       summaryLine('FAIL', String(failed.length)),
+      summaryLine('N/A', String(pending.length)),
+      ...(skipped.length > 0
+        ? [summaryLine('SKIP', String(skipped.length))]
+        : []),
       '',
       summaryLine('TC 성공률', rate(passed.length, finished)),
       summaryLine('실행 완료율', rate(finished, rows.length)),
@@ -207,8 +212,6 @@ export default class FailureSummaryReporter implements Reporter {
     if (!started) {
       writeTcHeading(entry);
       this.opened.add(entry.key);
-    } else {
-      flushEvidence();
     }
 
     writeTcResult(
@@ -264,6 +267,7 @@ export default class FailureSummaryReporter implements Reporter {
           total,
           displayId: row.displayId,
           tcName: row.tcName,
+          unrunMark: 'N/A',
         },
         row.outcome,
         row.durationMs,
@@ -275,6 +279,7 @@ export default class FailureSummaryReporter implements Reporter {
   /*
    * 시작만 하고 끝나지 않은 단계는 FAIL,
    * 계획에 있으나 호출되지 않은 단계는 N/A 로 닫습니다.
+   * S09는 앞 단계 실패로 실행하지 않은 뒤 단계를 SKIP 으로 닫습니다.
    */
   private flushUnstarted(
     test: TestCase | undefined,
@@ -297,7 +302,7 @@ export default class FailureSummaryReporter implements Reporter {
 
       this.finishEntry(
         entry,
-        mark,
+        mark === 'N/A' ? entry.unrunMark : mark,
       );
     }
   }
@@ -323,6 +328,7 @@ function collectTcEntries(
           key: `${test.id}\0${plan.tcId}`,
           displayId: plan.displayId,
           tcName: plan.tcName,
+          unrunMark: isS09Spec(test.location.file) ? 'SKIP' : 'N/A',
         });
       }
       continue;
@@ -333,6 +339,7 @@ function collectTcEntries(
       key: test.id,
       displayId: parsed.tcId.trim(),
       tcName: parsed.tcName.trim() || test.title,
+      unrunMark: 'N/A',
     });
   }
 
@@ -428,7 +435,7 @@ function formatResultLine(
   outcome: TcMark,
   durationMs?: number,
 ) {
-  if (outcome === 'N/A' || durationMs === undefined) {
+  if (outcome === 'N/A') {
     return `  ${outcome}`;
   }
 
@@ -437,6 +444,10 @@ function formatResultLine(
     : outcome === 'SKIP'
       ? '⚠️'
       : '❌';
+
+  if (durationMs === undefined) {
+    return `  ${mark} ${outcome}`;
+  }
 
   return `  ${mark} ${outcome}  ${formatTcClock(durationMs)}`;
 }
@@ -462,7 +473,7 @@ function writeTcResult(
     lines.push(`  ${reason}`);
   }
 
-  process.stdout.write(`${lines.join('\n')}\n`);
+  process.stdout.write(`\n${lines.join('\n')}\n`);
 }
 
 function displayWidth(
@@ -497,7 +508,7 @@ function titledBorder(
   return `${'═'.repeat(left)}${inner}${'═'.repeat(right)}`;
 }
 
-type TestOutcome = 'pass' | 'fail' | 'pending';
+type TestOutcome = 'pass' | 'fail' | 'pending' | 'skip';
 
 type TcRow = {
   testTitle: string;
@@ -523,6 +534,14 @@ function isViolaDeleteSpec(
   return file
     .replaceAll('\\', '/')
     .includes('/product/viola/viola-common/delete/delete.spec.ts');
+}
+
+function isS09Spec(
+  file: string,
+) {
+  return file
+    .replaceAll('\\', '/')
+    .includes('/S09.');
 }
 
 function hasTcIdAndName(
@@ -582,7 +601,7 @@ function buildTcRows(
           testDurationMs,
           tcId: plan.tcId,
           tcName: plan.tcName,
-          outcome: 'pending',
+          outcome: isS09Spec(test.location.file) ? 'skip' : 'pending',
           durationMs: 0,
         });
         continue;
@@ -836,9 +855,14 @@ function formatDetail(
 
   const failedRows = rows.filter(row => row.outcome === 'fail');
   const pendingRows = rows.filter(row => row.outcome === 'pending');
+  const skippedRows = rows.filter(row => row.outcome === 'skip');
   const folderLabel = allPassLabel.replace(/\s*실행 결과$/, '');
 
-  if (failedRows.length === 0 && pendingRows.length === 0) {
+  if (
+    failedRows.length === 0
+    && pendingRows.length === 0
+    && skippedRows.length === 0
+  ) {
     if (groups.size === 1) {
       const [testTitle, group] = [...groups.entries()][0];
       return [
@@ -856,6 +880,7 @@ function formatDetail(
   for (const [testTitle, group] of groups) {
     const failed = group.filter(row => row.outcome === 'fail');
     const pending = group.filter(row => row.outcome === 'pending');
+    const skipped = group.filter(row => row.outcome === 'skip');
     const durationMs = groupDuration(testTitle, group, folderLabel, allPassDurationMs);
 
     if (failed.length > 0) {
@@ -878,6 +903,20 @@ function formatDetail(
       }
       lines.push(`[N/A] ${testTitle}`);
       for (const row of pending) {
+        lines.push(
+          row.tcName
+            ? `  ${row.tcId} | ${row.tcName}`
+            : `  ${row.tcId}`,
+        );
+      }
+    }
+
+    if (skipped.length > 0) {
+      if (lines.length > 0) {
+        lines.push('');
+      }
+      lines.push(`[SKIP] ${testTitle}`);
+      for (const row of skipped) {
         lines.push(
           row.tcName
             ? `  ${row.tcId} | ${row.tcName}`

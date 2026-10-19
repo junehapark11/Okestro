@@ -11,6 +11,7 @@ import {
   deleteTableRowsByNamespace,
   ensureViolaCluster,
   getNamespace,
+  reloadPage,
   runPodTerminalCommand,
   searchByKeyword,
 } from '../viola-common/utils';
@@ -128,7 +129,7 @@ test(
       },
     );
 
-    const catalogInstalled = await runStep(  //INT-VLA-099가 실패하면 그 뒤 단계는 실행하지 않고 N/A
+    const catalogInstalled = await runStep(  //INT-VLA-099가 실패하면 그 뒤 단계는 실행하지 않고 SKIP
       'INT-VLA-099 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백5] 카탈로그 설치',
       async () => {
         await openCatalogScreen(page, 'CatalogHub');
@@ -136,9 +137,10 @@ test(
         await clickCatalogCard(page, getYamlVar('s09', 'CATALOG_HUB_NAME'));
         await installS9HelmCatalog(page);
 
-        console.log(' \n카탈로그 설치 완료까지 3분 대기...');
-        await page.waitForTimeout(180_000);   //catalog 설치 완료까지 대기
+        console.log(' \n카탈로그 설치 완료까지 2분 대기...');
+        await page.waitForTimeout(120_000);   //catalog 설치 완료까지 대기
 
+        await reloadPage(page);
         await openCatalogScreen(page, 'CatalogDeploy');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
@@ -154,15 +156,8 @@ test(
     await runStep(
       'INT-VLA-100 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백6] 배포 확인',
       async () => {
-        await openCatalogScreen(page, 'Secret');
-        await searchByKeyword(page, getYamlVar('s09', 'SECRET_NAME'));
-        await clickTableName(page, getYamlVar('s09', 'SECRET_NAME'));
-        await page.waitForTimeout(3_000);
-        await captureStep(page, testInfo, '100-secret');
-
         await openCatalogScreen(page, 'ConfigMap');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
-        await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await page.waitForTimeout(3_000);
         await captureStep(page, testInfo, '100-configmap');
 
@@ -170,6 +165,12 @@ test(
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await page.waitForTimeout(3_000);
         await captureStep(page, testInfo, '100-service');
+
+        await openCatalogScreen(page, 'PersistentVolumeClaim');
+        await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
+        await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
+        await page.waitForTimeout(3_000);
+        await captureStep(page, testInfo, '100-pvc');
 
         await openCatalogScreen(page, 'StatefulSet');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
@@ -184,7 +185,6 @@ test(
       async () => {
         await openCatalogScreen(page, 'Pod');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
-        await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await deleteTableRowsByNamespace(page, { name: `${getYamlVar('s09', 'CATALOG_STATEFULSET_NAME')}-0` });
         await page.waitForTimeout(40_000); //pod 재시작까지 대기
 
@@ -196,6 +196,7 @@ test(
         await runPodTerminalCommand(page, 'use bqa_test_db;', /Database changed/, { retry: true, });
         await runPodTerminalCommand(page, 'select * from customers;', /Carol/, { retry: true, });
 
+        await page.waitForTimeout(3_000);
         await captureStep(page, testInfo, '101-db-check');
       },
     );
@@ -208,8 +209,8 @@ test(
         await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await editSetImage( page, getYamlVar('s09', 'IMAGE_TAG_INITIAL'), getYamlVar('s09', 'IMAGE_TAG_UPGRADE'), { catalog: true,  },);
 
-        console.log(' \n배포 수정 완료까지 30초 대기...');
-        await page.waitForTimeout(30_000);
+        console.log(' \n배포 수정 완료까지 1분 대기...');
+        await page.waitForTimeout(60_000);
         await page.reload();
 
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
@@ -217,6 +218,7 @@ test(
 
         await clickTab(page, '수정 이력');
         await openRevisionYamlAndRevealImageTag(page, 2);
+        await page.waitForTimeout(3_000);
 
         await captureStep(page, testInfo, '102-deployment-update');
         await closeRevisionYamlDialog(page);
@@ -245,8 +247,8 @@ test(
         await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await editSetImage( page, getYamlVar('s09', 'IMAGE_TAG_UPGRADE'), getYamlVar('s09', 'IMAGE_TAG_INITIAL'), { catalog: true, });
 
-        console.log(' \n배포 수정 완료까지 30초 대기...');
-        await page.waitForTimeout(30_000);
+        console.log(' \n배포 수정 완료까지 1분 대기...');
+        await page.waitForTimeout(60_000);
         await page.reload();
 
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
@@ -254,6 +256,7 @@ test(
 
         await clickTab(page, '수정 이력');
         await openRevisionYamlAndRevealImageTag(page, 3);
+        await page.waitForTimeout(3_000);
 
         await captureStep(page, testInfo, '104-deployment-rollback');
         await closeRevisionYamlDialog(page);
@@ -264,8 +267,8 @@ test(
       'INT-VLA-105 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백11] db data 확인',
       async () => {
         await openCatalogScreen(page, 'Pod');
-        await searchByKeyword(page, '-s9');
-        await clickTableName(page, 'bqa-s9-*-mariadb-0');
+        await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
+        await clickTableName(page, `${getYamlVar('s09', 'CATALOG_STATEFULSET_NAME')}-0`);
 
         await runPodTerminalCommand( page,mariadbLogin, undefined,{ retryUntil: /MariaDB \[/, timeout: 180_000,  },);
         await runPodTerminalCommand(page, 'use bqa_test_db;', /Database changed/, { retry: true, });

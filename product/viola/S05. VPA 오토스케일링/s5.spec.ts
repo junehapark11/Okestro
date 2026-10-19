@@ -240,8 +240,8 @@ test(
     await runStep(
       'INT-VLA-065 | VPA mode 설정 - auto ) 대시보드의 매트릭 모니터링',
       async () => {
-        console.log('\n트래픽 감소 로딩 대기 2분 30초...');
-        await page.waitForTimeout(150_000); // 트래픽이 낮아질때까지 대시보드 로딩 대기
+        console.log('\n트래픽 감소 로딩 대기 4분 대기중...');
+        await page.waitForTimeout(240_000); // 트래픽이 낮아질때까지 대시보드 로딩 대기
 
         await openCatalogScreen(page, 'Dashboard');
         await selectDashboardClusterOrScroll(page);

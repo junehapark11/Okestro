@@ -7,8 +7,8 @@ import ExcelJS, {
   type FillPattern,
 } from 'exceljs';
 
-import { artifact, isRunLogActive, warn } from '../log/contrabass-run-log';
-import { recordEvidence } from '../log/log';
+import { isRunLogActive, warn } from '../log/contrabass-run-log';
+import { writeSavedArtifact } from '../log/log';
 import { stepsXlsxPath } from './paths';
 
 export type StepResultRow = {
@@ -416,8 +416,9 @@ export async function saveScenarioStepsXlsx(
 
   try {
     await writeStepsXlsx(filePath, rows);
-    if (!artifact('xlsx', filePath)) {
-      recordEvidence('xlsx', filePath);
+
+    if (isRunLogActive()) {
+      writeSavedArtifact('증적', 'xlsx', filePath);
     }
   } catch (error) {
     const reason =
