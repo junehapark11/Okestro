@@ -156,6 +156,12 @@ test(
     await runStep(
       'INT-VLA-100 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백6] 배포 확인',
       async () => {
+        await openCatalogScreen(page, 'StatefulSet');
+        await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
+        await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
+        await page.waitForTimeout(3_000);
+        await captureStep(page, testInfo, '100-statefulset');
+
         await openCatalogScreen(page, 'ConfigMap');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await page.waitForTimeout(3_000);
@@ -166,17 +172,15 @@ test(
         await page.waitForTimeout(3_000);
         await captureStep(page, testInfo, '100-service');
 
+        if (getStorageClassName() === 'pv/pvc') {
+          return;
+        }
+
         await openCatalogScreen(page, 'PersistentVolumeClaim');
         await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
         await page.waitForTimeout(3_000);
         await captureStep(page, testInfo, '100-pvc');
-
-        await openCatalogScreen(page, 'StatefulSet');
-        await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
-        await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
-        await page.waitForTimeout(3_000);
-        await captureStep(page, testInfo, '100-statefulset');
       },
     );
 

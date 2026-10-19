@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
-import { detail, step } from '../../../../common/utils/logger';
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { cleanupTrackedCinderResources, type TrackedCinderCleanupTarget } from '../../support/cinder-data';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
