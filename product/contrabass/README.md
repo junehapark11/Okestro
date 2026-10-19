@@ -5,7 +5,7 @@ Contrabass는 `fixtures.ts`에서 저장된 인증으로 진입하고 프로젝�
 ## Cinder 실행
 
 1. `.env`의 접속 정보와 `TEST_PROJECT_NAME`을 설정하고 `npm run test:contrabass:preconditions`를 실행합니다.
-2. `npm test` → `contrabass` → `이미지 업로드`로 `INT_CON_004`를 실행합니다. 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다.
+2. `npm test` → `contrabass` → `이미지 업로드`로 `INT-CON-004`를 실행합니다. 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다.
 3. `npm test` → `contrabass` → `생성` → `03_cinder`, 또는 아래 생성 명령을 실행합니다.
 4. 삭제는 `03_cinder`를 먼저 실행한 뒤 `01_preconditions`를 실행합니다. Cinder 생성과 삭제를 동시에 실행하지 않습니다.
 
@@ -16,7 +16,7 @@ npm run test:contrabass:cinder:delete:list
 npm run test:contrabass:cinder:delete
 ```
 
-생성·삭제 명령은 `contrabass-chromium`, `--workers=1`로 파일 번호 순서대로 실행합니다. 공유 자원을 사용하는 TC가 있으므로 병렬 실행하거나 재시도를 켜지 않습니다. 단일 TC는 `npm run test:contrabass:scenario -- product/contrabass/create/03_cinder/03_INT_CON_039.spec.ts`처럼 실행합니다.
+생성·삭제 명령은 `contrabass-chromium`, `--workers=1`로 파일 번호 순서대로 실행합니다. 공유 자원을 사용하는 TC가 있으므로 병렬 실행하거나 재시도를 켜지 않습니다. 단일 TC는 `npm run test:contrabass:scenario -- product/contrabass/create/03_cinder/03_INT-CON-039.spec.ts`처럼 실행합니다.
 
 ## 사전조건 데이터
 
@@ -24,30 +24,30 @@ npm run test:contrabass:cinder:delete
 
 | 자원 | 사전조건 TC | ids.env 키 |
 | --- | --- | --- |
-| 프로젝트 | INT_CON_001 | `.env`의 `TEST_PROJECT_NAME` |
-| 볼륨 그룹 | INT_CON_037 | `PW_VOLUME_GROUP_NAME` |
-| 업로드한 이미지 | INT_CON_004 | `PW_UPLOADED_IMAGE_NAME` |
-| 인스턴스 유형 | INT_CON_005 | `PW_FLAVOR_NAME` |
-| DHCP 네트워크 | INT_CON_006 | `PW_DHCP_NETWORK_NAME` |
-| 확장 TC의 STATIC 네트워크·서브넷·포트 | INT_CON_006 | `PW_STATIC_NETWORK_NAME`, `PW_STATIC_SUBNET_NAME`, `PW_STATIC_PORT_NAME` |
+| 프로젝트 | INT-CON-001 | `.env`의 `TEST_PROJECT_NAME` |
+| 볼륨 그룹 | INT-CON-037 | `PW_VOLUME_GROUP_NAME` |
+| 업로드한 이미지 | INT-CON-004 | `PW_UPLOADED_IMAGE_NAME` |
+| 인스턴스 유형 | INT-CON-005 | `PW_FLAVOR_NAME` |
+| DHCP 네트워크 | INT-CON-006 | `PW_DHCP_NETWORK_NAME` |
+| 확장 TC의 STATIC 네트워크·서브넷·포트 | INT-CON-006 | `PW_STATIC_NETWORK_NAME`, `PW_STATIC_SUBNET_NAME`, `PW_STATIC_PORT_NAME` |
 
 이미지를 사용하는 Cinder TC는 업로드한 이미지를 필수로 사용합니다. `TEST_IMAGE_NAME`이나 `PW_ACTIVE_IMAGE_NAME`으로 대체하지 않습니다. 키페어를 사용하는 SSH 검증은 원본 Cinder 범위에 없어 추가하지 않았습니다.
 
-041·039·017·059는 자원 생성 전에 선택한 프로젝트의 이미지 API 응답에서 업로드 이미지의 존재 여부와 ACTIVE 상태를 확인합니다. `ids.env`에 이름만 남고 실제 이미지가 삭제되었다면 검색 시간 초과 대신 사전조건 오류로 중단합니다. 이 경우 `INT_CON_004`로 이미지를 다시 업로드해 기록을 갱신한 뒤 실행합니다.
+041·039·017·059는 자원 생성 전에 선택한 프로젝트의 이미지 API 응답에서 업로드 이미지의 존재 여부와 ACTIVE 상태를 확인합니다. `ids.env`에 이름만 남고 실제 이미지가 삭제되었다면 검색 시간 초과 대신 사전조건 오류로 중단합니다. 이 경우 `INT-CON-004`로 이미지를 다시 업로드해 기록을 갱신한 뒤 실행합니다.
 
 ## 이관한 TC
 
 | 생성 파일 | 검증 내용 | 의존 관계 |
 | --- | --- | --- |
-| `01_INT_CON_017` | 부팅 볼륨으로 인스턴스 생성, 사전조건 STATIC 포트·설정 드라이브 사용, 연결 상태에서 용량 확장 | 사전조건 이미지·인스턴스 유형·STATIC 네트워크·서브넷·포트, Cinder 또는 사전조건 볼륨 타입 |
-| `02_INT_CON_038` | 인스턴스 2대 생성, Multiattach 볼륨 타입·볼륨 생성 후 다중 연결 및 웹콘솔 검증 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크 |
-| `03_INT_CON_039` | 인스턴스 1대에 데이터 볼륨 2개 연결 및 웹콘솔 lsblk 검증 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, Cinder 또는 사전조건 볼륨 타입 |
-| `04_INT_CON_040` | 루트 볼륨 스냅샷으로 인스턴스 복원 및 웹콘솔 데이터 확인 | 039 원본 인스턴스 재사용(또는 개별 실행 시 자체 생성) |
-| `05_INT_CON_041` | Cinder 전용 볼륨 타입과 QoS 생성·연결, 개별 실행 시 볼륨 attach 및 fio 검증 | 사전조건 볼륨 그룹·이미지·인스턴스 유형·DHCP 네트워크 |
-| `06_INT_CON_058` | 빈 볼륨 스냅샷 및 스냅샷 기반 볼륨 복원 | 사전조건 프로젝트, Cinder 또는 사전조건 볼륨 타입 |
-| `07_INT_CON_059` | 이미지 기반 볼륨 → QCOW2 이미지 → 인스턴스 생성 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, Cinder 또는 사전조건 볼륨 타입 |
+| `01_INT-CON-017` | 부팅 볼륨으로 인스턴스 생성, 사전조건 STATIC 포트·설정 드라이브 사용, 연결 상태에서 용량 확장 | 사전조건 이미지·인스턴스 유형·STATIC 네트워크·서브넷·포트, Cinder 또는 사전조건 볼륨 타입 |
+| `02_INT-CON-038` | 인스턴스 2대 생성, Multiattach 볼륨 타입·볼륨 생성 후 다중 연결 및 웹콘솔 검증 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크 |
+| `03_INT-CON-039` | 인스턴스 1대에 데이터 볼륨 2개 연결 및 웹콘솔 lsblk 검증 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, Cinder 또는 사전조건 볼륨 타입 |
+| `04_INT-CON-040` | 루트 볼륨 스냅샷으로 인스턴스 복원 및 웹콘솔 데이터 확인 | 039 원본 인스턴스 재사용(또는 개별 실행 시 자체 생성) |
+| `05_INT-CON-041` | Cinder 전용 볼륨 타입과 QoS 생성·연결, 개별 실행 시 볼륨 attach 및 fio 검증 | 사전조건 볼륨 그룹·이미지·인스턴스 유형·DHCP 네트워크 |
+| `06_INT-CON-058` | 빈 볼륨 스냅샷 및 스냅샷 기반 볼륨 복원 | 사전조건 프로젝트, Cinder 또는 사전조건 볼륨 타입 |
+| `07_INT-CON-059` | 이미지 기반 볼륨 → QCOW2 이미지 → 인스턴스 생성 | 사전조건 이미지·인스턴스 유형·DHCP 네트워크, Cinder 또는 사전조건 볼륨 타입 |
 
-원본 TC ID는 그대로 보존합니다. 017·058·059의 보고서 ID는 `INT-CON-...`이며 파일 이름에는 기존 preconditions의 `INT_CON_...` 양식을 사용합니다. Cinder 전용 볼륨 타입·QoS는 041에서 생성하며, 볼륨 그룹은 `01_preconditions`의 037을 사용합니다.
+원본 TC ID는 그대로 보존합니다. 파일 이름과 보고서 ID는 `INT-CON-...`를 사용합니다. Cinder 전용 볼륨 타입·QoS는 041에서 생성하며, 볼륨 그룹은 `01_preconditions`의 037을 사용합니다.
 
 삭제 순서는 생성의 역순입니다: 059 → 058 → 041 → 040 → 039 → 038 → 017. 복원 인스턴스·볼륨, 스냅샷, 원본 자원을 의존 순서대로 정리하고, QoS·Cinder 볼륨 타입은 041 삭제에서 분리·삭제합니다. 사전조건 자원은 해당 삭제 시나리오가 정리합니다.
 
@@ -65,12 +65,12 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 
 | 생성 파일 | 검증 내용 | 비고 |
 | --- | --- | --- |
-| `02_nova/14_INT_CON_045` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 런처에서 이동 호스트·블록 마이그레이션 선택(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
-| `05_octavia/05_INT_CON_064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
-| `08_management/06_INT_CON_048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
-| `08_management/07_INT_CON_049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
-| `08_management/08_INT_CON_061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
-| `09_masakari/01_INT_CON_054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
+| `02_nova/14_INT-CON-045` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 런처에서 이동 호스트·블록 마이그레이션 선택(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
+| `05_octavia/05_INT-CON-064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
+| `08_management/06_INT-CON-048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
+| `08_management/07_INT-CON-049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
+| `08_management/08_INT-CON-061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
+| `09_masakari/01_INT-CON-054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
 
 `08_management`는 호스트에 영향을 주는 시나리오가 있어 생성 전체 실행에서 제외되며, 런처에서 하나씩 골라 실행합니다.
 

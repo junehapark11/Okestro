@@ -1,0 +1,69 @@
+import {
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
+
+import { captureStep } from '../../../../common/utils/actions';
+import {
+  generateResourceName,
+  IDS_KEYS,
+  requireIdsEnv,
+  requireMetadataImageName,
+  saveIdsEnv,
+  TEST_ENV,
+} from '../../support/env';
+import {
+  createOctaviaBackendInstance,
+  createThresholdLoadBalancer,
+  waitInstanceActive,
+} from './octavia-ui';
+
+export async function verifyThresholdAutoscalingLoadBalancer(
+  page: Page,
+  testInfo: TestInfo,
+): Promise<void> {
+  const projectName = TEST_ENV.projectName;
+  const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
+  const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
+  const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
+  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
+  const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
+  const imageName = requireMetadataImageName();
+
+
+  const instanceName = generateResourceName('scale');
+  await createOctaviaBackendInstance(page, {
+    name: instanceName,
+    imageName,
+    flavorName,
+    networkName,
+    subnetName,
+    securityGroupName,
+    volumeTypeName,
+  }, projectName);
+  saveIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME, instanceName);
+  await captureStep(page, testInfo, 'INT-CON-036-instance-created');
+
+  await waitInstanceActive(page, instanceName, projectName);
+  await captureStep(page, testInfo, 'INT-CON-036-instance-active');
+
+  const lbName = generateResourceName('lbt');
+  await createThresholdLoadBalancer(page, {
+    name: lbName,
+    networkName,
+    subnetName,
+    memberNames: [instanceName],
+    referenceInstanceName: instanceName,
+    imageName,
+    flavorName,
+    scaleInCpu: '30',
+    scaleOutCpu: '50',
+    scaleInDuration: '1',
+    scaleOutDuration: '1',
+    scaleInCount: '1',
+    scaleOutCount: '3',
+  }, projectName);
+  saveIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME, lbName);
+  // 프로비저닝 ACTIVE는 여기서 기다리지 않고, scale 웹콘솔 진입 전·INT-CON-064 리스너 추가 전에 확인한다.
+  await captureStep(page, testInfo, 'INT-CON-036-success');
+}

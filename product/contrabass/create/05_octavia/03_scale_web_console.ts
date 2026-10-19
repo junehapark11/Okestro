@@ -22,7 +22,7 @@ export async function openScaleInstanceWebConsole(
   const instanceName = getIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME);
   if (!instanceName) {
     throw new Error(
-      '[ids.env] scale 인스턴스 이름(PW_OCTAVIA_INSTANCE3_NAME)이 없습니다. INT_CON_036으로 인스턴스를 먼저 만드세요.',
+      '[ids.env] scale 인스턴스 이름(PW_OCTAVIA_INSTANCE3_NAME)이 없습니다. INT-CON-036으로 인스턴스를 먼저 만드세요.',
     );
   }
 

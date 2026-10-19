@@ -1,0 +1,293 @@
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
+
+import { captureStep } from '../../../../common/utils/actions';
+import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import {
+  findInstanceRow,
+  loginGuestConsole,
+  openContrabassDashboardByMenu,
+  openInstanceDetailTab,
+  openInstanceWebConsole,
+  performInstancePowerAction,
+  refreshContrabassDashboard,
+  refreshInstanceMonitoring,
+  runGuestConsoleCommands,
+} from '../../utils';
+
+const METRIC_WAIT_OVERLAY_ID = 'contrabass-int-con-025-metric-wait';
+const DASHBOARD_CPU_RISE_PERCENT_POINTS = 10;
+const DASHBOARD_MEMORY_RISE_PERCENT_POINTS = 10;
+const DASHBOARD_CPU_RECOVERY_PERCENT_POINTS = 5;
+const DASHBOARD_MEMORY_RECOVERY_PERCENT_POINTS = 1;
+
+type DashboardResourceUsage = {
+  cpu: number;
+  memory: number;
+};
+
+async function showMetricWaitOverlay(page: Page, message: string): Promise<() => Promise<void>> {
+  await page.evaluate(({ id, text }) => {
+    document.getElementById(id)?.remove();
+    if (!document.body) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = id;
+    overlay.setAttribute('role', 'status');
+    Object.assign(overlay.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '2147483647',
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'center',
+      paddingTop: '24px',
+      background: 'rgba(15, 23, 42, 0.12)',
+      cursor: 'wait',
+      pointerEvents: 'none',
+    });
+
+    const notice = document.createElement('div');
+    notice.textContent = text;
+    Object.assign(notice.style, {
+      padding: '12px 20px',
+      borderRadius: '8px',
+      background: '#111827',
+      color: '#ffffff',
+      fontSize: '14px',
+      fontWeight: '600',
+      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.25)',
+    });
+    overlay.append(notice);
+    document.body.append(overlay);
+  }, { id: METRIC_WAIT_OVERLAY_ID, text: message });
+
+  return async () => {
+    await page.evaluate(id => document.getElementById(id)?.remove(), METRIC_WAIT_OVERLAY_ID)
+      .catch(() => undefined);
+  };
+}
+
+async function readCurrentCpuUsage(page: Page): Promise<number> {
+  const label = page
+    .getByText(/^현재 가상 CPU 사용률$|^Current Virtual CPU Usage$/i)
+    .filter({ visible: true })
+    .first();
+  await expect(label).toBeVisible({ timeout: 60_000 });
+  const card = label.locator(
+    'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-card ")][1]',
+  );
+  await expect(card).toBeVisible({ timeout: 60_000 });
+  await expect(card).not.toHaveClass(/ant-card-loading/, { timeout: 60_000 });
+
+  let usage: number | undefined;
+  await expect.poll(async () => {
+    const match = (await card.innerText()).match(/(\d+(?:\.\d+)?)\s*%/);
+    usage = match ? Number.parseFloat(match[1]) : undefined;
+    return usage !== undefined;
+  }, {
+    timeout: 60_000,
+    intervals: [500, 1_000, 2_000],
+    message: '인스턴스 모니터링 화면에서 현재 가상 CPU 사용률을 읽어야 합니다.',
+  }).toBe(true);
+  return usage as number;
+}
+
+async function waitForCpuUsage(
+  page: Page,
+  message: string,
+  predicate: (usage: number) => boolean,
+  timeout = 6 * 60_000,
+): Promise<number> {
+  const removeOverlay = await showMetricWaitOverlay(page, message);
+  let usage = 0;
+  try {
+    await expect.poll(async () => {
+      await refreshInstanceMonitoring(page);
+      usage = await readCurrentCpuUsage(page);
+      return predicate(usage);
+    }, {
+      timeout,
+      intervals: [5_000],
+      message,
+    }).toBe(true);
+  } finally {
+    await removeOverlay();
+  }
+  return usage;
+}
+
+async function visibleMetricSurface(page: Page): Promise<Locator> {
+  const cpuText = page.getByText(/가상\s*CPU|CPU\s*(?:사용|현황|Usage)/i).filter({ visible: true });
+  await expect(cpuText.first()).toBeVisible({ timeout: 60_000 });
+  return cpuText.first();
+}
+
+async function verifyDashboard(page: Page): Promise<void> {
+  await openContrabassDashboardByMenu(page);
+  await expect(page.getByText(/^프로젝트 가상 CPU 할당량$/).filter({ visible: true }).first())
+    .toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^프로젝트 가상 Memory 할당량$/).filter({ visible: true }).first())
+    .toBeVisible({ timeout: 60_000 });
+}
+
+async function readDashboardRankingUsage(
+  page: Page,
+  instanceName: string,
+  title: RegExp,
+): Promise<number> {
+  const heading = page.getByText(title).filter({ visible: true }).first();
+  await expect(heading).toBeVisible({ timeout: 60_000 });
+  const panel = heading.locator(
+    'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-col ")][1]',
+  );
+  const row = panel.locator('tbody tr').filter({ hasText: instanceName }).first();
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  const match = (await row.innerText()).match(/(\d+(?:\.\d+)?)\s*%/);
+  if (!match) {
+    throw new Error(`${String(title)} 사용량 순위에서 ${instanceName}의 비율을 읽지 못했습니다.`);
+  }
+  return Number.parseFloat(match[1]);
+}
+
+async function readDashboardResourceUsage(
+  page: Page,
+  instanceName: string,
+): Promise<DashboardResourceUsage> {
+  return {
+    cpu: await readDashboardRankingUsage(
+      page,
+      instanceName,
+      /^프로젝트 가상 CPU 할당량$/,
+    ),
+    memory: await readDashboardRankingUsage(
+      page,
+      instanceName,
+      /^프로젝트 가상 Memory 할당량$/,
+    ),
+  };
+}
+
+async function waitForDashboardResourceUsage(
+  page: Page,
+  instanceName: string,
+  message: string,
+  predicate: (usage: DashboardResourceUsage) => boolean,
+): Promise<DashboardResourceUsage> {
+  const removeOverlay = await showMetricWaitOverlay(
+    page,
+    message,
+  );
+  let usage: DashboardResourceUsage = { cpu: 0, memory: 0 };
+  try {
+    await expect.poll(async () => {
+      await refreshContrabassDashboard(page);
+      usage = await readDashboardResourceUsage(page, instanceName);
+      return predicate(usage);
+    }, {
+      timeout: 6 * 60_000,
+      intervals: [5_000],
+      message,
+    }).toBe(true);
+  } finally {
+    await removeOverlay();
+  }
+  return usage;
+}
+
+async function verifyInstanceMonitoring(page: Page, instanceName: string): Promise<void> {
+  await openInstanceDetailTab(page, instanceName, /모니터링(?:\s*정보)?|Monitoring/i);
+  await visibleMetricSurface(page);
+}
+
+export async function verifyDashboardCpuResourceChange(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+): Promise<void> {
+  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
+    throw new Error('INT-CON-025 실행에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+
+  const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
+  const instanceRow = await findInstanceRow(page, instanceName);
+  await expect(instanceRow).toContainText(/ACTIVE|활성/i);
+  await expect(instanceRow).toContainText(/RUNNING|실행|가동/i);
+
+  await verifyInstanceMonitoring(page, instanceName);
+  await readCurrentCpuUsage(page);
+  await verifyDashboard(page);
+  await refreshContrabassDashboard(page);
+  const baselineDashboardUsage = await readDashboardResourceUsage(page, instanceName);
+  await captureStep(page, testInfo, 'INT-CON-025-before-load');
+
+  const currentRow = await findInstanceRow(page, instanceName);
+  const consolePage = await openInstanceWebConsole(page, context, instanceName, currentRow);
+  try {
+    await loginGuestConsole(
+      consolePage,
+      TEST_ENV.guestUsername,
+      TEST_ENV.guestPassword,
+    );
+    await runGuestConsoleCommands(consolePage, ['bash main.sh']);
+    await runGuestConsoleCommands(consolePage, ['8']);
+    await runGuestConsoleCommands(consolePage, ['2']);
+    await captureStep(consolePage, testInfo, 'INT-CON-025-load-command');
+
+    await page.bringToFront();
+    await verifyInstanceMonitoring(page, instanceName);
+    await waitForCpuUsage(
+      page,
+      'CPU 부하가 모니터링 지표에 반영되기를 기다리고 있습니다.',
+      usage => usage >= 90,
+    );
+    await captureStep(page, testInfo, 'INT-CON-025-instance-monitoring-under-load');
+
+    await verifyDashboard(page);
+    const loadedDashboardUsage = await waitForDashboardResourceUsage(
+      page,
+      instanceName,
+      'CPU와 Memory 부하가 대시보드 가상 자원 개요에 반영되기를 기다리고 있습니다.',
+      usage => (
+        usage.cpu >= baselineDashboardUsage.cpu + DASHBOARD_CPU_RISE_PERCENT_POINTS
+        && usage.memory >= baselineDashboardUsage.memory + DASHBOARD_MEMORY_RISE_PERCENT_POINTS
+      ),
+    );
+    await captureStep(page, testInfo, 'INT-CON-025-dashboard-under-load');
+
+    await performInstancePowerAction(
+      page,
+      instanceName,
+      /소프트 리부트|Soft Reboot/i,
+      /\/compute\/servers\/[^/]+\/(?:reboot\/soft|action\/reboot\/soft)(?:\?|$)/,
+      /ACTIVE|활성/i,
+    );
+
+    await verifyInstanceMonitoring(page, instanceName);
+    await waitForCpuUsage(
+      page,
+      '소프트 리부트 후 CPU 지표가 정상화되기를 기다리고 있습니다.',
+      usage => usage <= 30,
+    );
+    await captureStep(page, testInfo, 'INT-CON-025-after-reboot');
+
+    await verifyDashboard(page);
+    await waitForDashboardResourceUsage(
+      page,
+      instanceName,
+      '소프트 리부트 후 대시보드 가상 자원 사용량이 정상화되기를 기다리고 있습니다.',
+      usage => (
+        usage.cpu <= loadedDashboardUsage.cpu - DASHBOARD_CPU_RECOVERY_PERCENT_POINTS
+        && usage.memory <= loadedDashboardUsage.memory - DASHBOARD_MEMORY_RECOVERY_PERCENT_POINTS
+      ),
+    );
+    await captureStep(page, testInfo, 'INT-CON-025-success');
+  } finally {
+    await consolePage.close().catch(() => undefined);
+  }
+}

@@ -25,12 +25,12 @@ export async function openLb1InstanceWebConsole(
   const lbName = getIdsEnv(IDS_KEYS.OCTAVIA_LB_NAME);
   if (!instanceName) {
     throw new Error(
-      '[ids.env] lb1 인스턴스 이름(PW_OCTAVIA_INSTANCE1_NAME)이 없습니다. INT_CON_035를 먼저 실행하세요.',
+      '[ids.env] lb1 인스턴스 이름(PW_OCTAVIA_INSTANCE1_NAME)이 없습니다. INT-CON-035를 먼저 실행하세요.',
     );
   }
   if (!lbName) {
     throw new Error(
-      '[ids.env] LBD 로드밸런서 이름(PW_OCTAVIA_LB_NAME)이 없습니다. INT_CON_035를 먼저 실행하세요.',
+      '[ids.env] LBD 로드밸런서 이름(PW_OCTAVIA_LB_NAME)이 없습니다. INT-CON-035를 먼저 실행하세요.',
     );
   }
 

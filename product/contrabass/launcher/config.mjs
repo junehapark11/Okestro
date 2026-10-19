@@ -61,7 +61,7 @@ export function contrabassSpecFiles(directory) {
       }
       return name.endsWith('.spec.ts') ? [path] : [];
     })
-    .filter(path => basename(path) !== '10_INT_CON_004.spec.ts')
+    .filter(path => basename(path) !== '10_INT-CON-004.spec.ts')
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -82,7 +82,7 @@ export function contrabassRunnerOptions(target) {
     target === 'product/contrabass/create'
     || target === 'product/contrabass/create/01_preconditions'
   ) {
-    args.push('--grep-invert=INT_CON_004|INT_CON_010');
+    args.push('--grep-invert=INT-CON-004|INT-CON-010');
   }
   return {
     args,

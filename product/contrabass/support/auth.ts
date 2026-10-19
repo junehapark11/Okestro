@@ -20,7 +20,7 @@ type LoginOptions = {
 };
 
 const START_SCREEN_PREREQUISITE_ERROR =
-  '[Auth] 시작 화면 재설정이 필요합니다. INT_CON_001을 먼저 실행해 시작 화면을 설정하세요.';
+  '[Auth] 시작 화면 재설정이 필요합니다. INT-CON-001을 먼저 실행해 시작 화면을 설정하세요.';
 
 async function openContrabassDashboard(
   page: Page,

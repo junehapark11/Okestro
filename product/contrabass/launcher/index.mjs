@@ -138,7 +138,7 @@ function includesMultiMigration(targets) {
   return targets.some(target => (
     target === 'product/contrabass/create'
     || target === 'product/contrabass/create/02_nova'
-    || /\/02_nova\/\d+_INT_CON_045\.spec\.ts$/.test(target)
+    || /\/02_nova\/\d+_INT-CON-045\.spec\.ts$/.test(target)
   ));
 }
 
@@ -215,7 +215,7 @@ function includesMaintenance(targets) {
   return targets.some(target => (
     target === 'product/contrabass/create'
     || target === 'product/contrabass/create/08_management'
-    || /\/08_management\/\d+_INT_CON_048\.spec\.ts$/.test(target)
+    || /\/08_management\/\d+_INT-CON-048\.spec\.ts$/.test(target)
   ));
 }
 
@@ -369,7 +369,7 @@ function includesOptimalPlacement(targets) {
   return targets.some(target => (
     target === 'product/contrabass/create'
     || target === 'product/contrabass/create/08_management'
-    || /\/08_management\/\d+_INT_CON_049\.spec\.ts$/.test(target)
+    || /\/08_management\/\d+_INT-CON-049\.spec\.ts$/.test(target)
   ));
 }
 
@@ -420,7 +420,7 @@ function includesMasakari(targets) {
   return targets.some(target => (
     target === 'product/contrabass/create'
     || target === 'product/contrabass/create/09_masakari'
-    || /\/09_masakari\/\d+_INT_CON_054\.spec\.ts$/.test(target)
+    || /\/09_masakari\/\d+_INT-CON-054\.spec\.ts$/.test(target)
   ));
 }
 
@@ -495,7 +495,7 @@ export async function selectContrabassRequest({
     if (uploadValues === BACK) return { kind: 'continue' };
     if (uploadValues === QUIT) return { kind: 'quit' };
 
-    const target = 'product/contrabass/create/01_preconditions/10_INT_CON_004.spec.ts';
+    const target = 'product/contrabass/create/01_preconditions/10_INT-CON-004.spec.ts';
     return {
       kind: 'run',
       targets: runTargets([target]),

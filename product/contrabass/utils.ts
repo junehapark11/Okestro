@@ -333,7 +333,13 @@ export type ImageUploadOptions = {
 
 const IMAGE_LIST_API_PATH = '/v1/contrabass/admin/compute/images';
 const IMAGE_UPLOAD_TIMEOUT_MS = 30 * 60_000;
-const IMAGE_STATUS_POLL_INTERVAL_MS = 10_000;
+
+/** ACTIVE가 되면 바로 다음으로 가도록 처음엔 짧게, 이후엔 10초 간격으로 확인한다. */
+function imageStatusPollDelayMs(polls: number): number {
+  if (polls < 3) return 2_000;
+  if (polls < 6) return 5_000;
+  return 10_000;
+}
 const IMAGE_ID_MISSING_MS = 5 * 60_000;
 const IMAGE_UPLOAD_GUARD_ID = 'contrabass-image-upload-guard';
 const IMAGE_TERMINAL_FAILURE_STATUSES = new Set([
@@ -561,7 +567,7 @@ export async function captureImageApiHeaders(
     );
   }
 
-  // 업로드(INT_CON_004)와 같이 cookie만으로라도 ACTIVE 폴링은 진행한다.
+  // 업로드(INT-CON-004)와 같이 cookie만으로라도 ACTIVE 폴링은 진행한다.
   const accessToken = (await page.context().cookies()).find(cookie => (
     cookie.name === 'accessToken'
   ))?.value;
@@ -697,6 +703,7 @@ export async function waitForImageApiActive(
   let lastStatus = 'not-found';
   let missingSince = 0;
   let followOnScreen = false;
+  let polls = 0;
 
   while (Date.now() < deadline) {
     if (page.isClosed()) {
@@ -788,8 +795,9 @@ export async function waitForImageApiActive(
     if (remaining <= 0) break;
     await new Promise(resolve => setTimeout(
       resolve,
-      Math.min(IMAGE_STATUS_POLL_INTERVAL_MS, remaining),
+      Math.min(imageStatusPollDelayMs(polls), remaining),
     ));
+    polls += 1;
   }
 
   throw new Error(
@@ -1105,7 +1113,7 @@ export async function createImageUpload(
       throw new Error('이미지 목록에서 생성된 이미지 행을 읽지 못했습니다.');
     }
 
-    const tcId = testInfo.title.split('|')[0]?.trim() || 'INT_CON_004';
+    const tcId = testInfo.title.split('|')[0]?.trim() || 'INT-CON-004';
     await captureStep(page, testInfo, `${tcId}-success`);
   } finally {
     fileUploadWaiter.cancel();
@@ -1506,8 +1514,8 @@ export async function openInstanceWebConsole(
       return false;
     }
   }, { timeout: 60_000 });
-  const popupPromise = context
-    .waitForEvent('page', { timeout: 60_000 })
+  const popupPromise = page
+    .waitForEvent('popup', { timeout: 60_000 })
     .catch(() => undefined);
   await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
 
@@ -1745,19 +1753,53 @@ async function typeVisibleConsoleText(consolePage: Page, text: string): Promise<
   throw new Error(`콘솔 입력 "${text}"가 화면에 보이지 않습니다. 마지막 줄: ${lastLine}`);
 }
 
-async function assertGuestConsoleResult(consolePage: Page, command: string): Promise<void> {
-  const expected = CONSOLE_EXPECTATION[command];
-  const deadline = Date.now() + (expected ? 15_000 : 1_000);
+function consoleExpectation(command: string): RegExp | undefined {
+  const direct = CONSOLE_EXPECTATION[command];
+  if (direct) return direct;
+  const parts = command.split(/\s*&&\s*/);
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const expected = CONSOLE_EXPECTATION[parts[index]?.trim() ?? ''];
+    if (expected) return expected;
+  }
+  return undefined;
+}
+
+function idleShellPrompt(line: string): boolean {
+  return /@\S.*[#\$]\s*$/.test(line);
+}
+
+function chainMarkerPrinted(lines: string[]): boolean {
+  for (let index = lines.length - 1; index >= 1; index -= 1) {
+    if (!idleShellPrompt(lines[index] ?? '')) continue;
+    const previous = lines[index - 1] ?? '';
+    return /CINDER[_ ]?OK/i.test(previous) && !/echo|&&/.test(previous);
+  }
+  return false;
+}
+
+async function assertGuestConsoleResult(
+  consolePage: Page,
+  command: string,
+  options: { timeoutMs?: number; requireIdleShell?: boolean } = {},
+): Promise<void> {
+  const expected = consoleExpectation(command);
+  const deadline = Date.now() + (options.timeoutMs ?? (expected ? 15_000 : 1_000));
+  const commandMarker = command.slice(0, 20);
+  let sawCommand = !options.requireIdleShell;
   let recent = '';
   while (Date.now() < deadline) {
-    recent = consoleLines(await readGuestConsoleText(consolePage)).slice(-12).join('\n');
+    const lines = consoleLines(await readGuestConsoleText(consolePage));
+    recent = lines.slice(-12).join('\n');
     if (CONSOLE_FAILURE.test(recent)) {
       throw new Error(`게스트 콘솔 명령 "${command}"이 실패했습니다.\n${recent}`);
     }
-    if (!expected || expected.test(recent)) return;
+    if (recent.includes(commandMarker) || (expected?.test(recent) ?? false)) sawCommand = true;
+    const idle = !options.requireIdleShell || idleShellPrompt(lines.at(-1) ?? '');
+    const chainFinished = !options.requireIdleShell || chainMarkerPrinted(lines);
+    if (sawCommand && idle && chainFinished && (!expected || expected.test(recent))) return;
     await consolePage.waitForTimeout(1_000);
   }
-  if (expected) {
+  if (expected || options.requireIdleShell) {
     throw new Error(`게스트 콘솔 명령 "${command}" 결과를 화면에서 확인하지 못했습니다.\n${recent}`);
   }
 }
@@ -1841,6 +1883,8 @@ export async function loginGuestConsole(
 export type GuestConsoleCommandOptions = {
   /** Shift 조합이 아닌 연속 글자를 한 번에 입력해 slowMo 대기를 줄인다. 기본값 false(한 글자씩). */
   fastTyping?: boolean;
+  /** 같은 셸에서 && 로 이어서 실행한다. 각 명령은 그대로 실행되고, 화면 확인은 줄이 끝난 뒤 한 번만 한다. */
+  chain?: boolean;
 };
 
 /** 로그인된 noVNC 콘솔에서 명령을 차례로 실행한다. */
@@ -1851,30 +1895,41 @@ export async function runGuestConsoleCommands(
   options: GuestConsoleCommandOptions = {},
 ): Promise<void> {
   await focusGuestConsole(consolePage);
+  const chained = options.chain === true && commands.length > 1;
+  const queue = chained ? [`${commands.join(' && ')} && echo CINDER_OK`] : commands;
   if (!options.fastTyping) {
     const state = await waitForGuestConsoleState(consolePage, 20_000);
     if (state !== 'shell') {
       throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
     }
   }
-  for (let index = 0; index < commands.length; index += 1) {
-    const command = commands[index];
+  for (let index = 0; index < queue.length; index += 1) {
+    const command = queue[index];
     if (options.fastTyping) {
       await typeGuestConsoleCommand(consolePage, command, true);
+    } else if (chained) {
+      await typeGuestConsoleCommand(consolePage, command);
     } else {
       await typeVisibleConsoleText(consolePage, command);
     }
     await consolePage.keyboard.press('Enter');
-    if (extraEnterAfterLastMs !== undefined && index === commands.length - 1) {
+    if (extraEnterAfterLastMs !== undefined && index === queue.length - 1) {
       await consolePage.waitForTimeout(extraEnterAfterLastMs);
       await consolePage.keyboard.press('Enter');
+    }
+    if (chained) {
+      await assertGuestConsoleResult(consolePage, command, {
+        timeoutMs: 180_000,
+        requireIdleShell: true,
+      });
+      continue;
     }
     await consolePage.waitForTimeout(1_500);
     if (!options.fastTyping) {
       await assertGuestConsoleResult(consolePage, command);
     }
   }
-  await consolePage.waitForTimeout(3_000);
+  if (!chained) await consolePage.waitForTimeout(3_000);
 }
 
 const SHIFTED_CONSOLE_KEYS: Readonly<Record<string, string>> = {

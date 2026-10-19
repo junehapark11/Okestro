@@ -73,6 +73,7 @@ const LIST_API_HEADER_NAMES = [
   'x-provider-id',
   'x-provider-name',
 ] as const;
+const confirmedPrerequisiteImages = new Set<string>();
 
 export class CinderPage {
   private readonly page: Page;
@@ -136,6 +137,8 @@ export class CinderPage {
   }
 
   async expectPrerequisiteImageAvailable(projectName: string, imageName: string): Promise<void> {
+    const key = `${projectName}\0${imageName}`;
+    if (confirmedPrerequisiteImages.has(key)) return;
     const [response] = await Promise.all([
       this.page.waitForResponse(response => response.request().method() === 'GET'
         && new URL(response.url()).pathname === '/v1/contrabass/admin/compute/images'),
@@ -158,6 +161,7 @@ export class CinderPage {
     await expect(matches[0].status?.toUpperCase(),
       `[Cinder 사전조건] 이미지 "${imageName}"가 ACTIVE여야 합니다. 검증 환경에서 고른 이미지를 확인하세요.`,
     ).toBe('ACTIVE');
+    confirmedPrerequisiteImages.add(key);
   }
 
   async expectPrerequisiteVolumeGroupAvailable(name: string): Promise<void> {
@@ -548,6 +552,31 @@ export class CinderPage {
     await expect(row).toContainText(/RUNNING/i);
   }
 
+  async expectInstancesRunning(names: readonly string[]): Promise<void> {
+    if (names.length === 0) return;
+    if (names.length === 1) {
+      await this.expectInstanceRunning(names[0]);
+      return;
+    }
+    await this.waitForApiRecords(
+      CINDER_PATHS.instance,
+      SERVER_LIST_API,
+      names,
+      '인스턴스는 ACTIVE 및 전원 RUNNING 상태여야 합니다.',
+      record => this.instanceStatus(record) === 'ACTIVE' && this.instancePowerRunning(record),
+      status => {
+        const normalized = status.toUpperCase();
+        return normalized === 'ERROR' || normalized === 'NOSTATE';
+      },
+    );
+    await openContrabassList(this.page, CINDER_PATHS.instance);
+    for (const name of names) {
+      const row = await findTableRow(this.page, name);
+      await expect(row).toContainText(/ACTIVE|활성/i);
+      await expect(row).toContainText(/RUNNING/i);
+    }
+  }
+
   async createVolume(projectName: string, data: CinderVolumeData): Promise<void> {
     try {
       await this.createVolumeOnce(projectName, data);
@@ -667,6 +696,26 @@ export class CinderPage {
     await this.expectVolumeRow(name, /AVAILABLE|사용 가능|사용가능/i);
   }
 
+  async expectVolumesAvailable(names: readonly string[]): Promise<void> {
+    if (names.length === 0) return;
+    if (names.length === 1) {
+      await this.expectVolumeAvailable(names[0]);
+      return;
+    }
+    await this.waitForApiRecords(
+      CINDER_PATHS.volume,
+      VOLUME_LIST_API,
+      names,
+      'AVAILABLE 상태여야 합니다.',
+      record => String(record.status ?? '').toLowerCase() === 'available',
+    );
+    await openContrabassList(this.page, CINDER_PATHS.volume);
+    for (const name of names) {
+      const row = await findTableRow(this.page, name);
+      await expect(row).toContainText(/AVAILABLE|사용 가능|사용가능/i);
+    }
+  }
+
   async expectBootableVolumeAvailable(name: string): Promise<void> {
     await this.waitForVolumeStatus(
       name,
@@ -750,6 +799,40 @@ export class CinderPage {
     return payload.data.filter((item): item is Record<string, unknown> => (
       Boolean(item) && typeof item === 'object' && !Array.isArray(item)
     ));
+  }
+
+  private async waitForApiRecords(
+    uiPath: string,
+    apiPath: string,
+    names: readonly string[],
+    label: string,
+    ready: (record: Record<string, unknown>) => boolean,
+    terminal: (status: string) => boolean = status => /error|failed/i.test(status),
+    timeout = RESOURCE_STATUS_TIMEOUT_MS,
+  ): Promise<void> {
+    const headers = await this.captureListHeaders(uiPath, apiPath);
+    const pending = new Set(names);
+    let failure = '';
+    await expect.poll(async () => {
+      await this.extendSessionIfPrompted();
+      const records = await this.fetchNamedRecords(apiPath, headers);
+      for (const name of [...pending]) {
+        const record = records.find(item => item.name === name);
+        if (!record) continue;
+        const status = String(record.status ?? '');
+        if (terminal(status)) {
+          failure = `${name} ${label} 실패: ${status}`;
+          return true;
+        }
+        if (ready(record)) pending.delete(name);
+      }
+      return pending.size === 0;
+    }, {
+      message: `${names.join(', ')} ${label}`,
+      timeout,
+      intervals: [2_000, 5_000, 10_000],
+    }).toBe(true);
+    if (failure) throw new Error(failure);
   }
 
   private async waitForApiRecord(

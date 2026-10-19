@@ -61,7 +61,7 @@ function listContrabassSpecFiles(
       return name.endsWith('.spec.ts') ? [path] : [];
     })
     .filter(path => (
-      basename(path) !== '10_INT_CON_004.spec.ts'
+      basename(path) !== '10_INT-CON-004.spec.ts'
     ))
     .sort((a, b) => a.localeCompare(b));
 }

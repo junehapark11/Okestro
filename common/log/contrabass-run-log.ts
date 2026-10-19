@@ -1,5 +1,4 @@
 import {
-  appendFileSync,
   mkdirSync,
   readFileSync,
   unlinkSync,
@@ -82,6 +81,7 @@ const CREATED_BY_ENV_KEY: Record<string, string> = {
   PW_IMPORTED_KEYPAIR_NAME: 'keypair',
   PW_FLAVOR_NAME: 'flavor',
   PW_MIG_FLAVOR_NAME: 'flavor',
+  PW_RESIZE_FLAVOR_NAME: 'flavor',
   PW_NONSTOP_FLAVOR_NAME: 'flavor',
   PW_DHCP_NETWORK_NAME: 'segment',
   PW_STATIC_NETWORK_NAME: 'segment',
@@ -193,8 +193,6 @@ function writeLine(line: string): void {
     lastLineBlank = false;
   }
   process.stdout.write(`${text}\n`);
-  if (!session) return;
-  appendFileSync(session.logFile, `${stripAnsi(text)}\n`, 'utf8');
 }
 
 function blankLine(): void {
@@ -335,7 +333,8 @@ function writeStepLine(
   ok: boolean,
   elapsedMs: number,
 ): void {
-  const label = `[STEP ${index}/${total}] ${desc}`;
+  const progress = total > 0 ? `${index}/${total}` : String(index);
+  const label = `[STEP ${progress}] ${desc}`;
   const target = 42;
   const dots = Math.max(2, target - displayWidth(label));
   const mark = ok ? paint('✅', 32) : paint('❌', 31);
@@ -402,6 +401,16 @@ export function createdResource(
   const type = CREATED_BY_ENV_KEY[envKey];
   if (!type) return;
   resource('CREATED', type, name, id);
+}
+
+export function deletedResource(
+  envKey: string,
+  name: string,
+  id?: string,
+): void {
+  const type = CREATED_BY_ENV_KEY[envKey];
+  if (!type) return;
+  resource('DELETED', type, name, id);
 }
 
 export function artifact(
@@ -500,7 +509,6 @@ function printArtifacts(artifacts: ArtifactRecord[]): void {
 
 export function prepareSuiteFiles(next: SessionFile): void {
   mkdirSync(next.suiteDir, { recursive: true });
-  writeFileSync(next.logFile, '', 'utf8');
   writeFileSync(
     `${next.suiteDir}/resources.json`,
     `${JSON.stringify({ resources: [] }, null, 2)}\n`,

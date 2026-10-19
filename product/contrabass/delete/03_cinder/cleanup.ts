@@ -1,11 +1,22 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
+import { detail, step } from '../../../../common/utils/logger';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { cleanupTrackedCinderResources, type TrackedCinderCleanupTarget } from '../../support/cinder-data';
+import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, IDS_KEYS, requireIdsEnv } from '../../support/env';
 import { deleteListResource, type DeleteResourceOptions } from '../../utils';
 
 type ResourceKind = 'instance' | 'volume' | 'snapshot' | 'image' | 'qos' | 'volumeType';
+
+const KIND_STEP: Record<ResourceKind, string> = {
+  instance: '인스턴스 삭제',
+  volume: '볼륨 삭제',
+  snapshot: '스냅샷 삭제',
+  image: '이미지 삭제',
+  qos: 'QoS 삭제',
+  volumeType: '볼륨 타입 삭제',
+};
 
 export type CinderCleanupTarget = TrackedCinderCleanupTarget & {
   kind: ResourceKind;
@@ -61,6 +72,38 @@ export async function cleanupCinderResources(
   targets: readonly CinderCleanupTarget[],
 ): Promise<void> {
   const cinder = new CinderPage(page);
-  await cleanupTrackedCinderResources(targets, (target, name) => deleteTrackedResource(page, cinder, target, name));
-  await captureStep(page, testInfo, `${tcId}-delete-success`);
+  const queue = targets.flatMap(target => {
+    const name = getIdsEnv(target.key);
+    return name ? [{ target, name }] : [];
+  });
+  if (queue.length === 0) {
+    await step(1, 1, '등록된 Cinder 자원 삭제', async () => {
+      detail({ result: '없음' });
+    });
+    await captureStep(page, testInfo, `${tcId}-delete-success`);
+    return;
+  }
+
+  const failures: DeleteFailure[] = [];
+  for (let index = 0; index < queue.length; index += 1) {
+    const { target, name } = queue[index];
+    try {
+      await step(index + 1, queue.length, KIND_STEP[target.kind], async () => {
+        await cleanupTrackedCinderResources([target], async (item, resourceName) => {
+          await deleteTrackedResource(page, cinder, item, resourceName);
+        });
+        detail({ name });
+      });
+    } catch (error) {
+      failures.push({
+        name,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  if (failures.length === 0) {
+    await captureStep(page, testInfo, `${tcId}-delete-success`);
+  } else {
+    throw deleteFailuresError(failures);
+  }
 }

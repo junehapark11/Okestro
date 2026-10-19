@@ -1,3 +1,4 @@
+import { resource, type ResourceAction } from '../../../common/utils/logger';
 import { deleteFailuresError, type DeleteFailure } from './delete-failure';
 import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, selectedImageName, TEST_ENV } from './env';
 const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;
@@ -12,6 +13,40 @@ export type CinderResourceKey = Extract<
   typeof IDS_KEYS[keyof typeof IDS_KEYS],
   `PW_CINDER_${string}`
 >;
+
+const CINDER_LOG_TYPE: Partial<Record<CinderResourceKey, string>> = {
+  [IDS_KEYS.CINDER_VOLUME_TYPE_NAME]: 'volume_type',
+  [IDS_KEYS.CINDER_QOS_NAME]: 'qos',
+  [IDS_KEYS.CINDER_041_INSTANCE_NAME]: 'instance',
+  [IDS_KEYS.CINDER_041_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_MULTI_INSTANCE_1_NAME]: 'instance',
+  [IDS_KEYS.CINDER_MULTI_INSTANCE_2_NAME]: 'instance',
+  [IDS_KEYS.CINDER_MULTI_VOLUME_TYPE_NAME]: 'volume_type',
+  [IDS_KEYS.CINDER_MULTI_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME]: 'instance',
+  [IDS_KEYS.CINDER_DATA_VOLUME_1_NAME]: 'volume',
+  [IDS_KEYS.CINDER_DATA_VOLUME_2_NAME]: 'volume',
+  [IDS_KEYS.CINDER_ROOT_SNAPSHOT_NAME]: 'snapshot',
+  [IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME]: 'instance',
+  [IDS_KEYS.CINDER_058_SOURCE_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_058_SNAPSHOT_NAME]: 'snapshot',
+  [IDS_KEYS.CINDER_058_RESTORED_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_059_SOURCE_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_059_IMAGE_NAME]: 'image',
+  [IDS_KEYS.CINDER_059_INSTANCE_NAME]: 'instance',
+  [IDS_KEYS.CINDER_017_VOLUME_NAME]: 'volume',
+  [IDS_KEYS.CINDER_017_INSTANCE_NAME]: 'instance',
+};
+
+export function logCinderResource(
+  action: ResourceAction,
+  key: CinderResourceKey,
+  name: string,
+): void {
+  const type = CINDER_LOG_TYPE[key];
+  if (!type) return;
+  resource(action, type, name);
+}
 
 /** 원본 Cinder TC에서 사용하는 공통 입력값. */
 export const CINDER_SETTINGS = {
@@ -60,6 +95,7 @@ export async function createTrackedCinderResource(
   assertValidCinderResourceName(name);
   await create(name);
   saveIdsEnv(key, name);
+  logCinderResource('CREATED', key, name);
   return name;
 }
 
@@ -83,6 +119,7 @@ export async function cleanupTrackedCinderResources<Target extends TrackedCinder
       }
       await remove(target, name);
       removeIdsEnv(target.key);
+      logCinderResource('DELETED', target.key, name);
     } catch (error) {
       failures.push({
         name,
