@@ -9,20 +9,29 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
   IDS_KEYS,
+  TEST_ENV,
 } from '../../support/env';
 import {
   findTableRow,
+  loginGuestConsoleIfPrompted,
   openInstanceListByMenu,
   openInstanceWebConsole,
 } from '../../utils';
 
 const CTRL_C_PRESSES = 3;
+const LOGIN_PROMPT_TIMEOUT_MS = 30_000;
 
+/**
+ * 콘솔 화면에 키 입력 포커스를 준다.
+ * 좌상단 강제 클릭은 noVNC 툴바(Esc 등 특수키 버튼)를 누를 수 있어, 포커스만 주고 안 잡힐 때만 중앙을 클릭한다.
+ */
 async function focusConsole(consolePage: Page): Promise<void> {
   await consolePage.bringToFront();
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
   await expect(canvas).toBeVisible({ timeout: 30_000 });
-  await canvas.click({ position: { x: 40, y: 40 }, force: true });
+  await canvas.focus().catch(() => undefined);
+  const focused = await canvas.evaluate(element => element === document.activeElement).catch(() => false);
+  if (!focused) await canvas.click({ timeout: 3_000 }).catch(() => undefined);
 }
 
 async function interruptToShellPrompt(consolePage: Page): Promise<void> {
@@ -34,6 +43,11 @@ async function interruptToShellPrompt(consolePage: Page): Promise<void> {
   await consolePage.waitForTimeout(3_000);
 }
 
+/**
+ * 웹콘솔을 열고 셸 프롬프트까지 준비한다.
+ * 실행 중인 명령(main.sh 등)은 Ctrl+C로 멈추고, 화면 글자 인식(OCR)으로 로그인 화면이면 게스트 계정으로 로그인한다.
+ * 이미 로그인된 콘솔이면 로그인은 건너뛴다.
+ */
 async function openLoggedInConsole(
   page: Page,
   context: BrowserContext,
@@ -42,7 +56,14 @@ async function openLoggedInConsole(
   await page.bringToFront();
   await openInstanceListByMenu(page);
   const row = await findTableRow(page, instanceName);
-  return openInstanceWebConsole(page, context, instanceName, row, false);
+  const consolePage = await openInstanceWebConsole(page, context, instanceName, row, false);
+  await interruptToShellPrompt(consolePage);
+  await focusConsole(consolePage);
+  await loginGuestConsoleIfPrompted(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+    waitForPrompts: true,
+    promptTimeoutMs: LOGIN_PROMPT_TIMEOUT_MS,
+  });
+  return consolePage;
 }
 
 async function typeConsoleLine(consolePage: Page, value: string): Promise<void> {
@@ -75,7 +96,6 @@ export async function runStaticAndDhcpQosConsole(
 
   const staticConsole = await openLoggedInConsole(page, context, staticName);
   try {
-    await interruptToShellPrompt(staticConsole);
     await typeConsoleLine(staticConsole, './main.sh');
     await staticConsole.waitForTimeout(1_000);
     await typeConsoleLine(staticConsole, '6');
@@ -84,7 +104,6 @@ export async function runStaticAndDhcpQosConsole(
 
     const dhcpConsole = await openLoggedInConsole(page, context, dhcpName);
     try {
-      await interruptToShellPrompt(dhcpConsole);
       await typeConsoleLine(dhcpConsole, './main.sh');
       await dhcpConsole.waitForTimeout(1_000);
       await typeConsoleLine(dhcpConsole, '6');

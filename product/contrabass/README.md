@@ -86,3 +86,4 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: Octavia 백엔드 VM 웹콘솔에서 `main.sh` 메뉴를 입력합니다(`utils.ts`의 `openInstanceWebConsole`과 별개).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
 - `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `TEST_PROVIDER_NAME`·`TEST_PROJECT_NAME` 기준으로 API 조회를 실행합니다.
+- `ocr/eng.traineddata`: 웹콘솔 로그인·명령 결과 확인용 OCR(tesseract.js) 영어 언어 파일(4.0.0_best_int). 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 `utils.ts`의 `CONSOLE_OCR_LANG`으로 읽습니다.
