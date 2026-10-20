@@ -10,7 +10,8 @@ node_modules/
 /codegen-output/
 
 # Reports and scenario logs
-/report/
+/report/run/
+!/report/run/.gitkeep
 /log/
 
 # Environment / secrets

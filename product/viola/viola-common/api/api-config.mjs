@@ -356,6 +356,57 @@ class ViolaResourceClient {
     return clusters;
   }
 
+  async listStorageClasses(cluster) {
+    const payload = await this.#get(
+      '/v1/viola/admin/v1/k8s/multi-cluster/storage-class',
+      this.providerHeaders(cluster),
+    );
+    const classes = [];
+    const seen = new Set();
+
+    for (const item of asList(payload)) {
+      const record = asRecord(item);
+      const nested = asRecord(record?.value) ?? asRecord(record?.data) ?? record;
+      const name = field(nested, ['name'])
+        || field(asRecord(nested?.metadata), ['name']);
+
+      if (!name || seen.has(name)) {
+        continue;
+      }
+
+      seen.add(name);
+      classes.push({
+        name,
+        provisioner: field(nested, ['provisioner']),
+        reclaimPolicy: field(nested, ['reclaimPolicy']),
+        volumeBindingMode: field(nested, ['volumeBindingMode']),
+      });
+    }
+
+    const score = (item) => {
+      const provisioner = item.provisioner.toLowerCase();
+
+      if (provisioner.includes('nfs.csi') || provisioner.includes('csi.nfs')) {
+        return 300;
+      }
+
+      if (provisioner.includes('csi')) {
+        return 200;
+      }
+
+      if (provisioner.includes('nfs')) {
+        return 100;
+      }
+
+      return 0;
+    };
+
+    return classes.sort((left, right) => (
+      score(right) - score(left)
+      || left.name.localeCompare(right.name)
+    ));
+  }
+
   async listNamespaces(cluster) {
     const payload = await this.#get(
       '/v1/viola/admin/v1/k8s/multi-cluster/namespaces',
@@ -906,6 +957,33 @@ function writeLoading(message) {
   stdout.write(`\n${color.dim}⏳ ${message}${color.reset}\n`);
 }
 
+function bootFactoryLaunchOptions(env) {
+  const proxyServer = process.env.PW_PROXY_SERVER
+    || env.values.PW_PROXY_SERVER
+    || '';
+  const args = [];
+
+  if (process.env.PW_HEADLESS === '1') {
+    args.push('--disable-dev-shm-usage', '--disable-gpu');
+    if (process.env.PW_NO_SANDBOX === '1') {
+      args.push('--no-sandbox', '--disable-setuid-sandbox');
+    }
+  }
+
+  if (proxyServer) {
+    // Playwright 가 넣는 규칙은 따옴표 때문에 Chromium 이 해석하지 못합니다.
+    args.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
+  }
+
+  return {
+    headless: true,
+    args,
+    ...(proxyServer
+      ? { proxy: { server: proxyServer, bypass: '127.0.0.1,localhost' } }
+      : {}),
+  };
+}
+
 function showStepLoading({
   displayEnvState,
   pending,
@@ -945,7 +1023,7 @@ export async function configureViolaFromApi(
   } = {},
 ) {
   violaEnvTotal = total;
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch(bootFactoryLaunchOptions(env));
 
   try {
     displayEnvState?.();
@@ -1224,6 +1302,59 @@ export async function configureViolaFromApi(
         }
       }
     }
+  } finally {
+    await browser.close();
+  }
+}
+
+/* 일괄 실행 전 StorageClass 목록을 조회합니다. 브라우저는 보이지 않게 로그인합니다. */
+export async function fetchStorageClasses(values) {
+  const clusterName = values.CLUSTER_NAME?.trim() ?? '';
+
+  if (!clusterName) {
+    throw new Error(
+      'StorageClass를 조회하려면 CLUSTER_NAME이 필요합니다.',
+    );
+  }
+
+  const browser = await chromium.launch({
+    ...bootFactoryLaunchOptions({ values }),
+    headless: true,
+  });
+
+  try {
+    stdout.write('\nStorageClass 목록을 조회합니다...\n');
+
+    const context = await browser.newContext({
+      baseURL: values.BASE_URL,
+      ignoreHTTPSErrors: true,
+      locale: 'ko-KR',
+    });
+    const page = await context.newPage();
+    await authenticate(page, {
+      username: values.USERNAME,
+      password: values.PASSWORD,
+      emailCode: values.BF_EMAIL_CODE,
+    });
+    const token = await findAccessToken(page);
+
+    if (!token) {
+      throw new Error(
+        'StorageClass 조회에 필요한 ACCESS_TOKEN을 찾지 못했습니다.',
+      );
+    }
+
+    const client = new ViolaResourceClient(context.request, token);
+    const clusters = await client.listClusters();
+    const cluster = clusters.find(item => item.name === clusterName);
+
+    if (!cluster) {
+      throw new Error(
+        `StorageClass 조회 중 클러스터 "${clusterName}"를 찾지 못했습니다.`,
+      );
+    }
+
+    return await client.listStorageClasses(cluster);
   } finally {
     await browser.close();
   }

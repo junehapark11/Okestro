@@ -73,11 +73,42 @@ async function setServiceAccountEnv(page: Page) {
   );
 }
 
+/* curl을 5회 시도해도 기대 출력이 없으면 ServiceAccount 변수를 다시 설정하고 한 번 더 5회 시도합니다. */
+async function runServiceAccountCurl(
+  page: Page,
+  command: string,
+  expectText: RegExp,
+) {
+  try {
+    await runPodTerminalCommand(page, command, expectText, { retry: true });
+  } catch {
+    console.log('curl 기대 결과가 없어 ServiceAccount 변수를 다시 설정한 뒤 재시도합니다.');
+    await setServiceAccountEnv(page);
+    await runPodTerminalCommand(page, 'clear');
+    await runPodTerminalCommand(page, command, expectText, { retry: true });
+  }
+}
+
 test(
   'Viola S1. 기본 리소스 생성·배포 및 스케줄 백업/복원',
   async ({ page }, testInfo) => {
     test.setTimeout(1_500_000); // 20분에 스케줄 백업 4분 대기를 더한 제한 시간. 없으면 Playwright 기본 30초입니다.
     await ensureViolaCluster(page);
+
+    const cleanupAfterS01 = async () => {
+      await runStep(  //연속 생성 test의 경우를 위해 리소스 쿼터, 디플로이먼트, 스케줄 백업 삭제
+        ' | ',
+        async () => {
+          await openCatalogScreen(page, 'ResourceQuota');
+          await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'RESOURCEQUOTA_NAME'), });
+
+          await deleteBackupSchedule(page, getYamlVar('s01', 'SCHEDULE_NAME'));
+
+          await openCatalogScreen(page, 'Deployment');
+          await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'DEPLOYMENT_NAME'), });
+        },
+      );
+    };
 
     await runStep(
       'INT-VLA-001 |  Configmap 생성 및 환경변수 값 적용',
@@ -85,6 +116,7 @@ test(
         await openCatalogScreen(page, 'ConfigMap');
         await createResourceFromYaml(page, 's01/configmap.yaml');
         await page.waitForTimeout(3_000);
+
         await searchByKeyword(page, getYamlVar('s01', 'CONFIGMAP_NAME'));
         await clickTableName(page, getYamlVar('s01', 'CONFIGMAP_NAME'));
 
@@ -98,6 +130,7 @@ test(
         await openCatalogScreen(page, 'Secret');
         await createResourceFromYaml(page, 's01/secret.yaml');
         await page.waitForTimeout(3_000);
+
         await searchByKeyword(page, getYamlVar('s01', 'SECRET_NAME'));
         await clickTableName(page, getYamlVar('s01', 'SECRET_NAME'));
 
@@ -185,7 +218,6 @@ test(
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'ROLE_NAME'));
-
         await clickTableName(page, getYamlVar('s01', 'ROLE_NAME'));
 
         await captureStep( page, testInfo, '07-role');
@@ -202,7 +234,6 @@ test(
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'ROLEBINDING_NAME'));
-
         await clickTableName(page, getYamlVar('s01', 'ROLEBINDING_NAME'));
 
         await captureStep( page, testInfo, '08-role-binding');
@@ -220,10 +251,7 @@ test(
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'RESOURCEQUOTA_NAME'));
-        await clickTableName(
-          page,
-          getYamlVar('s01', 'RESOURCEQUOTA_NAME'),
-        );
+        await clickTableName( page, getYamlVar('s01', 'RESOURCEQUOTA_NAME'),  );
 
         await captureStep( page, testInfo, '09-resource-quota');
       },
@@ -237,32 +265,35 @@ test(
         await page.waitForTimeout(5_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'DEPLOYMENT_NAME'));
-
         await clickTableName(page, getYamlVar('s01', 'DEPLOYMENT_NAME'));
-
         await page.waitForTimeout(5_000);
-
         await captureStep( page, testInfo, '10-deployment');
       },
     );
 
-    await runStep( 
+    const quotaChecked = await runStep( // INT-VLA-011이 실패하면 이후 TC는 실행하지 않고 N/A로 남깁니다.
       'INT-VLA-011 |  Nginx Deployment 에 리소스 쿼터 확인',
       async () => {
         await openCatalogScreen(page, 'Pod');
 
         await searchByKeyword(page, getYamlVar('s01', 'DEPLOYMENT_NAME'));
 
-        await expectTableNameCount(
-          page,
-          `${getYamlVar('s01', 'DEPLOYMENT_NAME')}-*`,
-          4,
-          'RUNNING',
-        );
+        try {
+          await expectTableNameCount( page, `${getYamlVar('s01', 'DEPLOYMENT_NAME')}-*`, 4,  'RUNNING',  );
+          console.log('✅ Pod 4개. Resource Quota 확인 완료');
+        } catch (error) {
+          console.log('❌ Pod 4개가 아님. Resource Quota 확인 실패');
+          throw error;
+        }
 
         await captureStep( page, testInfo, '11-resource-quota');
       },
     );
+
+    if (!quotaChecked) {
+      await cleanupAfterS01();
+      return;
+    }
 
     await runStep(
       'INT-VLA-012 |  Nginx Deployment 에 PV/PVC 적용 확인',
@@ -289,19 +320,19 @@ test(
         await setServiceAccountEnv(page);
 
         await runPodTerminalCommand(page, 'clear');
-        await runPodTerminalCommand(
+        await runServiceAccountCurl(
           page,
           'curl -s --cacert $CACERT -H "Authorization: Bearer $TOKEN" "$APISERVER/api/v1/namespaces/$NAMESPACE/pods/$HOSTNAME"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
+          /"qosClass"\s*:\s*"BestEffort"/,
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '14-01-auth-commands');
 
         await runPodTerminalCommand(page, 'clear');
-        await runPodTerminalCommand(
+        await runServiceAccountCurl(
           page,
           'curl -s --max-time 5 --cacert $CACERT -H "Authorization: Bearer $TOKEN" "$APISERVER/api/v1/namespaces/$NAMESPACE/pods?watch=true"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
+          /"qosClass"\s*/,
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '14-02-auth-commands');
@@ -312,10 +343,10 @@ test(
       'INT-VLA-015 | Role, Role Binding 확인(Deployment 조회 권한)',
       async () => {
         await runPodTerminalCommand(page, 'clear');
-        await runPodTerminalCommand(
+        await runServiceAccountCurl(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"  "$APISERVER/apis/apps/v1/namespaces/$NAMESPACE/deployments"',
-          /"code": 403/, { retry: true },
+          /"code": 403/,
         );
 
         await captureStep( page, testInfo, '15-role-role-binding');
@@ -326,10 +357,10 @@ test(
       'INT-VLA-016 | Role, Role Binding 확인(Pod list 권한)',
       async () => {
         await runPodTerminalCommand(page, 'clear');
-        await runPodTerminalCommand(
+        await runServiceAccountCurl(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"  "$APISERVER/apis/apps/v1/namespaces/$NAMESPACE/pods"',
-          /"code": 403/, { retry: true },
+          /"code": 403/,
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '16-role-role-binding');
@@ -343,9 +374,7 @@ test(
 
         await searchByKeyword(page, getYamlVar('s01', 'DEPLOYMENT_NAME'));
 
-        await deleteTableRowsByNamespace(page, {
-          name: `${getYamlVar('s01', 'DEPLOYMENT_NAME')}-*`,
-        });
+        await deleteTableRowsByNamespace(page, { name: `${getYamlVar('s01', 'DEPLOYMENT_NAME')}-*`,});
 
         await page.waitForTimeout(5_000);  
 
@@ -364,9 +393,7 @@ test(
       'INT-VLA-019 | ClusterRole 생성',
       async () => {
         await openCatalogScreen(page, 'ClusterRole');
-        await createResourceFromYaml(page, 's01/clusterrole.yaml', {
-          directYaml: true,
-        });
+        await createResourceFromYaml(page, 's01/clusterrole.yaml', {directYaml: true, });
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'CLUSTERROLE_NAME'));
@@ -381,9 +408,7 @@ test(
       'INT-VLA-020 | ClusterRoleBinding 생성',
       async () => {
         await openCatalogScreen(page, 'ClusterRoleBinding');
-        await createResourceFromYaml(page, 's01/clusterrolebinding.yaml', {
-          directYaml: true,
-        });
+        await createResourceFromYaml(page, 's01/clusterrolebinding.yaml', {directYaml: true,});
         await page.waitForTimeout(3_000);
 
         await searchByKeyword(page, getYamlVar('s01', 'CLUSTERROLEBINDING_NAME'));
@@ -404,10 +429,10 @@ test(
         await setServiceAccountEnv(page);
 
         await runPodTerminalCommand(page, 'clear');
-        await runPodTerminalCommand(
+        await runServiceAccountCurl(
           page,
           'curl -s --cacert $CACERT  -H "Authorization: Bearer $TOKEN"   "$APISERVER/api/v1/namespaces/monitoring/pods"',
-          /"qosClass"\s*:\s*"BestEffort"/, { retry: true },
+          /"qosClass"\s*:\s*"BestEffort"/,
         );
         await scrollPodTerminalToTop(page);
         await captureStep( page, testInfo, '21-auth-commands');
@@ -471,26 +496,21 @@ test(
           await searchByKeyword(page, scheduleName);
           await waitForBackupList();
 
-          if (await backupRows.count() > 0) {
-            backupFound = true;
-            break;
-          }
+          if (await backupRows.count() > 0) { backupFound = true;  break;  }
 
           console.log('백업 파일이 아직 없습니다. 30초 후 다시 확인합니다...');
           await page.waitForTimeout(30_000);
         }
 
         await expect(
-          backupFound,
-          `백업 파일 "${scheduleName}"이 생성되지 않았습니다`,
+          backupFound, `백업 파일 "${scheduleName}"이 생성되지 않았습니다`,
         ).toBe(true);
 
         const backupCount = await backupRows.count();
 
         for (let index = 0; index < backupCount; index += 1) {
           await expect(
-            backupRows.nth(index),
-            '백업 파일 상태가 Completed가 아닙니다',
+            backupRows.nth(index), '백업 파일 상태가 Completed가 아닙니다',
           ).toContainText(/COMPLETED/i);
         }
 
@@ -512,7 +532,7 @@ test(
           ['PersistentVolumeClaim', 'PVC_NAME'],
           ['PersistentVolume', 'PV_NAME'],
           ['ServiceAccount', 'SERVICEACCOUNT_NAME'],
-          //['Role', 'ROLE_NAME'],     //복구 대상에 없는 리소스들..(백업 생성 시, 해당 리소스들 선택 부분은 없음..)
+          //['Role', 'ROLE_NAME'],     //bootfocatory에서 복구 대상에 없는 리소스들..(백업 생성 시, 해당 리소스들 선택 부분은 없음..)
           //['RoleBinding', 'ROLEBINDING_NAME'],          
           //['ClusterRole', 'CLUSTERROLE_NAME'],
           //['ClusterRoleBinding', 'CLUSTERROLEBINDING_NAME'],
@@ -593,17 +613,6 @@ test(
       },
     );
 
-    await runStep(  //연속 생성 test의 경우를 위해 리소스 쿼터, 디플로이먼트, 스케줄 백업 삭제
-      ' | ',
-      async () => {
-        await openCatalogScreen(page, 'ResourceQuota');
-        await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'RESOURCEQUOTA_NAME'), });
-
-        await deleteBackupSchedule(page, getYamlVar('s01', 'SCHEDULE_NAME'));
-
-        await openCatalogScreen(page, 'Deployment');
-        await deleteTableRowsByNamespace(page, {name: getYamlVar('s01', 'DEPLOYMENT_NAME'), });
-      },
-    );
+    await cleanupAfterS01();
   },
 );

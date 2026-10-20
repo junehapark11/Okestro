@@ -207,7 +207,10 @@ function listSpecFiles(
       continue;
     }
 
-    if (skipCommon && entry.name === 'viola-common') {
+    if (
+      skipCommon
+      && (entry.name === 'viola-common' || entry.name === 'all')
+    ) {
       continue;
     }
 
@@ -459,6 +462,7 @@ export async function init_log({
   logDir,
   scenario,
   target = '',
+  tests,
 }) {
   const directory = resolve(
     rootDir,
@@ -479,6 +483,9 @@ export async function init_log({
       logDir,
       rootDir,
       target,
+      ...(tests === undefined
+        ? {}
+        : { tests }),
     },
   );
 

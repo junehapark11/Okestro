@@ -136,7 +136,7 @@ function resolveModuleReportDirs(
   );
   const createReportRoot = resolve(
     rootDir,
-    'report/contrabass/create',
+    'report/run/contrabass/create',
   );
 
   try {

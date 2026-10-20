@@ -218,6 +218,19 @@ async function askYesNo(
 export async function confirmScenarioPreconditions(
   scenario: keyof typeof scenarioPreconditions,
 ) {
+  const accepted = (process.env.VIOLA_BATCH_PRECHECK ?? '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+
+  if (accepted.includes(scenario)) {
+    const config = scenarioPreconditions[scenario];
+    console.log(
+      `[${config.label}] 일괄 실행 전에 사전 확인을 마쳤습니다.\n`,
+    );
+    return;
+  }
+
   const config = scenarioPreconditions[scenario];
   const consoleInput = openConsole();
   const stopped = `  ❌ 사전 확인이 완료되지 않아 시나리오 ${config.number}를 진행하지 않습니다.`;
@@ -335,6 +348,20 @@ export async function selectStorageClass(
     includePvPvc?: boolean;
   } = {},
 ) {
+  const preset = (
+    includePvPvc
+      ? process.env.VIOLA_STORAGE_CLASS_S09
+      : process.env.VIOLA_STORAGE_CLASS_S11
+  )?.trim();
+
+  if (preset) {
+    rememberStorageClassName(preset);
+    console.log(
+      `[S9/S11] 일괄 실행 전에 고른 STORAGE_CLASS_NAME: ${preset}`,
+    );
+    return preset;
+  }
+
   const current = selectedStorageClassName;
   const storageClasses = await listStorageClasses(page);
   const listRange = storageClasses.length === 0

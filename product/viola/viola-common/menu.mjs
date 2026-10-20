@@ -1,0 +1,237 @@
+import {
+  readdirSync,
+  statSync,
+} from 'node:fs';
+import {
+  createInterface,
+} from 'node:readline/promises';
+import {
+  resolve,
+} from 'node:path';
+import {
+  stdin,
+  stdout,
+} from 'node:process';
+
+import {
+  end_log,
+  init_log,
+  resolveViolaLogContext,
+  writeRunPreamble,
+} from '../../../common/log/scenario-log.mjs';
+import {
+  BACK,
+  select,
+} from '../../../common/utils/menu.mjs';
+import {
+  color,
+} from '../../../common/utils/ui.mjs';
+import {
+  runViolaBatch,
+  selectViolaBatch,
+} from '../all/batch.mjs';
+import {
+  runImagePush,
+} from './ssh/image-push.mjs';
+
+export {
+  configureViolaFromApi as configureViolaEnvironment,
+} from './api/api-config.mjs';
+
+function containsSpec(directory) {
+  return readdirSync(directory).some(entry => {
+    const path = resolve(directory, entry);
+
+    if (statSync(path).isDirectory()) {
+      return containsSpec(path);
+    }
+
+    return entry.endsWith('.spec.ts');
+  });
+}
+
+function directoriesWithSpecs(directory) {
+  return readdirSync(directory)
+    .filter(name => {
+      const path = resolve(directory, name);
+
+      if (
+        !statSync(path).isDirectory()
+        || name === 'viola-common'
+        || name === 'all'
+      ) {
+        return false;
+      }
+
+      // S10처럼 지원 예정 폴더는 spec이 없어도 메뉴에 노출합니다.
+      return containsSpec(path) || /^S\d+/.test(name);
+    })
+    .sort((a, b) => {
+      const numA = Number(a.match(/^S(\d+)/)?.[1] ?? NaN);
+      const numB = Number(b.match(/^S(\d+)/)?.[1] ?? NaN);
+
+      if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+        return numA - numB;
+      }
+
+      return a.localeCompare(b);
+    });
+}
+
+function createInput() {
+  return createInterface({
+    input: stdin,
+    output: stdout,
+  });
+}
+
+function waitForEnter() {
+  const wait = createInput();
+
+  return wait.question('[Enter] 계속 진행').then(() => {
+    wait.close();
+  });
+}
+
+/*
+ * Viola 시나리오 메뉴와 실행입니다.
+ * 이미지 Push, 전체 실행, 리소스 삭제, 개별 시나리오를 여기서 고르고 실행합니다.
+ * 이전 메뉴를 고르면 환경 설정으로 돌아갑니다.
+ */
+export async function runViolaMenu({
+  input,
+  env,
+  rootDir,
+  productPath,
+  showTitle,
+  runTests,
+  environment,
+}) {
+  let currentInput = input;
+  const scenarios = directoriesWithSpecs(productPath);
+
+  while (true) {
+    const scenario = await select(
+      currentInput,
+      scenarios,
+      {
+        showDivider: false,
+        backLabel: '이전 메뉴로 돌아가기',
+        backPosition: 'top',
+        formatChoice: choice => (
+          String(choice).includes('지원 예정')
+            ? `${color.dim}${color.yellow}${choice}${color.reset}`
+            : choice
+        ),
+        letterChoices: [
+          {
+            key: 'i',
+            label: 'Docker/Helm 이미지 Push - 시나리오 수행 전 실행',
+            value: '이미지푸시',
+            position: 'top',
+          },
+          {
+            key: 'a',
+            label: '전체 시나리오 실행',
+            value: '전체',
+          },
+          {
+            key: 'd',
+            label: '리소스 삭제',
+            value: '삭제',
+            spacerBefore: true,
+          },
+        ],
+        redraw: () => {
+          showTitle();
+          stdout.write('\n▶ 시나리오 선택\n');
+        },
+      },
+    );
+
+    if (scenario === BACK) {
+      return {
+        input: currentInput,
+      };
+    }
+
+    if (scenario === '이미지푸시') {
+      await runImagePush(currentInput, showTitle, environment);
+      continue;
+    }
+
+    if (
+      scenario !== '전체'
+      && scenario !== '삭제'
+      && !containsSpec(resolve(productPath, scenario))
+    ) {
+      const planned = String(scenario).includes('지원 예정');
+      stdout.write(
+        planned
+          ? `\n${color.yellow}ℹ️ ${scenario}은(는) 아직 지원 예정입니다.${color.reset}\n\n`
+          : `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+      );
+      await currentInput.question('[Enter] 계속 진행');
+      continue;
+    }
+
+    if (scenario === '전체') {
+      const batch = await selectViolaBatch(currentInput, {
+        productPath,
+        showTitle,
+        values: env.values,
+      });
+
+      if (batch.kind !== 'run') {
+        continue;
+      }
+
+      currentInput.close();
+      await runViolaBatch({
+        rootDir,
+        values: env.values,
+        runTests,
+        scenarios: batch.scenarios,
+        requirementLabel: batch.requirementLabel,
+        precheckPassed: batch.precheckPassed,
+        precheckByNumber: batch.precheckByNumber,
+        storageClassByKey: batch.storageClassByKey,
+      });
+      await waitForEnter();
+      currentInput = createInput();
+      continue;
+    }
+
+    const isDelete = scenario === '삭제';
+    const target = isDelete
+      ? 'product/viola/viola-common/delete/delete.spec.ts'
+      : `product/viola/${scenario}`;
+
+    currentInput.close();
+
+    const logSession = await init_log({
+      rootDir,
+      ...resolveViolaLogContext(
+        isDelete ? '리소스 삭제' : scenario,
+      ),
+      target,
+    });
+
+    writeRunPreamble(
+      logSession,
+      target,
+    );
+
+    await runTests(
+      target,
+      env.values,
+      {
+        logSession,
+      },
+    );
+
+    await end_log(logSession);
+    await waitForEnter();
+    currentInput = createInput();
+  }
+}

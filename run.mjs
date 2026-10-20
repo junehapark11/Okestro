@@ -32,7 +32,6 @@ import {
   end_log,
   init_log,
   resolveContrabassLogContext,
-  resolveViolaLogContext,
   writeRunPreamble,
 } from './common/log/scenario-log.mjs';
 import {
@@ -42,11 +41,9 @@ import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
 import {
-  configureViolaFromApi,
-} from './product/viola/viola-common/api/api-config.mjs';
-import {
-  runImagePush,
-} from './product/viola/viola-common/ssh/image-push.mjs';
+  configureViolaEnvironment,
+  runViolaMenu,
+} from './product/viola/viola-common/menu.mjs';
 
 const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
@@ -108,30 +105,6 @@ function listProducts(directory) {
       }
 
       return orderA - orderB;
-    });
-}
-
-function directoriesWithSpecs(directory) {
-  return readdirSync(directory)
-    .filter(name => {
-      const path = resolve(directory, name);
-
-      if (!statSync(path).isDirectory() || name === 'viola-common') {
-        return false;
-      }
-
-      // S10처럼 지원 예정 폴더는 spec이 없어도 메뉴에 노출합니다.
-      return containsSpec(path) || /^S\d+/.test(name);
-    })
-    .sort((a, b) => {
-      const numA = Number(a.match(/^S(\d+)/)?.[1] ?? NaN);
-      const numB = Number(b.match(/^S(\d+)/)?.[1] ?? NaN);
-
-      if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
-        return numA - numB;
-      }
-
-      return a.localeCompare(b);
     });
 }
 
@@ -244,7 +217,7 @@ try {
       const configureEnvironment = product === 'contrabass'
         ? contrabassLauncher.configureEnvironment
         : product === 'viola'
-          ? configureViolaFromApi
+          ? configureViolaEnvironment
           : undefined;
 
       while (true) {
@@ -366,110 +339,25 @@ try {
           continue;
         }
 
-        const scenarios = directoriesWithSpecs(productPath);
-
-        while (true) {
-          const scenario = await select(
+        if (product === 'viola') {
+          const menu = await runViolaMenu({
             input,
-            scenarios,
-            {
-              showDivider: false,
-              backLabel: '이전 메뉴로 돌아가기',
-              backPosition: 'top',
-              formatChoice: choice => (
-                String(choice).includes('지원 예정')
-                  ? `${color.dim}${color.yellow}${choice}${color.reset}`
-                  : choice
-              ),
-              letterChoices: [
-                ...(product === 'viola'
-                  ? [{
-                    key: 'i',
-                    label: 'Docker/Helm 이미지 Push - 시나리오 수행 전 실행',
-                    value: '이미지푸시',
-                    position: 'top',
-                  }]
-                  : []),
-                {
-                  key: 'a',
-                  label: '전체 시나리오 실행',
-                  value: '전체',
-                },
-                ...(product === 'viola'
-                  ? [{
-                    key: 'd',
-                    label: '리소스 삭제',
-                    value: '삭제',
-                    spacerBefore: true,
-                  }]
-                  : []),
-              ],
-              redraw: () => {
-                showTitle();
-                stdout.write('\n▶ 시나리오 선택\n');
-              },
-            },
-          );
-
-          if (scenario === BACK) break;
-
-          if (scenario === '이미지푸시') {
-            await runImagePush(input, showTitle, environment);
-            continue;
-          }
-
-          if (
-            scenario !== '전체'
-            && scenario !== '삭제'
-            && !containsSpec(resolve(productPath, scenario))
-          ) {
-            const planned = String(scenario).includes('지원 예정');
-            stdout.write(
-              planned
-                ? `\n${color.yellow}ℹ️ ${scenario}은(는) 아직 지원 예정입니다.${color.reset}\n\n`
-                : `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
-            );
-            await input.question('[Enter] 계속 진행');
-            continue;
-          }
-
-          const isDelete = scenario === '삭제';
-          const target = isDelete
-            ? 'product/viola/viola-common/delete/delete.spec.ts'
-            : scenario === '전체'
-              ? `product/${product}`
-              : `product/${product}/${scenario}`;
-
-          input.close();
-
-          const logSession = await init_log({
+            env,
             rootDir,
-            ...resolveViolaLogContext(
-              isDelete ? '리소스 삭제' : scenario,
-            ),
-            target,
+            productPath,
+            showTitle,
+            runTests,
+            environment,
           });
 
-          writeRunPreamble(
-            logSession,
-            target,
-          );
-
-          const exitCode = await runTests(
-            target,
-            env.values,
-            {
-              logSession,
-              args: scenario === '전체' && product === 'viola'
-                ? ['--grep-invert', '리소스 삭제']
-                : [],
-            },
-          );
-
-          await end_log(logSession);
-          await waitForEnter();
-          input = createInput();
+          input = menu.input;
+          continue;
         }
+
+        stdout.write(
+          `\n${color.yellow}ℹ️ ${product.toUpperCase()} 실행 메뉴가 없습니다.${color.reset}\n\n`,
+        );
+        await input.question('[Enter] 계속 진행');
       }
     }
   }

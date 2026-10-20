@@ -277,7 +277,7 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_3_NAME'))}`,
-          /Timeout was reached/,{ retry: true },
+          /timed out/,{ retry: true },
         );
         await page.waitForTimeout(5_000);
         await runPodTerminalCommand(
@@ -300,7 +300,7 @@ test(
         await runPodTerminalCommand(
           page,
           `curl --connect-timeout 5 --max-time 10 -k http://${getPodIp(getYamlVar('s03', 'DEPLOYMENT_1_NAME'))}`,
-          /Timeout was reached/,{ retry: true },
+          /timed out/,{ retry: true },
         );
         await page.waitForTimeout(5_000);
         await runPodTerminalCommand(

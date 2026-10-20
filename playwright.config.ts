@@ -52,7 +52,7 @@ export default defineConfig({
   testDir: './product',
   /*
    * 실패 스크린샷/트레이스/임시 영상용.
-   * 시나리오 산출물(report/viola/…)과 섞이지 않게 .playwright 아래로 둡니다.
+   * 시나리오 산출물(report/run/viola/…)과 섞이지 않게 .playwright 아래로 둡니다.
    */
   outputDir: `./.playwright/test-results/${runId}`,
   globalSetup: require.resolve('./common/login/global-setup'),
