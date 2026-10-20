@@ -25,8 +25,6 @@ import {
 } from '../utils/ui.mjs';
 import { formatLogOs } from './format-log-os.mjs';
 
-export { formatLogOs } from './format-log-os.mjs';
-
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
