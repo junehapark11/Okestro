@@ -80,7 +80,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/cinder-data.ts`: 사전조건 조회, 설정 검증, 고유 자원명 생성·기록, 덮어쓰기 방지 및 삭제 의존성 처리를 제공합니다.
 - `delete/03_cinder/cleanup.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 삭제합니다.
 - `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.
-- `utils.ts` `disableCloudViewAutoPopup`: fixture가 TC 시작 시 Cloud View 자동 팝업 설정을 끕니다(설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
+- `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
 - `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: Octavia 백엔드 VM 웹콘솔에서 `main.sh` 메뉴를 입력합니다(`utils.ts`의 `openInstanceWebConsole`과 별개).
