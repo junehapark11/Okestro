@@ -170,7 +170,6 @@ export default class FailureSummaryReporter implements Reporter {
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
     const failed = rows.filter(row => row.outcome === 'fail');
-    const pending = rows.filter(row => row.outcome === 'pending');
     const skipped = rows.filter(row => row.outcome === 'skip');
     const finished = passed.length + failed.length;
     const wallClockMs = wallClockDuration(tests);
@@ -182,7 +181,6 @@ export default class FailureSummaryReporter implements Reporter {
       '',
       summaryLine('PASS', String(passed.length)),
       summaryLine('FAIL', String(failed.length)),
-      summaryLine('N/A', String(pending.length)),
       ...(skipped.length > 0
         ? [summaryLine('SKIP', String(skipped.length))]
         : []),

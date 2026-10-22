@@ -210,12 +210,10 @@ async function askBlockMigration(input, showTitle) {
   return { PW_MIGRATION_BLOCK: choice === LOCAL_DISK_MIGRATION_LABEL ? '1' : '0' };
 }
 
-/** 생성 전체, 08_management 전체, INT-CON-048 개별 실행에 유지보수 모드(048)가 포함된다. */
+/** INT-CON-048 개별 실행에 유지보수 모드(048)가 포함된다. 08_management는 개별 실행 전용이라 생성 전체·모듈 전체 실행에는 없다. */
 function includesMaintenance(targets) {
   return targets.some(target => (
-    target === 'product/contrabass/create'
-    || target === 'product/contrabass/create/08_management'
-    || /\/08_management\/\d+_INT-CON-048\.spec\.ts$/.test(target)
+    /\/08_management\/\d+_INT-CON-048\.spec\.ts$/.test(target)
   ));
 }
 
@@ -364,12 +362,10 @@ async function askMaintenanceOptions(input, showTitle, envValues) {
 
 const FIRST_HOST_GROUP_LABEL = '호스트 그룹 목록의 첫 번째 항목';
 
-/** 생성 전체, 08_management 전체, INT-CON-049 개별 실행에 최적배치(049)가 포함된다. */
+/** INT-CON-049 개별 실행에 최적배치(049)가 포함된다. 08_management는 개별 실행 전용이라 생성 전체·모듈 전체 실행에는 없다. */
 function includesOptimalPlacement(targets) {
   return targets.some(target => (
-    target === 'product/contrabass/create'
-    || target === 'product/contrabass/create/08_management'
-    || /\/08_management\/\d+_INT-CON-049\.spec\.ts$/.test(target)
+    /\/08_management\/\d+_INT-CON-049\.spec\.ts$/.test(target)
   ));
 }
 

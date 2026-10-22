@@ -10,8 +10,6 @@ import {
   productFromLogDir,
 } from './scenario-log.mjs';
 
-export { formatLogOs } from './scenario-log.mjs';
-
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
