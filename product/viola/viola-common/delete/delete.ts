@@ -337,9 +337,12 @@ function logDeleteResult(
   kind: string,
   resourceName: string,
   error?: unknown,
+  quiet = false,
 ) {
   if (!error) {
-    console.log(`[${kind}] ${resourceName} 삭제 완료`);
+    if (!quiet) {
+      console.log(`[${kind}] ${resourceName} 삭제 완료`);
+    }
     return;
   }
 
@@ -471,6 +474,7 @@ async function deleteRowsByMenu(
   status?: string,
   matchBy?: 'text',
   waitAfterDeleteMs?: number,
+  quiet = false,
 ) {
   let deleted = 0;
 
@@ -522,7 +526,7 @@ async function deleteRowsByMenu(
       await menuDelete.click();
       await confirmRowDeleteDialog(page);
       await waitForTableSettled(page);
-      logDeleteResult(kind, resourceName);
+      logDeleteResult(kind, resourceName, undefined, quiet);
     } catch (error) {
       logDeleteResult(kind, resourceName, error);
       throw error;
@@ -545,6 +549,7 @@ async function deleteCardsByMenu(
   name: RegExp,
   clusterName: string,
   kind: string,
+  quiet = false,
 ) {
   const pattern = new RegExp(
     name.source.replace(/^\^/, '').replace(/\$$/, ''),
@@ -602,7 +607,7 @@ async function deleteCardsByMenu(
       await menuDelete.click();
       await confirmRowDeleteDialog(page);
       await waitForTableSettled(page);
-      logDeleteResult(kind, resourceName);
+      logDeleteResult(kind, resourceName, undefined, quiet);
     } catch (error) {
       logDeleteResult(kind, resourceName, error);
       throw error;
@@ -623,6 +628,7 @@ async function deleteCurrentPage(
   deleteBy?: 'rowMenu' | 'cardMenu',
   matchBy?: 'text',
   waitAfterDeleteMs?: number,
+  quiet = false,
 ) {
   if (deleteBy === 'cardMenu') {
     return deleteCardsByMenu(
@@ -630,6 +636,7 @@ async function deleteCurrentPage(
       name,
       clusterName,
       kind,
+      quiet,
     );
   }
 
@@ -644,6 +651,7 @@ async function deleteCurrentPage(
       status,
       matchBy,
       waitAfterDeleteMs,
+      quiet,
     );
   }
 
@@ -694,7 +702,7 @@ async function deleteCurrentPage(
   }
 
   for (const resourceName of resourceNames) {
-    logDeleteResult(kind, resourceName);
+    logDeleteResult(kind, resourceName, undefined, quiet);
   }
 
   return count;
@@ -736,6 +744,7 @@ async function deleteScreenResources(
   prefix: string,
   namespace: string,
   clusterName: string,
+  quiet = false,
 ): Promise<number> {
   await openDeleteScreen(page, screen);
 
@@ -765,6 +774,7 @@ async function deleteScreenResources(
       screen.deleteBy,
       screen.matchBy,
       screen.waitAfterDeleteMs,
+      quiet,
     );
 
     totalDeleted += deleted;
@@ -834,12 +844,15 @@ export async function deleteBackupSchedule(
     throw new Error('백업 스케줄 삭제 화면 설정이 없습니다');
   }
 
+  const quiet = true;
+
   await deleteScreenResources(
     page,
     screen,
     scheduleName,
     getNamespace(),
     getClusterName(),
+    quiet,
   );
 }
 

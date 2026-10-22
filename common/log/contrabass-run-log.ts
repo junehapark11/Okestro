@@ -500,55 +500,25 @@ export function prepareSuiteFiles(next: SessionFile): void {
   );
 }
 
-const SUITE_LAYOUT: Array<{ scope: string; kind: RunKind }> = [
-  {
-    scope: '/product/contrabass/create/01_preconditions/',
-    kind: 'create',
-  },
-  {
-    scope: '/product/contrabass/create/03_cinder/',
-    kind: 'create',
-  },
-  {
-    scope: '/product/contrabass/delete/01_preconditions/',
-    kind: 'delete',
-  },
-  {
-    scope: '/product/contrabass/delete/03_cinder/',
-    kind: 'delete',
-  },
-];
-
-export type ContrabassRunLogSuite = {
-  scope: string;
-  kind: RunKind;
-  suiteDir: string;
-};
-
-export function contrabassRunLogSuite(file: string): ContrabassRunLogSuite | undefined {
-  const normalized = file.replaceAll('\\', '/');
-  const layout = SUITE_LAYOUT.find(item => normalized.includes(item.scope));
-  if (!layout) return undefined;
-  return {
-    scope: layout.scope,
-    kind: layout.kind,
-    suiteDir: scenarioReportDir(file),
-  };
-}
+const PRECONDITIONS_SCOPE = '/product/contrabass/create/01_preconditions/';
 
 export default class ContrabassRunLogReporter implements Reporter {
   onBegin(_config: FullConfig, suite: Suite): void {
-    const prepared = new Set<string>();
-    for (const test of suite.allTests()) {
-      const target = contrabassRunLogSuite(test.location.file);
-      if (!target || prepared.has(target.scope)) continue;
-      prepared.add(target.scope);
-      prepareSuiteFiles({
-        suiteDir: target.suiteDir,
-        logFile: join(target.suiteDir, `run-${basename(target.suiteDir)}.log`),
-        startedAt: Date.now(),
-        scope: target.scope,
-      });
+    const testFile = suite.allTests()
+      .map(test => test.location.file)
+      .find(file => file.replaceAll('\\', '/').includes(PRECONDITIONS_SCOPE));
+
+    if (!testFile) {
+      return;
     }
+
+    const directory = scenarioReportDir(testFile);
+
+    prepareSuiteFiles({
+      suiteDir: directory,
+      logFile: join(directory, `run-${basename(directory)}.log`),
+      startedAt: Date.now(),
+      scope: PRECONDITIONS_SCOPE,
+    });
   }
 }

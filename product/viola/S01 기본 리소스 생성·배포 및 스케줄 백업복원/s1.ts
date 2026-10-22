@@ -309,7 +309,7 @@ export async function createScheduleBackup(page: Page) {
     timeout: UI_TIMEOUT,
   });
 
-  const minute = (new Date().getMinutes() + 4) % 60;
+  const minute = (new Date().getMinutes() + 5) % 60;
   const minuteInput = page.getByPlaceholder(/^분을 입력/).last();
 
   await expect(minuteInput, '분 선택 입력을 찾지 못했습니다').toBeAttached({

@@ -123,9 +123,9 @@ export async function saveServiceNodePort(
   ).toMatch(/^\d+$/);
 
   serviceNodePorts.set(serviceName, nodePort);
-  console.log(`[S3] ${serviceName} NodePort: ${nodePort}`);
+  console.log(`  [S3] ${serviceName} NodePort: ${nodePort}`);
   console.log(
-    `[Service] saved NodePorts: ${JSON.stringify(Object.fromEntries(serviceNodePorts))}`,
+    `  [S3] saved NodePorts: ${JSON.stringify(Object.fromEntries(serviceNodePorts))}`,
   );
   return nodePort;
 }
@@ -182,7 +182,7 @@ export async function savePodNode(
   ).not.toBe('');
 
   savedPodNodeName = nodeName;
-  console.log(`\n[S3] Pod Node: ${nodeName}`);
+  console.log(`\n  [S3] Pod Node: ${nodeName}`);
   return nodeName;
 }
 
@@ -236,12 +236,12 @@ export async function savePodIp(
   ).toMatch(/^\d{1,3}(?:\.\d{1,3}){3}$/);
 
   podIps.set(podName, podIp);
-  console.log(`[S3] ${podName} Pod IP: ${podIp}`);
+  console.log(`  [S3] ${podName} Pod IP: ${podIp}`);
 
   const savedLines = [...podIps.entries()]
-    .map(([name, ip]) => `- ${name} : ${ip}`)
+    .map(([name, ip]) => `  - ${name} : ${ip}`)
     .join('\n');
-  console.log(`[S3] saved Pod IPs\n${savedLines}`);
+  console.log(`  [S3] saved Pod IPs\n${savedLines}`);
   return podIp;
 }
 
@@ -309,7 +309,7 @@ export async function saveNodeInstanceAddress(
   const instanceAddress = stripPort(rawAddress);
 
   savedNodeInstanceAddress = instanceAddress;
-  console.log(`[S3] Node Instance Address: ${instanceAddress}`);
+  console.log(`  [S3] Node Instance Address: ${instanceAddress}`);
   return instanceAddress;
 }
 
@@ -379,7 +379,7 @@ export async function saveIngressHost(
   ).not.toBe('');
 
   savedIngressHost = host;
-  console.log(`[S3] Ingress Host: ${host}`);
+  console.log(`  [S3] Ingress Host: ${host}`);
   return host;
 }
 
@@ -414,7 +414,7 @@ function bumpNodePortsBy3() {
   }
 
   console.log(
-    `[S3] NodePort 충돌로 포트를 +3 합니다: ${ports.NODE_PORT_1}, ${ports.NODE_PORT_2}, ${ports.NODE_PORT_3}`,
+    `  [S3] NodePort 충돌로 포트를 +3 합니다: ${ports.NODE_PORT_1}, ${ports.NODE_PORT_2}, ${ports.NODE_PORT_3}`,
   );
 }
 

@@ -137,7 +137,7 @@ export async function setIstioInjection(
     timeout: UI_TIMEOUT,
   });
 
-  console.log(`[S6] Istio Injection: ${status}`);
+  console.log(`\n  [S6] Istio Injection: ${status}\n`);
 }
 
 async function readClusterIpFromBasicInfo(
@@ -243,7 +243,7 @@ export async function saveServiceClusterIp(
   }
 
   serviceClusterIps.set(serviceName, clusterIp);
-  console.log(`[S6] ${serviceName} ClusterIP: ${clusterIp}`);
+  console.log(`\n  [S6] ${serviceName} ClusterIP: ${clusterIp}`);
   return clusterIp;
 }
 

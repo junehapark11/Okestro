@@ -198,9 +198,10 @@ export function evidencePath(
  * 스크린샷·영상처럼 파일이 저장된 직후 시나리오 로그에 남깁니다.
  * 증적: 📎 증적 / screenshot
  * 영상: 📎 영상 / video
+ * 로그: 📎 로그 / log
  */
 export function writeSavedArtifact(
-  heading: '증적' | '영상',
+  heading: '증적' | '영상' | '로그',
   type: string,
   filePath: string,
 ): void {
@@ -208,7 +209,7 @@ export function writeSavedArtifact(
   const pad = Math.max(1, TYPE_COLUMN - type.length);
 
   process.stdout.write(
-    `\n📎 ${heading}\n   ${type}${' '.repeat(pad)}${path}\n`,
+    `\n📎 ${heading}\n   ${type}${' '.repeat(pad)}${path}\n\n`,
   );
 }
 

@@ -16,10 +16,10 @@ import {
   join,
 } from 'node:path';
 
+import { scenarioReportDir } from '../../common/report/paths';
 import { saveScenarioStepsXlsx } from '../../common/report/scenario-steps';
 import {
   bindRunSession,
-  contrabassRunLogSuite,
   testEnd,
   testStart,
   type RunStatus,
@@ -87,6 +87,12 @@ function endBrowserCloseMonitoring(page: Page): string | undefined {
 function scenarioId(testInfo: TestInfo): string {
   return basename(testInfo.file, '.spec.ts')
     .replace(/^\d+_/, '');
+}
+
+const PRECONDITIONS_SCOPE = '/product/contrabass/create/01_preconditions/';
+
+function isPreconditionsCreate(file: string): boolean {
+  return file.replaceAll('\\', '/').includes(PRECONDITIONS_SCOPE);
 }
 
 function runStatus(testInfo: TestInfo): RunStatus {
@@ -195,14 +201,14 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
 
   scenarioLifecycle: [
     async ({ page }, use, testInfo) => {
-      const runLog = contrabassRunLogSuite(testInfo.file);
-      const logging = Boolean(
-        runLog
-        && bindRunSession(runLog.scope, join(runLog.suiteDir, 'run-session.json')),
-      );
-      if (logging && runLog) {
+      const preconditions = isPreconditionsCreate(testInfo.file);
+      if (preconditions) {
+        bindRunSession(
+          PRECONDITIONS_SCOPE,
+          join(scenarioReportDir(testInfo.file), 'run-session.json'),
+        );
         const [id, ...titleParts] = testInfo.title.split('|');
-        testStart(id.trim(), titleParts.join('|').trim() || testInfo.title, runLog.kind);
+        testStart(id.trim(), titleParts.join('|').trim() || testInfo.title, 'create');
       }
       const startedAt = Date.now();
       let executionError: unknown;
@@ -229,7 +235,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       queueSharedScenarioVideo(page, testInfo.file);
 
       await saveScenarioStepsXlsx(testInfo);
-      if (logging) {
+      if (preconditions) {
         testEnd(runStatus(testInfo), testInfo.duration || Date.now() - startedAt);
       }
 

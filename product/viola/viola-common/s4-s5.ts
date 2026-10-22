@@ -776,7 +776,7 @@ export async function editDeploymentReplicas(
   });
 
   console.log(
-    `Deployment replicas 수정 완료: ${from} → ${to}`,
+    `  Deployment replicas 수정 완료: ${from} → ${to}\n`,
   );
 }
 

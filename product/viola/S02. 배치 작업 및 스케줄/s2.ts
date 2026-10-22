@@ -13,6 +13,10 @@ import {
 } from '../../../common/utils/actions';
 
 import {
+  writeSavedArtifact,
+} from '../../../common/log/log';
+
+import {
   reportArtifactPath,
 } from '../../../common/utils/screenshot';
 
@@ -162,10 +166,10 @@ export async function expectStatusCountMatchesTotal(
 
     console.log(
       [
-        '\n[파드 상태 확인]',
-        `배포되어야 할 파드 수: ${podCountFraction.total}`,
-        `배포 완료된 파드 수: ${podCountFraction.ready}`,
-        `실행 중인 파드 수: ${runningCount}`,
+        '\n  [파드 상태 확인]',
+        `  배포되어야 할 파드 수: ${podCountFraction.total}`,
+        `  배포 완료된 파드 수: ${podCountFraction.ready}`,
+        `  실행 중인 파드 수: ${runningCount}`,
       ].join('\n'),
     );
   }).toPass({
@@ -299,7 +303,7 @@ export async function downloadPodLog(
 
   await download.saveAs(filePath);
 
-  console.log(`\n로그 저장: ${filePath}\n`);
+  writeSavedArtifact('로그', 'log', filePath);
 
   return filePath;
 }

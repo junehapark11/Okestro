@@ -602,7 +602,7 @@ async function changeImageTag(
   }
 
   await revealYamlText(page, toTag);
-  console.log(`\nimage 변경: ${fromTag} → ${toTag}`);
+  console.log(`\n  image 변경: ${fromTag} → ${toTag}`);
 }
 
 async function confirmImageEdit(
@@ -686,7 +686,7 @@ export async function editSetImage(
     });
     await submit.click();
     await confirmImageEdit(page, '배포를 수정하시겠습니까?');
-    console.log(`배포 image 수정 완료: ${fromTag} → ${toTag}`);
+    console.log(`  배포 image 수정 완료: ${fromTag} → ${toTag}\n`);
     return;
   }
 
@@ -735,7 +735,7 @@ export async function editSetImage(
   });
   await submit.click();
   await confirmImageEdit(page, '알림');
-  console.log(`image 수정 완료: ${fromTag} → ${toTag}`);
+  console.log(`  image 수정 완료: ${fromTag} → ${toTag}`);
 }
 
 const S9_HELM_CHART = 'mariadb';

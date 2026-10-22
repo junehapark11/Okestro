@@ -1652,8 +1652,6 @@ async function focusGuestConsole(consolePage: Page): Promise<void> {
   }
 }
 
-// OCR 영어 언어 파일(eng.traineddata, tesseract.js 기본 4.0.0_best_int)은 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 쓴다.
-const CONSOLE_OCR_LANG = resolve(process.cwd(), 'product/contrabass/ocr');
 const CONSOLE_OCR_CACHE = resolve(process.cwd(), 'node_modules/.cache/tesseract');
 const CONSOLE_FAILURE = /login incorrect|no such file|command not found/i;
 const CONSOLE_EXPECTATION: Record<string, RegExp> = {
@@ -1668,7 +1666,7 @@ function guestConsoleOcr(): Promise<Worker> {
   consoleOcrWorker ??= (async () => {
     const worker = await createWorker('eng', 1, {
       cachePath: CONSOLE_OCR_CACHE,
-      langPath: CONSOLE_OCR_LANG,
+      langPath: CONSOLE_OCR_CACHE,
       gzip: false,
     });
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
