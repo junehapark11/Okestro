@@ -16,7 +16,7 @@ jobs:
           username: ${{ secrets.SMTP_USERNAME }}
           password: ${{ secrets.SMTP_PASSWORD }}
           secure: true
-          subject: "[GitHub] ${{ github.repository }} - ${{ github.ref_name }} updated"
+          subject: "[GitHub] ${{ github.repository }} / ${{ github.ref_name }} | Push 알림"
           to: "bqa@okestro.com"
           from: ${{ secrets.SMTP_USERNAME }}
           body: |
