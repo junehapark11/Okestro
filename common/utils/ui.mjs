@@ -1,6 +1,9 @@
 import {
   stdout,
 } from 'node:process';
+import {
+  formatHeaderOs,
+} from '../log/format-log-os.mjs';
 
 export const color = {
   reset: '\x1b[0m',
@@ -22,6 +25,18 @@ export const line = {
   thin: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,
 };
 
+const HEADER_LABEL_WIDTH = 16;
+
+function versionLabel(version) {
+  const value = String(version ?? '').trim();
+
+  if (value.startsWith('v') || value.startsWith('V')) {
+    return `v${value.slice(1)}`;
+  }
+
+  return `v${value}`;
+}
+
 export function printHeader(
   products,
   version,
@@ -29,23 +44,33 @@ export function printHeader(
   const productLabel = products
     .map(name => name.toUpperCase())
     .join(' · ');
+  const heavy = `${color.blue}${'━'.repeat(LINE_WIDTH)}${color.reset}`;
+  const rows = [
+    ['📦', 'Products', productLabel],
+    ['💻', 'OS', `${color.cyan}${formatHeaderOs()}${color.reset}`],
+    null,
+    ['🏢', 'Provider', 'OKESTRO'],
+    ['🔧', 'Maintainer', '클라우드SRE팀 | 사업QA파트'],
+  ];
 
+  stdout.write(`${heavy}\n`);
+  stdout.write(
+    `${color.blue}  🖥️ PLAYWRIGHT AUTOMATION TOOL  /  ${versionLabel(version)}${color.reset}\n`,
+  );
+  stdout.write(`${heavy}\n`);
   stdout.write('\n');
-  stdout.write(`${line.double}\n`);
-  stdout.write(
-    `${color.blue}💻 Playwright Automation Tool${color.reset}\n`,
-  );
-  stdout.write(`${line.double}\n`);
-  stdout.write(
-    `📄 Script Version     : ${version}\n`,
-  );
-  stdout.write(
-    `🏢 Provider           : OKESTRO\n`,
-  );
-  stdout.write(
-    `👤 Maintainer         : 클라우드SRE팀 | 사업QA파트\n`,
-  );
-  stdout.write(`${line.double}\n`);
+
+  for (const row of rows) {
+    if (!row) {
+      stdout.write('\n');
+      continue;
+    }
+
+    const [icon, label, value] = row;
+    stdout.write(`  ${icon} ${label.padEnd(HEADER_LABEL_WIDTH)}${value}\n`);
+  }
+
+  stdout.write(`\n${heavy}\n`);
 }
 
 export function printSelectMenu(

@@ -7,6 +7,12 @@
 #
 # 사용법:
 #   bash packaging/pack-remote.sh
+#   bash packaging/pack-remote.sh --quick
+#   bash packaging/pack-remote.sh --send
+#
+# --quick 는 packaging/pack.sh 의 빠른 조립을 사용합니다.
+# 애플리케이션 소스와 실행 스크립트만 바뀐 경우에 압축 파일을 다시 만듭니다.
+# --send 는 오늘 만들어진 배포본을 전송만 합니다.
 
 set -euo pipefail
 
@@ -68,10 +74,10 @@ require_key() {
   [[ -f "$KEY" ]] || die "키 파일이 없습니다: $KEY"
 }
 
-# 배포본 파일 이름을 출력합니다.
+# 배포본 파일 이름을 출력합니다. 날짜는 조립 당일 YYMMDD 입니다.
 dist_name() {
   local id="$1" version="$2"
-  printf 'ui-test-%s-x64-%s.tar.gz\n' "$id" "$version"
+  printf 'ui-test-%s-x64-%s_%s.tar.gz\n' "$id" "$version" "$(date +%y%m%d)"
 }
 
 # package.json 버전을 출력합니다.
@@ -193,9 +199,15 @@ ship_one() {
   user="$(remote_user "$id")"
   name="$(dist_name "$id" "$version")"
   tarball="$SCRIPT_DIR/dist/$name"
-  dir="${name%.tar.gz}"
+  dir="ui-test-${id}-x64-${version}"
   print_step "$index" "$total" "$(os_label "$id")" "$ip"
-  bash "$SCRIPT_DIR/pack.sh" "$id"
+  if [[ "$SEND" -eq 0 ]]; then
+    if [[ "$QUICK" -eq 1 ]]; then
+      bash "$SCRIPT_DIR/pack.sh" "$id" --quick
+    else
+      bash "$SCRIPT_DIR/pack.sh" "$id"
+    fi
+  fi
   [[ -s "$tarball" ]] || die "배포본이 없습니다: $tarball"
   printf '\n  · 인스턴스로 전송 중...\n'
   scp "${SSH_OPTS[@]}" "$tarball" "$user@$ip:~/$name"
@@ -214,6 +226,15 @@ require_wsl() {
   [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] \
     || die "배포본 생성은 Windows WSL(x64)에서 실행하세요. 현재: $(uname -s) $(uname -m)"
 }
+
+QUICK=0
+SEND=0
+case "${1:-}" in
+  "") ;;
+  --quick) QUICK=1 ;;
+  --send) SEND=1 ;;
+  *) die "사용법: bash packaging/pack-remote.sh [--quick|--send]" ;;
+esac
 
 require_wsl
 require_key

@@ -44,7 +44,8 @@ OS별 캐시 수집(1~3단계)은 담당자가 진행하고, 팀원은 공유된
 
 - **최초 수집:** 담당자가 1~5단계를 진행하고 캐시를 공유합니다.
 - **공유 캐시로 최초 빌드:** 캐시를 준비한 뒤 4~5단계를 진행합니다.
-- **UI 테스트 코드 또는 일반 npm 패키지 변경:** 기존 캐시로 4~5단계를 진행합니다. 네이티브 의존성이 추가되면 별도 확인이 필요합니다.
+- **UI 테스트 코드 또는 실행 스크립트만 변경:** 같은 버전을 한 번 전체 조립했다면 `--quick`로 4~5단계를 진행합니다.
+- **일반 npm 패키지 변경:** 기존 캐시로 전체 조립해 4~5단계를 진행합니다. `package-lock.json`이 바뀌면 `--quick`는 사용할 수 없습니다. 네이티브 의존성이 추가되면 전체 조립으로 확인합니다.
 - **Playwright·Chromium 버전 또는 OS 라이브러리 변경:** 캐시 재수집 필요 여부를 확인한 후 배포본을 다시 생성합니다.
 - **기존 캐시로 실행 오류 발생:** 원인을 확인하고 필요하면 해당 OS 캐시를 재수집합니다.
 
@@ -88,7 +89,7 @@ Rocky 8과 RHEL 8은 Chromium 실행에 필요한 glibc 버전이 부족할 수 
 
 AWS에서 해당 OS의 기존 테스트 인스턴스를 **Start**합니다. 새 인스턴스를 생성할 필요는 없습니다.
 
-패키지를 추가 설치하지 않은 기본 OS 환경에서 수집합니다. `collect.sh`는 필요한 파일을 임시 디렉터리(`packaging/.work/`)에 내려받아 처리하고 정리합니다. OS 패키지 목록 갱신(`apt-get update`, `dnf makecache`, `zypper refresh`)은 수행할 수 있습니다.
+패키지를 추가 설치하지 않은 기본 OS 환경에서 수집합니다. `collect.sh`는 필요한 파일을 임시 디렉터리(`packaging/.work/`)에 내려받아 처리하고, 완료 후 임시 파일을 삭제합니다. 패키지 목록 갱신(`apt-get update`, `dnf makecache`, `zypper refresh`)은 수집 시 항상 수행합니다.
 
 ### 2-2. SSH 접속 키 준비
 
@@ -227,17 +228,36 @@ bash packaging/pack.sh sles15sp7
 
 필요한 OS만 선택하여 실행하면 됩니다.
 
-**생성 파일** (`1.0.0`은 `package.json`에 설정된 버전의 예시입니다.)
+**애플리케이션 소스나 실행 스크립트만 바뀐 경우 (`--quick`)**
+
+Node.js, 의존성, OS 캐시, Chromium은 마지막 전체 조립 결과를 그대로 둡니다. 애플리케이션 소스와 실행 스크립트만 다시 담아 압축 파일을 만듭니다. 같은 버전을 한 번 전체 조립해 배포 폴더와 지문이 생긴 뒤에 사용할 수 있습니다. 배포 폴더만 있고 지문이 없거나, `package-lock.json`·Node.js 버전·OS 캐시가 바뀌었거나, 배포 폴더 또는 Chromium이 없으면 실패합니다. `pack-remote.sh --quick`는 이 경우 전송하지 않습니다.
+
+```bash
+bash packaging/pack.sh ubuntu22 --quick
+bash packaging/pack-remote.sh --quick
+```
+
+`pack-remote.sh --quick`는 OS와 IP를 입력받은 뒤 빠른 조립을 하고 인스턴스로 전송합니다.
+
+**이미 만든 오늘자 배포본만 전송하는 경우 (`--send`)**
+
+조립은 하지 않습니다. OS와 IP를 입력받은 뒤 `packaging/dist/`에 있는 오늘 날짜의 압축 파일을 해당 인스턴스로 보냅니다. 그 파일이 없으면 전송하지 않고 중단합니다.
+
+```bash
+bash packaging/pack-remote.sh --send
+```
+
+**생성 파일** (`1.0.0`은 `package.json`에 설정된 버전, `YYMMDD`는 조립한 날짜의 예시입니다.)
 
 ```text
 packaging/dist/
-├── ui-test-ubuntu22-x64-1.0.0.tar.gz
-├── ui-test-rocky8-x64-1.0.0.tar.gz
-├── ui-test-rhel8-x64-1.0.0.tar.gz
-└── ui-test-sles15sp7-x64-1.0.0.tar.gz
+├── ui-test-ubuntu22-x64-1.0.0_YYMMDD.tar.gz
+├── ui-test-rocky8-x64-1.0.0_YYMMDD.tar.gz
+├── ui-test-rhel8-x64-1.0.0_YYMMDD.tar.gz
+└── ui-test-sles15sp7-x64-1.0.0_YYMMDD.tar.gz
 ```
 
-Node.js·patchelf·한글 폰트 다운로드 파일은 `packaging/cache/downloads/`에 보관하여 재사용합니다. Chromium은 배포본 생성 과정에서 다시 다운로드하여 포함합니다.
+Node.js·patchelf·한글 폰트 다운로드 파일은 `packaging/cache/downloads/`에 보관하여 재사용합니다. 전체 조립에서는 Chromium을 다시 다운로드하여 포함합니다. `--quick`는 마지막 전체 조립에 포함된 Chromium을 그대로 사용합니다.
 
 ## 4. 배포본 실행 확인
 
@@ -247,7 +267,7 @@ Node.js·patchelf·한글 폰트 다운로드 파일은 `packaging/cache/downloa
 
 ```bash
 ssh -i ~/playwright-test-key.pem ec2-user@<인스턴스 IP>
-sudo rm -rf ~/ui-test-rhel8-x64-1.0.0 && tar -xzf ~/ui-test-rhel8-x64-1.0.0.tar.gz
+sudo rm -rf ~/ui-test-rhel8-x64-1.0.0 && tar -xzf ~/ui-test-rhel8-x64-1.0.0_YYMMDD.tar.gz
 cd ~/ui-test-rhel8-x64-1.0.0
 ./run --self-check
 ./run

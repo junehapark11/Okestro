@@ -112,3 +112,40 @@ export function formatLogOs() {
 
   return `${osType()} ${release()} (${summary})`;
 }
+
+function machineArch() {
+  switch (arch()) {
+    case 'x64':
+      return 'x86_64';
+    case 'arm64':
+      return 'aarch64';
+    case 'ia32':
+      return 'i686';
+    default:
+      return arch();
+  }
+}
+
+/*
+ * 헤더의 OS 줄입니다.
+ * Linux는 PRETTY_NAME, 아키텍처는 uname -m 표기를 씁니다.
+ */
+export function formatHeaderOs() {
+  const machine = machineArch();
+
+  if (platform() === 'linux') {
+    const distro = readLinuxDistroName();
+
+    if (distro) {
+      return `${distro} (${machine})`;
+    }
+  }
+
+  if (platform() === 'win32') {
+    const name = version().trim() || osType();
+
+    return `${name} (${machine})`;
+  }
+
+  return `${osType()} ${release()} (${machine})`;
+}
