@@ -1,0 +1,28 @@
+
+name: Push Email Notification
+
+on:
+  push:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send push notification
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          secure: true
+          subject: "[GitHub] ${{ github.repository }} - ${{ github.ref_name }} updated"
+          to: "bqa@okestro.com"
+          from: ${{ secrets.SMTP_USERNAME }}
+          body: |
+            Repository: ${{ github.repository }}
+            Branch: ${{ github.ref_name }}
+            Pushed by: ${{ github.actor }}
+            Commit: ${{ github.event.head_commit.message }}
+            Link: ${{ github.event.head_commit.url }}
+
