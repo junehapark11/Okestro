@@ -244,6 +244,14 @@ function cellText(
 
   if (
     typeof value === 'object'
+    && 'error' in value
+    && value.error != null
+  ) {
+    return String(value.error);
+  }
+
+  if (
+    typeof value === 'object'
     && 'richText' in value
     && Array.isArray(value.richText)
   ) {
@@ -253,6 +261,22 @@ function cellText(
   }
 
   return String(value);
+}
+
+function parseResult(
+  value: string,
+): StepResultRow['result'] {
+  const result = value.trim().toLowerCase();
+
+  if (result === 'pass' || result === 'fail') {
+    return result;
+  }
+
+  if (result === 'n/a' || result === '#n/a') {
+    return 'N/A';
+  }
+
+  return 'fail';
 }
 
 export async function readStepsXlsx(
@@ -274,17 +298,11 @@ export async function readStepsXlsx(
       return;
     }
 
-    const result = cellText(
-      row.getCell(4).value,
-    ).toLowerCase();
-
     rows.push({
       testTitle: cellText(row.getCell(1).value),
       tcId: cellText(row.getCell(2).value),
       tcName: cellText(row.getCell(3).value),
-      result: result === 'pass' || result === 'fail'
-        ? result
-        : 'fail',
+      result: parseResult(cellText(row.getCell(4).value)),
       error: cellText(row.getCell(5).value) || undefined,
     });
   });
@@ -296,12 +314,32 @@ const rowsByTest = new Map<
   string,
   StepResultRow[]
 >();
+const committedRows = new Map<
+  string,
+  StepResultRow[]
+>();
+const loggedXlsx = new Set<string>();
+const saveTail = new Map<string, Promise<void>>();
 
 function testKey(
   file: string,
   title: string,
 ) {
   return `${file}\0${title}`;
+}
+
+export function resetScenarioSteps(
+  testInfo: TestInfo,
+) {
+  const key = testKey(
+    testInfo.file,
+    testInfo.title,
+  );
+
+  rowsByTest.delete(key);
+  committedRows.delete(key);
+  loggedXlsx.delete(key);
+  saveTail.delete(key);
 }
 
 function isViolaSpec(
@@ -332,7 +370,9 @@ export function recordScenarioStep(
     testInfo.file,
     testInfo.title,
   );
-  const rows = rowsByTest.get(key) ?? [];
+  const rows = rowsByTest.get(key)
+    ?? committedRows.get(key)?.map(item => ({ ...item }))
+    ?? [];
 
   rows.push({
     testTitle: testInfo.title,
@@ -389,22 +429,94 @@ function withUnrunSteps(
   return rows;
 }
 
-export async function saveScenarioStepsXlsx(
+function testFailureText(
+  testInfo: TestInfo,
+) {
+  const messages = testInfo.errors
+    .map(error => error.message ?? '')
+    .filter(Boolean);
+
+  for (const message of messages) {
+    const soft = message.match(
+      /(?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+)\s*\|\s*([^\n]+)/,
+    );
+
+    if (soft?.[1]?.trim()) {
+      return soft[1].trim();
+    }
+  }
+
+  return messages[0]
+    ?.split(/\r?\n/)
+    .map(line => line.trim())
+    .find(Boolean)
+    ?? '';
+}
+
+/*
+ * 단계 기록과 fixture 저장이 겹쳐도 마지막 결과가 파일에 남도록
+ * 같은 TC의 저장은 한 줄로 이어 실행합니다.
+ */
+export function saveScenarioStepsXlsx(
   testInfo: TestInfo,
 ) {
   const key = testKey(
     testInfo.file,
     testInfo.title,
   );
+  const previous = saveTail.get(key) ?? Promise.resolve();
+  const current = previous
+    .catch(() => undefined)
+    .then(() => persistScenarioSteps(testInfo, key));
+  const tracked = current.finally(() => {
+    if (saveTail.get(key) === tracked) {
+      saveTail.delete(key);
+    }
+  });
+
+  saveTail.set(key, tracked);
+  return tracked;
+}
+
+async function persistScenarioSteps(
+  testInfo: TestInfo,
+  key: string,
+) {
   const recorded = rowsByTest.get(key) ?? [];
 
-  rowsByTest.delete(key);
+  if (
+    recorded.length === 0
+    && committedRows.has(key)
+  ) {
+    return;
+  }
 
-  const rows = withUnrunSteps(
+  if (recorded.length > 0) {
+    rowsByTest.delete(key);
+  }
+
+  let rows = withUnrunSteps(
     testInfo.title,
     testInfo.file,
     recorded,
   );
+
+  if (
+    recorded.length === 0
+    && testInfo.errors.length > 0
+  ) {
+    const error = testFailureText(testInfo);
+
+    rows = rows.map(row => (
+      row.result === 'N/A'
+        ? {
+          ...row,
+          result: 'fail' as const,
+          error: error || row.error,
+        }
+        : row
+    ));
+  }
 
   if (rows.length === 0) {
     return;
@@ -417,10 +529,26 @@ export async function saveScenarioStepsXlsx(
   try {
     await writeStepsXlsx(filePath, rows);
 
-    if (isRunLogActive()) {
+    if (recorded.length > 0) {
+      committedRows.set(
+        key,
+        recorded.map(row => ({ ...row })),
+      );
+    }
+
+    if (isRunLogActive() && !loggedXlsx.has(key)) {
       writeSavedArtifact('증적', 'xlsx', filePath);
+      loggedXlsx.add(key);
     }
   } catch (error) {
+    if (recorded.length > 0) {
+      const pending = rowsByTest.get(key) ?? [];
+      rowsByTest.set(key, [
+        ...recorded,
+        ...pending,
+      ]);
+    }
+
     const reason =
       error instanceof Error
         ? error.message

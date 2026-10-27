@@ -108,6 +108,22 @@ function reportTimestamp(
   return `${year}${month}${day}${hour}${minute}${second}`;
 }
 
+/*
+ * 한 번 실행의 리포트 폴더는 모듈 안 TC가 같은 시각 폴더를 씁니다.
+ * 워커가 테스트마다 다시 떠도 부모 프로세스가 넣어 둔 값을 그대로 씁니다.
+ */
+export function ensureRunStamp() {
+  const existing = process.env.RUN_STAMP?.trim();
+
+  if (existing) {
+    return existing;
+  }
+
+  const stamp = reportTimestamp();
+  process.env.RUN_STAMP = stamp;
+  return stamp;
+}
+
 function violaRunStamp(testFile: string) {
   const cached = violaRunStampByFile.get(testFile);
 
@@ -115,19 +131,8 @@ function violaRunStamp(testFile: string) {
     return cached;
   }
 
-  /*
-   * 리소스 이름에 쓰는 RUN_STAMP와 리포트 폴더명을 맞춥니다.
-   * 둘 중 먼저 만들어진 쪽의 값을 process.env.RUN_STAMP로 공유합니다.
-   */
-  const fromEnv = process.env.RUN_STAMP?.trim();
-  const stamp = fromEnv || reportTimestamp();
-
-  if (!fromEnv) {
-    process.env.RUN_STAMP = stamp;
-  }
-
+  const stamp = ensureRunStamp();
   violaRunStampByFile.set(testFile, stamp);
-
   return stamp;
 }
 

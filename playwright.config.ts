@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import { defineConfig } from '@playwright/test';
 
+import { ensureRunStamp } from './common/report/paths';
+
+ensureRunStamp();
+
 const now = new Date();
 const runId = process.env.PW_RUN_ID || [
   now.getFullYear(),

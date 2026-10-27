@@ -32,15 +32,6 @@ type TcEntry = {
   unrunMark: 'N/A' | 'SKIP';
 };
 
-type DeleteRow = {
-  id: string;
-  displayId: string;
-  tcName: string;
-  outcome: 'PASS' | 'FAIL';
-  durationMs: number;
-  reason?: string;
-};
-
 /**
  * TC 시작 시 [순서/총개수] tc_id tc_name 과 구분선을 남기고,
  * TC가 끝나면 PASS / FAIL / N/A 를 남긴다.
@@ -56,8 +47,6 @@ export default class FailureSummaryReporter implements Reporter {
   private opened = new Set<string>();
 
   private closed = new Set<string>();
-
-  private deleteRows = new Map<string, DeleteRow[]>();
 
   printsToStdio(): boolean {
     return true;
@@ -108,7 +97,6 @@ export default class FailureSummaryReporter implements Reporter {
     }
 
     if (isViolaDeleteSpec(test.location.file)) {
-      this.rememberDeleteStep(test, step);
       return;
     }
 
@@ -133,7 +121,6 @@ export default class FailureSummaryReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     if (isViolaDeleteSpec(test.location.file)) {
-      this.flushDelete(test);
       return;
     }
 
@@ -218,60 +205,6 @@ export default class FailureSummaryReporter implements Reporter {
       outcome === 'FAIL' ? reason : undefined,
     );
     this.closed.add(entry.key);
-  }
-
-  private rememberDeleteStep(
-    test: TestCase,
-    step: TestStep,
-  ) {
-    const {
-      tcId,
-      tcName,
-    } = parseStepTitle(step.title);
-    const id = normalizeTcId(tcId);
-    const rows = this.deleteRows.get(test.id) ?? [];
-
-    if (rows.some(row => row.id === id)) {
-      return;
-    }
-
-    const failed = Boolean(step.error);
-    rows.push({
-      id,
-      displayId: tcId.trim(),
-      tcName,
-      outcome: failed ? 'FAIL' : 'PASS',
-      durationMs: step.duration,
-      reason: failed
-        ? failureReason(tcId.trim(), {
-          errors: [step.error ?? {}],
-        } as TestResult)
-        : undefined,
-    });
-    this.deleteRows.set(test.id, rows);
-  }
-
-  private flushDelete(
-    test: TestCase,
-  ) {
-    const rows = this.deleteRows.get(test.id) ?? [];
-    const total = rows.length;
-
-    rows.forEach((row, index) => {
-      this.finishEntry(
-        {
-          key: `${test.id}\0${row.id}`,
-          index: index + 1,
-          total,
-          displayId: row.displayId,
-          tcName: row.tcName,
-          unrunMark: 'N/A',
-        },
-        row.outcome,
-        row.durationMs,
-        row.reason,
-      );
-    });
   }
 
   /*
@@ -997,6 +930,21 @@ function formatDuration(ms: number): string {
 }
 
 function failureReason(title: string, result: TestResult): string {
+  const soft = softFailureReasons(result);
+  const parsedId = normalizeTcId(parseStepTitle(title).tcId);
+  const directId = normalizeTcId(title);
+  const softReason = soft.get(parsedId)
+    || soft.get(directId)
+    || (soft.size === 1 ? [...soft.values()][0] : undefined);
+
+  /*
+   * TC 직후 ❌ 줄은 soft fail("tc_id | 원인")을 쓴다.
+   * 원인 줄은 건너뛰므로, 먼저 기록된 Cloud View 타임아웃이 요약과 달라진다.
+   */
+  if (softReason) {
+    return softReason;
+  }
+
   const text = stripAnsi(result.errors.map(error => error.message ?? '').filter(Boolean).join('\n'));
   return clip(
     describeVisibilityFailure(text)

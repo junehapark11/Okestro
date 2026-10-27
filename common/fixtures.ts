@@ -9,7 +9,10 @@ import {
   productFromTestFile,
 } from './utils/actions';
 
-import { saveScenarioStepsXlsx } from './report/scenario-steps';
+import {
+  resetScenarioSteps,
+  saveScenarioStepsXlsx,
+} from './report/scenario-steps';
 import {
   end_log,
   init_log,
@@ -110,6 +113,7 @@ export const test = base.extend<
       });
     }
 
+    resetScenarioSteps(testInfo);
     await use(page);
 
     /*

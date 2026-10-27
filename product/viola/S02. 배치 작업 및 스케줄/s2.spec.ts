@@ -242,6 +242,7 @@ test(
           await captureStep(page, testInfo, '30-statefulset-delete');
         });
         await step(2, 2, '데이터 유지 확인', async () => {
+          console.log(' \n >> Pod 재기동까지 40초 대기...');
           await page.waitForTimeout(40_000); //재기동까지 40초 대기
           await reloadPage(page);
           await openCatalogScreen(page, 'Pod');

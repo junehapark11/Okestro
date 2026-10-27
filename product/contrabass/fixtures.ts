@@ -16,7 +16,10 @@ import {
   join,
 } from 'node:path';
 
-import { saveScenarioStepsXlsx } from '../../common/report/scenario-steps';
+import {
+  resetScenarioSteps,
+  saveScenarioStepsXlsx,
+} from '../../common/report/scenario-steps';
 import {
   bindRunSession,
   contrabassRunLogSuite,
@@ -206,6 +209,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       }
       const startedAt = Date.now();
       let executionError: unknown;
+      resetScenarioSteps(testInfo);
       try {
         await use();
       } catch (error) {

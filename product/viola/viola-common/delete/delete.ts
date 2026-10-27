@@ -333,6 +333,68 @@ export function getDeleteStepTitles() {
   ));
 }
 
+const DELETE_RULE = '─'.repeat(110);
+
+/* 리소스 삭제 화면을 도는 동안 결과를 모았다가 화면 블록으로 한 번에 남깁니다. */
+let deleteScreenLines: string[] | undefined;
+
+function emitDeleteLine(line: string) {
+  if (deleteScreenLines) {
+    deleteScreenLines.push(line);
+    return;
+  }
+
+  console.log(line);
+}
+
+function formatDeleteClock(ms: number) {
+  const seconds = Math.max(0, ms / 1000);
+
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)}s`;
+  }
+
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+
+  return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+}
+
+function writeDeleteScreenBlock(
+  index: number,
+  total: number,
+  title: string,
+  lines: string[],
+  outcome: 'PASS' | 'FAIL' | 'SKIP',
+  durationMs: number,
+) {
+  const separator = title.indexOf('|');
+  const id = separator === -1
+    ? title.trim()
+    : title.slice(0, separator).trim();
+  const name = separator === -1
+    ? ''
+    : title.slice(separator + 1).trim();
+  const width = Math.max(2, String(total).length);
+  const order = String(index).padStart(width, '0');
+  const count = String(total).padStart(width, '0');
+  const label = id && name
+    ? `${id}  ${name}`
+    : (id || name);
+  const mark = outcome === 'PASS'
+    ? '✅'
+    : outcome === 'SKIP'
+      ? '⚠️'
+      : '❌';
+  const body = lines
+    .map(line => `  ${line}`)
+    .join('\n');
+
+  console.log(
+    `\n${DELETE_RULE}\n\n[${order}/${count}] ${label}\n\n${body}\n\n  ${mark} ${outcome}  ${formatDeleteClock(durationMs)}`,
+  );
+}
+
 function logDeleteResult(
   kind: string,
   resourceName: string,
@@ -341,7 +403,7 @@ function logDeleteResult(
 ) {
   if (!error) {
     if (!quiet) {
-      console.log(`[${kind}] ${resourceName} 삭제 완료`);
+      emitDeleteLine(`[${kind}] ${resourceName} 삭제 완료`);
     }
     return;
   }
@@ -350,8 +412,8 @@ function logDeleteResult(
     ? error.message
     : String(error);
 
-  console.log(`[${kind}] ${resourceName} 삭제 실패`);
-  console.log(`- 실패사유 : ${reason}`);
+  emitDeleteLine(`[${kind}] ${resourceName} 삭제 실패`);
+  emitDeleteLine(`- 실패사유 : ${reason}`);
 }
 
 async function resourceNameOf(
@@ -882,9 +944,12 @@ export async function deleteBqaResources(
   const namespace = getNamespace();
   const clusterName = getClusterName();
   const stepTitles = getDeleteStepTitles();
+  const total = stepTitles.length;
 
   for (const [index, screen] of deleteScreens.entries()) {
     const title = stepTitles[index];
+    const started = Date.now();
+    deleteScreenLines = [];
 
     try {
       const deleted = await deleteScreenResources(
@@ -894,18 +959,59 @@ export async function deleteBqaResources(
         namespace,
         clusterName,
       );
+      const elapsed = Date.now() - started;
+      const lines = deleteScreenLines ?? [];
 
       /*
        * 삭제한 리소스가 1개 이상일 때만 TC로 집계합니다.
-       * 지울 대상이 없는 화면은 순회만 하고 COUNT에 넣지 않습니다.
+       * 지울 대상이 없는 화면은 로그만 SKIP으로 남기고 COUNT에 넣지 않습니다.
        */
       if (deleted > 0) {
+        writeDeleteScreenBlock(
+          index + 1,
+          total,
+          title,
+          lines,
+          'PASS',
+          elapsed,
+        );
         await runStep(title, async () => {});
+      } else {
+        writeDeleteScreenBlock(
+          index + 1,
+          total,
+          title,
+          ['- 삭제할 리소스 없음'],
+          'SKIP',
+          elapsed,
+        );
       }
     } catch (error) {
+      const elapsed = Date.now() - started;
+      const lines = [...(deleteScreenLines ?? [])];
+
+      if (!lines.some(line => line.includes('삭제 실패'))) {
+        const reason = error instanceof Error
+          ? error.message
+          : String(error);
+
+        lines.push('삭제 실패');
+        lines.push(`- 실패사유 : ${reason}`);
+      }
+
+      writeDeleteScreenBlock(
+        index + 1,
+        total,
+        title,
+        lines,
+        'FAIL',
+        elapsed,
+      );
       await runStep(title, async () => {
         throw error;
       });
+    } finally {
+      deleteScreenLines = undefined;
     }
   }
 }

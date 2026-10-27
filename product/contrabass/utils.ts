@@ -17,7 +17,7 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../common/utils/actions';
-import { debugApi } from '../../common/log/contrabass-run-log';
+import { debugApi, warn } from '../../common/log/contrabass-run-log';
 import { isSuccessfulReturnCode } from './support/api-response';
 import {
   IDS_KEYS,
@@ -92,11 +92,20 @@ export async function waitForContrabassReady(
 export async function installCloudViewDismissHandler(page: Page): Promise<void> {
   const openPanel = page.locator('li.auto-popup [role="switch"]');
   await page.addLocatorHandler(openPanel, async () => {
-    await page.locator('button.btn-cloudview').first().click({ timeout: 5_000 });
-    const closeButton = page.locator('.cloudview-btns-close button').first();
-    if (await openPanel.first().isVisible().catch(() => false)
-      && await closeButton.isVisible().catch(() => false)) {
-      await closeButton.click({ timeout: 5_000 });
+    try {
+      await page.locator('button.btn-cloudview').first().click({ timeout: 5_000 });
+      const closeButton = page.locator('.cloudview-btns-close button').first();
+      if (await openPanel.first().isVisible().catch(() => false)
+        && await closeButton.isVisible().catch(() => false)) {
+        await closeButton.click({ timeout: 5_000 });
+      }
+    } catch (error) {
+      /*
+       * 핸들러 예외는 원래 동작과 별개로 TC를 실패 처리한다.
+       * 그러면 실제 단계가 끝나기 전에 엑셀이 N/A로 저장된다.
+       */
+      const message = error instanceof Error ? error.message : String(error);
+      warn(`Cloud View 패널을 닫지 못했습니다: ${message.split('\n')[0]}`);
     }
   });
 }

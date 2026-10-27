@@ -9,6 +9,7 @@ import {
 import {
   parseStepTitle,
   recordScenarioStep,
+  saveScenarioStepsXlsx,
 } from '../report/scenario-steps';
 import {
   takeScreenshot,
@@ -338,7 +339,7 @@ export async function runStep(
     recordScenarioStep(testInfo, {
       ...failedStep,
       result: 'fail',
-      error: reason,
+      error: failedReason,
     });
 
     /*
@@ -350,6 +351,8 @@ export async function runStep(
       .soft(false, `${failedStep.tcId} | ${failedReason}`)
       .toBe(true);
     return false;
+  } finally {
+    await saveScenarioStepsXlsx(testInfo);
   }
 }
 

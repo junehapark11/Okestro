@@ -500,24 +500,7 @@ export function prepareSuiteFiles(next: SessionFile): void {
   );
 }
 
-const SUITE_LAYOUT: Array<{ scope: string; kind: RunKind }> = [
-  {
-    scope: '/product/contrabass/create/01_preconditions/',
-    kind: 'create',
-  },
-  {
-    scope: '/product/contrabass/create/03_cinder/',
-    kind: 'create',
-  },
-  {
-    scope: '/product/contrabass/delete/01_preconditions/',
-    kind: 'delete',
-  },
-  {
-    scope: '/product/contrabass/delete/03_cinder/',
-    kind: 'delete',
-  },
-];
+const contrabassSuitePattern = /\/product\/contrabass\/(create|delete)\/(\d+_[^/]+)\//;
 
 export type ContrabassRunLogSuite = {
   scope: string;
@@ -527,11 +510,12 @@ export type ContrabassRunLogSuite = {
 
 export function contrabassRunLogSuite(file: string): ContrabassRunLogSuite | undefined {
   const normalized = file.replaceAll('\\', '/');
-  const layout = SUITE_LAYOUT.find(item => normalized.includes(item.scope));
-  if (!layout) return undefined;
+  const match = normalized.match(contrabassSuitePattern);
+  if (!match) return undefined;
+  const kind = match[1] === 'delete' ? 'delete' : 'create';
   return {
-    scope: layout.scope,
-    kind: layout.kind,
+    scope: `/product/contrabass/${kind}/${match[2]}/`,
+    kind,
     suiteDir: scenarioReportDir(file),
   };
 }

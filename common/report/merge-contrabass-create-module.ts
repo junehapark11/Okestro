@@ -66,6 +66,35 @@ function listContrabassSpecFiles(
     .sort((a, b) => a.localeCompare(b));
 }
 
+function currentRunDirs(
+  moduleReportDir: string,
+) {
+  const stamp = process.env.RUN_STAMP?.trim() ?? '';
+
+  if (!/^\d{12}$/.test(stamp)) {
+    return readdirSync(moduleReportDir)
+      .filter(entry => /^\d{12}$/.test(entry))
+      .map(entry => join(moduleReportDir, entry))
+      .filter(path => {
+        try {
+          return statSync(path).isDirectory();
+        } catch {
+          return false;
+        }
+      });
+  }
+
+  const stamped = join(moduleReportDir, stamp);
+
+  try {
+    return statSync(stamped).isDirectory()
+      ? [stamped]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function collectRunXlsxFiles(
   moduleReportDir: string,
   runStartedAt: number,
@@ -79,19 +108,7 @@ function collectRunXlsxFiles(
     }
   >();
 
-  for (const entry of readdirSync(moduleReportDir)) {
-    const subPath = join(
-      moduleReportDir,
-      entry,
-    );
-
-    if (
-      !/^\d{12}$/.test(entry)
-      || !statSync(subPath).isDirectory()
-    ) {
-      continue;
-    }
-
+  for (const subPath of currentRunDirs(moduleReportDir)) {
     for (const file of readdirSync(subPath)) {
       if (
         !file.endsWith('.xlsx')
