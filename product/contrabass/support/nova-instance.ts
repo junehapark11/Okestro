@@ -149,6 +149,8 @@ export async function waitForInstanceStatus(
     await openInstanceListByMenu(page);
   }
 
+  console.log(`\n [nova] ${instanceName} 상태가 ${expected}가 될 때까지 대기합니다 (최대 ${Math.round(timeout / 60_000)}분)`);
+
   let rowText = '';
   await expect.poll(async () => {
     // 목록의 실시간 상태 갱신을 사용하며, 동일한 검색 조건은 다시 등록하지 않는다.

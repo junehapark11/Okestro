@@ -18,14 +18,26 @@ const REQUIRED_METADATA = [
 ] as const;
 
 async function metadataSurface(page: Page): Promise<Locator> {
-  const modal = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog')
     .filter({ hasText: /메타데이터 관리|Metadata Management/i })
     .last();
-  await expect(modal).toBeVisible({ timeout: 15_000 });
-  await expect(
-    modal.getByText(/메타데이터 관리|Metadata Management/i).first(),
-  ).toBeVisible();
-  return modal;
+  const heading = page.getByRole('heading', { name: /^메타데이터 관리$|^Metadata Management$/i }).first();
+
+  await expect.poll(async () => (
+    await dialog.isVisible().catch(() => false)
+    || await heading.isVisible().catch(() => false)
+  ), {
+    timeout: 20_000,
+    message: '메타데이터 관리 화면이 열리지 않았습니다.',
+  }).toBe(true);
+
+  if (await dialog.isVisible().catch(() => false)) {
+    return dialog;
+  }
+
+  const surface = heading.locator('xpath=ancestor::*[.//table][1]');
+  await expect(surface).toBeVisible();
+  return surface;
 }
 
 async function metadataRows(surface: Locator): Promise<Locator> {

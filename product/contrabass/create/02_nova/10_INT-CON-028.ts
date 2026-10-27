@@ -177,7 +177,7 @@ export async function verifyInstanceMigration(
   testInfo: TestInfo,
 ): Promise<void> {
   if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
-    throw new Error('INT-CON-028 실행에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+    throw new Error('INT-CON-028 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
   const liveBlockMigration = requireLiveBlockMigration();
   const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);

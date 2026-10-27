@@ -64,7 +64,7 @@ async function runGuestConsoleStep(
   },
 ): Promise<void> {
   if (options.login && (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword)) {
-    throw new Error('INT-CON-040 웹콘솔 확인에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+    throw new Error('INT-CON-040 웹콘솔 확인에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
   const consolePage = await openInstanceWebConsole(
     page,

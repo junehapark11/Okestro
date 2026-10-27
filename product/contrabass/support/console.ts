@@ -349,7 +349,7 @@ export async function loginGuestConsoleIfPrompted(
   const state = await waitForGuestConsoleState(consolePage, 15_000);
   if (state !== 'login' && state !== 'password') return;
   if (!username || !password) {
-    throw new Error('게스트 콘솔 로그인에 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+    throw new Error('게스트 콘솔 로그인에 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
   await loginGuestConsole(consolePage, username, password, options);
 }

@@ -1,4 +1,4 @@
-import { expect, type Page, type Response } from '@playwright/test';
+import { expect, type Locator, type Page, type Response } from '@playwright/test';
 import { warn } from '../../../common/log/contrabass-run-log';
 
 export function isSuccessfulReturnCode(value: unknown): boolean {
@@ -71,29 +71,83 @@ export async function waitForContrabassReady(
   }).toBe(true);
 }
 
+const cloudViewHandlers = new WeakMap<Page, Locator>();
+
+function cloudViewPanel(page: Page): Locator {
+  return page.locator('div').filter({
+    has: page.getByRole('heading', { name: 'Cloud View', exact: true }),
+  }).filter({
+    has: page.getByRole('menuitem', { name: '자동 팝업 설정' }),
+  }).last();
+}
+
+function checkedAutoPopupSwitch(page: Page): Locator {
+  return cloudViewPanel(page)
+    .getByRole('menuitem', { name: '자동 팝업 설정' })
+    .getByRole('switch', { checked: true });
+}
+
+/** 자동 팝업을 끄고 Cloud View 제목 옆 닫기 버튼으로 패널을 닫는다. */
+async function dismissCloudView(page: Page): Promise<void> {
+  const panel = cloudViewPanel(page);
+  const autoPopup = panel.getByRole('menuitem', { name: '자동 팝업 설정' }).getByRole('switch');
+  if (await autoPopup.isChecked().catch(() => false)) {
+    // 핸들러가 감시하는 스위치를 다시 클릭하면 서로 기다린다. DOM click으로 끈다.
+    await autoPopup.evaluate((element: HTMLElement) => {
+      element.click();
+    });
+  }
+  const closeButton = panel.getByRole('button', { name: 'close', exact: true }).first();
+  if (await closeButton.isVisible().catch(() => false)) {
+    await closeButton.click({ force: true, timeout: 3_000 });
+  }
+}
+
+async function handleCloudViewAutoPopup(page: Page): Promise<void> {
+  try {
+    await dismissCloudView(page);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    warn(`Cloud View 패널을 닫지 못했습니다: ${message.split('\n')[0]}`);
+  }
+}
+
 /**
- * Cloud View 패널이 화면을 가리는 순간에 닫는다.
- * 클릭·입력 직전에 패널이 보이면 핸들러가 닫기 버튼을 누르고, 원래 동작을 다시 시도한다.
+ * 자동 팝업이 켜진 Cloud View가 보이면 스위치를 끄고 패널을 닫는다.
+ * 스위치가 꺼지면 뒤쪽 패널 때문에 다음 클릭을 기다리지 않는다.
  */
 export async function installCloudViewDismissHandler(page: Page): Promise<void> {
-  const openPanel = page.locator('li.auto-popup [role="switch"]');
-  await page.addLocatorHandler(openPanel, async () => {
-    try {
-      await page.locator('button.btn-cloudview').first().click({ timeout: 5_000 });
-      const closeButton = page.locator('.cloudview-btns-close button').first();
-      if (await openPanel.first().isVisible().catch(() => false)
-        && await closeButton.isVisible().catch(() => false)) {
-        await closeButton.click({ timeout: 5_000 });
-      }
-    } catch (error) {
-      /*
-       * 핸들러 예외는 원래 동작과 별개로 TC를 실패 처리한다.
-       * 그러면 실제 단계가 끝나기 전에 엑셀이 N/A로 저장된다.
-       */
-      const message = error instanceof Error ? error.message : String(error);
-      warn(`Cloud View 패널을 닫지 못했습니다: ${message.split('\n')[0]}`);
+  if (cloudViewHandlers.has(page)) return;
+  const openPanel = checkedAutoPopupSwitch(page);
+  await page.addLocatorHandler(openPanel, () => handleCloudViewAutoPopup(page));
+  cloudViewHandlers.set(page, openPanel);
+}
+
+/** 로그인 직후 자동 팝업을 끄고 패널을 닫아 이후 클릭이 패널에 막히지 않게 한다. */
+export async function disableCloudViewAutoPopup(page: Page): Promise<void> {
+  const openPanel = cloudViewHandlers.get(page);
+  if (openPanel) await page.removeLocatorHandler(openPanel);
+  try {
+    const heading = page.getByRole('heading', { name: 'Cloud View', exact: true });
+    if (!await heading.isVisible().catch(() => false)) {
+      const opener = page.getByRole('button', { name: /Cloud\s*view/i })
+        .or(page.locator('button.btn-cloudview'))
+        .first();
+      if (!await opener.isVisible().catch(() => false)) return;
+      await opener.click({ timeout: 5_000 });
+      await heading.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
     }
-  });
+    if (await heading.isVisible().catch(() => false)) {
+      await dismissCloudView(page);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    warn(`Cloud View 자동 팝업을 끄지 못했습니다: ${message.split('\n')[0]}`);
+  } finally {
+    if (openPanel) {
+      await page.addLocatorHandler(openPanel, () => handleCloudViewAutoPopup(page));
+    }
+  }
 }
 
 /** 목록 데이터 로딩 오버레이가 사라질 때까지 기다린다. */

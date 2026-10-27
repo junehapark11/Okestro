@@ -39,7 +39,7 @@ import {
   takeScreenshot,
 } from '../../common/utils/screenshot';
 import { performLogin } from './support/auth';
-import { installCloudViewDismissHandler } from './ui/screen';
+import { disableCloudViewAutoPopup, installCloudViewDismissHandler } from './ui/screen';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
@@ -145,6 +145,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
     }
     await installCloudViewDismissHandler(page);
     await performLogin(page, { allowStartScreenReset: true });
+    await disableCloudViewAutoPopup(page);
     try {
       await use(page);
     } finally {

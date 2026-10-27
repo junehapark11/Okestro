@@ -696,7 +696,7 @@ function requireGuestCredentials(): { username: string; password: string } {
   const password = TEST_ENV.guestPassword;
   if (!username || !password) {
     throw new Error(
-      '옥타비아 웹콘솔 접속에는 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다. 런처의 테스트 환경 설정에서 저장하세요.',
+      '옥타비아 웹콘솔 접속에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다. 런처의 테스트 환경 설정에서 저장하세요.',
     );
   }
   return { username, password };
