@@ -56,8 +56,8 @@ export function createEnvironmentManager(rootDir) {
     'TEST_STORAGE_BACKEND_NAME',
   ];
   const contrabassTestEnvKeys = [
-    'TEST_GUEST_USERNAME',
-    'TEST_GUEST_PASSWORD',
+    'VM_TEST_USERNAME',
+    'VM_TEST_PW',
     'TEST_RESOURCE_PREFIX',
     'TEST_LIVE_BLOCK_MIGRATION',
     'TEST_SSL_CERT_PATH',

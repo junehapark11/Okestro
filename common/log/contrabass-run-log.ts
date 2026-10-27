@@ -162,7 +162,7 @@ export function maskSecrets(text: string): string {
       /((?:password|passwd|token|secret|authorization|cookie|accessToken|BF_AT)["']?\s*[:=]\s*["']?)[^"',\s}&]+/gi,
       '$1***',
     );
-  for (const key of ['PASSWORD', 'TEST_GUEST_PASSWORD', 'BF_EMAIL_CODE']) {
+  for (const key of ['PASSWORD', 'VM_TEST_PW', 'BF_EMAIL_CODE']) {
     const value = process.env[key];
     if (value && value.length >= 4) {
       masked = masked.split(value).join('***');
