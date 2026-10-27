@@ -12,26 +12,25 @@ import {
   IDS_KEYS,
   saveIdsEnv,
 } from '../../support/env';
+import { assertContrabassResponse } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
 import {
-  assertContrabassResponse,
-  CONTRABASS_MENU,
   clickListCreate,
   fillNumberByLabel,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
   pageCreateSurface,
   selectDropdownOption,
   submitCreateForm,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
 
 const BASIC_FLAVOR_QOS = [
   { key: '네트워크 Inbound 평균 대역폭', value: '2048', unit: 'KBps' },
-  { key: '네트워크 Inbound 최대 허용량', value: '4096', unit: 'KB' },
+  { key: '네트워크 Inbound 최대 (대역폭|허용량)', value: '4096', unit: 'KB' },
   { key: '네트워크 Inbound 피크 대역폭', value: '8192', unit: 'KBps' },
   { key: '네트워크 Outbound 평균 대역폭', value: '4096', unit: 'KBps' },
-  { key: '네트워크 Outbound 최대 허용량', value: '2048', unit: 'KB' },
+  { key: '네트워크 Outbound 최대 (대역폭|허용량)', value: '2048', unit: 'KB' },
   { key: '네트워크 Outbound 피크 대역폭', value: '8192', unit: 'KBps' },
 ] as const;
 

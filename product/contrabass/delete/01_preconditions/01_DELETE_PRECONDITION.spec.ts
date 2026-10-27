@@ -8,10 +8,9 @@ import { getIdsEnv, removeIdsEnv, IDS_KEYS } from '../../support/env';
 import {
   deleteDetailTabResource,
   deleteListResource,
-  detachRouterNonHaInterfaces,
-  removeRouterStaticRoute,
   type DeleteResourceOptions,
-} from '../../utils';
+} from '../../support/delete';
+import { detachRouterNonHaInterfaces, removeRouterStaticRoute } from '../../support/network';
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 

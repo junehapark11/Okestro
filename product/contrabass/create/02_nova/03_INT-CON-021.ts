@@ -13,18 +13,19 @@ import {
   requireIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { assertContrabassResponse } from '../../ui/screen';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { waitForCreateSurface } from '../../ui/form';
 import {
-  assertContrabassResponse,
   createNovaInstance,
-  findTableRow,
-  loginGuestConsole,
-  openInstanceWebConsole,
-  openRowAction,
-  runGuestConsoleCommands,
-  waitForCreateSurface,
   waitForInstanceFlavor,
   waitForInstanceStatus,
-} from '../../utils';
+} from '../../support/nova-instance';
+import {
+  loginGuestConsole,
+  openInstanceWebConsole,
+  runGuestConsoleCommands,
+} from '../../support/console';
 
 const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
 

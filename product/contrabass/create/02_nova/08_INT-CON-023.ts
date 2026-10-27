@@ -13,21 +13,16 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, openRowAction, waitForTableStatus } from '../../ui/table';
+import { submitCreateForm, waitForCreateSurface } from '../../ui/form';
+import { createNovaInstance, findInstanceRow } from '../../support/nova-instance';
 import {
-  CONTRABASS_MENU,
-  createNovaInstance,
-  findInstanceRow,
-  findTableRow,
-  findVolumeSnapshotByPrefix,
   loginGuestConsole,
-  openContrabassMenuList,
   openInstanceWebConsole,
-  openRowAction,
   runGuestConsoleCommands,
-  submitCreateForm,
-  waitForTableStatus,
-  waitForCreateSurface,
-} from '../../utils';
+} from '../../support/console';
+import { findVolumeSnapshotByPrefix } from './nova-ui';
 
 const GUEST_USERNAME = TEST_ENV.guestUsername || 'root';
 const GUEST_PASSWORD = TEST_ENV.guestPassword || 'cloud1234';

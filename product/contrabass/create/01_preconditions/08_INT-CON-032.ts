@@ -12,19 +12,17 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForContrabassListReady } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
 import {
-  CONTRABASS_MENU,
   clickListCreate,
-  addRouterStaticRoute,
-  connectSubnetToRouter,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
   pageCreateSurface,
   submitCreateForm,
-  waitForContrabassListReady,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
+import { addRouterStaticRoute, connectSubnetToRouter } from '../../support/network';
 
 function hostInCidr(cidr: string, host: number): string {
   const [address] = cidr.split('/');

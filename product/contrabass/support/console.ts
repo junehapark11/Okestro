@@ -1,0 +1,514 @@
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type Response,
+} from '@playwright/test';
+import { resolve } from 'node:path';
+import { createWorker, PSM, type Worker } from 'tesseract.js';
+import { isSuccessfulReturnCode } from '../ui/screen';
+import { findTableRow, openRowAction } from '../ui/table';
+import { openInstanceListByMenu } from './nova-instance';
+
+/** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
+export async function openInstanceWebConsole(
+  page: Page,
+  context: BrowserContext,
+  instanceName: string,
+  instanceRow?: Locator,
+  waitForGuestPrompt = true,
+): Promise<Page> {
+  if (!instanceRow) {
+    await openInstanceListByMenu(page);
+  }
+  const row = instanceRow ?? await findTableRow(page, instanceName);
+  await expect(row).toContainText(/ACTIVE|활성/i);
+  await openRowAction(page, row, /웹 콘솔/);
+
+  const roleDialog = page.getByRole('dialog').last();
+  const modal = await roleDialog.isVisible().catch(() => false)
+    ? roleDialog
+    : page.locator('.ant-modal:visible').last();
+  await expect(modal).toBeVisible({ timeout: 15_000 });
+
+  const remoteConsoleResponsePromise = page.waitForResponse(response => {
+    try {
+      return response.request().method() === 'POST'
+        && new URL(response.url()).pathname.endsWith('/remote-consoles');
+    } catch {
+      return false;
+    }
+  }, { timeout: 60_000 });
+  const popupPromise = page
+    .waitForEvent('popup', { timeout: 60_000 })
+    .catch(() => undefined);
+  await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
+
+  let remoteConsoleResponse: Response;
+  try {
+    remoteConsoleResponse = await remoteConsoleResponsePromise;
+  } catch {
+    const popup = await popupPromise;
+    await popup?.close().catch(() => undefined);
+    throw new Error(
+      `${instanceName} 원격 콘솔 API가 60초 안에 응답하지 않았습니다.`,
+    );
+  }
+  if (!remoteConsoleResponse.ok()) {
+    void popupPromise.then(popup => popup?.close().catch(() => undefined));
+    throw new Error(
+      `${instanceName} 원격 콘솔 API 요청이 실패했습니다. HTTP ${remoteConsoleResponse.status()}`,
+    );
+  }
+  const remoteConsolePayload = await remoteConsoleResponse.json() as Record<string, unknown>;
+  if (!isSuccessfulReturnCode(remoteConsolePayload.returnCode)) {
+    void popupPromise.then(popup => popup?.close().catch(() => undefined));
+    throw new Error(
+      `${instanceName} 원격 콘솔 API returnCode가 실패입니다: ${JSON.stringify(remoteConsolePayload.returnCode)}`,
+    );
+  }
+
+  const consolePage = await popupPromise;
+  if (!consolePage) {
+    throw new Error(
+      `${instanceName} 원격 콘솔 API는 성공했지만 새 콘솔 창이 60초 안에 열리지 않았습니다.`,
+    );
+  }
+  await consolePage.waitForLoadState('domcontentloaded');
+  await focusGuestConsole(consolePage);
+
+  const advancedByRole = consolePage
+    .getByRole('button', { name: /고급|Advanced/ })
+    .first();
+  const advanced = await advancedByRole.isVisible().catch(() => false)
+    ? advancedByRole
+    : consolePage.locator('#details-button').first();
+  if (await advanced.isVisible().catch(() => false)) {
+    await advanced.click();
+
+    const proceedByText = consolePage
+      .getByText(/안전하지 않음|Proceed.*unsafe/i)
+      .first();
+    const proceed = await proceedByText.isVisible().catch(() => false)
+      ? proceedByText
+      : consolePage.locator('#proceed-link').first();
+    await expect(proceed).toBeVisible({ timeout: 10_000 });
+    await proceed.click();
+    await consolePage.waitForLoadState('domcontentloaded');
+    await focusGuestConsole(consolePage);
+  }
+
+  await connectNoVncIfNeeded(consolePage);
+  await focusGuestConsole(consolePage);
+  // 최초 진입 시 noVNC canvas가 게스트 login 프롬프트보다 먼저 표시될 수 있다.
+  // 같은 TC에서 이미 로그인한 뒤 재진입할 때는 기다리지 않는다.
+  if (waitForGuestPrompt) {
+    await waitForGuestPromptReady(consolePage, 120_000);
+  }
+  await focusGuestConsole(consolePage);
+  return consolePage;
+}
+
+async function waitForGuestPromptReady(consolePage: Page, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'shell' | 'login' | 'password' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    state = guestConsoleState(await readGuestConsoleText(consolePage));
+    if (state === 'login' || state === 'password' || state === 'shell') return;
+    await consolePage.waitForTimeout(1_000);
+  }
+  throw new Error(
+    `게스트 콘솔 프롬프트가 ${Math.round(timeoutMs / 1000)}초 안에 나타나지 않았습니다. 마지막 상태: ${state}`,
+  );
+}
+
+/**
+ * 306은 #noVNC_connect_button을 보여주고, PS는 버튼 없이 캔버스로 바로 들어간다.
+ * 캔버스가 버튼 아래에 겹쳐 있을 수 있으므로 버튼을 먼저 확인한다.
+ */
+async function clickNoVncConnect(connect: Locator): Promise<void> {
+  try {
+    await connect.click({ timeout: 5_000 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/outside of the viewport/i.test(message)) throw error;
+    await connect.evaluate((element: HTMLElement) => element.click());
+  }
+}
+
+async function connectNoVncIfNeeded(consolePage: Page): Promise<void> {
+  const connect = consolePage.locator('#noVNC_connect_button');
+  const canvas = consolePage.locator(
+    '#noVNC_container canvas, canvas.noVNC_canvas, canvas, #noVNC_canvas',
+  ).first();
+
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await connect.isVisible().catch(() => false)) {
+      await clickNoVncConnect(connect);
+      break;
+    }
+    if (await canvas.isVisible().catch(() => false)) {
+      // 306에서 캔버스보다 연결 버튼이 늦게 그려지는 경우를 한 번 더 본다.
+      const lateConnect = await connect
+        .waitFor({ state: 'visible', timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (lateConnect) await clickNoVncConnect(connect);
+      break;
+    }
+    await consolePage.waitForTimeout(300);
+  }
+
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+}
+
+async function focusGuestConsole(consolePage: Page): Promise<void> {
+  await consolePage.bringToFront();
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  if (!await canvas.isVisible().catch(() => false)) return;
+
+  // 좌상단 강제 클릭은 noVNC 툴바(Esc 등 특수키 버튼)를 누를 수 있어 포커스만 준다.
+  await canvas.focus().catch(() => undefined);
+  const focused = await canvas.evaluate(element => element === document.activeElement).catch(() => false);
+  if (!focused) {
+    // 포커스가 안 잡히면 다른 요소에 가려지지 않은 경우에만 canvas 중앙을 클릭한다.
+    await canvas.click({ timeout: 3_000 }).catch(() => undefined);
+  }
+}
+
+// OCR 영어 언어 파일(eng.traineddata, tesseract.js 기본 4.0.0_best_int)은 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 쓴다.
+const CONSOLE_OCR_LANG = resolve(process.cwd(), 'product/contrabass/ocr');
+const CONSOLE_OCR_CACHE = resolve(process.cwd(), 'node_modules/.cache/tesseract');
+const CONSOLE_FAILURE = /login incorrect|no such file|command not found/i;
+const CONSOLE_EXPECTATION: Record<string, RegExp> = {
+  lsblk: /disk|part/i,
+  'cat /mnt/mydata/test.txt': /hello/i,
+  'cat /mnt/mydata/mat.txt': /multiattach/i,
+};
+
+let consoleOcrWorker: Promise<Worker> | undefined;
+
+function guestConsoleOcr(): Promise<Worker> {
+  consoleOcrWorker ??= (async () => {
+    const worker = await createWorker('eng', 1, {
+      cachePath: CONSOLE_OCR_CACHE,
+      langPath: CONSOLE_OCR_LANG,
+      gzip: false,
+    });
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    return worker;
+  })();
+  return consoleOcrWorker;
+}
+
+function consoleLines(text: string): string[] {
+  return text.split('\n').map(line => line.trim()).filter(Boolean);
+}
+
+function guestConsoleState(text: string): 'shell' | 'login' | 'password' | 'unknown' {
+  const last = consoleLines(text).at(-1) ?? '';
+  if (/password\s*:/i.test(last)) return 'password';
+  if (/login\s*:/i.test(last)) return 'login';
+  // OCR이 root를 ront처럼 읽어도 프롬프트의 @는 남는다. Password: 에는 @가 없다.
+  if (last.includes('@')) return 'shell';
+  return 'unknown';
+}
+
+function levenshtein(left: string, right: string): number {
+  const rows = Array.from({ length: left.length + 1 }, (_, index) => [index]);
+  for (let column = 1; column <= right.length; column += 1) rows[0][column] = column;
+  for (let row = 1; row <= left.length; row += 1) {
+    for (let column = 1; column <= right.length; column += 1) {
+      const cost = left[row - 1] === right[column - 1] ? 0 : 1;
+      rows[row][column] = Math.min(
+        rows[row - 1][column] + 1,
+        rows[row][column - 1] + 1,
+        rows[row - 1][column - 1] + cost,
+      );
+    }
+  }
+  return rows[left.length][right.length];
+}
+
+function fuzzyIncludes(haystack: string, needle: string): boolean {
+  const normalized = haystack
+    .toLowerCase()
+    .replace(/1/g, 'l')
+    .replace(/0/g, 'o')
+    .replace(/_+(?=\s|$)/g, '');
+  const expected = needle.toLowerCase();
+  if (normalized.includes(expected)) return true;
+  const allowed = expected.length <= 6 ? 1 : 2;
+  return normalized.split(/[^a-z0-9./_-]+/).some(word => levenshtein(word, expected) <= allowed);
+}
+
+async function readGuestConsoleText(consolePage: Page): Promise<string> {
+  const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+  const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
+  const worker = await guestConsoleOcr();
+  const { data } = await worker.recognize(image);
+  return data.text;
+}
+
+async function waitForGuestConsoleState(
+  consolePage: Page,
+  timeoutMs: number,
+): Promise<'shell' | 'login' | 'password' | 'unknown'> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'shell' | 'login' | 'password' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    state = guestConsoleState(await readGuestConsoleText(consolePage));
+    if (state !== 'unknown') return state;
+    await consolePage.waitForTimeout(1_000);
+  }
+  return state;
+}
+
+async function typeVisibleConsoleText(consolePage: Page, text: string): Promise<void> {
+  const token = text.split(/\s+/)[0] ?? text;
+  let lastLine = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await typeGuestConsoleCommand(consolePage, text);
+    await consolePage.waitForTimeout(500);
+    const lines = consoleLines(await readGuestConsoleText(consolePage));
+    lastLine = lines.at(-1) ?? '';
+    if (fuzzyIncludes(lines.slice(-3).join(' '), token)) return;
+    await consolePage.keyboard.press('Control+u');
+    await consolePage.waitForTimeout(300);
+  }
+  throw new Error(`콘솔 입력 "${text}"가 화면에 보이지 않습니다. 마지막 줄: ${lastLine}`);
+}
+
+function consoleExpectation(command: string): RegExp | undefined {
+  const direct = CONSOLE_EXPECTATION[command];
+  if (direct) return direct;
+  const parts = command.split(/\s*&&\s*/);
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const expected = CONSOLE_EXPECTATION[parts[index]?.trim() ?? ''];
+    if (expected) return expected;
+  }
+  return undefined;
+}
+
+function idleShellPrompt(line: string): boolean {
+  return /@\S.*[#\$]\s*$/.test(line);
+}
+
+function chainMarkerPrinted(lines: string[]): boolean {
+  for (let index = lines.length - 1; index >= 1; index -= 1) {
+    if (!idleShellPrompt(lines[index] ?? '')) continue;
+    const previous = lines[index - 1] ?? '';
+    return /CINDER[_ ]?OK/i.test(previous) && !/echo|&&/.test(previous);
+  }
+  return false;
+}
+
+async function assertGuestConsoleResult(
+  consolePage: Page,
+  command: string,
+  options: { timeoutMs?: number; requireIdleShell?: boolean } = {},
+): Promise<void> {
+  const expected = consoleExpectation(command);
+  const deadline = Date.now() + (options.timeoutMs ?? (expected ? 15_000 : 1_000));
+  const commandMarker = command.slice(0, 20);
+  let sawCommand = !options.requireIdleShell;
+  let recent = '';
+  while (Date.now() < deadline) {
+    const lines = consoleLines(await readGuestConsoleText(consolePage));
+    recent = lines.slice(-12).join('\n');
+    if (CONSOLE_FAILURE.test(recent)) {
+      throw new Error(`게스트 콘솔 명령 "${command}"이 실패했습니다.\n${recent}`);
+    }
+    if (recent.includes(commandMarker) || (expected?.test(recent) ?? false)) sawCommand = true;
+    const idle = !options.requireIdleShell || idleShellPrompt(lines.at(-1) ?? '');
+    const chainFinished = !options.requireIdleShell || chainMarkerPrinted(lines);
+    if (sawCommand && idle && chainFinished && (!expected || expected.test(recent))) return;
+    await consolePage.waitForTimeout(1_000);
+  }
+  if (expected || options.requireIdleShell) {
+    throw new Error(`게스트 콘솔 명령 "${command}" 결과를 화면에서 확인하지 못했습니다.\n${recent}`);
+  }
+}
+
+export type GuestLoginOptions = {
+  /** login:과 Password:가 보인 뒤에만 입력한다. 글자 간격은 유지한다. */
+  waitForPrompts?: boolean;
+  /** 로그인 프롬프트가 나타날 때까지 기다리는 상한. 보이면 바로 입력한다. */
+  promptTimeoutMs?: number;
+};
+
+/** 새 콘솔이 로그인 화면이면 로그인하고, 이미 셸이면 그대로 둔다. */
+export async function loginGuestConsoleIfPrompted(
+  consolePage: Page,
+  username: string | undefined,
+  password: string | undefined,
+  options: GuestLoginOptions = {},
+): Promise<void> {
+  const state = await waitForGuestConsoleState(consolePage, 15_000);
+  if (state !== 'login' && state !== 'password') return;
+  if (!username || !password) {
+    throw new Error('게스트 콘솔 로그인에 TEST_GUEST_USERNAME과 TEST_GUEST_PASSWORD가 필요합니다.');
+  }
+  await loginGuestConsole(consolePage, username, password, options);
+}
+
+async function waitForGuestLoginState(
+  consolePage: Page,
+  accepted: ReadonlyArray<'login' | 'password' | 'shell'>,
+  timeoutMs: number,
+): Promise<'login' | 'password' | 'shell'> {
+  const deadline = Date.now() + timeoutMs;
+  let state: 'login' | 'password' | 'shell' | 'unknown' = 'unknown';
+  while (Date.now() < deadline) {
+    const text = await readGuestConsoleText(consolePage);
+    if (CONSOLE_FAILURE.test(text)) {
+      throw new Error(`게스트 콘솔 로그인이 실패했습니다.\n${consoleLines(text).slice(-8).join('\n')}`);
+    }
+    state = guestConsoleState(text);
+    if (state !== 'unknown' && accepted.includes(state)) return state;
+    await consolePage.waitForTimeout(1_000);
+  }
+  throw new Error(
+    `게스트 콘솔이 ${accepted.join(' 또는 ')} 상태가 ${Math.round(timeoutMs / 1000)}초 안에 되지 않았습니다. 마지막 상태: ${state}`,
+  );
+}
+
+/** noVNC 콘솔의 로그인 프롬프트에 게스트 계정 정보를 입력한다. */
+export async function loginGuestConsole(
+  consolePage: Page,
+  username: string,
+  password: string,
+  options: GuestLoginOptions = {},
+): Promise<void> {
+  await focusGuestConsole(consolePage);
+  await consolePage.keyboard.press('Enter');
+  if (!options.waitForPrompts) {
+    await consolePage.waitForTimeout(3_000);
+    await consolePage.keyboard.type(username, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    await consolePage.waitForTimeout(2_000);
+    await consolePage.keyboard.type(password, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    await consolePage.waitForTimeout(5_000);
+    return;
+  }
+
+  const promptTimeoutMs = options.promptTimeoutMs ?? 30_000;
+  let state = await waitForGuestLoginState(consolePage, ['login', 'password', 'shell'], promptTimeoutMs);
+  if (state === 'shell') return;
+  if (state === 'login') {
+    await consolePage.keyboard.type(username, { delay: 100 });
+    await consolePage.keyboard.press('Enter');
+    state = await waitForGuestLoginState(consolePage, ['password'], promptTimeoutMs);
+  }
+  await consolePage.keyboard.type(password, { delay: 100 });
+  await consolePage.keyboard.press('Enter');
+  await waitForGuestLoginState(consolePage, ['shell'], promptTimeoutMs);
+}
+
+export type GuestConsoleCommandOptions = {
+  /** Shift 조합이 아닌 연속 글자를 한 번에 입력해 slowMo 대기를 줄인다. 기본값 false(한 글자씩). */
+  fastTyping?: boolean;
+  /** 같은 셸에서 && 로 이어서 실행한다. 각 명령은 그대로 실행되고, 화면 확인은 줄이 끝난 뒤 한 번만 한다. */
+  chain?: boolean;
+};
+
+/** 로그인된 noVNC 콘솔에서 명령을 차례로 실행한다. */
+export async function runGuestConsoleCommands(
+  consolePage: Page,
+  commands: readonly string[],
+  extraEnterAfterLastMs?: number,
+  options: GuestConsoleCommandOptions = {},
+): Promise<void> {
+  await focusGuestConsole(consolePage);
+  const chained = options.chain === true && commands.length > 1;
+  const queue = chained ? [`${commands.join(' && ')} && echo CINDER_OK`] : commands;
+  if (!options.fastTyping) {
+    const state = await waitForGuestConsoleState(consolePage, 20_000);
+    if (state !== 'shell') {
+      throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+    }
+  }
+  for (let index = 0; index < queue.length; index += 1) {
+    const command = queue[index];
+    if (options.fastTyping) {
+      await typeGuestConsoleCommand(consolePage, command, true);
+    } else if (chained) {
+      await typeGuestConsoleCommand(consolePage, command);
+    } else {
+      await typeVisibleConsoleText(consolePage, command);
+    }
+    await consolePage.keyboard.press('Enter');
+    if (extraEnterAfterLastMs !== undefined && index === queue.length - 1) {
+      await consolePage.waitForTimeout(extraEnterAfterLastMs);
+      await consolePage.keyboard.press('Enter');
+    }
+    if (chained) {
+      await assertGuestConsoleResult(consolePage, command, {
+        timeoutMs: 180_000,
+        requireIdleShell: true,
+      });
+      continue;
+    }
+    await consolePage.waitForTimeout(1_500);
+    if (!options.fastTyping) {
+      await assertGuestConsoleResult(consolePage, command);
+    }
+  }
+  if (!chained) await consolePage.waitForTimeout(3_000);
+}
+
+const SHIFTED_CONSOLE_KEYS: Readonly<Record<string, string>> = {
+  '!': 'Shift+Digit1',
+  '@': 'Shift+Digit2',
+  '#': 'Shift+Digit3',
+  '$': 'Shift+Digit4',
+  '%': 'Shift+Digit5',
+  '^': 'Shift+Digit6',
+  '&': 'Shift+Digit7',
+  '*': 'Shift+Digit8',
+  '(': 'Shift+Digit9',
+  ')': 'Shift+Digit0',
+  '_': 'Shift+Minus',
+  '+': 'Shift+Equal',
+  '{': 'Shift+BracketLeft',
+  '}': 'Shift+BracketRight',
+  '|': 'Shift+Backslash',
+  ':': 'Shift+Semicolon',
+  '"': 'Shift+Quote',
+  '<': 'Shift+Comma',
+  '>': 'Shift+Period',
+  '?': 'Shift+Slash',
+  '~': 'Shift+Backquote',
+};
+
+async function typeGuestConsoleCommand(
+  consolePage: Page,
+  command: string,
+  fastTyping = false,
+): Promise<void> {
+  // fastTyping: slowMo는 키보드 호출마다 적용되므로 연속 글자를 묶어 입력한다. 키 순서는 같다.
+  // 그 외에는 일반 문자를 40ms 간격으로 묶어 입력하고, Shift 문자는 개별로 누른다.
+  let pending = '';
+  const flushPending = async () => {
+    if (!pending) return;
+    if (fastTyping) {
+      await consolePage.keyboard.type(pending);
+    } else {
+      await consolePage.keyboard.type(pending, { delay: 40 });
+    }
+    pending = '';
+  };
+  for (const character of command) {
+    const shiftedKey = SHIFTED_CONSOLE_KEYS[character];
+    if (!shiftedKey) {
+      pending += character;
+      continue;
+    }
+    await flushPending();
+    await consolePage.keyboard.press(shiftedKey);
+  }
+  await flushPending();
+}

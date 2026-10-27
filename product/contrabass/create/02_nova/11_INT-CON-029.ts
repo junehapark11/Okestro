@@ -2,10 +2,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv } from '../../support/env';
-import {
-  findInstanceRow,
-  performInstancePowerAction,
-} from '../../utils';
+import { findInstanceRow, performInstancePowerAction } from '../../support/nova-instance';
 
 export async function verifyInstancePowerControls(
   page: Page,

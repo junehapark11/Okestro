@@ -8,17 +8,19 @@ import {
 
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import { assertContrabassResponse } from '../../ui/screen';
+import { openRowAction } from '../../ui/table';
 import {
-  assertContrabassResponse,
-  countEnabledUpComputeHosts,
   findInstanceRow,
+  readInstanceHost,
+  waitForInstanceHostChange,
+} from '../../support/nova-instance';
+import {
   loginGuestConsole,
   openInstanceWebConsole,
-  openRowAction,
-  readInstanceHost,
   runGuestConsoleCommands,
-  waitForInstanceHostChange,
-} from '../../utils';
+} from '../../support/console';
+import { countEnabledUpComputeHosts } from './nova-ui';
 
 type MigrationType = 'LIVE' | 'COLD';
 

@@ -8,7 +8,7 @@ import {
 } from '../../support/env';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { ManagementPage } from '../../support/management';
-import { deleteListResource } from '../../utils';
+import { deleteListResource } from '../../support/delete';
 
 export async function deleteThresholdAlarmResources(
   page: Page,

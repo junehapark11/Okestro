@@ -6,9 +6,7 @@ import {
   IDS_KEYS,
   requireIdsEnv,
 } from '../../support/env';
-import {
-  createNovaInstance,
-} from '../../utils';
+import { createNovaInstance } from '../../support/nova-instance';
 
 export async function createDhcpNovaInstance(
   page: Page,

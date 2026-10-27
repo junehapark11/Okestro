@@ -2,13 +2,9 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
 import { generateResourceName, IDS_KEYS, requireIdsEnv } from '../../support/env';
-import {
-  assertContrabassResponse,
-  clickListCreate,
-  findTableRow,
-  selectByLabel,
-  waitForContrabassListReady,
-} from '../../utils';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { findTableRow } from '../../ui/table';
+import { clickListCreate, selectByLabel } from '../../ui/form';
 import { openLoadBalancerList, waitLoadBalancerReady } from './octavia-ui';
 
 const METRIC_TIMEOUT_MS = 10 * 60_000;

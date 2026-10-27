@@ -9,19 +9,10 @@ import {
   openMenuGroup,
 } from '../../../../common/utils/actions';
 import { TEST_ENV } from '../../support/env';
-import {
-  assertContrabassResponse,
-  clickListCreate,
-  CONTRABASS_MENU,
-  findTableRow,
-  openContrabassList,
-  openContrabassMenuList,
-  pageCreateSurface,
-  selectByLabel,
-  submitCreateForm,
-  waitForContrabassReady,
-  waitForTableStatus,
-} from '../../utils';
+import { assertContrabassResponse, waitForContrabassReady } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, waitForTableStatus } from '../../ui/table';
+import { clickListCreate, pageCreateSurface, selectByLabel, submitCreateForm } from '../../ui/form';
 
 export const LB_LIST_CANDIDATES = [
   '/contrabass/network/load-balancer',

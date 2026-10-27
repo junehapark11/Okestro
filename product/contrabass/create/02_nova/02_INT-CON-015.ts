@@ -7,9 +7,7 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import {
-  createNovaInstance,
-} from '../../utils';
+import { createNovaInstance } from '../../support/nova-instance';
 
 function hostInCidr(cidr: string, host: number): string {
   const [address] = cidr.split('/');

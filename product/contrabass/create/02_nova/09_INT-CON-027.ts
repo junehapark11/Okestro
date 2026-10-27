@@ -8,22 +8,19 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForContrabassListReady } from '../../ui/screen';
+import { CONTRABASS_MENU, clickListRefresh, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
 import {
-  CONTRABASS_MENU,
   clickListCreate,
-  clickListRefresh,
-  countEnabledUpComputeHosts,
-  createNovaInstance,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
-  openInstanceListByMenu,
   pageCreateSurface,
   selectByLabel,
   submitCreateForm,
-  waitForContrabassListReady,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
+import { createNovaInstance, openInstanceListByMenu } from '../../support/nova-instance';
+import { countEnabledUpComputeHosts } from './nova-ui';
 
 const POLICY = /Anti-?A[f]*inity|안티[\s-]*어피니티/i;
 

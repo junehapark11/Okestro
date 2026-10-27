@@ -16,18 +16,16 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForContrabassListReady, waitForContrabassReady } from '../../ui/screen';
+import { findTableRow, openRowAction } from '../../ui/table';
 import {
   clickListCreate,
   fillPlaceholder,
-  findTableRow,
-  openRowAction,
   pageCreateSurface,
   selectByLabel,
   submitCreateForm,
-  waitForContrabassListReady,
-  waitForContrabassReady,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
 
 async function checkRadioByText(page: Page, label: RegExp): Promise<void> {
   const semanticRadio = page.getByRole('radio', { name: label }).first();

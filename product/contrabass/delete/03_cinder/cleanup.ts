@@ -5,7 +5,7 @@ import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { cleanupTrackedCinderResources, type TrackedCinderCleanupTarget } from '../../support/cinder-data';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, IDS_KEYS, requireIdsEnv } from '../../support/env';
-import { deleteListResource, type DeleteResourceOptions } from '../../utils';
+import { deleteListResource, type DeleteResourceOptions } from '../../support/delete';
 
 type ResourceKind = 'instance' | 'volume' | 'snapshot' | 'image' | 'qos' | 'volumeType';
 

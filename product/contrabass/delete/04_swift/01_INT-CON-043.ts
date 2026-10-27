@@ -3,16 +3,14 @@ import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/ut
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv } from '../../support/env';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { clickListRefresh } from '../../ui/menu';
+import { openRowAction, optionalRow } from '../../ui/table';
 import {
-  assertContrabassResponse,
-  clickListRefresh,
   deleteListResource,
   waitForClickedDelete,
-  openRowAction,
-  optionalRow,
-  waitForContrabassListReady,
   type DeleteResourceOptions,
-} from '../../utils';
+} from '../../support/delete';
 
 const BACKUP_READY = /AVAILABLE|사용\s*가능/i;
 const BACKUP_FAILED = /ERROR|FAILED|오류|실패/i;

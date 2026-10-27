@@ -16,12 +16,12 @@ import {
   ManagementPage,
   THRESHOLD_ALARM_SETTINGS,
 } from '../../support/management';
+import { createNovaInstance } from '../../support/nova-instance';
 import {
-  createNovaInstance,
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 const STRESS_WAIT_MS = (THRESHOLD_ALARM_SETTINGS.durationMinutes + 1) * 60_000;
 const STRESS_TIMEOUT_SEC = (THRESHOLD_ALARM_SETTINGS.durationMinutes + 1) * 60;

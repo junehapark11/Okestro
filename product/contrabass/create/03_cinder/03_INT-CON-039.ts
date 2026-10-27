@@ -13,7 +13,7 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 async function captureAttachedVolumesOnConsole(
   page: Page,

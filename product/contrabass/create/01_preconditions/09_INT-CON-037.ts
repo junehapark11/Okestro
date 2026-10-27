@@ -13,18 +13,15 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, openRowAction, waitForListRowStatus } from '../../ui/table';
 import {
-  CONTRABASS_MENU,
   clickListCreate,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
-  openRowAction,
   selectByLabel,
   submitCreateForm,
   waitForCreateSurface,
-  waitForListRowStatus,
-} from '../../utils';
+} from '../../ui/form';
 
 async function assignAdminRoleToAllUsers(page: Page, targetProject: string): Promise<void> {
   await openContrabassMenuList(page, CONTRABASS_MENU.project, targetProject);

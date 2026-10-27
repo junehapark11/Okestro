@@ -2,13 +2,10 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv } from '../../support/env';
-import {
-  assertContrabassResponse,
-  findInstanceRow,
-  openRowAction,
-  waitForCreateSurface,
-  waitForInstanceFlavor,
-} from '../../utils';
+import { assertContrabassResponse } from '../../ui/screen';
+import { openRowAction } from '../../ui/table';
+import { waitForCreateSurface } from '../../ui/form';
+import { findInstanceRow, waitForInstanceFlavor } from '../../support/nova-instance';
 
 export async function resizeNovaInstance(
   page: Page,

@@ -2,13 +2,9 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
 import { getIdsEnv, IDS_KEYS, requireIdsEnv } from '../../support/env';
-import {
-  assertContrabassResponse,
-  findInstanceRow,
-  selectDropdownOption,
-  waitForContrabassListReady,
-  waitForCreateSurface,
-} from '../../utils';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { selectDropdownOption, waitForCreateSurface } from '../../ui/form';
+import { findInstanceRow } from '../../support/nova-instance';
 
 export async function attachNovaInterface(
   page: Page,

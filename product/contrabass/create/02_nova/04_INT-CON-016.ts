@@ -10,7 +10,7 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 export async function verifyQemuGuestAgent(
   page: Page,

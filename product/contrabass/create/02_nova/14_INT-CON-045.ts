@@ -8,21 +8,17 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { waitForCreateSurface } from '../../ui/form';
 import {
-  assertContrabassResponse,
-  clickListRefresh,
-  CONTRABASS_MENU,
   createNovaInstance,
   findInstanceRow,
-  findTableRow,
-  openContrabassMenuList,
-  openRowAction,
   readInstanceHost,
-  waitForContrabassListReady,
-  waitForCreateSurface,
   waitForInstanceHostChange,
   waitForInstanceStatus,
-} from '../../utils';
+} from '../../support/nova-instance';
 
 const MIGRATION_INSTANCE_COUNT = 2;
 const MIGRATION_TIMEOUT_MS = 15 * 60_000;

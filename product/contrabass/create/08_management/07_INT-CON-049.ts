@@ -1,12 +1,9 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
-import {
-  findTableRow,
-  openRowAction,
-  waitForContrabassListReady,
-  waitForCreateSurface,
-} from '../../utils';
+import { waitForContrabassListReady } from '../../ui/screen';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { waitForCreateSurface } from '../../ui/form';
 
 /*
  * 최적배치를 조회할 호스트 그룹. 런처(npm test)에서 고르면 PW_HOST_GROUP으로 전달되고,

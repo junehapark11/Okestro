@@ -11,11 +11,7 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import {
-  createInternalNetwork,
-  createNetworkPort,
-  createSubnet,
-} from '../../utils';
+import { createInternalNetwork, createNetworkPort, createSubnet } from '../../support/network';
 
 function hostInCidr(cidr: string, host: number): string {
   const [address] = cidr.split('/');

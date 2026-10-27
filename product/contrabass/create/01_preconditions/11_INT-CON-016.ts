@@ -8,13 +8,9 @@ import {
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { selectedImageName, TEST_ENV } from '../../support/env';
-import {
-  assertContrabassResponse,
-  CONTRABASS_MENU,
-  findTableRow,
-  openContrabassMenuList,
-  openRowAction,
-} from '../../utils';
+import { assertContrabassResponse } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, openRowAction } from '../../ui/table';
 
 const REQUIRED_METADATA = [
   ['hw_qemu_guest_agent', 'yes'],
@@ -22,10 +18,14 @@ const REQUIRED_METADATA = [
 ] as const;
 
 async function metadataSurface(page: Page): Promise<Locator> {
+  const modal = page.getByRole('dialog')
+    .filter({ hasText: /메타데이터 관리|Metadata Management/i })
+    .last();
+  await expect(modal).toBeVisible({ timeout: 15_000 });
   await expect(
-    page.getByText(/메타데이터 관리|Metadata Management/i).first(),
-  ).toBeVisible({ timeout: 15_000 });
-  return page.locator('main, .content, #okestro-contrabass').last();
+    modal.getByText(/메타데이터 관리|Metadata Management/i).first(),
+  ).toBeVisible();
+  return modal;
 }
 
 async function metadataRows(surface: Locator): Promise<Locator> {

@@ -3,8 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { loginWithCredentials } from '../../../common/login/login';
 import { TEST_ENV } from './env';
-import { isSuccessfulReturnCode } from './api-response';
-import { waitForContrabassReady } from '../utils';
+import { isSuccessfulReturnCode, waitForContrabassReady } from '../ui/screen';
 
 const AUTHENTICATED_UI_SELECTOR = '.btn-navigator .name-sub, #okestro-contrabass, a[href^="/contrabass/"]';
 

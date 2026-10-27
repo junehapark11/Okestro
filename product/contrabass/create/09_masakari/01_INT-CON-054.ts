@@ -1,7 +1,8 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
-import { findTableRow, waitForContrabassListReady } from '../../utils';
+import { waitForContrabassListReady } from '../../ui/screen';
+import { findTableRow } from '../../ui/table';
 
 /*
  * 확인할 HA 설정(Masakari 세그먼트) 이름. 런처(npm test)에서 고르면 PW_MASAKARI_SEGMENT로 전달되고,

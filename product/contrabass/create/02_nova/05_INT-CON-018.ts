@@ -10,11 +10,8 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import {
-  findTableRow,
-  findVolumeSnapshotByPrefix,
-  openRowAction,
-} from '../../utils';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { findVolumeSnapshotByPrefix } from './nova-ui';
 
 const SNAPSHOT_WAIT_OVERLAY_ID = 'contrabass-snapshot-schedule-wait-overlay';
 

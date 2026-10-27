@@ -8,19 +8,20 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { assertContrabassResponse } from '../../ui/screen';
+import { clickListRefresh } from '../../ui/menu';
+import { findTableRow, openRowAction } from '../../ui/table';
 import {
-  assertContrabassResponse,
   clickListCreate,
-  clickListRefresh,
-  findTableRow,
-  loginGuestConsole,
-  openInstanceWebConsole,
-  openRowAction,
   pageCreateSurface,
-  runGuestConsoleCommands,
   selectDropdownOption,
   submitCreateForm,
-} from '../../utils';
+} from '../../ui/form';
+import {
+  loginGuestConsole,
+  openInstanceWebConsole,
+  runGuestConsoleCommands,
+} from '../../support/console';
 
 const VOLUME_SIZE_GIB = '10';
 

@@ -9,13 +9,13 @@ import {
   createTrackedCinderResource,
 } from '../../support/cinder-data';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
+import { ContrabassResponseError } from '../../ui/screen';
 import {
-  ContrabassResponseError,
   loginGuestConsole,
   loginGuestConsoleIfPrompted,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 /** 개별 시나리오(040만) 실행 여부. 스위트(039 직후)가 아니면 소스 인스턴스를 새로 만든다. */
 function isIndividual040Run(): boolean {

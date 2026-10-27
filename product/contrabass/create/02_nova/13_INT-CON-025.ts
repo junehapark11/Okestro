@@ -6,19 +6,66 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import { captureStep } from '../../../../common/utils/actions';
+import { captureStep, clickMenuItem } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import { waitForContrabassReady } from '../../ui/screen';
 import {
   findInstanceRow,
-  loginGuestConsole,
-  openContrabassDashboardByMenu,
   openInstanceDetailTab,
-  openInstanceWebConsole,
   performInstancePowerAction,
-  refreshContrabassDashboard,
-  refreshInstanceMonitoring,
+} from '../../support/nova-instance';
+import {
+  loginGuestConsole,
+  openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
+
+/** 왼쪽 메뉴를 이용해 CONTRABASS 대시보드로 이동한다. */
+async function openContrabassDashboardByMenu(page: Page): Promise<void> {
+  const pathname = new URL(page.url()).pathname.replace(/\/$/, '');
+  if (pathname !== '/contrabass/dashboard') {
+    await clickMenuItem(page, '대시보드');
+  }
+  await waitForContrabassReady(page);
+  await expect(page.getByText(/가상\s*자원\s*개요|Virtual\s*Resource/i).first())
+    .toBeVisible({ timeout: 60_000 });
+}
+
+async function clickMetricRefresh(page: Page): Promise<void> {
+  const semanticRefresh = page
+    .getByRole('button', { name: /refresh.*기준|기준.*refresh|기준/i })
+    .filter({ visible: true })
+    .first();
+  const textRefresh = page
+    .locator('button')
+    .filter({ hasText: /기준/ })
+    .filter({ has: page.getByText('refresh', { exact: true }) })
+    .filter({ visible: true })
+    .first();
+  const refresh = await semanticRefresh.isVisible().catch(() => false)
+    ? semanticRefresh
+    : textRefresh;
+
+  await expect(refresh).toBeVisible({ timeout: 30_000 });
+  await expect(refresh).toBeEnabled({ timeout: 60_000 });
+  await refresh.click();
+  await expect(refresh).toBeEnabled({ timeout: 60_000 });
+  await expect.poll(async () => page.locator('.ant-card-loading:visible').count(), {
+    timeout: 60_000,
+    intervals: [250, 500, 1_000],
+    message: '인스턴스 모니터링 지표 새로고침이 완료되어야 합니다.',
+  }).toBe(0);
+}
+
+/** 인스턴스 모니터링 화면의 기준 시각 옆 새로고침 버튼을 실제 클릭한다. */
+async function refreshInstanceMonitoring(page: Page): Promise<void> {
+  await clickMetricRefresh(page);
+}
+
+/** 대시보드의 기준 시각 옆 새로고침 버튼을 실제 클릭한다. */
+async function refreshContrabassDashboard(page: Page): Promise<void> {
+  await clickMetricRefresh(page);
+}
 
 const METRIC_WAIT_OVERLAY_ID = 'contrabass-int-con-025-metric-wait';
 const DASHBOARD_CPU_RISE_PERCENT_POINTS = 10;

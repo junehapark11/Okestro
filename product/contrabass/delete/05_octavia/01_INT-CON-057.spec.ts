@@ -5,12 +5,9 @@ import {
   IDS_KEYS,
   removeIdsEnv,
 } from '../../support/env';
-import {
-  CONTRABASS_MENU,
-  deleteListResource,
-  openContrabassMenuList,
-  optionalRow,
-} from '../../utils';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { optionalRow } from '../../ui/table';
+import { deleteListResource } from '../../support/delete';
 import type { Page } from '@playwright/test';
 
 /**

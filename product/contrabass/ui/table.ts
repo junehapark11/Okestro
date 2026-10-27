@@ -1,0 +1,276 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { waitForContrabassListReady } from './screen';
+import {
+  isContrabassDetailPath,
+  contrabassMenuForPath,
+  openContrabassMenuList,
+  refreshContrabassMenuList,
+} from './menu';
+
+export async function findTableRow(page: Page, name: string): Promise<Locator> {
+  await applySearch(page, name);
+  const row = page.locator('tbody tr').filter({ hasText: name }).first();
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  return row;
+}
+
+export async function waitForTableStatus(
+  page: Page,
+  path: string,
+  name: string,
+  expected: RegExp,
+  timeout = 10 * 60_000,
+  intervals = [2_000, 5_000, 10_000, 15_000],
+): Promise<string> {
+  const menu = contrabassMenuForPath(path);
+  await openContrabassMenuList(page, menu);
+  return waitForListRowStatus(page, name, expected, timeout, intervals);
+}
+
+/** 테이블 행의 radio를 우선 선택하고, 없는 화면에서는 행 자체를 선택한다. */
+export async function selectTableRow(
+  row: Locator,
+): Promise<void> {
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  const radio = row.getByRole('radio').first();
+  if (await radio.count() > 0) {
+    await radio.check({ force: true });
+    await expect(radio).toBeChecked();
+    return;
+  }
+  await row.click();
+}
+
+/** 체크박스 행을 요청한 상태로 맞춘다. */
+export async function setTableRowChecked(
+  row: Locator,
+  checked: boolean,
+): Promise<void> {
+  const roleCheckbox = row.getByRole('checkbox').first();
+  const checkbox = await roleCheckbox.count() > 0
+    ? roleCheckbox
+    : row.locator('input[type="checkbox"]').first();
+  await expect(checkbox).toBeVisible({ timeout: 15_000 });
+  if (checked) {
+    await checkbox.check({ force: true });
+    await expect(checkbox).toBeChecked();
+  } else {
+    await checkbox.uncheck({ force: true });
+    await expect(checkbox).not.toBeChecked();
+  }
+}
+
+export async function openRowAction(
+  page: Page,
+  row: Locator,
+  actionName: string | RegExp,
+): Promise<void> {
+  const actionCandidates = [
+    row.getByRole('button', { name: 'more_horiz', exact: true }).last(),
+    row.getByRole('button', { name: /more_horiz|작업|…|\.\.\./ }).last(),
+    row.locator('td').last().getByRole('button').last(),
+    row.locator('td').last().locator('button').last(),
+    row.locator('button').last(),
+  ];
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await expect(row, '작업을 수행할 행이 화면에 표시되어야 합니다.').toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    await row.hover().catch(() => undefined);
+
+    for (const action of actionCandidates) {
+      if (!await action.isVisible().catch(() => false)) continue;
+      await expect(action).toBeEnabled();
+      await action.hover();
+
+      let menu = await visibleRowActionMenu(page, actionName);
+      if (!menu) {
+        await action.click({ timeout: 5_000 }).catch(() => undefined);
+        menu = await visibleRowActionMenu(page, actionName);
+      }
+      if (!menu) continue;
+
+      try {
+        await expect(menu).not.toHaveClass(/ant-slide-.*-(enter|leave)/);
+        const item = menu.getByRole('menuitem', { name: actionName })
+          .or(menu.locator('.ant-dropdown-menu-item').filter({ hasText: actionName }))
+          .last();
+        await expect(item).toBeVisible();
+        await expect(item).not.toHaveAttribute('aria-disabled', 'true');
+        await expect(item).not.toHaveClass(/ant-dropdown-menu-item-disabled/);
+        await item.hover({ force: true });
+        await item.click({ timeout: 5_000 })
+          .catch(() => item.click({ force: true, timeout: 5_000 }));
+        return;
+      } catch (error) {
+        if (page.isClosed()) throw error;
+        await page.keyboard.press('Escape').catch(() => undefined);
+      }
+    }
+    if (attempt < maxAttempts) {
+      console.warn(`[행 작업] ${String(actionName)} 메뉴 상태가 유실되어 다시 엽니다 (${attempt + 1}/${maxAttempts}).`);
+    }
+  }
+  throw new Error(`${String(actionName)} 행 작업 메뉴를 ${maxAttempts}회 연속 열지 못했습니다.`);
+}
+
+async function visibleRowActionMenu(page: Page, actionName: string | RegExp): Promise<Locator | undefined> {
+  const item = page.getByRole('menuitem', { name: actionName })
+    .or(page.locator('.ant-dropdown-menu-item').filter({ hasText: actionName }));
+  const candidates = [
+    page.locator('.ant-dropdown').filter({ visible: true }).filter({ has: item }).last(),
+    page.locator('.ant-dropdown-menu').filter({ visible: true }).filter({ has: item }).last(),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.waitFor({ state: 'visible', timeout: 2_000 })
+      .then(() => true).catch(() => false)) return candidate;
+  }
+  return undefined;
+}
+
+const SEARCH_INPUT = [
+  '.ant-input-search input',
+  '.table-search input',
+  'input[placeholder*="항목 이름 또는 값을 입력해 주세요"]',
+  'input[placeholder*="Please enter"]',
+].join(', ');
+
+export async function applySearch(page: Page, name: string): Promise<void> {
+  const appliedTerms = await page
+    .locator('.ant-tag:visible:has(.ant-tag-close-icon) .tag-wrap-text')
+    .allInnerTexts();
+  if (
+    appliedTerms.length > 0
+    && appliedTerms.every(term => term.trim() === name)
+  ) {
+    await waitForContrabassListReady(page);
+    return;
+  }
+
+  await clearSearch(page);
+  const search = page.locator(SEARCH_INPUT).first();
+  if (!await search.isVisible().catch(() => false)) return;
+  await search.fill(name);
+  const searchButton = page.locator('.ant-input-search-button').first()
+    .or(page.getByRole('button', { name: '조회', exact: true }).first());
+  if (await searchButton.isVisible().catch(() => false)) {
+    await searchButton.click();
+  } else {
+    await search.press('Enter');
+  }
+  await waitForContrabassListReady(page);
+}
+
+/** 목록을 이름으로 검색하고 로딩이 끝난 뒤 행을 찾는다. 없으면 undefined. */
+export async function optionalRow(page: Page, name: string): Promise<Locator | undefined> {
+  await applySearch(page, name);
+  const row = page.locator('tbody tr').filter({ hasText: name }).first();
+  return await row.isVisible().catch(() => false) ? row : undefined;
+}
+
+/**
+ * 현재 목록에 남은 채 행 상태를 기다린다.
+ * 새로고침 버튼 또는 현재 왼쪽 메뉴를 사용하고 page.goto는 쓰지 않는다.
+ */
+export async function waitForListRowStatus(
+  page: Page,
+  name: string,
+  expected: RegExp,
+  timeout = 10 * 60_000,
+  intervals = [2_000, 5_000, 10_000, 15_000],
+): Promise<string> {
+  let rowText = '';
+  await expect.poll(async () => {
+    await refreshContrabassMenuList(page);
+    const row = await optionalRow(page, name);
+    if (!row) return '';
+    rowText = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
+      throw new Error(`${name} entered an error state: ${rowText}`);
+    }
+    return rowText;
+  }, { timeout, intervals }).toMatch(expected);
+  return rowText;
+}
+
+export async function openParentDetailTab(
+  page: Page,
+  listPath: string,
+  parentName: string,
+  tabName: RegExp,
+  forceReopen = false,
+): Promise<Locator | undefined> {
+  const menu = contrabassMenuForPath(listPath);
+  const pathname = new URL(page.url()).pathname;
+  const tab = page.getByRole('tab', { name: tabName }).first();
+  const parentVisible = await page.getByText(parentName, { exact: true }).first()
+    .isVisible()
+    .catch(() => false);
+  const openTab = async () => {
+    const panel = await selectDetailTab(page, tab, tabName);
+    await waitForContrabassListReady(page);
+    return panel;
+  };
+
+  if (
+    !forceReopen
+    && isContrabassDetailPath(pathname, menu.pathPrefix)
+    && parentVisible
+    && await tab.isVisible().catch(() => false)
+  ) {
+    return openTab();
+  }
+
+  await openContrabassMenuList(page, menu);
+  const parentRow = await optionalRow(page, parentName);
+  if (!parentRow) return undefined;
+  const detailLink = parentRow.getByRole('link', { name: parentName, exact: true }).first();
+  if (await detailLink.isVisible().catch(() => false)) await detailLink.click();
+  else await parentRow.getByText(parentName, { exact: true }).first().click();
+  await expect(tab).toBeVisible({ timeout: 15_000 });
+  return openTab();
+}
+
+export async function clearSearch(page: Page): Promise<void> {
+  const chipClose = page.locator(
+    '.ant-tag .anticon-close, .ant-tag-close-icon, .ant-select-selection-item-remove, [class*="search-tag"] button',
+  );
+  for (let index = 0; index < 10 && await chipClose.count(); index += 1) {
+    const close = chipClose.first();
+    if (!await close.isVisible().catch(() => false)) break;
+    await close.click();
+  }
+  const search = page.locator(SEARCH_INPUT).first();
+  if (await search.isVisible().catch(() => false) && (await search.inputValue().catch(() => ''))) {
+    await search.fill('');
+    const searchButton = page.locator('.ant-input-search-button').first()
+      .or(page.getByRole('button', { name: '조회', exact: true }).first());
+    if (await searchButton.isVisible().catch(() => false)) await searchButton.click();
+    else await search.press('Enter');
+  }
+  await waitForContrabassListReady(page);
+}
+
+export async function selectDetailTab(
+  page: Page,
+  tab: Locator,
+  panelName: RegExp,
+): Promise<Locator> {
+  await expect(tab).toBeVisible({ timeout: 10_000 });
+
+  const panel = page.getByRole('tabpanel', { name: panelName }).first();
+  const label = panelName.source.split('|')[0];
+  await expect.poll(async () => {
+    const selected = await tab.getAttribute('aria-selected') === 'true';
+    const open = await panel.isVisible().catch(() => false);
+    if (selected && open) return true;
+    await tab.click();
+    return false;
+  }, {
+    timeout: 15_000,
+    intervals: [200, 500, 1_000],
+    message: `${label} 탭이 선택되지 않았습니다`,
+  }).toBe(true);
+  return panel;
+}

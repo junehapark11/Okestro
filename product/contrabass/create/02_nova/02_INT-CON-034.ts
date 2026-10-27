@@ -11,12 +11,9 @@ import {
   IDS_KEYS,
   TEST_ENV,
 } from '../../support/env';
-import {
-  findTableRow,
-  loginGuestConsoleIfPrompted,
-  openInstanceListByMenu,
-  openInstanceWebConsole,
-} from '../../utils';
+import { findTableRow } from '../../ui/table';
+import { openInstanceListByMenu } from '../../support/nova-instance';
+import { loginGuestConsoleIfPrompted, openInstanceWebConsole } from '../../support/console';
 
 const CTRL_C_PRESSES = 3;
 const LOGIN_PROMPT_TIMEOUT_MS = 30_000;

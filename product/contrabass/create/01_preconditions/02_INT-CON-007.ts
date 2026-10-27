@@ -13,15 +13,14 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
 import {
   clickListCreate,
-  CONTRABASS_MENU,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
   submitCreateForm,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
 
 async function storageBackendOptions(page: Page): Promise<Locator> {
   const roleOptions = page.getByRole('option');

@@ -1,16 +1,10 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
-import {
-  assertContrabassResponse,
-  clickListRefresh,
-  CONTRABASS_MENU,
-  findTableRow,
-  openContrabassMenuList,
-  openRowAction,
-  waitForContrabassListReady,
-  waitForCreateSurface,
-} from '../../utils';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { waitForCreateSurface } from '../../ui/form';
 
 type MaintenanceBlockMode = 'all' | 'none' | 'each';
 

@@ -17,15 +17,14 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
 import {
   clickListCreate,
-  CONTRABASS_MENU,
   fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
   submitCreateForm,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
 
 export async function createKeypair(
   page: Page,

@@ -7,19 +7,17 @@ import {
 
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { openRowAction } from '../../ui/table';
 import {
-  assertContrabassResponse,
-  CONTRABASS_MENU,
   clickListCreate,
   fillNumberByLabel,
   fillPlaceholder,
   numberInputByLabel,
-  openContrabassMenuList,
-  openRowAction,
   submitCreateForm,
-  waitForContrabassListReady,
   waitForCreateSurface,
-} from '../../utils';
+} from '../../ui/form';
 
 export async function ensureProjectQuotaUnlimited(
   page: Page,

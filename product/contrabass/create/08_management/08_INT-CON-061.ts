@@ -1,11 +1,8 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
-import {
-  CONTRABASS_MENU,
-  openContrabassMenuList,
-  waitForContrabassListReady,
-} from '../../utils';
+import { waitForContrabassListReady } from '../../ui/screen';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 
 /**
  * INT-CON-061 컨트롤러 호스트 백업 정보 확인.

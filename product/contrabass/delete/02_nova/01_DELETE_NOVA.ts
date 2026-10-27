@@ -7,7 +7,7 @@ import {
   saveIdsEnv,
 } from '../../support/env';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
-import { deleteListResource } from '../../utils';
+import { deleteListResource } from '../../support/delete';
 
 type IdKey = typeof IDS_KEYS[keyof typeof IDS_KEYS];
 

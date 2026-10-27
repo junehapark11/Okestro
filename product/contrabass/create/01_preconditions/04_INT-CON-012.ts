@@ -19,14 +19,9 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
-import {
-  CONTRABASS_MENU,
-  fillPlaceholder,
-  findTableRow,
-  openContrabassMenuList,
-  submitCreateForm,
-  waitForCreateSurface,
-} from '../../utils';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { findTableRow } from '../../ui/table';
+import { fillPlaceholder, submitCreateForm, waitForCreateSurface } from '../../ui/form';
 
 export async function importPublicKey(
   page: Page,

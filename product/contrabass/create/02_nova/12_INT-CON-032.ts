@@ -8,14 +8,14 @@ import {
 
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
+import { findTableRow } from '../../ui/table';
+import { openInstanceListByMenu } from '../../support/nova-instance';
 import {
-  findTableRow,
   loginGuestConsole,
-  openInstanceListByMenu,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-  verifyRouterIpRangeConnections,
-} from '../../utils';
+} from '../../support/console';
+import { verifyRouterIpRangeConnections } from '../../support/network';
 
 const DHCP_GATEWAY_IP = '172.16.0.1';
 const STATIC_GATEWAY_IP = '192.168.0.1';

@@ -12,7 +12,7 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 export async function extendInstanceBootVolume(
   page: Page,

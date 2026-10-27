@@ -12,7 +12,7 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 /** 개별 시나리오(041만) 실행 여부. */
 function isIndividual041Run(): boolean {

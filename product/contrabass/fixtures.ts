@@ -39,7 +39,7 @@ import {
   takeScreenshot,
 } from '../../common/utils/screenshot';
 import { performLogin } from './support/auth';
-import { installCloudViewDismissHandler } from './utils';
+import { installCloudViewDismissHandler } from './ui/screen';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;

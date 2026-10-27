@@ -13,13 +13,13 @@ import {
   IDS_KEYS,
   TEST_ENV,
 } from '../../support/env';
+import { findTableRow } from '../../ui/table';
+import { openInstanceListByMenu } from '../../support/nova-instance';
 import {
-  findTableRow,
   loginGuestConsole,
-  openInstanceListByMenu,
   openInstanceWebConsole,
   runGuestConsoleCommands,
-} from '../../utils';
+} from '../../support/console';
 
 const LOGIN_PROMPT_TIMEOUT_MS = 30_000;
 

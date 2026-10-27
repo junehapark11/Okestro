@@ -9,10 +9,7 @@ import {
   createTrackedCinderResource,
 } from '../../support/cinder-data';
 import { IDS_KEYS } from '../../support/env';
-import {
-  captureImageApiHeaders,
-  waitForImageApiActive,
-} from '../../utils';
+import { captureImageApiHeaders, waitForImageApiActive } from '../../support/image';
 
 export async function createInstanceFromVolumeImage(page: Page, testInfo: TestInfo): Promise<void> {
   const data = cinderInstancePrerequisites();

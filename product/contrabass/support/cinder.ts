@@ -7,22 +7,16 @@ import {
 
 import {
   assertContrabassResponse,
-  captureImageApiHeaders,
-  waitForClickedDelete,
   ContrabassResponseError,
-  clickListCreate,
-  findTableRow,
-  openContrabassList,
-  openRowAction,
-  pageCreateSurface,
-  refreshAndFindActiveImage,
-  submitCreateForm,
-  waitForImageApiActive,
   waitForContrabassListReady,
   waitForContrabassReady,
-  waitForTableStatus,
-} from '../utils';
-import { isSuccessfulReturnCode } from './api-response';
+  isSuccessfulReturnCode,
+} from '../ui/screen';
+import { openContrabassList } from '../ui/menu';
+import { findTableRow, openRowAction, waitForTableStatus } from '../ui/table';
+import { clickListCreate, pageCreateSurface, submitCreateForm } from '../ui/form';
+import { captureImageApiHeaders, refreshAndFindActiveImage, waitForImageApiActive } from './image';
+import { waitForClickedDelete } from './delete';
 import { assertValidCinderResourceName } from './cinder-data';
 
 export const CINDER_PATHS = {

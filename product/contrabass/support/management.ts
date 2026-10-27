@@ -9,13 +9,8 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../common/utils/actions';
-import {
-  clickListCreate,
-  findTableRow,
-  openRowAction,
-  selectDropdownOption,
-  submitCreateForm,
-} from '../utils';
+import { findTableRow, openRowAction } from '../ui/table';
+import { clickListCreate, selectDropdownOption, submitCreateForm } from '../ui/form';
 
 export const THRESHOLD_ALARM_SETTINGS = {
   severity: 'Warning',
