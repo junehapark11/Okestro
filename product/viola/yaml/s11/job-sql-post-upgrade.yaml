@@ -25,7 +25,23 @@ spec:
             - -c
           args:
             - |
-              mysql -h $SERVICE_NAME -u root <<'SQL'
+              host=$SERVICE_NAME
+              ok=0
+              i=0
+              while [ "$i" -lt 36 ]; do
+                i=$((i + 1))
+                if /opt/bitnami/mariadb/bin/mariadb --protocol=TCP --connect-timeout=5 --skip-ssl -h "$host" -P 3306 -u root -e "SELECT 1" >/dev/null 2>&1; then
+                  ok=1
+                  break
+                fi
+                echo "MariaDB 접속 대기 ${i}/36: $host"
+                sleep 5
+              done
+              if [ "$ok" -ne 1 ]; then
+                echo "MariaDB에 접속하지 못했습니다: $host"
+                exit 1
+              fi
+              /opt/bitnami/mariadb/bin/mariadb --protocol=TCP --skip-ssl -h "$host" -P 3306 -u root <<'SQL'
               USE testdb;
 
               SELECT * FROM t1;

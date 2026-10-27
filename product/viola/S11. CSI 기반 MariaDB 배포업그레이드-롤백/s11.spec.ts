@@ -149,6 +149,7 @@ test(
           await openCatalogScreen(page, 'Pod');
           await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
           await deleteTableRowsByNamespace(page, { name: `${getYamlVar('s11', 'STATEFULSET_NAME')}-0`,});
+          console.log(' \n  >> Pod 재시작을 위해 30초 대기...');
           await page.waitForTimeout(30_000);
           await page.reload();
           await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
@@ -185,8 +186,8 @@ test(
           await clickTab(page, 'YAML');
           await scrollYamlEditor(page, 900);
           await captureStep(page, testInfo, '119-db-upgrade');
-          console.log(' \n >> MariaDB DB 추가 Job 실행을 위해 1분 대기...');
-          await page.waitForTimeout(60_000); //job 완료를 위한 대기
+          console.log(' \n >> MariaDB DB 추가 Job 실행을 위해 3분 대기...');
+          await page.waitForTimeout(180_000); //job 완료를 위한 대기
         });
         await step(3, 3, 'MariaDB 이미지 업그레이드 후 DB data 확인', async () => {
           await openCatalogScreen(page, 'Pod');
