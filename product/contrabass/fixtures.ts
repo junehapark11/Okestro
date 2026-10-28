@@ -28,9 +28,9 @@ import {
   type RunStatus,
 } from '../../common/log/contrabass-run-log';
 import {
+  acquireContrabassSuiteLog,
   contrabassLogContextFromTestFile,
-  end_log,
-  init_log,
+  releaseContrabassSuiteLog,
 } from '../../common/log/log';
 import {
   flushScenarioVideos,
@@ -43,11 +43,12 @@ import { disableCloudViewAutoPopup, installCloudViewDismissHandler } from './ui/
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
-  contrabassLog: Awaited<ReturnType<typeof init_log>> | undefined;
+  contrabassLog: Awaited<ReturnType<typeof acquireContrabassSuiteLog>> | undefined;
   scenarioLifecycle: void;
 };
 
 type ContrabassWorkerFixtures = {
+  contrabassSuiteLogCleanup: void;
   suitePage: Page;
   flushVideos: void;
 };
@@ -168,15 +169,25 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
         return;
       }
 
-      const handle = await init_log({
+      const handle = await acquireContrabassSuiteLog({
         ...context,
         target: testInfo.file,
       });
 
       await use(handle);
-      await end_log(handle);
     },
     {
+      auto: true,
+    },
+  ],
+
+  contrabassSuiteLogCleanup: [
+    async ({}, use) => {
+      await use();
+      await releaseContrabassSuiteLog();
+    },
+    {
+      scope: 'worker',
       auto: true,
     },
   ],

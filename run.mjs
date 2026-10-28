@@ -35,7 +35,9 @@ import {
   writeRunPreamble,
 } from './common/log/scenario-log.mjs';
 import {
+  contrabassRunnerOptions,
   contrabassSpecLabel,
+  expandContrabassRunTargets,
 } from './product/contrabass/launcher/config.mjs';
 import {
   contrabassLauncher,
@@ -279,49 +281,60 @@ try {
             let passed = true;
 
             for (const item of request.targets) {
-              const scenarioLabel = request.logScenario
-                ?? (
-                  item.target.endsWith('.spec.ts')
-                    ? contrabassSpecLabel(
-                      resolve(rootDir, item.target),
-                    )
-                    : undefined
+              const expandedTargets = expandContrabassRunTargets(
+                rootDir,
+                item.target,
+              );
+
+              for (const target of expandedTargets) {
+                const runnerOptions = {
+                  ...(item.runnerOptions ?? {}),
+                  ...contrabassRunnerOptions(target),
+                };
+                const scenarioLabel = request.logScenario
+                  ?? (
+                    target.endsWith('.spec.ts')
+                      ? contrabassSpecLabel(
+                        resolve(rootDir, target),
+                      )
+                      : undefined
+                  );
+                const logContext = resolveContrabassLogContext(
+                  rootDir,
+                  target,
+                  scenarioLabel,
                 );
-              const logContext = resolveContrabassLogContext(
-                rootDir,
-                item.target,
-                scenarioLabel,
-              );
-              const logSession = await init_log({
-                rootDir,
-                ...logContext,
-                target: item.target,
-              });
+                const logSession = await init_log({
+                  rootDir,
+                  ...logContext,
+                  target,
+                });
 
-              writeRunPreamble(
-                logSession,
-                item.target,
-              );
-
-              const runStartedAt = Date.now();
-              const exitCode = await runTests(
-                item.target,
-                request.values,
-                {
-                  ...item.runnerOptions,
+                writeRunPreamble(
                   logSession,
-                  runStartedAt,
-                  mergeTarget: item.target.includes(
-                    'product/contrabass/create',
-                  )
-                    ? item.target
-                    : '',
-                },
-              );
+                  target,
+                );
 
-              await end_log(logSession);
+                const runStartedAt = Date.now();
+                const exitCode = await runTests(
+                  target,
+                  request.values,
+                  {
+                    ...runnerOptions,
+                    logSession,
+                    runStartedAt,
+                    mergeTarget: target.includes(
+                      'product/contrabass/create',
+                    )
+                      ? target
+                      : '',
+                  },
+                );
 
-              if (exitCode !== 0) passed = false;
+                await end_log(logSession);
+
+                if (exitCode !== 0) passed = false;
+              }
             }
 
             input = createInput();

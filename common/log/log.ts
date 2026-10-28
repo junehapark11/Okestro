@@ -45,6 +45,33 @@ export function violaScenarioFromTestFile(
   return match?.[1];
 }
 
+function contrabassLogDirFromPath(
+  pathLike: string,
+): string | undefined {
+  const normalized = pathLike.replaceAll(
+    '\\',
+    '/',
+  );
+  const withSuite = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/([^/?#]+)/,
+  );
+
+  if (withSuite) {
+    const [, flow, suite] = withSuite;
+    return `log/contrabass/${flow}/${suite}`;
+  }
+
+  const flowOnly = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/?$/,
+  );
+
+  if (flowOnly) {
+    return `log/contrabass/${flowOnly[1]}`;
+  }
+
+  return undefined;
+}
+
 function contrabassSpecLabelFromFile(
   testFile: string,
 ) {
@@ -56,6 +83,22 @@ function contrabassSpecLabelFromFile(
   return titleMatch?.[2]
     ?? testFile.replaceAll('\\', '/').split('/').pop()?.replace('.spec.ts', '')
     ?? 'contrabass';
+}
+
+function contrabassScenarioNameFromLogDir(
+  logDir: string,
+): string | undefined {
+  return logDir.replaceAll('\\', '/').match(
+    /\/contrabass\/(?:create|delete)\/([^/]+)$/,
+  )?.[1];
+}
+
+function contrabassLogScenarioName(
+  logDir: string,
+  testFile: string,
+): string {
+  return contrabassScenarioNameFromLogDir(logDir)
+    ?? contrabassSpecLabelFromFile(testFile);
 }
 
 export function contrabassLogContextFromTestFile(
@@ -73,9 +116,15 @@ export function contrabassLogContextFromTestFile(
     return undefined;
   }
 
+  const logDir = contrabassLogDirFromPath(normalized)
+    ?? `log/contrabass/${flowMatch[1]}`;
+
   return {
-    logDir: `log/contrabass/${flowMatch[1]}`,
-    scenario: contrabassSpecLabelFromFile(testFile),
+    logDir,
+    scenario: contrabassLogScenarioName(
+      logDir,
+      testFile,
+    ),
   };
 }
 
@@ -86,6 +135,8 @@ type LogHandle = {
 };
 
 let fallbackLogPath: string | undefined;
+let directRunSuiteLogDir: string | undefined;
+let directRunSuiteLogHandle: LogHandle | undefined;
 
 function inferredLogTarget(
   logDir: string,
@@ -112,9 +163,17 @@ function inferredLogTarget(
     const flow = normalized.includes('/delete')
       ? 'delete'
       : 'create';
+    const suiteMatch = normalized.match(
+      /\/contrabass\/(?:create|delete)\/([^/]+)$/,
+    );
+    const suiteFromLogDir = suiteMatch?.[1];
 
     if (scenario === '전체 생성' || scenario === '전체 삭제') {
       return `product/contrabass/${flow}`;
+    }
+
+    if (suiteFromLogDir) {
+      return `product/contrabass/${flow}/${suiteFromLogDir}`;
     }
 
     if (!scenario.includes('|') && !/INT[-_ ]?CON/i.test(scenario)) {
@@ -358,4 +417,50 @@ export async function end_log(
   }
 
   return handle.filePath;
+}
+
+/*
+ * npx playwright test로 create/delete 전체·모듈을 돌릴 때 스위트(logDir)마다
+ * 로그 파일 하나를 유지하고, 스위트가 바뀔 때만 end_log/init_log 합니다.
+ * run.mjs(PW_LOG_FILE) 경로에서는 init_log가 external만 반환합니다.
+ */
+export async function acquireContrabassSuiteLog(
+  options: {
+    rootDir?: string;
+    logDir: string;
+    scenario: string;
+    target?: string;
+  },
+): Promise<LogHandle | undefined> {
+  if (process.env.PW_LOG_FILE) {
+    return init_log(options);
+  }
+
+  if (
+    directRunSuiteLogDir === options.logDir
+    && directRunSuiteLogHandle
+  ) {
+    return directRunSuiteLogHandle;
+  }
+
+  if (directRunSuiteLogHandle) {
+    await end_log(directRunSuiteLogHandle);
+    directRunSuiteLogHandle = undefined;
+    directRunSuiteLogDir = undefined;
+  }
+
+  directRunSuiteLogHandle = await init_log(options);
+  directRunSuiteLogDir = options.logDir;
+
+  return directRunSuiteLogHandle;
+}
+
+export async function releaseContrabassSuiteLog(): Promise<void> {
+  if (!directRunSuiteLogHandle) {
+    return;
+  }
+
+  await end_log(directRunSuiteLogHandle);
+  directRunSuiteLogHandle = undefined;
+  directRunSuiteLogDir = undefined;
 }

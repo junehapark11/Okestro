@@ -17,6 +17,7 @@ import {
 import {
   CONTRABASS_FLOWS,
   CONTRABASS_IMAGE_UPLOAD_LABEL,
+  CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES,
   CONTRABASS_INDIVIDUAL_SCENARIO_LABEL,
   CONTRABASS_RESOURCE_INFO_LABEL,
   containsContrabassSpec,
@@ -56,10 +57,9 @@ async function selectAction(input) {
  * 생성 흐름에서 일괄 실행하지 않고 개별 시나리오로만 실행하는 모듈.
  * 08_management는 유지보수 모드 등 호스트에 영향을 주는 시나리오라 하나씩 골라 실행한다.
  */
-const INDIVIDUAL_ONLY_CREATE_MODULES = ['08_management'];
-
 function isIndividualOnlyModule(flow, scenario) {
-  return flow.directory === 'create' && INDIVIDUAL_ONLY_CREATE_MODULES.includes(scenario);
+  return flow.directory === 'create'
+    && CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.includes(scenario);
 }
 
 /** 모듈 안의 시나리오 하나를 고른다. 반환: 실행할 spec 경로 또는 BACK. */
@@ -454,7 +454,7 @@ export async function selectContrabassRequest({
         stdout.write(`\n▶ ${flow.label} 시나리오 선택\n`);
         if (flow.directory === 'create') {
           stdout.write(
-            `${color.yellow}※ ${INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')}은(는) 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
+            `${color.yellow}※ ${CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')}은(는) 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
           );
         }
       },

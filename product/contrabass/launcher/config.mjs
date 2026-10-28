@@ -30,6 +30,57 @@ export const CONTRABASS_INDIVIDUAL_SCENARIO_LABEL = '개별 시나리오 실행'
 export const CONTRABASS_API_CONFIG_LABEL = '검증 환경 설정';
 export const CONTRABASS_IMAGE_UPLOAD_LABEL = '이미지 업로드';
 
+/** 생성 전체 실행에서 제외하고 개별 시나리오로만 돌리는 모듈 */
+export const CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES = [
+  '08_management',
+];
+
+export function isContrabassWholeFlowTarget(target) {
+  const normalized = target.replaceAll(
+    '\\',
+    '/',
+  );
+
+  return /^product\/contrabass\/(create|delete)\/?$/.test(normalized);
+}
+
+/*
+ * product/contrabass/create|delete 한 번에 돌릴 때 스위트(모듈)별 Playwright 타깃으로 펼칩니다.
+ * run.mjs에서 스위트별 log/contrabass/... 폴더와 PW_LOG_FILE을 맞추기 위해 사용합니다.
+ */
+export function expandContrabassRunTargets(
+  rootDir,
+  target,
+) {
+  if (!isContrabassWholeFlowTarget(target)) {
+    return [target.replaceAll('\\', '/')];
+  }
+
+  const flow = target.replaceAll('\\', '/').match(
+    /\/(create|delete)/,
+  )?.[1];
+  const scenarioPath = resolve(
+    rootDir,
+    'product',
+    'contrabass',
+    flow,
+  );
+  let modules = contrabassScenarioDirectories(scenarioPath)
+    .filter(name => containsContrabassSpec(resolve(scenarioPath, name)));
+
+  if (flow === 'delete') {
+    modules = [...modules].reverse();
+  } else {
+    modules = modules.filter(
+      name => !CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.includes(name),
+    );
+  }
+
+  return modules.map(
+    name => `product/contrabass/${flow}/${name}`,
+  );
+}
+
 export function containsContrabassSpec(directory) {
   return readdirSync(directory).some(entry => {
     const path = resolve(directory, entry);

@@ -49,7 +49,7 @@ function assertMigrationInstancesClean(): void {
   const remaining = getIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES);
   if (remaining) {
     throw new Error(
-      `[INT-CON-045] 이전 실행의 마이그레이션 인스턴스가 ids.env에 남아 있습니다: ${remaining}. Nova 삭제 시나리오를 먼저 실행하세요.`,
+      ` >> 이전 실행의 마이그레이션 인스턴스가 ids.env에 남아 있습니다: ${remaining}. Nova 삭제 시나리오를 먼저 실행하세요.`,
     );
   }
 }
@@ -75,7 +75,7 @@ async function createMigrationInstance(
   // 생성 요청이 성공한 이름은 바로 기록해, 다음 생성이 실패해도 삭제 시나리오가 정리할 수 있게 한다.
   names.push(name);
   saveIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES, names.join(','));
-  console.log(`[INT-CON-045] 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
+  console.log(` >> 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
   await waitForInstanceStatus(page, name, /ACTIVE|활성/i);
   return name;
 }
@@ -106,11 +106,11 @@ async function chooseSourceHostExcluding(page: Page, targetHost: string): Promis
     hosts.push({ name, usage: percents.slice(0, 2).reduce((sum, value) => sum + value, 0) });
   }
   if (hosts.length === 0) {
-    throw new Error(`[INT-CON-045] 이동 호스트(${targetHost}) 외에 VM을 만들 ENABLED·UP 호스트가 없습니다.`);
+    throw new Error(` >> 이동 호스트(${targetHost}) 외에 VM을 만들 ENABLED·UP 호스트가 없습니다.`);
   }
 
   const source = [...hosts].sort((a, b) => a.usage - b.usage)[0];
-  console.log(`[INT-CON-045] 출발 호스트 선택: ${source.name} (이동 호스트 ${targetHost} 제외, 후보: ${hosts.map(h => `${h.name} ${h.usage.toFixed(1)}`).join(', ')})`);
+  console.log(` >> 출발 호스트 선택: ${source.name} (이동 호스트 ${targetHost} 제외, 후보: ${hosts.map(h => `${h.name} ${h.usage.toFixed(1)}`).join(', ')})`);
   return source.name;
 }
 
@@ -130,17 +130,17 @@ async function createMigrationInstances(
   const first = await createMigrationInstance(page, names, 1, pinnedSource);
   const sourceHost = await instanceHost(page, first);
   if (pinnedSource && sourceHost !== pinnedSource) {
-    throw new Error(`[INT-CON-045] ${first}이(가) 지정한 호스트(${pinnedSource})가 아닌 ${sourceHost}에 생성되었습니다.`);
+    throw new Error(` >> ${first}이(가) 지정한 호스트(${pinnedSource})가 아닌 ${sourceHost}에 생성되었습니다.`);
   }
-  console.log(`[INT-CON-045] ${first} ACTIVE 확인, 호스트: ${sourceHost}`);
+  console.log(` >> ${first} ACTIVE 확인, 호스트: ${sourceHost}`);
 
   for (let index = 2; index <= MIGRATION_INSTANCE_COUNT; index += 1) {
     const name = await createMigrationInstance(page, names, index, sourceHost);
     const host = await instanceHost(page, name);
     if (host !== sourceHost) {
-      throw new Error(`[INT-CON-045] ${name}이(가) 지정한 호스트(${sourceHost})가 아닌 ${host}에 생성되었습니다.`);
+      throw new Error(` >> ${name}이(가) 지정한 호스트(${sourceHost})가 아닌 ${host}에 생성되었습니다.`);
     }
-    console.log(`[INT-CON-045] ${name} ACTIVE 확인, 호스트: ${host}`);
+    console.log(` >> ${name} ACTIVE 확인, 호스트: ${host}`);
   }
 
   await captureStep(page, testInfo, 'INT-CON-045-instances');
@@ -189,23 +189,23 @@ function chooseTargetHost(candidates: TargetHostCandidate[], sourceHost: string)
   const available = candidates.filter(candidate => candidate.name !== sourceHost);
   const summary = available.map(c => `${c.name}(CPU ${c.cpuPercent}%, MEM ${c.memoryPercent}%)`).join(', ');
   if (available.length === 0) {
-    throw new Error(`[INT-CON-045] ${sourceHost}에서 이동할 수 있는 UP 호스트가 없습니다.`);
+    throw new Error(` >> ${sourceHost}에서 이동할 수 있는 UP 호스트가 없습니다.`);
   }
 
   const configured = configuredTargetHost();
   if (configured) {
     const target = available.find(candidate => candidate.name === configured);
     if (!target) {
-      throw new Error(`[INT-CON-045] 선택한 이동 호스트(${configured})를 이동 호스트 목록에서 찾지 못했습니다. 선택 가능: ${summary}`);
+      throw new Error(` >> 선택한 이동 호스트(${configured})를 이동 호스트 목록에서 찾지 못했습니다. 선택 가능: ${summary}`);
     }
-    console.log(`[INT-CON-045] 지정한 이동 호스트 사용: ${configured} / 후보: ${summary}`);
+    console.log(` >> 지정한 이동 호스트 사용: ${configured} / 후보: ${summary}`);
     return target;
   }
 
   const target = [...available].sort((a, b) => (
     (a.cpuPercent + a.memoryPercent) - (b.cpuPercent + b.memoryPercent)
   ))[0];
-  console.log(`[INT-CON-045] 할당률이 가장 낮은 이동 호스트 자동 선택: ${target.name} / 후보: ${summary}`);
+  console.log(` >> 할당률이 가장 낮은 이동 호스트 자동 선택: ${target.name} / 후보: ${summary}`);
   return target;
 }
 
@@ -235,7 +235,7 @@ async function selectInstances(modal: Locator, instanceNames: readonly string[])
   if (keyword) {
     await search.fill(keyword);
     await search.press('Enter');
-    console.log(`[INT-CON-045] 전체 인스턴스 검색: ${keyword}`);
+    console.log(` >> 전체 인스턴스 검색: ${keyword}`);
   }
 
   for (const name of instanceNames) {
@@ -278,7 +278,7 @@ async function setBlockMigrationForSelection(
     if (enabled) await expect(rowCheckbox).toBeChecked();
     else await expect(rowCheckbox).not.toBeChecked();
   }
-  console.log(`[INT-CON-045] 블록 마이그레이션: ${enabled ? '사용' : '사용 안 함'}`);
+  console.log(` >> 블록 마이그레이션: ${enabled ? '사용' : '사용 안 함'}`);
 }
 
 /**
@@ -309,12 +309,12 @@ async function submitMultiMigration(
   const vmList = (response.request().postDataJSON() as { vmList?: { vmName?: string; isBlockMigration?: boolean }[] } | null)?.vmList ?? [];
   const mismatched = vmList.filter(vm => vm.isBlockMigration !== blockMigration);
   if (vmList.length !== instanceCount || mismatched.length > 0) {
-    throw new Error(`[INT-CON-045] 다중 마이그레이션 요청의 블록 마이그레이션 값이 선택(${blockMigration})과 다릅니다: ${JSON.stringify(vmList)}`);
+    throw new Error(` >> 다중 마이그레이션 요청의 블록 마이그레이션 값이 선택(${blockMigration})과 다릅니다: ${JSON.stringify(vmList)}`);
   }
   await assertContrabassResponse(response, '다중 마이그레이션');
   const result = ((await response.json().catch(() => ({}))) as { data?: Record<string, unknown> }).data ?? {};
   if (Number(result.successCount) !== instanceCount || Number(result.failedCount ?? 0) !== 0) {
-    throw new Error(`[INT-CON-045] 다중 마이그레이션 요청 결과가 성공이 아닙니다: ${JSON.stringify(result)}`);
+    throw new Error(` >> 다중 마이그레이션 요청 결과가 성공이 아닙니다: ${JSON.stringify(result)}`);
   }
 }
 
@@ -344,7 +344,7 @@ async function migrateInstances(
   await captureStep(page, testInfo, 'INT-CON-045-multi-migration');
 
   await submitMultiMigration(page, modal, instanceNames.length, blockMigration);
-  console.log(`[INT-CON-045] 다중 마이그레이션 요청 완료: ${sourceHost} → ${target.name} (${instanceNames.join(', ')})`);
+  console.log(` >> 다중 마이그레이션 요청 완료: ${sourceHost} → ${target.name} (${instanceNames.join(', ')})`);
   return target.name;
 }
 
@@ -356,12 +356,18 @@ async function waitForInstancesOnHost(
   sourceHost: string,
   targetHost: string,
 ): Promise<void> {
+  const maxMinutes = Math.round(MIGRATION_TIMEOUT_MS / 60_000);
+  console.log(
+    ` >> Nova 마이그레이션 완료 대기: 컴퓨트 > 인스턴스 목록에서 `
+    + `${instanceNames.join(', ')}의 호스트가 ${sourceHost} → ${targetHost}로 바뀌고 `
+    + `ACTIVE·RUNNING이 될 때까지 확인합니다 (VM당 최대 ${maxMinutes}분, 30초마다 새로고침).`,
+  );
   for (const name of instanceNames) {
     const { host } = await waitForInstanceHostChange(page, name, sourceHost, MIGRATION_TIMEOUT_MS);
     if (host !== targetHost) {
-      throw new Error(`[INT-CON-045] ${name}이(가) 선택한 호스트(${targetHost})가 아닌 ${host}로 이동했습니다.`);
+      throw new Error(` >> ${name}이(가) 선택한 호스트(${targetHost})가 아닌 ${host}로 이동했습니다.`);
     }
-    console.log(`[INT-CON-045] ${name} 호스트 변경 확인: ${sourceHost} → ${host}`);
+    console.log(` >> ${name} 호스트 변경 확인: ${sourceHost} → ${host}`);
   }
   await captureStep(page, testInfo, 'INT-CON-045-instances-migrated');
 }
@@ -399,7 +405,7 @@ async function verifyMigrationHistory(
     intervals: [5_000, 10_000],
     message: `${targetHost} 마이그레이션 이력에서 ${sourceHost} > ${targetHost} 완료 이력을 찾지 못했습니다.`,
   }).toBe('OK');
-  console.log(`[INT-CON-045] ${targetHost} 마이그레이션 이력 확인 완료`);
+  console.log(` >> ${targetHost} 마이그레이션 이력 확인 완료`);
   await captureStep(page, testInfo, 'INT-CON-045-migration-history');
 }
 

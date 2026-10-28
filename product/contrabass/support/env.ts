@@ -1,15 +1,42 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const getTimestampString = () => {
-  const d = new Date();
-  const yy = String(d.getFullYear()).slice(-2);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${yy}${mm}${dd}${hh}${min}`;
-};
+const pad2 = (value: number) => String(value).padStart(2, '0');
+
+/** YYMMDDHHMMSS — 리포트 RUN_STAMP와 동일 형식 */
+export function formatResourceRunStamp(date = new Date()): string {
+  const d = date;
+  return [
+    String(d.getFullYear()).slice(-2),
+    pad2(d.getMonth() + 1),
+    pad2(d.getDate()),
+    pad2(d.getHours()),
+    pad2(d.getMinutes()),
+    pad2(d.getSeconds()),
+  ].join('');
+}
+
+/** @deprecated generateResourceName은 resourceNameTimestampSuffix를 사용합니다 */
+export const getTimestampString = () => formatResourceRunStamp().slice(0, 10);
+
+let resourceNameStamp: string | undefined;
+
+/**
+ * 한 번의 Playwright 실행(또는 run.mjs 시나리오) 안에서 자원 이름 접미사를 고정합니다.
+ * RUN_STAMP(ensureRunStamp / run.mjs)가 있으면 그 값을 쓰고, 없으면 최초 1회만 현재 시각을 고정합니다.
+ */
+export function resourceNameTimestampSuffix(): string {
+  if (resourceNameStamp) return resourceNameStamp;
+
+  const fromEnv = process.env.RUN_STAMP?.trim();
+  if (fromEnv && /^\d{10,12}$/.test(fromEnv)) {
+    resourceNameStamp = fromEnv;
+    return resourceNameStamp;
+  }
+
+  resourceNameStamp = formatResourceRunStamp();
+  return resourceNameStamp;
+}
 
 // 필수 환경 변수가 지정되지 않았을 경우 명시적 오류 발생
 const getRequiredEnv = (key: string): string => {
@@ -39,10 +66,10 @@ export const TEST_ENV = {
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
 
-/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMM) */
+/** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMMSS, 실행 시작 시각 고정) */
 export function generateResourceName(type: string): string {
   const prefix = TEST_ENV.resourcePrefix.endsWith('-') ? TEST_ENV.resourcePrefix : `${TEST_ENV.resourcePrefix}-`;
-  return `${prefix}${type}-${getTimestampString()}`;
+  return `${prefix}${type}-${resourceNameTimestampSuffix()}`;
 }
 
 /** 사전조건 시나리오가 생성·재사용하는 ids.env 변수명 */

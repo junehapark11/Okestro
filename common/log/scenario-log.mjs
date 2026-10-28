@@ -586,6 +586,37 @@ export function resolveViolaLogContext(
   };
 }
 
+/*
+ * product/contrabass/create/02_nova/... → log/contrabass/create/02_nova
+ * product/contrabass/create 만 있으면 log/contrabass/create
+ */
+export function contrabassLogDirForContrabassPath(
+  pathLike = '',
+) {
+  const normalized = pathLike.replaceAll(
+    '\\',
+    '/',
+  );
+  const withSuite = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/([^/?#]+)/,
+  );
+
+  if (withSuite) {
+    const [, flow, suite] = withSuite;
+    return `log/contrabass/${flow}/${suite}`;
+  }
+
+  const flowOnly = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/?$/,
+  );
+
+  if (flowOnly) {
+    return `log/contrabass/${flowOnly[1]}`;
+  }
+
+  return undefined;
+}
+
 export function contrabassLogContextFromTestFile(
   testFile,
 ) {
@@ -601,11 +632,18 @@ export function contrabassLogContextFromTestFile(
     return undefined;
   }
 
-  const flow = flowMatch[1];
+  const logDir = contrabassLogDirForContrabassPath(normalized)
+    ?? `log/contrabass/${flowMatch[1]}`;
+  const suiteFromLogDir = logDir.replaceAll(
+    '\\',
+    '/',
+  ).match(
+    /\/contrabass\/(?:create|delete)\/([^/]+)$/,
+  )?.[1];
 
   return {
-    logDir: `log/contrabass/${flow}`,
-    scenario: contrabassSpecLabel(testFile),
+    logDir,
+    scenario: suiteFromLogDir ?? contrabassSpecLabel(testFile),
   };
 }
 
@@ -618,17 +656,26 @@ export function resolveContrabassLogContext(
     /product\/contrabass\/(create|delete)/,
   );
   const flow = flowMatch?.[1] ?? 'create';
+  const normalizedTarget = target.replaceAll(
+    '\\',
+    '/',
+  );
+  const logDir = contrabassLogDirForContrabassPath(normalizedTarget)
+    ?? contrabassLogDirForContrabassPath(
+      resolve(rootDir, target).replaceAll('\\', '/'),
+    )
+    ?? `log/contrabass/${flow}`;
 
   if (scenarioLabel) {
     return {
-      logDir: `log/contrabass/${flow}`,
+      logDir,
       scenario: scenarioLabel,
     };
   }
 
   if (target.endsWith('.spec.ts')) {
     return {
-      logDir: `log/contrabass/${flow}`,
+      logDir,
       scenario: contrabassSpecLabel(
         resolve(rootDir, target),
       ),
@@ -642,7 +689,7 @@ export function resolveContrabassLogContext(
 
   if (!rest) {
     return {
-      logDir: `log/contrabass/${flow}`,
+      logDir,
       scenario: flow === 'create'
         ? '전체 생성'
         : '전체 삭제',
@@ -650,7 +697,7 @@ export function resolveContrabassLogContext(
   }
 
   return {
-    logDir: `log/contrabass/${flow}`,
+    logDir,
     scenario: rest.split('/')[0],
   };
 }

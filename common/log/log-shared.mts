@@ -187,6 +187,33 @@ export function violaScenarioFromTestFile(
   return match?.[1];
 }
 
+function contrabassLogDirFromPath(
+  pathLike: string,
+): string | undefined {
+  const normalized = pathLike.replaceAll(
+    '\\',
+    '/',
+  );
+  const withSuite = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/([^/?#]+)/,
+  );
+
+  if (withSuite) {
+    const [, flow, suite] = withSuite;
+    return `log/contrabass/${flow}/${suite}`;
+  }
+
+  const flowOnly = normalized.match(
+    /(?:^|\/)product\/contrabass\/(create|delete)\/?$/,
+  );
+
+  if (flowOnly) {
+    return `log/contrabass/${flowOnly[1]}`;
+  }
+
+  return undefined;
+}
+
 function contrabassSpecLabelFromFile(
   testFile: string,
 ) {
@@ -220,10 +247,18 @@ export function contrabassLogContextFromTestFile(
     return undefined;
   }
 
-  const flow = flowMatch[1];
+  const logDir = contrabassLogDirFromPath(normalized)
+    ?? `log/contrabass/${flowMatch[1]}`;
+
+  const suiteFromLogDir = logDir.replaceAll(
+    '\\',
+    '/',
+  ).match(
+    /\/contrabass\/(?:create|delete)\/([^/]+)$/,
+  )?.[1];
 
   return {
-    logDir: `log/contrabass/${flow}`,
-    scenario: contrabassSpecLabelFromFile(testFile),
+    logDir,
+    scenario: suiteFromLogDir ?? contrabassSpecLabelFromFile(testFile),
   };
 }

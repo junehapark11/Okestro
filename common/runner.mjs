@@ -5,6 +5,19 @@ import {
   resolve,
 } from 'node:path';
 
+function runStampFromDate(date) {
+  const pad = value => String(value).padStart(2, '0');
+
+  return [
+    String(date.getFullYear()).slice(-2),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join('');
+}
+
 export function createRunner({
   rootDir,
   envPath,
@@ -24,6 +37,12 @@ export function createRunner({
         ...(options.args ?? []),
       ];
 
+      const runStartedAt = options.runStartedAt;
+      const runStamp = process.env.RUN_STAMP?.trim()
+        || (runStartedAt
+          ? runStampFromDate(new Date(runStartedAt))
+          : '');
+
       const testProcess = spawn(
         process.execPath,
         args,
@@ -36,9 +55,10 @@ export function createRunner({
             PW_SKIP_GLOBAL_AUTH: '',
             PW_AUTH_PRODUCT: options.authProduct ?? '',
             PW_LOG_FILE: logSession?.filePath ?? '',
-            PW_RUN_STARTED_AT: options.runStartedAt
-              ? String(options.runStartedAt)
+            PW_RUN_STARTED_AT: runStartedAt
+              ? String(runStartedAt)
               : '',
+            ...(runStamp ? { RUN_STAMP: runStamp } : {}),
             PW_CONTRABASS_MERGE_TARGET: options.mergeTarget ?? '',
           },
           stdio: logSession
