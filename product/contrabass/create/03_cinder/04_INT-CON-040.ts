@@ -12,7 +12,6 @@ import { getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, TEST_ENV 
 import { ContrabassResponseError } from '../../ui/screen';
 import {
   loginGuestConsole,
-  loginGuestConsoleIfPrompted,
   openInstanceWebConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
@@ -57,35 +56,18 @@ async function runGuestConsoleStep(
   instanceName: string,
   stepName: string,
   options: {
-    login: boolean;
-    waitForGuestPrompt: boolean;
     prepare?: (consolePage: Page) => Promise<void>;
     commands?: readonly string[];
   },
 ): Promise<void> {
-  if (options.login && (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword)) {
+  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
     throw new Error('INT-CON-040 웹콘솔 확인에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
-  const consolePage = await openInstanceWebConsole(
-    page,
-    context,
-    instanceName,
-    undefined,
-    options.waitForGuestPrompt,
-  );
+  const consolePage = await openInstanceWebConsole(page, context, instanceName);
   try {
-    if (options.login) {
-      await loginGuestConsole(consolePage, TEST_ENV.guestUsername!, TEST_ENV.guestPassword!, {
-        waitForPrompts: true,
-      });
-    } else {
-      await loginGuestConsoleIfPrompted(
-        consolePage,
-        TEST_ENV.guestUsername,
-        TEST_ENV.guestPassword,
-        { waitForPrompts: true },
-      );
-    }
+    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+      waitForPrompts: true,
+    });
     if (options.prepare) await options.prepare(consolePage);
     if (options.commands?.length) {
       await runGuestConsoleCommands(consolePage, options.commands);
@@ -153,8 +135,6 @@ export async function restoreInstanceFromRootSnapshot(
       sourceInstanceName,
       'INT-CON-040-01-write',
       {
-        login: createdHere,
-        waitForGuestPrompt: createdHere,
         prepare: writeTestFileOnGuest,
       },
     );
@@ -183,8 +163,6 @@ export async function restoreInstanceFromRootSnapshot(
       restoredInstanceName,
       'INT-CON-040-02-read',
       {
-        login: true,
-        waitForGuestPrompt: true,
         commands: ['cat /mnt/mydata/test.txt'],
       },
     );

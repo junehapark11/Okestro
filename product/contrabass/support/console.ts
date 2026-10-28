@@ -1,5 +1,6 @@
 import {
   expect,
+  test,
   type BrowserContext,
   type Locator,
   type Page,
@@ -124,6 +125,8 @@ async function waitForGuestPromptReady(consolePage: Page, timeoutMs: number): Pr
     }
     await consolePage.waitForTimeout(1_000);
   }
+  const lastText = await readGuestConsoleText(consolePage).catch(() => '');
+  await attachConsoleEvidence(consolePage, 'guest-console-prompt-missing', lastText);
   throw new Error(
     `게스트 콘솔 프롬프트가 ${Math.round(timeoutMs / 1000)}초 안에 나타나지 않았습니다. 마지막 상태: ${state}`,
   );
@@ -213,12 +216,26 @@ function consoleLines(text: string): string[] {
   return text.split('\n').map(line => line.trim()).filter(Boolean);
 }
 
+function looksLikeLoginPrompt(line: string): boolean {
+  return /login\s*:/i.test(line);
+}
+
+function looksLikePasswordPrompt(line: string): boolean {
+  return /password\s*:/i.test(line);
+}
+
+/** noVNC OCR이 @를 빼먹거나 #/$만 남는 경우도 셸로 본다. */
+function looksLikeShellPrompt(line: string): boolean {
+  if (looksLikeLoginPrompt(line) || looksLikePasswordPrompt(line)) return false;
+  if (/[@＠]/.test(line)) return true;
+  return /^\s*(?:\[[^\]]+\]\s*)?(?:root|ubuntu|centos|cloud-user|admin)?(?::[~\w./-]*)?\s*[#\$]\s*$/i.test(line);
+}
+
 function guestConsoleState(text: string): 'shell' | 'login' | 'password' | 'unknown' {
-  const last = consoleLines(text).at(-1) ?? '';
-  if (/password\s*:/i.test(last)) return 'password';
-  if (/login\s*:/i.test(last)) return 'login';
-  // OCR이 root를 ront처럼 읽어도 프롬프트의 @는 남는다. Password: 에는 @가 없다.
-  if (last.includes('@')) return 'shell';
+  const lines = consoleLines(text).slice(-3);
+  if (lines.some(looksLikePasswordPrompt)) return 'password';
+  if (lines.some(looksLikeLoginPrompt)) return 'login';
+  if (lines.some(looksLikeShellPrompt)) return 'shell';
   return 'unknown';
 }
 
@@ -345,17 +362,29 @@ function consoleExpectation(command: string): RegExp | undefined {
   return undefined;
 }
 
-function idleShellPrompt(line: string): boolean {
-  return /@\S.*[#\$]\s*$/.test(line);
+function chainSuccessMarker(line: string): boolean {
+  if (/echo|&&/.test(line)) return false;
+  return /c[^a-z]*i[^a-z]*n[^a-z]*d[^a-z]*e[^a-z]*r[^a-z]*[o0][^a-z]*k/i.test(line);
 }
 
 function chainMarkerPrinted(lines: string[]): boolean {
-  for (let index = lines.length - 1; index >= 1; index -= 1) {
-    if (!idleShellPrompt(lines[index] ?? '')) continue;
-    const previous = lines[index - 1] ?? '';
-    return /CINDER[_ ]?OK/i.test(previous) && !/echo|&&/.test(previous);
+  return lines.some(chainSuccessMarker);
+}
+
+async function attachConsoleEvidence(
+  consolePage: Page,
+  label: string,
+  ocrText: string,
+): Promise<void> {
+  try {
+    const info = test.info();
+    const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
+    const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
+    await info.attach(`${label}.png`, { body: image, contentType: 'image/png' });
+    await info.attach(`${label}-ocr.txt`, { body: ocrText.slice(0, 4_000), contentType: 'text/plain' });
+  } catch {
+    // 테스트 밖이거나 첨부가 실패해도 본 에러를 가리지 않는다.
   }
-  return false;
 }
 
 async function assertGuestConsoleResult(
@@ -369,18 +398,22 @@ async function assertGuestConsoleResult(
   let sawCommand = !options.requireIdleShell;
   let recent = '';
   while (Date.now() < deadline) {
-    const lines = consoleLines(await readGuestConsoleText(consolePage));
+    const text = await readGuestConsoleText(consolePage);
+    const lines = consoleLines(text);
     recent = lines.slice(-12).join('\n');
     if (CONSOLE_FAILURE.test(recent)) {
+      await attachConsoleEvidence(consolePage, 'guest-console-command-failed', recent);
       throw new Error(`게스트 콘솔 명령 "${command}"이 실패했습니다.\n${recent}`);
     }
+    // chained 명령은 && echo CINDER_OK 출력이 성공이다. @ 프롬프트 OCR에 묶지 않는다.
+    if (options.requireIdleShell && chainMarkerPrinted(lines)) return;
     if (recent.includes(commandMarker) || (expected?.test(recent) ?? false)) sawCommand = true;
-    const idle = !options.requireIdleShell || idleShellPrompt(lines.at(-1) ?? '');
-    const chainFinished = !options.requireIdleShell || chainMarkerPrinted(lines);
-    if (sawCommand && idle && chainFinished && (!expected || expected.test(recent))) return;
+    const idle = !options.requireIdleShell || looksLikeShellPrompt(lines.at(-1) ?? '');
+    if (sawCommand && idle && (!expected || expected.test(recent))) return;
     await consolePage.waitForTimeout(1_000);
   }
   if (expected || options.requireIdleShell) {
+    await attachConsoleEvidence(consolePage, 'guest-console-command-unconfirmed', recent);
     throw new Error(`게스트 콘솔 명령 "${command}" 결과를 화면에서 확인하지 못했습니다.\n${recent}`);
   }
 }
@@ -423,15 +456,18 @@ async function waitForGuestLoginState(
 ): Promise<'login' | 'password' | 'shell'> {
   const deadline = Date.now() + timeoutMs;
   let state: 'login' | 'password' | 'shell' | 'unknown' = 'unknown';
+  let lastText = '';
   while (Date.now() < deadline) {
-    const text = await readGuestConsoleText(consolePage);
-    if (CONSOLE_FAILURE.test(text)) {
-      throw new Error(`게스트 콘솔 로그인이 실패했습니다.\n${consoleLines(text).slice(-8).join('\n')}`);
+    lastText = await readGuestConsoleText(consolePage);
+    if (CONSOLE_FAILURE.test(lastText)) {
+      await attachConsoleEvidence(consolePage, 'guest-console-login-failed', lastText);
+      throw new Error(`게스트 콘솔 로그인이 실패했습니다.\n${consoleLines(lastText).slice(-8).join('\n')}`);
     }
-    state = guestConsoleState(text);
+    state = guestConsoleState(lastText);
     if (state !== 'unknown' && accepted.includes(state)) return state;
     await consolePage.waitForTimeout(1_000);
   }
+  await attachConsoleEvidence(consolePage, 'guest-console-state-timeout', lastText);
   throw new Error(
     `게스트 콘솔이 ${accepted.join(' 또는 ')} 상태가 ${Math.round(timeoutMs / 1000)}초 안에 되지 않았습니다. 마지막 상태: ${state}`,
   );

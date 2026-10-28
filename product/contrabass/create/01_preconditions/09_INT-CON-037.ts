@@ -14,7 +14,8 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
-import { findTableRow, openRowAction, waitForListRowStatus } from '../../ui/table';
+import { findTableRow, openRowAction } from '../../ui/table';
+import { CinderPage } from '../../support/cinder';
 import {
   clickListCreate,
   fillPlaceholder,
@@ -165,11 +166,10 @@ export async function createVolumeGroupResources(
   detail({ name: targetVgName, type: targetVgtName, volumeType: volumeTypeName });
   });
   await step(4, 4, '볼륨 그룹 AVAILABLE 확인', async () => {
-  await waitForListRowStatus(
-    page,
-    targetVgName,
-    /AVAILABLE|사용 가능|사용가능/i,
-  );
+  await new CinderPage(page).waitUntilVolumeGroupAvailable(targetVgName);
+  await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroup, targetProject, true);
+  const row = await findTableRow(page, targetVgName);
+  await expect(row).toContainText(/AVAILABLE|사용 가능|사용가능/i);
   await captureStep(page, testInfo, 'INT-CON-037-success');
   });
 }

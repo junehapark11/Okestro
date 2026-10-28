@@ -49,7 +49,7 @@ npm run test:contrabass:cinder:delete
 
 원본 TC ID는 그대로 보존합니다. 파일 이름과 보고서 ID는 `INT-CON-...`를 사용합니다. Cinder 전용 볼륨 타입·QoS는 041에서 생성하며, 볼륨 그룹은 `01_preconditions`의 037을 사용합니다.
 
-삭제 순서는 생성의 역순입니다: 059 → 058 → 041 → 040 → 039 → 038 → 017. 복원 인스턴스·볼륨, 스냅샷, 원본 자원을 의존 순서대로 정리하고, QoS·Cinder 볼륨 타입은 041 삭제에서 분리·삭제합니다. 사전조건 자원은 해당 삭제 시나리오가 정리합니다.
+삭제는 Nova와 같이 `01_DELETE_CINDER.spec.ts` 하나에서 INT-CON-057로 실행합니다. 순서는 생성의 역순입니다: 059 → 058 → 041 → 040 → 039 → 038 → 017. 복원 인스턴스·볼륨, 스냅샷, 원본 자원을 의존 순서대로 정리하고, QoS·Cinder 볼륨 타입은 041 자원을 지운 뒤 분리·삭제합니다. 사전조건 자원은 해당 삭제 시나리오가 정리합니다. Swift 삭제도 `01_DELETE_SWIFT.spec.ts` 하나에서 INT-CON-057로 043 다음 044를 정리합니다.
 
 ## 설정·재실행·증적
 
@@ -78,7 +78,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 
 - `support/cinder.ts`: 원본 Page Object의 Cinder 화면 동작을 현재 프로젝트의 목록·검색·상태 대기·생성 유틸과 조합합니다. 인스턴스 생성 단계와 볼륨 생성 폼을 재사용합니다. 확장·포트 지정·설정 드라이브 locator는 원본 Page Object 및 locator dictionary를 기준으로 옮겼습니다.
 - `support/cinder-data.ts`: 사전조건 조회, 설정 검증, 고유 자원명 생성·기록, 덮어쓰기 방지 및 삭제 의존성 처리를 제공합니다.
-- `delete/03_cinder/cleanup.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 삭제합니다.
+- `delete/03_cinder/01_DELETE_CINDER.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 한 시나리오에서 삭제합니다.
 - `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.
 - `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.

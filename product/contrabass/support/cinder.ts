@@ -1,4 +1,3 @@
-
 import {
   expect,
   type Locator,
@@ -58,6 +57,7 @@ const RESOURCE_STATUS_TIMEOUT_MS = 10 * 60_000;
 const CREATE_STEP_TIMEOUT_MS = 60_000;
 const SERVER_LIST_API = '/v1/contrabass/admin/compute/servers';
 const VOLUME_LIST_API = '/v1/contrabass/admin/block-storage/volumes';
+const VOLUME_GROUP_LIST_API = '/v1/contrabass/admin/block-storage/volume-groups';
 const SNAPSHOT_LIST_API = '/v1/contrabass/admin/block-storage/volumes/snapshots';
 const LIST_API_HEADER_NAMES = [
   'accept',
@@ -157,6 +157,68 @@ export class CinderPage {
       `[Cinder 사전조건] 이미지 "${imageName}"가 ACTIVE여야 합니다. 검증 환경에서 고른 이미지를 확인하세요.`,
     ).toBe('ACTIVE');
     confirmedPrerequisiteImages.add(key);
+  }
+
+  /**
+   * 목록 화면 새로고침 없이 볼륨 그룹 목록 API만 폴링한다.
+   * 헤더는 목록 재진입(goto) 또는 쿠키로 받고, AVAILABLE 확인 후 호출측에서 메뉴 재진입한다.
+   */
+  async waitUntilVolumeGroupAvailable(name: string): Promise<void> {
+    let headers = await this.captureVolumeGroupListHeaders();
+    let terminalStatus = '';
+    await expect.poll(async () => {
+      await this.extendSessionIfPrompted();
+      const fetched = await this.fetchNamedRecordsFresh(
+        VOLUME_GROUP_LIST_API,
+        headers,
+        () => this.captureVolumeGroupListHeaders(),
+      );
+      headers = fetched.headers;
+      const { records } = fetched;
+      const record = records.find(item => item.name === name);
+      if (!record) return false;
+      const status = String(record.status ?? '').toLowerCase();
+      if (/error|failed/.test(status)) {
+        terminalStatus = status;
+        return true;
+      }
+      return status === 'available';
+    }, {
+      message: `${name} AVAILABLE 상태여야 합니다.`,
+      timeout: RESOURCE_STATUS_TIMEOUT_MS,
+      intervals: [2_000, 5_000, 10_000],
+    }).toBe(true);
+    if (terminalStatus) {
+      throw new Error(`${name} AVAILABLE 상태여야 합니다. 실패: ${terminalStatus}`);
+    }
+  }
+
+  private async captureVolumeGroupListHeaders(): Promise<Record<string, string>> {
+    const requestPromise = this.page.waitForRequest(request => {
+      try {
+        const pathname = new URL(request.url()).pathname;
+        return request.method() === 'GET' && /\/block-storage\/volume-groups\/?$/.test(pathname);
+      } catch {
+        return false;
+      }
+    }, { timeout: 60_000 }).catch(() => undefined);
+    await openContrabassList(this.page, CINDER_PATHS.volumeGroup);
+    const request = await requestPromise;
+    const headers: Record<string, string> = {};
+    if (request) {
+      const source = request.headers();
+      for (const name of LIST_API_HEADER_NAMES) {
+        if (source[name]) headers[name] = source[name];
+      }
+    }
+    if (!headers.authorization) {
+      const authorization = await this.authorizationFromCookie();
+      if (authorization) headers.authorization = authorization;
+    }
+    if (!headers.authorization) {
+      throw new Error(`${VOLUME_GROUP_LIST_API} 상태 확인에 필요한 인증 헤더를 확인하지 못했습니다.`);
+    }
+    return headers;
   }
 
   async expectPrerequisiteVolumeGroupAvailable(name: string): Promise<void> {
@@ -762,9 +824,49 @@ export class CinderPage {
       if (source[name]) headers[name] = source[name];
     }
     if (!headers.authorization) {
+      const authorization = await this.authorizationFromCookie();
+      if (authorization) headers.authorization = authorization;
+    }
+    if (!headers.authorization) {
       throw new Error(`${apiPath} 상태 확인에 필요한 인증 헤더를 확인하지 못했습니다.`);
     }
     return headers;
+  }
+
+  private async authorizationFromCookie(): Promise<string | undefined> {
+    const accessToken = (await this.page.context().cookies()).find(cookie => (
+      cookie.name === 'accessToken'
+    ))?.value;
+    return accessToken ? `Bearer ${accessToken}` : undefined;
+  }
+
+  private async currentListHeaders(
+    base: Record<string, string>,
+  ): Promise<Record<string, string>> {
+    const headers = { ...base };
+    const authorization = await this.authorizationFromCookie();
+    if (authorization) headers.authorization = authorization;
+    return headers;
+  }
+
+  private isListAuthError(error: unknown): boolean {
+    return error instanceof ContrabassResponseError
+      && (error.status === 401 || error.status === 403);
+  }
+
+  private async fetchNamedRecordsFresh(
+    apiPath: string,
+    headers: Record<string, string>,
+    recapture: () => Promise<Record<string, string>>,
+  ): Promise<{ records: Record<string, unknown>[]; headers: Record<string, string> }> {
+    const next = await this.currentListHeaders(headers);
+    try {
+      return { records: await this.fetchNamedRecords(apiPath, next), headers: next };
+    } catch (error) {
+      if (!this.isListAuthError(error)) throw error;
+      const refreshed = await recapture();
+      return { records: await this.fetchNamedRecords(apiPath, refreshed), headers: refreshed };
+    }
   }
 
   private async fetchNamedRecords(
@@ -805,12 +907,18 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    const headers = await this.captureListHeaders(uiPath, apiPath);
+    let headers = await this.captureListHeaders(uiPath, apiPath);
     const pending = new Set(names);
     let failure = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const records = await this.fetchNamedRecords(apiPath, headers);
+      const fetched = await this.fetchNamedRecordsFresh(
+        apiPath,
+        headers,
+        () => this.captureListHeaders(uiPath, apiPath),
+      );
+      headers = fetched.headers;
+      const { records } = fetched;
       for (const name of [...pending]) {
         const record = records.find(item => item.name === name);
         if (!record) continue;
@@ -839,11 +947,17 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    const headers = await this.captureListHeaders(uiPath, apiPath);
+    let headers = await this.captureListHeaders(uiPath, apiPath);
     let terminalStatus = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const records = await this.fetchNamedRecords(apiPath, headers);
+      const fetched = await this.fetchNamedRecordsFresh(
+        apiPath,
+        headers,
+        () => this.captureListHeaders(uiPath, apiPath),
+      );
+      headers = fetched.headers;
+      const { records } = fetched;
       const record = records.find(item => item.name === name);
       if (!record) return false;
       const status = String(record.status ?? '');

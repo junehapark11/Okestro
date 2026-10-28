@@ -1,11 +1,12 @@
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
+import { expect, type Locator, type Page } from '@playwright/test';
+
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
 import { clickListRefresh } from '../../ui/menu';
 import { openRowAction, optionalRow } from '../../ui/table';
+import { clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
 import {
   deleteListResource,
   waitForClickedDelete,
@@ -146,19 +147,38 @@ async function deleteTrackedVolume(page: Page, key: string): Promise<void> {
   removeIdsEnv(key);
 }
 
-/** Swift 백업 삭제 대상. resources는 배열 순서대로 삭제한다. */
-export type SwiftBackupCleanup = {
-  tcId: string;
+type SwiftBackupCleanup = {
   volumeKey: string;
   scheduleKey: string;
   resources: readonly [label: string, kind: 'instance' | 'volume', key: string][];
   maxBackups?: number;
 };
 
-/** 백업 스케줄 → 볼륨 백업 → 인스턴스 → 볼륨 순으로 정리한다. 실패한 자원은 ids.env에 남긴다. */
-export async function deleteSwiftBackupResources(
+const SWIFT_CLEANUPS: SwiftBackupCleanup[] = [
+  {
+    volumeKey: IDS_KEYS.SWIFT_VOLUME_NAME,
+    scheduleKey: IDS_KEYS.SWIFT_BACKUP_SCHEDULE_NAME,
+    resources: [
+      ['복원 인스턴스', 'instance', IDS_KEYS.SWIFT_RESTORE_INSTANCE_NAME],
+      ['원본 인스턴스', 'instance', IDS_KEYS.SWIFT_INSTANCE_NAME],
+      ['복원 볼륨', 'volume', IDS_KEYS.SWIFT_RESTORED_VOLUME_NAME],
+      ['연결 볼륨', 'volume', IDS_KEYS.SWIFT_VOLUME_NAME],
+    ],
+  },
+  {
+    volumeKey: IDS_KEYS.SWIFT_INCR_VOLUME_NAME,
+    scheduleKey: IDS_KEYS.SWIFT_INCR_BACKUP_SCHEDULE_NAME,
+    resources: [
+      ['원본 인스턴스', 'instance', IDS_KEYS.SWIFT_INCR_INSTANCE_NAME],
+      ['복원 볼륨', 'volume', IDS_KEYS.SWIFT_INCR_RESTORED_VOLUME_NAME],
+      ['연결 볼륨', 'volume', IDS_KEYS.SWIFT_INCR_VOLUME_NAME],
+    ],
+    maxBackups: 10,
+  },
+];
+
+async function deleteSwiftBackupResources(
   page: Page,
-  testInfo: TestInfo,
   cleanup: SwiftBackupCleanup,
 ): Promise<void> {
   const volumeName = getIdsEnv(cleanup.volumeKey);
@@ -199,21 +219,30 @@ export async function deleteSwiftBackupResources(
   if (failures.length > 0) {
     throw deleteFailuresError(failures);
   }
-  await captureStep(page, testInfo, `${cleanup.tcId}-delete-success`);
 }
 
-export async function deleteSwiftVolumeBackupResources(page: Page, testInfo: TestInfo): Promise<void> {
-  await deleteSwiftBackupResources(page, testInfo, {
-    tcId: 'INT-CON-043',
-    volumeKey: IDS_KEYS.SWIFT_VOLUME_NAME,
-    scheduleKey: IDS_KEYS.SWIFT_BACKUP_SCHEDULE_NAME,
-    // 복원 볼륨이 원본 인스턴스에 연결되므로 인스턴스를 먼저 지워 연결을 해제한다.
-    // 복원 인스턴스는 이전 방식(새 인스턴스 확인)으로 남은 자원 정리용이다.
-    resources: [
-      ['복원 인스턴스', 'instance', IDS_KEYS.SWIFT_RESTORE_INSTANCE_NAME],
-      ['원본 인스턴스', 'instance', IDS_KEYS.SWIFT_INSTANCE_NAME],
-      ['복원 볼륨', 'volume', IDS_KEYS.SWIFT_RESTORED_VOLUME_NAME],
-      ['연결 볼륨', 'volume', IDS_KEYS.SWIFT_VOLUME_NAME],
-    ],
-  });
+export async function deleteSwiftResources(page: Page): Promise<void> {
+  const hasResource = SWIFT_CLEANUPS.some(cleanup => (
+    getIdsEnv(cleanup.volumeKey)
+    || getIdsEnv(cleanup.scheduleKey)
+    || cleanup.resources.some(([, , key]) => getIdsEnv(key))
+  ));
+  if (!hasResource) {
+    throw new Error('삭제할 Swift 자원 이름이 ids.env에 없습니다. Swift 생성 시나리오를 먼저 실행하세요.');
+  }
+
+  const failures: DeleteFailure[] = [];
+  for (const cleanup of SWIFT_CLEANUPS) {
+    try {
+      await deleteSwiftBackupResources(page, cleanup);
+    } catch (error) {
+      failures.push({
+        name: getIdsEnv(cleanup.volumeKey) ?? cleanup.volumeKey,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  if (failures.length > 0) {
+    throw deleteFailuresError(failures);
+  }
 }
