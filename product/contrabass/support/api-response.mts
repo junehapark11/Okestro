@@ -1,7 +1,7 @@
 import type {
   APIRequestContext,
   Page,
-} from '@playwright/test';
+} from 'playwright-core';
 
 const PAGE_SIZE = 2_000;
 
@@ -34,15 +34,36 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function isDefined<T>(value: T | undefined): value is T {
+  return value !== undefined;
+}
+
+function activeJsonRecord(item: unknown): JsonRecord | undefined {
+  const record = asRecord(item);
+  if (!record || record.deleted === true) return undefined;
+  return record;
+}
+
+function jsonRecords(items: unknown[]): JsonRecord[] {
+  return items.flatMap(item => {
+    const record = asRecord(item);
+    return record ? [record] : [];
+  });
+}
+
+function stringArray(value: unknown): string[] {
+  return asArray(value).flatMap(item => (typeof item === 'string' ? [item] : []));
+}
+
 function firstNonEmptyString(...values: unknown[]): string | undefined {
   return values.find((value): value is string => (
     typeof value === 'string' && value.trim() !== ''
   ));
 }
 
-function uniqueResources(
-  resources: ContrabassResourceOption[],
-): ContrabassResourceOption[] {
+function uniqueResources<T extends ContrabassResourceOption>(
+  resources: T[],
+): T[] {
   const seen = new Set<string>();
 
   return resources.filter(resource => {
@@ -93,7 +114,7 @@ export function parseProviders(payload: unknown): ContrabassResourceOption[] {
         ['id', 'providerId', 'uuid'],
         ['name', 'providerName', 'title'],
       ))
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .filter(isDefined),
   );
 }
 
@@ -134,7 +155,7 @@ export function parseProjects(
         ['id', 'projectId', 'uuid'],
         ['name', 'projectName', 'title'],
       ))
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .filter(isDefined),
   );
 }
 
@@ -157,7 +178,7 @@ export function parseImages(payload: unknown): ContrabassResourceOption[] {
         ['id', 'uuid', 'imageId', 'image_id'],
         ['name', 'displayName', 'imageName'],
       ))
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .filter(isDefined),
   );
 }
 
@@ -206,7 +227,7 @@ export function parseVolumeTypes(payload: unknown): ContrabassResourceOption[] {
           ) ?? id,
         };
       })
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .filter(isDefined),
   ).sort((left, right) => {
     const normalizeName = (name: string) => (
       name.replaceAll('*', '').replaceAll('_', '').trim().toLowerCase()
@@ -258,25 +279,29 @@ export type ComputeHostOption = ContrabassResourceOption & {
   runningVms?: number;
 };
 
+function computeHostFromRecord(record: JsonRecord): ComputeHostOption | undefined {
+  const name = firstNonEmptyString(asRecord(record.service)?.host, record.hypervisorHostName);
+  if (!name) return undefined;
+
+  const runningVms = Number(record.runningVms);
+  return Number.isFinite(runningVms)
+    ? { id: name, name, runningVms }
+    : { id: name, name };
+}
+
 /** 컴퓨트 호스트 목록에서 사용 가능한(up·enabled) 호스트 이름과 실행 중 VM 수를 읽는다. */
 export function parseComputeHosts(payload: unknown): ComputeHostOption[] {
   const data = asRecord(payload)?.data;
   return uniqueResources(
-    asArray(Array.isArray(data) ? data : payload)
-      .map(item => asRecord(item))
-      .filter((record): record is JsonRecord => Boolean(record))
+    jsonRecords(asArray(Array.isArray(data) ? data : payload))
       .filter(record => (
         String(record.state ?? '').toLowerCase() === 'up'
         && String(record.status ?? '').toLowerCase() === 'enabled'
       ))
-      .map(record => {
-        const name = firstNonEmptyString(asRecord(record.service)?.host, record.hypervisorHostName);
-        const runningVms = Number(record.runningVms);
-        return name
-          ? { id: name, name, ...(Number.isFinite(runningVms) ? { runningVms } : {}) }
-          : undefined;
-      })
-      .filter((resource): resource is ComputeHostOption => Boolean(resource)),
+      .flatMap(record => {
+        const host = computeHostFromRecord(record);
+        return host ? [host] : [];
+      }),
   ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
@@ -285,21 +310,29 @@ export type HostServerOption = ContrabassResourceOption & {
   tenantName?: string;
 };
 
+function hostServerFromRecord(record: JsonRecord): HostServerOption | undefined {
+  const resource = normalizeResource(record, ['id'], ['name']);
+  if (!resource) return undefined;
+
+  const status = firstNonEmptyString(record.status);
+  const tenantName = firstNonEmptyString(record.tenantName);
+  return {
+    ...resource,
+    ...(status !== undefined ? { status } : {}),
+    ...(tenantName !== undefined ? { tenantName } : {}),
+  };
+}
+
 /** 인스턴스 목록에서 지정한 호스트(osExtSrvAttrHost)에 있는 인스턴스의 이름·상태·프로젝트를 읽는다. */
 export function parseServersOnHost(payload: unknown, hostName: string): HostServerOption[] {
   const data = asRecord(payload)?.data;
   return uniqueResources(
-    asArray(Array.isArray(data) ? data : payload)
-      .map(item => asRecord(item))
-      .filter((record): record is JsonRecord => Boolean(record))
+    jsonRecords(asArray(Array.isArray(data) ? data : payload))
       .filter(record => firstNonEmptyString(record.osExtSrvAttrHost, record.osExtSrvAttrHypervisorHostname) === hostName)
-      .map(record => {
-        const resource = normalizeResource(record, ['id'], ['name']);
-        return resource
-          ? { ...resource, status: firstNonEmptyString(record.status), tenantName: firstNonEmptyString(record.tenantName) }
-          : undefined;
-      })
-      .filter((resource): resource is HostServerOption => Boolean(resource)),
+      .flatMap(record => {
+        const server = hostServerFromRecord(record);
+        return server ? [server] : [];
+      }),
   ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
@@ -311,15 +344,19 @@ export type HostGroupOption = ContrabassResourceOption & {
 export function parseHostGroups(payload: unknown): HostGroupOption[] {
   const data = asRecord(payload)?.data;
   return asArray(Array.isArray(data) ? data : payload)
-    .map(item => asRecord(item))
-    .filter((record): record is JsonRecord => Boolean(record) && record?.deleted !== true)
-    .map(record => {
+    .flatMap(item => {
+      const record = activeJsonRecord(item);
+      if (!record) return [];
+
       const resource = normalizeResource(record, ['uuid', 'id'], ['name']);
-      return resource
-        ? { ...resource, hosts: asArray(record.hosts).filter((host): host is string => typeof host === 'string') }
-        : undefined;
-    })
-    .filter((resource): resource is HostGroupOption => Boolean(resource));
+      if (!resource) return [];
+
+      const group: HostGroupOption = {
+        ...resource,
+        hosts: stringArray(record.hosts),
+      };
+      return [group];
+    });
 }
 
 /** HA 설정(Masakari 세그먼트) 목록에서 삭제되지 않은 항목의 이름을 읽는다. */
@@ -327,10 +364,13 @@ export function parseMasakariSegments(payload: unknown): ContrabassResourceOptio
   const data = asRecord(payload)?.data;
   return uniqueResources(
     asArray(Array.isArray(data) ? data : payload)
-      .map(item => asRecord(item))
-      .filter((record): record is JsonRecord => Boolean(record) && record?.deleted !== true)
-      .map(record => normalizeResource(record, ['uuid', 'id'], ['name']))
-      .filter((resource): resource is ContrabassResourceOption => Boolean(resource)),
+      .flatMap(item => {
+        const record = activeJsonRecord(item);
+        if (!record) return [];
+
+        const resource = normalizeResource(record, ['uuid', 'id'], ['name']);
+        return resource ? [resource] : [];
+      }),
   );
 }
 

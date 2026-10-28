@@ -49,22 +49,37 @@ export async function assertContrabassResponse(
   return payload;
 }
 
+async function readContrabassProjectHeader(page: Page): Promise<string | undefined> {
+  const nameSub = page.locator('.btn-navigator .name-sub').first();
+  if (await nameSub.isVisible().catch(() => false)) {
+    return (await nameSub.innerText()).trim();
+  }
+  const navigator = page.locator('.btn-navigator').first();
+  if (!await navigator.isVisible().catch(() => false)) return undefined;
+  const paragraphs = (await navigator.locator('p').allInnerTexts())
+    .map(text => text.trim())
+    .filter(Boolean);
+  return paragraphs.find(text => !/^CONTRABASS$/i.test(text));
+}
+
+function projectHeaderMatches(expectedProject: string, actual: string): boolean {
+  if (actual.toLocaleLowerCase() === expectedProject.toLocaleLowerCase()) return true;
+  return /전체\s*프로젝트|all\s*projects?/i.test(actual);
+}
+
 /** CONTRABASS 연결 확인 오버레이가 끝나고 현재 프로젝트 헤더가 안정화될 때까지 기다린다. */
 export async function waitForContrabassReady(
   page: Page,
   expectedProject?: string,
 ): Promise<void> {
-  const current = page.locator('.btn-navigator .name-sub').first();
   const connectionCheck = page.getByText(/접속 정보를 확인하고 있습니다\.\s*잠시만 기다려 주세요/).first();
 
   await expect.poll(async () => {
-    const [headerVisible, overlayVisible] = await Promise.all([
-      current.isVisible().catch(() => false),
-      connectionCheck.isVisible().catch(() => false),
-    ]);
-    if (!headerVisible || overlayVisible) return false;
+    if (await connectionCheck.isVisible().catch(() => false)) return false;
+    const actual = await readContrabassProjectHeader(page);
+    if (!actual) return false;
     if (!expectedProject) return true;
-    return (await current.innerText()).trim() === expectedProject;
+    return projectHeaderMatches(expectedProject, actual);
   }, {
     timeout: 120_000,
     intervals: [250, 500, 1_000, 2_000],
@@ -72,53 +87,170 @@ export async function waitForContrabassReady(
 }
 
 const cloudViewHandlers = new WeakMap<Page, Locator>();
+const cloudViewDismissInFlight = new WeakSet<Page>();
 
-function cloudViewPanel(page: Page): Locator {
+const CLOUDVIEW_AUTO_POPUP_STORAGE_KEY = 'cloudview_alert_auto_popup';
+
+/** 패널 내부 제목만 본다. 헤더 `Cloud view` 버튼 텍스트와 구분한다. */
+function cloudViewPanelHeading(page: Page): Locator {
+  return cloudViewPanelRoot(page)
+    .getByRole('heading', { name: /^Cloud View$|^CloudeView$/i })
+    .or(cloudViewPanelRoot(page).getByText(/^Cloud View$|^CloudeView$/i))
+    .first();
+}
+
+function cloudViewPanelRoot(page: Page): Locator {
+  return page.locator('.cloudview-wrap').filter({ visible: true }).last();
+}
+
+function cloudViewPanelWithSettings(page: Page): Locator {
   return page.locator('div').filter({
-    has: page.getByRole('heading', { name: 'Cloud View', exact: true }),
+    has: cloudViewPanelHeading(page),
   }).filter({
     has: page.getByRole('menuitem', { name: '자동 팝업 설정' }),
   }).last();
 }
 
-function checkedAutoPopupSwitch(page: Page): Locator {
-  return cloudViewPanel(page)
-    .getByRole('menuitem', { name: '자동 팝업 설정' })
-    .getByRole('switch', { checked: true });
+function cloudViewPanelSimple(page: Page): Locator {
+  return page.locator('div').filter({
+    has: cloudViewPanelHeading(page),
+  }).filter({
+    has: page.getByRole('button', { name: 'close', exact: true }),
+  }).last();
 }
 
-/** 자동 팝업을 끄고 Cloud View 제목 옆 닫기 버튼으로 패널을 닫는다. */
-async function dismissCloudView(page: Page): Promise<void> {
-  const panel = cloudViewPanel(page);
-  const autoPopup = panel.getByRole('menuitem', { name: '자동 팝업 설정' }).getByRole('switch');
-  if (await autoPopup.isChecked().catch(() => false)) {
-    // 핸들러가 감시하는 스위치를 다시 클릭하면 서로 기다린다. DOM click으로 끈다.
-    await autoPopup.evaluate((element: HTMLElement) => {
-      element.click();
-    });
+async function resolveCloudViewPanel(page: Page): Promise<Locator> {
+  const root = cloudViewPanelRoot(page);
+  if (await root.isVisible().catch(() => false)) {
+    return root;
   }
-  const closeButton = panel.getByRole('button', { name: 'close', exact: true }).first();
+  const withSettings = cloudViewPanelWithSettings(page);
+  if (await withSettings.isVisible().catch(() => false)) {
+    return withSettings;
+  }
+  return cloudViewPanelSimple(page);
+}
+
+function cloudViewAutoPopupSwitch(panel: Locator): Locator {
+  return panel.locator('li.auto-popup [role="switch"]')
+    .or(panel.getByRole('menuitem', { name: '자동 팝업 설정' }).getByRole('switch'))
+    .first();
+}
+
+function cloudViewCloseButton(panel: Locator): Locator {
+  return panel.locator('.cloudview-btns-close button').first()
+    .or(panel.getByRole('button', { name: /^close$/i }).first());
+}
+
+async function persistCloudViewAutoPopupOff(page: Page): Promise<void> {
+  await page.evaluate((storageKey) => {
+    localStorage.setItem(storageKey, 'false');
+  }, CLOUDVIEW_AUTO_POPUP_STORAGE_KEY).catch(() => undefined);
+}
+
+async function turnOffCloudViewAutoPopupSwitch(panel: Locator): Promise<void> {
+  const autoPopup = cloudViewAutoPopupSwitch(panel);
+  if (!await autoPopup.isVisible().catch(() => false)) return;
+  if (!await autoPopup.isChecked().catch(() => false)) return;
+  // locator handler가 감시하는 switch에는 Playwright click을 쓰지 않는다.
+  await autoPopup.evaluate((element: HTMLElement) => {
+    element.click();
+  });
+  await expect.poll(async () => !await autoPopup.isChecked().catch(() => true), {
+    timeout: 3_000,
+    intervals: [100, 250, 500],
+  }).toBe(true).catch(() => undefined);
+}
+
+async function domClick(locator: Locator): Promise<void> {
+  await locator.evaluate((element: HTMLElement) => {
+    element.click();
+  });
+}
+
+async function isCloudViewPanelOpen(page: Page): Promise<boolean> {
+  return cloudViewPanelRoot(page).isVisible().catch(() => false);
+}
+
+async function waitForCloudViewPanelClosed(page: Page, timeout = 8_000): Promise<void> {
+  await expect.poll(async () => !await isCloudViewPanelOpen(page), {
+    timeout,
+    intervals: [100, 250, 500, 1_000],
+  }).toBe(true);
+}
+
+async function toggleCloudViewFromHeader(page: Page): Promise<void> {
+  const opener = page.locator('button.btn-cloudview').first()
+    .or(page.getByRole('button', { name: /Cloud\s*view|CloudeView/i }).first());
+  if (!await opener.isVisible().catch(() => false)) return;
+  await domClick(opener);
+}
+
+/** 자동 팝업을 끄고 Cloud View 패널을 닫는다. */
+async function dismissCloudView(page: Page): Promise<void> {
+  if (!await isCloudViewPanelOpen(page)) return;
+
+  await persistCloudViewAutoPopupOff(page);
+  const panel = await resolveCloudViewPanel(page);
+  await turnOffCloudViewAutoPopupSwitch(panel);
+
+  const closeButton = cloudViewCloseButton(panel);
   if (await closeButton.isVisible().catch(() => false)) {
-    await closeButton.click({ force: true, timeout: 3_000 });
+    await domClick(closeButton);
+  }
+  if (await isCloudViewPanelOpen(page)) {
+    await toggleCloudViewFromHeader(page);
+  }
+  await waitForCloudViewPanelClosed(page).catch(() => undefined);
+}
+
+async function withCloudViewHandlerSuspended(
+  page: Page,
+  action: () => Promise<void>,
+): Promise<void> {
+  const openPanel = cloudViewHandlers.get(page);
+  if (openPanel) await page.removeLocatorHandler(openPanel);
+  try {
+    await action();
+  } finally {
+    if (openPanel) {
+      await page.addLocatorHandler(openPanel, () => handleCloudViewAutoPopup(page));
+    }
+  }
+}
+
+/** 305tst 등 Cloud View(CloudeView) 패널이 목록·행 작업을 가리면 닫는다. */
+export async function dismissVisibleCloudViewPanel(page: Page): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!await isCloudViewPanelOpen(page)) return;
+    await withCloudViewHandlerSuspended(page, async () => {
+      await dismissCloudView(page);
+    });
   }
 }
 
 async function handleCloudViewAutoPopup(page: Page): Promise<void> {
+  if (cloudViewDismissInFlight.has(page)) return;
+  cloudViewDismissInFlight.add(page);
   try {
-    await dismissCloudView(page);
+    await withCloudViewHandlerSuspended(page, async () => {
+      await dismissCloudView(page);
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     warn(`Cloud View 패널을 닫지 못했습니다: ${message.split('\n')[0]}`);
+  } finally {
+    cloudViewDismissInFlight.delete(page);
   }
 }
 
 /**
- * 자동 팝업이 켜진 Cloud View가 보이면 스위치를 끄고 패널을 닫는다.
- * 스위치가 꺼지면 뒤쪽 패널 때문에 다음 클릭을 기다리지 않는다.
+ * Cloud View 드로어(.cloudview-wrap)가 클릭을 가리면 닫는다.
+ * 자동 팝업 ON/OFF와 무관하게 열려 있으면 처리한다.
  */
 export async function installCloudViewDismissHandler(page: Page): Promise<void> {
   if (cloudViewHandlers.has(page)) return;
-  const openPanel = checkedAutoPopupSwitch(page);
+  const openPanel = cloudViewPanelRoot(page);
   await page.addLocatorHandler(openPanel, () => handleCloudViewAutoPopup(page));
   cloudViewHandlers.set(page, openPanel);
 }
@@ -128,18 +260,22 @@ export async function disableCloudViewAutoPopup(page: Page): Promise<void> {
   const openPanel = cloudViewHandlers.get(page);
   if (openPanel) await page.removeLocatorHandler(openPanel);
   try {
-    const heading = page.getByRole('heading', { name: 'Cloud View', exact: true });
-    if (!await heading.isVisible().catch(() => false)) {
-      const opener = page.getByRole('button', { name: /Cloud\s*view/i })
+    await persistCloudViewAutoPopupOff(page);
+    if (!await isCloudViewPanelOpen(page)) {
+      const opener = page.getByRole('button', { name: /Cloud\s*view|CloudeView/i })
         .or(page.locator('button.btn-cloudview'))
         .first();
-      if (!await opener.isVisible().catch(() => false)) return;
+      if (!await opener.isVisible().catch(() => false)) {
+        await dismissVisibleCloudViewPanel(page);
+        return;
+      }
       await opener.click({ timeout: 5_000 });
-      await heading.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
+      await cloudViewPanelRoot(page).waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
     }
-    if (await heading.isVisible().catch(() => false)) {
+    if (await isCloudViewPanelOpen(page)) {
       await dismissCloudView(page);
     }
+    await dismissVisibleCloudViewPanel(page);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     warn(`Cloud View 자동 팝업을 끄지 못했습니다: ${message.split('\n')[0]}`);

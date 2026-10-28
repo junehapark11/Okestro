@@ -114,8 +114,14 @@ async function waitForGuestPromptReady(consolePage: Page, timeoutMs: number): Pr
   const deadline = Date.now() + timeoutMs;
   let state: 'shell' | 'login' | 'password' | 'unknown' = 'unknown';
   while (Date.now() < deadline) {
-    state = guestConsoleState(await readGuestConsoleText(consolePage));
+    const text = await readGuestConsoleText(consolePage);
+    state = guestConsoleState(text);
     if (state === 'login' || state === 'password' || state === 'shell') return;
+    if (guestConsoleNeedsShellRecovery(text)) {
+      await dismissGuestInteractiveConsole(consolePage, text);
+      await consolePage.waitForTimeout(1_500);
+      continue;
+    }
     await consolePage.waitForTimeout(1_000);
   }
   throw new Error(
@@ -214,6 +220,53 @@ function guestConsoleState(text: string): 'shell' | 'login' | 'password' | 'unkn
   // OCR이 root를 ront처럼 읽어도 프롬프트의 @는 남는다. Password: 에는 @가 없다.
   if (last.includes('@')) return 'shell';
   return 'unknown';
+}
+
+/** main.sh 메뉴·스크립트 대기 화면은 shell이 아니므로 명령 전에 빠져나와야 한다. */
+function guestConsoleNeedsShellRecovery(text: string): boolean {
+  const last = consoleLines(text).at(-1) ?? '';
+  if (/select\s*:/i.test(last)) return true;
+  if (/press enter for menu/i.test(text)) return true;
+  if (/golden image test scripts|\bmain\.sh\b/i.test(text)) return true;
+  return false;
+}
+
+async function dismissGuestInteractiveConsole(
+  consolePage: Page,
+  text: string,
+): Promise<void> {
+  await focusGuestConsole(consolePage);
+  if (/press enter for menu/i.test(text)) {
+    await consolePage.keyboard.press('Enter');
+    return;
+  }
+  const last = consoleLines(text).at(-1) ?? '';
+  if (/select\s*:/i.test(last) || /golden image test scripts|\bmain\.sh\b/i.test(text)) {
+    await typeGuestConsoleCommand(consolePage, '0');
+    await consolePage.keyboard.press('Enter');
+    return;
+  }
+  await consolePage.keyboard.press('Control+c');
+}
+
+/** login/shell/login 화면이 아닌 interactive UI에서 셸 프롬프트까지 복구한다. */
+async function ensureGuestShellReady(consolePage: Page, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = await readGuestConsoleText(consolePage);
+    const state = guestConsoleState(text);
+    if (state === 'shell') return;
+    if (state === 'login' || state === 'password') {
+      throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+    }
+    if (guestConsoleNeedsShellRecovery(text)) {
+      await dismissGuestInteractiveConsole(consolePage, text);
+      await consolePage.waitForTimeout(1_500);
+      continue;
+    }
+    await consolePage.waitForTimeout(1_000);
+  }
+  throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
 }
 
 function levenshtein(left: string, right: string): number {
@@ -346,7 +399,16 @@ export async function loginGuestConsoleIfPrompted(
   password: string | undefined,
   options: GuestLoginOptions = {},
 ): Promise<void> {
-  const state = await waitForGuestConsoleState(consolePage, 15_000);
+  let state = await waitForGuestConsoleState(consolePage, 15_000);
+  if (state === 'unknown') {
+    try {
+      await ensureGuestShellReady(consolePage, 30_000);
+      state = guestConsoleState(await readGuestConsoleText(consolePage));
+    } catch {
+      // login 화면으로 넘어갔을 수 있으므로 한 번 더 본다.
+      state = await waitForGuestConsoleState(consolePage, 5_000);
+    }
+  }
   if (state !== 'login' && state !== 'password') return;
   if (!username || !password) {
     throw new Error('게스트 콘솔 로그인에 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
@@ -383,6 +445,17 @@ export async function loginGuestConsole(
   options: GuestLoginOptions = {},
 ): Promise<void> {
   await focusGuestConsole(consolePage);
+  let state = await waitForGuestConsoleState(consolePage, 5_000);
+  if (state === 'unknown') {
+    try {
+      await ensureGuestShellReady(consolePage, 30_000);
+      state = guestConsoleState(await readGuestConsoleText(consolePage));
+    } catch {
+      state = await waitForGuestConsoleState(consolePage, 3_000);
+    }
+  }
+  if (state === 'shell') return;
+
   await consolePage.keyboard.press('Enter');
   if (!options.waitForPrompts) {
     await consolePage.waitForTimeout(3_000);
@@ -396,7 +469,7 @@ export async function loginGuestConsole(
   }
 
   const promptTimeoutMs = options.promptTimeoutMs ?? 30_000;
-  let state = await waitForGuestLoginState(consolePage, ['login', 'password', 'shell'], promptTimeoutMs);
+  state = await waitForGuestLoginState(consolePage, ['login', 'password', 'shell'], promptTimeoutMs);
   if (state === 'shell') return;
   if (state === 'login') {
     await consolePage.keyboard.type(username, { delay: 100 });
@@ -426,9 +499,20 @@ export async function runGuestConsoleCommands(
   const chained = options.chain === true && commands.length > 1;
   const queue = chained ? [`${commands.join(' && ')} && echo CINDER_OK`] : commands;
   if (!options.fastTyping) {
-    const state = await waitForGuestConsoleState(consolePage, 20_000);
-    if (state !== 'shell') {
-      throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+    const trimmed = commands.map(command => command.trim());
+    const menuKeysOnly = trimmed.length > 0 && trimmed.every(command => /^\d+$/.test(command));
+    const startsMainSh = trimmed.some(command => (
+      /^bash main\.sh$/i.test(command) || /^\.?\/?main\.sh\b/.test(command)
+    ));
+    const text = await readGuestConsoleText(consolePage);
+    const inMenu = guestConsoleNeedsShellRecovery(text);
+
+    if (menuKeysOnly) {
+      if (!inMenu) await ensureGuestShellReady(consolePage, 60_000);
+    } else if (startsMainSh && inMenu) {
+      // main.sh 메뉴 안에서 하위 항목을 고르는 흐름
+    } else {
+      await ensureGuestShellReady(consolePage, 60_000);
     }
   }
   for (let index = 0; index < queue.length; index += 1) {
