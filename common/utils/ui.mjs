@@ -132,6 +132,10 @@ export function printSelectMenu(
     stdout.write('\n');
   }
 
+  if (heading) {
+    stdout.write(`${heading}\n\n`);
+  }
+
   choices.forEach((choice, index) => {
     const label = formatChoice ? formatChoice(choice) : choice;
     stdout.write(`${indent}[${index + 1}] ${label}\n`);
@@ -199,9 +203,11 @@ function printSectionMenu(
   stdout.write('\n');
 }
 
-export const CONTRABASS_ENV_TOTAL = 10;
+export const CONTRABASS_ENV_TOTAL = 12;
 
 export const CONTRABASS_API_ENV_TOTAL = 5;
+
+export const CONTRABASS_TEST_MIGRATION_API_TOTAL = 2;
 
 export function printContrabassEnvSetupGuide() {
   stdout.write(
@@ -213,12 +219,13 @@ export function printEnvPromptGuide(
   promptLabel,
   {
     quitAction = '스크립트 종료',
+    hideBack = false,
   } = {},
 ) {
   const hints = [
     ['Enter', '현재값 유지'],
     ['입력', '새 값 변경'],
-    ['b', '이전 항목으로'],
+    ...hideBack ? [] : [['b', '이전 항목으로']],
     ['q', quitAction],
   ];
   const hintLine = hints.map(([key, label]) => (
@@ -271,6 +278,18 @@ export function printEnvPromptItem({
   if (key === 'TEST_LIVE_BLOCK_MIGRATION') {
     stdout.write(
       `\n   ℹ️ ${color.dim}로컬 스토리지는 true, 공유 스토리지는 false로 설정하세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'PW_MIGRATION_BLOCK') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}공유 스토리지는 0, 로컬 디스크(블록 마이그레이션)는 1로 설정하세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'PW_MIGRATION_TARGET_HOST') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}비우면 CPU·메모리 사용량이 가장 낮은 호스트로 자동 이동합니다.${color.reset}\n`,
     );
   }
 }
