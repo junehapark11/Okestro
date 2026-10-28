@@ -1,7 +1,45 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { TEST_ENV } from '../../support/env';
+import {
+  createNovaInstance,
+  waitForInstanceStatus,
+  type NovaInstanceCreateOptions,
+} from '../../support/nova-instance';
 import { waitForContrabassListReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow } from '../../ui/table';
+
+/**
+ * 인스턴스 생성을 사전조건 로그 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행한다.
+ * createNovaInstance(상태 대기 없이) → ACTIVE 대기 → 행 반환 순서라 기존 createNovaInstance와 동작은 같다.
+ */
+export async function createNovaInstanceSteps(
+  page: Page,
+  options: NovaInstanceCreateOptions,
+  steps: { form: number; active: number; total: number; label?: string },
+): Promise<Locator> {
+  const label = steps.label ?? '인스턴스';
+  await step(steps.form, steps.total, `${label} 생성 폼 입력`, async () => {
+    await createNovaInstance(page, { ...options, skipStatusWait: true });
+    resource('CREATED', 'instance', options.name);
+    detail({
+      name: options.name,
+      project: TEST_ENV.projectName,
+      flavor: options.flavorName,
+      network: options.networkName,
+      subnet: options.subnetName,
+      ip: options.fixedIp,
+      keypair: options.toggleKeypairName,
+      snapshot: options.instanceSnapshotName,
+      host: options.hostName,
+    });
+  });
+  return step(steps.active, steps.total, `${label} ACTIVE 확인`, async () => {
+    await waitForInstanceStatus(page, options.name, /ACTIVE|활성/i);
+    return findTableRow(page, options.name);
+  });
+}
 
 /** 볼륨 스냅샷 목록에서 접두사가 일치하는 자원의 실제 이름과 행을 찾는다. */
 export async function findVolumeSnapshotByPrefix(

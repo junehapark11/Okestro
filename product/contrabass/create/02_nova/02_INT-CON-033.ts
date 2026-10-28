@@ -7,6 +7,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
@@ -198,34 +199,43 @@ export async function runDhcpAndStaticWebConsoles(
     );
   }
 
-  await openInstanceListByMenu(page);
-  for (const instanceName of [dhcpName, staticName]) {
-    await expect(
-      await findTableRow(page, instanceName),
-      `${instanceName} ACTIVE`,
-    ).toContainText(/ACTIVE|활성/i);
-  }
-
-  await openStaticConsoleWithoutLogin(page, context, testInfo, staticName);
-  const staticConsole = await openGuestConsole(page, context, staticName);
-  try {
-    await runGuestConsoleCommands(staticConsole, ['./main.sh', '9', '2'], 3_000);
-    await staticConsole.waitForTimeout(3_000);
-    await runInstanceConsoleMenu(
-      page,
-      context,
-      testInfo,
-      dhcpName,
-      ['9', '1'],
-      'INT-CON-033-dhcp-web-console',
-    );
-    await staticConsole.bringToFront();
-    const staticCanvas = staticConsole.locator('canvas, #noVNC_canvas').first();
-    if (await staticCanvas.isVisible().catch(() => false)) {
-      await staticCanvas.click({ position: { x: 40, y: 40 }, force: true });
+  await step(1, 4, '인스턴스 ACTIVE 확인', async () => {
+    await openInstanceListByMenu(page);
+    for (const instanceName of [dhcpName, staticName]) {
+      await expect(
+        await findTableRow(page, instanceName),
+        `${instanceName} ACTIVE`,
+      ).toContainText(/ACTIVE|활성/i);
     }
-    await staticConsole.waitForTimeout(15_000);
-    await captureStep(staticConsole, testInfo, 'INT-CON-033-static-receive');
+    detail({ project: TEST_ENV.projectName, dhcp: dhcpName, static: staticName });
+  });
+
+  const staticConsole = await step(2, 4, 'STATIC 웹콘솔 진입', async () => {
+    await openStaticConsoleWithoutLogin(page, context, testInfo, staticName);
+    return openGuestConsole(page, context, staticName);
+  });
+  try {
+    await step(3, 4, '정적 경로 패킷 전송', async () => {
+      await runGuestConsoleCommands(staticConsole, ['./main.sh', '9', '2'], 3_000);
+      await staticConsole.waitForTimeout(3_000);
+      await runInstanceConsoleMenu(
+        page,
+        context,
+        testInfo,
+        dhcpName,
+        ['9', '1'],
+        'INT-CON-033-dhcp-web-console',
+      );
+    });
+    await step(4, 4, 'STATIC 패킷 수신 확인', async () => {
+      await staticConsole.bringToFront();
+      const staticCanvas = staticConsole.locator('canvas, #noVNC_canvas').first();
+      if (await staticCanvas.isVisible().catch(() => false)) {
+        await staticCanvas.click({ position: { x: 40, y: 40 }, force: true });
+      }
+      await staticConsole.waitForTimeout(15_000);
+      await captureStep(staticConsole, testInfo, 'INT-CON-033-static-receive');
+    });
   } finally {
     await staticConsole.close().catch(() => undefined);
   }

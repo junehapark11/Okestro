@@ -52,5 +52,5 @@ export async function openLb1InstanceWebConsole(
     { keys: '', enter: true },
     { keys: '', enter: true },
   ]);
-  await captureStep(consolePage, testInfo, 'lb1-web-console-after-main');
+  await captureStep(consolePage, testInfo, 'INT-CON-035-lb1-web-console');
 }

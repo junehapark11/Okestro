@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
@@ -7,7 +8,7 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import { createNovaInstance } from '../../support/nova-instance';
+import { createNovaInstanceSteps } from './nova-ui';
 
 function hostInCidr(cidr: string, host: number): string {
   const [address] = cidr.split('/');
@@ -23,7 +24,7 @@ export async function createManualIpNovaInstance(
 ): Promise<void> {
   const instanceName = generateResourceName('vm-static');
   const fixedIp = hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), 20);
-  const row = await createNovaInstance(page, {
+  const row = await createNovaInstanceSteps(page, {
     role: 'STATIC',
     name: instanceName,
     description: 'BQA Test STATIC Instance',
@@ -33,10 +34,12 @@ export async function createManualIpNovaInstance(
     subnetName: requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME),
     fixedIp,
     enableSnapshotSchedule: true,
-  });
+  }, { form: 1, active: 2, total: 3 });
   saveIdsEnv(IDS_KEYS.MANUAL_INSTANCE_IP, fixedIp);
 
-  await expect(row).toContainText(/ACTIVE|활성/i);
-  await expect(row).toContainText(fixedIp);
-  await captureStep(page, testInfo, 'INT-CON-015-success');
+  await step(3, 3, '고정 IP 할당 확인', async () => {
+    await expect(row).toContainText(fixedIp);
+    detail({ ip: fixedIp });
+    await captureStep(page, testInfo, 'INT-CON-015-success');
+  });
 }

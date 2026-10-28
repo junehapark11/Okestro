@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
@@ -140,69 +141,87 @@ export async function createAntiAffinityServerGroup(
   testInfo: TestInfo,
 ): Promise<void> {
   const projectName = TEST_ENV.projectName;
-  await openContrabassMenuList(page, CONTRABASS_MENU.serverGroup);
-  await clickListCreate(page);
-  const form = await waitForCreateSurface(page, /배치 그룹 생성|서버 그룹 생성/);
   const groupName = generateResourceName('batch');
-  const input = form.getByLabel(/이름/).first()
-    .or(form.getByPlaceholder(/이름/).first());
-  await expect(input).toBeVisible({ timeout: 10_000 });
-  await input.fill(groupName);
-  const description = form.getByPlaceholder(/설명/).first();
-  if (await description.isVisible().catch(() => false)) {
-    await fillPlaceholder(form, /설명/, 'BQA Test Anti-Affinity Batch Group');
-  }
+  await step(1, 6, '배치 그룹 메뉴 진입', () => (
+    openContrabassMenuList(page, CONTRABASS_MENU.serverGroup)
+  ));
+  await step(2, 6, '배치 그룹 생성 폼 입력', async () => {
+    await clickListCreate(page);
+    const form = await waitForCreateSurface(page, /배치 그룹 생성|서버 그룹 생성/);
+    const input = form.getByLabel(/이름/).first()
+      .or(form.getByPlaceholder(/이름/).first());
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill(groupName);
+    const description = form.getByPlaceholder(/설명/).first();
+    if (await description.isVisible().catch(() => false)) {
+      await fillPlaceholder(form, /설명/, 'BQA Test Anti-Affinity Batch Group');
+    }
 
-  await selectPlacementPolicy(form);
-  const projectRow = form.locator('tbody tr').filter({ hasText: projectName }).first();
-  if (await projectRow.isVisible().catch(() => false)) {
-    const projectRadio = projectRow.getByRole('radio').first();
-    await projectRadio.check();
-    await expect(projectRadio).toBeChecked();
-  }
+    await selectPlacementPolicy(form);
+    const projectRow = form.locator('tbody tr').filter({ hasText: projectName }).first();
+    if (await projectRow.isVisible().catch(() => false)) {
+      const projectRadio = projectRow.getByRole('radio').first();
+      await projectRadio.check();
+      await expect(projectRadio).toBeChecked();
+    }
 
-  await submitCreateForm(
-    page,
-    pageCreateSurface(page),
-    (url, method) => method === 'POST' && /\/compute\/server-groups(?:\?|$)/.test(url),
-    'Anti-Affinity 배치 그룹 생성',
-  );
-  saveIdsEnv(IDS_KEYS.SERVER_GROUP_NAME, groupName);
-  const groupRow = await findTableRow(page, groupName);
-  await expect(groupRow).toContainText(POLICY);
-  await captureStep(page, testInfo, 'INT-CON-027-group');
+    await submitCreateForm(
+      page,
+      pageCreateSurface(page),
+      (url, method) => method === 'POST' && /\/compute\/server-groups(?:\?|$)/.test(url),
+      'Anti-Affinity 배치 그룹 생성',
+    );
+    saveIdsEnv(IDS_KEYS.SERVER_GROUP_NAME, groupName);
+    resource('CREATED', 'server_group', groupName);
+    detail({ name: groupName, project: projectName, policy: 'Anti-Affinity' });
+  });
+  await step(3, 6, '배치 그룹 생성 확인', async () => {
+    const groupRow = await findTableRow(page, groupName);
+    await expect(groupRow).toContainText(POLICY);
+    await captureStep(page, testInfo, 'INT-CON-027-group');
+  });
 
-  const hostCount = await countEnabledUpComputeHosts(page);
-  if (hostCount < 1) {
-    throw new Error('[관리 > 호스트 > 컴퓨트]에서 Enabled 이면서 Up인 호스트가 없습니다.');
-  }
-  await captureStep(page, testInfo, 'INT-CON-027-available-hosts');
+  const hostCount = await step(4, 6, '사용 가능 호스트 확인', async () => {
+    const count = await countEnabledUpComputeHosts(page);
+    if (count < 1) {
+      throw new Error('[관리 > 호스트 > 컴퓨트]에서 Enabled 이면서 Up인 호스트가 없습니다.');
+    }
+    detail({ hosts: count });
+    await captureStep(page, testInfo, 'INT-CON-027-available-hosts');
+    return count;
+  });
   const stamp = generateResourceName('batch');
   const names = Array.from({ length: hostCount }, (_, index) => `${stamp}-${index + 1}`);
   const overflowName = `${stamp}-${hostCount + 1}`;
-  const createdNames: string[] = [];
-  for (const name of names) {
-    await createPlacementGroupInstance(page, name, groupName);
-    createdNames.push(name);
+  await step(5, 6, '배치 그룹 인스턴스 생성', async () => {
+    const createdNames: string[] = [];
+    for (const name of names) {
+      await createPlacementGroupInstance(page, name, groupName);
+      createdNames.push(name);
+      saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
+      resource('CREATED', 'instance', name);
+    }
+    await createPlacementGroupInstance(page, overflowName, groupName);
+    createdNames.push(overflowName);
     saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
-  }
-  await createPlacementGroupInstance(page, overflowName, groupName);
-  createdNames.push(overflowName);
-  saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
+    resource('CREATED', 'instance', overflowName);
 
-  const batchRows = await waitForBatchInstanceList(
-    page,
-    groupName,
-    names,
-    overflowName,
-  );
-  expect(batchRows.length, `배치 검색 결과: ${batchRows.join(' | ')}`)
-    .toBeGreaterThanOrEqual(names.length + 1);
-  await captureStep(page, testInfo, 'INT-CON-027-instances');
+    const batchRows = await waitForBatchInstanceList(
+      page,
+      groupName,
+      names,
+      overflowName,
+    );
+    expect(batchRows.length, `배치 검색 결과: ${batchRows.join(' | ')}`)
+      .toBeGreaterThanOrEqual(names.length + 1);
+    await captureStep(page, testInfo, 'INT-CON-027-instances');
+  });
 
-  await openContrabassMenuList(page, CONTRABASS_MENU.serverGroup);
-  const detailRow = await findTableRow(page, groupName);
-  await detailRow.getByRole('link', { name: groupName, exact: true }).click();
-  await verifyBatchMemberHosts(page, names, overflowName);
-  await captureStep(page, testInfo, 'INT-CON-027-success');
+  await step(6, 6, '배치 그룹 멤버 호스트 확인', async () => {
+    await openContrabassMenuList(page, CONTRABASS_MENU.serverGroup);
+    const detailRow = await findTableRow(page, groupName);
+    await detailRow.getByRole('link', { name: groupName, exact: true }).click();
+    await verifyBatchMemberHosts(page, names, overflowName);
+    await captureStep(page, testInfo, 'INT-CON-027-success');
+  });
 }

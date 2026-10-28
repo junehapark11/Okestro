@@ -2,7 +2,7 @@ import { test } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
 import { runDhcpAndStaticWebConsoles } from './02_INT-CON-033';
 
-const TC_TITLE = 'INT-CON-033 | DHCP·STATIC 인스턴스 웹콘솔 접속';
+const TC_TITLE = 'INT-CON-033 | 라우터 정적 경로(Static Route) 설정 및 패킷 전달 확인';
 
 test(TC_TITLE, async ({ page, context }, testInfo) => {
   test.setTimeout(15 * 60_000);

@@ -6,6 +6,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
 import { assertContrabassResponse } from '../../ui/screen';
@@ -182,61 +183,74 @@ export async function verifyInstanceMigration(
   const liveBlockMigration = requireLiveBlockMigration();
   const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
 
-  const hostCount = await countEnabledUpComputeHosts(page);
-  if (hostCount < 2) {
-    throw new Error(`INT-CON-028 실행에는 Enabled/Up 컴퓨트 호스트가 2대 이상 필요합니다. 현재 ${hostCount}대입니다.`);
-  }
+  const initialHost = await step(1, 4, '인스턴스·호스트 상태 확인', async () => {
+    const hostCount = await countEnabledUpComputeHosts(page);
+    if (hostCount < 2) {
+      throw new Error(`INT-CON-028 실행에는 Enabled/Up 컴퓨트 호스트가 2대 이상 필요합니다. 현재 ${hostCount}대입니다.`);
+    }
 
-  const initialRow = await findInstanceRow(page, instanceName);
-  await expect(initialRow).toContainText(/ACTIVE|활성/i);
-  await expect(initialRow).toContainText(/RUNNING|실행|가동/i);
-  const initialHost = await readInstanceHost(page, initialRow);
-  await captureStep(page, testInfo, 'INT-CON-028-before-live-host');
-  await captureUptime(
-    page,
-    context,
-    testInfo,
-    instanceName,
-    'INT-CON-028-before-live',
-    'BEFORE LIVE MIGRATION',
-  );
+    const initialRow = await findInstanceRow(page, instanceName);
+    await expect(initialRow).toContainText(/ACTIVE|활성/i);
+    await expect(initialRow).toContainText(/RUNNING|실행|가동/i);
+    const host = await readInstanceHost(page, initialRow);
+    detail({ instance: instanceName, project: TEST_ENV.projectName, host, hosts: hostCount });
+    await captureStep(page, testInfo, 'INT-CON-028-before-live-host');
+    await captureUptime(
+      page,
+      context,
+      testInfo,
+      instanceName,
+      'INT-CON-028-before-live',
+      'BEFORE LIVE MIGRATION',
+    );
+    return host;
+  });
 
-  const liveResult = await migrateInstance(
-    page,
-    instanceName,
-    initialHost,
-    'LIVE',
-    liveBlockMigration,
-  );
-  await captureStep(page, testInfo, 'INT-CON-028-live-completed');
-  await captureUptime(
-    page,
-    context,
-    testInfo,
-    instanceName,
-    'INT-CON-028-after-live-console',
-    'AFTER LIVE MIGRATION',
-  );
+  const liveResult = await step(2, 4, 'Live 마이그레이션 확인', async () => {
+    const result = await migrateInstance(
+      page,
+      instanceName,
+      initialHost,
+      'LIVE',
+      liveBlockMigration,
+    );
+    detail({ route: `${initialHost} > ${result.host}` });
+    await captureStep(page, testInfo, 'INT-CON-028-live-completed');
+    await captureUptime(
+      page,
+      context,
+      testInfo,
+      instanceName,
+      'INT-CON-028-after-live-console',
+      'AFTER LIVE MIGRATION',
+    );
+    return result;
+  });
 
-  await migrateInstance(
-    page,
-    instanceName,
-    liveResult.host,
-    'COLD',
-    liveBlockMigration,
-  );
-  await captureStep(page, testInfo, 'INT-CON-028-cold-completed');
-  await captureUptime(
-    page,
-    context,
-    testInfo,
-    instanceName,
-    'INT-CON-028-after-cold-console',
-    'AFTER COLD MIGRATION',
-  );
+  await step(3, 4, 'Cold 마이그레이션 확인', async () => {
+    const result = await migrateInstance(
+      page,
+      instanceName,
+      liveResult.host,
+      'COLD',
+      liveBlockMigration,
+    );
+    detail({ route: `${liveResult.host} > ${result.host}` });
+    await captureStep(page, testInfo, 'INT-CON-028-cold-completed');
+    await captureUptime(
+      page,
+      context,
+      testInfo,
+      instanceName,
+      'INT-CON-028-after-cold-console',
+      'AFTER COLD MIGRATION',
+    );
+  });
 
-  const finalRow = await findInstanceRow(page, instanceName);
-  await expect(finalRow).toContainText(/ACTIVE|활성/i);
-  await expect(finalRow).toContainText(/RUNNING|실행|가동/i);
-  await captureStep(page, testInfo, 'INT-CON-028-success');
+  await step(4, 4, '인스턴스 상태 확인', async () => {
+    const finalRow = await findInstanceRow(page, instanceName);
+    await expect(finalRow).toContainText(/ACTIVE|활성/i);
+    await expect(finalRow).toContainText(/RUNNING|실행|가동/i);
+    await captureStep(page, testInfo, 'INT-CON-028-success');
+  });
 }

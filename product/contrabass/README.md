@@ -65,7 +65,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 
 | 생성 파일 | 검증 내용 | 비고 |
 | --- | --- | --- |
-| `02_nova/14_INT-CON-045` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 테스트 환경 설정 → API 마이그레이션(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
+| `02_nova/14_INT-CON-047` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 테스트 환경 설정 → API 마이그레이션(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
 | `05_octavia/05_INT-CON-064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
 | `08_management/06_INT-CON-048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
 | `08_management/07_INT-CON-049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
@@ -87,3 +87,4 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
 - `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `TEST_PROVIDER_NAME`·`TEST_PROJECT_NAME` 기준으로 API 조회를 실행합니다.
 - `ocr/eng.traineddata`: 웹콘솔 로그인·명령 결과 확인용 OCR(tesseract.js) 영어 언어 파일(4.0.0_best_int). 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 `utils.ts`의 `CONSOLE_OCR_LANG`으로 읽습니다.
+- `create/02_nova/nova-ui.ts` `createNovaInstanceSteps`: 인스턴스 생성을 run-log 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행하고 name·project·flavor·network 등을 기록합니다(동작 순서는 `createNovaInstance`와 같음).

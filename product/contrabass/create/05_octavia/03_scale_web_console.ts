@@ -32,5 +32,5 @@ export async function openScaleInstanceWebConsole(
     await waitLoadBalancerReady(page, thresholdLbName, projectName);
   }
   const consolePage = await openOctaviaWebConsole(page, instanceName, projectName);
-  await captureStep(consolePage, testInfo, 'scale-web-console-after-main');
+  await captureStep(consolePage, testInfo, 'INT-CON-036-scale-web-console');
 }

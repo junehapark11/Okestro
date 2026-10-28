@@ -6,6 +6,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
@@ -17,10 +18,10 @@ import { assertContrabassResponse } from '../../ui/screen';
 import { findTableRow, openRowAction } from '../../ui/table';
 import { waitForCreateSurface } from '../../ui/form';
 import {
-  createNovaInstance,
   waitForInstanceFlavor,
   waitForInstanceStatus,
 } from '../../support/nova-instance';
+import { createNovaInstanceSteps } from './nova-ui';
 import {
   loginGuestConsole,
   openInstanceWebConsole,
@@ -145,12 +146,13 @@ export async function verifyNonstopInstance(
   context: BrowserContext,
   testInfo: TestInfo,
 ): Promise<void> {
-  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
+  const { guestUsername, guestPassword } = TEST_ENV;
+  if (!guestUsername || !guestPassword) {
     throw new Error('INT-CON-021 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
 
   const instanceName = generateResourceName('vm-nonstop');
-  let row = await createNovaInstance(page, {
+  const created = await createNovaInstanceSteps(page, {
     role: 'NONSTOP',
     name: instanceName,
     description: NONSTOP_INSTANCE_DESCRIPTION,
@@ -158,14 +160,13 @@ export async function verifyNonstopInstance(
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     enableNonstop: false,
-  });
-
-  row = await enableNonstopResize(
+  }, { form: 1, active: 2, total: 8 });
+  let row = await step(3, 8, '무중단 사양 변경 설정', () => enableNonstopResize(
     page,
-    row,
+    created,
     instanceName,
     NONSTOP_INSTANCE_DESCRIPTION,
-  );
+  ));
 
   const commands = [
     'lscpu | grep "^CPU(s):"',
@@ -174,45 +175,53 @@ export async function verifyNonstopInstance(
   ] as const;
   const finalFlavor = requireIdsEnv(IDS_KEYS.NONSTOP_FLAVOR_NAME);
 
-  const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
+  const consolePage = await step(4, 8, '인스턴스 웹콘솔 진입', async () => {
+    detail({ instance: instanceName });
+    return openInstanceWebConsole(page, context, instanceName, row);
+  });
   try {
-    await loginGuestConsole(
-      consolePage,
-      TEST_ENV.guestUsername,
-      TEST_ENV.guestPassword,
-    );
-    await runGuestConsoleCommands(consolePage, [
-      'echo "=== BEFORE RESIZE ==="',
-      ...commands,
-    ]);
-    await captureStep(consolePage, testInfo, 'INT-CON-021-before-resize');
+    await step(5, 8, '변경 전 사양 확인', async () => {
+      await loginGuestConsole(consolePage, guestUsername, guestPassword);
+      await runGuestConsoleCommands(consolePage, [
+        'echo "=== BEFORE RESIZE ==="',
+        ...commands,
+      ]);
+      await captureStep(consolePage, testInfo, 'INT-CON-021-before-resize');
+    });
 
-    await page.bringToFront();
-    await page.waitForTimeout(2_000);
-    row = await resizeNonstopInstance(
-      page,
-      row,
-      instanceName,
-      finalFlavor,
-      testInfo,
-    );
+    row = await step(6, 8, '무중단 사양 변경', async () => {
+      await page.bringToFront();
+      await page.waitForTimeout(2_000);
+      detail({ flavor: finalFlavor });
+      return resizeNonstopInstance(
+        page,
+        row,
+        instanceName,
+        finalFlavor,
+        testInfo,
+      );
+    });
 
-    await consolePage.bringToFront();
-    await consolePage.waitForTimeout(1_000);
-    await runGuestConsoleCommands(consolePage, [
-      'echo "=== AFTER RESIZE ==="',
-      ...commands,
-    ]);
-    await captureStep(consolePage, testInfo, 'INT-CON-021-after-resize');
+    await step(7, 8, '변경 후 사양 확인', async () => {
+      await consolePage.bringToFront();
+      await consolePage.waitForTimeout(1_000);
+      await runGuestConsoleCommands(consolePage, [
+        'echo "=== AFTER RESIZE ==="',
+        ...commands,
+      ]);
+      await captureStep(consolePage, testInfo, 'INT-CON-021-after-resize');
+    });
   } finally {
     await consolePage.close().catch(() => undefined);
   }
 
-  await expect(row).toContainText(/ACTIVE|활성/i);
-  await expect(row.getByText(finalFlavor, { exact: false }).first()).toBeVisible();
-  await row.getByRole('link', { name: instanceName, exact: true }).click();
-  await expect(page.getByText(finalFlavor, { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(/ACTIVE|활성/i).first()).toBeVisible();
-  await expect(page.getByText(/RUNNING|실행/i).first()).toBeVisible();
-  await captureStep(page, testInfo, 'INT-CON-021-success');
+  await step(8, 8, '인스턴스 상태 확인', async () => {
+    await expect(row).toContainText(/ACTIVE|활성/i);
+    await expect(row.getByText(finalFlavor, { exact: false }).first()).toBeVisible();
+    await row.getByRole('link', { name: instanceName, exact: true }).click();
+    await expect(page.getByText(finalFlavor, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/ACTIVE|활성/i).first()).toBeVisible();
+    await expect(page.getByText(/RUNNING|실행/i).first()).toBeVisible();
+    await captureStep(page, testInfo, 'INT-CON-021-success');
+  });
 }

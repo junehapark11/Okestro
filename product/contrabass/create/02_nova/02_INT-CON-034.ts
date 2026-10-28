@@ -5,6 +5,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
@@ -83,39 +84,48 @@ export async function runStaticAndDhcpQosConsole(
     );
   }
 
-  await openInstanceListByMenu(page);
-  for (const instanceName of [staticName, dhcpName]) {
-    await expect(
-      await findTableRow(page, instanceName),
-      `${instanceName} ACTIVE`,
-    ).toContainText(/ACTIVE|활성/i);
-  }
-
-  const staticConsole = await openLoggedInConsole(page, context, staticName);
-  try {
-    await typeConsoleLine(staticConsole, './main.sh');
-    await staticConsole.waitForTimeout(1_000);
-    await typeConsoleLine(staticConsole, '6');
-    await typeConsoleLine(staticConsole, '1');
-    await staticConsole.waitForTimeout(3_000);
-
-    const dhcpConsole = await openLoggedInConsole(page, context, dhcpName);
-    try {
-      await typeConsoleLine(dhcpConsole, './main.sh');
-      await dhcpConsole.waitForTimeout(1_000);
-      await typeConsoleLine(dhcpConsole, '6');
-      await typeConsoleLine(dhcpConsole, '2');
-      await typeConsoleLine(dhcpConsole, staticIp);
-      await dhcpConsole.waitForTimeout(3_000);
-      await captureStep(dhcpConsole, testInfo, 'INT-034-dhcp-qos');
-    } finally {
-      await dhcpConsole.close().catch(() => undefined);
+  await step(1, 4, '인스턴스 ACTIVE 확인', async () => {
+    await openInstanceListByMenu(page);
+    for (const instanceName of [staticName, dhcpName]) {
+      await expect(
+        await findTableRow(page, instanceName),
+        `${instanceName} ACTIVE`,
+      ).toContainText(/ACTIVE|활성/i);
     }
+    detail({ project: TEST_ENV.projectName, dhcp: dhcpName, static: staticName, staticIp });
+  });
 
-    await page.bringToFront();
-    await focusConsole(staticConsole);
-    await staticConsole.waitForTimeout(30_000);
-    await captureStep(staticConsole, testInfo, 'INT-034-static-qos');
+  const staticConsole = await step(2, 4, 'STATIC 웹콘솔 QoS 수신 대기', async () => {
+    const opened = await openLoggedInConsole(page, context, staticName);
+    await typeConsoleLine(opened, './main.sh');
+    await opened.waitForTimeout(1_000);
+    await typeConsoleLine(opened, '6');
+    await typeConsoleLine(opened, '1');
+    await opened.waitForTimeout(3_000);
+    return opened;
+  });
+  try {
+    await step(3, 4, 'DHCP 웹콘솔 QoS 트래픽 전송', async () => {
+      const dhcpConsole = await openLoggedInConsole(page, context, dhcpName);
+      try {
+        await typeConsoleLine(dhcpConsole, './main.sh');
+        await dhcpConsole.waitForTimeout(1_000);
+        await typeConsoleLine(dhcpConsole, '6');
+        await typeConsoleLine(dhcpConsole, '2');
+        await typeConsoleLine(dhcpConsole, staticIp);
+        await dhcpConsole.waitForTimeout(3_000);
+        await captureStep(dhcpConsole, testInfo, 'INT-CON-034-dhcp-qos');
+      } finally {
+        await dhcpConsole.close().catch(() => undefined);
+      }
+    });
+
+    await step(4, 4, 'STATIC QoS 수신 확인', async () => {
+      await page.bringToFront();
+      await focusConsole(staticConsole);
+      await staticConsole.waitForTimeout(30_000);
+      await captureStep(staticConsole, testInfo, 'INT-CON-034-static-qos');
+    });
   } finally {
     await staticConsole.close().catch(() => undefined);
   }

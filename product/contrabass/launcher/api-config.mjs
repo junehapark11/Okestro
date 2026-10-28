@@ -339,7 +339,7 @@ async function authenticateBootFactory(
 /**
  * .env의 공급자(TEST_PROVIDER_NAME, 없으면 유일한 공급자)·프로젝트(TEST_PROJECT_NAME) 기준으로
  * 사용 가능한 컴퓨트 호스트 이름을 조회한다.
- * INT-CON-045 다중 마이그레이션 이동 호스트 선택에 쓴다.
+ * INT-CON-047 다중 마이그레이션 이동 호스트 선택에 쓴다.
  */
 export async function listContrabassComputeHosts(envValues) {
   return withContrabassProject(envValues, async (client, provider, project) => (
@@ -604,7 +604,7 @@ export async function configureContrabassFromApi(
   }
 }
 
-/** 테스트 환경 — INT-CON-045 다중 마이그레이션(호스트·블록) API 설정 (2단계). */
+/** 테스트 환경 — INT-CON-047 다중 마이그레이션(호스트·블록) API 설정 (2단계). */
 export async function configureContrabassMigrationFromApi(
   input,
   env,

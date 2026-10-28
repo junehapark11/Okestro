@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
@@ -7,6 +8,7 @@ import {
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
+  TEST_ENV,
 } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
 import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
@@ -75,6 +77,7 @@ async function createMigrationInstance(
   // 생성 요청이 성공한 이름은 바로 기록해, 다음 생성이 실패해도 삭제 시나리오가 정리할 수 있게 한다.
   names.push(name);
   saveIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES, names.join(','));
+  resource('CREATED', 'instance', name);
   console.log(` >> 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
   await waitForInstanceStatus(page, name, /ACTIVE|활성/i);
   return name;
@@ -143,7 +146,7 @@ async function createMigrationInstances(
     console.log(` >> ${name} ACTIVE 확인, 호스트: ${host}`);
   }
 
-  await captureStep(page, testInfo, 'INT-CON-045-instances');
+  await captureStep(page, testInfo, 'INT-CON-047-instances');
   return { names, sourceHost };
 }
 
@@ -320,7 +323,7 @@ async function submitMultiMigration(
 
 /**
  * 관리 > 호스트 > 컴퓨트 → 출발 호스트 행 작업 > 다중 마이그레이션.
- * 이동 호스트를 고르고 045 인스턴스만 선택해, 선택한 블록 마이그레이션 설정으로 이동한다.
+ * 이동 호스트를 고르고 047 인스턴스만 선택해, 선택한 블록 마이그레이션 설정으로 이동한다.
  */
 async function migrateInstances(
   page: Page,
@@ -341,7 +344,7 @@ async function migrateInstances(
   const blockMigration = useBlockMigration();
   await selectInstances(modal, instanceNames);
   await setBlockMigrationForSelection(modal, instanceNames, blockMigration);
-  await captureStep(page, testInfo, 'INT-CON-045-multi-migration');
+  await captureStep(page, testInfo, 'INT-CON-047-multi-migration');
 
   await submitMultiMigration(page, modal, instanceNames.length, blockMigration);
   console.log(` >> 다중 마이그레이션 요청 완료: ${sourceHost} → ${target.name} (${instanceNames.join(', ')})`);
@@ -369,7 +372,7 @@ async function waitForInstancesOnHost(
     }
     console.log(` >> ${name} 호스트 변경 확인: ${sourceHost} → ${host}`);
   }
-  await captureStep(page, testInfo, 'INT-CON-045-instances-migrated');
+  await captureStep(page, testInfo, 'INT-CON-047-instances-migrated');
 }
 
 /** 관리 > 호스트에서 이동 호스트 상세 → 마이그레이션 이력 탭에 완료 이력이 있는지 확인한다. */
@@ -406,17 +409,29 @@ async function verifyMigrationHistory(
     message: `${targetHost} 마이그레이션 이력에서 ${sourceHost} > ${targetHost} 완료 이력을 찾지 못했습니다.`,
   }).toBe('OK');
   console.log(` >> ${targetHost} 마이그레이션 이력 확인 완료`);
-  await captureStep(page, testInfo, 'INT-CON-045-migration-history');
+  await captureStep(page, testInfo, 'INT-CON-047-migration-history');
 }
 
 /**
- * INT-CON-045 호스트 간 다중 인스턴스 마이그레이션 및 이력 확인.
+ * INT-CON-047 호스트 간 다중 인스턴스 마이그레이션 및 이력 확인.
  * 같은 호스트에 인스턴스 2대 생성 → 다중 마이그레이션(블록) → 호스트 변경 확인 → 이동 호스트 이력 확인.
  */
 export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInfo): Promise<void> {
   assertMigrationInstancesClean();
-  const { names, sourceHost } = await createMigrationInstances(page, testInfo);
-  const targetHost = await migrateInstances(page, testInfo, names, sourceHost);
-  await waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost);
-  await verifyMigrationHistory(page, testInfo, names, sourceHost, targetHost);
+  const { names, sourceHost } = await step(1, 4, '마이그레이션 인스턴스 생성', async () => {
+    const created = await createMigrationInstances(page, testInfo);
+    detail({ instances: created.names.join(', '), project: TEST_ENV.projectName, host: created.sourceHost });
+    return created;
+  });
+  const targetHost = await step(2, 4, '다중 마이그레이션 폼 입력', async () => {
+    const target = await migrateInstances(page, testInfo, names, sourceHost);
+    detail({ route: `${sourceHost} > ${target}`, block: useBlockMigration() ? '사용' : '사용 안 함' });
+    return target;
+  });
+  await step(3, 4, '인스턴스 호스트 변경 확인', () => (
+    waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost)
+  ));
+  await step(4, 4, '마이그레이션 이력 확인', () => (
+    verifyMigrationHistory(page, testInfo, names, sourceHost, targetHost)
+  ));
 }

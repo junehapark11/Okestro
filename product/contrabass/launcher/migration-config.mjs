@@ -34,8 +34,8 @@ function blockMigrationDisplayValue(selections, envValues) {
 }
 
 /**
- * INT-CON-045 다중 마이그레이션 이동 호스트 (테스트 환경 API 설정 1/2).
- * PW_MIGRATION_TARGET_HOST: 비어 있으면 045가 사용량이 가장 낮은 호스트를 고른다.
+ * INT-CON-047 다중 마이그레이션 이동 호스트 (테스트 환경 API 설정 1/2).
+ * PW_MIGRATION_TARGET_HOST: 비어 있으면 047이 사용량이 가장 낮은 호스트를 고른다.
  */
 export async function askMigrationTargetHost(
   input,
@@ -87,7 +87,7 @@ export async function askMigrationTargetHost(
 }
 
 /**
- * INT-CON-045 블록 마이그레이션 (테스트 환경 API 설정 2/2).
+ * INT-CON-047 블록 마이그레이션 (테스트 환경 API 설정 2/2).
  * PW_MIGRATION_BLOCK: '1' 사용 / '0' 미사용
  */
 export async function askBlockMigration(

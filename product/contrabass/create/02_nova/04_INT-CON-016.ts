@@ -4,6 +4,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
 import {
@@ -17,23 +18,27 @@ export async function verifyQemuGuestAgent(
   context: BrowserContext,
   testInfo: TestInfo,
 ): Promise<void> {
-  if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
+  const { guestUsername, guestPassword } = TEST_ENV;
+  if (!guestUsername || !guestPassword) {
     throw new Error('INT-CON-016 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
 
   const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  const consolePage = await step(1, 3, '인스턴스 웹콘솔 진입', async () => {
+    detail({ instance: instanceName, project: TEST_ENV.projectName });
+    return openInstanceWebConsole(page, context, instanceName);
+  });
 
   try {
-    await loginGuestConsole(
-      consolePage,
-      TEST_ENV.guestUsername,
-      TEST_ENV.guestPassword,
-    );
-    await runGuestConsoleCommands(consolePage, [
-      'systemctl status qemu-guest-agent --no-pager',
-    ]);
-    await captureStep(consolePage, testInfo, 'INT-CON-016-success');
+    await step(2, 3, '게스트 로그인', () => (
+      loginGuestConsole(consolePage, guestUsername, guestPassword)
+    ));
+    await step(3, 3, 'QEMU Guest Agent 상태 확인', async () => {
+      await runGuestConsoleCommands(consolePage, [
+        'systemctl status qemu-guest-agent --no-pager',
+      ]);
+      await captureStep(consolePage, testInfo, 'INT-CON-016-success');
+    });
   } finally {
     await consolePage.close().catch(() => undefined);
   }
