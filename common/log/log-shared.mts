@@ -2,13 +2,15 @@ import {
   readFileSync,
 } from 'node:fs';
 
-import { LINE_WIDTH } from '../utils/ui.mjs';
 import {
   browserModeLabel,
   countLogTests,
   formatLogOs,
   productFromLogDir,
 } from './scenario-log.mjs';
+
+/** CLI·로그 구분선 너비 — common/utils/ui.mjs LINE_WIDTH 와 동일 값 유지. */
+export const LINE_WIDTH = 110;
 
 export const LOG_BORDER = '═'.repeat(LINE_WIDTH);
 

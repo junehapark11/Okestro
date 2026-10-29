@@ -21,12 +21,12 @@ import {
   waitForInstanceFlavor,
   waitForInstanceStatus,
 } from '../../support/nova-instance';
-import { createNovaInstanceSteps } from './nova-ui';
+import { withContrabassAuthRetry } from '../../support/session-retry';
 import {
-  loginGuestConsole,
-  openInstanceWebConsole,
+  openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
+import { createNovaInstanceSteps } from './nova-ui';
 
 const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
 
@@ -64,16 +64,18 @@ async function enableNonstopResize(
     await input.press('Tab');
     await expect(input).toHaveValue('16');
   }
-  const responsePromise = page.waitForResponse(
-    response => response.request().method() === 'PUT'
-      && /\/compute\/servers\/[^/?]+(?:\?|$)/.test(response.url()),
-    { timeout: 30_000 },
-  );
-  const submit = surface.getByRole('button', { name: '수정', exact: true });
-  await expect(submit).toBeVisible({ timeout: 15_000 });
-  await expect(submit).toBeEnabled();
-  await submit.click();
-  await assertContrabassResponse(await responsePromise, '무중단 인스턴스 설정');
+  await withContrabassAuthRetry(page, async () => {
+    const responsePromise = page.waitForResponse(
+      response => response.request().method() === 'PUT'
+        && /\/compute\/servers\/[^/?]+(?:\?|$)/.test(response.url()),
+      { timeout: 30_000 },
+    );
+    const submit = surface.getByRole('button', { name: '수정', exact: true });
+    await expect(submit).toBeVisible({ timeout: 15_000 });
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await assertContrabassResponse(await responsePromise, '무중단 인스턴스 설정');
+  });
   await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
   return findTableRow(page, instanceName);
 }
@@ -118,18 +120,20 @@ async function resizeNonstopInstance(
   await expect(flavorRadio).toBeChecked();
   await captureStep(page, testInfo, 'INT-CON-021-resize-selected');
   await page.waitForTimeout(2_000);
-  const responsePromise = page.waitForResponse(response => (
-    response.request().method() === 'POST'
-    && /\/compute\/servers\/[^/]+\/action\/resize(?:\?|$)/.test(response.url())
-  ), { timeout: 45_000 });
-  const submit = modal.getByRole('button', { name: /무중단 사양 변경|확인|변경/ }).last();
-  await expect(submit).toBeVisible({ timeout: 15_000 });
-  await expect(submit).toBeEnabled();
-  await submit.scrollIntoViewIfNeeded();
-  await submit.hover();
-  await page.waitForTimeout(1_000);
-  await submit.click();
-  await assertContrabassResponse(await responsePromise, '무중단 인스턴스 사양 변경');
+  await withContrabassAuthRetry(page, async () => {
+    const responsePromise = page.waitForResponse(response => (
+      response.request().method() === 'POST'
+      && /\/compute\/servers\/[^/]+\/action\/resize(?:\?|$)/.test(response.url())
+    ), { timeout: 45_000 });
+    const submit = modal.getByRole('button', { name: /무중단 사양 변경|확인|변경/ }).last();
+    await expect(submit).toBeVisible({ timeout: 15_000 });
+    await expect(submit).toBeEnabled();
+    await submit.scrollIntoViewIfNeeded();
+    await submit.hover();
+    await page.waitForTimeout(1_000);
+    await submit.click();
+    await assertContrabassResponse(await responsePromise, '무중단 인스턴스 사양 변경');
+  });
   const resizedRow = await waitForInstanceFlavor(
     page,
     instanceName,
@@ -177,11 +181,17 @@ export async function verifyNonstopInstance(
 
   const consolePage = await step(4, 8, '인스턴스 웹콘솔 진입', async () => {
     detail({ instance: instanceName });
-    return openInstanceWebConsole(page, context, instanceName, row);
+    return openPreparedGuestConsole(
+      page,
+      context,
+      instanceName,
+      row,
+      guestUsername,
+      guestPassword,
+    );
   });
   try {
     await step(5, 8, '변경 전 사양 확인', async () => {
-      await loginGuestConsole(consolePage, guestUsername, guestPassword);
       await runGuestConsoleCommands(consolePage, [
         'echo "=== BEFORE RESIZE ==="',
         ...commands,

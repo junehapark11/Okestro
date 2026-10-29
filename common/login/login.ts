@@ -5,8 +5,8 @@ import {
 } from '@playwright/test';
 
 import {
-  selectLanguage,
-} from '../utils/actions';
+  prepareLoginScreen,
+} from './login-page';
 
 const LOGIN_RESULT_TIMEOUT = 30_000;
 
@@ -56,24 +56,11 @@ function loginCredentials(): { username: string; password: string; emailCode: st
   };
 }
 
-async function openLoginPage(page: Page): Promise<void> {
-  try {
-    await page.goto('/login', { waitUntil: 'load' });
-  } catch (error) {
-    const redirectedFromLogin = !new URL(page.url()).pathname.includes('/login');
-    if (!(error instanceof Error && error.message.includes('net::ERR_ABORTED') && redirectedFromLogin)) {
-      throw error;
-    }
-  }
-}
-
 /** Viola와 Contrabass가 같이 쓰는 아이디, 비밀번호, OTP 로그인. */
 export async function loginWithCredentials(page: Page): Promise<void> {
   const { username, password, emailCode } = loginCredentials();
-  await openLoginPage(page);
+  await prepareLoginScreen(page, '한국어');
   if (!new URL(page.url()).pathname.includes('/login')) return;
-
-  await selectLanguage(page, '한국어');
 
   const usernameInput = page
     .getByRole('textbox', { name: '아이디를 입력해 주세요' })

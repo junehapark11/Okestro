@@ -209,6 +209,12 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   await openContrabassDashboard(page, allowStartScreenReset);
 }
 
+/** 장시간 스위트 실행 중 만료된 UI/API 세션을 같은 계정으로 다시 연다. */
+export async function refreshContrabassSession(page: Page): Promise<void> {
+  await loginWithCredentials(page);
+  await openContrabassDashboard(page, false);
+}
+
 /**
  * 로그인 직후 필수 재설정 모달에서 CONTRABASS - 전체 프로젝트로 설정 및 저장
  */

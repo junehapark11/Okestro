@@ -27,8 +27,13 @@ import {
   askBlockMigration,
   askMigrationTargetHost,
 } from './migration-config.mjs';
+import {
+  LOGIN_UI_TIMEOUT,
+  prepareLoginScreen,
+} from '../../../common/login/login-page.mjs';
 
-const BOOTFACTORY_LOGIN_TIMEOUT = 30_000;
+const BOOTFACTORY_LOGIN_TIMEOUT = LOGIN_UI_TIMEOUT;
+const LOGIN_PREPARE_ATTEMPTS = 3;
 
 function bootFactoryLaunchOptions(env) {
   const proxyServer = process.env.PW_PROXY_SERVER
@@ -251,35 +256,41 @@ async function authenticateBootFactory(
     );
   }
 
-  try {
-    await page.goto('/login', {
-      waitUntil: 'domcontentloaded',
-      timeout: BOOTFACTORY_LOGIN_TIMEOUT,
-    });
-  } catch (error) {
-    const current = page.url();
-    const reachedApp = current.startsWith('http://') || current.startsWith('https://');
-    if (!reachedApp) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `[Contrabass 환경설정] 로그인 페이지를 열지 못했습니다. ${reason}`,
+  let usernameInput;
+  let passwordInput;
+  let lastPrepareError;
+  for (let attempt = 1; attempt <= LOGIN_PREPARE_ATTEMPTS; attempt += 1) {
+    try {
+      await prepareLoginScreen(page, '한국어');
+      if (!new URL(page.url()).pathname.includes('/login')) return;
+
+      usernameInput = page.locator('input[name="username"]').first();
+      passwordInput = page.locator('input[name="password"]').first();
+      await usernameInput.waitFor({
+        state: 'visible',
+        timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+      });
+      await passwordInput.waitFor({
+        state: 'visible',
+        timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+      });
+      lastPrepareError = undefined;
+      break;
+    } catch (error) {
+      lastPrepareError = error;
+      if (attempt >= LOGIN_PREPARE_ATTEMPTS) break;
+      stdout.write(
+        `${color.yellow}[Contrabass 환경설정] 로그인 화면 준비 재시도 (${attempt + 1}/${LOGIN_PREPARE_ATTEMPTS})${color.reset}\n`,
       );
+      await page.reload({
+        waitUntil: 'load',
+        timeout: BOOTFACTORY_LOGIN_TIMEOUT,
+      }).catch(() => undefined);
     }
-    if (new URL(current).pathname.includes('/login')) throw error;
   }
-
-  if (!new URL(page.url()).pathname.includes('/login')) return;
-
-  const usernameInput = page.locator('input[name="username"]').first();
-  const passwordInput = page.locator('input[name="password"]').first();
-  await usernameInput.waitFor({
-    state: 'visible',
-    timeout: BOOTFACTORY_LOGIN_TIMEOUT,
-  });
-  await passwordInput.waitFor({
-    state: 'visible',
-    timeout: BOOTFACTORY_LOGIN_TIMEOUT,
-  });
+  if (lastPrepareError) {
+    throw lastPrepareError;
+  }
   await usernameInput.fill(username);
   await passwordInput.fill(password);
   await page

@@ -18,7 +18,8 @@
     "test:contrabass:cinder": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/create/03_cinder --project=contrabass-chromium --workers=1",
     "test:contrabass:cinder:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/create/03_cinder --project=contrabass-chromium --workers=1 --list --reporter=list",
     "test:contrabass:cinder:delete": "PW_AUTH_PRODUCT=contrabass playwright test product/contrabass/delete/03_cinder --project=contrabass-chromium --workers=1",
-    "test:contrabass:cinder:delete:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/03_cinder --project=contrabass-chromium --workers=1 --list --reporter=list"
+    "test:contrabass:cinder:delete:list": "BASE_URL=https://example.invalid USERNAME=static-check PASSWORD=static-check TEST_IMAGE_NAME=static-check TEST_PROJECT_NAME=static-project PW_SKIP_GLOBAL_AUTH=1 playwright test product/contrabass/delete/03_cinder --project=contrabass-chromium --workers=1 --list --reporter=list",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",
@@ -29,7 +30,8 @@
     "@types/node": "^26.2.0",
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "exceljs": {

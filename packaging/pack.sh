@@ -65,7 +65,7 @@ copy_app_tree() {
   tar -C "$REPO" \
     --exclude=./.git \
     --exclude=./node_modules \
-    --exclude=./report \
+    --exclude=./report/run \
     --exclude=./log \
     --exclude=./.playwright \
     --exclude=./packaging \
@@ -127,7 +127,7 @@ assert_app_tree() {
       die "app/.env.* 가 패키지에 들어갔습니다."
     done
   fi
-  [[ ! -d "$APP/report" ]] || die "결과 폴더 report 가 패키지에 들어갔습니다."
+  [[ ! -d "$APP/report/run" ]] || die "결과 폴더 report 가 패키지에 들어갔습니다."
   [[ ! -d "$APP/log" ]] || die "log 가 패키지에 들어갔습니다."
   [[ ! -d "$APP/packaging" ]] || die "packaging 소스가 패키지에 들어갔습니다."
   if find "$APP/product/contrabass/images" -type f -print -quit | grep -q .; then

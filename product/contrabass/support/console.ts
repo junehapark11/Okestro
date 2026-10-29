@@ -8,23 +8,26 @@ import {
 } from '@playwright/test';
 import { resolve } from 'node:path';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
-import { isSuccessfulReturnCode } from '../ui/screen';
+import { ContrabassResponseError, isSuccessfulReturnCode } from '../ui/screen';
 import { findTableRow, openRowAction } from '../ui/table';
 import { openInstanceListByMenu } from './nova-instance';
+import { withContrabassAuthRetry } from './session-retry';
 
-/** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
-export async function openInstanceWebConsole(
+function isRemoteConsoleAuthFailure(
+  payload: Record<string, unknown>,
+): boolean {
+  const serialized = JSON.stringify(payload);
+  return /TOKEN_EXPIRED|토큰이 만료|returnCode["']?\s*:\s*603/.test(serialized);
+}
+
+/** 웹 콘솔 확인 → POST /remote-consoles → popup. 401/403·토큰 만료 시 상위에서 재시도한다. */
+async function openRemoteConsolePopup(
   page: Page,
-  context: BrowserContext,
   instanceName: string,
-  instanceRow?: Locator,
-  waitForGuestPrompt = true,
+  row: Locator,
 ): Promise<Page> {
-  if (!instanceRow) {
-    await openInstanceListByMenu(page);
-  }
-  const row = instanceRow ?? await findTableRow(page, instanceName);
-  await expect(row).toContainText(/ACTIVE|활성/i);
+  await page.keyboard.press('Escape').catch(() => undefined);
+  await page.bringToFront();
   await openRowAction(page, row, /웹 콘솔/);
 
   const roleDialog = page.getByRole('dialog').last();
@@ -58,15 +61,19 @@ export async function openInstanceWebConsole(
   }
   if (!remoteConsoleResponse.ok()) {
     void popupPromise.then(popup => popup?.close().catch(() => undefined));
-    throw new Error(
+    throw new ContrabassResponseError(
       `${instanceName} 원격 콘솔 API 요청이 실패했습니다. HTTP ${remoteConsoleResponse.status()}`,
+      remoteConsoleResponse.status(),
     );
   }
   const remoteConsolePayload = await remoteConsoleResponse.json() as Record<string, unknown>;
   if (!isSuccessfulReturnCode(remoteConsolePayload.returnCode)) {
     void popupPromise.then(popup => popup?.close().catch(() => undefined));
-    throw new Error(
+    const status = isRemoteConsoleAuthFailure(remoteConsolePayload) ? 401 : 400;
+    throw new ContrabassResponseError(
       `${instanceName} 원격 콘솔 API returnCode가 실패입니다: ${JSON.stringify(remoteConsolePayload.returnCode)}`,
+      status,
+      String(remoteConsolePayload.returnCode ?? ''),
     );
   }
 
@@ -77,6 +84,28 @@ export async function openInstanceWebConsole(
     );
   }
   await consolePage.waitForLoadState('domcontentloaded');
+  return consolePage;
+}
+
+/** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
+export async function openInstanceWebConsole(
+  page: Page,
+  context: BrowserContext,
+  instanceName: string,
+  instanceRow?: Locator,
+  waitForGuestPrompt = true,
+): Promise<Page> {
+  void context;
+  if (!instanceRow) {
+    await openInstanceListByMenu(page);
+  }
+  const row = instanceRow ?? await findTableRow(page, instanceName);
+  await expect(row).toContainText(/ACTIVE|활성/i);
+
+  const consolePage = await withContrabassAuthRetry(
+    page,
+    () => openRemoteConsolePopup(page, instanceName, row),
+  );
   await focusGuestConsole(consolePage);
 
   const advancedByRole = consolePage
@@ -105,7 +134,7 @@ export async function openInstanceWebConsole(
   // 최초 진입 시 noVNC canvas가 게스트 login 프롬프트보다 먼저 표시될 수 있다.
   // 같은 TC에서 이미 로그인한 뒤 재진입할 때는 기다리지 않는다.
   if (waitForGuestPrompt) {
-    await waitForGuestPromptReady(consolePage, 120_000);
+    await waitForGuestPromptReady(consolePage, 180_000);
   }
   await focusGuestConsole(consolePage);
   return consolePage;
@@ -242,9 +271,14 @@ function guestConsoleState(text: string): 'shell' | 'login' | 'password' | 'unkn
 /** main.sh 메뉴·스크립트 대기 화면은 shell이 아니므로 명령 전에 빠져나와야 한다. */
 function guestConsoleNeedsShellRecovery(text: string): boolean {
   const last = consoleLines(text).at(-1) ?? '';
+  if (/select\s*:/i.test(text)) return true;
   if (/select\s*:/i.test(last)) return true;
   if (/press enter for menu/i.test(text)) return true;
   if (/golden image test scripts|\bmain\.sh\b/i.test(text)) return true;
+  if (/Available interface/i.test(text)) return true;
+  if (/^>>>/m.test(text)) return true;
+  if (/@\)\s*back\b/i.test(text)) return true;
+  if (/my IP:\s*\d/i.test(text) && /\d\)\s*(send|receive)\s*-/i.test(text)) return true;
   return false;
 }
 
@@ -257,13 +291,28 @@ async function dismissGuestInteractiveConsole(
     await consolePage.keyboard.press('Enter');
     return;
   }
+  if (/@\)\s*back\b/i.test(text) || /Available interface/i.test(text) || /^>>>/m.test(text)) {
+    await typeGuestConsoleCommand(consolePage, '@');
+    await consolePage.keyboard.press('Enter');
+    return;
+  }
   const last = consoleLines(text).at(-1) ?? '';
-  if (/select\s*:/i.test(last) || /golden image test scripts|\bmain\.sh\b/i.test(text)) {
+  if (/select\s*:/i.test(text) || /select\s*:/i.test(last)
+    || /golden image test scripts|\bmain\.sh\b/i.test(text)) {
     await typeGuestConsoleCommand(consolePage, '0');
     await consolePage.keyboard.press('Enter');
     return;
   }
   await consolePage.keyboard.press('Control+c');
+  await consolePage.waitForTimeout(400);
+  await consolePage.keyboard.press('Control+c');
+}
+
+function shouldRetryGuestConsole(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /게스트 셸 프롬프트|게스트 콘솔 프롬프트|프롬프트가 .* 안에|원격 콘솔|noVNC|명령을 입력하지|셸 프롬프트가 .* 준비/.test(
+    error.message,
+  );
 }
 
 /** login/shell/login 화면이 아닌 interactive UI에서 셸 프롬프트까지 복구한다. */
@@ -274,7 +323,8 @@ async function ensureGuestShellReady(consolePage: Page, timeoutMs: number): Prom
     const state = guestConsoleState(text);
     if (state === 'shell') return;
     if (state === 'login' || state === 'password') {
-      throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+      await consolePage.waitForTimeout(1_500);
+      continue;
     }
     if (guestConsoleNeedsShellRecovery(text)) {
       await dismissGuestInteractiveConsole(consolePage, text);
@@ -284,6 +334,59 @@ async function ensureGuestShellReady(consolePage: Page, timeoutMs: number): Prom
     await consolePage.waitForTimeout(1_000);
   }
   throw new Error('게스트 셸 프롬프트가 없어 명령을 입력하지 못했습니다.');
+}
+
+async function ensureGuestShellReadyWithRetry(
+  consolePage: Page,
+  timeoutMs: number,
+): Promise<void> {
+  try {
+    await ensureGuestShellReady(consolePage, timeoutMs);
+  } catch (error) {
+    if (!shouldRetryGuestConsole(error)) throw error;
+    await focusGuestConsole(consolePage);
+    await connectNoVncIfNeeded(consolePage);
+    await ensureGuestShellReady(consolePage, timeoutMs);
+  }
+}
+
+/**
+ * 웹 콘솔을 연 뒤 로그인·셸까지 준비한다.
+ * noVNC/프롬프트 준비가 실패하면 콘솔 창을 닫고 웹 콘솔 열기부터 한 번 더 시도한다.
+ */
+export async function openPreparedGuestConsole(
+  page: Page,
+  context: BrowserContext,
+  instanceName: string,
+  instanceRow: Locator | undefined,
+  username: string,
+  password: string,
+): Promise<Page> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let consolePage: Page | undefined;
+    try {
+      consolePage = await openInstanceWebConsole(
+        page,
+        context,
+        instanceName,
+        instanceRow,
+        true,
+      );
+      await loginGuestConsole(consolePage, username, password);
+      await ensureGuestShellReadyWithRetry(consolePage, 120_000);
+      return consolePage;
+    } catch (error) {
+      lastError = error;
+      await consolePage?.close().catch(() => undefined);
+      if (attempt >= 2 || !shouldRetryGuestConsole(error)) {
+        throw error;
+      }
+      await page.bringToFront();
+      await page.waitForTimeout(1_000);
+    }
+  }
+  throw lastError;
 }
 
 function levenshtein(left: string, right: string): number {
@@ -310,6 +413,10 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
     .replace(/_+(?=\s|$)/g, '');
   const expected = needle.toLowerCase();
   if (normalized.includes(expected)) return true;
+  // OCR이 "upt ime"처럼 토큰 중간에 공백을 넣는 경우: 공백 제거 후 재비교
+  const collapsedHay = normalized.replace(/\s+/g, '');
+  const collapsedNeedle = expected.replace(/\s+/g, '');
+  if (collapsedNeedle.length >= 3 && collapsedHay.includes(collapsedNeedle)) return true;
   const allowed = expected.length <= 6 ? 1 : 2;
   return normalized.split(/[^a-z0-9./_-]+/).some(word => levenshtein(word, expected) <= allowed);
 }
@@ -336,17 +443,42 @@ async function waitForGuestConsoleState(
   return state;
 }
 
+const DEFAULT_GUEST_SHELL_WAIT_MS = 5 * 60_000;
+
+/** Live/Cold 마이그레이션 직후 등 셸 프롬프트가 준비될 때까지 기다린다 (기본 최대 5분). */
+export async function waitForGuestConsoleShell(
+  consolePage: Page,
+  timeoutMs = DEFAULT_GUEST_SHELL_WAIT_MS,
+): Promise<void> {
+  const { expect } = await import('@playwright/test');
+  await expect.poll(async () => (
+    guestConsoleState(await readGuestConsoleText(consolePage)) === 'shell'
+  ), {
+    timeout: timeoutMs,
+    intervals: [2_000, 3_000, 5_000],
+    message: `게스트 콘솔 셸 프롬프트가 ${Math.round(timeoutMs / 60_000)}분 안에 준비되어야 합니다.`,
+  }).toBe(true);
+}
+
 async function typeVisibleConsoleText(consolePage: Page, text: string): Promise<void> {
   const token = text.split(/\s+/)[0] ?? text;
   let lastLine = '';
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  const maxAttempts = 8;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     await typeGuestConsoleCommand(consolePage, text);
-    await consolePage.waitForTimeout(500);
+    await consolePage.waitForTimeout(attempt <= 2 ? 500 : 1_200);
     const lines = consoleLines(await readGuestConsoleText(consolePage));
     lastLine = lines.at(-1) ?? '';
     if (fuzzyIncludes(lines.slice(-3).join(' '), token)) return;
+    // echo가 깨졌으면 줄을 비우고 다시 입력한다.
     await consolePage.keyboard.press('Control+u');
-    await consolePage.waitForTimeout(300);
+    await consolePage.waitForTimeout(400);
+    if (attempt >= 4) {
+      await consolePage.keyboard.press('Control+c');
+      await consolePage.waitForTimeout(200);
+      await consolePage.keyboard.press('Control+u');
+      await consolePage.waitForTimeout(200);
+    }
   }
   throw new Error(`콘솔 입력 "${text}"가 화면에 보이지 않습니다. 마지막 줄: ${lastLine}`);
 }
@@ -484,7 +616,7 @@ export async function loginGuestConsole(
   let state = await waitForGuestConsoleState(consolePage, 5_000);
   if (state === 'unknown') {
     try {
-      await ensureGuestShellReady(consolePage, 30_000);
+      await ensureGuestShellReadyWithRetry(consolePage, 30_000);
       state = guestConsoleState(await readGuestConsoleText(consolePage));
     } catch {
       state = await waitForGuestConsoleState(consolePage, 3_000);
@@ -544,11 +676,11 @@ export async function runGuestConsoleCommands(
     const inMenu = guestConsoleNeedsShellRecovery(text);
 
     if (menuKeysOnly) {
-      if (!inMenu) await ensureGuestShellReady(consolePage, 60_000);
+      if (!inMenu) await ensureGuestShellReadyWithRetry(consolePage, 60_000);
     } else if (startsMainSh && inMenu) {
       // main.sh 메뉴 안에서 하위 항목을 고르는 흐름
     } else {
-      await ensureGuestShellReady(consolePage, 60_000);
+      await ensureGuestShellReadyWithRetry(consolePage, 60_000);
     }
   }
   for (let index = 0; index < queue.length; index += 1) {

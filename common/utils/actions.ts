@@ -58,46 +58,6 @@ function isOnProduct(
     || pathname.startsWith(`${prefix}/`);
 }
 
-// 로그인 화면의 표시 언어를 변경합니다.
-export async function selectLanguage(
-  page: Page,
-  language = '한국어',
-) {
-  const languageSelector = page
-    .getByRole('combobox', {
-      name: /언어 변경|Language Change|言語/,
-    })
-    .or(page.getByRole('combobox'))
-    .first();
-
-  await expect(languageSelector).toBeVisible({
-    timeout: UI_TIMEOUT,
-  });
-
-  const current =
-    await languageSelector.textContent();
-
-  if (current?.includes(language)) {
-    return;
-  }
-
-  await languageSelector.click();
-
-  await page
-    .getByRole('option', {
-      name: language,
-      exact: true,
-    })
-    .click();
-
-  await expect(languageSelector).toContainText(
-    language,
-    {
-      timeout: UI_TIMEOUT,
-    },
-  );
-}
-
 /*
  * 로그인된 콘솔에서 해당 제품 화면으로 전환합니다.
  *

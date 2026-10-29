@@ -113,7 +113,7 @@ log "애플리케이션 복사"
 tar -C "$REPO" \
   --exclude=./.git \
   --exclude=./node_modules \
-  --exclude=./report \
+  --exclude=./report/run  \
   --exclude=./log \
   --exclude=./.playwright \
   --exclude=./packaging \

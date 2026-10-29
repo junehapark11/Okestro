@@ -12,8 +12,7 @@ import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
 import { findTableRow } from '../../ui/table';
 import { openInstanceListByMenu } from '../../support/nova-instance';
 import {
-  loginGuestConsole,
-  openInstanceWebConsole,
+  openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
 import { verifyRouterIpRangeConnections } from '../../support/network';
@@ -58,7 +57,7 @@ export async function verifyInterSegmentConnectivity(
   const staticInstanceName = requireIdsEnv(IDS_KEYS.MANUAL_INSTANCE_NAME);
   const nonstopInstanceName = requireIdsEnv(IDS_KEYS.NONSTOP_INSTANCE_NAME);
 
-  await step(1, 7, '라우터 IP 대역 연결 확인', async () => {
+  await step(1, 6, '라우터 IP 대역 연결 확인', async () => {
     await verifyRouterIpRangeConnections(page, routerName, [
       { subnetName: staticSubnetName, ipAddress: STATIC_GATEWAY_IP },
       { subnetName: dhcpSubnetName, ipAddress: DHCP_GATEWAY_IP },
@@ -67,7 +66,7 @@ export async function verifyInterSegmentConnectivity(
     await captureStep(page, testInfo, 'INT-CON-032-router-ip-ranges');
   });
 
-  const nonstopInstance = await step(2, 7, '인스턴스 IP 확인', async () => {
+  const nonstopInstance = await step(2, 6, '인스턴스 IP 확인', async () => {
     const staticInstance = await findInstanceIp(page, staticInstanceName, '192.');
     const savedStaticIp = requireIdsEnv(IDS_KEYS.MANUAL_INSTANCE_IP);
     expect(
@@ -82,27 +81,25 @@ export async function verifyInterSegmentConnectivity(
     return nonstop;
   });
 
-  const consolePage = await step(3, 7, 'STATIC 인스턴스 웹콘솔 진입', async () => {
+  const consolePage = await step(3, 6, 'STATIC 인스턴스 웹콘솔 진입', async () => {
     const currentStaticInstance = await findInstanceIp(page, staticInstanceName, '192.');
     detail({ instance: staticInstanceName });
-    return openInstanceWebConsole(
+    return openPreparedGuestConsole(
       page,
       context,
       staticInstanceName,
       currentStaticInstance.row,
+      guestUsername,
+      guestPassword,
     );
   });
   try {
-    await step(4, 7, '게스트 로그인', () => (
-      loginGuestConsole(consolePage, guestUsername, guestPassword)
-    ));
-
-    await step(5, 7, '인스턴스 IP 주소 확인', async () => {
+    await step(4, 6, '인스턴스 IP 주소 확인', async () => {
       await runGuestConsoleCommands(consolePage, ['ip a']);
       await captureStep(consolePage, testInfo, 'INT-CON-032-static-ip-a');
     });
 
-    await step(6, 7, '게이트웨이 ping 확인', async () => {
+    await step(5, 6, '게이트웨이 ping 확인', async () => {
       detail({ target: DHCP_GATEWAY_IP });
       await runGuestConsoleCommands(consolePage, [
         `ping -c 4 -W 2 ${DHCP_GATEWAY_IP}`,
@@ -111,7 +108,7 @@ export async function verifyInterSegmentConnectivity(
       await captureStep(consolePage, testInfo, 'INT-CON-032-gateway-ping');
     });
 
-    await step(7, 7, '이기종 세그먼트 인스턴스 ping 확인', async () => {
+    await step(6, 6, '이기종 세그먼트 인스턴스 ping 확인', async () => {
       detail({ target: nonstopInstance.ip });
       await runGuestConsoleCommands(consolePage, [
         `ping -c 4 -W 2 ${nonstopInstance.ip}`,

@@ -6,7 +6,11 @@ import {
   selectedImageName,
   TEST_ENV,
 } from './env';
-import { assertContrabassResponse, waitForContrabassListReady } from '../ui/screen';
+import {
+  assertContrabassResponse,
+  dismissVisibleCloudViewPanel,
+  waitForContrabassListReady,
+} from '../ui/screen';
 import { CONTRABASS_MENU, openContrabassMenuList, refreshContrabassMenuList } from '../ui/menu';
 import {
   findTableRow,
@@ -23,6 +27,7 @@ import {
   clickCreateSubmitInSurface,
   submitCreateForm,
 } from '../ui/form';
+import { withContrabassAuthRetry } from './session-retry';
 
 export async function openInstanceList(page: Page): Promise<void> {
   await openInstanceListByMenu(page);
@@ -60,6 +65,44 @@ export async function openInstanceDetailTab(
   await waitForContrabassListReady(page).catch(() => undefined);
 }
 
+/** 리부트·시작 등 행 작업 메뉴를 열기 전 ACTIVE·RUNNING·작업 중이 아님을 확인한다. */
+export async function waitForInstancePowerMenuReady(
+  page: Page,
+  instanceName: string,
+  timeout = 3 * 60_000,
+): Promise<void> {
+  await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, timeout);
+  await expect.poll(async () => {
+    const row = await optionalRow(page, instanceName);
+    if (!row) return false;
+    const text = await row.innerText();
+    if (/ERROR|FAILED|오류|실패/i.test(text)) {
+      throw new Error(`${instanceName} entered an error state: ${text}`);
+    }
+    if (/REBOOT|리부트|재시작|MIGRAT|마이그|BUILD|생성\s*중|SPAWN|RESIZE|사양\s*변경/i.test(text)) {
+      return false;
+    }
+    return /RUNNING|실행|가동/i.test(text);
+  }, {
+    timeout,
+    intervals: [2_000, 5_000, 10_000],
+    message: `${instanceName}가 전원 작업 메뉴를 열 수 있는 ACTIVE·RUNNING 상태가 되지 않았습니다.`,
+  }).toBe(true);
+  await page.waitForTimeout(2_000);
+}
+
+/** SHUTOFF 상태에서 행 ⋮ 메뉴 두 번째 항목(스크린: "시작") */
+export const INSTANCE_POWER_MENU_START = /^(시작|Start|전원\s*켜기)$/i;
+
+function isNovaServerStartPath(responsePath: RegExp): boolean {
+  const sample = [
+    'https://example/compute/servers/abc/start',
+    'https://example/compute/servers/abc/start?foo=1',
+    'https://example/compute/servers/abc/action/start',
+  ];
+  return sample.some(url => responsePath.test(url));
+}
+
 /** 인스턴스 작업 메뉴의 전원 동작을 실행하고 목표 상태까지 기다린다. */
 export async function performInstancePowerAction(
   page: Page,
@@ -68,16 +111,33 @@ export async function performInstancePowerAction(
   responsePath: RegExp,
   expectedStatus: RegExp,
 ): Promise<void> {
-  const row = await findInstanceRow(page, instanceName);
-  await openRowAction(page, row, action);
-  const responsePromise = page.waitForResponse(response => (
-    ['POST', 'PUT'].includes(response.request().method())
-    && responsePath.test(response.url())
-    && response.status() !== 401
-  ), { timeout: 45_000 });
-  await confirmVisibleModal(page);
-  await assertContrabassResponse(await responsePromise, `${instanceName} ${action}`);
-  await waitForInstanceStatus(page, instanceName, expectedStatus, 5 * 60_000);
+  const actionLabel = String(action);
+  const isInstanceStart = isNovaServerStartPath(responsePath);
+  if (isInstanceStart) {
+    await waitForInstanceStatus(page, instanceName, /SHUTOFF|종료|꺼짐/i, 5 * 60_000);
+  } else if (/reboot|리부트|마이그/i.test(actionLabel)) {
+    await waitForInstancePowerMenuReady(page, instanceName);
+  }
+
+  await withContrabassAuthRetry(page, async () => {
+    const row = await findInstanceRow(page, instanceName);
+    await openRowAction(page, row, action, {
+      maxAttempts: 3,
+      refreshListOnRetry: true,
+    });
+    const responsePromise = page.waitForResponse(response => (
+      ['POST', 'PUT'].includes(response.request().method())
+      && responsePath.test(response.url())
+      && response.status() !== 401
+    ), { timeout: 45_000 });
+    await confirmVisibleModal(page);
+    await assertContrabassResponse(await responsePromise, `${instanceName} ${action}`);
+  });
+  const statusWaitMs = isInstanceStart ? 10 * 60_000 : 5 * 60_000;
+  await waitForInstanceStatus(page, instanceName, expectedStatus, statusWaitMs);
+  if (/reboot|리부트/i.test(actionLabel)) {
+    await page.waitForTimeout(2_000);
+  }
 }
 
 /** 인스턴스 목록 행에서 헤더 이름을 기준으로 호스트 값을 읽는다. */
@@ -149,7 +209,7 @@ export async function waitForInstanceStatus(
     await openInstanceListByMenu(page);
   }
 
-  console.log(`\n [nova] ${instanceName} 상태가 ${expected}가 될 때까지 대기합니다 (최대 ${Math.round(timeout / 60_000)}분)`);
+  console.log(`\n [NOVA] ${instanceName} 상태가 ${expected}가 될 때까지 대기합니다 (최대 ${Math.round(timeout / 60_000)}분)\n`);
 
   let rowText = '';
   await expect.poll(async () => {
@@ -282,8 +342,31 @@ async function setNovaSwitchByText(
   if (current !== enabled) await control.click();
 }
 
-async function selectNovaNamedRow(root: Page | Locator, name: string): Promise<void> {
-  await selectTableRow(root.locator('tbody tr').filter({ hasText: name }).first());
+async function selectNovaNamedRow(
+  root: Page | Locator,
+  name: string,
+  options?: {
+    onRetry?: () => Promise<void>;
+  },
+): Promise<void> {
+  const page = 'goto' in root ? root : root.page();
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const row = root.locator('tbody tr').filter({ hasText: name }).first();
+      await selectTableRow(row);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= 2) break;
+      if (options?.onRetry) {
+        await options.onRetry();
+      } else {
+        await page.waitForTimeout(2_000);
+      }
+    }
+  }
+  throw lastError;
 }
 
 async function clickVisibleDropdownOption(
@@ -471,10 +554,31 @@ async function configureNovaSnapshotSourceAndFlavor(
   );
 }
 
+async function dismissSegmentModalHints(modal: Locator): Promise<void> {
+  for (const closeButton of await modal.getByRole('button', { name: 'close' }).all()) {
+    if (await closeButton.isVisible().catch(() => false)) {
+      await closeButton.click().catch(() => undefined);
+    }
+  }
+}
+
+async function searchNovaModalTable(
+  modal: Locator,
+  query: string,
+): Promise<void> {
+  const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
+  await expect(search).toBeVisible({ timeout: 15_000 });
+  await search.fill(query);
+  await search.press('Enter');
+  await waitForContrabassListReady(modal.page());
+  await modal.page().waitForTimeout(800);
+}
+
 async function configureNovaNetwork(
   page: Page,
   options: NovaInstanceCreateOptions,
 ): Promise<void> {
+  await dismissVisibleCloudViewPanel(page).catch(() => undefined);
   const addIp = page.getByRole('button', { name: /고정 IP 추가/ }).first();
   await expect(addIp).toBeVisible({ timeout: 15_000 });
   await addIp.click();
@@ -483,20 +587,24 @@ async function configureNovaNetwork(
     ? roleDialog
     : page.locator('.ant-modal:visible').last();
   await expect(modal).toBeVisible({ timeout: 15_000 });
+  await dismissSegmentModalHints(modal);
 
   if (!options.subnetName) {
     const automaticAllocation = modal.getByRole('radio', {
       name: /세그먼트 내 자동 할당/,
     }).first();
-    await expect(automaticAllocation).toBeVisible({ timeout: 10_000 });
+    await expect(automaticAllocation).toBeVisible({ timeout: 15_000 });
     await automaticAllocation.check();
     await expect(automaticAllocation).toBeChecked();
-    const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
-    await search.fill(options.networkName);
-    await search.press('Enter');
-    await selectNovaNamedRow(modal, options.networkName);
+    await searchNovaModalTable(modal, options.networkName);
+    await selectNovaNamedRow(modal, options.networkName, {
+      onRetry: async () => {
+        await dismissSegmentModalHints(modal);
+        await searchNovaModalTable(modal, options.networkName);
+      },
+    });
     await modal.getByRole('button', { name: '추가', exact: true }).click();
-    await expect(modal).toBeHidden({ timeout: 30_000 });
+    await expect(modal).toBeHidden({ timeout: 45_000 });
     return;
   }
 
@@ -506,23 +614,31 @@ async function configureNovaNetwork(
   const manualAllocation = modal.getByRole('radio', {
     name: /서브넷 내 수동 할당/,
   }).first();
-  await expect(manualAllocation).toBeVisible({ timeout: 10_000 });
+  await expect(manualAllocation).toBeVisible({ timeout: 15_000 });
   await manualAllocation.check();
   await expect(manualAllocation).toBeChecked();
-  const search = modal.getByPlaceholder(/항목 이름|Please enter|입력/).first();
-  await search.fill(options.networkName);
-  await search.press('Enter');
-  await selectNovaNamedRow(modal, options.networkName);
+  await searchNovaModalTable(modal, options.networkName);
+  await selectNovaNamedRow(modal, options.networkName, {
+    onRetry: async () => {
+      await dismissSegmentModalHints(modal);
+      await searchNovaModalTable(modal, options.networkName);
+    },
+  });
   await modal.getByRole('button', { name: '다음', exact: true }).click();
-  await selectNovaNamedRow(modal, options.subnetName);
+  await searchNovaModalTable(modal, options.subnetName);
+  await selectNovaNamedRow(modal, options.subnetName, {
+    onRetry: async () => {
+      await searchNovaModalTable(modal, options.subnetName as string);
+    },
+  });
   await modal.getByRole('button', { name: '다음', exact: true }).click();
 
   const ip = modal.getByLabel(/IP|주소/).first()
     .or(modal.getByPlaceholder(/IP|주소/).first());
-  await expect(ip).toBeVisible({ timeout: 10_000 });
+  await expect(ip).toBeVisible({ timeout: 15_000 });
   await ip.fill(options.fixedIp);
   await modal.getByRole('button', { name: '추가', exact: true }).click();
-  await expect(modal).toBeHidden({ timeout: 30_000 });
+  await expect(modal).toBeHidden({ timeout: 45_000 });
 }
 
 async function configureNovaSecurity(

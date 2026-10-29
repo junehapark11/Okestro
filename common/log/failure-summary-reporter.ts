@@ -15,7 +15,7 @@ import {
 } from '../report/scenario-steps';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
 
-/* common/utils/ui.mjs 의 LINE_WIDTH 와 동일. .mjs import는 TS 타입 오류가 나서 여기서 맞춤. */
+/** common/utils/ui.mjs · log-shared.mts LINE_WIDTH 와 동일 값 유지. */
 const LINE_WIDTH = 110;
 
 /* 헤더 ═ 구분선과 같은 길이. TC 사이에는 ─ 를 쓴다. */
@@ -157,6 +157,7 @@ export default class FailureSummaryReporter implements Reporter {
     const rows = buildTcRows(tests);
     const passed = rows.filter(row => row.outcome === 'pass');
     const failed = rows.filter(row => row.outcome === 'fail');
+    const pending = rows.filter(row => row.outcome === 'pending');
     const skipped = rows.filter(row => row.outcome === 'skip');
     const finished = passed.length + failed.length;
     const wallClockMs = wallClockDuration(tests);
@@ -168,6 +169,7 @@ export default class FailureSummaryReporter implements Reporter {
       '',
       summaryLine('PASS', String(passed.length)),
       summaryLine('FAIL', String(failed.length)),
+      summaryLine('N/A', String(pending.length)),
       ...(skipped.length > 0
         ? [summaryLine('SKIP', String(skipped.length))]
         : []),

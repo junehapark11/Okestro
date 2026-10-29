@@ -5,6 +5,9 @@ import {
   formatHeaderOs,
 } from '../log/format-log-os.mjs';
 
+/** CLI·로그 구분선 너비 — common/log/log-shared.mts LINE_WIDTH 와 동일 값 유지. */
+export const LINE_WIDTH = 110;
+
 export const color = {
   reset: '\x1b[0m',
   blue: '\x1b[34m',
@@ -16,8 +19,6 @@ export const color = {
   red: '\x1b[31m',
   dim: '\x1b[2m',
 };
-
-export const LINE_WIDTH = 110;
 
 export const line = {
   single: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,

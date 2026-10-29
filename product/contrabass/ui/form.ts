@@ -5,6 +5,7 @@ import {
   type Response,
 } from '@playwright/test';
 import { debugApi } from '../../../common/log/contrabass-run-log';
+import { withContrabassAuthRetry } from '../support/session-retry';
 import { assertContrabassResponse } from './screen';
 
 /** 배포 버전별 placeholder 차이를 피하기 위해 라벨 다음 숫자 입력을 우선 찾는다. */
@@ -242,14 +243,19 @@ export async function submitCreateForm(
   label: string,
   timeout = 30_000,
 ): Promise<Response> {
-  const responsePromise = page.waitForResponse(
-    response => matcher(response.url(), response.request().method()),
-    { timeout },
-  );
-  const [response] = await Promise.all([responsePromise, clickCreateSubmitInSurface(surface)]);
-  const payload = await assertContrabassResponse(response, label);
-  debugApi(response.request().method(), response.url(), response.status(), payload);
-  return response;
+  return withContrabassAuthRetry(page, async () => {
+    const responsePromise = page.waitForResponse(
+      response => matcher(response.url(), response.request().method()),
+      { timeout },
+    );
+    const [response] = await Promise.all([
+      responsePromise,
+      clickCreateSubmitInSurface(surface),
+    ]);
+    const payload = await assertContrabassResponse(response, label);
+    debugApi(response.request().method(), response.url(), response.status(), payload);
+    return response;
+  });
 }
 
 export function pageCreateSurface(page: Page): Locator {

@@ -20,6 +20,7 @@ import {
   loginGuestConsole,
   openInstanceWebConsole,
   runGuestConsoleCommands,
+  waitForGuestConsoleShell,
 } from '../../support/console';
 import { countEnabledUpComputeHosts } from './nova-ui';
 
@@ -131,7 +132,7 @@ async function migrateInstance(
     ['POST', 'PUT'].includes(response.request().method())
     && /\/compute\/servers\/[^/]+\/[^?]*migrat/i.test(response.url())
     && response.status() !== 401
-  ), { timeout: 60_000 });
+  ), { timeout: 120_000 });
   const submit = modal.getByRole('button', { name: /확인|마이그레이션|Confirm|Migrate/i }).last();
   await expect(submit).toBeVisible({ timeout: 15_000 });
   await expect(submit).toBeEnabled();
@@ -160,6 +161,7 @@ async function captureUptime(
       TEST_ENV.guestUsername as string,
       TEST_ENV.guestPassword as string,
     );
+    await waitForGuestConsoleShell(consolePage);
     await runGuestConsoleCommands(consolePage, [
       `echo "=== ${marker} ==="`,
       'uptime',

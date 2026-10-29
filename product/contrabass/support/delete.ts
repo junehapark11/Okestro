@@ -570,12 +570,13 @@ async function warnIfUiRowRemains(
   }
 }
 
+/** 목록에 행이 있어 삭제를 시도했으면 true, 없어 건너뛰면 false */
 export async function deleteListResource(
   page: Page,
   path: string,
   name: string,
   options: DeleteResourceOptions = {},
-): Promise<void> {
+): Promise<boolean> {
   const menu = contrabassMenuForPath(path);
   const openList = async () => {
     await openContrabassMenuList(page, menu);
@@ -595,7 +596,7 @@ export async function deleteListResource(
   if (!options.absenceApiPath) await openList();
   const row = await optionalRow(page, name);
   if (!row) {
-    return;
+    return false;
   }
   const deleteOptions: DeleteResourceOptions = options.absenceApiPath
     ? {
@@ -623,9 +624,9 @@ export async function deleteListResource(
       options.timeout ?? 5 * 60_000,
     );
     await warnIfUiRowRemains(uiRow, name, refreshListOnce);
-    return;
+    return true;
   }
-  if (options.continueWhenRowGone) return;
+  if (options.continueWhenRowGone) return true;
 
   await expectUiRowGone(
     uiRow,
@@ -633,6 +634,7 @@ export async function deleteListResource(
     refreshListOnce,
     options.timeout ?? 5 * 60_000,
   );
+  return true;
 }
 
 export async function deleteDetailTabResource(

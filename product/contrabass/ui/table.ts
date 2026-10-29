@@ -8,10 +8,23 @@ import {
 } from './menu';
 
 export async function findTableRow(page: Page, name: string): Promise<Locator> {
-  await applySearch(page, name);
-  const row = page.locator('tbody tr').filter({ hasText: name }).first();
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  return row;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      await applySearch(page, name);
+      const row = page.locator('tbody tr').filter({ hasText: name }).first();
+      await expect(row).toBeVisible({
+        timeout: attempt === 1 ? 25_000 : 35_000,
+      });
+      return row;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= 2) break;
+      await refreshContrabassMenuList(page).catch(() => undefined);
+      await page.waitForTimeout(2_000);
+    }
+  }
+  throw lastError;
 }
 
 export async function waitForTableStatus(
@@ -31,14 +44,27 @@ export async function waitForTableStatus(
 export async function selectTableRow(
   row: Locator,
 ): Promise<void> {
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  const radio = row.getByRole('radio').first();
-  if (await radio.count() > 0) {
-    await radio.check({ force: true });
-    await expect(radio).toBeChecked();
-    return;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      await expect(row).toBeVisible({
+        timeout: attempt === 1 ? 25_000 : 35_000,
+      });
+      const radio = row.getByRole('radio').first();
+      if (await radio.count() > 0) {
+        await radio.check({ force: true });
+        await expect(radio).toBeChecked();
+        return;
+      }
+      await row.click();
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= 2) break;
+      await row.page().waitForTimeout(2_000);
+    }
   }
-  await row.click();
+  throw lastError;
 }
 
 /** 체크박스 행을 요청한 상태로 맞춘다. */
@@ -60,10 +86,17 @@ export async function setTableRowChecked(
   }
 }
 
+export type OpenRowActionOptions = {
+  maxAttempts?: number;
+  /** 재시도 전 목록 새로고침 (전원·리부트 등 행 상태가 바뀐 뒤 메뉴가 안 열릴 때) */
+  refreshListOnRetry?: boolean;
+};
+
 export async function openRowAction(
   page: Page,
   row: Locator,
   actionName: string | RegExp,
+  options: OpenRowActionOptions = {},
 ): Promise<void> {
   const actionCandidates = [
     row.getByRole('button', { name: 'more_horiz', exact: true }).last(),
@@ -72,8 +105,12 @@ export async function openRowAction(
     row.locator('td').last().locator('button').last(),
     row.locator('button').last(),
   ];
-  const maxAttempts = 2;
+  const maxAttempts = options.maxAttempts ?? 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (attempt > 1 && options.refreshListOnRetry) {
+      await refreshContrabassMenuList(page).catch(() => undefined);
+      await page.waitForTimeout(2_000);
+    }
     await page.keyboard.press('Escape').catch(() => undefined);
     await expect(row, '작업을 수행할 행이 화면에 표시되어야 합니다.').toBeVisible();
     await row.scrollIntoViewIfNeeded();

@@ -259,28 +259,28 @@ test.describe('사전조건 생성 자원 UI 삭제', () => {
     }
 
     let routerDeleted = !getIdsEnv(IDS_KEYS.ROUTER_NAME);
-    await runStep('INT-CON-032 | 라우터 삭제', async () => {
+    await runStep('INT-CON-057 | 라우터 삭제', async () => {
       routerDeleted = await deleteRouterResources(page);
     });
-    await runStep('INT-CON-006 | DHCP/STATIC 세그먼트 삭제', async () => {
+    await runStep('INT-CON-057 | DHCP/STATIC 세그먼트 삭제', async () => {
       await deleteNetworkResources(page, routerDeleted);
     });
-    await runStep('INT-CON-037 | 볼륨 그룹 삭제', async () => {
+    await runStep('INT-CON-057 | 볼륨 그룹 삭제', async () => {
       await deleteVolumeGroupResources(page);
     });
-    await runStep('INT-CON-007 | 볼륨 타입 삭제', async () => {
+    await runStep('INT-CON-057 | 볼륨 타입 삭제', async () => {
       await deleteVolumeTypeResources(page);
     });
-    await runStep('INT-CON-013 | 보안 그룹 삭제', async () => {
+    await runStep('INT-CON-057 | 보안 그룹 삭제', async () => {
       await deleteSecurityGroupResources(page);
     });
-    await runStep('INT-CON-011 | 키페어 삭제', async () => {
+    await runStep('INT-CON-057 | 키페어 삭제', async () => {
       await deleteKeypairResources(page);
     });
-    await runStep('INT-CON-012 | 불러온 키페어 삭제', async () => {
+    await runStep('INT-CON-057 | 불러온 키페어 삭제', async () => {
       await deleteImportedKeypairResources(page);
     });
-    await runStep('INT-CON-005 | 인스턴스 유형 삭제', async () => {
+    await runStep('INT-CON-057 | 인스턴스 유형 삭제', async () => {
       await deleteFlavorResources(page);
     });
   });

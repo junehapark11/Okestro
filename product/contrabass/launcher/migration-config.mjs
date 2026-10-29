@@ -51,13 +51,24 @@ export async function askMigrationTargetHost(
 ) {
   stdout.write('\n 🔑 컴퓨트 호스트 목록을 조회합니다...\n');
 
+  const hostChoices = [MIGRATION_TARGET_AUTO_LABEL, ...hosts];
+  const { pending: hostPending } = buildPendingEnvValues(selections);
+  const currentHostLabel = migrationTargetDisplayValue(selections, {
+    ...envValues,
+    ...hostPending,
+  });
+  const defaultChoice = hostChoices.includes(currentHostLabel)
+    ? currentHostLabel
+    : undefined;
+
   const choice = await select(
     input,
-    [MIGRATION_TARGET_AUTO_LABEL, ...hosts],
+    hostChoices,
     {
       showDivider: false,
       allowBackCommand: true,
       allowQuit: true,
+      defaultChoice,
       menuGuide: () => {
         stdout.write(`${MIGRATION_HOST_NOTICE}\n\n`);
       },
@@ -101,13 +112,21 @@ export async function askBlockMigration(
     total = CONTRABASS_TEST_MIGRATION_API_TOTAL,
   },
 ) {
+  const blockChoices = [SHARED_STORAGE_MIGRATION_LABEL, LOCAL_DISK_MIGRATION_LABEL];
+  const { pending: blockPending } = buildPendingEnvValues(selections);
+  const defaultChoice = blockMigrationDisplayValue(selections, {
+    ...envValues,
+    ...blockPending,
+  });
+
   const choice = await select(
     input,
-    [SHARED_STORAGE_MIGRATION_LABEL, LOCAL_DISK_MIGRATION_LABEL],
+    blockChoices,
     {
       showDivider: false,
       allowBackCommand: true,
       allowQuit: true,
+      defaultChoice,
       menuGuide: () => {
         stdout.write(`${MIGRATION_BLOCK_NOTICE}\n\n`);
       },

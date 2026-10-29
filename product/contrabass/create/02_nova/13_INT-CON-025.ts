@@ -16,8 +16,7 @@ import {
   performInstancePowerAction,
 } from '../../support/nova-instance';
 import {
-  loginGuestConsole,
-  openInstanceWebConsole,
+  openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
 
@@ -32,6 +31,14 @@ async function openContrabassDashboardByMenu(page: Page): Promise<void> {
     .toBeVisible({ timeout: 60_000 });
 }
 
+async function waitForMetricCardsIdle(page: Page, timeoutMs = 60_000): Promise<void> {
+  await expect.poll(async () => page.locator('.ant-card-loading:visible').count(), {
+    timeout: timeoutMs,
+    intervals: [250, 500, 1_000],
+    message: '지표 카드 로딩(ant-card-loading)이 끝나야 새로고침할 수 있습니다.',
+  }).toBe(0);
+}
+
 async function clickMetricRefresh(page: Page): Promise<void> {
   const semanticRefresh = page
     .getByRole('button', { name: /refresh.*기준|기준.*refresh|기준/i })
@@ -43,19 +50,42 @@ async function clickMetricRefresh(page: Page): Promise<void> {
     .filter({ has: page.getByText('refresh', { exact: true }) })
     .filter({ visible: true })
     .first();
-  const refresh = await semanticRefresh.isVisible().catch(() => false)
+  const iconRefresh = page
+    .locator('button')
+    .filter({ has: page.locator('[aria-label="refresh"], .anticon-reload') })
+    .filter({ visible: true })
+    .first();
+  let refresh = await semanticRefresh.isVisible().catch(() => false)
     ? semanticRefresh
     : textRefresh;
+  if (!await refresh.isVisible().catch(() => false)) {
+    refresh = iconRefresh;
+  }
 
   await expect(refresh).toBeVisible({ timeout: 30_000 });
+  await waitForMetricCardsIdle(page);
   await expect(refresh).toBeEnabled({ timeout: 60_000 });
-  await refresh.click();
+  await refresh.scrollIntoViewIfNeeded();
+
+  let clicked = false;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await refresh.click({ timeout: 15_000, force: attempt > 1 });
+      clicked = true;
+      break;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await page.waitForTimeout(1_000);
+      await waitForMetricCardsIdle(page, 30_000).catch(() => undefined);
+      await expect(refresh).toBeEnabled({ timeout: 30_000 });
+    }
+  }
+  if (!clicked) {
+    throw new Error('INT-CON-025 | 지표 새로고침 버튼을 클릭하지 못했습니다.');
+  }
+
   await expect(refresh).toBeEnabled({ timeout: 60_000 });
-  await expect.poll(async () => page.locator('.ant-card-loading:visible').count(), {
-    timeout: 60_000,
-    intervals: [250, 500, 1_000],
-    message: '인스턴스 모니터링 지표 새로고침이 완료되어야 합니다.',
-  }).toBe(0);
+  await waitForMetricCardsIdle(page);
 }
 
 /** 인스턴스 모니터링 화면의 기준 시각 옆 새로고침 버튼을 실제 클릭한다. */
@@ -69,6 +99,9 @@ async function refreshContrabassDashboard(page: Page): Promise<void> {
 }
 
 const METRIC_WAIT_OVERLAY_ID = 'contrabass-int-con-025-metric-wait';
+/** 모니터링·대시보드 지표 poll 최대 대기 (5분) */
+const METRIC_POLL_MAX_MS = 5 * 60_000;
+const METRIC_UI_MAX_MS = 60_000;
 const DASHBOARD_CPU_RISE_PERCENT_POINTS = 10;
 const DASHBOARD_MEMORY_RISE_PERCENT_POINTS = 10;
 const DASHBOARD_CPU_RECOVERY_PERCENT_POINTS = 5;
@@ -126,22 +159,46 @@ async function readCurrentCpuUsage(page: Page): Promise<number> {
     .getByText(/^현재 가상 CPU 사용률$|^Current Virtual CPU Usage$/i)
     .filter({ visible: true })
     .first();
-  await expect(label).toBeVisible({ timeout: 60_000 });
+  try {
+    await expect(label).toBeVisible({ timeout: METRIC_UI_MAX_MS });
+  } catch {
+    const monitoringTab = page.getByRole('tab', { name: /모니터링|Monitoring/i }).first();
+    const onMonitoring = await monitoringTab.getAttribute('aria-selected').catch(() => null);
+    throw new Error(
+      onMonitoring === 'true'
+        ? 'INT-CON-025 | 모니터링 탭은 열려 있으나 「현재 가상 CPU 사용률」 영역이 1분 안에 나타나지 않았습니다. UI/버전 차이 또는 탭 로딩 실패를 확인하세요.'
+        : 'INT-CON-025 | 인스턴스 모니터링 탭 또는 CPU 사용률 영역이 1분 안에 보이지 않았습니다.',
+    );
+  }
   const card = label.locator(
     'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-card ")][1]',
   );
-  await expect(card).toBeVisible({ timeout: 60_000 });
-  await expect(card).not.toHaveClass(/ant-card-loading/, { timeout: 60_000 });
+  await expect(card).toBeVisible({ timeout: METRIC_UI_MAX_MS });
+  const cardText = (await card.innerText()).replace(/\s+/g, ' ').trim();
+  if (/데이터가 없습니다|no data/i.test(cardText) && !/(\d+(?:\.\d+)?)\s*%/.test(cardText)) {
+    throw new Error(
+      'INT-CON-025 | CPU 모니터링 카드는 있으나 아직 수집된 지표가 없습니다(「데이터가 없습니다」). 에이전트/수집 주기 또는 VM 부하 스크립트를 확인하세요.',
+    );
+  }
+  try {
+    await expect(card).not.toHaveClass(/ant-card-loading/, { timeout: METRIC_UI_MAX_MS });
+  } catch {
+    throw new Error(
+      'INT-CON-025 | CPU 모니터링 카드 로딩(ant-card-loading)이 1분 안에 끝나지 않았습니다.',
+    );
+  }
 
   let usage: number | undefined;
   await expect.poll(async () => {
-    const match = (await card.innerText()).match(/(\d+(?:\.\d+)?)\s*%/);
+    const text = (await card.innerText()).replace(/\s+/g, ' ').trim();
+    if (/데이터가 없습니다|no data/i.test(text)) return false;
+    const match = text.match(/(\d+(?:\.\d+)?)\s*%/);
     usage = match ? Number.parseFloat(match[1]) : undefined;
     return usage !== undefined;
   }, {
-    timeout: 60_000,
-    intervals: [500, 1_000, 2_000],
-    message: '인스턴스 모니터링 화면에서 현재 가상 CPU 사용률을 읽어야 합니다.',
+    timeout: METRIC_POLL_MAX_MS,
+    intervals: [2_000, 3_000, 5_000],
+    message: 'INT-CON-025 | 5분 안에 현재 가상 CPU 사용률(%)을 읽지 못했습니다.',
   }).toBe(true);
   return usage as number;
 }
@@ -150,7 +207,7 @@ async function waitForCpuUsage(
   page: Page,
   message: string,
   predicate: (usage: number) => boolean,
-  timeout = 6 * 60_000,
+  timeout = METRIC_POLL_MAX_MS,
 ): Promise<number> {
   const removeOverlay = await showMetricWaitOverlay(page, message);
   let usage = 0;
@@ -172,16 +229,16 @@ async function waitForCpuUsage(
 
 async function visibleMetricSurface(page: Page): Promise<Locator> {
   const cpuText = page.getByText(/가상\s*CPU|CPU\s*(?:사용|현황|Usage)/i).filter({ visible: true });
-  await expect(cpuText.first()).toBeVisible({ timeout: 60_000 });
+  await expect(cpuText.first()).toBeVisible({ timeout: METRIC_UI_MAX_MS });
   return cpuText.first();
 }
 
 async function verifyDashboard(page: Page): Promise<void> {
   await openContrabassDashboardByMenu(page);
   await expect(page.getByText(/^프로젝트 가상 CPU 할당량$/).filter({ visible: true }).first())
-    .toBeVisible({ timeout: 60_000 });
+    .toBeVisible({ timeout: METRIC_UI_MAX_MS });
   await expect(page.getByText(/^프로젝트 가상 Memory 할당량$/).filter({ visible: true }).first())
-    .toBeVisible({ timeout: 60_000 });
+    .toBeVisible({ timeout: METRIC_UI_MAX_MS });
 }
 
 async function readDashboardRankingUsage(
@@ -190,15 +247,29 @@ async function readDashboardRankingUsage(
   title: RegExp,
 ): Promise<number> {
   const heading = page.getByText(title).filter({ visible: true }).first();
-  await expect(heading).toBeVisible({ timeout: 60_000 });
+  await expect(heading).toBeVisible({ timeout: METRIC_UI_MAX_MS });
   const panel = heading.locator(
     'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-col ")][1]',
   );
   const row = panel.locator('tbody tr').filter({ hasText: instanceName }).first();
-  await expect(row).toBeVisible({ timeout: 60_000 });
-  const match = (await row.innerText()).match(/(\d+(?:\.\d+)?)\s*%/);
+  const rowVisible = await row.isVisible().catch(() => false);
+  if (!rowVisible) {
+    throw new Error(
+      `INT-CON-025 | 대시보드 ${String(title)} 순위 표에 ${instanceName} 행이 없습니다.`,
+    );
+  }
+  await expect(row).toBeVisible({ timeout: METRIC_UI_MAX_MS });
+  const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();
+  if (/데이터가 없습니다|no data/i.test(rowText)) {
+    throw new Error(
+      `INT-CON-025 | 대시보드 ${String(title)}에 ${instanceName}은 있으나 수집 데이터가 없습니다.`,
+    );
+  }
+  const match = rowText.match(/(\d+(?:\.\d+)?)\s*%/);
   if (!match) {
-    throw new Error(`${String(title)} 사용량 순위에서 ${instanceName}의 비율을 읽지 못했습니다.`);
+    throw new Error(
+      `INT-CON-025 | ${String(title)} 순위에서 ${instanceName}의 % 값을 읽지 못했습니다: ${rowText}`,
+    );
   }
   return Number.parseFloat(match[1]);
 }
@@ -238,7 +309,7 @@ async function waitForDashboardResourceUsage(
       usage = await readDashboardResourceUsage(page, instanceName);
       return predicate(usage);
     }, {
-      timeout: 6 * 60_000,
+      timeout: METRIC_POLL_MAX_MS,
       intervals: [5_000],
       message,
     }).toBe(true);
@@ -281,11 +352,17 @@ export async function verifyDashboardCpuResourceChange(
 
   const consolePage = await step(2, 6, '인스턴스 웹콘솔 진입', async () => {
     const currentRow = await findInstanceRow(page, instanceName);
-    return openInstanceWebConsole(page, context, instanceName, currentRow);
+    return openPreparedGuestConsole(
+      page,
+      context,
+      instanceName,
+      currentRow,
+      guestUsername,
+      guestPassword,
+    );
   });
   try {
     await step(3, 6, 'CPU 부하 실행', async () => {
-      await loginGuestConsole(consolePage, guestUsername, guestPassword);
       await runGuestConsoleCommands(consolePage, ['bash main.sh']);
       await runGuestConsoleCommands(consolePage, ['8']);
       await runGuestConsoleCommands(consolePage, ['2']);

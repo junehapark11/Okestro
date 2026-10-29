@@ -289,18 +289,30 @@ async function setBlockMigrationForSelection(
  * 요청: POST /compute/servers/maintenance-execution { sourceNode, targetNode, vmList[] }
  * 응답 data: { totalCount, successCount, failedCount, migrationFailVmList[] }
  */
+async function dismissMultiMigrationAlerts(modal: Locator): Promise<void> {
+  for (const closeButton of await modal.locator('.ant-alert .ant-alert-close-icon, button[aria-label="close"]').all()) {
+    if (await closeButton.isVisible().catch(() => false)) {
+      await closeButton.click().catch(() => undefined);
+    }
+  }
+}
+
 async function submitMultiMigration(
   page: Page,
   modal: Locator,
   instanceCount: number,
   blockMigration: boolean,
 ): Promise<void> {
+  await dismissMultiMigrationAlerts(modal);
   const responsePromise = page.waitForResponse(response => (
     response.request().method() === 'POST'
     && /\/compute\/servers\/maintenance-execution/.test(response.url())
-  ), { timeout: 60_000 });
+  ), { timeout: 180_000 });
 
-  await modal.getByRole('button', { name: '확인', exact: true }).last().click();
+  const confirm = modal.getByRole('button', { name: '확인', exact: true }).last();
+  await expect(confirm).toBeVisible({ timeout: 15_000 });
+  await expect(confirm).toBeEnabled({ timeout: 30_000 });
+  await confirm.click();
 
   const confirmDialog = page.locator('.ant-modal-confirm:visible, .ant-popconfirm:visible').last();
   if (await confirmDialog.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true).catch(() => false)) {

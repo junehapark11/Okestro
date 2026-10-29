@@ -18,8 +18,13 @@ import {
   printEnvPromptGuide,
   printEnvPromptItem,
 } from '../../../../common/utils/ui.mjs';
+import {
+  LOGIN_UI_TIMEOUT,
+  prepareLoginScreen,
+} from '../../../../common/login/login-page.mjs';
 
-const LOGIN_TIMEOUT = 30_000;
+const LOGIN_TIMEOUT = LOGIN_UI_TIMEOUT;
+const LOGIN_PREPARE_ATTEMPTS = 3;
 const API_TIMEOUT = 30_000;
 const VIOLA_API_ENV_TOTAL = 4;
 let violaEnvTotal = VIOLA_API_ENV_TOTAL;
@@ -605,27 +610,41 @@ async function authenticate(page, {
     );
   }
 
-  try {
-    await page.goto('/login', {
-      waitUntil: 'domcontentloaded',
-      timeout: LOGIN_TIMEOUT,
-    });
-  } catch (error) {
-    if (new URL(page.url()).pathname.includes('/login')) throw error;
+  let usernameInput;
+  let passwordInput;
+  let lastPrepareError;
+  for (let attempt = 1; attempt <= LOGIN_PREPARE_ATTEMPTS; attempt += 1) {
+    try {
+      await prepareLoginScreen(page, '한국어');
+      if (!new URL(page.url()).pathname.includes('/login')) return;
+
+      usernameInput = page.locator('input[name="username"]').first();
+      passwordInput = page.locator('input[name="password"]').first();
+      await usernameInput.waitFor({
+        state: 'visible',
+        timeout: LOGIN_TIMEOUT,
+      });
+      await passwordInput.waitFor({
+        state: 'visible',
+        timeout: LOGIN_TIMEOUT,
+      });
+      lastPrepareError = undefined;
+      break;
+    } catch (error) {
+      lastPrepareError = error;
+      if (attempt >= LOGIN_PREPARE_ATTEMPTS) break;
+      stdout.write(
+        `${color.yellow}[Viola 환경설정] 로그인 화면 준비 재시도 (${attempt + 1}/${LOGIN_PREPARE_ATTEMPTS})${color.reset}\n`,
+      );
+      await page.reload({
+        waitUntil: 'load',
+        timeout: LOGIN_TIMEOUT,
+      }).catch(() => undefined);
+    }
   }
-
-  if (!new URL(page.url()).pathname.includes('/login')) return;
-
-  const usernameInput = page.locator('input[name="username"]').first();
-  const passwordInput = page.locator('input[name="password"]').first();
-  await usernameInput.waitFor({
-    state: 'visible',
-    timeout: LOGIN_TIMEOUT,
-  });
-  await passwordInput.waitFor({
-    state: 'visible',
-    timeout: LOGIN_TIMEOUT,
-  });
+  if (lastPrepareError) {
+    throw lastPrepareError;
+  }
   await usernameInput.fill(username);
   await passwordInput.fill(password);
   await page
