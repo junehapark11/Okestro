@@ -98,15 +98,26 @@ export async function openRowAction(
   actionName: string | RegExp,
   options: OpenRowActionOptions = {},
 ): Promise<void> {
+  // 이름 칸 등 링크형 버튼(ant-btn link between-cell-value)은 누르면 상세 화면으로 넘어가므로 후보에서 뺀다.
+  const actionButton = 'button:not(.between-cell-value):not(.ant-btn-link):not(.link)';
   const actionCandidates = [
     row.getByRole('button', { name: 'more_horiz', exact: true }).last(),
     row.getByRole('button', { name: /more_horiz|작업|…|\.\.\./ }).last(),
-    row.locator('td').last().getByRole('button').last(),
-    row.locator('td').last().locator('button').last(),
-    row.locator('button').last(),
+    row.locator('td').last().locator(actionButton).last(),
+    row.locator(actionButton).last(),
   ];
+  const listUrl = page.url();
   const maxAttempts = options.maxAttempts ?? 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // 앞 시도에서 다른 화면(상세 등)으로 넘어갔으면 목록으로 되돌아온 뒤 다시 시도한다.
+    if (attempt > 1 && page.url() !== listUrl) {
+      console.warn(`[행 작업] 목록 화면을 벗어나 되돌아갑니다: ${new URL(page.url()).pathname}`);
+      await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      if (page.url() !== listUrl) {
+        await page.goto(listUrl, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      }
+      await waitForContrabassListReady(page).catch(() => undefined);
+    }
     if (attempt > 1 && options.refreshListOnRetry) {
       await refreshContrabassMenuList(page).catch(() => undefined);
       await page.waitForTimeout(2_000);

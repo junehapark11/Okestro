@@ -150,8 +150,19 @@ export async function fillPlaceholder(
 
 /** 목록 화면의 `+ 생성` / `생성`만 누른다. 모달 제출 버튼과 섞지 않는다. */
 export async function clickListCreate(page: Page): Promise<void> {
-  const create = page.getByRole('button', { name: /^\+\s*생성$/ }).first()
-    .or(page.getByRole('button', { name: /생성|Create/ }).first());
+  // 표 안 이름 칸도 버튼(ant-btn link)이라, "생성"이 들어간 아무 버튼을 찾으면 행을 눌러 상세로 들어갈 수 있다.
+  // 표(tbody) 밖에 있고 이름이 "생성"/"Create"뿐인 버튼(+·아이콘 이름 접두 허용)만 누른다.
+  // "볼륨 생성"처럼 이름이 긴 화면은 표 밖 버튼에 한해 넓은 조건으로 한 번 더 찾는다.
+  const outsideTable = page.locator('button:not(tbody button)');
+  const exact = page.getByRole('button', { name: /^(?:\+|plus|add)?\s*(?:생성|Create)$/i })
+    .and(outsideTable)
+    .filter({ visible: true })
+    .first();
+  const loose = page.getByRole('button', { name: /생성|Create/i })
+    .and(outsideTable)
+    .filter({ visible: true })
+    .first();
+  const create = await exact.waitFor({ state: 'visible', timeout: 15_000 }).then(() => exact, () => loose);
   await expect(create).toBeVisible({ timeout: 15_000 });
   await expect(create).toBeEnabled();
   await create.click();

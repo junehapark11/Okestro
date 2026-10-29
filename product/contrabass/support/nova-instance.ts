@@ -278,7 +278,12 @@ export type NovaInstanceCreateOptions = {
   /** 호스트 지정 시 고를 컴퓨트 호스트. 없으면 기존처럼 "자동 지정"을 유지한다. */
   hostName?: string;
   /** hostName과 함께 고를 가용성 존. 기본값 nova. */
-  availabilityZone?: string;  expectFailure?: boolean;
+  availabilityZone?: string;
+  /** 생성 폼에서 고를 프로젝트. 없으면 TEST_PROJECT_NAME. (INT-CON-046 쿼터 프로젝트) */
+  projectName?: string;
+  /** 고를 보안 그룹. 없으면 사전조건 보안 그룹(PW_SG_NAME). 'default'면 default만 체크한다. (INT-CON-046) */
+  securityGroupName?: string;
+  expectFailure?: boolean;
   skipIdsSave?: boolean;
   skipStatusWait?: boolean;
 };
@@ -645,12 +650,13 @@ async function configureNovaSecurity(
   page: Page,
   options: NovaInstanceCreateOptions,
 ): Promise<void> {
-  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
+  const securityGroupName = options.securityGroupName ?? requireIdsEnv(IDS_KEYS.SG_NAME);
+  const useDefaultOnly = /^default$/i.test(securityGroupName);
   const securityGroup = novaFormItem(page, /보안 그룹/);
   const defaultRow = securityGroup.locator('tbody tr')
     .filter({ hasText: /^default/i })
     .first();
-  if (await defaultRow.isVisible().catch(() => false)) {
+  if (!useDefaultOnly && await defaultRow.isVisible().catch(() => false)) {
     await setTableRowChecked(defaultRow, false);
   }
 
@@ -661,7 +667,9 @@ async function configureNovaSecurity(
   await securityGroupSearch.fill(securityGroupName);
   await securityGroupSearch.press('Enter');
   await setTableRowChecked(
-    securityGroup.locator('tbody tr').filter({ hasText: securityGroupName }).first(),
+    useDefaultOnly
+      ? defaultRow
+      : securityGroup.locator('tbody tr').filter({ hasText: securityGroupName }).first(),
     true,
   );
 
@@ -730,7 +738,7 @@ export async function createNovaInstance(
   await description.fill(options.description);
   await expect(description).toHaveValue(options.description);
   if (!options.instanceSnapshotName) {
-    await selectNovaNamedRow(page, TEST_ENV.projectName);
+    await selectNovaNamedRow(page, options.projectName ?? TEST_ENV.projectName);
   }
   const normal = page.getByRole('radio', { name: /일반/ }).first();
   await expect(normal).toBeVisible({ timeout: 15_000 });
@@ -784,7 +792,7 @@ export async function createNovaInstance(
   if (options.expectFailure) {
     await clickCreateSubmitInSurface(page.locator('body'));
     await expect(page.getByText(
-      /실패|오류|호스트가 없|배치 정책|anti-?a[f]*inity|생성할 수 없/i,
+      /실패|오류|호스트가 없|배치 정책|anti-?a[f]*inity|생성할 수 없|쿼터|quota/i,
     ).first()).toBeVisible({ timeout: 45_000 });
     return page.locator('body');
   }

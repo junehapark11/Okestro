@@ -64,6 +64,16 @@ async function openLoggedInConsole(
   return consolePage;
 }
 
+/**
+ * 콘솔 탭을 닫기 전에 iperf3 서버를 Ctrl+C로 멈춘다.
+ * 탭만 닫으면 VM 안에서 iperf3 -s가 계속 돌아, 같은 VM을 쓰는 다음 TC(032 등)가 셸 프롬프트를 찾지 못한다.
+ * DHCP 쪽 iperf3 클라이언트는 30초 뒤 스스로 끝나므로 멈추지 않는다(멈추면 STATIC 수신이 끊김).
+ */
+async function stopConsoleCommand(consolePage: Page): Promise<void> {
+  await interruptToShellPrompt(consolePage).catch(() => undefined);
+  await consolePage.close().catch(() => undefined);
+}
+
 async function typeConsoleLine(consolePage: Page, value: string): Promise<void> {
   await focusConsole(consolePage);
   await consolePage.keyboard.type(value, { delay: 100 });
@@ -127,6 +137,6 @@ export async function runStaticAndDhcpQosConsole(
       await captureStep(staticConsole, testInfo, 'INT-CON-034-static-qos');
     });
   } finally {
-    await staticConsole.close().catch(() => undefined);
+    await stopConsoleCommand(staticConsole);
   }
 }

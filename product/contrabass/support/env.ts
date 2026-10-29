@@ -162,6 +162,10 @@ export const IDS_KEYS = {
   OCTAVIA_LB_NAME: 'PW_OCTAVIA_LB_NAME',
   OCTAVIA_LB_VIP: 'PW_OCTAVIA_LB_VIP',
   OCTAVIA_THRESHOLD_LB_NAME: 'PW_OCTAVIA_THRESHOLD_LB_NAME',
+
+  /** INT-CON-046 쿼터 테스트 전용 프로젝트·인스턴스. delete keystone이 정리한다. */
+  QUOTA_PROJECT_NAME: 'PW_QUOTA_PROJECT_NAME',
+  QUOTA_INSTANCE_NAMES: 'PW_QUOTA_INSTANCE_NAMES',
 } as const;
 
 const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');

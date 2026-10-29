@@ -65,12 +65,17 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 
 | 생성 파일 | 검증 내용 | 비고 |
 | --- | --- | --- |
+| `02_nova/15_INT-CON-019` | DHCP VM 웹 콘솔을 열어 게스트 login/셸 프롬프트가 뜨면 성공, 캡처(로그인·명령 실행 안 함) | 자원 생성 없음 |
+| `02_nova/13_INT-CON-025` (026 포함) | 한 시나리오에서 025 → 026 실행: 025는 main.sh 부하 후 대시보드 CPU·Memory 상승 확인, 026은 같은 부하로 인스턴스 모니터링 탭 CPU 상승 → 소프트 리부트 → 감소 확인(결과서·캡처는 TC별) | DHCP VM, `VM_TEST_USERNAME`·`VM_TEST_PW` 필요 |
+| `07_keystone/01_INT-CON-046` | 쿼터 전용 프로젝트 생성 → 쿼터 조회 → 인스턴스 쿼터 1로 수정 → (상단 프로젝트 전환) 첫 VM 생성 → 두 번째 VM 생성 거절 확인 → 원래 프로젝트 복귀 | 보안 그룹 default, 삭제는 `delete/07_keystone/01_DELETE_KEYSTONE`(INT-CON-057: 쿼터 VM → 전체 프로젝트로 전환 후 프로젝트) |
 | `02_nova/14_INT-CON-047` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 테스트 환경 설정 → API 마이그레이션(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
 | `05_octavia/05_INT-CON-064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
 | `08_management/06_INT-CON-048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
 | `08_management/07_INT-CON-049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
 | `08_management/08_INT-CON-061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
 | `09_masakari/01_INT-CON-054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
+| `10_dashboard/01_INT-CON-002` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드(공급자) 가상 자원 개요·전체 가상 CPU/Memory 할당량 값이 뜬 뒤 캡처(상단·하단) | 조회 전용, 끝나면 TEST_PROJECT_NAME으로 복귀 |
+| `10_dashboard/02_INT-CON-003` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드 「노드별 가상 자원 개요」 상세 보기 → 새 탭 Grafana Node Resource Monitoring 캡처 | 조회 전용, 끝나면 TEST_PROJECT_NAME으로 복귀 |
 
 `08_management`는 호스트에 영향을 주는 시나리오가 있어 생성 전체 실행에서 제외되며, 런처에서 하나씩 골라 실행합니다.
 
@@ -83,8 +88,12 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
 - `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
+- `support/nova-instance.ts` `createNovaInstance`의 `projectName`·`securityGroupName` 옵션: 생성 폼에서 고를 프로젝트·보안 그룹을 바꿉니다(없으면 TEST_PROJECT_NAME·사전조건 보안 그룹). `securityGroupName: 'default'`면 default 보안 그룹만 체크합니다. `expectFailure`는 쿼터 초과 문구(쿼터/quota)도 실패로 인식합니다(INT-CON-046).
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: Octavia 백엔드 VM 웹콘솔에서 `main.sh` 메뉴를 입력합니다(`utils.ts`의 `openInstanceWebConsole`과 별개).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
 - `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `TEST_PROVIDER_NAME`·`TEST_PROJECT_NAME` 기준으로 API 조회를 실행합니다.
+- `support/console.ts` 콘솔 입력 재시도(`typeVisibleConsoleText`): 입력 글자가 화면에 안 보이면 Alt를 눌렀다 떼고 Ctrl+G를 보낸 뒤 다시 입력합니다(실행 중 Alt+Tab 등으로 VM에 Alt가 눌린 채 남아 `^[p^[i…`로 입력되는 문제 대응). 글자 비교는 OCR 공백·한 글자 오인식(`upt ine`)을 허용합니다.
+- `ui/table.ts` `openRowAction`: 행 작업(…) 버튼 후보에서 이름 칸 같은 링크형 버튼(`between-cell-value`, `ant-btn-link`)을 빼고, 재시도 전에 목록 화면을 벗어나 있으면 되돌아온 뒤 다시 엽니다(메뉴가 늦게 떠서 이름을 눌러 상세로 넘어가던 문제, 023·025).
+- `support/project.ts` `switchContrabassProject`: 상단 프로젝트 선택(⇄)으로 현재 프로젝트를 바꿉니다(`ALL_PROJECTS`=전체 프로젝트). suitePage를 공유하므로 쓴 TC는 끝에 TEST_PROJECT_NAME으로 되돌립니다(003, 046).
 - `ocr/eng.traineddata`: 웹콘솔 로그인·명령 결과 확인용 OCR(tesseract.js) 영어 언어 파일(4.0.0_best_int). 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 `utils.ts`의 `CONSOLE_OCR_LANG`으로 읽습니다.
 - `create/02_nova/nova-ui.ts` `createNovaInstanceSteps`: 인스턴스 생성을 run-log 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행하고 name·project·flavor·network 등을 기록합니다(동작 순서는 `createNovaInstance`와 같음).

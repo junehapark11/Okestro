@@ -418,7 +418,14 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
   const collapsedNeedle = expected.replace(/\s+/g, '');
   if (collapsedNeedle.length >= 3 && collapsedHay.includes(collapsedNeedle)) return true;
   const allowed = expected.length <= 6 ? 1 : 2;
-  return normalized.split(/[^a-z0-9./_-]+/).some(word => levenshtein(word, expected) <= allowed);
+  if (normalized.split(/[^a-z0-9./_-]+/).some(word => levenshtein(word, expected) <= allowed)) return true;
+  // 공백이 끼고 글자도 잘못 읽힌 경우("upt ine"): 공백을 뺀 글자에서 같은 길이 구간마다 오타를 허용해 비교
+  if (collapsedNeedle.length < 4) return false;
+  for (let start = 0; start + collapsedNeedle.length <= collapsedHay.length; start += 1) {
+    const segment = collapsedHay.slice(start, start + collapsedNeedle.length);
+    if (levenshtein(segment, collapsedNeedle) <= allowed) return true;
+  }
+  return false;
 }
 
 async function readGuestConsoleText(consolePage: Page): Promise<string> {
@@ -470,6 +477,13 @@ async function typeVisibleConsoleText(consolePage: Page, text: string): Promise<
     const lines = consoleLines(await readGuestConsoleText(consolePage));
     lastLine = lines.at(-1) ?? '';
     if (fuzzyIncludes(lines.slice(-3).join(' '), token)) return;
+    // 실행 중 콘솔 창에서 Alt+Tab 등을 누르면 Alt를 뗀 신호가 VM에 안 가서 Alt가 눌린 채 남는다.
+    // 그러면 글자가 "^[p^[i…"(Alt+글자)로 들어가고 Alt+p가 bash 검색(":")을 연다.
+    // Alt를 한 번 눌렀다 떼서 풀고, Ctrl+G로 bash 검색 모드를 빠져나온다.
+    await consolePage.keyboard.press('AltLeft');
+    await consolePage.keyboard.press('AltRight');
+    await consolePage.keyboard.press('Control+g');
+    await consolePage.waitForTimeout(200);
     // echo가 깨졌으면 줄을 비우고 다시 입력한다.
     await consolePage.keyboard.press('Control+u');
     await consolePage.waitForTimeout(400);

@@ -404,22 +404,42 @@ async function verifyMigrationHistory(
   await historyTab.click();
   await waitForContrabassListReady(page);
 
+  // 이미 선택된 "마이그레이션 이력" 탭을 다시 눌러도 목록을 새로 불러오지 않는다.
+  // 새로고침 버튼이 없으면 "인스턴스" 탭으로 갔다가 돌아와서 이력을 다시 불러온다.
+  const instanceTab = page.getByRole('tab', { name: '인스턴스', exact: true }).first();
+  const reloadHistory = async () => {
+    if (await clickListRefresh(page)) return;
+    if (await instanceTab.isVisible().catch(() => false)) {
+      await instanceTab.click();
+      await waitForContrabassListReady(page).catch(() => undefined);
+    }
+    await historyTab.click();
+    await waitForContrabassListReady(page).catch(() => undefined);
+  };
+
   const route = new RegExp(`${escapeRegExp(sourceHost)}\\s*>\\s*${escapeRegExp(targetHost)}`);
+  let lastStatus = '';
   await expect.poll(async () => {
+    const pending: string[] = [];
     for (const name of instanceNames) {
       const row = page.locator('tbody tr').filter({ hasText: name }).filter({ hasText: route }).first();
       const text = (await row.innerText({ timeout: 2_000 }).catch(() => '')).replace(/\s+/g, ' ');
-      if (!/마이그레이션 완료/.test(text)) {
-        if (!await clickListRefresh(page)) await historyTab.click();
-        return `${name}: ${text || '이력 없음'}`;
-      }
+      if (!/마이그레이션 완료/.test(text)) pending.push(`${name}: ${text || '이력 없음'}`);
     }
-    return 'OK';
+    lastStatus = pending.join(' | ');
+    if (pending.length === 0) return 'OK';
+    await reloadHistory();
+    return lastStatus;
   }, {
     timeout: 5 * 60_000,
     intervals: [5_000, 10_000],
     message: `${targetHost} 마이그레이션 이력에서 ${sourceHost} > ${targetHost} 완료 이력을 찾지 못했습니다.`,
-  }).toBe('OK');
+  }).toBe('OK').catch(error => {
+    throw new Error(
+      `${targetHost} 마이그레이션 이력에서 ${sourceHost} > ${targetHost} 완료 이력을 찾지 못했습니다. 마지막 상태: ${lastStatus}`,
+      { cause: error },
+    );
+  });
   console.log(` >> ${targetHost} 마이그레이션 이력 확인 완료`);
   await captureStep(page, testInfo, 'INT-CON-047-migration-history');
 }

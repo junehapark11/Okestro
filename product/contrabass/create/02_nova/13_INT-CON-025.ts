@@ -13,6 +13,7 @@ import { waitForContrabassReady } from '../../ui/screen';
 import {
   findInstanceRow,
   openInstanceDetailTab,
+  openInstanceListByMenu,
   performInstancePowerAction,
 } from '../../support/nova-instance';
 import {
@@ -104,8 +105,6 @@ const METRIC_POLL_MAX_MS = 5 * 60_000;
 const METRIC_UI_MAX_MS = 60_000;
 const DASHBOARD_CPU_RISE_PERCENT_POINTS = 10;
 const DASHBOARD_MEMORY_RISE_PERCENT_POINTS = 10;
-const DASHBOARD_CPU_RECOVERY_PERCENT_POINTS = 5;
-const DASHBOARD_MEMORY_RECOVERY_PERCENT_POINTS = 1;
 
 type DashboardResourceUsage = {
   cpu: number;
@@ -324,33 +323,76 @@ async function verifyInstanceMonitoring(page: Page, instanceName: string): Promi
   await visibleMetricSurface(page);
 }
 
+/** 025 → 026 사이에 이어지는 부하 상태. 두 TC가 같은 부하를 보고 판정한다. */
+export type DashboardLoadSession = {
+  instanceName: string;
+  consolePage?: Page;
+  loadStarted: boolean;
+  rebooted: boolean;
+  baselineMonitoringCpu?: number;
+  baselineDashboard?: DashboardResourceUsage;
+  loadedDashboard?: DashboardResourceUsage;
+};
+
+export function createDashboardLoadSession(): DashboardLoadSession {
+  return {
+    instanceName: requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME),
+    loadStarted: false,
+    rebooted: false,
+  };
+}
+
+const SOFT_REBOOT_ACTION = /소프트 리부트|Soft Reboot/i;
+const SOFT_REBOOT_PATH = /\/compute\/servers\/[^/]+\/(?:reboot\/soft|action\/reboot\/soft)(?:\?|$)/;
+
+/**
+ * 모니터링 탭(인스턴스 상세 화면)에 있는 채로 리부트하면, 상태 대기가 상세 화면 주소도 "인스턴스 목록"으로 보고
+ * 목록 행을 못 찾은 채 3분을 기다린다. 반드시 인스턴스 목록으로 나온 뒤 소프트 리부트한다.
+ */
+async function softRebootFromList(page: Page, instanceName: string): Promise<void> {
+  await openInstanceListByMenu(page);
+  await performInstancePowerAction(page, instanceName, SOFT_REBOOT_ACTION, SOFT_REBOOT_PATH, /ACTIVE|활성/i);
+}
+
+/**
+ * INT-CON-025 대시보드 CPU 자원 변동 확인.
+ * 부하 전 사용량 → 웹콘솔에서 main.sh 8→2 부하 → 대시보드(프로젝트 가상 CPU·Memory)에 반영될 때까지 확인.
+ * 부하 전 모니터링 탭 CPU 값은 026이 쓰도록 같이 기록해 둔다.
+ * 부하는 끄지 않고 026으로 넘긴다(리부트는 026, 중간 실패 시 정리는 cleanupDashboardLoad).
+ */
 export async function verifyDashboardCpuResourceChange(
   page: Page,
   context: BrowserContext,
   testInfo: TestInfo,
+  session: DashboardLoadSession,
 ): Promise<void> {
   const { guestUsername, guestPassword } = TEST_ENV;
   if (!guestUsername || !guestPassword) {
     throw new Error('INT-CON-025 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
+  const { instanceName } = session;
 
-  const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
-  const baselineDashboardUsage = await step(1, 6, '부하 전 자원 사용량 확인', async () => {
+  await step(1, 4, '부하 전 자원 사용량 확인', async () => {
     const instanceRow = await findInstanceRow(page, instanceName);
     await expect(instanceRow).toContainText(/ACTIVE|활성/i);
     await expect(instanceRow).toContainText(/RUNNING|실행|가동/i);
 
     await verifyInstanceMonitoring(page, instanceName);
-    await readCurrentCpuUsage(page);
+    session.baselineMonitoringCpu = await readCurrentCpuUsage(page);
     await verifyDashboard(page);
     await refreshContrabassDashboard(page);
-    const usage = await readDashboardResourceUsage(page, instanceName);
-    detail({ instance: instanceName, project: TEST_ENV.projectName, cpu: `${usage.cpu}%`, memory: `${usage.memory}%` });
+    session.baselineDashboard = await readDashboardResourceUsage(page, instanceName);
+    detail({
+      instance: instanceName,
+      project: TEST_ENV.projectName,
+      monitoringCpu: `${session.baselineMonitoringCpu}%`,
+      cpu: `${session.baselineDashboard.cpu}%`,
+      memory: `${session.baselineDashboard.memory}%`,
+    });
     await captureStep(page, testInfo, 'INT-CON-025-before-load');
-    return usage;
   });
 
-  const consolePage = await step(2, 6, '인스턴스 웹콘솔 진입', async () => {
+  session.consolePage = await step(2, 4, '인스턴스 웹콘솔 진입', async () => {
     const currentRow = await findInstanceRow(page, instanceName);
     return openPreparedGuestConsole(
       page,
@@ -361,69 +403,118 @@ export async function verifyDashboardCpuResourceChange(
       guestPassword,
     );
   });
-  try {
-    await step(3, 6, 'CPU 부하 실행', async () => {
-      await runGuestConsoleCommands(consolePage, ['bash main.sh']);
-      await runGuestConsoleCommands(consolePage, ['8']);
-      await runGuestConsoleCommands(consolePage, ['2']);
-      await captureStep(consolePage, testInfo, 'INT-CON-025-load-command');
-    });
 
-    const loadedDashboardUsage = await step(4, 6, '부하 반영 확인', async () => {
-      await page.bringToFront();
-      await verifyInstanceMonitoring(page, instanceName);
-      await waitForCpuUsage(
-        page,
-        'CPU 부하가 모니터링 지표에 반영되기를 기다리고 있습니다.',
-        usage => usage >= 90,
-      );
-      await captureStep(page, testInfo, 'INT-CON-025-instance-monitoring-under-load');
+  await step(3, 4, 'CPU 부하 실행', async () => {
+    const consolePage = session.consolePage as Page;
+    session.loadStarted = true;
+    await runGuestConsoleCommands(consolePage, ['bash main.sh']);
+    await runGuestConsoleCommands(consolePage, ['8']);
+    await runGuestConsoleCommands(consolePage, ['2']);
+    await captureStep(consolePage, testInfo, 'INT-CON-025-load-command');
+  });
 
-      await verifyDashboard(page);
-      const usage = await waitForDashboardResourceUsage(
-        page,
-        instanceName,
-        'CPU와 Memory 부하가 대시보드 가상 자원 개요에 반영되기를 기다리고 있습니다.',
-        current => (
-          current.cpu >= baselineDashboardUsage.cpu + DASHBOARD_CPU_RISE_PERCENT_POINTS
-          && current.memory >= baselineDashboardUsage.memory + DASHBOARD_MEMORY_RISE_PERCENT_POINTS
-        ),
-      );
-      detail({ cpu: `${usage.cpu}%`, memory: `${usage.memory}%` });
-      await captureStep(page, testInfo, 'INT-CON-025-dashboard-under-load');
-      return usage;
-    });
-
-    await step(5, 6, '소프트 리부트 확인', () => performInstancePowerAction(
+  await step(4, 4, '부하 반영 확인', async () => {
+    await page.bringToFront();
+    const baseline = session.baselineDashboard as DashboardResourceUsage;
+    await verifyDashboard(page);
+    session.loadedDashboard = await waitForDashboardResourceUsage(
       page,
       instanceName,
-      /소프트 리부트|Soft Reboot/i,
-      /\/compute\/servers\/[^/]+\/(?:reboot\/soft|action\/reboot\/soft)(?:\?|$)/,
-      /ACTIVE|활성/i,
-    ));
-
-    await step(6, 6, '리부트 후 자원 사용량 확인', async () => {
-      await verifyInstanceMonitoring(page, instanceName);
-      await waitForCpuUsage(
-        page,
-        '소프트 리부트 후 CPU 지표가 정상화되기를 기다리고 있습니다.',
-        usage => usage <= 30,
-      );
-      await captureStep(page, testInfo, 'INT-CON-025-after-reboot');
-
-      await verifyDashboard(page);
-      await waitForDashboardResourceUsage(
-        page,
-        instanceName,
-        '소프트 리부트 후 대시보드 가상 자원 사용량이 정상화되기를 기다리고 있습니다.',
-        usage => (
-          usage.cpu <= loadedDashboardUsage.cpu - DASHBOARD_CPU_RECOVERY_PERCENT_POINTS
-          && usage.memory <= loadedDashboardUsage.memory - DASHBOARD_MEMORY_RECOVERY_PERCENT_POINTS
-        ),
-      );
-      await captureStep(page, testInfo, 'INT-CON-025-success');
+      'CPU와 Memory 부하가 대시보드 가상 자원 개요에 반영되기를 기다리고 있습니다.',
+      current => (
+        current.cpu >= baseline.cpu + DASHBOARD_CPU_RISE_PERCENT_POINTS
+        && current.memory >= baseline.memory + DASHBOARD_MEMORY_RISE_PERCENT_POINTS
+      ),
+    );
+    detail({
+      cpu: `${session.loadedDashboard.cpu}%`,
+      memory: `${session.loadedDashboard.memory}%`,
     });
-  } finally {
-    await consolePage.close().catch(() => undefined);
+    await captureStep(page, testInfo, 'INT-CON-025-dashboard-under-load');
+  });
+}
+
+/** 모니터링 탭 아래쪽(메모리·네트워크 현황 등)도 남기도록 본문을 내려 한 장 더 캡처한다. */
+async function captureMonitoringBelow(page: Page, testInfo: TestInfo, name: string): Promise<void> {
+  const main = page.locator('main').filter({ visible: true }).last();
+  const box = await main.boundingBox();
+  if (!box) return;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 1_500);
+  await page.waitForTimeout(1_000);
+  await captureStep(page, testInfo, name);
+  await page.mouse.wheel(0, -3_000);
+}
+
+/**
+ * INT-CON-026 인스턴스 모니터링 정보 조회 및 연동 정합성 검증.
+ * 025가 건 부하(main.sh 8→2)로 인스턴스 상세 > 모니터링 탭 값이 실제로 오르고,
+ * 소프트 리부트로 부하를 끈 뒤 다시 내려가는지(정상 변동) 확인한다.
+ */
+export async function verifyInstanceMonitoringChange(
+  page: Page,
+  testInfo: TestInfo,
+  session: DashboardLoadSession,
+): Promise<void> {
+  const { instanceName, baselineMonitoringCpu } = session;
+  if (!session.loadStarted || baselineMonitoringCpu === undefined) {
+    throw new Error('INT-CON-025에서 부하 전 모니터링 값을 확보하지 못했거나 부하를 걸지 못했습니다. 025 실패 원인을 먼저 확인하세요.');
+  }
+
+  const loadedCpu = await step(1, 4, '부하 중 모니터링 값 상승 확인', async () => {
+    await page.bringToFront();
+    await verifyInstanceMonitoring(page, instanceName);
+    const usage = await waitForCpuUsage(
+      page,
+      'CPU 부하가 모니터링 지표에 반영되기를 기다리고 있습니다.',
+      current => current >= 90,
+    );
+    await captureStep(page, testInfo, 'INT-CON-026-monitoring-under-load');
+    await captureMonitoringBelow(page, testInfo, 'INT-CON-026-monitoring-under-load-bottom');
+    detail({ instance: instanceName, cpu: `${baselineMonitoringCpu}% → ${usage}%` });
+    return usage;
+  });
+
+  await step(2, 4, '소프트 리부트로 부하 종료', async () => {
+    await session.consolePage?.close().catch(() => undefined);
+    session.consolePage = undefined;
+    await softRebootFromList(page, instanceName);
+    session.rebooted = true;
+  });
+
+  const recoveredCpu = await step(3, 4, '리부트 후 모니터링 값 감소 확인', async () => {
+    await verifyInstanceMonitoring(page, instanceName);
+    const usage = await waitForCpuUsage(
+      page,
+      '소프트 리부트 후 CPU 지표가 정상화되기를 기다리고 있습니다.',
+      current => current <= 30,
+    );
+    await captureStep(page, testInfo, 'INT-CON-026-monitoring-after-reboot');
+    detail({ cpu: `${usage}%` });
+    return usage;
+  });
+
+  await step(4, 4, '모니터링 변동 판정', async () => {
+    const trend = `${baselineMonitoringCpu}% → ${loadedCpu}% → ${recoveredCpu}%`;
+    detail({ cpu: trend });
+    expect(
+      loadedCpu > baselineMonitoringCpu && recoveredCpu < loadedCpu,
+      `모니터링 CPU 사용률이 부하 시 오르고 리부트 후 내려가야 합니다: ${trend}`,
+    ).toBe(true);
+    await captureStep(page, testInfo, 'INT-CON-026-success');
+  });
+}
+
+/** 025·026 중간에 실패해도 콘솔을 닫고, 부하가 켜진 채면 소프트 리부트로 끈다. */
+export async function cleanupDashboardLoad(page: Page, session: DashboardLoadSession): Promise<void> {
+  await session.consolePage?.close().catch(() => undefined);
+  session.consolePage = undefined;
+  if (!session.loadStarted || session.rebooted) return;
+  console.log(` >> ${session.instanceName} 부하가 남아 있어 소프트 리부트로 정리합니다.`);
+  try {
+    await softRebootFromList(page, session.instanceName);
+    session.rebooted = true;
+  } catch (error) {
+    console.log(` >> 부하 정리 리부트 실패: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
   }
 }
