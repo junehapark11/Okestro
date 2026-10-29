@@ -14,13 +14,25 @@ import {
 } from 'node:process';
 
 import {
+  EXECUTION_NETWORK_ENV,
+  executionNetworkFromEnv,
+  promptExecutionNetwork,
+} from '../../../common/env/execution-network.mjs';
+import {
   end_log,
   init_log,
   resolveViolaLogContext,
   writeRunPreamble,
 } from '../../../common/log/scenario-log.mjs';
 import {
+  finalizeViolaScenarioReport,
+} from '../../../common/report/finalize-viola-report.mjs';
+import {
+  runStampFromMs,
+} from '../../../common/report/run-stamp.mjs';
+import {
   BACK,
+  QUIT,
   select,
 } from '../../../common/utils/menu.mjs';
 import {
@@ -186,16 +198,37 @@ export async function runViolaMenu({
         continue;
       }
 
+      const batchExecutionNetwork = await promptExecutionNetwork(
+        currentInput,
+        {
+          envValue: env.values[EXECUTION_NETWORK_ENV]
+            ?? executionNetworkFromEnv(),
+        },
+      );
+
+      if (batchExecutionNetwork === BACK) {
+        continue;
+      }
+
+      if (batchExecutionNetwork === QUIT) {
+        currentInput.close();
+        process.exit(0);
+      }
+
       currentInput.close();
       await runViolaBatch({
         rootDir,
-        values: env.values,
+        values: {
+          ...env.values,
+          [EXECUTION_NETWORK_ENV]: batchExecutionNetwork,
+        },
         runTests,
         scenarios: batch.scenarios,
         requirementLabel: batch.requirementLabel,
         precheckPassed: batch.precheckPassed,
         precheckByNumber: batch.precheckByNumber,
         storageClassByKey: batch.storageClassByKey,
+        executionNetwork: batchExecutionNetwork,
       });
       await waitForEnter();
       currentInput = createInput();
@@ -207,14 +240,50 @@ export async function runViolaMenu({
       ? 'product/viola/viola-common/delete/delete.spec.ts'
       : `product/viola/${scenario}`;
 
+    let executionNetwork;
+    let runValues = {
+      ...env.values,
+    };
+
+    if (isDelete) {
+      delete runValues[EXECUTION_NETWORK_ENV];
+    } else {
+      executionNetwork = await promptExecutionNetwork(
+        currentInput,
+        {
+          envValue: env.values[EXECUTION_NETWORK_ENV]
+            ?? executionNetworkFromEnv(),
+        },
+      );
+
+      if (executionNetwork === BACK) {
+        continue;
+      }
+
+      if (executionNetwork === QUIT) {
+        currentInput.close();
+        process.exit(0);
+      }
+
+      runValues = {
+        ...env.values,
+        [EXECUTION_NETWORK_ENV]: executionNetwork,
+      };
+    }
+
+    const runStartedAt = Date.now();
+    const runStamp = runStampFromMs(runStartedAt);
+    const logScenario = isDelete ? '리소스 삭제' : scenario;
+
     currentInput.close();
 
     const logSession = await init_log({
       rootDir,
-      ...resolveViolaLogContext(
-        isDelete ? '리소스 삭제' : scenario,
-      ),
+      ...resolveViolaLogContext(logScenario),
       target,
+      ...(executionNetwork
+        ? { executionNetwork }
+        : {}),
     });
 
     writeRunPreamble(
@@ -224,11 +293,23 @@ export async function runViolaMenu({
 
     await runTests(
       target,
-      env.values,
+      runValues,
       {
         logSession,
+        runStartedAt,
+        runStamp,
       },
     );
+
+    if (!isDelete) {
+      await finalizeViolaScenarioReport({
+        rootDir,
+        scenarioName: logScenario,
+        runStamp,
+        runStartedAt,
+        executionNetwork,
+      });
+    }
 
     await end_log(logSession);
     await waitForEnter();

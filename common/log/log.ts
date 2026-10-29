@@ -337,6 +337,7 @@ export async function init_log(
     logDir: string;
     scenario: string;
     target?: string;
+    executionNetwork?: string;
   },
 ) {
   const externalFile = process.env.PW_LOG_FILE;
@@ -375,6 +376,8 @@ export async function init_log(
         options.logDir,
         options.scenario,
       ),
+      executionNetwork: options.executionNetwork
+        ?? process.env.PW_EXECUTION_NETWORK?.trim(),
     },
   );
 

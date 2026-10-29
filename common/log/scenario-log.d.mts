@@ -28,5 +28,6 @@ export function buildLogHeader(
     product?: string;
     browser?: string;
     tests?: number;
+    executionNetwork?: string;
   },
 ): string;

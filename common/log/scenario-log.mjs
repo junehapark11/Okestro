@@ -346,9 +346,18 @@ export function buildLogHeader(
     lines.push(`${product}  /  UI Automation`);
   }
 
+  lines.push(`OS: ${formatLogOs()}`);
+  lines.push(`Timestamp: ${timestamp}`);
+
+  const executionNetwork = meta.executionNetwork
+    ?? process.env.PW_EXECUTION_NETWORK?.trim()
+    ?? '';
+
+  if (executionNetwork) {
+    lines.push(`수행망 : ${executionNetwork}`);
+  }
+
   lines.push(
-    `OS: ${formatLogOs()}`,
-    `Timestamp: ${timestamp}`,
     `Scenario: ${scenario}`,
     `Browser  : ${browser}`,
     `Tests    : ${tests}`,
@@ -463,6 +472,7 @@ export async function init_log({
   scenario,
   target = '',
   tests,
+  executionNetwork,
 }) {
   const directory = resolve(
     rootDir,
@@ -486,6 +496,9 @@ export async function init_log({
       ...(tests === undefined
         ? {}
         : { tests }),
+      ...(executionNetwork
+        ? { executionNetwork }
+        : {}),
     },
   );
 

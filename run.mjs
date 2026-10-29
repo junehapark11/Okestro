@@ -29,11 +29,19 @@ import {
   printHeader,
 } from './common/utils/ui.mjs';
 import {
+  EXECUTION_NETWORK_ENV,
+  executionNetworkFromEnv,
+  promptExecutionNetwork,
+} from './common/env/execution-network.mjs';
+import {
   end_log,
   init_log,
   resolveContrabassLogContext,
   writeRunPreamble,
 } from './common/log/scenario-log.mjs';
+import {
+  runStampFromMs,
+} from './common/report/run-stamp.mjs';
 import {
   contrabassRunnerOptions,
   contrabassSpecLabel,
@@ -277,6 +285,30 @@ try {
               stdout.write(`\n${request.notice}\n`);
             }
 
+            const executionNetwork = await promptExecutionNetwork(
+              input,
+              {
+                envValue: request.values?.[EXECUTION_NETWORK_ENV]
+                  ?? env.values[EXECUTION_NETWORK_ENV]
+                  ?? executionNetworkFromEnv(),
+              },
+            );
+
+            if (executionNetwork === BACK) {
+              continue;
+            }
+
+            if (executionNetwork === QUIT) {
+              quit(input);
+            }
+
+            const runBatchStartedAt = Date.now();
+            const runBatchStamp = runStampFromMs(runBatchStartedAt);
+            const runValues = {
+              ...request.values,
+              [EXECUTION_NETWORK_ENV]: executionNetwork,
+            };
+
             input.close();
             let passed = true;
 
@@ -308,6 +340,7 @@ try {
                   rootDir,
                   ...logContext,
                   target,
+                  executionNetwork,
                 });
 
                 writeRunPreamble(
@@ -315,16 +348,17 @@ try {
                   target,
                 );
 
-                const runStartedAt = Date.now();
                 const exitCode = await runTests(
                   target,
-                  request.values,
+                  runValues,
                   {
                     ...runnerOptions,
                     logSession,
-                    runStartedAt,
-                    mergeTarget: target.includes(
-                      'product/contrabass/create',
+                    runStartedAt: runBatchStartedAt,
+                    runStamp: runBatchStamp,
+                    mergeTarget: (
+                      target.includes('product/contrabass/create')
+                      || target.includes('product/contrabass/delete')
                     )
                       ? target
                       : '',

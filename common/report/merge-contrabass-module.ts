@@ -1,6 +1,7 @@
 import {
   readdirSync,
   statSync,
+  unlinkSync,
 } from 'node:fs';
 import {
   basename,
@@ -10,34 +11,29 @@ import {
 } from 'node:path';
 
 import {
+  isLegacyContrabassModuleMergeFileName,
+  isRunReportFolderEntry,
+  isTcStepsXlsxInRunDir,
+  mergedScenarioReportFileName,
+  runReportFolderName,
+  runStampFromReportFolder,
+} from './report-names';
+import {
   readStepsXlsx,
   type StepResultRow,
   writeStepsXlsx,
 } from './scenario-steps';
 
-function moduleMergeLabel(
-  folderName: string,
-) {
-  const match = folderName.match(
-    /^(\d+)_(.+)$/,
-  );
+type ContrabassFlow = 'create' | 'delete';
 
-  if (!match) {
-    return folderName;
-  }
+type RunXlsxFile = {
+  tcId: string;
+  filePath: string;
+  mtimeMs: number;
+};
 
-  const suffix = match[2].charAt(0).toUpperCase()
-    + match[2].slice(1);
-
-  return `${match[1]}.${suffix}`;
-}
-
-function isMergedModuleXlsx(
-  fileName: string,
-) {
-  return /^\d+\.[A-Za-z]+-\d{12}\.xlsx$/.test(
-    fileName,
-  );
+function executionNetworkFromEnv(): string {
+  return process.env.PW_EXECUTION_NETWORK?.trim() ?? '';
 }
 
 function tcIdFromSpecPath(
@@ -73,7 +69,7 @@ function currentRunDirs(
 
   if (!/^\d{12}$/.test(stamp)) {
     return readdirSync(moduleReportDir)
-      .filter(entry => /^\d{12}$/.test(entry))
+      .filter(entry => isRunReportFolderEntry(entry))
       .map(entry => join(moduleReportDir, entry))
       .filter(path => {
         try {
@@ -84,7 +80,11 @@ function currentRunDirs(
       });
   }
 
-  const stamped = join(moduleReportDir, stamp);
+  const folderName = runReportFolderName(
+    stamp,
+    executionNetworkFromEnv(),
+  );
+  const stamped = join(moduleReportDir, folderName);
 
   try {
     return statSync(stamped).isDirectory()
@@ -98,22 +98,42 @@ function currentRunDirs(
 function collectRunXlsxFiles(
   moduleReportDir: string,
   runStartedAt: number,
-) {
-  const latestByTcId = new Map<
-    string,
-    {
-      tcId: string;
-      filePath: string;
-      mtimeMs: number;
+  flow: ContrabassFlow,
+): RunXlsxFile[] {
+  if (flow === 'delete') {
+    const files: RunXlsxFile[] = [];
+
+    for (const subPath of currentRunDirs(moduleReportDir)) {
+      for (const file of readdirSync(subPath)) {
+        if (!isTcStepsXlsxInRunDir(file)) {
+          continue;
+        }
+
+        const filePath = join(subPath, file);
+        const { mtimeMs } = statSync(filePath);
+
+        if (mtimeMs < runStartedAt - 1_000) {
+          continue;
+        }
+
+        files.push({
+          tcId: basename(file, '.xlsx'),
+          filePath,
+          mtimeMs,
+        });
+      }
     }
-  >();
+
+    return files.sort(
+      (a, b) => a.filePath.localeCompare(b.filePath),
+    );
+  }
+
+  const latestByTcId = new Map<string, RunXlsxFile>();
 
   for (const subPath of currentRunDirs(moduleReportDir)) {
     for (const file of readdirSync(subPath)) {
-      if (
-        !file.endsWith('.xlsx')
-        || isMergedModuleXlsx(file)
-      ) {
+      if (!isTcStepsXlsxInRunDir(file)) {
         continue;
       }
 
@@ -146,18 +166,19 @@ function collectRunXlsxFiles(
 function resolveModuleReportDirs(
   rootDir: string,
   target: string,
+  flow: ContrabassFlow,
 ) {
   const normalized = target.replaceAll(
     '\\',
     '/',
   );
-  const createReportRoot = resolve(
+  const reportRoot = resolve(
     rootDir,
-    'report/run/contrabass/create',
+    `report/run/contrabass/${flow}`,
   );
 
   try {
-    if (!statSync(createReportRoot).isDirectory()) {
+    if (!statSync(reportRoot).isDirectory()) {
       return [];
     }
   } catch {
@@ -165,28 +186,30 @@ function resolveModuleReportDirs(
   }
 
   const moduleMatch = normalized.match(
-    /product\/contrabass\/create\/(\d+_[^/]+)/,
+    new RegExp(
+      `product/contrabass/${flow}/(\\d+_[^/]+)`,
+    ),
   );
 
   if (moduleMatch) {
     return [
       join(
-        createReportRoot,
+        reportRoot,
         moduleMatch[1],
       ),
     ];
   }
 
   if (
-    normalized === 'product/contrabass/create'
-    || normalized.endsWith('/contrabass/create')
+    normalized === `product/contrabass/${flow}`
+    || normalized.endsWith(`/contrabass/${flow}`)
   ) {
-    return readdirSync(createReportRoot)
+    return readdirSync(reportRoot)
       .filter(name => (
-        statSync(join(createReportRoot, name))
+        statSync(join(reportRoot, name))
           .isDirectory()
       ))
-      .map(name => join(createReportRoot, name));
+      .map(name => join(reportRoot, name));
   }
 
   return [];
@@ -195,10 +218,7 @@ function resolveModuleReportDirs(
 function sortXlsxFilesBySpecOrder(
   rootDir: string,
   moduleReportDir: string,
-  xlsxFiles: {
-    tcId: string;
-    filePath: string;
-  }[],
+  xlsxFiles: RunXlsxFile[],
 ) {
   const moduleName = basename(moduleReportDir);
   const productModulePath = resolve(
@@ -232,30 +252,60 @@ function sortXlsxFilesBySpecOrder(
   });
 }
 
-export async function mergeContrabassCreateModuleReports({
+function rowsWithFailIfAnyFailed(
+  rows: StepResultRow[],
+): StepResultRow[] {
+  const hasFail = rows.some(
+    row => row.result === 'fail',
+  );
+
+  if (!hasFail) {
+    return rows;
+  }
+
+  return rows.map(row => (
+    row.result === 'N/A'
+      ? {
+        ...row,
+        result: 'fail' as const,
+        error: row.error || '동일 실행에서 다른 삭제 항목이 실패했습니다.',
+      }
+      : row
+  ));
+}
+
+async function mergeContrabassModuleReportsForFlow({
   rootDir,
   target,
   runStartedAt,
+  flow,
 }: {
   rootDir: string;
   target: string;
   runStartedAt: number;
+  flow: ContrabassFlow;
 }) {
   const moduleReportDirs = resolveModuleReportDirs(
     rootDir,
     target,
+    flow,
   );
   const mergedPaths: string[] = [];
 
   for (const moduleReportDir of moduleReportDirs) {
-    const xlsxFiles = sortXlsxFilesBySpecOrder(
-      rootDir,
+    let xlsxFiles = collectRunXlsxFiles(
       moduleReportDir,
-      collectRunXlsxFiles(
-        moduleReportDir,
-        runStartedAt,
-      ),
+      runStartedAt,
+      flow,
     );
+
+    if (flow === 'create') {
+      xlsxFiles = sortXlsxFilesBySpecOrder(
+        rootDir,
+        moduleReportDir,
+        xlsxFiles,
+      );
+    }
 
     if (xlsxFiles.length === 0) {
       continue;
@@ -273,14 +323,46 @@ export async function mergeContrabassCreateModuleReports({
     }
 
     const runDir = dirname(xlsxFiles[0].filePath);
-    const label = moduleMergeLabel(basename(moduleReportDir));
+    const scenarioName = basename(moduleReportDir);
+    const stamp = runStampFromReportFolder(
+      basename(runDir),
+    );
+    const rowsToWrite = flow === 'delete'
+      ? rowsWithFailIfAnyFailed(allRows)
+      : allRows;
     const outputPath = join(
-      runDir,
-      `${label}-${basename(runDir)}.xlsx`,
+      moduleReportDir,
+      mergedScenarioReportFileName(
+        scenarioName,
+        executionNetworkFromEnv(),
+        stamp,
+      ),
     );
 
-    await writeStepsXlsx(outputPath, allRows);
+    await writeStepsXlsx(outputPath, rowsToWrite);
     mergedPaths.push(outputPath);
+
+    for (const { filePath } of xlsxFiles) {
+      try {
+        unlinkSync(filePath);
+      } catch {
+        // ignore
+      }
+    }
+
+    for (const file of readdirSync(runDir)) {
+      if (
+        isLegacyContrabassModuleMergeFileName(file)
+        || isTcStepsXlsxInRunDir(file)
+      ) {
+        try {
+          unlinkSync(join(runDir, file));
+        } catch {
+          // ignore
+        }
+      }
+    }
+
     console.log(
       `\n병합 리포트 저장: ${outputPath}\n`,
     );
@@ -289,7 +371,43 @@ export async function mergeContrabassCreateModuleReports({
   return mergedPaths;
 }
 
-export default async function mergeContrabassCreateTeardown() {
+export async function mergeContrabassCreateModuleReports({
+  rootDir,
+  target,
+  runStartedAt,
+}: {
+  rootDir: string;
+  target: string;
+  runStartedAt: number;
+}) {
+  return mergeContrabassModuleReportsForFlow({
+    rootDir,
+    target,
+    runStartedAt,
+    flow: 'create',
+  });
+}
+
+export async function mergeContrabassDeleteModuleReports({
+  rootDir,
+  target,
+  runStartedAt,
+}: {
+  rootDir: string;
+  target: string;
+  runStartedAt: number;
+}) {
+  return mergeContrabassModuleReportsForFlow({
+    rootDir,
+    target,
+    runStartedAt,
+    flow: 'delete',
+  });
+}
+
+async function runContrabassModuleMergeTeardown(
+  flow: ContrabassFlow,
+) {
   if (process.env.PW_AUTH_PRODUCT !== 'contrabass') {
     return;
   }
@@ -300,16 +418,22 @@ export default async function mergeContrabassCreateTeardown() {
   );
 
   if (
-    !target?.includes('product/contrabass/create')
+    !target?.includes(`product/contrabass/${flow}`)
     || !Number.isFinite(runStartedAt)
     || runStartedAt <= 0
   ) {
     return;
   }
 
-  await mergeContrabassCreateModuleReports({
+  await mergeContrabassModuleReportsForFlow({
     rootDir: process.cwd(),
     target,
     runStartedAt,
+    flow,
   });
+}
+
+export default async function mergeContrabassTeardown() {
+  await runContrabassModuleMergeTeardown('create');
+  await runContrabassModuleMergeTeardown('delete');
 }

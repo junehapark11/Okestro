@@ -60,7 +60,7 @@ export default defineConfig({
    */
   outputDir: `./.playwright/test-results/${runId}`,
   globalSetup: require.resolve('./common/login/global-setup'),
-  globalTeardown: require.resolve('./common/report/merge-contrabass-create-module'),
+  globalTeardown: require.resolve('./common/report/merge-contrabass-module'),
 
   reporter: [
     ['list'],

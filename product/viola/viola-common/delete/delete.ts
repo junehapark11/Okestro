@@ -872,7 +872,7 @@ async function deleteScreenResources(
     const waitMs = screen.waitAfterDeleteMs ?? 5_000;
 
     if (screen.waitAfterDeleteMs) {
-      console.log(
+      emitDeleteLine(
         `[${resourceKind(screen)}] 삭제 확인을 위해 ${waitMs / 1000}초 대기 후 새로고침하고 "${prefix}"를 다시 검색합니다`,
       );
     }

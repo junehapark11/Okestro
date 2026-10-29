@@ -3,6 +3,10 @@ import {
   normalize,
 } from 'node:path';
 
+import {
+  runReportFolderName,
+} from './report-names';
+
 function scenarioReportParts(
   testFile: string,
 ) {
@@ -64,8 +68,8 @@ function scenarioReportParts(
 
 /*
  * 스펙 경로에서 시나리오 리포트 디렉터리를 만듭니다.
- * Viola는 report/run/viola/{시나리오}/yymmddhhmmss,
- * Contrabass는 report/run/contrabass/{create|delete}/{스위트}/yymmddhhmmss 에 모읍니다.
+ * Viola는 report/run/viola/{시나리오}/yymmddhhmmss[-{수행망}],
+ * Contrabass는 report/run/contrabass/{create|delete}/{스위트}/yymmddhhmmss[-{수행망}] 에 모읍니다.
  */
 export function scenarioReportDir(
   testFile: string,
@@ -81,7 +85,7 @@ export function scenarioReportDir(
   const parts = product === 'viola' || product === 'contrabass'
     ? [
         ...folderParts,
-        violaRunStamp(testFile),
+        runSessionFolderForTest(testFile),
       ]
     : reportParts;
 
@@ -95,7 +99,7 @@ export function scenarioReportDir(
 
 const violaRunStampByFile = new Map<string, string>();
 
-function reportTimestamp(
+export function reportTimestamp(
   date = new Date(),
 ) {
   const year = String(date.getFullYear()).slice(-2);
@@ -124,7 +128,7 @@ export function ensureRunStamp() {
   return stamp;
 }
 
-function violaRunStamp(testFile: string) {
+function runSessionFolderForTest(testFile: string) {
   const cached = violaRunStampByFile.get(testFile);
 
   if (cached) {
@@ -132,8 +136,12 @@ function violaRunStamp(testFile: string) {
   }
 
   const stamp = ensureRunStamp();
-  violaRunStampByFile.set(testFile, stamp);
-  return stamp;
+  const folder = runReportFolderName(
+    stamp,
+    process.env.PW_EXECUTION_NETWORK?.trim() ?? '',
+  );
+  violaRunStampByFile.set(testFile, folder);
+  return folder;
 }
 
 export function stepsXlsxPath(

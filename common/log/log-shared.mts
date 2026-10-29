@@ -138,6 +138,7 @@ export function buildLogHeader(
     product?: string;
     browser?: string;
     tests?: number;
+    executionNetwork?: string;
   } = {},
 ) {
   const timestamp = formatLogTimestamp(date);
@@ -159,9 +160,18 @@ export function buildLogHeader(
     lines.push(`${product}  /  UI Automation`);
   }
 
+  lines.push(`OS: ${formatLogOs()}`);
+  lines.push(`Timestamp: ${timestamp}`);
+
+  const executionNetwork = meta.executionNetwork
+    ?? process.env.PW_EXECUTION_NETWORK?.trim()
+    ?? '';
+
+  if (executionNetwork) {
+    lines.push(`수행망 : ${executionNetwork}`);
+  }
+
   lines.push(
-    `OS: ${formatLogOs()}`,
-    `Timestamp: ${timestamp}`,
     `Scenario: ${scenario}`,
     `Browser  : ${browser}`,
     `Tests    : ${tests}`,

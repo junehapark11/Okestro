@@ -18,6 +18,12 @@ import {
   writeRunPreamble,
 } from '../../../common/log/scenario-log.mjs';
 import {
+  finalizeViolaScenarioReport,
+} from '../../../common/report/finalize-viola-report.mjs';
+import {
+  runStampFromMs,
+} from '../../../common/report/run-stamp.mjs';
+import {
   color,
   LINE_WIDTH,
 } from '../../../common/utils/ui.mjs';
@@ -823,6 +829,7 @@ async function openScenarioLog(
   rootDir,
   item,
   tests,
+  executionNetwork,
 ) {
   const logContext = resolveViolaLogContext(item.folder);
 
@@ -831,6 +838,7 @@ async function openScenarioLog(
     ...logContext,
     target: item.targets[0] || `product/viola/${item.folder}`,
     tests,
+    executionNetwork,
   });
 }
 
@@ -1088,6 +1096,7 @@ export async function runViolaBatch({
   precheckPassed = [],
   precheckByNumber = {},
   storageClassByKey = {},
+  executionNetwork = '',
 }) {
   const orderLine = scenarios.map(item => item.orderLabel).join(' ');
   const batchNotes = [
@@ -1098,7 +1107,8 @@ export async function runViolaBatch({
     ...values,
   };
   const failed = [];
-  const batchStartedAt = new Date();
+  const batchStartedAtMs = Date.now();
+  const batchRunStamp = runStampFromMs(batchStartedAtMs);
   const scenarioResults = [];
 
   if (precheckPassed.length > 0) {
@@ -1122,6 +1132,7 @@ export async function runViolaBatch({
       rootDir,
       precheck.scenario,
       0,
+      executionNetwork,
     );
 
     writeFileOnlyLines(logSession, [
@@ -1149,6 +1160,7 @@ export async function runViolaBatch({
       rootDir,
       item,
       tests,
+      executionNetwork,
     );
     const precheck = precheckByNumber[item.number];
 
@@ -1172,6 +1184,8 @@ export async function runViolaBatch({
         runValues,
         {
           logSession,
+          runStartedAt: batchStartedAtMs,
+          runStamp: batchRunStamp,
           args: [
             '--workers=1',
             '--project=chromium',
@@ -1183,6 +1197,14 @@ export async function runViolaBatch({
         scenarioFailed = true;
       }
     }
+
+    await finalizeViolaScenarioReport({
+      rootDir,
+      scenarioName: item.folder,
+      runStamp: batchRunStamp,
+      runStartedAt: batchStartedAtMs,
+      executionNetwork,
+    });
 
     if (scenarioFailed) {
       failed.push(item);

@@ -38,7 +38,8 @@ export function createRunner({
       ];
 
       const runStartedAt = options.runStartedAt;
-      const runStamp = process.env.RUN_STAMP?.trim()
+      const runStamp = options.runStamp?.trim()
+        || process.env.RUN_STAMP?.trim()
         || (runStartedAt
           ? runStampFromDate(new Date(runStartedAt))
           : '');

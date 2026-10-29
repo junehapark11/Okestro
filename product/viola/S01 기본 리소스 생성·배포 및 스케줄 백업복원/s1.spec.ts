@@ -658,6 +658,12 @@ test(
             console.log(`  - [${kind}] ${resourceName} 복구 확인 성공`);
           }
 
+          await openCatalogScreen(page, 'Pod');  //pv-pvc data 확인
+          await searchByKeyword(page, getYamlVar('s01', 'DEPLOYMENT_NAME'));
+          await openTopPodByNamespace(page);
+          await runPodTerminalCommand(page, 'cat /tmp/share/senario/test.txt', 'scen1. Hello from kubernetes');
+          console.log('\n  >> pv-pvc data 확인 완료');
+
           await openCatalogScreen(page, 'BackupRestoreHistory');
           await page.waitForTimeout(20_000);
           await searchByKeyword(page, getYamlVar('s01', 'SCHEDULE_NAME'));
