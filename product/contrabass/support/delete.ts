@@ -6,6 +6,8 @@ import {
   type Request,
   type Response,
 } from '@playwright/test';
+import { softenContrabassAuthDuringTest } from './auth';
+import { isContrabassAuthError } from './session-retry';
 import { isSuccessfulReturnCode, assertContrabassResponse } from '../ui/screen';
 import {
   openContrabassList,
@@ -474,11 +476,22 @@ async function deleteTargetsRemain(page: Page, request: Request): Promise<boolea
   endpoint.search = '';
   endpoint.searchParams.set('size', '2000');
   endpoint.searchParams.set('page', '0');
-  const response = await page.request.get(endpoint.toString(), {
+  let response = await page.request.get(endpoint.toString(), {
     headers,
     timeout: 30_000,
   });
-  const records = await namedListRecords(response);
+  let records: Awaited<ReturnType<typeof namedListRecords>>;
+  try {
+    records = await namedListRecords(response);
+  } catch (error) {
+    if (!isContrabassAuthError(error)) throw error;
+    await softenContrabassAuthDuringTest(page, headers);
+    response = await page.request.get(endpoint.toString(), {
+      headers,
+      timeout: 30_000,
+    });
+    records = await namedListRecords(response);
+  }
   const wanted = new Set(targets);
   return records.some(record => (
     (record.id !== undefined && wanted.has(record.id))
@@ -515,16 +528,28 @@ async function readNamedListRecord(
   const endpoint = new URL(apiPath, page.url());
   endpoint.searchParams.set('size', '2000');
   endpoint.searchParams.set('page', '0');
-  let response: APIResponse;
-  try {
-    response = await page.request.get(endpoint.toString(), {
-      headers: await currentDeleteListHeaders(page, baseHeaders),
-      timeout: 30_000,
-    });
-  } catch (error) {
-    throw new Error('목록 API 네트워크 요청이 실패했습니다.', { cause: error });
+
+  for (let authAttempt = 0; authAttempt < 2; authAttempt += 1) {
+    let response: APIResponse;
+    try {
+      response = await page.request.get(endpoint.toString(), {
+        headers: await currentDeleteListHeaders(page, baseHeaders),
+        timeout: 30_000,
+      });
+    } catch (error) {
+      throw new Error('목록 API 네트워크 요청이 실패했습니다.', { cause: error });
+    }
+    try {
+      return (await namedListRecords(response)).find(item => item.name === name);
+    } catch (error) {
+      if (authAttempt === 0 && isContrabassAuthError(error)) {
+        await softenContrabassAuthDuringTest(page, baseHeaders);
+        continue;
+      }
+      throw error;
+    }
   }
-  return (await namedListRecords(response)).find(item => item.name === name);
+  return undefined;
 }
 
 /** 목록 API에 이름이 없을 때까지 확인한다. 조회가 실패하면 그 오류를 그대로 올린다. */

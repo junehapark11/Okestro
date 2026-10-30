@@ -7,6 +7,15 @@ import {
   runReportFolderName,
 } from './report-names';
 
+export function isViolaResourceDeleteTest(
+  testFile: string,
+): boolean {
+  return testFile.replaceAll(
+    '\\',
+    '/',
+  ).includes('/product/viola/viola-common/delete/delete.spec.ts');
+}
+
 function scenarioReportParts(
   testFile: string,
 ) {

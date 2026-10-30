@@ -10,6 +10,9 @@ import {
 } from './utils/actions';
 
 import {
+  isViolaResourceDeleteTest,
+} from './report/paths';
+import {
   resetScenarioSteps,
   saveScenarioStepsXlsx,
 } from './report/scenario-steps';
@@ -119,11 +122,7 @@ export const test = base.extend<
     /*
      * Viola 리소스 삭제는 정리용이라 xlsx/영상 리포트를 남기지 않습니다.
      */
-    const isViolaDelete = testInfo.file
-      .replaceAll('\\', '/')
-      .includes('/product/viola/viola-common/delete/delete.spec.ts');
-
-    if (!isViolaDelete) {
+    if (!isViolaResourceDeleteTest(testInfo.file)) {
       await saveScenarioVideo(
         page,
         testInfo.file,

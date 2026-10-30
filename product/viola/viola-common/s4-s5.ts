@@ -709,7 +709,7 @@ export async function editDeploymentReplicas(
   }
 
   console.log(
-    `\nDeployment replicas 변경: ${from} → ${to}`,
+    `\n  Deployment replicas 변경: ${from} → ${to}`,
   );
 
   await validate.click();

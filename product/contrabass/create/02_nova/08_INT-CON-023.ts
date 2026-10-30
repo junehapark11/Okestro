@@ -19,8 +19,7 @@ import { findTableRow, openRowAction, waitForTableStatus } from '../../ui/table'
 import { submitCreateForm, waitForCreateSurface } from '../../ui/form';
 import { findInstanceRow } from '../../support/nova-instance';
 import {
-  loginGuestConsole,
-  openInstanceWebConsole,
+  openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
 import { createNovaInstanceSteps, findVolumeSnapshotByPrefix } from './nova-ui';
@@ -34,9 +33,16 @@ async function prepareInstanceSnapshotGuest(
   instanceName: string,
   testInfo: TestInfo,
 ): Promise<void> {
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  const row = await findInstanceRow(page, instanceName);
+  const consolePage = await openPreparedGuestConsole(
+    page,
+    context,
+    instanceName,
+    row,
+    GUEST_USERNAME,
+    GUEST_PASSWORD,
+  );
   try {
-    await loginGuestConsole(consolePage, GUEST_USERNAME, GUEST_PASSWORD);
     await runGuestConsoleCommands(consolePage, ['bash main.sh']);
     await consolePage.waitForTimeout(5_000);
     await runGuestConsoleCommands(consolePage, ['4']);
@@ -61,9 +67,16 @@ async function verifyRestoredSnapshotGuest(
   instanceName: string,
   testInfo: TestInfo,
 ): Promise<void> {
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
+  const row = await findInstanceRow(page, instanceName);
+  const consolePage = await openPreparedGuestConsole(
+    page,
+    context,
+    instanceName,
+    row,
+    GUEST_USERNAME,
+    GUEST_PASSWORD,
+  );
   try {
-    await loginGuestConsole(consolePage, GUEST_USERNAME, GUEST_PASSWORD);
     await runGuestConsoleCommands(consolePage, ['cat /mnt/mydata/isnap.txt']);
     await captureStep(consolePage, testInfo, 'INT-CON-023-restored-guest');
   } finally {

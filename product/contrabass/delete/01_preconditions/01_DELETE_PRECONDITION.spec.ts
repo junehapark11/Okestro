@@ -46,7 +46,11 @@ let preconditionDeleteStep = 0;
 
 function deletionTracker(page: Page) {
   const failures: DeleteFailure[] = [];
-  const cleanup = async (name: string, operation: () => Promise<void>): Promise<boolean> => {
+  const cleanup = async (
+    name: string,
+    operation: () => Promise<void>,
+    envKey?: IdKey,
+  ): Promise<boolean> => {
     try {
       await operation();
       return true;
@@ -54,6 +58,7 @@ function deletionTracker(page: Page) {
       failures.push({
         name,
         detail: error instanceof Error ? error.message : String(error),
+        envKey,
       });
       return false;
     }
@@ -79,7 +84,7 @@ function deletionTracker(page: Page) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`${label} "${name}": ${message}`);
       }
-    });
+    }, keys[0]);
   };
   const cleanupDetail = async (
     label: string,
@@ -103,7 +108,7 @@ function deletionTracker(page: Page) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`${label} "${name}": ${message}`);
       }
-    });
+    }, keys[0]);
   };
   const cleanupStep = async (
     label: string,
@@ -116,10 +121,15 @@ function deletionTracker(page: Page) {
       detail({ router: name });
     });
   });
-  const skipForDependency = (name: string, dependency: string): void => {
+  const skipForDependency = (
+    name: string,
+    dependency: string,
+    envKey?: IdKey,
+  ): void => {
     failures.push({
       name,
       detail: `${dependency} 삭제가 끝나지 않아 앞 단계 실패로 건너뜀`,
+      envKey,
     });
   };
   const finish = (): void => {
@@ -259,28 +269,28 @@ test.describe('사전조건 생성 자원 UI 삭제', () => {
     }
 
     let routerDeleted = !getIdsEnv(IDS_KEYS.ROUTER_NAME);
-    await runStep('INT-CON-057 | 라우터 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //라우터 삭제
       routerDeleted = await deleteRouterResources(page);
     });
-    await runStep('INT-CON-057 | DHCP/STATIC 세그먼트 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //DHCP/STATIC 세그먼트 삭제
       await deleteNetworkResources(page, routerDeleted);
     });
-    await runStep('INT-CON-057 | 볼륨 그룹 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //볼륨 그룹 삭제
       await deleteVolumeGroupResources(page);
     });
-    await runStep('INT-CON-057 | 볼륨 타입 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //볼륨 타입 삭제
       await deleteVolumeTypeResources(page);
     });
-    await runStep('INT-CON-057 | 보안 그룹 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //보안 그룹 삭제
       await deleteSecurityGroupResources(page);
     });
-    await runStep('INT-CON-057 | 키페어 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //키페어 삭제
       await deleteKeypairResources(page);
     });
-    await runStep('INT-CON-057 | 불러온 키페어 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //불러온 키페어 삭제
       await deleteImportedKeypairResources(page);
     });
-    await runStep('INT-CON-057 | 인스턴스 유형 삭제', async () => {
+    await runStep('INT-CON-057 | Precondition 삭제', async () => { //인스턴스 유형 삭제
       await deleteFlavorResources(page);
     });
   });

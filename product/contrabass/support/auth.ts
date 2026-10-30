@@ -3,7 +3,11 @@ import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { loginWithCredentials } from '../../../common/login/login';
 import { TEST_ENV } from './env';
-import { isSuccessfulReturnCode, waitForContrabassReady } from '../ui/screen';
+import {
+  disableCloudViewAutoPopup,
+  isSuccessfulReturnCode,
+  waitForContrabassReady,
+} from '../ui/screen';
 
 const AUTHENTICATED_UI_SELECTOR = '.btn-navigator .name-sub, #okestro-contrabass, a[href^="/contrabass/"]';
 
@@ -209,10 +213,95 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   await openContrabassDashboard(page, allowStartScreenReset);
 }
 
+/** 만료 안내 모달이 떠 있으면 [연장]을 눌러 UI 세션을 이어간다. */
+export async function extendContrabassSessionIfPrompted(page: Page): Promise<boolean> {
+  const dialog = page.getByRole('dialog').filter({ visible: true })
+    .filter({ hasText: /로그인 시간이 만료|계속 작업하시려면/ }).last();
+  if (!await dialog.isVisible().catch(() => false)) return false;
+
+  const extend = dialog.getByRole('button', { name: '연장', exact: true });
+  if (!await extend.isVisible().catch(() => false)) return false;
+
+  await extend.click();
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+  return true;
+}
+
+function contrabassReturnPath(page: Page): string | undefined {
+  try {
+    const url = new URL(page.url());
+    if (url.pathname.includes('/login')) return undefined;
+    if (!url.pathname.startsWith('/contrabass/')) return undefined;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return undefined;
+  }
+}
+
+async function hasContrabassAccessToken(page: Page): Promise<boolean> {
+  return Boolean((await page.context().cookies()).find(cookie => (
+    cookie.name === 'accessToken'
+  ))?.value);
+}
+
+/** TC 실행 중 API 헤더의 Bearer 값을 최신 accessToken 쿠키와 맞춘다. */
+export async function syncContrabassBearerFromCookie(
+  page: Page,
+  headers: Record<string, string>,
+): Promise<void> {
+  const accessToken = (await page.context().cookies()).find(cookie => (
+    cookie.name === 'accessToken'
+  ))?.value;
+  if (accessToken) {
+    headers.authorization = `Bearer ${accessToken}`;
+  }
+}
+
+/** TC 본문 실행 중: [연장]과 쿠키 기반 Bearer 동기화만 한다. */
+export async function softenContrabassAuthDuringTest(
+  page: Page,
+  headers?: Record<string, string>,
+): Promise<void> {
+  await extendContrabassSessionIfPrompted(page);
+  if (headers) {
+    await syncContrabassBearerFromCookie(page, headers);
+  }
+}
+
+export type RecoverContrabassSessionOptions = {
+  /** true면 토큰이 남아 있어도 재로그인 후 복귀한다. */
+  force?: boolean;
+};
+
+/**
+ * [연장] → 필요 시 재로그인. Contrabass 화면이었으면 같은 URL로 되돌린다.
+ */
+export async function recoverContrabassSession(
+  page: Page,
+  options: RecoverContrabassSessionOptions = {},
+): Promise<void> {
+  if (page.isClosed()) return;
+
+  const resumeAt = contrabassReturnPath(page);
+
+  if (await extendContrabassSessionIfPrompted(page)) return;
+
+  const onLogin = new URL(page.url()).pathname.includes('/login');
+  if (!options.force && !onLogin && await hasContrabassAccessToken(page)) return;
+
+  await loginWithCredentials(page);
+  if (resumeAt) {
+    await page.goto(resumeAt, { waitUntil: 'load' });
+    await waitForContrabassReady(page);
+  } else {
+    await openContrabassDashboard(page, false);
+  }
+  await disableCloudViewAutoPopup(page).catch(() => undefined);
+}
+
 /** 장시간 스위트 실행 중 만료된 UI/API 세션을 같은 계정으로 다시 연다. */
 export async function refreshContrabassSession(page: Page): Promise<void> {
-  await loginWithCredentials(page);
-  await openContrabassDashboard(page, false);
+  await recoverContrabassSession(page, { force: true });
 }
 
 /**

@@ -1,15 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import {
+  basename,
+  dirname,
+} from 'node:path';
 
 import type { TestInfo } from '@playwright/test';
 import ExcelJS, {
   type FillPattern,
 } from 'exceljs';
 
+import { mergeFailureReportLines } from '../utils/delete-failure-report';
 import { isRunLogActive, warn } from '../log/contrabass-run-log';
 import { writeSavedArtifact } from '../log/log';
-import { stepsXlsxPath } from './paths';
+import {
+  isViolaResourceDeleteTest,
+  stepsXlsxPath,
+} from './paths';
 
 export type StepResultRow = {
   testTitle: string;
@@ -123,6 +130,40 @@ export function plannedStepsFromSpec(
   }
 
   return planned;
+}
+
+function tcIdFromContrabassSpecPath(
+  specPath: string,
+): string {
+  return basename(specPath, '.spec.ts')
+    .replace(/^\d+_/, '');
+}
+
+export function contrabassTestTitleFromSpec(
+  specPath: string,
+): string {
+  try {
+    const source = readFileSync(specPath, 'utf8');
+    const fromConst = source.match(
+      /const\s+TC_TITLE\s*=\s*(['"`])([^'"`]+)\1/,
+    );
+
+    if (fromConst?.[2]) {
+      return fromConst[2];
+    }
+
+    const fromTest = source.match(
+      /test\(\s*(['"`])([^'"`]+)\1/,
+    );
+
+    if (fromTest?.[2]) {
+      return fromTest[2];
+    }
+  } catch {
+    // ignore
+  }
+
+  return tcIdFromContrabassSpecPath(specPath);
 }
 
 const passFill: FillPattern = {
@@ -381,6 +422,107 @@ export function recordScenarioStep(
   rowsByTest.set(key, rows);
 }
 
+function normalizeTcId(tcId: string) {
+  return tcId.trim().toUpperCase().replace(/_/g, '-');
+}
+
+/*
+ * 같은 tc_id로 runStep을 여러 번 호출하면 기록도 여러 줄입니다.
+ * xlsx에는 TC당 한 줄만 쓰므로, 한 번이라도 fail이면 fail로 남깁니다.
+ */
+function mergeStepResults(
+  earlier: StepResultRow,
+  later: StepResultRow,
+): StepResultRow {
+  const resultRank = (result: StepResultRow['result']) => (
+    result === 'fail' ? 2 : result === 'pass' ? 1 : 0
+  );
+  const result = resultRank(earlier.result) >= resultRank(later.result)
+    ? earlier.result
+    : later.result;
+  const error = mergeFailureReportLines(
+    earlier.error ?? '',
+    later.error ?? '',
+  );
+
+  return {
+    testTitle: later.testTitle,
+    tcId: earlier.tcId,
+    tcName: earlier.tcName,
+    result,
+    error: error || undefined,
+  };
+}
+
+function recordedRowsByTcId(
+  recorded: StepResultRow[],
+) {
+  const recordedById = new Map<string, StepResultRow>();
+
+  for (const row of recorded) {
+    const id = normalizeTcId(row.tcId);
+    const existing = recordedById.get(id);
+    recordedById.set(
+      id,
+      existing ? mergeStepResults(existing, row) : row,
+    );
+  }
+
+  return recordedById;
+}
+
+/*
+ * 모듈 병합 시 spec·runStep 계획에 있으나 xlsx가 없던 TC는 N/A로 채웁니다.
+ */
+export function buildContrabassModuleReportRows(
+  specPaths: string[],
+  recorded: StepResultRow[],
+): StepResultRow[] {
+  const byId = recordedRowsByTcId(recorded);
+  const used = new Set<string>();
+  const rows: StepResultRow[] = [];
+
+  for (const specPath of specPaths) {
+    const testTitle = contrabassTestTitleFromSpec(specPath);
+    const planned = plannedStepsFromSpec(specPath);
+    const steps = planned.length > 0
+      ? planned.map(plan => ({
+        tcId: plan.displayId,
+        tcName: plan.tcName,
+        normalized: normalizeTcId(plan.tcId),
+      }))
+      : [{
+        tcId: tcIdFromContrabassSpecPath(specPath),
+        tcName: parseStepTitle(testTitle).tcName || testTitle,
+        normalized: normalizeTcId(
+          tcIdFromContrabassSpecPath(specPath),
+        ),
+      }];
+
+    for (const step of steps) {
+      used.add(step.normalized);
+      const existing = byId.get(step.normalized);
+
+      rows.push(
+        existing ?? {
+          testTitle,
+          tcId: step.tcId,
+          tcName: step.tcName,
+          result: 'N/A',
+        },
+      );
+    }
+  }
+
+  for (const [id, row] of byId) {
+    if (!used.has(id)) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
+}
+
 function withUnrunSteps(
   testTitle: string,
   file: string,
@@ -392,12 +534,7 @@ function withUnrunSteps(
     return recorded;
   }
 
-  const recordedById = new Map(
-    recorded.map(row => [
-      row.tcId.trim().toUpperCase().replace(/_/g, '-'),
-      row,
-    ]),
-  );
+  const recordedById = recordedRowsByTcId(recorded);
   const used = new Set<string>();
   const rows: StepResultRow[] = [];
 
@@ -418,9 +555,7 @@ function withUnrunSteps(
     });
   }
 
-  for (const row of recorded) {
-    const id = row.tcId.trim().toUpperCase().replace(/_/g, '-');
-
+  for (const [id, row] of recordedById) {
     if (!used.has(id)) {
       rows.push(row);
     }
@@ -460,6 +595,10 @@ function testFailureText(
 export function saveScenarioStepsXlsx(
   testInfo: TestInfo,
 ) {
+  if (isViolaResourceDeleteTest(testInfo.file)) {
+    return Promise.resolve();
+  }
+
   const key = testKey(
     testInfo.file,
     testInfo.title,

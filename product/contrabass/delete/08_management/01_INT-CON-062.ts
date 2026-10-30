@@ -31,7 +31,7 @@ export async function deleteThresholdAlarmResources(
     try {
       await deleteListResource(page, '/contrabass/compute/instance', instanceName);
       removeIdsEnv(IDS_KEYS.THRESHOLD_ALARM_INSTANCE_NAME);
-      await captureStep(page, testInfo, 'INT-CON-062-01-인스턴스삭제');
+      await captureStep(page, testInfo, 'INT-CON-057-01-인스턴스삭제');
     } catch (error) {
       failures.push({
         name: instanceName,
@@ -43,7 +43,7 @@ export async function deleteThresholdAlarmResources(
   if (alarmName && alarmCreated) {
     try {
       await management.deleteThresholdAlarm(alarmName);
-      await captureStep(page, testInfo, 'INT-CON-062-02-알람삭제');
+      await captureStep(page, testInfo, 'INT-CON-057-02-알람삭제');
     } catch (error) {
       failures.push({
         name: alarmName,

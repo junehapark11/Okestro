@@ -66,7 +66,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 | 생성 파일 | 검증 내용 | 비고 |
 | --- | --- | --- |
 | `02_nova/15_INT-CON-019` | DHCP VM 웹 콘솔을 열어 게스트 login/셸 프롬프트가 뜨면 성공, 캡처(로그인·명령 실행 안 함) | 자원 생성 없음 |
-| `02_nova/13_INT-CON-025` (026 포함) | 한 시나리오에서 025 → 026 실행: 025는 main.sh 부하 후 대시보드 CPU·Memory 상승 확인, 026은 같은 부하로 인스턴스 모니터링 탭 CPU 상승 → 소프트 리부트 → 감소 확인(결과서·캡처는 TC별) | DHCP VM, `VM_TEST_USERNAME`·`VM_TEST_PW` 필요 |
+| `02_nova/13_INT-CON-025` (026 포함) | 한 시나리오에서 025 → 026 실행: 025는 main.sh CPU 부하 후 대시보드 「프로젝트 가상 CPU 할당량」 상승 확인, 026은 같은 부하로 인스턴스 모니터링 탭 CPU 상승 → 소프트 리부트 → 감소 확인(결과서·캡처는 TC별) | DHCP VM, `VM_TEST_USERNAME`·`VM_TEST_PW` 필요 |
 | `07_keystone/01_INT-CON-046` | 쿼터 전용 프로젝트 생성 → 쿼터 조회 → 인스턴스 쿼터 1로 수정 → (상단 프로젝트 전환) 첫 VM 생성 → 두 번째 VM 생성 거절 확인 → 원래 프로젝트 복귀 | 보안 그룹 default, 삭제는 `delete/07_keystone/01_DELETE_KEYSTONE`(INT-CON-057: 쿼터 VM → 전체 프로젝트로 전환 후 프로젝트) |
 | `02_nova/14_INT-CON-047` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 테스트 환경 설정 → API 마이그레이션(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
 | `05_octavia/05_INT-CON-064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |

@@ -1,6 +1,11 @@
-export type DeleteFailure = {
-  name: string;
-  detail: string;
+import { failedDeleteResource } from '../../../common/log/contrabass-run-log';
+import {
+  formatResourceFailureReport,
+  type ResourceFailure,
+} from '../../../common/utils/delete-failure-report';
+
+export type DeleteFailure = ResourceFailure & {
+  envKey?: string;
 };
 
 /** 종료 요약은 첫 줄만 남기므로, 실패 종류를 앞에 둔다. */
@@ -19,17 +24,24 @@ export function classifyDeleteFailure(detail: string): string {
   return '삭제 실패';
 }
 
+export function formatDeleteFailureReport(
+  failures: readonly DeleteFailure[],
+): string {
+  return formatResourceFailureReport(failures);
+}
+
 export function deleteFailuresError(failures: readonly DeleteFailure[], note?: string): Error {
-  const groups = new Map<string, string[]>();
+  const logged = new Set<string>();
+
   for (const failure of failures) {
-    const kind = classifyDeleteFailure(failure.detail);
-    const names = groups.get(kind) ?? [];
-    names.push(failure.name);
-    groups.set(kind, names);
+    const key = `${failure.envKey ?? ''}\0${failure.name}`;
+    if (logged.has(key)) {
+      continue;
+    }
+    logged.add(key);
+    failedDeleteResource(failure.envKey, failure.name);
   }
-  const summary = [...groups]
-    .map(([kind, names]) => `${kind}: ${names.join(', ')}`)
-    .join(' / ');
-  const details = failures.map(failure => `${failure.name}: ${failure.detail}`).join('\n- ');
-  return new Error(note ? `${summary}\n${note}\n- ${details}` : `${summary}\n- ${details}`);
+
+  const report = formatDeleteFailureReport(failures);
+  return new Error(note ? `${report}\n${note}` : report);
 }

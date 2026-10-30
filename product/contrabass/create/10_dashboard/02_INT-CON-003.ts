@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep, clickMenuItem } from '../../../../common/utils/actions';
@@ -7,8 +7,49 @@ import { ALL_PROJECTS, switchContrabassProject } from '../../support/project';
 import { waitForContrabassReady } from '../../ui/screen';
 
 const GRAFANA_LOAD_TIMEOUT_MS = 90_000;
+/** 「상세 보기」 클릭 후 Grafana 탭·창이 Playwright에 붙을 때까지 기다린다. */
+const GRAFANA_POPUP_TIMEOUT_MS = 60_000;
 /** 그래프 패널이 데이터를 그릴 시간을 준다. */
 const GRAFANA_RENDER_WAIT_MS = 5_000;
+
+async function pollForNewBrowserPage(
+  context: BrowserContext,
+  pagesBefore: Set<Page>,
+  timeoutMs: number,
+): Promise<Page | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const candidate of context.pages()) {
+      if (pagesBefore.has(candidate)) continue;
+      await candidate.waitForLoadState('domcontentloaded', { timeout: 2_000 }).catch(() => undefined);
+      return candidate;
+    }
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  return undefined;
+}
+
+/** 상세 보기 클릭으로 Grafana가 연다. 별도 Chrome 창은 `page` 이벤트 없이 context.pages()에만 붙는 경우가 있다. */
+async function openGrafanaFromDetailButton(
+  page: Page,
+  context: BrowserContext,
+  detailButton: Locator,
+): Promise<Page> {
+  const pagesBefore = new Set(context.pages());
+  const popupPromise = page.waitForEvent('popup', { timeout: GRAFANA_POPUP_TIMEOUT_MS }).catch(() => undefined);
+  const pagePromise = context.waitForEvent('page', { timeout: GRAFANA_POPUP_TIMEOUT_MS }).catch(() => undefined);
+  const pollPromise = pollForNewBrowserPage(context, pagesBefore, GRAFANA_POPUP_TIMEOUT_MS);
+  await detailButton.click();
+  const grafanaPage = (await popupPromise) ?? (await pagePromise) ?? (await pollPromise);
+  if (!grafanaPage) {
+    throw new Error(
+      '「상세 보기」 클릭 후 Grafana 창을 Playwright가 찾지 못했습니다. '
+      + '화면에 Grafana가 보여도 자동화용 브라우저 컨텍스트에 새 탭·창 이벤트가 오지 않았을 수 있습니다.',
+    );
+  }
+  await grafanaPage.waitForLoadState('domcontentloaded').catch(() => undefined);
+  return grafanaPage;
+}
 
 /**
  * INT-CON-003 대시보드 그라파나 연동 확인.
@@ -30,6 +71,7 @@ export async function verifyDashboardGrafanaLink(
       await expect(page.getByText('노드별 가상 자원 개요', { exact: true }).first())
         .toBeVisible({ timeout: 60_000 });
       detail({ project: ALL_PROJECTS });
+      await page.waitForTimeout(10_000);
       await captureStep(page, testInfo, 'INT-CON-003-dashboard');
     });
 
@@ -56,10 +98,7 @@ export async function verifyDashboardGrafanaLink(
       }
       const hostSelect = section.locator('.ant-select-selection-item').first();
       const host = (await hostSelect.innerText({ timeout: 2_000 }).catch(() => '')).trim();
-      const popupPromise = context.waitForEvent('page', { timeout: 30_000 });
-      await detailButton.click();
-      const popup = await popupPromise;
-      await popup.waitForLoadState('domcontentloaded');
+      const popup = await openGrafanaFromDetailButton(page, context, detailButton);
       detail({ host: host || '(기본)', url: new URL(popup.url()).origin });
       return popup;
     });
@@ -72,6 +111,7 @@ export async function verifyDashboardGrafanaLink(
         await expect(grafana.getByText(/Resource Overview/i).first())
           .toBeVisible({ timeout: GRAFANA_LOAD_TIMEOUT_MS });
         await grafana.waitForTimeout(GRAFANA_RENDER_WAIT_MS);
+        await grafana.waitForTimeout(10_000);
         await captureStep(grafana, testInfo, 'INT-CON-003-grafana');
       });
     } finally {

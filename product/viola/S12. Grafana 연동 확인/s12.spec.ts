@@ -35,6 +35,8 @@ async function openGrafanaAndCapture(
   buttonName: RegExp,
   screenshotName: string,
 ) {
+  await page.waitForTimeout(5_000);
+
   const popupPromise = page.waitForEvent(
     'popup',
   );
@@ -81,7 +83,6 @@ test(
           await openGrafanaAndCapture( page, testInfo, /컴포넌트 상세\s*보기/, '121-component-grafana',);
         });
         await step(2, 2, 'ETCD Grafana 확인', async () => {
-          await page.waitForTimeout(5_000);
           await openGrafanaAndCapture( page, testInfo, /ETCD 상세\s*보기/, '121-etcd-grafana',);
         });
       },

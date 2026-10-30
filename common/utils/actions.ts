@@ -7,10 +7,16 @@ import {
 } from '@playwright/test';
 
 import {
+  isViolaResourceDeleteTest,
+} from '../report/paths';
+import {
   parseStepTitle,
   recordScenarioStep,
   saveScenarioStepsXlsx,
 } from '../report/scenario-steps';
+import {
+  normalizeDeleteFailureReport,
+} from './delete-failure-report';
 import {
   takeScreenshot,
 } from './screenshot';
@@ -312,11 +318,18 @@ export async function runStep(
       .toBe(true);
     return false;
   } finally {
-    await saveScenarioStepsXlsx(testInfo);
+    if (!isViolaResourceDeleteTest(testInfo.file)) {
+      await saveScenarioStepsXlsx(testInfo);
+    }
   }
 }
 
 function summarizeFailure(reason: string): string {
+  const deleteReport = normalizeDeleteFailureReport(reason);
+  if (deleteReport) {
+    return deleteReport;
+  }
+
   if (/Target page, context or browser has been closed/i.test(reason)) {
     return '브라우저 또는 페이지가 종료되었습니다';
   }
@@ -411,7 +424,20 @@ function withSubject(name: string): string {
 }
 
 function clipFailureReason(reason: string): string {
-  return reason.length > 160 ? `${reason.slice(0, 157)}...` : reason;
+  if (reason.includes('\n')) {
+    return reason
+      .split(/\r?\n/)
+      .map(line => (
+        line.length > 240
+          ? `${line.slice(0, 237)}...`
+          : line
+      ))
+      .join('\n');
+  }
+
+  return reason.length > 240
+    ? `${reason.slice(0, 237)}...`
+    : reason;
 }
 
 /*

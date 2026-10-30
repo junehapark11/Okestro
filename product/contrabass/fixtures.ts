@@ -38,16 +38,13 @@ import {
   reportArtifactPath,
   takeScreenshot,
 } from '../../common/utils/screenshot';
+import { performLogin } from './support/auth';
 import {
-  performLogin,
-  refreshContrabassSession,
-} from './support/auth';
+  CONTRABASS_SESSION_KEEPALIVE_INTERVAL_MS,
+  maintainContrabassSessionDuringTest,
+  prepareContrabassSessionBeforeTest,
+} from './support/session-lifecycle';
 import { disableCloudViewAutoPopup, installCloudViewDismissHandler } from './ui/screen';
-
-/** worker 로그인 후 이 시간이 지나면 다음 TC 시작 전 세션을 한 번 갱신한다. */
-const CONTRABASS_SESSION_REFRESH_AFTER_MS = 20 * 60_000;
-let contrabassSessionStartedAt = 0;
-let contrabassSessionRefreshed = false;
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
@@ -155,8 +152,6 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
     await installCloudViewDismissHandler(page);
     await performLogin(page, { allowStartScreenReset: true });
     await disableCloudViewAutoPopup(page);
-    contrabassSessionStartedAt = Date.now();
-    contrabassSessionRefreshed = false;
     try {
       await use(page);
     } finally {
@@ -232,20 +227,22 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       const startedAt = Date.now();
       let executionError: unknown;
       resetScenarioSteps(testInfo);
-      if (
-        !contrabassSessionRefreshed
-        && contrabassSessionStartedAt > 0
-        && Date.now() - contrabassSessionStartedAt >= CONTRABASS_SESSION_REFRESH_AFTER_MS
-        && !page.isClosed()
-      ) {
-        await refreshContrabassSession(page);
-        await disableCloudViewAutoPopup(page);
-        contrabassSessionRefreshed = true;
-      }
+      await prepareContrabassSessionBeforeTest(page).catch(error => {
+        console.warn('[Contrabass] TC 시작 전 세션 준비 실패:', error);
+      });
+
+      const sessionKeepalive = setInterval(() => {
+        void maintainContrabassSessionDuringTest(page).catch(error => {
+          console.warn('[Contrabass] TC 실행 중 세션 [연장] 처리 실패:', error);
+        });
+      }, CONTRABASS_SESSION_KEEPALIVE_INTERVAL_MS);
+
       try {
         await use();
       } catch (error) {
         executionError = error;
+      } finally {
+        clearInterval(sessionKeepalive);
       }
 
       const browserCloseReason = endBrowserCloseMonitoring(page);

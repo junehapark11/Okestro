@@ -15,6 +15,7 @@ import {
 import { openContrabassList } from '../ui/menu';
 import { findTableRow, openRowAction, waitForTableStatus } from '../ui/table';
 import { clickListCreate, pageCreateSurface, submitCreateForm } from '../ui/form';
+import { extendContrabassSessionIfPrompted } from './auth';
 import { captureImageApiHeaders, refreshAndFindActiveImage, waitForImageApiActive } from './image';
 import { waitForClickedDelete } from './delete';
 import { assertValidCinderResourceName } from './cinder-data';
@@ -864,6 +865,7 @@ export class CinderPage {
       return { records: await this.fetchNamedRecords(apiPath, next), headers: next };
     } catch (error) {
       if (!this.isListAuthError(error)) throw error;
+      await extendContrabassSessionIfPrompted(this.page);
       const refreshed = await recapture();
       return { records: await this.fetchNamedRecords(apiPath, refreshed), headers: refreshed };
     }

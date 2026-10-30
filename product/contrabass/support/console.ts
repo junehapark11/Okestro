@@ -13,6 +13,9 @@ import { findTableRow, openRowAction } from '../ui/table';
 import { openInstanceListByMenu } from './nova-instance';
 import { withContrabassAuthRetry } from './session-retry';
 
+/** Connect 버튼·캔버스가 그려질 때까지(운영망 noVNC는 30초를 넘기는 경우가 있다). */
+const NOVNC_CONNECT_WAIT_MS = 60_000;
+
 function isRemoteConsoleAuthFailure(
   payload: Record<string, unknown>,
 ): boolean {
@@ -28,7 +31,10 @@ async function openRemoteConsolePopup(
 ): Promise<Page> {
   await page.keyboard.press('Escape').catch(() => undefined);
   await page.bringToFront();
-  await openRowAction(page, row, /웹 콘솔/);
+  await openRowAction(page, row, /웹 콘솔/, {
+    maxAttempts: 3,
+    refreshListOnRetry: true,
+  });
 
   const roleDialog = page.getByRole('dialog').last();
   const modal = await roleDialog.isVisible().catch(() => false)
@@ -104,7 +110,11 @@ export async function openInstanceWebConsole(
 
   const consolePage = await withContrabassAuthRetry(
     page,
-    () => openRemoteConsolePopup(page, instanceName, row),
+    async () => {
+      await openInstanceListByMenu(page);
+      const freshRow = await findTableRow(page, instanceName);
+      return openRemoteConsolePopup(page, instanceName, freshRow);
+    },
   );
   await focusGuestConsole(consolePage);
 
@@ -181,7 +191,7 @@ async function connectNoVncIfNeeded(consolePage: Page): Promise<void> {
     '#noVNC_container canvas, canvas.noVNC_canvas, canvas, #noVNC_canvas',
   ).first();
 
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + NOVNC_CONNECT_WAIT_MS;
   while (Date.now() < deadline) {
     if (await connect.isVisible().catch(() => false)) {
       await clickNoVncConnect(connect);
@@ -199,7 +209,7 @@ async function connectNoVncIfNeeded(consolePage: Page): Promise<void> {
     await consolePage.waitForTimeout(300);
   }
 
-  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await expect(canvas).toBeVisible({ timeout: NOVNC_CONNECT_WAIT_MS });
 }
 
 async function focusGuestConsole(consolePage: Page): Promise<void> {

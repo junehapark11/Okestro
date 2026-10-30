@@ -289,7 +289,8 @@ function countReportableRunSteps(
 
 /*
  * 헤더의 Tests 는 실행 전 스펙에 적힌 TC 수입니다.
- * Viola 는 runStep, Contrabass 는 스펙 파일(TC_TITLE) 하나당 1건입니다.
+ * Viola·Contrabass 모두 reportable runStep 수를 쓰고,
+ * runStep이 없는 Contrabass spec 은 TC 1건으로 셉니다.
  */
 export function countLogTests(
   rootDir,
@@ -305,19 +306,16 @@ export function countLogTests(
     target,
   );
   const files = listSpecFiles(absoluteTarget);
-  const contrabass = productFromLogDir(logDir) === 'CONTRABASS';
-
-  if (contrabass) {
-    return files.length;
-  }
 
   return files.reduce((total, file) => {
     try {
-      return total + countReportableRunSteps(
+      const steps = countReportableRunSteps(
         readFileSync(file, 'utf8'),
       );
+
+      return total + (steps > 0 ? steps : 1);
     } catch {
-      return total;
+      return total + 1;
     }
   }, 0);
 }

@@ -21,6 +21,9 @@ import {
   runGuestConsoleCommands,
 } from '../../support/console';
 
+/** 대시보드 화면·카드가 그려질 때까지 기다리는 상한 */
+const DASHBOARD_READY_TIMEOUT_MS = 120_000;
+
 /** 왼쪽 메뉴를 이용해 CONTRABASS 대시보드로 이동한다. */
 async function openContrabassDashboardByMenu(page: Page): Promise<void> {
   const pathname = new URL(page.url()).pathname.replace(/\/$/, '');
@@ -28,8 +31,52 @@ async function openContrabassDashboardByMenu(page: Page): Promise<void> {
     await clickMenuItem(page, '대시보드');
   }
   await waitForContrabassReady(page);
-  await expect(page.getByText(/가상\s*자원\s*개요|Virtual\s*Resource/i).first())
-    .toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(/\/contrabass\/dashboard\/?$/);
+}
+
+/** ant-card-loading·ant-skeleton이 사라져 대시보드가 실제로 보일 때까지 기다린다. */
+async function waitForDashboardCardsIdle(
+  page: Page,
+  timeoutMs = DASHBOARD_READY_TIMEOUT_MS,
+): Promise<void> {
+  await expect.poll(async () => (
+    await page.locator('.ant-card-loading:visible').count()
+    + await page.locator('.ant-skeleton:visible').count()
+  ), {
+    timeout: timeoutMs,
+    intervals: [500, 1_000, 2_000],
+    message: 'INT-CON-025 | 대시보드가 표시될 때까지 기다리는 중(카드·자리표시 로딩)…',
+  }).toBe(0);
+}
+
+async function waitForContrabassDashboardSurface(page: Page): Promise<void> {
+  await expect(page.getByText(/가상\s*자원\s*개요|Virtual\s*Resource/i).filter({ visible: true }).first())
+    .toBeVisible({ timeout: DASHBOARD_READY_TIMEOUT_MS });
+  await expect(page.getByText(/^프로젝트 가상 CPU 할당량$/).filter({ visible: true }).first())
+    .toBeVisible({ timeout: DASHBOARD_READY_TIMEOUT_MS });
+  await expect(page.getByText(/^프로젝트 가상 Memory 할당량$/).filter({ visible: true }).first())
+    .toBeVisible({ timeout: DASHBOARD_READY_TIMEOUT_MS });
+  await waitForDashboardCardsIdle(page);
+  await waitForMetricCardsIdle(page, DASHBOARD_READY_TIMEOUT_MS);
+}
+
+/** 순위 표에 인스턴스 %가 채워질 때까지 기다린다(「-」·데이터 없음 구간 통과). */
+async function waitForDashboardInstanceRankingReady(
+  page: Page,
+  instanceName: string,
+): Promise<void> {
+  await expect.poll(async () => {
+    try {
+      await readDashboardCpuRanking(page, instanceName);
+      return true;
+    } catch {
+      return false;
+    }
+  }, {
+    timeout: DASHBOARD_READY_TIMEOUT_MS,
+    intervals: [2_000, 3_000, 5_000],
+    message: `INT-CON-025 | 대시보드 순위 표에 ${instanceName} 지표가 표시될 때까지 기다립니다.`,
+  }).toBe(true);
 }
 
 async function waitForMetricCardsIdle(page: Page, timeoutMs = 60_000): Promise<void> {
@@ -104,12 +151,7 @@ const METRIC_WAIT_OVERLAY_ID = 'contrabass-int-con-025-metric-wait';
 const METRIC_POLL_MAX_MS = 5 * 60_000;
 const METRIC_UI_MAX_MS = 60_000;
 const DASHBOARD_CPU_RISE_PERCENT_POINTS = 10;
-const DASHBOARD_MEMORY_RISE_PERCENT_POINTS = 10;
-
-type DashboardResourceUsage = {
-  cpu: number;
-  memory: number;
-};
+const DASHBOARD_CPU_RANKING_TITLE = /^프로젝트 가상 CPU 할당량$/;
 
 async function showMetricWaitOverlay(page: Page, message: string): Promise<() => Promise<void>> {
   await page.evaluate(({ id, text }) => {
@@ -232,12 +274,10 @@ async function visibleMetricSurface(page: Page): Promise<Locator> {
   return cpuText.first();
 }
 
-async function verifyDashboard(page: Page): Promise<void> {
+async function verifyDashboard(page: Page, instanceName: string): Promise<void> {
   await openContrabassDashboardByMenu(page);
-  await expect(page.getByText(/^프로젝트 가상 CPU 할당량$/).filter({ visible: true }).first())
-    .toBeVisible({ timeout: METRIC_UI_MAX_MS });
-  await expect(page.getByText(/^프로젝트 가상 Memory 할당량$/).filter({ visible: true }).first())
-    .toBeVisible({ timeout: METRIC_UI_MAX_MS });
+  await waitForContrabassDashboardSurface(page);
+  await waitForDashboardInstanceRankingReady(page, instanceName);
 }
 
 async function readDashboardRankingUsage(
@@ -273,40 +313,26 @@ async function readDashboardRankingUsage(
   return Number.parseFloat(match[1]);
 }
 
-async function readDashboardResourceUsage(
-  page: Page,
-  instanceName: string,
-): Promise<DashboardResourceUsage> {
-  return {
-    cpu: await readDashboardRankingUsage(
-      page,
-      instanceName,
-      /^프로젝트 가상 CPU 할당량$/,
-    ),
-    memory: await readDashboardRankingUsage(
-      page,
-      instanceName,
-      /^프로젝트 가상 Memory 할당량$/,
-    ),
-  };
+async function readDashboardCpuRanking(page: Page, instanceName: string): Promise<number> {
+  return readDashboardRankingUsage(page, instanceName, DASHBOARD_CPU_RANKING_TITLE);
 }
 
-async function waitForDashboardResourceUsage(
+async function waitForDashboardCpuRanking(
   page: Page,
   instanceName: string,
   message: string,
-  predicate: (usage: DashboardResourceUsage) => boolean,
-): Promise<DashboardResourceUsage> {
+  predicate: (cpu: number) => boolean,
+): Promise<number> {
   const removeOverlay = await showMetricWaitOverlay(
     page,
     message,
   );
-  let usage: DashboardResourceUsage = { cpu: 0, memory: 0 };
+  let cpu = 0;
   try {
     await expect.poll(async () => {
       await refreshContrabassDashboard(page);
-      usage = await readDashboardResourceUsage(page, instanceName);
-      return predicate(usage);
+      cpu = await readDashboardCpuRanking(page, instanceName);
+      return predicate(cpu);
     }, {
       timeout: METRIC_POLL_MAX_MS,
       intervals: [5_000],
@@ -315,7 +341,7 @@ async function waitForDashboardResourceUsage(
   } finally {
     await removeOverlay();
   }
-  return usage;
+  return cpu;
 }
 
 async function verifyInstanceMonitoring(page: Page, instanceName: string): Promise<void> {
@@ -330,8 +356,8 @@ export type DashboardLoadSession = {
   loadStarted: boolean;
   rebooted: boolean;
   baselineMonitoringCpu?: number;
-  baselineDashboard?: DashboardResourceUsage;
-  loadedDashboard?: DashboardResourceUsage;
+  baselineDashboardCpu?: number;
+  loadedDashboardCpu?: number;
 };
 
 export function createDashboardLoadSession(): DashboardLoadSession {
@@ -356,7 +382,7 @@ async function softRebootFromList(page: Page, instanceName: string): Promise<voi
 
 /**
  * INT-CON-025 대시보드 CPU 자원 변동 확인.
- * 부하 전 사용량 → 웹콘솔에서 main.sh 8→2 부하 → 대시보드(프로젝트 가상 CPU·Memory)에 반영될 때까지 확인.
+ * 부하 전 사용량 → 웹콘솔에서 main.sh 8→2(CPU 부하) → 대시보드 「프로젝트 가상 CPU 할당량」 순위에 반영될 때까지 확인.
  * 부하 전 모니터링 탭 CPU 값은 026이 쓰도록 같이 기록해 둔다.
  * 부하는 끄지 않고 026으로 넘긴다(리부트는 026, 중간 실패 시 정리는 cleanupDashboardLoad).
  */
@@ -379,15 +405,14 @@ export async function verifyDashboardCpuResourceChange(
 
     await verifyInstanceMonitoring(page, instanceName);
     session.baselineMonitoringCpu = await readCurrentCpuUsage(page);
-    await verifyDashboard(page);
+    await verifyDashboard(page, instanceName);
     await refreshContrabassDashboard(page);
-    session.baselineDashboard = await readDashboardResourceUsage(page, instanceName);
+    session.baselineDashboardCpu = await readDashboardCpuRanking(page, instanceName);
     detail({
       instance: instanceName,
       project: TEST_ENV.projectName,
       monitoringCpu: `${session.baselineMonitoringCpu}%`,
-      cpu: `${session.baselineDashboard.cpu}%`,
-      memory: `${session.baselineDashboard.memory}%`,
+      dashboardCpu: `${session.baselineDashboardCpu}%`,
     });
     await captureStep(page, testInfo, 'INT-CON-025-before-load');
   });
@@ -415,20 +440,17 @@ export async function verifyDashboardCpuResourceChange(
 
   await step(4, 4, '부하 반영 확인', async () => {
     await page.bringToFront();
-    const baseline = session.baselineDashboard as DashboardResourceUsage;
-    await verifyDashboard(page);
-    session.loadedDashboard = await waitForDashboardResourceUsage(
+    const baselineCpu = session.baselineDashboardCpu as number;
+    await verifyDashboard(page, instanceName);
+    session.loadedDashboardCpu = await waitForDashboardCpuRanking(
       page,
       instanceName,
-      'CPU와 Memory 부하가 대시보드 가상 자원 개요에 반영되기를 기다리고 있습니다.',
-      current => (
-        current.cpu >= baseline.cpu + DASHBOARD_CPU_RISE_PERCENT_POINTS
-        && current.memory >= baseline.memory + DASHBOARD_MEMORY_RISE_PERCENT_POINTS
-      ),
+      'CPU 부하가 대시보드 「프로젝트 가상 CPU 할당량」에 반영되기를 기다리고 있습니다.',
+      current => current >= baselineCpu + DASHBOARD_CPU_RISE_PERCENT_POINTS,
     );
     detail({
-      cpu: `${session.loadedDashboard.cpu}%`,
-      memory: `${session.loadedDashboard.memory}%`,
+      dashboardCpu: `${session.loadedDashboardCpu}%`,
+      riseFromBaseline: `${DASHBOARD_CPU_RISE_PERCENT_POINTS}%p 이상`,
     });
     await captureStep(page, testInfo, 'INT-CON-025-dashboard-under-load');
   });

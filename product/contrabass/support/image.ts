@@ -14,6 +14,7 @@ import {
   refreshContrabassMenuList,
 } from '../ui/menu';
 import { findTableRow, optionalRow } from '../ui/table';
+import { extendContrabassSessionIfPrompted, softenContrabassAuthDuringTest } from './auth';
 
 export const IMAGE_LIST_API_PATH = '/v1/contrabass/admin/compute/images';
 export const IMAGE_UPLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -208,14 +209,16 @@ async function imageListRecords(
     .filter((value): value is ContrabassImageRecord => Boolean(value));
 }
 
-async function extendContrabassSessionIfPrompted(page: Page): Promise<void> {
-  const dialog = page.getByRole('dialog').filter({ visible: true })
-    .filter({ hasText: /로그인 시간이 만료|계속 작업하시려면/ }).last();
-  if (!await dialog.isVisible().catch(() => false)) return;
-  const extend = dialog.getByRole('button', { name: '연장', exact: true });
-  if (!await extend.isVisible().catch(() => false)) return;
-  await extend.click();
-  await expect(dialog).toBeHidden({ timeout: 10_000 });
+function isImageAuthError(error: unknown): boolean {
+  return error instanceof Error
+    && /인증 세션이 만료|HTTP (401|403)/.test(error.message);
+}
+
+async function recoverImageListAuth(
+  page: Page,
+  baseHeaders: ImageListHeaders,
+): Promise<void> {
+  await softenContrabassAuthDuringTest(page, baseHeaders);
 }
 
 async function isImageEngineErrorVisible(page: Page): Promise<boolean> {
@@ -283,7 +286,8 @@ export async function waitForImageApiActive(
     try {
       await extendContrabassSessionIfPrompted(page);
       if (new URL(page.url()).pathname.includes('/login')) {
-        throw new Error('[Auth] 이미지 상태 확인 중 Contrabass 인증 세션이 만료되었습니다.');
+        await recoverImageListAuth(page, baseHeaders);
+        continue;
       }
       const endpoint = new URL(IMAGE_LIST_API_PATH, page.url());
       endpoint.searchParams.set('size', '2000');
@@ -343,8 +347,9 @@ export async function waitForImageApiActive(
       }
     } catch (error) {
       if (error instanceof ImageUploadTerminalError) throw error;
-      if (error instanceof Error && /인증 세션이 만료|HTTP (401|403)/.test(error.message)) {
-        throw error;
+      if (isImageAuthError(error)) {
+        await recoverImageListAuth(page, baseHeaders);
+        continue;
       }
       if (!(error instanceof ImageStatusTransientError)) throw error;
       consecutiveTransientErrors += 1;

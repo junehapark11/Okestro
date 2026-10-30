@@ -84,6 +84,7 @@ Role:
     - 기본 설정
     - 보안 및 권한 관리
   item: 롤 관리
+  tab: 롤
   directYaml: true
 
 RoleBinding:
@@ -99,6 +100,7 @@ ClusterRole:
     - 기본 설정
     - 보안 및 권한 관리
   item: 클러스터 롤 관리
+  tab: 클러스터 롤
   directYaml: true
 
 ClusterRoleBinding:
@@ -133,6 +135,7 @@ Gateway:
     - 워크플로우
     - 네트워크
   item: 서비스 메시
+  tab: 게이트웨이
   directYaml: true
 
 VirtualService:
@@ -198,6 +201,7 @@ HorizontalPodAutoscaler:
     - 워크플로우
     - 워크로드
   item: 오토스케일러
+  tab: HPA
 
 VerticalPodAutoscaler:
   menu:

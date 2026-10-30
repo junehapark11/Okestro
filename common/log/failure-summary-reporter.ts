@@ -13,6 +13,7 @@ import {
   parseStepTitle,
   plannedStepsFromSpec,
 } from '../report/scenario-steps';
+import { mergeFailureReportLines } from '../utils/delete-failure-report';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
 
 /** common/utils/ui.mjs · log-shared.mts LINE_WIDTH 와 동일 값 유지. */
@@ -35,7 +36,8 @@ type TcEntry = {
 /**
  * TC 시작 시 [순서/총개수] tc_id tc_name 과 구분선을 남기고,
  * TC가 끝나면 PASS / FAIL / N/A 를 남긴다.
- * Contrabass는 테스트 제목(TC_TITLE), Viola는 runStep 제목을 사용한다.
+ * Contrabass·Viola 모두 runStep이 있으면 runStep 제목(TC)마다 헤더를 남기고,
+ * runStep이 없으면 Contrabass는 테스트 제목(TC_TITLE) 한 건으로 남긴다.
  * 끝나지 않은 항목은 N/A 다. S09에서 호출되지 않은 단계는 SKIP 이다.
  * 실행이 끝나면 집계만 한 번 더 남긴다.
  */
@@ -58,7 +60,10 @@ export default class FailureSummaryReporter implements Reporter {
   }
 
   onTestBegin(test: TestCase): void {
-    if (isViolaSpec(test.location.file)) {
+    if (
+      isViolaSpec(test.location.file)
+      || contrabassUsesRunStepEntries(test.location.file)
+    ) {
       return;
     }
 
@@ -73,7 +78,11 @@ export default class FailureSummaryReporter implements Reporter {
   }
 
   onStepBegin(test: TestCase, _result: TestResult, step: TestStep): void {
-    if (!isViolaSpec(test.location.file) || !isTcStep(step)) {
+    if (
+      (!isViolaSpec(test.location.file)
+        && !contrabassUsesRunStepEntries(test.location.file))
+      || !isTcStep(step)
+    ) {
       return;
     }
 
@@ -92,7 +101,11 @@ export default class FailureSummaryReporter implements Reporter {
   }
 
   onStepEnd(test: TestCase, _result: TestResult, step: TestStep): void {
-    if (!isViolaSpec(test.location.file) || !isTcStep(step)) {
+    if (
+      (!isViolaSpec(test.location.file)
+        && !contrabassUsesRunStepEntries(test.location.file))
+      || !isTcStep(step)
+    ) {
       return;
     }
 
@@ -125,6 +138,12 @@ export default class FailureSummaryReporter implements Reporter {
     }
 
     if (!isViolaSpec(test.location.file)) {
+      if (contrabassUsesRunStepEntries(test.location.file)) {
+        this.flushUnstarted(test, 'FAIL');
+        this.flushUnstarted(test, 'N/A');
+        return;
+      }
+
       const entry = this.entries.get(test.id);
 
       if (!entry) {
@@ -262,6 +281,18 @@ function collectTcEntries(
           displayId: plan.displayId,
           tcName: plan.tcName,
           unrunMark: isS09Spec(test.location.file) ? 'SKIP' : 'N/A',
+        });
+      }
+      continue;
+    }
+
+    if (contrabassUsesRunStepEntries(test.location.file)) {
+      for (const plan of plannedStepsFromSpec(test.location.file)) {
+        fixed.push({
+          key: `${test.id}\0${plan.tcId}`,
+          displayId: plan.displayId,
+          tcName: plan.tcName,
+          unrunMark: 'N/A',
         });
       }
       continue;
@@ -459,6 +490,24 @@ function isViolaSpec(
   return file
     .replaceAll('\\', '/')
     .includes('/product/viola/');
+}
+
+function isContrabassSpec(
+  file: string,
+) {
+  return file
+    .replaceAll('\\', '/')
+    .includes('/product/contrabass/');
+}
+
+function contrabassUsesRunStepEntries(
+  file: string,
+) {
+  if (!isContrabassSpec(file)) {
+    return false;
+  }
+
+  return plannedStepsFromSpec(file).length > 0;
 }
 
 function isViolaDeleteSpec(
@@ -721,34 +770,23 @@ function softFailureReasons(
 
   for (const error of result.errors) {
     const text = stripAnsi(error.message ?? '');
-    /*
-     * runStep soft fail: "tc_id | error 원인"
-     * 같은 줄에 붙은 원인을 우선 사용합니다.
-     */
-    const match = text.match(
-      /^Error:\s*((?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+))\s*\|\s*(.+)$/m,
-    ) ?? text.match(
-      /^((?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+))\s*\|\s*(.+)$/m,
-    );
+    const parsed = parseSoftFailMessage(text);
 
-    if (!match) {
+    if (!parsed) {
       continue;
     }
 
-    const tcId = normalizeTcId(match[1]);
+    const { tcId, reasonLine } = parsed;
 
     if (reasons.has(tcId)) {
+      reasons.set(
+        tcId,
+        clip(mergeFailureReportLines(reasons.get(tcId) ?? '', reasonLine)),
+      );
       continue;
     }
 
-    const inlineReason = match[2]?.trim();
-
-    reasons.set(
-      tcId,
-      inlineReason
-        ? clip(inlineReason)
-        : reasonFromError(tcId, text),
-    );
+    reasons.set(tcId, reasonLine);
   }
 
   return reasons;
@@ -824,9 +862,18 @@ function formatDetail(
         `[FAIL] ${testTitle} | ${formatDuration(durationMs)}`,
       );
       for (const row of failed) {
-        lines.push(
-          `  ${row.tcId} | ${row.reason ?? '오류 내용 없음'}`,
-        );
+        const reason = row.reason ?? '오류 내용 없음';
+        for (const line of reason.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            continue;
+          }
+          lines.push(
+            trimmed.includes(' | ')
+              ? `  ${trimmed}`
+              : `  ${row.tcId} | ${trimmed}`,
+          );
+        }
       }
     }
 
@@ -1105,7 +1152,54 @@ function stripAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;]*m/g, '');
 }
 
+function parseSoftFailMessage(text: string):
+  | { tcId: string; reasonLine: string }
+  | undefined {
+  /*
+   * runStep soft fail: "tc_id | error 원인"
+   * 삭제 실패는 `리소스 | 오류` 여러 줄일 수 있습니다.
+   */
+  const match = text.match(
+    /^Error:\s*((?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+))\s*\|\s*([\s\S]+)/,
+  ) ?? text.match(
+    /^((?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+))\s*\|\s*([\s\S]+)/,
+  );
+
+  if (!match) {
+    return undefined;
+  }
+
+  let inlineReason = match[2].trim();
+  const expectIndex = inlineReason.indexOf('\n\nexpect(');
+  if (expectIndex >= 0) {
+    inlineReason = inlineReason.slice(0, expectIndex).trim();
+  }
+  const stackIndex = inlineReason.indexOf('\n    at ');
+  if (stackIndex >= 0) {
+    inlineReason = inlineReason.slice(0, stackIndex).trim();
+  }
+
+  const tcId = normalizeTcId(match[1]);
+  const reasonLine = inlineReason
+    ? clip(inlineReason)
+    : reasonFromError(tcId, text);
+
+  return { tcId, reasonLine };
+}
+
 function clip(text: string): string {
+  if (text.includes('\n')) {
+    return text
+      .split(/\r?\n/)
+      .map(line => {
+        const singleLine = line.replace(/\s+/g, ' ').trim();
+        return singleLine.length > 300
+          ? `${singleLine.slice(0, 300)}…`
+          : singleLine;
+      })
+      .join('\n');
+  }
+
   const singleLine = text.replace(/\s+/g, ' ').trim();
   return singleLine.length > 300 ? `${singleLine.slice(0, 300)}…` : singleLine;
 }

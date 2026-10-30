@@ -64,6 +64,7 @@ const deleteScreens: DeleteScreen[] = [
   {
     menu: ['워크플로우', '워크로드'],
     item: '오토스케일러',
+    tab: 'HPA',
   },
   {
     menu: ['워크플로우', '워크로드'],
@@ -108,6 +109,7 @@ const deleteScreens: DeleteScreen[] = [
   {
     menu: ['워크플로우', '네트워크'],
     item: '서비스 메시',
+    tab: '게이트웨이',
   },
   {
     menu: ['워크플로우', '네트워크'],
@@ -145,10 +147,12 @@ const deleteScreens: DeleteScreen[] = [
   {
     menu: ['기본 설정', '보안 및 권한 관리'],
     item: '롤 관리',
+    tab: '롤',
   },
   {
     menu: ['기본 설정', '보안 및 권한 관리'],
     item: '클러스터 롤 관리',
+    tab: '클러스터 롤',
     scope: 'cluster',
   },
   {
@@ -233,10 +237,12 @@ const s01DeleteScreens: DeleteScreen[] = [
   {
     menu: ['기본 설정', '보안 및 권한 관리'],
     item: '롤 관리',
+    tab: '롤',
   },
   {
     menu: ['기본 설정', '보안 및 권한 관리'],
     item: '클러스터 롤 관리',
+    tab: '클러스터 롤',
     scope: 'cluster',
   },
   {
@@ -275,7 +281,7 @@ const s01DeleteScreens: DeleteScreen[] = [
 ];
 
 const resourceKinds: Record<string, string> = {
-  '오토스케일러': 'HPA',
+  'HPA': 'HPA',
   'VPA': 'VPA',
   '컨피그맵': 'ConfigMap',
   '시크릿': 'Secret',
@@ -285,7 +291,7 @@ const resourceKinds: Record<string, string> = {
   '데몬셋': 'DaemonSet',
   '스테이트풀셋': 'StatefulSet',
   '파드': 'Pod',
-  '서비스 메시': 'Gateway',
+  '게이트웨이': 'Gateway',
   '가상 서비스': 'VirtualService',
   '트래픽 정책': 'DestinationRule',
   '서비스': 'Service',
@@ -293,8 +299,8 @@ const resourceKinds: Record<string, string> = {
   '네트워크 폴리시': 'NetworkPolicy',
   '롤 바인딩': 'RoleBinding',
   '클러스터 롤 바인딩': 'ClusterRoleBinding',
-  '롤 관리': 'Role',
-  '클러스터 롤 관리': 'ClusterRole',
+  '롤': 'Role',
+  '클러스터 롤': 'ClusterRole',
   '서비스 어카운트 관리': 'ServiceAccount',
   '백업': 'Backup',
   '스케줄': 'BackupSchedule',

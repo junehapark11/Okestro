@@ -419,6 +419,22 @@ export function deletedResource(
   resource('DELETED', type, name, id);
 }
 
+/** UI 삭제에 실패해 ids.env 에 이름이 남은 자원 */
+export function failedDeleteResource(
+  envKey: string | undefined,
+  name: string,
+): void {
+  if (!name) return;
+  if (envKey) {
+    const type = CREATED_BY_ENV_KEY[envKey];
+    if (type) {
+      resource('LEFTOVER', type, name);
+      return;
+    }
+  }
+  resource('LEFTOVER', 'delete_failed', name);
+}
+
 export function artifact(
   type: string,
   filePath: string,

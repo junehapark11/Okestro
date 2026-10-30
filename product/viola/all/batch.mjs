@@ -2,7 +2,11 @@ import {
   readFileSync,
   readdirSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
+import {
+  mkdir,
+} from 'node:fs/promises';
 import {
   resolve,
 } from 'node:path';
@@ -11,6 +15,7 @@ import {
 } from 'node:process';
 
 import {
+  buildLogFileName,
   countLogTests,
   end_log,
   init_log,
@@ -34,7 +39,7 @@ import {
   askScenarioPreconditions,
 } from './scenario-preconditions.mjs';
 
-const BASIC_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 12];
+const BASIC_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 12];
 
 const REQUIREMENTS = [
   {
@@ -961,8 +966,12 @@ function countText(value) {
   return value == null ? '-' : String(value);
 }
 
-function paintStatus(status) {
+function formatStatus(status, useColor) {
   const text = padStartWidth(status, 6);
+
+  if (!useColor) {
+    return text;
+  }
 
   if (status === 'OK') {
     return `${color.green}${text}${color.reset}`;
@@ -975,10 +984,11 @@ function paintStatus(status) {
   return `${color.yellow}${text}${color.reset}`;
 }
 
-function writeBatchSummary({
+function buildBatchSummaryLines({
   startedAt,
   requirementLabel,
   results,
+  useColor,
 }) {
   const nameWidths = results.map(item => displayWidth(`${item.code} ${item.title}`));
   const nameWidth = Math.min(
@@ -1049,7 +1059,7 @@ function writeBatchSummary({
       padStartWidth(countText(item.pass), 5),
       padStartWidth(countText(item.fail), 5),
       padStartWidth(countText(item.na), 5),
-      paintStatus(item.status),
+      formatStatus(item.status, useColor),
     ].join('  '));
   }
 
@@ -1060,7 +1070,7 @@ function writeBatchSummary({
     padStartWidth(totals.counted ? String(totals.pass) : '-', 5),
     padStartWidth(totals.counted ? String(totals.fail) : '-', 5),
     padStartWidth(totals.counted ? String(totals.na) : '-', 5),
-    paintStatus(totalStatus),
+    formatStatus(totalStatus, useColor),
   ].join('  '));
 
   const failures = results.flatMap(item => (
@@ -1073,18 +1083,69 @@ function writeBatchSummary({
 
   if (failures.length > 0) {
     lines.push('');
-    lines.push(`${color.red}실패 항목${color.reset}`);
+    lines.push(
+      useColor
+        ? `${color.red}실패 항목${color.reset}`
+        : '실패 항목',
+    );
 
     for (const failure of failures) {
+      const line = `[${failure.scenario}]  ${failure.tcId} ${failure.tcName}`;
+
       lines.push(
-        `${color.red}[${failure.scenario}]  ${failure.tcId} ${failure.tcName}${color.reset}`,
+        useColor
+          ? `${color.red}${line}${color.reset}`
+          : line,
       );
     }
   }
 
   lines.push(border);
 
-  stdout.write(`\n${lines.join('\n')}\n`);
+  return lines;
+}
+
+async function writeBatchSummary({
+  rootDir,
+  startedAt,
+  requirementLabel,
+  results,
+}) {
+  const logDir = 'log/viola/batch';
+  const absoluteLogDir = resolve(rootDir, logDir);
+  const fileName = buildLogFileName(
+    'BATCH',
+    startedAt,
+    logDir,
+  );
+  const filePath = resolve(absoluteLogDir, fileName);
+  const plainLines = buildBatchSummaryLines({
+    startedAt,
+    requirementLabel,
+    results,
+    useColor: false,
+  });
+
+  await mkdir(absoluteLogDir, {
+    recursive: true,
+  });
+  writeFileSync(
+    filePath,
+    `${plainLines.join('\n')}\n`,
+    'utf8',
+  );
+
+  const coloredLines = buildBatchSummaryLines({
+    startedAt,
+    requirementLabel,
+    results,
+    useColor: true,
+  });
+
+  stdout.write(`\n${coloredLines.join('\n')}\n`);
+  stdout.write(
+    `\n${color.dim}배치 요약 저장: ${logDir}/${fileName}${color.reset}\n`,
+  );
 }
 
 export async function runViolaBatch({
@@ -1108,6 +1169,7 @@ export async function runViolaBatch({
   };
   const failed = [];
   const batchStartedAtMs = Date.now();
+  const batchStartedAt = new Date(batchStartedAtMs);
   const batchRunStamp = runStampFromMs(batchStartedAtMs);
   const scenarioResults = [];
 
@@ -1246,7 +1308,8 @@ export async function runViolaBatch({
   }
 
   scenarioResults.sort((left, right) => left.number - right.number);
-  writeBatchSummary({
+  await writeBatchSummary({
+    rootDir,
     startedAt: batchStartedAt,
     requirementLabel,
     results: scenarioResults,

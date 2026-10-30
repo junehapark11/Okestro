@@ -19,6 +19,7 @@ import {
   runStampFromReportFolder,
 } from './report-names';
 import {
+  buildContrabassModuleReportRows,
   readStepsXlsx,
   type StepResultRow,
   writeStepsXlsx,
@@ -318,18 +319,36 @@ async function mergeContrabassModuleReportsForFlow({
       allRows.push(...rows);
     }
 
-    if (allRows.length === 0) {
+    const runDir = dirname(xlsxFiles[0].filePath);
+    const scenarioName = basename(moduleReportDir);
+    const moduleName = basename(moduleReportDir);
+    const productModulePath = resolve(
+      rootDir,
+      `product/contrabass/${flow}`,
+      moduleName,
+    );
+    let specFiles: string[] = [];
+
+    try {
+      specFiles = listContrabassSpecFiles(productModulePath);
+    } catch {
+      specFiles = [];
+    }
+
+    const mergedRows = specFiles.length > 0
+      ? buildContrabassModuleReportRows(specFiles, allRows)
+      : allRows;
+
+    if (mergedRows.length === 0) {
       continue;
     }
 
-    const runDir = dirname(xlsxFiles[0].filePath);
-    const scenarioName = basename(moduleReportDir);
     const stamp = runStampFromReportFolder(
       basename(runDir),
     );
     const rowsToWrite = flow === 'delete'
-      ? rowsWithFailIfAnyFailed(allRows)
-      : allRows;
+      ? rowsWithFailIfAnyFailed(mergedRows)
+      : mergedRows;
     const outputPath = join(
       moduleReportDir,
       mergedScenarioReportFileName(

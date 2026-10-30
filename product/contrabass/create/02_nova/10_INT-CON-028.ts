@@ -15,6 +15,7 @@ import {
   findInstanceRow,
   readInstanceHost,
   waitForInstanceHostChange,
+  waitForInstancePowerMenuReady,
 } from '../../support/nova-instance';
 import {
   loginGuestConsole,
@@ -153,6 +154,7 @@ async function captureUptime(
   evidenceName: string,
   marker: string,
 ): Promise<void> {
+  await waitForInstancePowerMenuReady(page, instanceName);
   const row = await findInstanceRow(page, instanceName);
   const consolePage = await openInstanceWebConsole(page, context, instanceName, row);
   try {
