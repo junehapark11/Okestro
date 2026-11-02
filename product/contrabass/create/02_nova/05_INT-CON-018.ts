@@ -212,7 +212,11 @@ export async function verifySnapshotSchedule(
     await clickMenuItem(page, '인스턴스 스냅샷');
     const snapshotRow = page.locator('tbody tr').filter({ hasText: snapshotName }).first();
     await expect(snapshotRow).toBeVisible({ timeout: 30_000 });
-    await expect(snapshotRow.locator('td').nth(3)).toHaveText(/Yes|예/i);
+    // "스냅샷 자동 생성 여부" 열 위치는 환경마다 달라(306은 4번째 칸이 생성 일시) 칸 번호 대신 Yes/예 칸이 있는지로 확인한다.
+    await expect(
+      snapshotRow.locator('td').filter({ hasText: /^\s*(?:Yes|예)\s*$/i }),
+      `자동 생성 스냅샷 ${snapshotName} 행에 Yes(자동 생성) 표시가 있어야 합니다.`,
+    ).not.toHaveCount(0);
     saveIdsEnv(IDS_KEYS.SCHEDULED_INSTANCE_SNAPSHOT_NAME, snapshotName);
     resource('CREATED', 'instance_snapshot', snapshotName);
     await captureStep(page, testInfo, 'INT-CON-018-success');

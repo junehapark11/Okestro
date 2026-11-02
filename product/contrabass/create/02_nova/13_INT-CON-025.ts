@@ -293,9 +293,10 @@ async function readDashboardRankingUsage(
   const row = panel.locator('tbody tr').filter({ hasText: instanceName }).first();
   const rowVisible = await row.isVisible().catch(() => false);
   if (!rowVisible) {
-    throw new Error(
-      `INT-CON-025 | 대시보드 ${String(title)} 순위 표에 ${instanceName} 행이 없습니다.`,
-    );
+    // 순위 표는 사용량 Top 10만 보여 준다. 다른 VM이 많으면 부하 전 우리 VM은 목록에 없을 수 있으므로
+    // 0%로 보고 넘어가고, 부하 후 목록에 올라와 값이 오르는지로 판정한다.
+    console.log(` >> 대시보드 ${String(title)} Top 10에 ${instanceName}이 없어 0%로 봅니다.`);
+    return 0;
   }
   await expect(row).toBeVisible({ timeout: METRIC_UI_MAX_MS });
   const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();

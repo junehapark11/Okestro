@@ -18,6 +18,7 @@ import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow, openRowAction, waitForTableStatus } from '../../ui/table';
 import { submitCreateForm, waitForCreateSurface } from '../../ui/form';
 import { findInstanceRow } from '../../support/nova-instance';
+import { isContrabassAuthError } from '../../support/session-retry';
 import {
   openPreparedGuestConsole,
   runGuestConsoleCommands,
@@ -26,6 +27,42 @@ import { createNovaInstanceSteps, findVolumeSnapshotByPrefix } from './nova-ui';
 
 const GUEST_USERNAME = TEST_ENV.guestUsername || 'root';
 const GUEST_PASSWORD = TEST_ENV.guestPassword || 'cloud1234';
+
+/** 토큰 만료로 다시 로그인되면서 생성 창이 사라진 경우인지 본다. */
+function isSessionInterruption(error: unknown): boolean {
+  if (isContrabassAuthError(error)) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /확인 버튼|생성 버튼|화면에 없습니다|TOKEN_EXPIRED|토큰이 만료/.test(message);
+}
+
+/** 인스턴스 행 작업 "인스턴스 스냅샷 생성" 창을 열어 이름을 넣고 확인까지 누른다. */
+async function submitInstanceSnapshot(
+  page: Page,
+  instanceName: string,
+  snapshotName: string,
+): Promise<void> {
+  const row = await findInstanceRow(page, instanceName);
+  await expect(row).toContainText(/ACTIVE|활성/i);
+  await openRowAction(page, row, /인스턴스 스냅샷 생성|스냅샷 생성/);
+
+  const modal = await waitForCreateSurface(
+    page,
+    /인스턴스 스냅샷 생성|스냅샷 생성|Create Instance Snapshot/i,
+  );
+  const name = modal.getByLabel(/이름/).first()
+    .or(modal.getByPlaceholder(/이름/).first());
+  await expect(name).toBeVisible({ timeout: 10_000 });
+  await name.fill(snapshotName);
+
+  await submitCreateForm(
+    page,
+    modal,
+    (url, method) => method === 'POST'
+      && /\/compute\/servers\/snapshots(?:\?|$)|\/compute\/instance-snapshots?(?:\?|$)/.test(url),
+    '인스턴스 스냅샷 생성',
+    45_000,
+  );
+}
 
 async function prepareInstanceSnapshotGuest(
   page: Page,
@@ -98,27 +135,17 @@ export async function createInstanceSnapshot(
 
   const snapshotName = generateResourceName('inst-snap');
   await step(2, 7, '인스턴스 스냅샷 생성 폼 입력', async () => {
-    const row = await findInstanceRow(page, instanceName);
-    await expect(row).toContainText(/ACTIVE|활성/i);
-    await openRowAction(page, row, /인스턴스 스냅샷 생성|스냅샷 생성/);
-
-    const modal = await waitForCreateSurface(
-      page,
-      /인스턴스 스냅샷 생성|스냅샷 생성|Create Instance Snapshot/i,
-    );
-    const name = modal.getByLabel(/이름/).first()
-      .or(modal.getByPlaceholder(/이름/).first());
-    await expect(name).toBeVisible({ timeout: 10_000 });
-    await name.fill(snapshotName);
-
-    await submitCreateForm(
-      page,
-      modal,
-      (url, method) => method === 'POST'
-        && /\/compute\/servers\/snapshots(?:\?|$)|\/compute\/instance-snapshots?(?:\?|$)/.test(url),
-      '인스턴스 스냅샷 생성',
-      45_000,
-    );
+    // 토큰 만료(401)면 공용 재시도가 다시 로그인하며 대시보드로 이동해 생성 창이 닫힌다.
+    // 그 경우 창이 없어 "확인 버튼" 오류가 나므로, 생성 창 열기부터 한 번 더 시도한다.
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        await submitInstanceSnapshot(page, instanceName, snapshotName);
+        break;
+      } catch (error) {
+        if (attempt >= 2 || !isSessionInterruption(error)) throw error;
+        console.log(` >> 인스턴스 스냅샷 생성 중 세션이 끊겨(토큰 만료 등) 생성 창부터 다시 시도합니다: ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+      }
+    }
     detail({ name: snapshotName, instance: instanceName });
   });
 
