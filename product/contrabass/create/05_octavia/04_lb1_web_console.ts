@@ -3,6 +3,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
@@ -35,22 +36,29 @@ export async function openLb1InstanceWebConsole(
   }
 
   // 생성 직후에는 기다리지 않으므로, 웹콘솔에서 VIP로 접속하기 전에 로드밸런서 프로비저닝 ACTIVE를 확인한다.
-  await waitLoadBalancerReady(page, lbName, projectName);
-  const vip = await readLoadBalancerVip(page, lbName, projectName);
-  saveIdsEnv(IDS_KEYS.OCTAVIA_LB_VIP, vip);
+  const vip = await step(1, 2, '로드밸런서 ACTIVE·VIP 확인', async () => {
+    await waitLoadBalancerReady(page, lbName, projectName);
+    const lbVip = await readLoadBalancerVip(page, lbName, projectName);
+    saveIdsEnv(IDS_KEYS.OCTAVIA_LB_VIP, lbVip);
+    detail({ loadBalancer: lbName, vip: lbVip, instance: instanceName, project: projectName });
+    return lbVip;
+  });
 
-  const consolePage = await openOctaviaWebConsole(page, instanceName, projectName, [
-    { keys: '5', enter: true },
-    { keys: '1', enter: true },
-    { keys: '', enter: true },
-    { keys: '5', enter: true },
-    { keys: '4', enter: true },
-    { keys: vip, enter: false },
-    { keys: '', enter: true },
-    { keys: '', enter: true },
-    { keys: '', enter: true },
-    { keys: '', enter: true },
-    { keys: '', enter: true },
-  ]);
-  await captureStep(consolePage, testInfo, 'INT-CON-035-lb1-web-console');
+  await step(2, 2, 'lb1 웹콘솔에서 VIP 분산 확인', async () => {
+    const consolePage = await openOctaviaWebConsole(page, instanceName, projectName, [
+      { keys: '5', enter: true },
+      { keys: '1', enter: true },
+      { keys: '', enter: true },
+      { keys: '5', enter: true },
+      { keys: '4', enter: true },
+      { keys: vip, enter: false },
+      { keys: '', enter: true },
+      { keys: '', enter: true },
+      { keys: '', enter: true },
+      { keys: '', enter: true },
+      { keys: '', enter: true },
+    ]);
+    detail({ console: `main.sh → ${vip}` });
+    await captureStep(consolePage, testInfo, 'INT-CON-035-lb1-web-console');
+  });
 }

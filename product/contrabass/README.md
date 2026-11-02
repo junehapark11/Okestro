@@ -98,3 +98,4 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/project.ts` `switchContrabassProject`: 상단 프로젝트 선택(⇄)으로 현재 프로젝트를 바꿉니다(`ALL_PROJECTS`=전체 프로젝트). suitePage를 공유하므로 쓴 TC는 끝에 TEST_PROJECT_NAME으로 되돌립니다(003, 046).
 - `ocr/eng.traineddata`: 웹콘솔 로그인·명령 결과 확인용 OCR(tesseract.js) 영어 언어 파일(4.0.0_best_int). 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 `utils.ts`의 `CONSOLE_OCR_LANG`으로 읽습니다.
 - `create/02_nova/nova-ui.ts` `createNovaInstanceSteps`: 인스턴스 생성을 run-log 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행하고 name·project·flavor·network 등을 기록합니다(동작 순서는 `createNovaInstance`와 같음).
+- `create/05_octavia` 035·036·03·04·064, `delete/05_octavia` 057: Nova처럼 run-log 단계(`step`)·상세(`detail`)·자원(`resource`)을 기록합니다(동작 순서는 기존과 같음).

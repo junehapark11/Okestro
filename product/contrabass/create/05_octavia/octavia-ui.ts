@@ -375,11 +375,14 @@ async function addInstanceNetwork(
   const dialog = page.locator('.ant-modal:visible, .ant-drawer:visible').last();
   await expect(dialog, '세그먼트 설정 모달').toBeVisible({ timeout: 10_000 });
 
-  const autoAssign = dialog.locator('.ant-radio-wrapper, .ant-card, div').filter({
-    hasText: /세그먼트 내 자동 할당/,
-  }).first();
+  // 'div'까지 후보로 두면 모달 전체를 감싼 div(tabindex=0)가 잡혀 그 가운데를 누르다 모달이 닫힌 적이 있다.
+  // 라디오만 찾아, 이미 선택돼 있으면(기본값) 누르지 않는다.
+  const autoAssign = dialog.locator('.ant-radio-wrapper').filter({ hasText: /세그먼트 내 자동 할당/ }).first();
   if (await isVisibleSoon(autoAssign, 3_000)) {
-    await autoAssign.click();
+    const radio = autoAssign.locator('input[type="radio"]').first();
+    if (!await radio.isChecked().catch(() => false)) {
+      await autoAssign.click();
+    }
   }
 
   await waitDialogTableReady(dialog);

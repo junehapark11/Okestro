@@ -1,4 +1,5 @@
 import { test } from '../../fixtures';
+import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
 import { runStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
@@ -37,30 +38,41 @@ test(TC_TITLE, async ({ page }) => {
     const instancePath = CONTRABASS_MENU.instance.pathPrefix;
     const lbPath = CONTRABASS_MENU.loadBalancer.pathPrefix;
 
-    const deleteNamed = async (
-      path: string,
-      key: typeof IDS_KEYS[keyof typeof IDS_KEYS],
-    ) => {
-      const name = getIdsEnv(key);
-      if (!name) return;
-      await deleteListResource(page, path, name);
-      removeIdsEnv(key);
-    };
+    const namedTargets = [
+      { label: '백엔드 인스턴스 lb1', type: 'instance', path: instancePath, key: IDS_KEYS.OCTAVIA_INSTANCE1_NAME },
+      { label: '백엔드 인스턴스 lb2', type: 'instance', path: instancePath, key: IDS_KEYS.OCTAVIA_INSTANCE2_NAME },
+      { label: '라운드 로빈 로드밸런서', type: 'load_balancer', path: lbPath, key: IDS_KEYS.OCTAVIA_LB_NAME },
+      { label: '임계치 로드밸런서', type: 'load_balancer', path: lbPath, key: IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME },
+    ].filter(target => getIdsEnv(target.key));
+    const scaleName = getIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME);
+    const total = namedTargets.length + (scaleName ? 1 : 0);
+    let stepIndex = 0;
 
-    await deleteNamed(instancePath, IDS_KEYS.OCTAVIA_INSTANCE1_NAME);
-    await deleteNamed(instancePath, IDS_KEYS.OCTAVIA_INSTANCE2_NAME);
-    await deleteNamed(lbPath, IDS_KEYS.OCTAVIA_LB_NAME);
-    await deleteNamed(lbPath, IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME);
+    for (const target of namedTargets) {
+      const name = getIdsEnv(target.key)!;
+      stepIndex += 1;
+      await step(stepIndex, total, `${target.label} 삭제`, async () => {
+        detail({ name });
+        const deleted = await deleteListResource(page, target.path, name);
+        resource(deleted ? 'DELETED' : 'SKIPPED', target.type, name);
+        if (!deleted) detail({ result: '목록에 없음 — 건너뜀' });
+      });
+      removeIdsEnv(target.key);
+    }
 
     // scale 인스턴스와 스케일 아웃 ASG 인스턴스는 임계치 로드밸런서를 지운 뒤 마지막에 지운다(남아 있으면 다시 생성될 수 있음).
-    const scaleName = getIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME);
     if (scaleName) {
-      const names = await findScaleInstanceNames(page, scaleName);
-      console.log(`[INT-CON-057] scale·ASG 인스턴스 ${names.length}개: ${names.join(', ') || '없음'}`);
-      for (const name of names) {
-        await deleteListResource(page, instancePath, name);
-        console.log(`[INT-CON-057] 인스턴스 삭제 완료: ${name}`);
-      }
+      await step(total, total, 'scale·ASG 인스턴스 삭제', async () => {
+        const names = await findScaleInstanceNames(page, scaleName);
+        console.log(`[INT-CON-057] scale·ASG 인스턴스 ${names.length}개: ${names.join(', ') || '없음'}`);
+        detail({ names: names.join(', ') || '목록에 없음 — 건너뜀' });
+        if (names.length === 0) resource('SKIPPED', 'instance', scaleName);
+        for (const name of names) {
+          await deleteListResource(page, instancePath, name);
+          resource('DELETED', 'instance', name);
+          console.log(`[INT-CON-057] 인스턴스 삭제 완료: ${name}`);
+        }
+      });
       removeIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME);
     }
   });

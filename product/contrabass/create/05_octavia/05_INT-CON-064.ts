@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { generateResourceName, IDS_KEYS, requireIdsEnv } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
@@ -48,6 +49,7 @@ async function createPrometheusListener(page: Page, testInfo: TestInfo, lbName: 
   await expect(page.getByText(/Prometheus의 경우 풀, 풀멤버, 헬스체크 생성을 할 수 없습니다/).first()).toBeVisible({ timeout: 10_000 });
   const port = await chooseFreePort(page);
   console.log(`[INT-CON-064] ${lbName}에 ${listenerName} 생성 (PROMETHEUS, 포트 ${port})`);
+  detail({ port });
   await captureStep(page, testInfo, 'INT-CON-064-01-listener-form');
 
   const responsePromise = page.waitForResponse(response => (
@@ -120,6 +122,7 @@ async function waitForMonitoringMetrics(page: Page, testInfo: TestInfo, lbName: 
   }).toBe(true);
 
   console.log(`[INT-CON-064] 모니터링 수집 확인: ${describe(last)}`);
+  detail({ metrics: describe(last) });
   // 모니터링 화면 아래쪽 "최댓값 지표"가 잘리지 않도록, 지표 수치(초당 연결 수 등)가 화면 아래쪽에 오게 스크롤한 뒤 캡처한다.
   const maxMetricLabel = page.getByText(/초당 HTTP 요청 수|초당 연결 수/).last();
   if (await maxMetricLabel.isVisible().catch(() => false)) {
@@ -138,9 +141,15 @@ async function waitForMonitoringMetrics(page: Page, testInfo: TestInfo, lbName: 
  */
 export async function addPrometheusListenerAndCheckMonitoring(page: Page, testInfo: TestInfo): Promise<void> {
   const lbName = requireIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME);
-  // PENDING 중인 로드밸런서에는 리스너를 추가할 수 없으므로 프로비저닝 ACTIVE를 먼저 확인한다.
-  await waitLoadBalancerReady(page, lbName);
-  await createPrometheusListener(page, testInfo, lbName);
+  await step(1, 3, '로드밸런서 ACTIVE 확인', async () => {
+    detail({ loadBalancer: lbName });
+    // PENDING 중인 로드밸런서에는 리스너를 추가할 수 없으므로 프로비저닝 ACTIVE를 먼저 확인한다.
+    await waitLoadBalancerReady(page, lbName);
+  });
+  await step(2, 3, 'Prometheus 리스너 생성', async () => {
+    const listenerName = await createPrometheusListener(page, testInfo, lbName);
+    detail({ name: listenerName, protocol: 'PROMETHEUS' });
+  });
   // 리스너 추가 뒤 ACTIVE 복귀는 따로 기다리지 않는다. 모니터링 수치가 나올 때까지의 대기로 충분하다.
-  await waitForMonitoringMetrics(page, testInfo, lbName);
+  await step(3, 3, '모니터링 수치 수집 확인', () => waitForMonitoringMetrics(page, testInfo, lbName));
 }

@@ -3,6 +3,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
+import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
@@ -28,9 +29,15 @@ export async function openScaleInstanceWebConsole(
 
   // 생성 직후에는 기다리지 않으므로, 웹콘솔 진입 전에 임계치 로드밸런서(lbt) 프로비저닝 ACTIVE를 확인한다.
   const thresholdLbName = getIdsEnv(IDS_KEYS.OCTAVIA_THRESHOLD_LB_NAME);
-  if (thresholdLbName) {
-    await waitLoadBalancerReady(page, thresholdLbName, projectName);
-  }
-  const consolePage = await openOctaviaWebConsole(page, instanceName, projectName);
-  await captureStep(consolePage, testInfo, 'INT-CON-036-scale-web-console');
+  await step(1, 2, '임계치 로드밸런서 ACTIVE 확인', async () => {
+    detail({ loadBalancer: thresholdLbName || '(ids.env 없음 — 건너뜀)', instance: instanceName, project: projectName });
+    if (thresholdLbName) {
+      await waitLoadBalancerReady(page, thresholdLbName, projectName);
+    }
+  });
+  await step(2, 2, 'scale 웹콘솔 부하 발생', async () => {
+    const consolePage = await openOctaviaWebConsole(page, instanceName, projectName);
+    detail({ console: 'main.sh 실행' });
+    await captureStep(consolePage, testInfo, 'INT-CON-036-scale-web-console');
+  });
 }
