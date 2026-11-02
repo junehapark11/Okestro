@@ -160,7 +160,11 @@ export async function readInstanceHost(page: Page, row: Locator): Promise<string
   return host;
 }
 
-/** 마이그레이션 후 ACTIVE/RUNNING 상태와 호스트 변경을 함께 기다린다. */
+/**
+ * 마이그레이션 후 ACTIVE/RUNNING 상태와 호스트 변경을 함께 기다린다.
+ * 마이그레이션 중 행에 ERROR/실패 표시가 잠깐 보였다가 정상 완료되는 경우가 있어(다른 환경 047 실행),
+ * 오류 표시는 로그만 남기고 계속 기다린다. 끝까지 바뀌지 않으면 마지막 행 내용을 붙여 실패한다.
+ */
 export async function waitForInstanceHostChange(
   page: Page,
   instanceName: string,
@@ -172,13 +176,22 @@ export async function waitForInstanceHostChange(
   }
 
   let changedHost = '';
+  let lastRowText = '';
+  let errorSeen = false;
   await expect.poll(async () => {
     await refreshContrabassMenuList(page);
     const row = await optionalRow(page, instanceName);
-    if (!row) return false;
-    const rowText = await row.innerText();
+    if (!row) {
+      lastRowText = '행 없음';
+      return false;
+    }
+    const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();
+    if (rowText !== lastRowText) console.log(` >> ${instanceName} 상태: ${rowText}`);
+    lastRowText = rowText;
     if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
-      throw new Error(`${instanceName} entered an error state: ${rowText}`);
+      if (!errorSeen) console.log(` >> ${instanceName}에 오류 표시가 보입니다. 일시적일 수 있어 계속 기다립니다.`);
+      errorSeen = true;
+      return false;
     }
     if (!/ACTIVE|활성/i.test(rowText) || !/RUNNING|실행|가동/i.test(rowText)) {
       return false;
@@ -190,8 +203,13 @@ export async function waitForInstanceHostChange(
   }, {
     timeout,
     intervals: [30_000],
-    message: `${instanceName}의 호스트가 ${previousHost}에서 변경되지 않았습니다.`,
-  }).toBe(true);
+  }).toBe(true).catch(error => {
+    throw new Error(
+      `${instanceName}의 호스트가 ${previousHost}에서 바뀌지 않았거나 ACTIVE·RUNNING이 되지 않았습니다. 마지막 행: ${lastRowText}`,
+      { cause: error },
+    );
+  });
+  if (errorSeen) console.log(` >> ${instanceName}: 중간에 오류 표시가 있었지만 정상 완료되었습니다.`);
 
   return {
     host: changedHost,
