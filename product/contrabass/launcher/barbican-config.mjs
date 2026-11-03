@@ -95,7 +95,7 @@ export function printBarbicanSslSettings(values) {
 export async function configureBarbicanSsl(input, showTitle, env, rootDir) {
   const printHeader = (step, label) => {
     showTitle();
-    stdout.write(`\n▶ 06_barbican ${BARBICAN_SSL_SETTING_LABEL} [${step}/${STEP_TOTAL}] ${label}\n`);
+    stdout.write(`\n▶ Barbican ${BARBICAN_SSL_SETTING_LABEL} [${step}/${STEP_TOTAL}] ${label}\n`);
     printBarbicanSslSettings(env.values);
   };
 

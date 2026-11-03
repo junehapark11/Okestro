@@ -104,7 +104,7 @@ export function printNovaMigrationSettings(values) {
 export async function configureNovaMigration(input, showTitle, env, rootDir) {
   const printHeader = (step, label) => {
     showTitle();
-    stdout.write(`\n▶ 02_nova ${NOVA_MIGRATION_SETTING_LABEL} [${step}/${STEP_TOTAL}] ${label}\n`);
+    stdout.write(`\n▶ Nova ${NOVA_MIGRATION_SETTING_LABEL} [${step}/${STEP_TOTAL}] ${label}\n`);
     printNovaMigrationSettings(env.values);
     stdout.write(`\n${color.yellow}※ 주의 사항\n`);
     stdout.write('  - INT-CON-047: VM이 생성된 출발 호스트는 이동 대상이 될 수 없습니다.\n');

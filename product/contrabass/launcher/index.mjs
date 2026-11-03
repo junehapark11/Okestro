@@ -26,6 +26,7 @@ import {
   CONTRABASS_SCENARIO_ORDER,
   containsContrabassSpec,
   contrabassRunnerOptions,
+  contrabassModuleLabel,
   contrabassScenarioDirectories,
   contrabassSpecFiles,
   contrabassSpecLabel,
@@ -75,7 +76,7 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
   const specs = contrabassSpecFiles(resolve(scenarioPath, scenario));
   if (specs.length === 0) {
     stdout.write(
-      `\n${color.yellow}ℹ️ ${scenario}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+      `\n${color.yellow}ℹ️ ${contrabassModuleLabel(scenario)}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
     );
     await input.question('[Enter] 계속 진행');
     return BACK;
@@ -88,7 +89,7 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
     backPosition: 'top',
     redraw: () => {
       showTitle();
-      stdout.write(`\n▶ ${scenario} 개별 시나리오 선택\n`);
+      stdout.write(`\n▶ ${contrabassModuleLabel(scenario)} 개별 시나리오 선택\n`);
       if (scenario === '02_nova') {
         stdout.write(
           `${color.yellow}※ 일부 시나리오는 앞선 시나리오에서 생성한 자원이 필요합니다.${color.reset}\n`,
@@ -120,14 +121,14 @@ const MODULE_SETTINGS = {
     print: printNovaMigrationSettings,
     configure: configureNovaMigration,
     isConfigured: values => isNovaMigrationConfigured(effectiveNovaMigrationValues(values)),
-    missingMessage: '02_nova 생성(INT-CON-028·047)에는 마이그레이션 관련 설정이 먼저 필요합니다.',
+    missingMessage: 'Nova 생성(INT-CON-028·047)에는 마이그레이션 관련 설정이 먼저 필요합니다.',
   },
   '06_barbican': {
     label: BARBICAN_SSL_SETTING_LABEL,
     print: printBarbicanSslSettings,
     configure: configureBarbicanSsl,
     isConfigured: values => isBarbicanSslConfigured(effectiveBarbicanSslValues(values)),
-    missingMessage: '06_barbican 생성에는 SSL 관련 설정(SSL 인증서 경로)이 먼저 필요합니다.',
+    missingMessage: 'Barbican 생성에는 SSL 관련 설정(SSL 인증서 경로)이 먼저 필요합니다.',
   },
 };
 
@@ -154,7 +155,7 @@ async function selectFlow(input, showTitle, title, { env, rootDir } = {}) {
       spacerAfterIndexes: settings ? [labels.length - 1] : [],
       redraw: () => {
         showTitle();
-        stdout.write(`\n▶ ${title} - 생성/삭제 선택\n`);
+        stdout.write(`\n▶ ${contrabassModuleLabel(title)} - 생성/삭제 선택\n`);
         settings?.print(env.values);
       },
     });
@@ -174,7 +175,7 @@ async function selectFlow(input, showTitle, title, { env, rootDir } = {}) {
         for (const name of missing) {
           stdout.write(
             `${color.yellow}   - ${MODULE_SETTINGS[name].missingMessage}\n`
-            + `     시나리오 선택 > ${name} > ${MODULE_SETTINGS[name].label}에서 먼저 설정해 주세요.${color.reset}\n`,
+            + `     시나리오 선택 > ${contrabassModuleLabel(name)} > ${MODULE_SETTINGS[name].label}에서 먼저 설정해 주세요.${color.reset}\n`,
           );
         }
         stdout.write('\n');
@@ -423,7 +424,7 @@ function includesMasakari(targets) {
 async function askMasakariSegment(input, showTitle, envValues) {
   const printNotice = () => {
     stdout.write('\n▶ INT-CON-054 HA 설정 선택\n');
-    stdout.write(`${color.yellow}※ 09_masakari는 HA 설정·HA 호스트 화면을 캡처만 합니다. 자원을 생성하거나 변경하지 않습니다.${color.reset}\n`);
+    stdout.write(`${color.yellow}※ Masakari는 HA 설정·HA 호스트 화면을 캡처만 합니다. 자원을 생성하거나 변경하지 않습니다.${color.reset}\n`);
   };
   showTitle();
   printNotice();
@@ -474,6 +475,7 @@ export async function selectContrabassRequest({
 
   while (true) {
     const choice = await select(input, modules, {
+      formatChoice: contrabassModuleLabel,
       showDivider: false,
       backLabel: '이전 메뉴로 돌아가기',
       backPosition: 'top',
@@ -501,15 +503,11 @@ export async function selectContrabassRequest({
         showTitle();
         stdout.write('\n▶ CONTRABASS 시나리오 선택\n');
         stdout.write(
-          ` 🖼️ 테스트 이미지(TEST_IMAGE_NAME): ${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
+          ` 테스트 이미지: ${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
         );
         if (migratedImage) {
           stdout.write(`${color.dim}   (ids.env에 남아 있던 업로드 이미지 선택값을 .env TEST_IMAGE_NAME으로 옮겼습니다)${color.reset}\n`);
         }
-        stdout.write('\n');
-        stdout.write(
-          `${color.yellow}※ 시나리오를 고른 뒤 생성/삭제를 선택합니다. ${CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')} 생성은 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
-        );
       },
     });
 
@@ -550,6 +548,7 @@ export async function selectContrabassRequest({
     let scenario = choice;
     if (choice === CONTRABASS_INDIVIDUAL_SCENARIO_LABEL) {
       scenario = await select(input, modules, {
+      formatChoice: contrabassModuleLabel,
         showDivider: false,
         backLabel: '시나리오 선택으로 돌아가기',
         backPosition: 'top',
@@ -571,7 +570,7 @@ export async function selectContrabassRequest({
     if (choice === CONTRABASS_INDIVIDUAL_SCENARIO_LABEL || isIndividualOnlyModule(flow, scenario)) {
       if (!hasSpecs(resolve(scenarioPath, scenario))) {
         stdout.write(
-          `\n${color.yellow}ℹ️ ${scenario}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
+          `\n${color.yellow}ℹ️ ${contrabassModuleLabel(scenario)}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
         );
         await input.question('[Enter] 계속 진행');
         continue;
@@ -586,7 +585,7 @@ export async function selectContrabassRequest({
       && !hasSpecs(resolve(scenarioPath, scenario))
     ) {
       stdout.write(
-        `\n${color.yellow}ℹ️ ${scenario}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
+        `\n${color.yellow}ℹ️ ${contrabassModuleLabel(scenario)}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
       );
       await input.question('[Enter] 계속 진행');
       continue;
@@ -641,7 +640,7 @@ export async function selectContrabassRequest({
 
     const notices = [
       usesBarbican && hasSpecs(resolve(scenarioPath, '06_barbican'))
-        ? `06_barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).TEST_SSL_CERT_PATH?.trim() || '(미설정)'}`
+        ? `Barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).TEST_SSL_CERT_PATH?.trim() || '(미설정)'}`
         : '',
       includesLiveMigration(targets)
         ? `INT-CON-028 Live 블록 마이그레이션: ${migration.liveBlock}`

@@ -117,6 +117,12 @@ export function contrabassSpecFiles(directory) {
     .sort((a, b) => a.localeCompare(b));
 }
 
+/** 화면 표시용 모듈 이름. 메뉴 번호와 겹치는 앞 숫자를 빼고 첫 글자를 대문자로 쓴다(02_nova → Nova). 폴더 이름은 그대로 쓴다. */
+export function contrabassModuleLabel(name) {
+  const label = name.replace(/^\d+_/, '');
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 export function contrabassSpecLabel(path) {
   const content = readFileSync(path, 'utf8');
   const titleMatch = content.match(

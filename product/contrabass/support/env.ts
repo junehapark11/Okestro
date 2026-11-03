@@ -55,7 +55,7 @@ const getRequiredTrimmedEnv = (key: string): string => {
 
 export const TEST_ENV = {
   providerName: process.env.TEST_PROVIDER_NAME?.trim() || undefined,
-  resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'gw-',
+  resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'QA-',
   projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
   imageName: getRequiredEnv('TEST_IMAGE_NAME'),
   volumeTypeName: process.env.TEST_VOLUME_TYPE_NAME?.trim() || undefined,
