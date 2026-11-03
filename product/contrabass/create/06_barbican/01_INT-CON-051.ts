@@ -1,20 +1,17 @@
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
 import { generateResourceName, IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import { createNovaInstance, waitForInstancesReady } from '../../support/nova-instance';
-import { openPreparedGuestConsole, readGuestConsoleText, runGuestConsoleCommands } from '../../support/console';
+import { openPreparedGuestConsole, waitForGuestConsoleText, runGuestConsoleCommands } from '../../support/console';
 import { switchContrabassProject } from '../../support/project';
-import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
-import { findTableRow } from '../../ui/table';
 import { createSslLoadBalancer, readSslCertificateFile, registerSslCertificate, verifySslLoadBalancer, type SslLoadBalancerOptions } from '../../support/barbican';
 
 async function expectConsoleMarker(page: Page, suffix: string): Promise<void> {
-  await expect.poll(() => readGuestConsoleText(page), {
-    timeout: 60_000,
-    intervals: [2_000],
+  await waitForGuestConsoleText(page, new RegExp(`^\\s*${suffix.replaceAll('_', '[_ ]')}\\s*$`, 'm'), {
     message: `게스트 명령 성공 결과 ${suffix}를 확인하지 못했습니다.`,
-  }).toMatch(new RegExp(`^\\s*${suffix.replaceAll('_', '[_ ]')}\\s*$`, 'm'));
+    evidenceLabel: `INT-CON-051-${suffix}-unconfirmed`,
+  });
 }
 
 async function openBackendConsole(page: Page, name: string): Promise<Page> {
@@ -61,6 +58,8 @@ export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promi
     throw new Error('INT-CON-051에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }
   const certificate = readSslCertificateFile(TEST_ENV.sslCertPath);
+  const imageName = selectedImageName().trim();
+  if (!imageName) throw new Error('TEST_IMAGE_NAME에 인스턴스 생성용 이미지를 설정하세요.');
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
@@ -76,21 +75,9 @@ export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promi
     memberNames: [instance1, instance2],
   };
 
-  await step(1, 7, '사전조건 자원 확인', async () => {
+  await step(1, 7, '실행 설정 확인 및 프로젝트 선택', async () => {
     await switchContrabassProject(page, TEST_ENV.projectName);
     detail({ project: TEST_ENV.projectName, network: networkName, subnet: subnetName });
-    for (const [menu, name] of [
-      [CONTRABASS_MENU.flavor, flavorName],
-      [CONTRABASS_MENU.image, selectedImageName()],
-      [CONTRABASS_MENU.securityGroup, securityGroupName],
-    ] as const) {
-      await openContrabassMenuList(page, menu);
-      try {
-        await findTableRow(page, name);
-      } catch (cause) {
-        throw new Error(`INT-CON-051 사전조건 ${menu.item} "${name}"을 찾지 못했습니다. 현재 환경의 ids.env와 사전조건 자원을 확인하세요.`, { cause });
-      }
-    }
   });
   await step(2, 7, 'SSL 인증서 UI 등록', async () => {
     await registerSslCertificate(page, certificateName, certificate);
@@ -104,7 +91,7 @@ export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promi
     ] as const) {
       await createNovaInstance(page, {
         // DHCP는 저장된 세그먼트에서 자동 IP 할당한다. subnetName은 수동 IP 입력 옵션이다.
-        role: 'DHCP', name, idsKey, flavorName, networkName,
+        role: 'DHCP', name, idsKey, flavorName, networkName, securityGroupName,
         description: 'BQA Test SSL Backend Instance',
         skipStatusWait: true,
       });
@@ -149,15 +136,11 @@ export async function verifySslGuestTraffic(
       await runGuestConsoleCommands(consolePage, [
         `curl -ki --max-time 20 https://${vip}/`,
       ], undefined, { fastTyping: true, typingDelayMs: 40 });
-      await expect.poll(async () => {
-        const text = await readGuestConsoleText(consolePage);
-        return /HTTP\/(?:1\.[01]|2|3)\s+200\b/i.test(text)
-          && /<!DOCTYPE\s+html>|<html>|Welcome to nginx/i.test(text);
-      }, {
-        timeout: 60_000,
-        intervals: [2_000],
+      await waitForGuestConsoleText(consolePage,
+        /(?=[\s\S]*HTTP\/(?:1\.[01]|2|3)\s+200\b)(?=[\s\S]*(?:<!DOCTYPE\s+html>|<html>|Welcome to nginx))/i, {
         message: 'HTTPS 응답에 HTTP 200과 nginx HTML 본문이 표시되어야 합니다.',
-      }).toBe(true);
+        evidenceLabel: 'INT-CON-051-https-unconfirmed',
+      });
       detail({ certificate: 'SHA-256 지문 일치', https: 'HTTP 200', vip });
       await captureStep(consolePage, testInfo, 'INT-CON-051-success');
     } finally {

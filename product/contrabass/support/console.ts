@@ -453,7 +453,9 @@ const CONSOLE_OCR_TAIL_PX = Number(process.env.CONSOLE_OCR_TAIL_PX ?? 400);
 const CONSOLE_OCR_PREPROCESS = process.env.CONSOLE_OCR_PREPROCESS !== '0';
 
 /** 마지막 OCR 입력 이미지와 결과. 화면이 그대로면 다시 인식하지 않고, 실패 증적에도 같이 남긴다. */
-let lastConsoleOcr: { key: string; image: Buffer; text: string } | undefined;
+type ConsoleOcrResult = { page: Page; key: string; image: Buffer; text: string };
+let lastConsoleOcr: ConsoleOcrResult | undefined;
+let lastOriginalConsoleOcr: ConsoleOcrResult | undefined;
 
 /**
  * noVNC canvas를 OCR하기 좋은 이미지로 만든다.
@@ -520,17 +522,56 @@ async function captureConsoleForOcr(canvas: Locator): Promise<Buffer | undefined
   return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
 }
 
-export async function readGuestConsoleText(consolePage: Page): Promise<string> {
+export async function readGuestConsoleText(
+  consolePage: Page,
+  options: { original?: boolean } = {},
+): Promise<string> {
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
-  const image = await captureConsoleForOcr(canvas)
+  const image = (options.original ? undefined : await captureConsoleForOcr(canvas))
     ?? await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
   const key = createHash('sha1').update(image).digest('hex');
   // 화면이 바뀌지 않았으면 같은 결과가 나오므로 인식을 건너뛴다(대기 반복 중 시간 절약).
-  if (lastConsoleOcr?.key === key) return lastConsoleOcr.text;
+  const cached = options.original ? lastOriginalConsoleOcr : lastConsoleOcr;
+  if (cached?.page === consolePage && cached.key === key) return cached.text;
   const worker = await guestConsoleOcr();
   const { data } = await worker.recognize(image);
-  lastConsoleOcr = { key, image, text: data.text };
+  const result = { page: consolePage, key, image, text: data.text };
+  if (options.original) lastOriginalConsoleOcr = result;
+  else lastConsoleOcr = result;
   return data.text;
+}
+
+/** 전처리 OCR에서 기대한 결과를 못 찾으면 원본으로 재확인한다. 명령은 재실행하지 않는다. */
+export async function waitForGuestConsoleText(
+  consolePage: Page,
+  expected: RegExp,
+  options: { timeoutMs?: number; message?: string; evidenceLabel?: string } = {},
+): Promise<void> {
+  const timeout = options.timeoutMs ?? 60_000;
+  const deadline = Date.now() + timeout;
+  const matches = (text: string) => {
+    expected.lastIndex = 0;
+    return expected.test(text);
+  };
+  let processed = '';
+  let original = '';
+  try {
+    while (Date.now() < deadline) {
+      processed = await readGuestConsoleText(consolePage);
+      if (matches(processed)) return;
+      original = await readGuestConsoleText(consolePage, { original: true });
+      if (matches(original)) return;
+      const remaining = deadline - Date.now();
+      if (remaining > 0) await consolePage.waitForTimeout(Math.min(2_000, remaining));
+    }
+    throw new Error(`${options.message ?? '게스트 콘솔에서 기대한 결과를 확인하지 못했습니다.'} (${timeout / 1000}초)\n`
+      + `전처리 OCR 마지막 줄:\n${consoleLines(processed).slice(-6).join('\n')}\n`
+      + `원본 OCR 마지막 줄:\n${consoleLines(original).slice(-6).join('\n')}`);
+  } catch (error) {
+    // 호출부 finally에서 콘솔이 닫히기 전에 원본·OCR 입력·각 인식 결과를 저장한다.
+    await attachConsoleEvidence(consolePage, options.evidenceLabel ?? 'guest-console-text-unconfirmed', processed);
+    throw error;
+  }
 }
 
 async function waitForGuestConsoleState(
@@ -624,10 +665,14 @@ async function attachConsoleEvidence(
     const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
     const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
     await info.attach(`${label}.png`, { body: image, contentType: 'image/png' });
-    await info.attach(`${label}-ocr.txt`, { body: ocrText.slice(0, 4_000), contentType: 'text/plain' });
+    await info.attach(`${label}-ocr.txt`, { body: ocrText.slice(-8_000), contentType: 'text/plain' });
     // OCR이 실제로 읽은 전처리 이미지. 인식 실패인지 실제 결함인지 구분할 때 원본과 비교한다.
-    if (lastConsoleOcr) {
+    if (lastConsoleOcr?.page === consolePage) {
       await info.attach(`${label}-ocr-input.png`, { body: lastConsoleOcr.image, contentType: 'image/png' });
+    }
+    if (lastOriginalConsoleOcr?.page === consolePage) {
+      await info.attach(`${label}-original-ocr-input.png`, { body: lastOriginalConsoleOcr.image, contentType: 'image/png' });
+      await info.attach(`${label}-original-ocr.txt`, { body: lastOriginalConsoleOcr.text.slice(-8_000), contentType: 'text/plain' });
     }
   } catch {
     // 테스트 밖이거나 첨부가 실패해도 본 에러를 가리지 않는다.
