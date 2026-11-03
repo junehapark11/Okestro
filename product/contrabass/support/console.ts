@@ -7,6 +7,7 @@ import {
   type Response,
 } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { accessSync, constants as fileConstants } from 'node:fs';
 import { resolve } from 'node:path';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
 import { ContrabassResponseError, isSuccessfulReturnCode } from '../ui/screen';
@@ -227,9 +228,9 @@ async function focusGuestConsole(consolePage: Page): Promise<void> {
   }
 }
 
-// OCR 영어 언어 파일(eng.traineddata, tesseract.js 기본 4.0.0_best_int)은 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 쓴다.
+// 저장소의 4.0.0_best_int 영어 모델을 직접 로딩한다.
 const CONSOLE_OCR_LANG = resolve(process.cwd(), 'product/contrabass/ocr');
-const CONSOLE_OCR_CACHE = resolve(process.cwd(), 'node_modules/.cache/tesseract');
+const CONSOLE_OCR_MODEL = resolve(CONSOLE_OCR_LANG, 'eng.traineddata');
 const CONSOLE_FAILURE = /login incorrect|no such file|command not found/i;
 const CONSOLE_EXPECTATION: Record<string, RegExp> = {
   lsblk: /disk|part/i,
@@ -241,19 +242,27 @@ let consoleOcrWorker: Promise<Worker> | undefined;
 
 function guestConsoleOcr(): Promise<Worker> {
   consoleOcrWorker ??= (async () => {
-    const worker = await createWorker('eng', 1, {
-      cachePath: CONSOLE_OCR_CACHE,
-      langPath: CONSOLE_OCR_LANG,
-      gzip: false,
-    });
-    await worker.setParameters({
-      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-      // 콘솔은 고정폭 글꼴이라 단어 사이 공백을 유지해야 "upt ime" 같은 분리가 줄어든다.
-      preserve_interword_spaces: '1',
-      // 전처리에서 2배 확대하므로 해상도 정보를 고정해 글자 크기 추정 오차를 줄인다.
-      user_defined_dpi: '300',
-    });
-    return worker;
+    let worker: Worker | undefined;
+    try {
+      accessSync(CONSOLE_OCR_MODEL, fileConstants.R_OK);
+      worker = await createWorker('eng', 1, {
+        // 다른 PC에 남아 있는 모델을 읽거나 새 캐시를 쓰지 않는다.
+        cacheMethod: 'none',
+        langPath: CONSOLE_OCR_LANG,
+        gzip: false,
+      });
+      await worker.setParameters({
+        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+        // 콘솔은 고정폭 글꼴이라 단어 사이 공백을 유지해야 "upt ime" 같은 분리가 줄어든다.
+        preserve_interword_spaces: '1',
+        // 전처리에서 2배 확대하므로 해상도 정보를 고정해 글자 크기 추정 오차를 줄인다.
+        user_defined_dpi: '300',
+      });
+      return worker;
+    } catch (cause) {
+      await worker?.terminate().catch(() => undefined);
+      throw new Error(`[OCR] 프로젝트 모델을 읽거나 초기화하지 못했습니다: ${CONSOLE_OCR_MODEL}`, { cause });
+    }
   })();
   return consoleOcrWorker;
 }
@@ -456,6 +465,7 @@ const CONSOLE_OCR_PREPROCESS = process.env.CONSOLE_OCR_PREPROCESS !== '0';
 type ConsoleOcrResult = { page: Page; key: string; image: Buffer; text: string };
 let lastConsoleOcr: ConsoleOcrResult | undefined;
 let lastOriginalConsoleOcr: ConsoleOcrResult | undefined;
+let lastLineConsoleOcr: (ConsoleOcrResult & { lines: Buffer[] }) | undefined;
 
 /**
  * noVNC canvas를 OCR하기 좋은 이미지로 만든다.
@@ -541,11 +551,67 @@ export async function readGuestConsoleText(
   return data.text;
 }
 
-/** 전처리 OCR에서 기대한 결과를 못 찾으면 원본으로 재확인한다. 명령은 재실행하지 않는다. */
+/** 원본 OCR의 줄 위치만 사용한다. 문자를 보정하지 않고 각 줄을 SINGLE_LINE으로 다시 읽는다. */
+async function readGuestConsoleLines(consolePage: Page): Promise<string> {
+  const original = lastOriginalConsoleOcr;
+  if (!original || original.page !== consolePage) return '';
+  if (lastLineConsoleOcr?.page === consolePage && lastLineConsoleOcr.key === original.key) {
+    return lastLineConsoleOcr.text;
+  }
+  const worker = await guestConsoleOcr();
+  const { data } = await worker.recognize(original.image, {}, { blocks: true });
+  const boxes = (data.blocks ?? []).flatMap(block => block.paragraphs)
+    .flatMap(paragraph => paragraph.lines).filter(line => line.text.trim())
+    .map(line => line.bbox);
+  const images = await consolePage.locator('canvas, #noVNC_canvas').first().evaluate(async (_element, args) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${args.image}`;
+    await image.decode();
+    return args.boxes.map(box => {
+      const left = Math.max(0, box.x0 - 3);
+      const top = Math.max(0, box.y0 - 3);
+      const width = Math.min(image.width, box.x1 + 3) - left;
+      const height = Math.min(image.height, box.y1 + 3) - top;
+      const output = document.createElement('canvas');
+      output.width = width + 24;
+      output.height = height + 24;
+      const context = output.getContext('2d')!;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, output.width, output.height);
+      context.drawImage(image, left, top, width, height, 12, 12, width, height);
+      const pixels = context.getImageData(12, 12, width, height);
+      let brightness = 0;
+      for (let i = 0; i < pixels.data.length; i += 4) brightness += pixels.data[i];
+      if (brightness / (width * height) < 128) {
+        for (let i = 0; i < pixels.data.length; i += 4) {
+          pixels.data[i] = 255 - pixels.data[i];
+          pixels.data[i + 1] = 255 - pixels.data[i + 1];
+          pixels.data[i + 2] = 255 - pixels.data[i + 2];
+        }
+        context.putImageData(pixels, 12, 12);
+      }
+      return output.toDataURL('image/png').split(',')[1];
+    });
+  }, { image: original.image.toString('base64'), boxes });
+  const lines = images.map(image => Buffer.from(image, 'base64'));
+  const texts: string[] = [];
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE });
+    for (const image of lines) texts.push((await worker.recognize(image)).data.text.trim());
+  } finally {
+    // 같은 worker를 쓰는 다른 모듈에 한 줄 설정이 남지 않도록 반드시 복원한다.
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+  }
+  const text = texts.join('\n');
+  lastLineConsoleOcr = { ...original, text, lines };
+  return text;
+}
+
+/** 전처리 → 원본 → 선택적으로 한 줄 OCR. 명령은 재실행하지 않는다. */
 export async function waitForGuestConsoleText(
   consolePage: Page,
   expected: RegExp,
-  options: { timeoutMs?: number; message?: string; evidenceLabel?: string } = {},
+  options: { timeoutMs?: number; message?: string; evidenceLabel?: string; retryLines?: boolean } = {},
 ): Promise<void> {
   const timeout = options.timeoutMs ?? 60_000;
   const deadline = Date.now() + timeout;
@@ -561,6 +627,7 @@ export async function waitForGuestConsoleText(
       if (matches(processed)) return;
       original = await readGuestConsoleText(consolePage, { original: true });
       if (matches(original)) return;
+      if (options.retryLines && matches(await readGuestConsoleLines(consolePage))) return;
       const remaining = deadline - Date.now();
       if (remaining > 0) await consolePage.waitForTimeout(Math.min(2_000, remaining));
     }
@@ -673,6 +740,12 @@ async function attachConsoleEvidence(
     if (lastOriginalConsoleOcr?.page === consolePage) {
       await info.attach(`${label}-original-ocr-input.png`, { body: lastOriginalConsoleOcr.image, contentType: 'image/png' });
       await info.attach(`${label}-original-ocr.txt`, { body: lastOriginalConsoleOcr.text.slice(-8_000), contentType: 'text/plain' });
+    }
+    if (lastLineConsoleOcr?.page === consolePage && lastLineConsoleOcr.key === lastOriginalConsoleOcr?.key) {
+      await info.attach(`${label}-line-ocr.txt`, { body: lastLineConsoleOcr.text, contentType: 'text/plain' });
+      for (const [index, image] of lastLineConsoleOcr.lines.entries()) {
+        await info.attach(`${label}-line-${index + 1}.png`, { body: image, contentType: 'image/png' });
+      }
     }
   } catch {
     // 테스트 밖이거나 첨부가 실패해도 본 에러를 가리지 않는다.

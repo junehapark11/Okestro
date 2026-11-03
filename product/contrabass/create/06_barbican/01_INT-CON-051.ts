@@ -11,6 +11,7 @@ async function expectConsoleMarker(page: Page, suffix: string): Promise<void> {
   await waitForGuestConsoleText(page, new RegExp(`^\\s*${suffix.replaceAll('_', '[_ ]')}\\s*$`, 'm'), {
     message: `게스트 명령 성공 결과 ${suffix}를 확인하지 못했습니다.`,
     evidenceLabel: `INT-CON-051-${suffix}-unconfirmed`,
+    retryLines: true,
   });
 }
 
@@ -140,6 +141,7 @@ export async function verifySslGuestTraffic(
         /(?=[\s\S]*HTTP\/(?:1\.[01]|2|3)\s+200\b)(?=[\s\S]*(?:<!DOCTYPE\s+html>|<html>|Welcome to nginx))/i, {
         message: 'HTTPS 응답에 HTTP 200과 nginx HTML 본문이 표시되어야 합니다.',
         evidenceLabel: 'INT-CON-051-https-unconfirmed',
+        retryLines: true,
       });
       detail({ certificate: 'SHA-256 지문 일치', https: 'HTTP 200', vip });
       await captureStep(consolePage, testInfo, 'INT-CON-051-success');
