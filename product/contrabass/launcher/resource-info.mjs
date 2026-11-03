@@ -15,6 +15,10 @@ import {
 import dotenv from 'dotenv';
 
 import {
+  createEnvironmentManager,
+} from '../../../common/env/env-config.mjs';
+
+import {
   BACK,
   select,
 } from '../../../common/utils/menu.mjs';
@@ -40,19 +44,6 @@ function displayResourceValues(values) {
   }
 }
 
-function updateIdsValue(path, key, value) {
-  mkdirSync(dirname(path), { recursive: true });
-  const existing = existsSync(path)
-    ? readFileSync(path, 'utf8')
-    : '# Playwright E2E resource names\n';
-  const lineText = `export ${key}=${value}`;
-  const pattern = new RegExp(`^export ${key}=.*$`, 'm');
-  const content = pattern.test(existing)
-    ? existing.replace(pattern, lineText)
-    : `${existing.replace(/\s*$/, '')}\n${lineText}\n`;
-  writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 });
-}
-
 function removeIdsValue(path, key) {
   if (!existsSync(path)) return;
   const content = readFileSync(path, 'utf8')
@@ -62,10 +53,45 @@ function removeIdsValue(path, key) {
   writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 });
 }
 
+/** 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다(support/env.ts selectedImageName). */
+export function currentContrabassTestImage(envValues) {
+  return envValues.TEST_IMAGE_NAME?.trim() ?? '';
+}
+
+/** .env TEST_IMAGE_NAME을 바꾸고, 같은 런처 세션의 env.values에도 반영한다. */
+function setTestImage(rootDir, env, imageName) {
+  createEnvironmentManager(rootDir).updateEnv({ TEST_IMAGE_NAME: imageName }, ['contrabass']);
+  if (env) env.values.TEST_IMAGE_NAME = imageName;
+}
+
+/**
+ * 런처 세션의 env.values.TEST_IMAGE_NAME을 .env 파일 값으로 다시 맞춘다.
+ * 업로드 후 이미지 선택(completeRequest)은 run.mjs의 env를 받지 못해, 다음 시나리오 선택 때 여기서 반영한다.
+ */
+export function refreshTestImage(rootDir, env) {
+  const saved = createEnvironmentManager(rootDir).loadEnv().values.TEST_IMAGE_NAME;
+  if (saved !== undefined) env.values.TEST_IMAGE_NAME = saved;
+}
+
+/**
+ * 예전 방식(ids.env PW_ACTIVE_IMAGE_NAME으로 업로드 이미지를 고르던 값)이 남아 있으면
+ * .env TEST_IMAGE_NAME으로 옮기고 ids.env에서 지운다. 반환: 옮긴 이미지 이름 또는 undefined.
+ */
+export function migrateLegacyActiveImage(rootDir, env) {
+  const path = idsPath(rootDir);
+  if (!existsSync(path)) return undefined;
+  const active = dotenv.parse(readFileSync(path, 'utf8')).PW_ACTIVE_IMAGE_NAME?.trim();
+  if (!active) return undefined;
+  setTestImage(rootDir, env, active);
+  removeIdsValue(path, 'PW_ACTIVE_IMAGE_NAME');
+  return active;
+}
+
 export async function chooseContrabassUploadedImage(
   input,
   showTitle,
   rootDir,
+  env,
 ) {
   const path = idsPath(rootDir);
   if (!existsSync(path)) return;
@@ -73,23 +99,25 @@ export async function chooseContrabassUploadedImage(
   const uploaded = values.PW_UPLOADED_IMAGE_NAME?.trim();
   if (!uploaded) return;
 
+  const current = createEnvironmentManager(rootDir).loadEnv().values.TEST_IMAGE_NAME?.trim() ?? '';
   showTitle();
   stdout.write('\n▶ 후속 테스트 이미지 선택\n\n');
   stdout.write(`업로드된 이미지: ${uploaded}\n`);
+  stdout.write(`현재 테스트 이미지(TEST_IMAGE_NAME): ${current || '(미설정)'}\n`);
   const choice = await select(
     input,
-    ['업로드한 이미지 사용', '기존 TEST_IMAGE_NAME 사용'],
+    ['업로드한 이미지 사용 (TEST_IMAGE_NAME을 업로드 이미지로 변경)', '현재 TEST_IMAGE_NAME 유지'],
     {
       showDivider: true,
       backLabel: '선택하지 않고 이전 메뉴로 돌아가기',
     },
   );
-  if (choice === '업로드한 이미지 사용') {
-    updateIdsValue(path, 'PW_ACTIVE_IMAGE_NAME', uploaded);
-    stdout.write(`\n업로드한 이미지를 후속 테스트 이미지로 지정했습니다: ${uploaded}\n`);
-  } else if (choice === '기존 TEST_IMAGE_NAME 사용') {
-    removeIdsValue(path, 'PW_ACTIVE_IMAGE_NAME');
-    stdout.write('\n기존 TEST_IMAGE_NAME을 후속 테스트 이미지로 유지합니다.\n');
+  if (choice === BACK) return;
+  if (choice.startsWith('업로드한 이미지 사용')) {
+    setTestImage(rootDir, env, uploaded);
+    stdout.write(`\n.env TEST_IMAGE_NAME을 업로드한 이미지로 바꿨습니다: ${uploaded}\n`);
+  } else if (choice === '현재 TEST_IMAGE_NAME 유지') {
+    stdout.write(`\nTEST_IMAGE_NAME을 그대로 사용합니다: ${current || '(미설정)'}\n`);
   }
 }
 

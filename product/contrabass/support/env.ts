@@ -324,19 +324,20 @@ export function requireIdsEnv(key: string): string {
   return value;
 }
 
-/** 업로드 이미지가 선택된 경우 우선 사용하고, 없으면 환경설정 이미지를 사용한다. */
+/**
+ * 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다.
+ * 업로드 후 "업로드한 이미지 사용"을 고르면 런처가 TEST_IMAGE_NAME을 업로드 이미지로 바꾼다(launcher/resource-info.mjs).
+ */
 export function selectedImageName(): string {
-  return getIdsEnv(IDS_KEYS.ACTIVE_IMAGE_NAME)?.trim()
-    || getIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME)?.trim()
-    || TEST_ENV.imageName;
+  return TEST_ENV.imageName;
 }
 
-/** 옥타비아 인스턴스가 쓸 이미지. 런처에서 고른 활성 이미지, 없으면 TEST_IMAGE_NAME. */
+/** 옥타비아 인스턴스가 쓸 이미지(TEST_IMAGE_NAME). */
 export function requireMetadataImageName(): string {
   const name = selectedImageName().trim();
   if (!name) {
     throw new Error(
-      '[ids.env] 인스턴스에 쓸 이미지가 없습니다. 사전조건에서 이미지를 고르거나 TEST_IMAGE_NAME을 설정하세요.',
+      '인스턴스에 쓸 이미지가 없습니다. 런처 검증 환경 설정에서 TEST_IMAGE_NAME을 설정하세요.',
     );
   }
   return name;

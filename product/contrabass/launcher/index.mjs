@@ -55,6 +55,9 @@ import {
 } from './barbican-config.mjs';
 import {
   chooseContrabassUploadedImage,
+  currentContrabassTestImage,
+  migrateLegacyActiveImage,
+  refreshTestImage,
   showContrabassResourceInfo,
 } from './resource-info.mjs';
 
@@ -465,6 +468,9 @@ export async function selectContrabassRequest({
 }) {
   const productPath = resolve(rootDir, 'product', 'contrabass');
   const modules = contrabassModules(productPath);
+  // 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다. 예전 ids.env 선택값은 옮기고, 파일 값으로 다시 맞춘다.
+  const migratedImage = migrateLegacyActiveImage(rootDir, env);
+  refreshTestImage(rootDir, env);
 
   while (true) {
     const choice = await select(input, modules, {
@@ -494,6 +500,13 @@ export async function selectContrabassRequest({
       redraw: () => {
         showTitle();
         stdout.write('\n▶ CONTRABASS 시나리오 선택\n');
+        stdout.write(
+          ` 🖼️ 테스트 이미지(TEST_IMAGE_NAME): ${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
+        );
+        if (migratedImage) {
+          stdout.write(`${color.dim}   (ids.env에 남아 있던 업로드 이미지 선택값을 .env TEST_IMAGE_NAME으로 옮겼습니다)${color.reset}\n`);
+        }
+        stdout.write('\n');
         stdout.write(
           `${color.yellow}※ 시나리오를 고른 뒤 생성/삭제를 선택합니다. ${CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')} 생성은 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
         );
@@ -680,6 +693,7 @@ export async function completeContrabassRequest({
   if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
   if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
   if (passed && request.afterSuccess === 'chooseUploadedImage') {
+    // 여기서 바꾼 TEST_IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
     await chooseContrabassUploadedImage(input, showTitle, rootDir);
   }
 }
