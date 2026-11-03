@@ -19,6 +19,9 @@ import {
   createRunner,
 } from './common/runner.mjs';
 import {
+  MAIN_MENU as REPORT_MAIN_MENU,
+} from './common/report/integration/index.mjs';
+import {
   BACK,
   QUIT,
   select,
@@ -51,6 +54,9 @@ import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
 import {
+  runIntegrationReportWizard,
+} from './common/report/integration/index.mjs';
+import {
   configureViolaEnvironment,
   runViolaMenu,
 } from './product/viola/viola-common/menu.mjs';
@@ -59,8 +65,7 @@ const rootDir = process.cwd();
 const productDir = resolve(rootDir, 'product');
 
 const reportMenus = [
-  '제품별 통합결과서 생성',
-  '최종 통합 결과서 생성',
+  '통합 결과서 생성',
   '최종 결과서에 이미지 첨부',
 ];
 
@@ -211,6 +216,20 @@ try {
 
       if (product === BACK) {
         quit(input);
+      }
+
+      if (product === '통합 결과서 생성') {
+        const reportRc = await runIntegrationReportWizard({
+          input,
+          rootDir,
+          redraw: showTitle,
+        });
+
+        if (reportRc === BACK || reportRc === REPORT_MAIN_MENU) {
+          continue;
+        }
+
+        continue;
       }
 
       if (reportMenus.includes(product)) {

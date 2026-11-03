@@ -22,8 +22,8 @@ export const NOVA_MIGRATION_SETTING_LABEL = '마이그레이션 관련 설정';
 
 export const MIGRATION_TARGET_AUTO_LABEL = 'CPU·메모리 사용량이 가장 낮은 호스트로 자동 이동';
 
-export const SHARED_STORAGE_MIGRATION_LABEL = '공유 스토리지 환경 - 블록 마이그레이션 사용 안 함';
-export const LOCAL_DISK_MIGRATION_LABEL = '로컬 디스크 환경 - 블록 마이그레이션 사용';
+export const SHARED_STORAGE_MIGRATION_LABEL = '공유 스토리지 환경 - 블록 이동 사용 안 함';
+export const LOCAL_DISK_MIGRATION_LABEL = '로컬 디스크 환경 - 블록 이동 사용';
 
 const STORAGE_NOTICE = '  - 공유 스토리지(Ceph, NFS 등): 블록 마이그레이션 사용 안 함 / 호스트 로컬 디스크: 사용';
 const STEP_TOTAL = 4;

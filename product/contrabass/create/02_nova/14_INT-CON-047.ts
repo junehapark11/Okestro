@@ -371,18 +371,13 @@ async function waitForInstancesOnHost(
   sourceHost: string,
   targetHost: string,
 ): Promise<void> {
-  const maxMinutes = Math.round(MIGRATION_TIMEOUT_MS / 60_000);
-  console.log(
-    ` >> Nova 마이그레이션 완료 대기: 컴퓨트 > 인스턴스 목록에서 `
-    + `${instanceNames.join(', ')}의 호스트가 ${sourceHost} → ${targetHost}로 바뀌고 `
-    + `ACTIVE·RUNNING이 될 때까지 확인합니다 (VM당 최대 ${maxMinutes}분, 30초마다 새로고침).`,
-  );
   for (const name of instanceNames) {
     const { host } = await waitForInstanceHostChange(page, name, sourceHost, MIGRATION_TIMEOUT_MS);
     if (host !== targetHost) {
       throw new Error(` >> ${name}이(가) 선택한 호스트(${targetHost})가 아닌 ${host}로 이동했습니다.`);
     }
-    console.log(` >> ${name} 호스트 변경 확인: ${sourceHost} → ${host}`);
+    console.log(` >> ${name} 이동 완료`);
+    console.log(`             └ host=${sourceHost} → ${host}`);
   }
   await captureStep(page, testInfo, 'INT-CON-047-instances-migrated');
 }
@@ -460,9 +455,14 @@ export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInf
     detail({ route: `${sourceHost} > ${target}`, block: useBlockMigration() ? '사용' : '사용 안 함' });
     return target;
   });
-  await step(3, 4, '인스턴스 호스트 변경 확인', () => (
-    waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost)
-  ));
+  await step(3, 4, '인스턴스 호스트 변경 확인', async () => {
+    detail({
+      instances: names.join(', '),
+      route: `${sourceHost} → ${targetHost}`,
+      path: CONTRABASS_MENU.instance.pathPrefix,
+    });
+    await waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost);
+  });
   await step(4, 4, '마이그레이션 이력 확인', () => (
     verifyMigrationHistory(page, testInfo, names, sourceHost, targetHost)
   ));

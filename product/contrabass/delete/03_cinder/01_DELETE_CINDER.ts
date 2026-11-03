@@ -143,16 +143,15 @@ async function deleteTrackedResource(
   cinder: CinderPage,
   target: CinderCleanupTarget,
   name: string,
-): Promise<void> {
+): Promise<boolean> {
   if (target.kind === 'qos') {
     const volumeTypeName = getIdsEnv(IDS_KEYS.CINDER_VOLUME_TYPE_NAME)
       ?? requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
     await cinder.disassociateQosSpec(volumeTypeName, name);
-    await cinder.deleteQosSpec(name);
-    return;
+    return cinder.deleteQosSpec(name);
   }
   if (target.kind === 'volume') await cinder.expectVolumesDeletable([name]);
-  await deleteListResource(
+  return deleteListResource(
     page,
     CINDER_PATHS[target.kind],
     name,

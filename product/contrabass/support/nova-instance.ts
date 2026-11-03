@@ -140,21 +140,69 @@ export async function performInstancePowerAction(
   }
 }
 
+async function readInstanceListColumn(
+  page: Page,
+  row: Locator,
+  headerPattern: RegExp,
+): Promise<string> {
+  const table = page.locator('table').filter({ has: row }).first();
+  const headers = (await table.locator('thead th').allInnerTexts())
+    .map(header => header.replace(/\s+/g, ' ').trim());
+  const columnIndex = headers.findIndex(header => headerPattern.test(header));
+  if (columnIndex < 0) return '—';
+  const value = (await row.locator('td').nth(columnIndex).innerText())
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!value || /^-+$/.test(value)) return '—';
+  return value;
+}
+
+export type InstanceRowSnapshot = {
+  status: string;
+  task: string;
+  host: string;
+  fingerprint: string;
+};
+
+/** 인스턴스 목록 행에서 상태·작업·호스트만 읽어 진행 로그에 쓴다. */
+export async function readInstanceRowSnapshot(
+  page: Page,
+  row: Locator,
+): Promise<InstanceRowSnapshot> {
+  const status = await readInstanceListColumn(page, row, /^상태$|^Status$/i);
+  const task = await readInstanceListColumn(page, row, /^작업$|^Task$|^전원$|^Power$/i);
+  const host = await readInstanceListColumn(page, row, /^호스트$|^Host$/i);
+  return {
+    status,
+    task,
+    host,
+    fingerprint: `${status}|${task}|${host}`,
+  };
+}
+
+function logInstanceRowProgress(
+  instanceName: string,
+  snapshot: InstanceRowSnapshot,
+  previousHost: string,
+): void {
+  console.log(` >> ${instanceName}`);
+  console.log(`             └ status=${snapshot.status}`);
+  if (snapshot.task !== '—') {
+    console.log(`             └ task=${snapshot.task}`);
+  }
+  const hostNote = snapshot.host === '—'
+    ? `(출발 ${previousHost}, 이동 중)`
+    : snapshot.host === previousHost
+      ? previousHost
+      : `${previousHost} → ${snapshot.host}`;
+  console.log(`             └ host=${hostNote}`);
+}
+
 /** 인스턴스 목록 행에서 헤더 이름을 기준으로 호스트 값을 읽는다. */
 export async function readInstanceHost(page: Page, row: Locator): Promise<string> {
   await expect(row).toBeVisible({ timeout: 20_000 });
-  const table = page.locator('table').filter({ has: row }).first();
-  await expect(table).toBeVisible({ timeout: 20_000 });
-  const headers = (await table.locator('thead th').allInnerTexts())
-    .map(header => header.replace(/\s+/g, ' ').trim());
-  const hostColumnIndex = headers.findIndex(header => /^호스트$|^Host$/i.test(header));
-  if (hostColumnIndex < 0) {
-    throw new Error(`인스턴스 목록에서 호스트 열을 찾지 못했습니다: ${headers.join(' | ')}`);
-  }
-  const host = (await row.locator('td').nth(hostColumnIndex).innerText())
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!host || host === '-') {
+  const host = await readInstanceListColumn(page, row, /^호스트$|^Host$/i);
+  if (host === '—') {
     throw new Error('인스턴스의 호스트 정보가 비어 있습니다.');
   }
   return host;
@@ -176,24 +224,46 @@ export async function waitForInstanceHostChange(
   }
 
   let changedHost = '';
-  let lastRowText = '';
+  let lastFingerprint = '';
+  let lastSnapshot: InstanceRowSnapshot = {
+    status: '—',
+    task: '—',
+    host: '—',
+    fingerprint: '',
+  };
   let errorSeen = false;
   await expect.poll(async () => {
     await refreshContrabassMenuList(page);
     const row = await optionalRow(page, instanceName);
     if (!row) {
-      lastRowText = '행 없음';
+      lastSnapshot = {
+        status: '—',
+        task: '—',
+        host: '—',
+        fingerprint: 'missing',
+      };
+      if (lastFingerprint !== lastSnapshot.fingerprint) {
+        console.log(` >> ${instanceName}`);
+        console.log('             └ result=목록에서 행 없음');
+        lastFingerprint = lastSnapshot.fingerprint;
+      }
       return false;
     }
-    const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();
-    if (rowText !== lastRowText) console.log(` >> ${instanceName} 상태: ${rowText}`);
-    lastRowText = rowText;
+    const snapshot = await readInstanceRowSnapshot(page, row);
+    if (snapshot.fingerprint !== lastFingerprint) {
+      logInstanceRowProgress(instanceName, snapshot, previousHost);
+      lastFingerprint = snapshot.fingerprint;
+    }
+    lastSnapshot = snapshot;
+    const rowText = `${snapshot.status} ${snapshot.task} ${snapshot.host}`;
     if (/ERROR|FAILED|오류|실패/i.test(rowText)) {
       if (!errorSeen) console.log(` >> ${instanceName}에 오류 표시가 보입니다. 일시적일 수 있어 계속 기다립니다.`);
       errorSeen = true;
       return false;
     }
-    if (!/ACTIVE|활성/i.test(rowText) || !/RUNNING|실행|가동/i.test(rowText)) {
+    const taskRunning = /RUNNING|실행|가동/i.test(snapshot.task)
+      || /RUNNING|실행|가동/i.test(snapshot.status);
+    if (!/ACTIVE|활성/i.test(snapshot.status) || !taskRunning) {
       return false;
     }
     const host = await readInstanceHost(page, row);
@@ -204,8 +274,11 @@ export async function waitForInstanceHostChange(
     timeout,
     intervals: [30_000],
   }).toBe(true).catch(error => {
+    const lastStatus = lastSnapshot.fingerprint === 'missing'
+      ? '목록에서 행 없음'
+      : `status=${lastSnapshot.status}, task=${lastSnapshot.task}, host=${lastSnapshot.host}`;
     throw new Error(
-      `${instanceName}의 호스트가 ${previousHost}에서 바뀌지 않았거나 ACTIVE·RUNNING이 되지 않았습니다. 마지막 행: ${lastRowText}`,
+      `${instanceName}의 호스트가 ${previousHost}에서 바뀌지 않았거나 ACTIVE·RUNNING이 되지 않았습니다. 마지막: ${lastStatus}`,
       { cause: error },
     );
   });

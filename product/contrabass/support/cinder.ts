@@ -471,10 +471,10 @@ export class CinderPage {
     await expect(await findTableRow(this.page, volumeTypeName)).not.toContainText(qosName);
   }
 
-  async deleteQosSpec(qosName: string): Promise<void> {
+  async deleteQosSpec(qosName: string): Promise<boolean> {
     await this.openQosTab();
     const row = await this.optionalTableRow(qosName);
-    if (!row) return;
+    if (!row) return false;
 
     await openRowAction(this.page, row, /삭제|Delete/i);
     const modal = this.page.locator('.ant-modal:visible').last();
@@ -504,6 +504,7 @@ export class CinderPage {
       timeout: 5 * 60_000,
       intervals: [1_000, 2_000, 5_000, 10_000],
     }).toBe(false);
+    return true;
   }
 
   async createInstance(data: CinderInstanceData): Promise<void> {

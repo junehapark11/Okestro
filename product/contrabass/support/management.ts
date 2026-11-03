@@ -9,7 +9,7 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../common/utils/actions';
-import { findTableRow, openRowAction } from '../ui/table';
+import { findTableRow, openRowAction, optionalRow } from '../ui/table';
 import { clickListCreate, selectDropdownOption, submitCreateForm } from '../ui/form';
 
 export const THRESHOLD_ALARM_SETTINGS = {
@@ -263,9 +263,10 @@ export class ManagementPage {
     return { name, created: true };
   }
 
-  async deleteThresholdAlarm(name: string): Promise<void> {
+  async deleteThresholdAlarm(name: string): Promise<boolean> {
     await this.openThresholdAlarm();
-    const row = await findTableRow(this.page, name);
+    const row = await optionalRow(this.page, name);
+    if (!row) return false;
     await openRowAction(this.page, row, /^(삭제|Delete)$/i);
     const modal = this.page.locator('.ant-modal:visible').last();
     await expect(modal, `임계치 알람 ${name} 삭제 확인`).toBeVisible({ timeout: 10_000 });
@@ -283,6 +284,7 @@ export class ManagementPage {
       this.page.locator('tbody tr').filter({ hasText: name }),
       `임계치 알람 ${name}이 목록에서 사라져야 합니다.`,
     ).toHaveCount(0, { timeout: 60_000 });
+    return true;
   }
 
   async ensureCloudViewPanel(): Promise<void> {
