@@ -26,6 +26,11 @@ export const CONTRABASS_MENU = {
     item: '프로젝트',
     pathPrefix: '/contrabass/management/project',
   },
+  sslCertificate: {
+    group: '관리',
+    item: 'SSL 인증서',
+    pathPrefix: '/contrabass/management/ssl-certificate',
+  },
   segment: {
     group: 'VPC',
     item: '세그먼트',

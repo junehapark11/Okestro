@@ -270,10 +270,12 @@ function looksLikePasswordPrompt(line: string): boolean {
   return /password\s*:/i.test(line);
 }
 
-/** noVNC OCR이 @를 빼먹거나 ®로 읽거나 #/$만 남는 경우도 셸로 본다. */
+/** noVNC OCR이 @를 e·®로 읽거나 누락하고 커서를 _로 남기는 경우도 확인한다. */
 function looksLikeShellPrompt(line: string): boolean {
   if (looksLikeLoginPrompt(line) || looksLikePasswordPrompt(line)) return false;
   if (/[@＠®]/.test(line)) return true;
+  // @ 오인식은 계정·호스트·콜론·프롬프트 종결 문자가 모두 있을 때만 허용한다.
+  if (/^\s*(?:root|ubuntu|centos|cloud-user|admin)[a-z0-9._-]+\s*:\s*[~\w./'"“”‘’ -]*[#$]\s*_?\s*$/i.test(line)) return true;
   return /^\s*(?:\[[^\]]+\]\s*)?(?:root|ubuntu|centos|cloud-user|admin)?(?::[~\w./-]*)?\s*[#\$]\s*$/i.test(line);
 }
 
@@ -518,7 +520,7 @@ async function captureConsoleForOcr(canvas: Locator): Promise<Buffer | undefined
   return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
 }
 
-async function readGuestConsoleText(consolePage: Page): Promise<string> {
+export async function readGuestConsoleText(consolePage: Page): Promise<string> {
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
   const image = await captureConsoleForOcr(canvas)
     ?? await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
@@ -765,6 +767,8 @@ export async function loginGuestConsole(
 export type GuestConsoleCommandOptions = {
   /** Shift 조합이 아닌 연속 글자를 한 번에 입력해 slowMo 대기를 줄인다. 기본값 false(한 글자씩). */
   fastTyping?: boolean;
+  /** SSL 검증처럼 긴 명령에서 문자·Shift 입력 유실을 줄일 간격. 기본 동작은 유지한다. */
+  typingDelayMs?: number;
   /** 같은 셸에서 && 로 이어서 실행한다. 각 명령은 그대로 실행되고, 화면 확인은 줄이 끝난 뒤 한 번만 한다. */
   chain?: boolean;
 };
@@ -799,7 +803,7 @@ export async function runGuestConsoleCommands(
   for (let index = 0; index < queue.length; index += 1) {
     const command = queue[index];
     if (options.fastTyping) {
-      await typeGuestConsoleCommand(consolePage, command, true);
+      await typeGuestConsoleCommand(consolePage, command, true, options.typingDelayMs);
     } else if (chained) {
       await typeGuestConsoleCommand(consolePage, command);
     } else {
@@ -853,6 +857,7 @@ async function typeGuestConsoleCommand(
   consolePage: Page,
   command: string,
   fastTyping = false,
+  typingDelayMs?: number,
 ): Promise<void> {
   // fastTyping: slowMo는 키보드 호출마다 적용되므로 연속 글자를 묶어 입력한다. 키 순서는 같다.
   // 그 외에는 일반 문자를 40ms 간격으로 묶어 입력하고, Shift 문자는 개별로 누른다.
@@ -860,7 +865,7 @@ async function typeGuestConsoleCommand(
   const flushPending = async () => {
     if (!pending) return;
     if (fastTyping) {
-      await consolePage.keyboard.type(pending);
+      await consolePage.keyboard.type(pending, { delay: typingDelayMs ?? 0 });
     } else {
       await consolePage.keyboard.type(pending, { delay: 40 });
     }
@@ -873,7 +878,7 @@ async function typeGuestConsoleCommand(
       continue;
     }
     await flushPending();
-    await consolePage.keyboard.press(shiftedKey);
+    await consolePage.keyboard.press(shiftedKey, typingDelayMs === undefined ? undefined : { delay: typingDelayMs });
   }
   await flushPending();
 }

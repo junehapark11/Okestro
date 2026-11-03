@@ -358,6 +358,14 @@ export function detail(fields: Record<string, string | number | undefined>): voi
   }
 }
 
+/** 대기 중 상태 변화를 STEP 종료까지 미루지 않고 공통 형식으로 출력한다. */
+export function progress(message: string, lines: readonly string[] = []): void {
+  writeLine(`${clock()}  [진행] ${oneLine(message)}`);
+  for (const line of lines.flatMap(value => value.split(/\r?\n/)).map(value => value.trim()).filter(Boolean)) {
+    writeLine(`             └ ${line}`);
+  }
+}
+
 function flushDetails(): void {
   for (const line of pendingDetails) writeLine(line);
   pendingDetails = [];

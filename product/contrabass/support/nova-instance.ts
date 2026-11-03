@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { progress } from '../../../common/log/contrabass-run-log';
 import {
   IDS_KEYS,
   requireIdsEnv,
@@ -18,6 +19,7 @@ import {
   setTableRowChecked,
   openRowAction,
   optionalRow,
+  applySearch,
 } from '../ui/table';
 import {
   selectDropdownOption,
@@ -318,6 +320,117 @@ export async function waitForInstanceStatus(
     message: `${instanceName} 상태가 ${String(expected)}로 변경되지 않았습니다.`,
   }).toMatch(expected);
   return rowText;
+}
+
+type InstanceReadyState = { status: string; powerState: string };
+
+export type WaitForInstancesReadyOptions = {
+  searchText: string;
+  timeoutMs?: number;
+  intervalMs?: number;
+};
+
+/** 공통 검색 결과에서 지정한 인스턴스 모두의 ACTIVE/RUNNING을 확인한다. 상세·API는 사용하지 않는다. */
+export async function waitForInstancesReady(
+  page: Page,
+  instanceNames: readonly string[],
+  options: WaitForInstancesReadyOptions,
+): Promise<void> {
+  const names = [...new Set(instanceNames)];
+  if (names.length === 0) return;
+  if (!options.searchText.trim()) throw new Error('인스턴스 상태 확인 검색어가 비어 있습니다.');
+  const timeout = options.timeoutMs ?? 10 * 60_000;
+  const interval = options.intervalMs ?? 30_000;
+  if (timeout <= 0 || interval <= 0) throw new Error('인스턴스 상태 확인 대기시간은 양수여야 합니다.');
+  await openInstanceListByMenu(page);
+  await applySearch(page, options.searchText);
+  const deadline = Date.now() + timeout;
+  let summary = '';
+  let previousSummary = '';
+  while (Date.now() < deadline) {
+    const states = await readInstancesReadyStates(page, names, deadline);
+    summary = names.map(name => {
+      const state = states.get(name);
+      return `${name}: ${state ? `${state.status} / ${state.powerState}` : '목록에 없음'}`;
+    }).join('\n');
+    const ready = names.filter(name => {
+      const state = states.get(name);
+      return state?.status.toUpperCase() === 'ACTIVE' && state.powerState.toUpperCase() === 'RUNNING';
+    });
+    if (summary !== previousSummary) {
+      progress(`인스턴스 생성 확인: ${ready.length}/${names.length} 완료`, summary.split('\n'));
+      previousSummary = summary;
+    }
+    const failed = names.filter(name => /^(ERROR|FAILED|오류|실패)$/i.test(states.get(name)?.status ?? ''));
+    if (failed.length) throw new Error(`인스턴스 생성 실패: ${failed.join(', ')}\n${summary}`);
+    if (ready.length === names.length) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await page.waitForTimeout(Math.min(interval, remaining));
+    if (Date.now() >= deadline) break;
+    await refreshContrabassMenuList(page);
+    // 메뉴 재진입으로 검색이 초기화된 경우만 재적용한다. 같은 태그는 applySearch가 유지한다.
+    await applySearch(page, options.searchText);
+  }
+  throw new Error(`인스턴스 전체가 ${Math.round(timeout / 1000)}초 안에 ACTIVE / RUNNING이 되지 않았습니다.\n${summary}`);
+}
+
+/** 검색 결과의 페이지를 순회한다. 각 확인 주기에서 상태를 새로 수집한다. */
+async function readInstancesReadyStates(
+  page: Page,
+  names: readonly string[],
+  deadline: number,
+): Promise<Map<string, InstanceReadyState>> {
+  const firstButton = page.getByRole('button', { name: /^(첫 페이지|First Page|keyboard_double_arrow_left)$/i }).first();
+  const firstAntPage = page.locator('.ant-pagination:visible .ant-pagination-item-1').first();
+  if (await firstButton.isVisible() && await firstButton.isEnabled()) {
+    await firstButton.click();
+    await waitForContrabassListReady(page);
+  } else if (await firstAntPage.isVisible() && !/ant-pagination-item-active/.test(await firstAntPage.getAttribute('class') ?? '')) {
+    await firstAntPage.click();
+    await waitForContrabassListReady(page);
+  }
+
+  const states = new Map<string, InstanceReadyState>();
+  const targets = new Set(names);
+  const wrapper = page.locator('.ant-table-wrapper:visible').filter({
+    has: page.getByRole('columnheader', { name: /^(?:인스턴스|Instance(?: Name)?)(?:\s+swap_vert)?\s*$/i }),
+  }).first();
+  await expect(wrapper, '인스턴스 상태 확인 목록').toBeVisible();
+  const headerCells = wrapper.getByRole('columnheader');
+  const headers = await headerCells.allInnerTexts();
+  const labels = headers.map(text => text.replace(/\s+/g, '').replace(/(?:help|swap_vert)$/i, ''));
+  const nameIndex = labels.findIndex(label => /^(인스턴스|Instance|InstanceName)$/i.test(label));
+  const statusIndex = labels.findIndex(label => /^(상태|Status)$/i.test(label));
+  const powerIndex = labels.findIndex(label => /^(전원상태|PowerState|PowerStatus)$/i.test(label));
+  if ([nameIndex, statusIndex, powerIndex].some(index => index < 0)) {
+    throw new Error(`인스턴스명·상태·전원 상태 열을 찾지 못했습니다: ${headers.join(' | ')}`);
+  }
+  while (Date.now() < deadline) {
+    const rows = wrapper.locator('tbody tr:visible');
+    for (let index = 0; index < await rows.count(); index += 1) {
+      const cells = await rows.nth(index).getByRole('cell').allInnerTexts();
+      const name = cells[nameIndex]?.replace(/\s+/g, '');
+      if (!name || !targets.has(name)) continue;
+      states.set(name, {
+        status: cells[statusIndex]?.trim() ?? '',
+        powerState: cells[powerIndex]?.trim() ?? '',
+      });
+    }
+    if (states.size === targets.size) break;
+    const nextButton = page.getByRole('button', { name: /^(다음 페이지|Next Page|keyboard_arrow_right)$/i }).first();
+    const nextAntPage = page.locator('.ant-pagination:visible .ant-pagination-next:not(.ant-pagination-disabled)').first();
+    if (await nextButton.isVisible()) {
+      if (!await nextButton.isEnabled()) break;
+      await nextButton.click();
+    } else if (await nextAntPage.isVisible()) {
+      await nextAntPage.click();
+    } else {
+      break;
+    }
+    await waitForContrabassListReady(page);
+  }
+  return states;
 }
 
 /** 인스턴스 사양 변경 후 ACTIVE 상태와 대상 인스턴스 유형 반영을 함께 기다린다. */

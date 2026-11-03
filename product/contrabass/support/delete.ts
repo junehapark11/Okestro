@@ -150,12 +150,20 @@ function clickedDeleteTargets(request: Request): string[] {
   } catch {
     return [];
   }
-  const values = Object.values(body ?? {}).find(value => (
-    Array.isArray(value)
-    && value.length > 0
-    && value.every(item => typeof item === 'string')
-  ));
-  return (values as string[] | undefined) ?? [];
+  for (const value of Object.values(body ?? {})) {
+    if (!Array.isArray(value) || value.length === 0) continue;
+    // 인증서 삭제는 secretIds: [{ id, projectId }] 형태로 전달된다.
+    const ids = value.map(item => {
+      const id = typeof item === 'string'
+        ? item
+        : item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as { id?: unknown }).id
+          : undefined;
+      return typeof id === 'string' && id.trim() ? id : undefined;
+    });
+    if (ids.every((id): id is string => id !== undefined)) return ids;
+  }
+  return [];
 }
 
 function isClickedDeleteRequest(request: Request, responsePath?: string): boolean {
