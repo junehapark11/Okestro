@@ -12,9 +12,24 @@ import {
   LINE_WIDTH,
 } from '../../utils/ui.mjs';
 import {
+  readdirSync,
+  readFileSync,
+  existsSync,
+} from 'node:fs';
+import {
+  basename,
+  dirname,
+  join,
+} from 'node:path';
+
+import {
+  attachEvidenceToReport,
   generateIntegrationReport,
   resolveUniqueOutputPath,
 } from './build-report.mjs';
+import {
+  STAGING_DIR_REL,
+} from './constants.mjs';
 import {
   canonicalNetwork,
   EXECUTION_NETWORK_CHOICES,
@@ -24,6 +39,7 @@ import {
   listScenariosForProducts,
   listViolaScenarios,
   networksMatch,
+  parseMergedRunXlsx,
   scanMergedRunXlsx,
   stampToISODate,
   xlsxPassFailStats,
@@ -1211,6 +1227,7 @@ async function screenConfirm(
     networks,
     selectedMeta,
     outputPath,
+    includeEvidenceImages,
   },
 ) {
   while (true) {
@@ -1223,7 +1240,8 @@ async function screenConfirm(
     stdout.write(`  망       : ${networks.join(', ')}\n`);
     stdout.write(`  L열      : 선택 run 중 최신 수행일\n`);
     stdout.write(`  출력     : ${outputPath}\n`);
-    stdout.write(`  선택 xlsx: ${selectedMeta.length}개\n\n`);
+    stdout.write(`  선택 xlsx: ${selectedMeta.length}개\n`);
+    stdout.write(`  증적 이미지: ${includeEvidenceImages ? '포함' : '미포함'}\n\n`);
 
     opt(1, '생성');
     navBackMain();
@@ -1243,6 +1261,250 @@ async function screenConfirm(
     }
 
     await pauseInvalid(input);
+  }
+}
+
+// --- 증적 이미지 ---
+
+async function screenEvidenceChoice(input, redraw) {
+  while (true) {
+    redraw?.();
+    screenOpen(
+      '증적 이미지를 결과서에 넣을지 선택하세요.',
+      '선택한 run 폴더의 TC 캡처(INT-…png)를 증적 시트의 해당 TC 행에 넣습니다.',
+      '한 TC에 이미지가 여러 장이면 오른쪽 열로 이어 붙이고, 망이 여러 개면 망별 증적 시트를 만듭니다.',
+    );
+
+    opt('y', '증적 이미지 포함');
+    opt('n', '증적 이미지 미포함 (기존과 동일)');
+    navBackMain();
+
+    const choice = (await readChoice(input, '증적 이미지 포함 (y/n) > ')).toLowerCase();
+
+    if (choice === '0') {
+      return MAIN_MENU;
+    }
+
+    if (choice === 'b') {
+      return BACK;
+    }
+
+    if (choice === 'y') {
+      return true;
+    }
+
+    if (choice === 'n') {
+      return false;
+    }
+
+    await pauseInvalid(input);
+  }
+}
+
+function evidenceProgressPrinter() {
+  let count = 0;
+
+  return {
+    onImage() {
+      count += 1;
+
+      if (count === 1 || count % 10 === 0) {
+        stdout.write(`\r  ${color.dim}증적 이미지 처리 중… ${count}개${color.reset}`);
+      }
+    },
+    done() {
+      if (count > 0) {
+        stdout.write(`\r  ${color.dim}증적 이미지 처리 완료: ${count}개${color.reset}\n`);
+      }
+    },
+  };
+}
+
+function formatMB(bytes) {
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
+function printEvidenceSummary(evidence) {
+  if (!evidence) {
+    return;
+  }
+
+  stdout.write('\n');
+
+  if (evidence.error) {
+    stdout.write(`  ${color.yellow}⚠️ ${evidence.error}${color.reset}\n`);
+  } else if (evidence.inserted === 0) {
+    stdout.write(
+      `  ${color.yellow}⚠️ 선택한 run 폴더에서 TC 증적 이미지를 찾지 못해 이미지 없이 생성했습니다.${color.reset}\n`,
+    );
+  } else {
+    for (const r of evidence.results) {
+      for (const s of r.sheets) {
+        stdout.write(
+          `  · ${s.sheet}: TC ${s.tcWithImages}개 / 이미지 ${s.images}장\n`,
+        );
+      }
+    }
+
+    stdout.write(
+      `  · 이미지 용량: ${formatMB(evidence.originalBytes)} → ${formatMB(evidence.finalBytes)} (축소 ${evidence.resized}장)\n`,
+    );
+  }
+
+  if (evidence.unmatchedNoTc > 0) {
+    stdout.write(
+      `  ${color.yellow}· TC ID가 없는 이미지 ${evidence.unmatchedNoTc}장은 넣지 않았습니다.${color.reset}\n`,
+    );
+  }
+
+  if (evidence.unmatchedNotInSheet > 0) {
+    stdout.write(
+      `  ${color.yellow}· 증적 시트에 없는 TC 이미지 ${evidence.unmatchedNotInSheet}장은 넣지 않았습니다.${color.reset}\n`,
+    );
+  }
+
+  for (const warning of evidence.warnings.slice(0, 5)) {
+    stdout.write(`  ${color.yellow}· ${warning}${color.reset}\n`);
+  }
+
+  if (evidence.warnings.length > 5) {
+    stdout.write(`  ${color.yellow}· 그 외 경고 ${evidence.warnings.length - 5}건${color.reset}\n`);
+  }
+}
+
+// --- 이미 만든 결과서에 증적 이미지 첨부 ---
+
+function listGeneratedReports(rootDir) {
+  const stagingRoot = join(rootDir, STAGING_DIR_REL);
+  let sessions = [];
+
+  try {
+    sessions = readdirSync(stagingRoot);
+  } catch {
+    return [];
+  }
+
+  const byOutput = new Map();
+
+  for (const session of sessions.sort()) {
+    try {
+      const selection = JSON.parse(readFileSync(
+        join(stagingRoot, session, 'selection.json'),
+        'utf8',
+      ));
+
+      if (!selection.outputPath || !existsSync(selection.outputPath)) {
+        continue;
+      }
+
+      const selectedMeta = (selection.files ?? [])
+        .filter(path => existsSync(path))
+        .map(path => parseMergedRunXlsx(path))
+        .filter(Boolean);
+
+      // 같은 파일을 다시 만든 경우 최신 세션 기준
+      byOutput.set(selection.outputPath, {
+        session,
+        outputPath: selection.outputPath,
+        productMode: selection.productMode,
+        networkOrder: selection.networkOrder ?? [],
+        selectedMeta,
+      });
+    } catch {
+      // 손상된 selection.json 은 건너뜀
+    }
+  }
+
+  return [...byOutput.values()].reverse();
+}
+
+function evidenceOutputPath(reportPath) {
+  const dir = dirname(reportPath);
+  const base = basename(reportPath, '.xlsx');
+  let candidate = join(dir, `${base}_증적.xlsx`);
+  let suffix = 2;
+
+  while (existsSync(candidate)) {
+    candidate = join(dir, `${base}_증적-${suffix}.xlsx`);
+    suffix += 1;
+  }
+
+  return candidate;
+}
+
+export async function runAttachEvidenceWizard({
+  input,
+  rootDir,
+  redraw,
+}) {
+  const reports = listGeneratedReports(rootDir);
+
+  while (true) {
+    redraw?.();
+    screenOpen(
+      '증적 이미지를 첨부할 결과서를 선택하세요.',
+      '통합 결과서 생성 때 고른 run xlsx 기준으로 이미지를 찾아 새 파일(_증적.xlsx)로 저장합니다.',
+      '원본 결과서는 바꾸지 않습니다.',
+    );
+
+    if (reports.length === 0) {
+      stdout.write(`  ${color.yellow}첨부할 수 있는 결과서가 없습니다. 먼저 통합 결과서를 생성하세요.${color.reset}\n`);
+      navBackMain();
+      await readChoice(input);
+      return BACK;
+    }
+
+    reports.forEach((r, i) => {
+      opt(i + 1, `${basename(r.outputPath)}  ${color.dim}(${r.networkOrder.join(', ')} · run xlsx ${r.selectedMeta.length}개 · ${formatPerformStamp(r.session)})${color.reset}`);
+    });
+    navBackMain();
+
+    const choice = await readChoice(input);
+
+    if (choice === '0') {
+      return MAIN_MENU;
+    }
+
+    if (choice === 'b') {
+      return BACK;
+    }
+
+    const picked = reports[Number(choice) - 1];
+
+    if (!picked) {
+      await pauseInvalid(input);
+      continue;
+    }
+
+    const outputPath = evidenceOutputPath(picked.outputPath);
+    stdout.write(`\n${color.dim}증적 이미지 첨부 중…${color.reset}\n`);
+
+    const progress = evidenceProgressPrinter();
+
+    try {
+      const result = await attachEvidenceToReport({
+        reportPath: picked.outputPath,
+        outputPath,
+        productMode: picked.productMode,
+        networkOrder: picked.networkOrder,
+        selectedMeta: picked.selectedMeta,
+        onEvidenceImage: progress.onImage,
+      });
+
+      progress.done();
+      printEvidenceSummary(result.evidence);
+
+      if (result.outputPath) {
+        stdout.write(`\n${color.green}✅ 저장: ${result.outputPath}${color.reset}\n\n`);
+      }
+    } catch (error) {
+      progress.done();
+      stdout.write(`\n${color.red}❌ ${error?.message ?? error}${color.reset}\n\n`);
+    }
+
+    await input.question('[Enter] 계속');
+
+    return null;
   }
 }
 
@@ -1275,6 +1537,12 @@ export async function runIntegrationReportWizard({
     return selectedMeta;
   }
 
+  const includeEvidenceImages = await screenEvidenceChoice(input, redraw);
+
+  if (includeEvidenceImages === BACK || includeEvidenceImages === MAIN_MENU) {
+    return includeEvidenceImages;
+  }
+
   const outputPath = await resolveUniqueOutputPath(
     rootDir,
     productMode,
@@ -1288,6 +1556,7 @@ export async function runIntegrationReportWizard({
       networks,
       selectedMeta,
       outputPath,
+      includeEvidenceImages,
     },
   );
 
@@ -1299,13 +1568,22 @@ export async function runIntegrationReportWizard({
     `\n${color.dim}통합 결과서 생성 중…${color.reset}\n`,
   );
 
+  const progress = evidenceProgressPrinter();
   const result = await generateIntegrationReport({
     rootDir,
     outputPath,
     productMode,
     networkOrder: networks,
     selectedMeta,
+    includeEvidenceImages,
+    onEvidenceImage: progress.onImage,
   });
+
+  progress.done();
+
+  if (includeEvidenceImages) {
+    printEvidenceSummary(result.evidence);
+  }
 
   stdout.write(
     `\n${color.green}✅ 저장: ${result.outputPath}${color.reset}\n\n`,

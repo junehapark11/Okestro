@@ -1,5 +1,7 @@
 import {
   mkdir,
+  rename,
+  rm,
   writeFile,
 } from 'node:fs/promises';
 import {
@@ -23,6 +25,13 @@ import {
   pruneSummaryProductRows,
   resetSummaryLayoutState,
 } from './excel-workbook.mjs';
+import {
+  collectEvidenceImages,
+} from './evidence-images.mjs';
+import {
+  fillEvidenceSheets,
+  findEvidenceSheet,
+} from './evidence-sheet.mjs';
 import {
   networksMatch,
   normalizeTcId,
@@ -222,6 +231,8 @@ export async function generateIntegrationReport({
   productMode,
   networkOrder,
   selectedMeta,
+  includeEvidenceImages = false,
+  onEvidenceImage,
 }) {
   const sessionId = reportTimestamp();
   const stagingDir = stagingSessionDir(rootDir, sessionId);
@@ -292,12 +303,132 @@ export async function generateIntegrationReport({
 
   await workbook.xlsx.writeFile(outputPath);
 
+  // 증적 이미지는 기본 결과서를 먼저 저장한 뒤 덧붙임 — 실패해도 이미지 없는 결과서는 남김
+  let evidence = null;
+
+  if (includeEvidenceImages) {
+    try {
+      ({ evidence } = await attachEvidenceToReport({
+        reportPath: outputPath,
+        outputPath,
+        productMode,
+        networkOrder,
+        selectedMeta,
+        onEvidenceImage,
+      }));
+    } catch (error) {
+      evidence = {
+        ...summarizeEvidence([]),
+        error: `증적 이미지 삽입 실패(이미지 없이 저장됨): ${error?.message ?? error}`,
+      };
+    }
+  }
+
   return {
     outputPath,
     stagingDir,
     stats,
+    evidence,
     missingCoverage,
     missingNetworkSummary: missingNetworkSummaryLines(missingCoverage),
     outputName: basename(outputPath),
+  };
+}
+
+// --- evidence images ---
+
+function summarizeEvidence(results) {
+  const sheets = results.flatMap(r => r.sheets);
+  const sum = key => sheets.reduce((n, s) => n + s[key], 0);
+
+  return {
+    results,
+    inserted: sum('images'),
+    tcWithImages: sum('tcWithImages'),
+    resized: sum('resized'),
+    originalBytes: sum('originalBytes'),
+    finalBytes: sum('finalBytes'),
+    unmatchedNoTc: results.reduce((n, r) => n + r.unmatchedNoTc.length, 0),
+    unmatchedNotInSheet: sheets.reduce((n, s) => n + s.notInSheet.length, 0),
+    warnings: sheets.flatMap(s => s.warnings),
+  };
+}
+
+async function insertEvidenceImages(
+  workbook,
+  {
+    products,
+    networkOrder,
+    selectedMeta,
+    onEvidenceImage,
+  },
+) {
+  const collected = collectEvidenceImages({
+    selectedMeta,
+    networkOrder,
+  });
+  const results = [];
+
+  for (const product of products) {
+    const result = await fillEvidenceSheets(
+      workbook,
+      product,
+      collected.get(product),
+      { onImage: onEvidenceImage },
+    );
+
+    results.push(result);
+  }
+
+  return summarizeEvidence(results);
+}
+
+/** 이미 생성된 결과서에 증적 이미지만 추가해 새 파일로 저장 (원본 결과서는 그대로 둠) */
+export async function attachEvidenceToReport({
+  reportPath,
+  outputPath,
+  productMode,
+  networkOrder,
+  selectedMeta,
+  onEvidenceImage,
+}) {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(reportPath);
+
+  const products = productMode === 'both'
+    ? ['contrabass', 'viola']
+    : [productMode];
+
+  for (const product of products) {
+    const sheet = findEvidenceSheet(workbook, product);
+
+    if (sheet && sheet.getImages().length > 0) {
+      throw new Error(`이미 증적 이미지가 들어 있는 결과서입니다: ${sheet.name}`);
+    }
+  }
+
+  const evidence = await insertEvidenceImages(workbook, {
+    products,
+    networkOrder,
+    selectedMeta,
+    onEvidenceImage,
+  });
+
+  if (evidence.inserted > 0) {
+    // 임시 파일에 쓰고 바꿔치기 — 쓰는 도중 실패해도 기존 파일은 온전
+    const tmpPath = `${outputPath}.tmp-${process.pid}`;
+
+    try {
+      await workbook.xlsx.writeFile(tmpPath);
+      await rename(tmpPath, outputPath);
+    } catch (error) {
+      await rm(tmpPath, { force: true });
+      throw error;
+    }
+  }
+
+  return {
+    outputPath: evidence.inserted > 0 ? outputPath : null,
+    evidence,
   };
 }

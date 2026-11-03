@@ -54,6 +54,7 @@ import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
 import {
+  runAttachEvidenceWizard,
   runIntegrationReportWizard,
 } from './common/report/integration/index.mjs';
 import {
@@ -229,6 +230,15 @@ try {
           continue;
         }
 
+        continue;
+      }
+
+      if (product === '최종 결과서에 이미지 첨부') {
+        await runAttachEvidenceWizard({
+          input,
+          rootDir,
+          redraw: showTitle,
+        });
         continue;
       }
 
