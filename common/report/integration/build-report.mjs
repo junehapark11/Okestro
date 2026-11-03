@@ -1,5 +1,4 @@
 import {
-  access,
   mkdir,
   writeFile,
 } from 'node:fs/promises';
@@ -16,6 +15,8 @@ import {
 } from './constants.mjs';
 import {
   applyMultiEnvSummary,
+  captureSummaryTemplateFormulas,
+  flattenSummarySharedFormulas,
   copyTemplate,
   fillProductSheet,
   pruneProductSheets,
@@ -57,18 +58,9 @@ export async function resolveUniqueOutputPath(
   const dir = join(rootDir, RESULT_DIR_REL);
   const base = OUTPUT_BASENAME[productMode]
     ?? OUTPUT_BASENAME.both;
-  let candidate = join(dir, `${base}.xlsx`);
-  let suffix = 2;
+  const stamp = reportTimestamp();
 
-  while (true) {
-    try {
-      await access(candidate);
-      candidate = join(dir, `${base}-${suffix}.xlsx`);
-      suffix += 1;
-    } catch {
-      return candidate;
-    }
-  }
+  return join(dir, `${base}-${stamp}.xlsx`);
 }
 
 function stagingSessionDir(rootDir, sessionId) {
@@ -253,6 +245,7 @@ export async function generateIntegrationReport({
   await workbook.xlsx.readFile(outputPath);
 
   resetSummaryLayoutState();
+  captureSummaryTemplateFormulas(workbook);
   pruneSummaryProductRows(workbook, productMode);
 
   const products = productMode === 'both'
@@ -290,12 +283,12 @@ export async function generateIntegrationReport({
     });
   }
 
-  if (networkOrder.length > 1) {
-    await applyMultiEnvSummary(
-      workbook,
-      networkOrder,
-    );
-  }
+  await applyMultiEnvSummary(
+    workbook,
+    networkOrder,
+  );
+
+  flattenSummarySharedFormulas(workbook);
 
   await workbook.xlsx.writeFile(outputPath);
 

@@ -80,16 +80,47 @@ function parseMultiChoice(raw, maxIndex) {
   const indexes = [];
   const seen = new Set();
 
-  for (const part of parts) {
-    const n = Number(part);
-
+  const pushIndex = (n) => {
     if (!Number.isInteger(n) || n < 1 || n > maxIndex) {
-      return { type: 'invalid' };
+      return false;
     }
 
     if (!seen.has(n)) {
       seen.add(n);
       indexes.push(n);
+    }
+
+    return true;
+  };
+
+  for (const part of parts) {
+    const range = part.match(/^(\d+)-(\d+)$/);
+
+    if (range) {
+      let start = Number(range[1]);
+      let end = Number(range[2]);
+
+      if (!Number.isInteger(start) || !Number.isInteger(end)) {
+        return { type: 'invalid' };
+      }
+
+      if (start > end) {
+        [start, end] = [end, start];
+      }
+
+      for (let n = start; n <= end; n += 1) {
+        if (!pushIndex(n)) {
+          return { type: 'invalid' };
+        }
+      }
+
+      continue;
+    }
+
+    const n = Number(part);
+
+    if (!Number.isInteger(n) || !pushIndex(n)) {
+      return { type: 'invalid' };
     }
   }
 
@@ -124,22 +155,7 @@ async function pauseEnter(input) {
   await input.question('[Enter] 계속');
 }
 
-function printWorkGuide(bullets) {
-  stdout.write('\n');
-  stdout.write(
-    `  ${color.blue}ℹ${color.reset} ${color.white}작업 안내${color.reset}\n`,
-  );
-
-  for (const text of bullets) {
-    stdout.write(`  ${color.white}· ${text}${color.reset}\n`);
-  }
-
-  stdout.write('\n');
-}
-
-function printScenarioXlsxStatusWorkGuide(
-  emptyColumn,
-) {
+function scenarioXlsxStatusWorkGuideBullets(emptyColumn) {
   const bullets = [
     '시나리오별·망별 report/run merged xlsx 유무를 확인합니다.',
     '✗ 표시 조합은 xlsx 선택 후보에 포함되지 않습니다.',
@@ -151,11 +167,29 @@ function printScenarioXlsxStatusWorkGuide(
     );
   } else {
     bullets.push(
-      '일부만 ✗이어도 해당 망·시나리오 xlsx가 있으면 다음 단계에서 선택할 수 있습니다.',
+      '일부만 ✗이어도 해당 망·시나리오 xlsx가 있으면 아래 목록에서 선택할 수 있습니다.',
     );
   }
 
-  printWorkGuide(bullets);
+  return bullets;
+}
+
+function printCombinedPickScreenHeader(title, emptyColumn) {
+  const bullets = scenarioXlsxStatusWorkGuideBullets(emptyColumn);
+
+  stdout.write('\n');
+  stdout.write(`  ${color.white}▶ ${title}${color.reset}\n\n`);
+  stdout.write(
+    `  ${color.blue}ℹ${color.reset} ${color.white}작업 안내${color.reset}\n`,
+  );
+
+  for (const text of bullets) {
+    stdout.write(`  ${color.white}· ${text}${color.reset}\n`);
+  }
+
+  stdout.write('\n');
+  stdout.write(`${line.thin}\n`);
+  stdout.write('\n');
 }
 
 // --- wizard screens ---
@@ -322,328 +356,65 @@ function scenarioRunXlsxCoverage(
   return byKey;
 }
 
-function formatScenarioMissingNetworksSuffix(
-  missingNetworks,
-  networks,
-) {
-  if (missingNetworks.length === 0) {
-    return '';
-  }
-
-  if (missingNetworks.length === networks.length) {
-    return ` ${color.dim}(망 ${networks.join(' · ')} xlsx 없음)${color.reset}`;
-  }
-
-  return ` ${color.dim}(${missingNetworks.join(' · ')} xlsx 없음)${color.reset}`;
-}
-
-function networksWithNoRunXlsx(
-  picked,
-  networks,
-  runXlsxCoverage,
-) {
+function networksWithNoSelectedXlsx(selectedMeta, networks) {
   return networks.filter(
-    net => networkPresentCount(
-      picked,
-      runXlsxCoverage,
-      net,
-    ) === 0,
+    net => !selectedMeta.some(
+      item => networksMatch(item.network, net),
+    ),
   );
 }
 
-async function pauseScenariosMissingRunXlsx(
+async function confirmSelectedNetworksGap(
   input,
   redraw,
-  picked,
-  networks,
-  runXlsxCoverage,
+  {
+    productTitle,
+    selectedMeta,
+    networks,
+  },
 ) {
-  const hasAnyMissing = picked.some(
-    scen => runXlsxCoverage.get(scen.key).missingNetworks.length > 0,
+  const missingNets = networksWithNoSelectedXlsx(
+    selectedMeta,
+    networks,
   );
 
-  if (!hasAnyMissing) {
+  if (missingNets.length === 0) {
     return true;
   }
 
-  const needsEmptyColumnConfirm = networksWithNoRunXlsx(
-    picked,
-    networks,
-    runXlsxCoverage,
-  ).length > 0;
-
   while (true) {
     redraw?.();
-    screenOpen('선택 시나리오 — report/run xlsx 현황');
+    screenOpen(`${productTitle} — 선택 xlsx 망 확인`);
 
-    stdout.write('\n');
-    printScenarioRunXlsxMatrix(
-      picked,
-      networks,
-      runXlsxCoverage,
+    stdout.write(
+      `\n  ${color.yellow}⚠️ 선택한 xlsx에 다음 망 결과가 없습니다: `
+        + `${missingNets.join(', ')}${color.reset}\n`,
+    );
+    stdout.write(
+      `  ${color.dim}계속하면 통합 결과서 해당 망 열이 비어 생성됩니다.${color.reset}\n\n`,
     );
 
-    printScenarioXlsxStatusWorkGuide(needsEmptyColumnConfirm);
-
-    if (needsEmptyColumnConfirm) {
-      opt('y', '계속 생성');
-      opt('n', '뒤로가기');
-      stdout.write('\n');
-
-      const choice = (await readChoice(input)).trim().toLowerCase();
-
-      if (choice === 'y' || choice === 'yes') {
-        return true;
-      }
-
-      if (choice === 'n' || choice === 'no') {
-        await pauseEnter(input);
-        return BACK;
-      }
-
-      await pauseInvalid(input);
-      continue;
-    }
-
-    stdout.write(`  ${color.dim}[Enter] 계속${color.reset}\n`);
-    opt('b', '뒤로가기');
+    opt('y', '계속');
+    opt('n', '다시 선택');
+    navBackMain();
     stdout.write('\n');
 
-    const choice = (await input.question('> ')).trim().toLowerCase();
+    const choice = (await readChoice(input)).trim().toLowerCase();
 
-    if (choice === 'b') {
+    if (choice === '0') {
+      return MAIN_MENU;
+    }
+
+    if (choice === 'b' || choice === 'n' || choice === 'no') {
       return BACK;
     }
 
-    if (choice === '') {
+    if (choice === 'y' || choice === 'yes') {
       return true;
     }
 
     await pauseInvalid(input);
   }
-}
-
-async function scenarioMultiSelectScreen(
-  input,
-  redraw,
-  rootDir,
-  {
-    productMode,
-    networks,
-    scenarios,
-    hint,
-  },
-) {
-  if (scenarios.length === 0) {
-    return { empty: true };
-  }
-
-  const runXlsxCoverage = scenarioRunXlsxCoverage(rootDir, {
-    productMode,
-    networks,
-    scenarios,
-  });
-
-  while (true) {
-    redraw?.();
-    screenOpen(
-      '결과서에 포함할 시나리오를 선택하세요.',
-      hint,
-      `${color.dim}망별 xlsx 없음 — 목록에 해당 망 이름 표시${color.reset}`,
-    );
-
-    scenarios.forEach((item, index) => {
-      const { missingNetworks } = runXlsxCoverage.get(item.key);
-      const suffix = formatScenarioMissingNetworksSuffix(
-        missingNetworks,
-        networks,
-      );
-
-      opt(index + 1, `${item.label}${suffix}`);
-    });
-    stdout.write('\n');
-    opt('a', '전체 선택');
-    navBackMain();
-
-    const choice = await readChoice(
-      input,
-      'Select (복수 선택 가능, 예: 1,2,5) > ',
-    );
-    const parsed = parseMultiChoice(choice, scenarios.length);
-
-    if (parsed.type === 'main') {
-      return MAIN_MENU;
-    }
-
-    if (parsed.type === 'back') {
-      return BACK;
-    }
-
-    if (parsed.type === 'invalid') {
-      await pauseInvalid(input);
-      continue;
-    }
-
-    const picked = parsed.indexes.map(i => scenarios[i - 1]);
-    const keys = picked.map(s => s.key);
-
-    const matrixOk = await pauseScenariosMissingRunXlsx(
-      input,
-      redraw,
-      picked,
-      networks,
-      runXlsxCoverage,
-    );
-
-    if (matrixOk === BACK) {
-      continue;
-    }
-
-    return {
-      scenarioKeys: keys,
-      scenarios: picked,
-    };
-  }
-}
-
-function mergeScenarioPicks(...picks) {
-  const scenarios = [];
-  const scenarioKeys = [];
-
-  for (const pick of picks) {
-    if (!pick || pick.empty) {
-      continue;
-    }
-
-    scenarios.push(...pick.scenarios);
-    scenarioKeys.push(...pick.scenarioKeys);
-  }
-
-  return {
-    scenarios,
-    scenarioKeys,
-  };
-}
-
-async function screenScenarios(
-  input,
-  redraw,
-  rootDir,
-  productMode,
-  networks,
-) {
-  if (productMode === 'both') {
-    const contrabassScenarios = listContrabassScenarios(rootDir);
-    const violaScenarios = listViolaScenarios(rootDir);
-
-    if (contrabassScenarios.length === 0
-      && violaScenarios.length === 0) {
-      await pauseMessage(
-        input,
-        '⚠️ report/run 아래 시나리오 폴더가 없습니다.',
-      );
-      return BACK;
-    }
-
-    while (true) {
-      const contraPick = await scenarioMultiSelectScreen(
-        input,
-        redraw,
-        rootDir,
-        {
-          productMode,
-          networks,
-          scenarios: contrabassScenarios,
-          hint: 'CONTRABASS — create · delete 를 한 목록에서 선택합니다.',
-        },
-      );
-
-      if (contraPick === BACK || contraPick === MAIN_MENU) {
-        return contraPick;
-      }
-
-      if (contraPick.empty) {
-        await pauseMessage(
-          input,
-          '⚠️ Contrabass 시나리오 폴더가 없습니다.',
-        );
-        return BACK;
-      }
-
-      while (true) {
-        const violaPick = await scenarioMultiSelectScreen(
-          input,
-          redraw,
-          rootDir,
-          {
-            productMode,
-            networks,
-            scenarios: violaScenarios,
-            hint: 'VIOLA — 시나리오 폴더 목록에서 선택합니다.',
-          },
-        );
-
-        if (violaPick === MAIN_MENU) {
-          return MAIN_MENU;
-        }
-
-        if (violaPick === BACK) {
-          break;
-        }
-
-        if (violaPick.empty) {
-          await pauseMessage(
-            input,
-            '⚠️ Viola 시나리오 폴더가 없습니다. Contrabass 선택만 반영합니다.',
-          );
-          return contraPick;
-        }
-
-        return mergeScenarioPicks(contraPick, violaPick);
-      }
-    }
-  }
-
-  const scenarios = listScenariosForProducts(
-    rootDir,
-    productMode,
-  );
-  const hint = productMode === 'viola'
-    ? 'VIOLA — 시나리오 폴더 목록에서 선택합니다.'
-    : 'CONTRABASS — create · delete 를 한 목록에서 선택합니다.';
-
-  const pick = await scenarioMultiSelectScreen(
-    input,
-    redraw,
-    rootDir,
-    {
-      productMode,
-      networks,
-      scenarios,
-      hint,
-    },
-  );
-
-  if (pick === BACK || pick === MAIN_MENU) {
-    return pick;
-  }
-
-  if (pick.empty) {
-    await pauseMessage(
-      input,
-      '⚠️ report/run 아래 시나리오 폴더가 없습니다.',
-    );
-    return BACK;
-  }
-
-  return pick;
-}
-
-function groupCandidates(candidates) {
-  return {
-    contrabass: candidates.filter(c => c.product === 'contrabass'),
-    viola: candidates.filter(c => c.product === 'viola'),
-  };
 }
 
 function charDisplayWidth(ch) {
@@ -1027,8 +798,9 @@ function scenarioLabel(item) {
 
 const XLSX_COL = {
   num: 4,
-  scenario: 44,
-  network: 14,
+  scenario: 40,
+  network: 10,
+  report: 12,
   stamp: 19,
   result: 30,
   gap: 2,
@@ -1047,7 +819,7 @@ function printXlsxContextBanner(networks, productTitle, totalCount) {
     `\n  ${color.dim}${productTitle} ｜ `
       + `망 ${networks.join(' → ')} ｜ `
       + `후보 ${totalCount}건 ｜ 망별 · 시나리오순 · 최신순 ｜ `
-      + `번호 1~${totalCount} 복수 선택 (예: 1,3)${color.reset}\n`,
+      + `번호 1~${totalCount} 복수 선택 (예: 1,3 · 1-${totalCount})${color.reset}\n`,
   );
 }
 
@@ -1057,10 +829,53 @@ function printXlsxNetworkSubgroup(network, count) {
   );
 }
 
+function printMissingRunXlsxCombos(
+  scenarios,
+  runXlsxCoverage,
+) {
+  const missing = [];
+
+  for (const scen of scenarios) {
+    const { missingNetworks } = runXlsxCoverage.get(scen.key);
+
+    for (const net of missingNetworks) {
+      missing.push({
+        label: scen.label,
+        net,
+      });
+    }
+  }
+
+  if (missing.length === 0) {
+    return;
+  }
+
+  stdout.write(
+    `\n  ${color.dim}▸ report/run xlsx 없음 (후보 제외)${color.reset}\n`,
+  );
+
+  for (const { label, net } of missing) {
+    stdout.write(
+      `${color.dim}${xlsxRowPrefix(
+        '',
+        label,
+        net,
+        padMatrixStatusCell(false, XLSX_COL.report),
+        '',
+      )}${color.reset}\n`,
+    );
+  }
+}
+
+function xlsxReportPresenceCell() {
+  return padMatrixStatusCell(true, XLSX_COL.report);
+}
+
 function xlsxRowPrefix(
   numLabel,
   scenarioText,
   networkText,
+  reportCell,
   stampText,
 ) {
   return `  ${color.cyan}${padCell(numLabel, XLSX_COL.num)}${color.reset}`
@@ -1069,14 +884,23 @@ function xlsxRowPrefix(
     + `${' '.repeat(XLSX_COL.gap)}`
     + `${padCell(networkText, XLSX_COL.network)}`
     + `${' '.repeat(XLSX_COL.gap)}`
+    + `${reportCell}`
+    + `${' '.repeat(XLSX_COL.gap)}`
     + `${color.dim}${padCell(stampText, XLSX_COL.stamp)}${color.reset}`
     + `${' '.repeat(XLSX_COL.gap)}`;
 }
 
 function printXlsxTableHeader() {
+  const reportHeader = padCell('report 유무', XLSX_COL.report);
+
   stdout.write(
-    `${color.dim}${xlsxRowPrefix('#', '시나리오', '망', '수행 시각')}`
-      + `${padCell('결과', XLSX_COL.result)}${color.reset}\n`,
+    `${color.dim}${xlsxRowPrefix(
+      '#',
+      '시나리오',
+      '망',
+      reportHeader,
+      '수행 시각',
+    )}${padCell('결과', XLSX_COL.result)}${color.reset}\n`,
   );
 }
 
@@ -1100,6 +924,7 @@ function printXlsxRow(num, item, stats) {
       numLabel,
       scenarioLabel(item),
       item.network,
+      xlsxReportPresenceCell(),
       formatPerformStamp(item.stamp),
     ) + `${formatStatsCompact(stats)}\n`,
   );
@@ -1108,33 +933,51 @@ function printXlsxRow(num, item, stats) {
   );
 }
 
-async function xlsxProductPickScreen(
+async function combinedProductPickScreen(
   input,
   redraw,
+  rootDir,
   {
     productTitle,
-    items,
+    productFilter,
+    scenarios,
     networks,
     statsCache,
-    screenHints,
   },
 ) {
+  if (scenarios.length === 0) {
+    return { empty: true };
+  }
+
+  const runXlsxCoverage = scenarioRunXlsxCoverage(rootDir, {
+    productMode: productFilter,
+    networks,
+    scenarios,
+  });
+
+  const scenarioKeys = scenarios.map(scen => scen.key);
+  const allEntries = scanMergedRunXlsx(rootDir);
+  const items = filterRunCandidates(allEntries, {
+    productMode: productFilter,
+    scenarioKeys,
+    networks,
+  });
+
   const networkGroups = groupCandidatesByNetworkOrder(items, networks);
   const totalCount = items.length;
-
-  if (totalCount === 0) {
-    await pauseMessage(
-      input,
-      `⚠️ ${productTitle} — 선택 가능한 xlsx 가 없습니다.`,
-    );
-    return BACK;
-  }
+  const anyNetWithoutXlsx = networks.some(
+    net => networkPresentCount(
+      scenarios,
+      runXlsxCoverage,
+      net,
+    ) === 0,
+  );
 
   while (true) {
     redraw?.();
-    screenOpen(
-      '결과서에 포함할 테스트 결과(xlsx)를 선택하세요.',
-      ...screenHints,
+    printCombinedPickScreenHeader(
+      `${productTitle} — merged xlsx 선택`,
+      anyNetWithoutXlsx,
     );
 
     printXlsxContextBanner(
@@ -1147,22 +990,51 @@ async function xlsxProductPickScreen(
     const indexed = [];
     let rowNum = 0;
 
-    for (const group of networkGroups) {
-      printXlsxNetworkSubgroup(group.network, group.items.length);
+    if (totalCount === 0) {
+      stdout.write(
+        `\n  ${color.yellow}⚠️ 선택 가능한 merged xlsx 가 없습니다.${color.reset}\n`,
+      );
+    } else {
+      for (const group of networkGroups) {
+        printXlsxNetworkSubgroup(group.network, group.items.length);
 
-      for (const item of group.items) {
-        rowNum += 1;
-        indexed.push(item);
+        for (const item of group.items) {
+          rowNum += 1;
+          indexed.push(item);
 
-        if (!statsCache.has(item.absPath)) {
-          statsCache.set(
-            item.absPath,
-            await xlsxPassFailStats(item.absPath),
-          );
+          if (!statsCache.has(item.absPath)) {
+            statsCache.set(
+              item.absPath,
+              await xlsxPassFailStats(item.absPath),
+            );
+          }
+
+          printXlsxRow(rowNum, item, statsCache.get(item.absPath));
         }
-
-        printXlsxRow(rowNum, item, statsCache.get(item.absPath));
       }
+    }
+
+    printMissingRunXlsxCombos(
+      scenarios,
+      runXlsxCoverage,
+    );
+
+    if (totalCount === 0) {
+      navBackMain();
+      stdout.write('\n');
+
+      const choice = (await readChoice(input)).trim().toLowerCase();
+
+      if (choice === '0') {
+        return MAIN_MENU;
+      }
+
+      if (choice === 'b') {
+        return BACK;
+      }
+
+      await pauseInvalid(input);
+      continue;
     }
 
     stdout.write(`\n${line.thin}\n\n`);
@@ -1171,7 +1043,7 @@ async function xlsxProductPickScreen(
 
     const choice = await readChoice(
       input,
-      'Select (복수 선택 가능, 예: 1,2) > ',
+      `Select (복수 선택, 예: 1,2 · 1-${indexed.length}) > `,
     );
     const parsed = parseMultiChoice(choice, indexed.length);
 
@@ -1188,58 +1060,65 @@ async function xlsxProductPickScreen(
       continue;
     }
 
-    return parsed.indexes.map(n => indexed[n - 1]);
+    const selected = parsed.indexes.map(n => indexed[n - 1]);
+    const gapOk = await confirmSelectedNetworksGap(
+      input,
+      redraw,
+      {
+        productTitle,
+        selectedMeta: selected,
+        networks,
+      },
+    );
+
+    if (gapOk === BACK) {
+      continue;
+    }
+
+    if (gapOk === MAIN_MENU) {
+      return MAIN_MENU;
+    }
+
+    return selected;
   }
 }
 
-async function screenXlsx(
+async function screenCombinedProductPick(
   input,
   redraw,
   rootDir,
-  {
-    productMode,
-    scenarioKeys,
-    networks,
-  },
+  productMode,
+  networks,
 ) {
-  const allEntries = scanMergedRunXlsx(rootDir);
-  const candidates = filterRunCandidates(allEntries, {
-    productMode,
-    scenarioKeys,
-    networks,
-  });
-
-  if (candidates.length === 0) {
-    await pauseMessage(
-      input,
-      '⚠️ 선택 조건에 맞는 xlsx 가 없습니다.',
-    );
-    return BACK;
-  }
-
   const statsCache = new Map();
-  const { contrabass, viola } = groupCandidates(candidates);
   const pickOpts = {
     networks,
     statsCache,
-    screenHints: [
-      '선택한 파일은 tc_id 기준으로 합쳐 통합 결과서에 반영합니다.',
-    ],
   };
 
   if (productMode === 'both') {
+    const contrabassScenarios = listContrabassScenarios(rootDir);
+    const violaScenarios = listViolaScenarios(rootDir);
+
+    if (contrabassScenarios.length === 0
+      && violaScenarios.length === 0) {
+      await pauseMessage(
+        input,
+        '⚠️ report/run 아래 시나리오 폴더가 없습니다.',
+      );
+      return BACK;
+    }
+
     while (true) {
-      const contraPick = await xlsxProductPickScreen(
+      const contraPick = await combinedProductPickScreen(
         input,
         redraw,
+        rootDir,
         {
           ...pickOpts,
           productTitle: 'CONTRABASS',
-          items: contrabass,
-          screenHints: [
-            'CONTRABASS merged xlsx 를 선택합니다. (번호 1부터)',
-            pickOpts.screenHints[0],
-          ],
+          productFilter: 'contrabass',
+          scenarios: contrabassScenarios,
         },
       );
 
@@ -1247,18 +1126,24 @@ async function screenXlsx(
         return contraPick;
       }
 
+      if (contraPick.empty) {
+        await pauseMessage(
+          input,
+          '⚠️ Contrabass 시나리오 폴더가 없습니다.',
+        );
+        return BACK;
+      }
+
       while (true) {
-        const violaPick = await xlsxProductPickScreen(
+        const violaPick = await combinedProductPickScreen(
           input,
           redraw,
+          rootDir,
           {
             ...pickOpts,
             productTitle: 'VIOLA',
-            items: viola,
-            screenHints: [
-              'VIOLA merged xlsx 를 선택합니다. (번호 1부터)',
-              pickOpts.screenHints[0],
-            ],
+            productFilter: 'viola',
+            scenarios: violaScenarios,
           },
         );
 
@@ -1270,30 +1155,49 @@ async function screenXlsx(
           break;
         }
 
+        if (violaPick.empty) {
+          await pauseMessage(
+            input,
+            '⚠️ Viola 시나리오 폴더가 없습니다. Contrabass 선택만 반영합니다.',
+          );
+          return contraPick;
+        }
+
         return [...contraPick, ...violaPick];
       }
     }
   }
 
-  const singleTitle = productMode === 'viola'
+  const scenarios = listScenariosForProducts(
+    rootDir,
+    productMode,
+  );
+  const productTitle = productMode === 'viola'
     ? 'VIOLA'
     : 'CONTRABASS';
-  const singleItems = productMode === 'viola'
-    ? viola
-    : contrabass;
 
-  const pick = await xlsxProductPickScreen(
+  const pick = await combinedProductPickScreen(
     input,
     redraw,
+    rootDir,
     {
       ...pickOpts,
-      productTitle: singleTitle,
-      items: singleItems,
+      productTitle,
+      productFilter: productMode,
+      scenarios,
     },
   );
 
   if (pick === BACK || pick === MAIN_MENU) {
     return pick;
+  }
+
+  if (pick.empty) {
+    await pauseMessage(
+      input,
+      '⚠️ report/run 아래 시나리오 폴더가 없습니다.',
+    );
+    return BACK;
   }
 
   return pick;
@@ -1359,27 +1263,12 @@ export async function runIntegrationReportWizard({
     return networks;
   }
 
-  const scenarioPick = await screenScenarios(
+  const selectedMeta = await screenCombinedProductPick(
     input,
     redraw,
     rootDir,
     productMode,
     networks,
-  );
-
-  if (scenarioPick === BACK || scenarioPick === MAIN_MENU) {
-    return scenarioPick;
-  }
-
-  let selectedMeta = await screenXlsx(
-    input,
-    redraw,
-    rootDir,
-    {
-      productMode,
-      scenarioKeys: scenarioPick.scenarioKeys,
-      networks,
-    },
   );
 
   if (selectedMeta === BACK || selectedMeta === MAIN_MENU) {

@@ -35,7 +35,16 @@ import {
 const RE_INT = /^INT-/i;
 const SUMMARY_LABEL_COL = 2;
 
+/** 템플릿 `1. 요약` 제품별 데이터 행 (prune 전 고정) */
+const SUMMARY_KIND_TEMPLATE_ROW = {
+  contrabass: SUMMARY_BLOCK_START + 3,
+  sds: SUMMARY_BLOCK_START + 4,
+  viola: SUMMARY_BLOCK_START + 5,
+};
+
 let summaryBlockEnd = SUMMARY_BLOCK_END;
+/** prune 전 템플릿 행에서 캡처한 제품별 요약 수식 */
+let summaryTemplateFormulasByKind = null;
 
 function summaryBlockHeight() {
   return summaryBlockEnd - SUMMARY_BLOCK_START + 1;
@@ -187,6 +196,64 @@ function shiftFormulaRows(formula, rowOffset) {
 }
 
 /** 요약 블록 복제 시 — 다른 시트 참조(`'…'!A5:A756`) 행은 그대로, 요약 시트 내부 참조만 행 이동 */
+const SUMMARY_FORMULA_COL_END = 10;
+
+function summaryRateFormula(col, row) {
+  if (col === 8) {
+    return `IFERROR((C${row}+D${row}+E${row}+F${row})/G${row},"-")`;
+  }
+
+  if (col === 9) {
+    return `IFERROR(C${row}/(G${row}-F${row}),"-")`;
+  }
+
+  return null;
+}
+
+function summaryProductKindAtRow(sheet, rowNumber) {
+  return classifySummaryProductLabel(
+    cellStr(sheet.getRow(rowNumber).getCell(SUMMARY_LABEL_COL).value),
+  );
+}
+
+function clearNonProductSummaryFormulas(sheet, blockStart) {
+  const blockEnd = blockStart + summaryBlockHeight() - 1;
+
+  for (let r = blockStart; r <= blockEnd; r += 1) {
+    if (summaryProductKindAtRow(sheet, r)) {
+      continue;
+    }
+
+    for (let c = 3; c <= SUMMARY_FORMULA_COL_END; c += 1) {
+      const cell = sheet.getRow(r).getCell(c);
+
+      if (readStoredFormula(cell)) {
+        cell.value = null;
+      }
+    }
+  }
+}
+
+/** sharedFormula clone 해석(getter) 없이 셀에 들어 있는 수식 문자열만 읽음 */
+function readStoredFormula(cell) {
+  const value = cell.value;
+
+  if (value && typeof value === 'object' && typeof value.formula === 'string') {
+    return value.formula;
+  }
+
+  return null;
+}
+
+function assignPlainFormula(cell, formula) {
+  const body = String(formula).replace(/^=/, '');
+
+  cell.value = null;
+  cell.value = {
+    formula: body,
+  };
+}
+
 function shiftSummaryBlockFormula(formula, rowOffset) {
   const externalRefs = [];
   let slot = 0;
@@ -291,6 +358,51 @@ function summaryProductsToKeep(productMode) {
 
 export function resetSummaryLayoutState() {
   summaryBlockEnd = SUMMARY_BLOCK_END;
+  summaryTemplateFormulasByKind = null;
+}
+
+/** SDS 등 행 제거 전 호출 — 제품별 COUNT/COUNTIF·수행률 수식 보존 */
+export function captureSummaryTemplateFormulas(workbook) {
+  const summary = workbook.getWorksheet(SUMMARY_SHEET_NAME);
+
+  if (!summary) {
+    summaryTemplateFormulasByKind = null;
+    return;
+  }
+
+  const byKind = new Map();
+
+  for (let r = SUMMARY_BLOCK_START; r <= SUMMARY_BLOCK_END; r += 1) {
+    const kind = classifySummaryProductLabel(
+      cellStr(summary.getRow(r).getCell(SUMMARY_LABEL_COL).value),
+    );
+
+    if (!kind) {
+      continue;
+    }
+
+    const formulas = {};
+
+    for (let c = 3; c <= SUMMARY_FORMULA_COL_END; c += 1) {
+      const cell = summary.getRow(r).getCell(c);
+      let formula = readStoredFormula(cell);
+
+      if (!formula) {
+        formula = summaryRateFormula(c, r);
+      }
+
+      if (formula) {
+        formulas[c] = formula;
+      }
+    }
+
+    byKind.set(kind, {
+      formulas,
+      templateRow: r,
+    });
+  }
+
+  summaryTemplateFormulasByKind = byKind;
 }
 
 export function pruneSummaryProductRows(workbook, productMode) {
@@ -336,14 +448,22 @@ function cloneSummaryBlock(sheet, srcStart, dstStart) {
 
     dst.height = src.height;
 
+    const productKind = summaryProductKindAtRow(sheet, r);
+
     for (let c = 1; c <= 12; c += 1) {
       const srcCell = src.getCell(c);
       const dstCell = dst.getCell(c);
+      let formula = readStoredFormula(srcCell);
 
-      if (srcCell.formula) {
-        dstCell.value = {
-          formula: shiftSummaryBlockFormula(srcCell.formula, rowOffset),
-        };
+      if (!formula && productKind && c >= 8 && c <= 9) {
+        formula = summaryRateFormula(c, r);
+      }
+
+      if (formula) {
+        assignPlainFormula(
+          dstCell,
+          shiftSummaryBlockFormula(formula, rowOffset),
+        );
       } else {
         dstCell.value = srcCell.value;
       }
@@ -375,33 +495,76 @@ function fixBlockFormulas(sheet, blockStart, workbook, resultCol) {
       continue;
     }
 
-    const canonicalRow = SUMMARY_BLOCK_START + (r - blockStart);
+    const snapshot = summaryTemplateFormulasByKind?.get(kind);
+    const templateRow = snapshot?.templateRow
+      ?? SUMMARY_KIND_TEMPLATE_ROW[kind]
+      ?? (SUMMARY_BLOCK_START + (r - blockStart));
 
-    for (let c = 3; c <= 10; c += 1) {
+    for (let c = 3; c <= SUMMARY_FORMULA_COL_END; c += 1) {
       const cell = sheet.getRow(r).getCell(c);
-      const canonicalCell = sheet.getRow(canonicalRow).getCell(c);
-      let formula = cell.formula ?? canonicalCell.formula;
-
-      if (
-        canonicalCell.formula
-        && /^=COUNT\s*\(/i.test(String(canonicalCell.formula))
-      ) {
-        formula = canonicalCell.formula;
-      }
+      let formula = snapshot?.formulas[c]
+        ?? summaryRateFormula(c, templateRow);
 
       if (!formula) {
         continue;
       }
 
-      cell.value = {
-        formula: retargetSummaryFormula(
+      formula = shiftSummaryBlockFormula(formula, r - templateRow);
+
+      assignPlainFormula(
+        cell,
+        retargetSummaryFormula(
           formula,
           productSheet,
           resultCol,
         ),
-      };
+      );
     }
   }
+}
+
+/** 저장 전 요약 시트 sharedFormula 메타 제거 (ExcelJS write 오류 방지) */
+export function flattenSummarySharedFormulas(workbook) {
+  const summary = workbook.getWorksheet(SUMMARY_SHEET_NAME);
+
+  if (!summary) {
+    return;
+  }
+
+  summary.eachRow((row, rowNumber) => {
+    if (rowNumber < SUMMARY_BLOCK_START) {
+      return;
+    }
+
+    if (!summaryProductKindAtRow(summary, rowNumber)) {
+      return;
+    }
+
+    row.eachCell({
+      includeEmpty: false,
+    }, (cell, colNumber) => {
+      if (colNumber < 3 || colNumber > SUMMARY_FORMULA_COL_END) {
+        return;
+      }
+
+      const stored = readStoredFormula(cell);
+      const value = cell.value;
+
+      if (!stored && value && typeof value === 'object' && value.sharedFormula) {
+        const synthesized = summaryRateFormula(colNumber, rowNumber);
+
+        if (synthesized) {
+          assignPlainFormula(cell, synthesized);
+        }
+
+        return;
+      }
+
+      if (stored) {
+        assignPlainFormula(cell, stored);
+      }
+    });
+  });
 }
 
 function refreshSummaryBlock(
@@ -412,6 +575,7 @@ function refreshSummaryBlock(
   resultCol,
 ) {
   setBlockTitle(sheet, blockStart, envName);
+  clearNonProductSummaryFormulas(sheet, blockStart);
   fixBlockFormulas(sheet, blockStart, workbook, resultCol);
 }
 
@@ -419,7 +583,7 @@ export async function applyMultiEnvSummary(
   workbook,
   envNames,
 ) {
-  if (envNames.length <= 1) {
+  if (!envNames.length) {
     return;
   }
 
@@ -440,6 +604,11 @@ export async function applyMultiEnvSummary(
     COL_RESULT,
   );
 
+  if (envNames.length <= 1) {
+    flattenSummarySharedFormulas(workbook);
+    return;
+  }
+
   for (let i = 1; i < envNames.length; i += 1) {
     const dstStart = srcStart + i * summaryStride();
 
@@ -458,6 +627,8 @@ export async function applyMultiEnvSummary(
       COL_RESULT + i,
     );
   }
+
+  flattenSummarySharedFormulas(workbook);
 }
 
 // --- fill product sheet ---

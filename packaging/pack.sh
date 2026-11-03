@@ -60,12 +60,13 @@ TOOLS="$BUNDLE/runtime/tools"
 STAMP="$DIST/ui-test-${BUNDLE_ID}-x64-${APP_VERSION}.quick-stamp"
 
 copy_app_tree() {
-  # 이름은 report 로만 제외하면 common/report 소스까지 빠집니다.
-  # 슬래시가 있는 ./report 는 저장소 맨 위의 결과 폴더만 맞습니다.
+  # ./report/run·result(로컬 산출물)만 제외합니다. ./report 로만 제외하면 common/report 소스까지 빠집니다.
+  # report/tc_template 은 통합 결과서 템플릿이므로 포함합니다.
   tar -C "$REPO" \
     --exclude=./.git \
     --exclude=./node_modules \
     --exclude=./report/run \
+    --exclude=./report/result \
     --exclude=./log \
     --exclude=./.playwright \
     --exclude=./packaging \
@@ -127,7 +128,8 @@ assert_app_tree() {
       die "app/.env.* 가 패키지에 들어갔습니다."
     done
   fi
-  [[ ! -d "$APP/report/run" ]] || die "결과 폴더 report 가 패키지에 들어갔습니다."
+  [[ ! -d "$APP/report/run" ]] || die "로컬 산출물 report/run 이 패키지에 들어갔습니다."
+  [[ ! -d "$APP/report/result" ]] || die "로컬 산출물 report/result 가 패키지에 들어갔습니다."
   [[ ! -d "$APP/log" ]] || die "log 가 패키지에 들어갔습니다."
   [[ ! -d "$APP/packaging" ]] || die "packaging 소스가 패키지에 들어갔습니다."
   if find "$APP/product/contrabass/images" -type f -print -quit | grep -q .; then
