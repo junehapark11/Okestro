@@ -6,6 +6,7 @@ import {
   type Page,
   type Response,
 } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
 import { ContrabassResponseError, isSuccessfulReturnCode } from '../ui/screen';
@@ -245,7 +246,13 @@ function guestConsoleOcr(): Promise<Worker> {
       langPath: CONSOLE_OCR_LANG,
       gzip: false,
     });
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      // 콘솔은 고정폭 글꼴이라 단어 사이 공백을 유지해야 "upt ime" 같은 분리가 줄어든다.
+      preserve_interword_spaces: '1',
+      // 전처리에서 2배 확대하므로 해상도 정보를 고정해 글자 크기 추정 오차를 줄인다.
+      user_defined_dpi: '300',
+    });
     return worker;
   })();
   return consoleOcrWorker;
@@ -263,10 +270,10 @@ function looksLikePasswordPrompt(line: string): boolean {
   return /password\s*:/i.test(line);
 }
 
-/** noVNC OCR이 @를 빼먹거나 #/$만 남는 경우도 셸로 본다. */
+/** noVNC OCR이 @를 빼먹거나 ®로 읽거나 #/$만 남는 경우도 셸로 본다. */
 function looksLikeShellPrompt(line: string): boolean {
   if (looksLikeLoginPrompt(line) || looksLikePasswordPrompt(line)) return false;
-  if (/[@＠]/.test(line)) return true;
+  if (/[@＠®]/.test(line)) return true;
   return /^\s*(?:\[[^\]]+\]\s*)?(?:root|ubuntu|centos|cloud-user|admin)?(?::[~\w./-]*)?\s*[#\$]\s*$/i.test(line);
 }
 
@@ -438,11 +445,89 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
   return false;
 }
 
+/** OCR 입력 전처리 설정. CONSOLE_OCR_TAIL_PX=0이면 아래쪽 자르기를 끄고 화면 전체를 읽는다. */
+const CONSOLE_OCR_SCALE = 2;
+const CONSOLE_OCR_TAIL_PX = Number(process.env.CONSOLE_OCR_TAIL_PX ?? 400);
+const CONSOLE_OCR_PREPROCESS = process.env.CONSOLE_OCR_PREPROCESS !== '0';
+
+/** 마지막 OCR 입력 이미지와 결과. 화면이 그대로면 다시 인식하지 않고, 실패 증적에도 같이 남긴다. */
+let lastConsoleOcr: { key: string; image: Buffer; text: string } | undefined;
+
+/**
+ * noVNC canvas를 OCR하기 좋은 이미지로 만든다.
+ * 1) 글자가 있는 마지막 줄 기준으로 아래쪽만 자르고 2) 2배 확대 3) 흑백·이진화 4) 어두운 바탕이면 반전(흰 바탕·검은 글자).
+ * canvas를 읽지 못하면 undefined를 돌려 원본 스크린샷으로 대체한다.
+ */
+async function captureConsoleForOcr(canvas: Locator): Promise<Buffer | undefined> {
+  if (!CONSOLE_OCR_PREPROCESS) return undefined;
+  const dataUrl = await canvas.evaluate((element, options) => {
+    if (!(element instanceof HTMLCanvasElement)) return null;
+    const context = element.getContext('2d');
+    if (!context || element.width === 0 || element.height === 0) return null;
+    const { width, height } = element;
+    const source = context.getImageData(0, 0, width, height).data;
+    const luminance = (index: number) => (
+      0.299 * source[index] + 0.587 * source[index + 1] + 0.114 * source[index + 2]
+    );
+
+    let total = 0;
+    for (let index = 0; index < source.length; index += 16) total += luminance(index);
+    const darkBackground = total / (source.length / 16) < 128;
+
+    // 글자가 있는 가장 아래 행을 찾는다(바탕과 밝기 차이가 큰 픽셀이 있는 행).
+    let lastRow = height - 1;
+    if (options.tailPx > 0) {
+      lastRow = -1;
+      for (let row = height - 1; row >= 0 && lastRow < 0; row -= 1) {
+        for (let column = 0; column < width; column += 1) {
+          const value = luminance((row * width + column) * 4);
+          if (darkBackground ? value > 128 : value < 128) { lastRow = row; break; }
+        }
+      }
+      if (lastRow < 0) lastRow = height - 1;
+    }
+    const bottom = Math.min(height, lastRow + 24);
+    const top = options.tailPx > 0 ? Math.max(0, bottom - options.tailPx) : 0;
+    const cropHeight = Math.max(1, bottom - top);
+
+    const output = document.createElement('canvas');
+    output.width = width * options.scale;
+    output.height = cropHeight * options.scale;
+    const outputContext = output.getContext('2d');
+    if (!outputContext) return null;
+    outputContext.imageSmoothingEnabled = true;
+    outputContext.fillStyle = darkBackground ? '#000' : '#fff';
+    outputContext.fillRect(0, 0, output.width, output.height);
+    outputContext.drawImage(element, 0, top, width, cropHeight, 0, 0, output.width, output.height);
+
+    const pixels = outputContext.getImageData(0, 0, output.width, output.height);
+    const data = pixels.data;
+    for (let index = 0; index < data.length; index += 4) {
+      const value = 0.299 * data[index] + 0.587 * data[index + 1] + 0.114 * data[index + 2];
+      const ink = darkBackground ? value > 110 : value < 145;
+      const binary = ink ? 0 : 255;
+      data[index] = binary;
+      data[index + 1] = binary;
+      data[index + 2] = binary;
+      data[index + 3] = 255;
+    }
+    outputContext.putImageData(pixels, 0, 0);
+    return output.toDataURL('image/png');
+  }, { scale: CONSOLE_OCR_SCALE, tailPx: CONSOLE_OCR_TAIL_PX }).catch(() => null);
+  if (!dataUrl) return undefined;
+  return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+}
+
 async function readGuestConsoleText(consolePage: Page): Promise<string> {
   const canvas = consolePage.locator('canvas, #noVNC_canvas').first();
-  const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
+  const image = await captureConsoleForOcr(canvas)
+    ?? await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
+  const key = createHash('sha1').update(image).digest('hex');
+  // 화면이 바뀌지 않았으면 같은 결과가 나오므로 인식을 건너뛴다(대기 반복 중 시간 절약).
+  if (lastConsoleOcr?.key === key) return lastConsoleOcr.text;
   const worker = await guestConsoleOcr();
   const { data } = await worker.recognize(image);
+  lastConsoleOcr = { key, image, text: data.text };
   return data.text;
 }
 
@@ -538,6 +623,10 @@ async function attachConsoleEvidence(
     const image = await canvas.screenshot({ type: 'png' }).catch(() => consolePage.screenshot({ type: 'png' }));
     await info.attach(`${label}.png`, { body: image, contentType: 'image/png' });
     await info.attach(`${label}-ocr.txt`, { body: ocrText.slice(0, 4_000), contentType: 'text/plain' });
+    // OCR이 실제로 읽은 전처리 이미지. 인식 실패인지 실제 결함인지 구분할 때 원본과 비교한다.
+    if (lastConsoleOcr) {
+      await info.attach(`${label}-ocr-input.png`, { body: lastConsoleOcr.image, contentType: 'image/png' });
+    }
   } catch {
     // 테스트 밖이거나 첨부가 실패해도 본 에러를 가리지 않는다.
   }

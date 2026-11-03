@@ -860,9 +860,9 @@ async function selectRoundRobinAlgorithm(page: Page): Promise<void> {
   await shown.click();
 
   const clicked = await page.evaluate(() => {
-    const nodes = [...document.querySelectorAll(
+    const nodes = Array.from(document.querySelectorAll(
       '.ant-select-dropdown:not(.ant-select-dropdown-hidden) [role="option"]',
-    )] as HTMLElement[];
+    )) as HTMLElement[];
     const visible = nodes.find((el) => {
       const label = (el.getAttribute('aria-label') || el.textContent || '').trim();
       if (label !== 'ROUND_ROBIN') return false;

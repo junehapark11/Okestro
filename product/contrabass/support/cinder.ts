@@ -19,6 +19,7 @@ import { extendContrabassSessionIfPrompted } from './auth';
 import { captureImageApiHeaders, refreshAndFindActiveImage, waitForImageApiActive } from './image';
 import { waitForClickedDelete } from './delete';
 import { assertValidCinderResourceName } from './cinder-data';
+import { selectNovaNamedRow, selectNovaVolumeType } from './nova-instance';
 
 export const CINDER_PATHS = {
   image: '/contrabass/initialization/image',
@@ -37,6 +38,10 @@ export type CinderInstanceData = {
   flavorName: string;
   networkName: string;
   bootVolumeSizeGiB: string;
+  /** 1단계 프로젝트 표에서 고를 소유 프로젝트. 없으면 화면 기본값을 둔다. */
+  projectName?: string;
+  /** 부팅 볼륨 타입. 없으면 화면 기본값을 둔다. */
+  volumeTypeName?: string;
 };
 
 export type CinderVolumeData = {
@@ -514,9 +519,11 @@ export class CinderPage {
     await expect(this.page.getByText(/인스턴스 생성|Create Instance/i).first()).toBeVisible();
 
     await this.fillResourceName(data.name);
+    if (data.projectName) await selectNovaNamedRow(this.page, data.projectName);
     await this.goToNextStep(this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i));
     await this.selectInstanceImage(data.imageName);
     await this.configureBootVolume(data.bootVolumeSizeGiB);
+    if (data.volumeTypeName) await selectNovaVolumeType(this.page, data.volumeTypeName);
     await this.completeInstanceCreation(data);
   }
 

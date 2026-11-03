@@ -1,35 +1,25 @@
-import type { Page, TestInfo } from '@playwright/test';
+import { type Page } from '@playwright/test';
 
-import { captureStep } from '../../../../common/utils/actions';
 import {
   detail,
   resource as logResource,
   step,
 } from '../../../../common/log/contrabass-run-log';
-import {
-  getIdsEnv,
-  IDS_KEYS,
-  removeIdsEnv,
-} from '../../support/env';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
-import { ManagementPage } from '../../support/management';
 import { deleteListResource } from '../../support/delete';
+import { getIdsEnv, IDS_KEYS, removeIdsEnv } from '../../support/env';
+import { ManagementPage } from '../../support/management';
 
 const INSTANCE_PATH = '/contrabass/compute/instance';
 const THRESHOLD_ALARM_PATH = '/contrabass/management/threshold-alarm';
 
-export async function deleteThresholdAlarmResources(
-  page: Page,
-  testInfo: TestInfo,
-): Promise<void> {
+export async function deleteManagementResources(page: Page): Promise<void> {
   const instanceName = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_INSTANCE_NAME);
   const alarmName = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_NAME);
   const alarmCreated = getIdsEnv(IDS_KEYS.THRESHOLD_ALARM_CREATED) === 'true';
 
   if (!instanceName && !alarmName) {
-    throw new Error(
-      '삭제할 INT-CON-062 자원이 ids.env에 없습니다. create/08_management/05_INT-CON-062를 먼저 실행하세요.',
-    );
+    throw new Error('삭제할 Management 자원 이름이 ids.env에 없습니다. Management 생성 시나리오를 먼저 실행하세요.');
   }
 
   const management = new ManagementPage(page);
@@ -51,7 +41,7 @@ export async function deleteThresholdAlarmResources(
         }
       });
       removeIdsEnv(IDS_KEYS.THRESHOLD_ALARM_INSTANCE_NAME);
-      await captureStep(page, testInfo, 'INT-CON-057-01-인스턴스삭제');
+      console.log(`[Management 삭제] 인스턴스 삭제 완료: ${instanceName}`);
     } catch (error) {
       failures.push({
         name: instanceName,
@@ -74,7 +64,7 @@ export async function deleteThresholdAlarmResources(
             logResource('SKIPPED', 'threshold_alarm', alarmName);
           }
         });
-        await captureStep(page, testInfo, 'INT-CON-057-02-알람삭제');
+        console.log(`[Management 삭제] 알람 삭제 완료: ${alarmName}`);
       } catch (error) {
         failures.push({
           name: alarmName,

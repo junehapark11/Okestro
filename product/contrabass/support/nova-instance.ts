@@ -438,7 +438,7 @@ async function setNovaSwitchByText(
   if (current !== enabled) await control.click();
 }
 
-async function selectNovaNamedRow(
+export async function selectNovaNamedRow(
   root: Page | Locator,
   name: string,
   options?: {
@@ -544,8 +544,11 @@ function selectedNovaVolumeTypeName(): string {
     : configuredName;
 }
 
-async function selectNovaVolumeType(page: Page): Promise<void> {
-  const volumeTypeName = selectedNovaVolumeTypeName();
+/** volumeTypeName을 주지 않으면 기존처럼 TEST_VOLUME_TYPE_NAME → preconditions 볼륨 타입 순으로 쓴다. */
+export async function selectNovaVolumeType(
+  page: Page,
+  volumeTypeName: string = selectedNovaVolumeTypeName(),
+): Promise<void> {
   const volumeType = novaFormItem(page, /볼륨 타입|볼륨 유형/);
   await expect(volumeType).toBeVisible({ timeout: 15_000 });
   const optionPattern = volumeTypeName === 'default'
