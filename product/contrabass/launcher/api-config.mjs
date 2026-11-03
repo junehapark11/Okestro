@@ -24,10 +24,6 @@ import {
   waitForBootFactoryAccessToken,
 } from '../support/api-response.mts';
 import {
-  askBlockMigration,
-  askMigrationTargetHost,
-} from './migration-config.mjs';
-import {
   LOGIN_UI_TIMEOUT,
   prepareLoginScreen,
 } from '../../../common/login/login-page.mjs';
@@ -128,53 +124,6 @@ function buildPendingEnvValues(selections) {
   return {
     pending,
     changedKeys,
-  };
-}
-
-function buildMigrationPendingEnvValues(selections) {
-  const pending = {};
-  const changedKeys = new Set();
-
-  if (selections.migrationTargetHost !== undefined) {
-    pending.PW_MIGRATION_TARGET_HOST = selections.migrationTargetHost;
-    changedKeys.add('PW_MIGRATION_TARGET_HOST');
-  }
-
-  if (selections.migrationBlock !== undefined) {
-    pending.PW_MIGRATION_BLOCK = selections.migrationBlock;
-    changedKeys.add('PW_MIGRATION_BLOCK');
-  }
-
-  return {
-    pending,
-    changedKeys,
-  };
-}
-
-async function resolveContrabassProject(resourceClient, envValues) {
-  const providers = await resourceClient.listProviders();
-  const providerName = envValues.TEST_PROVIDER_NAME?.trim();
-  const provider = providerName
-    ? providers.find(candidate => candidate.name === providerName)
-    : providers.length === 1 ? providers[0] : undefined;
-  if (!provider) {
-    throw new Error(
-      `[Contrabass 환경설정] 다중 마이그레이션 설정에 필요한 공급자(TEST_PROVIDER_NAME)가 없습니다. 검증 환경 설정을 먼저 진행해 주세요.`,
-    );
-  }
-
-  const projects = await resourceClient.listProjects(provider);
-  const projectName = envValues.TEST_PROJECT_NAME?.trim();
-  const project = projects.find(candidate => candidate.name === projectName);
-  if (!project) {
-    throw new Error(
-      `[Contrabass 환경설정] TEST_PROJECT_NAME=${projectName ?? ''} 프로젝트를 찾지 못했습니다. 검증 환경 설정을 먼저 진행해 주세요.`,
-    );
-  }
-
-  return {
-    provider,
-    project,
   };
 }
 
@@ -609,96 +558,6 @@ export async function configureContrabassFromApi(
           }
         }
       }
-    }
-  } finally {
-    await browser.close();
-  }
-}
-
-/** 테스트 환경 — INT-CON-047 다중 마이그레이션(호스트·블록) API 설정 (2단계). */
-export async function configureContrabassMigrationFromApi(
-  input,
-  env,
-  displayEnvState,
-  {
-    stepTotal,
-  } = {},
-) {
-  const browser = await chromium.launch(bootFactoryLaunchOptions(env));
-
-  try {
-    displayEnvState?.();
-    stdout.write(`\n${line.thin}\n`);
-    stdout.write('\n 🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
-
-    const context = await browser.newContext({
-      baseURL: env.values.BASE_URL,
-      ignoreHTTPSErrors: true,
-      locale: 'ko-KR',
-    });
-    const page = await context.newPage();
-    await authenticateBootFactory(page, {
-      username: env.values.USERNAME,
-      password: env.values.PASSWORD,
-      emailCode: env.values.BF_EMAIL_CODE,
-    });
-    const accessToken = await readBootFactoryAccessToken(page);
-    const resourceClient = new ContrabassResourceClient(
-      context.request,
-      accessToken,
-    );
-    const { provider, project } = await resolveContrabassProject(
-      resourceClient,
-      env.values,
-    );
-    await resourceClient.setFirstPage(provider, project);
-
-    const selections = {};
-
-    migrationLoop: while (true) {
-      let hosts = [];
-      try {
-        hosts = (await resourceClient.listComputeHosts(provider, project))
-          .map(host => host.name);
-      } catch (error) {
-        stdout.write(
-          `\n${color.yellow}ℹ️ 호스트 목록을 조회하지 못해 자동 선택만 가능합니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
-        );
-        await input.question('[Enter] 계속 진행');
-      }
-
-      const hostAnswer = await askMigrationTargetHost(input, {
-        displayEnvState,
-        selections,
-        envValues: env.values,
-        hosts,
-        buildPendingEnvValues: buildMigrationPendingEnvValues,
-        stepIndex: 1,
-        total: stepTotal,
-      });
-      if (hostAnswer === QUIT) return QUIT;
-      if (hostAnswer === BACK) return BACK;
-      selections.migrationTargetHost = hostAnswer.PW_MIGRATION_TARGET_HOST;
-
-      const blockAnswer = await askBlockMigration(input, {
-        displayEnvState,
-        selections,
-        envValues: env.values,
-        buildPendingEnvValues: buildMigrationPendingEnvValues,
-        stepIndex: 2,
-        total: stepTotal,
-      });
-      if (blockAnswer === QUIT) return QUIT;
-      if (blockAnswer === BACK) {
-        delete selections.migrationTargetHost;
-        continue migrationLoop;
-      }
-      selections.migrationBlock = blockAnswer.PW_MIGRATION_BLOCK;
-
-      return {
-        PW_MIGRATION_TARGET_HOST: selections.migrationTargetHost,
-        PW_MIGRATION_BLOCK: selections.migrationBlock,
-      };
     }
   } finally {
     await browser.close();

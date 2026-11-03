@@ -32,7 +32,7 @@ function requireLiveBlockMigration(): boolean {
   if (value === 'true') return true;
   if (value === 'false') return false;
   throw new Error(
-    'INT-CON-028 실행에는 TEST_LIVE_BLOCK_MIGRATION을 true 또는 false로 설정해야 합니다.',
+    `INT-CON-028 Live 블록 마이그레이션 값(TEST_LIVE_BLOCK_MIGRATION=${value})이 true/false가 아닙니다. 런처의 02_nova > 마이그레이션 관련 설정에서 다시 선택하세요.`,
   );
 }
 

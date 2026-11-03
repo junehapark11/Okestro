@@ -1,4 +1,7 @@
 import {
+  existsSync,
+} from 'node:fs';
+import {
   relative,
   resolve,
 } from 'node:path';
@@ -20,6 +23,7 @@ import {
   CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES,
   CONTRABASS_INDIVIDUAL_SCENARIO_LABEL,
   CONTRABASS_RESOURCE_INFO_LABEL,
+  CONTRABASS_SCENARIO_ORDER,
   containsContrabassSpec,
   contrabassRunnerOptions,
   contrabassScenarioDirectories,
@@ -30,28 +34,29 @@ import {
   promptContrabassImageUpload,
 } from './image-upload.mjs';
 import {
+  configureNovaMigration,
+  consumeOneTimeNovaMigration,
+  effectiveNovaMigrationValues,
+  includesLiveMigration,
+  isNovaMigrationConfigured,
+  includesMultiMigration,
+  NOVA_MIGRATION_SETTING_LABEL,
+  novaMigrationSummary,
+  printNovaMigrationSettings,
+} from './migration-config.mjs';
+import {
+  BARBICAN_SSL_SETTING_LABEL,
+  configureBarbicanSsl,
+  consumeOneTimeBarbicanSsl,
+  effectiveBarbicanSslValues,
+  includesBarbican,
+  isBarbicanSslConfigured,
+  printBarbicanSslSettings,
+} from './barbican-config.mjs';
+import {
   chooseContrabassUploadedImage,
   showContrabassResourceInfo,
 } from './resource-info.mjs';
-
-async function selectAction(input) {
-  stdout.write('\n▶ CONTRABASS 메뉴\n\n');
-  stdout.write('테스트 실행\n');
-  stdout.write('[1] 생성\n');
-  stdout.write('[2] 삭제\n\n');
-  stdout.write('관리 메뉴\n');
-  stdout.write(`[3] ${CONTRABASS_RESOURCE_INFO_LABEL}\n`);
-  stdout.write(`[4] ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n\n`);
-  stdout.write('[0] 이전 메뉴로 돌아가기\n\n');
-
-  const answer = (await input.question('Select> ')).trim();
-  if (answer === '0') return BACK;
-  if (answer === '1') return CONTRABASS_FLOWS[0];
-  if (answer === '2') return CONTRABASS_FLOWS[1];
-  if (answer === '3') return CONTRABASS_RESOURCE_INFO_LABEL;
-  if (answer === '4') return CONTRABASS_IMAGE_UPLOAD_LABEL;
-  throw new Error(`❌ 잘못된 선택입니다: ${answer}`);
-}
 
 /*
  * 생성 흐름에서 일괄 실행하지 않고 개별 시나리오로만 실행하는 모듈.
@@ -98,37 +103,104 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
   return relative(rootDir, specs[labels.indexOf(selected)]).replaceAll('\\', '/');
 }
 
-async function selectIndividualScenario(
-  input,
-  scenarios,
-  scenarioPath,
-  flow,
-  showTitle,
-  rootDir,
-) {
+/**
+ * 생성·삭제 중 하나를 고른다. 02_nova는 마이그레이션 관련 설정(028·047)도 여기서 고친다.
+ * 반환: CONTRABASS_FLOWS 항목 또는 BACK.
+ */
+/*
+ * 모듈별 사전 설정. 해당 모듈의 생성/삭제 화면에 설정 메뉴가 붙고,
+ * 설정이 안 돼 있으면 그 모듈 생성(전체 생성 포함)을 막는다.
+ */
+const MODULE_SETTINGS = {
+  '02_nova': {
+    label: NOVA_MIGRATION_SETTING_LABEL,
+    print: printNovaMigrationSettings,
+    configure: configureNovaMigration,
+    isConfigured: values => isNovaMigrationConfigured(effectiveNovaMigrationValues(values)),
+    missingMessage: '02_nova 생성(INT-CON-028·047)에는 마이그레이션 관련 설정이 먼저 필요합니다.',
+  },
+  '06_barbican': {
+    label: BARBICAN_SSL_SETTING_LABEL,
+    print: printBarbicanSslSettings,
+    configure: configureBarbicanSsl,
+    isConfigured: values => isBarbicanSslConfigured(effectiveBarbicanSslValues(values)),
+    missingMessage: '06_barbican 생성에는 SSL 관련 설정(SSL 인증서 경로)이 먼저 필요합니다.',
+  },
+};
+
+/** 전체 생성에서 확인할 모듈 설정: 생성 시나리오가 실제로 있는 모듈만. */
+function wholeCreateSettings(productPath) {
+  return Object.keys(MODULE_SETTINGS).filter(name => (
+    !isIndividualOnlyModule({ directory: 'create' }, name)
+    && hasSpecs(resolve(productPath, 'create', name))
+  ));
+}
+
+/**
+ * 생성·삭제 중 하나를 고른다. 02_nova(마이그레이션)·06_barbican(SSL)은 사전 설정도 여기서 고친다.
+ * 반환: CONTRABASS_FLOWS 항목 또는 BACK.
+ */
+async function selectFlow(input, showTitle, title, { env, rootDir } = {}) {
+  const labels = CONTRABASS_FLOWS.map(flow => flow.label);
+  const settings = env ? MODULE_SETTINGS[title] : undefined;
   while (true) {
-    const scenario = await select(
-      input,
-      scenarios.filter(name => (
-        containsContrabassSpec(resolve(scenarioPath, name))
-      )),
-      {
-        showDivider: false,
-        backLabel: '이전 메뉴로 돌아가기',
-        backPosition: 'top',
-        redraw: () => {
-          showTitle();
-          stdout.write(`\n▶ ${flow.label} 개별 실행 모듈 선택\n`);
-        },
+    const choice = await select(input, settings ? [...labels, settings.label] : labels, {
+      showDivider: false,
+      backLabel: '시나리오 선택으로 돌아가기',
+      backPosition: 'top',
+      spacerAfterIndexes: settings ? [labels.length - 1] : [],
+      redraw: () => {
+        showTitle();
+        stdout.write(`\n▶ ${title} - 생성/삭제 선택\n`);
+        settings?.print(env.values);
       },
-    );
-
-    if (scenario === BACK) return BACK;
-
-    const target = await selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow);
-    if (target === BACK) continue;
-    return target;
+    });
+    if (choice === BACK) return BACK;
+    if (settings && choice === settings.label) {
+      await settings.configure(input, showTitle, env, rootDir);
+      continue;
+    }
+    const flow = CONTRABASS_FLOWS[labels.indexOf(choice)];
+    if (flow.directory === 'create' && env) {
+      const required = title === '전체 시나리오'
+        ? wholeCreateSettings(resolve(rootDir, 'product', 'contrabass'))
+        : settings ? [title] : [];
+      const missing = required.filter(name => !MODULE_SETTINGS[name].isConfigured(env.values));
+      if (missing.length > 0) {
+        stdout.write(`\n${color.red}❌ 생성 전에 필요한 설정이 되어 있지 않습니다.${color.reset}\n`);
+        for (const name of missing) {
+          stdout.write(
+            `${color.yellow}   - ${MODULE_SETTINGS[name].missingMessage}\n`
+            + `     시나리오 선택 > ${name} > ${MODULE_SETTINGS[name].label}에서 먼저 설정해 주세요.${color.reset}\n`,
+          );
+        }
+        stdout.write('\n');
+        await input.question('[Enter] 뒤로 가기');
+        continue;
+      }
+    }
+    return flow;
   }
+}
+
+/** 생성·삭제 폴더의 모듈 목록(모듈 순서 유지). 시나리오가 아직 없는 모듈(06_barbican 등)도 보여 준다. */
+function contrabassModules(productPath) {
+  const modules = [];
+  for (const flow of CONTRABASS_FLOWS) {
+    const flowPath = resolve(productPath, flow.directory);
+    for (const name of contrabassScenarioDirectories(flowPath)) {
+      if (!modules.includes(name)) modules.push(name);
+    }
+  }
+  const order = name => {
+    const index = CONTRABASS_SCENARIO_ORDER.indexOf(name);
+    return index < 0 ? CONTRABASS_SCENARIO_ORDER.length : index;
+  };
+  return modules.sort((a, b) => order(a) - order(b) || a.localeCompare(b));
+}
+
+function hasSpecs(directory) {
+  return existsSync(directory) && containsContrabassSpec(directory);
 }
 
 /** INT-CON-048 개별 실행에 유지보수 모드(048)가 포함된다. 08_management는 개별 실행 전용이라 생성 전체·모듈 전체 실행에는 없다. */
@@ -392,49 +464,10 @@ export async function selectContrabassRequest({
   showTitle,
 }) {
   const productPath = resolve(rootDir, 'product', 'contrabass');
-  showTitle();
-  const action = await selectAction(input);
-
-  if (action === BACK) return { kind: 'back' };
-  if (action === CONTRABASS_RESOURCE_INFO_LABEL) {
-    await showContrabassResourceInfo(input, showTitle, rootDir);
-    return { kind: 'continue' };
-  }
-  if (action === CONTRABASS_IMAGE_UPLOAD_LABEL) {
-    const uploadValues = await promptContrabassImageUpload(
-      input,
-      showTitle,
-      {
-        rootDir,
-        projectName: env.values.TEST_PROJECT_NAME,
-      },
-    );
-    if (uploadValues === BACK) return { kind: 'continue' };
-    if (uploadValues === QUIT) return { kind: 'quit' };
-
-    const target = 'product/contrabass/create/01_preconditions/10_INT-CON-004.spec.ts';
-    return {
-      kind: 'run',
-      targets: runTargets([target]),
-      values: {
-        ...env.values,
-        ...uploadValues,
-      },
-      logScenario: '이미지 업로드',
-      notice: '이미지 업로드가 ACTIVE가 될 때까지 브라우저 페이지를 조작하지 마세요.',
-      successMessage: '이미지 업로드 성공',
-      failureMessage: '이미지 업로드 실패',
-      afterSuccess: 'chooseUploadedImage',
-    };
-  }
-
-  const flow = action;
-  const scenarioPath = resolve(productPath, flow.directory);
-  const targetRoot = `product/contrabass/${flow.directory}`;
-  const scenarios = contrabassScenarioDirectories(scenarioPath);
+  const modules = contrabassModules(productPath);
 
   while (true) {
-    const scenario = await select(input, scenarios, {
+    const choice = await select(input, modules, {
       showDivider: false,
       backLabel: '이전 메뉴로 돌아가기',
       backPosition: 'top',
@@ -448,33 +481,88 @@ export async function selectContrabassRequest({
           key: 's',
           label: CONTRABASS_INDIVIDUAL_SCENARIO_LABEL,
         },
+        {
+          key: 'r',
+          label: CONTRABASS_RESOURCE_INFO_LABEL,
+          spacerBefore: true,
+        },
+        {
+          key: 'u',
+          label: CONTRABASS_IMAGE_UPLOAD_LABEL,
+        },
       ],
       redraw: () => {
         showTitle();
-        stdout.write(`\n▶ ${flow.label} 시나리오 선택\n`);
-        if (flow.directory === 'create') {
-          stdout.write(
-            `${color.yellow}※ ${CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')}은(는) 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
-          );
-        }
+        stdout.write('\n▶ CONTRABASS 시나리오 선택\n');
+        stdout.write(
+          `${color.yellow}※ 시나리오를 고른 뒤 생성/삭제를 선택합니다. ${CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES.join(', ')} 생성은 호스트에 영향을 주는 시나리오라 전체 실행에서 빠지고, 고르면 개별 시나리오 선택으로 넘어갑니다.${color.reset}\n`,
+        );
       },
     });
 
-    if (scenario === BACK) return { kind: 'continue' };
+    if (choice === BACK) return { kind: 'back' };
+    if (choice === CONTRABASS_RESOURCE_INFO_LABEL) {
+      await showContrabassResourceInfo(input, showTitle, rootDir);
+      continue;
+    }
+    if (choice === CONTRABASS_IMAGE_UPLOAD_LABEL) {
+      const uploadValues = await promptContrabassImageUpload(
+        input,
+        showTitle,
+        {
+          rootDir,
+          projectName: env.values.TEST_PROJECT_NAME,
+        },
+      );
+      if (uploadValues === BACK) continue;
+      if (uploadValues === QUIT) return { kind: 'quit' };
+
+      const target = 'product/contrabass/create/01_preconditions/10_INT-CON-004.spec.ts';
+      return {
+        kind: 'run',
+        targets: runTargets([target]),
+        values: {
+          ...env.values,
+          ...uploadValues,
+        },
+        logScenario: '이미지 업로드',
+        notice: '이미지 업로드가 ACTIVE가 될 때까지 브라우저 페이지를 조작하지 마세요.',
+        successMessage: '이미지 업로드 성공',
+        failureMessage: '이미지 업로드 실패',
+        afterSuccess: 'chooseUploadedImage',
+      };
+    }
+
+    // 개별 실행은 모듈 → 생성/삭제 → 시나리오 순서로 고른다.
+    let scenario = choice;
+    if (choice === CONTRABASS_INDIVIDUAL_SCENARIO_LABEL) {
+      scenario = await select(input, modules, {
+        showDivider: false,
+        backLabel: '시나리오 선택으로 돌아가기',
+        backPosition: 'top',
+        redraw: () => {
+          showTitle();
+          stdout.write('\n▶ 개별 실행 모듈 선택\n');
+        },
+      });
+      if (scenario === BACK) continue;
+    }
+
+    const flow = await selectFlow(input, showTitle, scenario === '전체' ? '전체 시나리오' : scenario, { env, rootDir });
+    if (flow === BACK) continue;
+    const scenarioPath = resolve(productPath, flow.directory);
+    const targetRoot = `product/contrabass/${flow.directory}`;
+    const scenarios = contrabassScenarioDirectories(scenarioPath);
 
     let individualTarget;
-    if (scenario === CONTRABASS_INDIVIDUAL_SCENARIO_LABEL) {
-      individualTarget = await selectIndividualScenario(
-        input,
-        scenarios,
-        scenarioPath,
-        flow,
-        showTitle,
-        rootDir,
-      );
-      if (individualTarget === BACK) continue;
-    } else if (isIndividualOnlyModule(flow, scenario)) {
-      // 일괄 실행하지 않는 모듈은 고르면 바로 그 모듈의 개별 시나리오 선택으로 넘어간다.
+    if (choice === CONTRABASS_INDIVIDUAL_SCENARIO_LABEL || isIndividualOnlyModule(flow, scenario)) {
+      if (!hasSpecs(resolve(scenarioPath, scenario))) {
+        stdout.write(
+          `\n${color.yellow}ℹ️ ${scenario}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
+        );
+        await input.question('[Enter] 계속 진행');
+        continue;
+      }
       individualTarget = await selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow);
       if (individualTarget === BACK) continue;
     }
@@ -482,10 +570,10 @@ export async function selectContrabassRequest({
     if (
       !individualTarget
       && scenario !== '전체'
-      && !containsContrabassSpec(resolve(scenarioPath, scenario))
+      && !hasSpecs(resolve(scenarioPath, scenario))
     ) {
       stdout.write(
-        `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+        `\n${color.yellow}ℹ️ ${scenario}에 ${flow.label} 시나리오가 없습니다.${color.reset}\n\n`,
       );
       await input.question('[Enter] 계속 진행');
       continue;
@@ -503,6 +591,19 @@ export async function selectContrabassRequest({
             .filter(name => !isIndividualOnlyModule(flow, name))
             .map(name => `${targetRoot}/${name}`)
           : [`${targetRoot}/${scenario}`];
+
+    // 마이그레이션 설정(028·047)은 02_nova > 마이그레이션 관련 설정에서 .env에 저장한 값을 쓴다.
+    const migration = novaMigrationSummary(effectiveNovaMigrationValues(env.values));
+    // "이번 실행에만 사용"으로 고른 값은 028·047이 들어간 이번 실행에 넘기고, 실행이 끝나면 비운다(completeContrabassRequest).
+    const usesMigration = includesLiveMigration(targets) || includesMultiMigration(targets);
+    const oneTimeMigrationValues = usesMigration
+      ? effectiveNovaMigrationValues({})
+      : {};
+    // 06_barbican SSL 설정도 같은 방식(이번 실행에만 사용이면 이번 실행에 넘기고 실행 후 비움).
+    const usesBarbican = includesBarbican(targets);
+    const oneTimeSslValues = usesBarbican
+      ? effectiveBarbicanSslValues({})
+      : {};
 
     let maintenanceValues = {};
     if (includesMaintenance(targets)) {
@@ -526,6 +627,15 @@ export async function selectContrabassRequest({
     }
 
     const notices = [
+      usesBarbican && hasSpecs(resolve(scenarioPath, '06_barbican'))
+        ? `06_barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).TEST_SSL_CERT_PATH?.trim() || '(미설정)'}`
+        : '',
+      includesLiveMigration(targets)
+        ? `INT-CON-028 Live 블록 마이그레이션: ${migration.liveBlock}`
+        : '',
+      includesMultiMigration(targets)
+        ? `INT-CON-047 다중 마이그레이션: 이동 호스트 ${migration.targetHost} / 블록 마이그레이션: ${migration.block}`
+        : '',
       includesMaintenance(targets)
         ? `INT-CON-048 유지보수 모드: ${maintenanceValues.PW_MAINT_SOURCE_HOST} → ${maintenanceValues.PW_MAINT_TARGET_HOST}`
           + ` / 블록 마이그레이션: ${MAINTENANCE_BLOCK_CHOICES.find(choice => choice.value === maintenanceValues.PW_MAINT_BLOCK)?.label}`
@@ -544,6 +654,8 @@ export async function selectContrabassRequest({
       values: {
         ...env.values,
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
+        ...oneTimeMigrationValues,
+        ...oneTimeSslValues,
         ...maintenanceValues,
         ...hostGroupValues,
         ...masakariValues,
@@ -551,6 +663,8 @@ export async function selectContrabassRequest({
       ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),
       successMessage: '시나리오 수행 성공',
       failureMessage: '시나리오 수행 실패',
+      ...(usesMigration ? { clearOneTimeMigration: true } : {}),
+      ...(usesBarbican ? { clearOneTimeSsl: true } : {}),
     };
   }
 }
@@ -562,6 +676,9 @@ export async function completeContrabassRequest({
   showTitle,
   rootDir,
 }) {
+  // "이번 실행에만 사용" 마이그레이션 설정은 실제로 실행한 뒤(성공·실패 무관) 비운다.
+  if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
+  if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
   if (passed && request.afterSuccess === 'chooseUploadedImage') {
     await chooseContrabassUploadedImage(input, showTitle, rootDir);
   }

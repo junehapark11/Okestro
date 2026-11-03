@@ -206,15 +206,8 @@ function printSectionMenu(
 
 export const CONTRABASS_ENV_TOTAL = 12;
 
-export const CONTRABASS_API_ENV_TOTAL = 5;
-
-export const CONTRABASS_TEST_MIGRATION_API_TOTAL = 2;
-
-export function printContrabassEnvSetupGuide() {
-  stdout.write(
-    `\n  ${color.yellow}💡${color.reset} 1 → 2 순서로 설정이 필요합니다.\n\n`,
-  );
-}
+// 검증 환경 API 설정: 공급자·프로젝트·이미지·볼륨 타입·스토리지(API 선택 5) + 자원 이름 접두사(직접 입력 1)
+export const CONTRABASS_API_ENV_TOTAL = 6;
 
 export function printEnvPromptGuide(
   promptLabel,
@@ -273,24 +266,6 @@ export function printEnvPromptItem({
     stdout.write(
       `\n   ℹ️ ${color.dim}http:// 또는 https://를 포함해 SeaweedFS 저장소의 주소를 입력하세요.
       \n     예: http://10.255.57.72:9001 or http://10.255.12.231:8888/${color.reset}\n`,
-    );
-  }
-
-  if (key === 'TEST_LIVE_BLOCK_MIGRATION') {
-    stdout.write(
-      `\n   ℹ️ ${color.dim}로컬 스토리지는 true, 공유 스토리지는 false로 설정하세요.${color.reset}\n`,
-    );
-  }
-
-  if (key === 'PW_MIGRATION_BLOCK') {
-    stdout.write(
-      `\n   ℹ️ ${color.dim}공유 스토리지는 0, 로컬 디스크(블록 마이그레이션)는 1로 설정하세요.${color.reset}\n`,
-    );
-  }
-
-  if (key === 'PW_MIGRATION_TARGET_HOST') {
-    stdout.write(
-      `\n   ℹ️ ${color.dim}비우면 CPU·메모리 사용량이 가장 낮은 호스트로 자동 이동합니다.${color.reset}\n`,
     );
   }
 }

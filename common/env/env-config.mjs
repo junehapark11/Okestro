@@ -9,9 +9,6 @@ import {
   resolve,
 } from 'node:path';
 import {
-  fileURLToPath,
-} from 'node:url';
-import {
   stdout,
 } from 'node:process';
 
@@ -25,7 +22,6 @@ import {
 import {
   color,
   envPromptQuestion,
-  printContrabassEnvSetupGuide,
   printEnvPromptGuide,
   printEnvPromptItem,
 } from '../utils/ui.mjs';
@@ -48,49 +44,27 @@ export function createEnvironmentManager(rootDir) {
   const keepEnvConfigLabel = '기존 설정 유지';
   const continueTestConfigLabel = '현재 설정으로 테스트 계속';
   const verificationEnvConfigLabel = '검증 환경 설정';
-  const testEnvConfigLabel = '테스트 환경 설정';
   const apiEnvConfigLabel = 'API 목록에서 설정';
-  const testMigrationApiEnvConfigLabel = 'API 목록에서 마이그레이션 설정';
   const manualEnvConfigLabel = '직접 입력';
-  const contrabassMigrationApiConfigPath = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    '../../product/contrabass/launcher/api-config.mjs',
-  );
   const contrabassVerificationEnvKeys = [
     'TEST_PROVIDER_NAME',
     'TEST_PROJECT_NAME',
     'TEST_IMAGE_NAME',
     'TEST_VOLUME_TYPE_NAME',
     'TEST_STORAGE_BACKEND_NAME',
-  ];
-  const contrabassTestEnvKeys = [
-    'VM_TEST_USERNAME',
-    'VM_TEST_PW',
     'TEST_RESOURCE_PREFIX',
-    'PW_MIGRATION_TARGET_HOST',
-    'PW_MIGRATION_BLOCK',
-    'TEST_LIVE_BLOCK_MIGRATION',
-    'TEST_SSL_CERT_PATH',
   ];
-  const contrabassTestEnvMigrationApiKeys = [
-    'PW_MIGRATION_TARGET_HOST',
-    'PW_MIGRATION_BLOCK',
-  ];
-  const contrabassTestEnvPromptKeys = contrabassTestEnvKeys.filter(
-    key => !contrabassTestEnvMigrationApiKeys.includes(key),
-  );
-  const CONTRABASS_TEST_MIGRATION_API_STEP_COUNT = 2;
-  const contrabassTestEnvApiSettingStepTotal = (
-    CONTRABASS_TEST_MIGRATION_API_STEP_COUNT + contrabassTestEnvPromptKeys.length
-  );
+  /*
+   * API 목록 선택(공급자~스토리지 5단계) 뒤에 직접 입력으로 받는 검증 환경 값.
+   * VM 웹콘솔 계정은 root/cloud1234로 고정했고(support/env.ts),
+   * 마이그레이션 설정(028·047)은 시나리오 실행 직전에 런처가 묻는다(launcher/migration-config.mjs).
+   */
+  const contrabassVerificationPromptKeys = ['TEST_RESOURCE_PREFIX'];
+  const CONTRABASS_API_STEP_COUNT = 5;
   const contrabassEnvGroups = [
     {
       label: '🔐검증 환경',
       keys: contrabassVerificationEnvKeys,
-    },
-    {
-      label: '⚙️테스트 환경',
-      keys: contrabassTestEnvKeys,
     },
   ];
 
@@ -237,10 +211,6 @@ export function createEnvironmentManager(rootDir) {
         let displayValue = value;
         if (key === 'TEST_VOLUME_TYPE_NAME' && value === '') {
           displayValue = '(사전조건에서 생성한 볼륨 타입 사용)';
-        } else if (key === 'PW_MIGRATION_TARGET_HOST' && value === '') {
-          displayValue = '(CPU·메모리 사용량이 가장 낮은 호스트 자동)';
-        } else if (key === 'PW_MIGRATION_BLOCK') {
-          displayValue = value === '1' ? '사용 (로컬 디스크)' : '사용 안 함 (공유 스토리지)';
         }
 
         stdout.write(
@@ -534,35 +504,9 @@ export function createEnvironmentManager(rootDir) {
         continue;
       }
 
-      if (
-        key === 'TEST_LIVE_BLOCK_MIGRATION'
-        && answer !== ''
-        && !/^(true|false)$/i.test(answer)
-      ) {
-        stdout.write(
-          `\n${color.red}❌ TEST_LIVE_BLOCK_MIGRATION은 true 또는 false만 입력할 수 있습니다.${color.reset}\n\n`,
-        );
-        await input.question('[Enter] 계속 진행');
-        continue;
-      }
-
-      if (
-        key === 'PW_MIGRATION_BLOCK'
-        && answer !== ''
-        && !/^[01]$/.test(answer)
-      ) {
-        stdout.write(
-          `\n${color.red}❌ PW_MIGRATION_BLOCK은 0 또는 1만 입력할 수 있습니다.${color.reset}\n\n`,
-        );
-        await input.question('[Enter] 계속 진행');
-        continue;
-      }
-
       const nextValue = answer === ''
         ? value
-        : key === 'TEST_LIVE_BLOCK_MIGRATION'
-          ? command
-          : answer;
+        : answer;
 
       if (key === 'HARBOR_URL' && answer !== '') {
         const harborImage = harborImageValue(answer);
@@ -633,7 +577,6 @@ export function createEnvironmentManager(rootDir) {
       const actions = contrabassApiMenu
         ? [
           verificationEnvConfigLabel,
-          testEnvConfigLabel,
           keepLabel,
         ]
         : [
@@ -658,11 +601,8 @@ export function createEnvironmentManager(rootDir) {
           actions,
           {
             ...selectOptions,
-            menuGuide: contrabassApiMenu
-              ? printContrabassEnvSetupGuide
-              : undefined,
             spacerAfterIndexes: contrabassApiMenu
-              ? [1]
+              ? [0]
               : [],
             spacerBeforeBackLabel: Boolean(contrabassApiMenu),
             redraw: () => {
@@ -700,7 +640,7 @@ export function createEnvironmentManager(rootDir) {
       if (action === keepLabel) {
         if (!hasConfig) {
           emptyConfigNotice = isContrabassSection(sectionNames)
-            ? '설정된 환경변수가 없습니다. 검증 환경 설정 또는 테스트 환경 설정을 진행해 주세요.'
+            ? '설정된 환경변수가 없습니다. 검증 환경 설정을 진행해 주세요.'
             : '설정된 환경변수가 없습니다. 새로운 설정 적용을 진행해 주세요.';
           showSelectionMenu = true;
           continue;
@@ -766,6 +706,52 @@ export function createEnvironmentManager(rootDir) {
             );
             await input.question('[Enter] 계속 진행');
             continue;
+          }
+
+          // API로 고른 5개 다음에 자원 이름 접두사(TEST_RESOURCE_PREFIX)를 직접 입력받는다.
+          if (updates !== QUIT && updates !== BACK) {
+            const apiUpdates = updates;
+            const apiChanged = new Set(
+              Object.keys(apiUpdates).filter(
+                name => apiUpdates[name] !== sectionValues[name],
+              ),
+            );
+            const promptUpdates = await promptEnvUpdates(
+              input,
+              Object.fromEntries(
+                contrabassVerificationPromptKeys.map(key => [
+                  key,
+                  sectionValues[key] ?? '',
+                ]),
+              ),
+              `${promptLabel} 검증`,
+              (currentValues, changedKeys) => {
+                redraw?.();
+                displayEnvSection(
+                  contextLabel,
+                  {
+                    ...sectionValues,
+                    ...apiUpdates,
+                    ...currentValues,
+                  },
+                  new Set([
+                    ...apiChanged,
+                    ...changedKeys,
+                  ]),
+                  sectionNames,
+                );
+              },
+              {
+                indexOffset: CONTRABASS_API_STEP_COUNT,
+                total: CONTRABASS_API_STEP_COUNT + contrabassVerificationPromptKeys.length,
+              },
+            );
+            updates = promptUpdates === QUIT || promptUpdates === BACK
+              ? promptUpdates
+              : {
+                ...apiUpdates,
+                ...promptUpdates,
+              };
           }
         } else {
           const verificationValues = Object.fromEntries(
@@ -869,152 +855,10 @@ export function createEnvironmentManager(rootDir) {
           showSelectionMenu = true;
           continue;
         }
-      } else if (
-        action === testEnvConfigLabel
-        && configureFromApi
-        && isContrabassSection(sectionNames)
-      ) {
-        const testAction = await select(
-          input,
-          [
-            testMigrationApiEnvConfigLabel,
-            manualEnvConfigLabel,
-            keepEnvConfigLabel,
-          ],
-          {
-            backLabel: '이전 메뉴로 돌아가기',
-            heading: `▶ ${testEnvConfigLabel}`,
-            redraw: () => {
-              displayEnvState();
-            },
-          },
-        );
-
-        if (
-          testAction === BACK
-          || testAction === keepEnvConfigLabel
-        ) {
-          showSelectionMenu = true;
-          redraw?.();
-          continue;
-        }
-
-        if (testAction === testMigrationApiEnvConfigLabel) {
-          let migrationUpdates;
-          try {
-            const { configureContrabassMigrationFromApi } = await import(
-              contrabassMigrationApiConfigPath
-            );
-            migrationUpdates = await configureContrabassMigrationFromApi(
-              input,
-              {
-                values: {
-                  ...env.values,
-                  ...sectionValues,
-                },
-              },
-              displayEnvState,
-              {
-                stepTotal: contrabassTestEnvApiSettingStepTotal,
-              },
-            );
-          } catch (error) {
-            redraw?.();
-            stdout.write(
-              `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
-            );
-            await input.question('[Enter] 계속 진행');
-            continue;
-          }
-
-          if (
-            migrationUpdates === QUIT
-            || migrationUpdates === BACK
-          ) {
-            updates = migrationUpdates;
-          } else {
-            const valuesAfterMigration = {
-              ...sectionValues,
-              ...migrationUpdates,
-            };
-            const manualUpdates = await promptEnvUpdates(
-              input,
-              Object.fromEntries(
-                contrabassTestEnvPromptKeys.map(key => [
-                  key,
-                  valuesAfterMigration[key] ?? '',
-                ]),
-              ),
-              `${promptLabel} 테스트`,
-              (currentValues, changedKeys) => {
-                redraw?.();
-                displayEnvSection(
-                  contextLabel,
-                  {
-                    ...valuesAfterMigration,
-                    ...currentValues,
-                  },
-                  changedKeys,
-                  sectionNames,
-                );
-              },
-              {
-                indexOffset: CONTRABASS_TEST_MIGRATION_API_STEP_COUNT,
-                total: contrabassTestEnvApiSettingStepTotal,
-              },
-            );
-
-            if (
-              manualUpdates === QUIT
-              || manualUpdates === BACK
-            ) {
-              updates = manualUpdates;
-            } else {
-              updates = {
-                ...migrationUpdates,
-                ...manualUpdates,
-              };
-            }
-          }
-        } else {
-          updates = await promptEnvUpdates(
-            input,
-            Object.fromEntries(
-              contrabassTestEnvKeys.map(key => [
-                key,
-                sectionValues[key] ?? '',
-              ]),
-            ),
-            `${promptLabel} 테스트`,
-            (currentValues, changedKeys) => {
-              redraw?.();
-              displayEnvSection(
-                contextLabel,
-                {
-                  ...sectionValues,
-                  ...currentValues,
-                },
-                changedKeys,
-                sectionNames,
-              );
-            },
-          );
-        }
       } else {
-        const valuesToPrompt = (
-          action === testEnvConfigLabel && configureFromApi
-        )
-          ? Object.fromEntries(
-            contrabassTestEnvKeys.map(key => [
-              key,
-              sectionValues[key] ?? '',
-            ]),
-          )
-          : sectionValues;
-
         updates = await promptEnvUpdates(
           input,
-          valuesToPrompt,
+          sectionValues,
           promptLabel,
           (currentValues, changedKeys) => {
             redraw?.();
@@ -1061,10 +905,7 @@ export function createEnvironmentManager(rootDir) {
 
       if (
         configureFromApi
-        && (
-          action === verificationEnvConfigLabel
-          || action === testEnvConfigLabel
-        )
+        && action === verificationEnvConfigLabel
       ) {
         showSelectionMenu = true;
         continue;

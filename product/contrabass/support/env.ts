@@ -59,10 +59,13 @@ export const TEST_ENV = {
   projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
   imageName: getRequiredEnv('TEST_IMAGE_NAME'),
   volumeTypeName: process.env.TEST_VOLUME_TYPE_NAME?.trim() || undefined,
-  guestUsername: process.env.VM_TEST_USERNAME?.trim() || undefined,
-  guestPassword: process.env.VM_TEST_PW || undefined,
+  // 게스트 VM 웹콘솔 계정은 테스트 이미지 기준 root/cloud1234로 고정한다(런처 설정 없음).
+  guestUsername: 'root',
+  guestPassword: 'cloud1234',
   storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
-  liveBlockMigration: process.env.TEST_LIVE_BLOCK_MIGRATION?.trim().toLowerCase(),
+  // INT-CON-028 Live 블록 마이그레이션. 런처 02_nova > 마이그레이션 관련 설정에서 저장하고, 없으면 공유 스토리지 기준 false.
+  liveBlockMigration: process.env.TEST_LIVE_BLOCK_MIGRATION?.trim().toLowerCase() || 'false',
+  // 06_barbican SSL 인증서 경로. 런처 06_barbican > SSL 관련 설정에서 이번 실행용 또는 .env 저장.
   sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
 };
 
