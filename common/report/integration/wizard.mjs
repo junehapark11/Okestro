@@ -1276,7 +1276,7 @@ async function screenEvidenceChoice(input, redraw) {
     );
 
     opt('y', '증적 이미지 포함');
-    opt('n', '증적 이미지 미포함 (기존과 동일)');
+    opt('n', '증적 이미지 미포함');
     navBackMain();
 
     const choice = (await readChoice(input, '증적 이미지 포함 (y/n) > ')).toLowerCase();
