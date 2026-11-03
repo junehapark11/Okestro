@@ -51,7 +51,7 @@ async function waitForDashboardGaugeValues(page: Page): Promise<void> {
 /**
  * INT-CON-002 CONTRABASS 자원 사용 대시보드 조회.
  * 상단 프로젝트를 "전체 프로젝트"로 바꿔 대시보드(공급자 대시보드) → 가상 자원 개요(전체 가상 CPU/Memory 할당량) 확인 → 캡처.
- * 조회만 하고, 끝나면 상단 프로젝트를 TEST_PROJECT_NAME으로 되돌린다.
+ * 조회만 하고, 끝나면 상단 프로젝트를 PROJECT_NAME으로 되돌린다.
  */
 export async function verifyResourceDashboard(page: Page, testInfo: TestInfo): Promise<void> {
   try {

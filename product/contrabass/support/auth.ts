@@ -130,7 +130,7 @@ function selectProviderByEnvironment(options: ProviderOption[]): number | undefi
   });
   if (selectedIndex === -1) {
     throw new Error(
-      `[Auth] TEST_PROVIDER_NAME=${JSON.stringify(TEST_ENV.providerName)}과 일치하는 CONTRABASS 공급자가 없습니다. 선택 가능: ${options.map(option => option.label).join(', ')}`,
+      `[Auth] PROVIDER_NAME=${JSON.stringify(TEST_ENV.providerName)}과 일치하는 CONTRABASS 공급자가 없습니다. 선택 가능: ${options.map(option => option.label).join(', ')}`,
     );
   }
   return selectedIndex;

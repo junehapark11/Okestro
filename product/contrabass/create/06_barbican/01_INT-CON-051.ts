@@ -53,7 +53,7 @@ export async function prepareSslBackends(page: Page, names: readonly string[], t
 }
 
 export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promise<void> {
-  if (!TEST_ENV.sslCertPath) throw new Error('TEST_SSL_CERT_PATH에 PKCS#12 인증서 파일을 설정하세요.');
+  if (!TEST_ENV.sslCertPath) throw new Error('SSL_CERT_PATH에 PKCS#12 인증서 파일을 설정하세요.');
   if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
     throw new Error('INT-CON-051에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
   }

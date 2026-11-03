@@ -54,19 +54,19 @@ const getRequiredTrimmedEnv = (key: string): string => {
 };
 
 export const TEST_ENV = {
-  providerName: process.env.TEST_PROVIDER_NAME?.trim() || undefined,
-  resourcePrefix: process.env.TEST_RESOURCE_PREFIX || 'QA-',
-  projectName: getRequiredTrimmedEnv('TEST_PROJECT_NAME'),
-  imageName: getRequiredEnv('TEST_IMAGE_NAME'),
-  volumeTypeName: process.env.TEST_VOLUME_TYPE_NAME?.trim() || undefined,
+  providerName: process.env.PROVIDER_NAME?.trim() || undefined,
+  resourcePrefix: process.env.RESOURCE_PREFIX || 'QA-',
+  projectName: getRequiredTrimmedEnv('PROJECT_NAME'),
+  imageName: getRequiredEnv('IMAGE_NAME'),
+  volumeTypeName: process.env.VOLUME_TYPE_NAME?.trim() || undefined,
   // 게스트 VM 웹콘솔 계정은 테스트 이미지 기준 root/cloud1234로 고정한다(런처 설정 없음).
   guestUsername: 'root',
   guestPassword: 'cloud1234',
-  storageBackendName: process.env.TEST_STORAGE_BACKEND_NAME?.trim() || undefined,
+  storageBackendName: process.env.STORAGE_BACKEND_NAME?.trim() || undefined,
   // INT-CON-028 Live 블록 마이그레이션. 런처 02_nova > 마이그레이션 관련 설정에서 저장하고, 없으면 공유 스토리지 기준 false.
-  liveBlockMigration: process.env.TEST_LIVE_BLOCK_MIGRATION?.trim().toLowerCase() || 'false',
+  liveBlockMigration: process.env.LIVE_BLOCK_MIGRATION?.trim().toLowerCase() || 'false',
   // 06_barbican SSL 인증서 경로. 런처 06_barbican > SSL 관련 설정에서 이번 실행용 또는 .env 저장.
-  sslCertPath: process.env.TEST_SSL_CERT_PATH?.trim() || undefined,
+  sslCertPath: process.env.SSL_CERT_PATH?.trim() || undefined,
 };
 
 /** 자원명 생성 헬퍼 (prefix + type + YYMMDDHHMMSS, 실행 시작 시각 고정) */
@@ -332,19 +332,19 @@ export function requireIdsEnv(key: string): string {
 }
 
 /**
- * 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다.
- * 업로드 후 "업로드한 이미지 사용"을 고르면 런처가 TEST_IMAGE_NAME을 업로드 이미지로 바꾼다(launcher/resource-info.mjs).
+ * 테스트 이미지는 .env IMAGE_NAME 하나로 관리한다.
+ * 업로드 후 "업로드한 이미지 사용"을 고르면 런처가 IMAGE_NAME을 업로드 이미지로 바꾼다(launcher/resource-info.mjs).
  */
 export function selectedImageName(): string {
   return TEST_ENV.imageName;
 }
 
-/** 옥타비아 인스턴스가 쓸 이미지(TEST_IMAGE_NAME). */
+/** 옥타비아 인스턴스가 쓸 이미지(IMAGE_NAME). */
 export function requireMetadataImageName(): string {
   const name = selectedImageName().trim();
   if (!name) {
     throw new Error(
-      '인스턴스에 쓸 이미지가 없습니다. 런처 검증 환경 설정에서 TEST_IMAGE_NAME을 설정하세요.',
+      '인스턴스에 쓸 이미지가 없습니다. 런처 검증 환경 설정에서 IMAGE_NAME을 설정하세요.',
     );
   }
   return name;

@@ -53,29 +53,29 @@ function removeIdsValue(path, key) {
   writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 });
 }
 
-/** 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다(support/env.ts selectedImageName). */
+/** 테스트 이미지는 .env IMAGE_NAME 하나로 관리한다(support/env.ts selectedImageName). */
 export function currentContrabassTestImage(envValues) {
-  return envValues.TEST_IMAGE_NAME?.trim() ?? '';
+  return envValues.IMAGE_NAME?.trim() ?? '';
 }
 
-/** .env TEST_IMAGE_NAME을 바꾸고, 같은 런처 세션의 env.values에도 반영한다. */
+/** .env IMAGE_NAME을 바꾸고, 같은 런처 세션의 env.values에도 반영한다. */
 function setTestImage(rootDir, env, imageName) {
-  createEnvironmentManager(rootDir).updateEnv({ TEST_IMAGE_NAME: imageName }, ['contrabass']);
-  if (env) env.values.TEST_IMAGE_NAME = imageName;
+  createEnvironmentManager(rootDir).updateEnv({ IMAGE_NAME: imageName }, ['contrabass']);
+  if (env) env.values.IMAGE_NAME = imageName;
 }
 
 /**
- * 런처 세션의 env.values.TEST_IMAGE_NAME을 .env 파일 값으로 다시 맞춘다.
+ * 런처 세션의 env.values.IMAGE_NAME을 .env 파일 값으로 다시 맞춘다.
  * 업로드 후 이미지 선택(completeRequest)은 run.mjs의 env를 받지 못해, 다음 시나리오 선택 때 여기서 반영한다.
  */
 export function refreshTestImage(rootDir, env) {
-  const saved = createEnvironmentManager(rootDir).loadEnv().values.TEST_IMAGE_NAME;
-  if (saved !== undefined) env.values.TEST_IMAGE_NAME = saved;
+  const saved = createEnvironmentManager(rootDir).loadEnv().values.IMAGE_NAME;
+  if (saved !== undefined) env.values.IMAGE_NAME = saved;
 }
 
 /**
  * 예전 방식(ids.env PW_ACTIVE_IMAGE_NAME으로 업로드 이미지를 고르던 값)이 남아 있으면
- * .env TEST_IMAGE_NAME으로 옮기고 ids.env에서 지운다. 반환: 옮긴 이미지 이름 또는 undefined.
+ * .env IMAGE_NAME으로 옮기고 ids.env에서 지운다. 반환: 옮긴 이미지 이름 또는 undefined.
  */
 export function migrateLegacyActiveImage(rootDir, env) {
   const path = idsPath(rootDir);
@@ -99,14 +99,14 @@ export async function chooseContrabassUploadedImage(
   const uploaded = values.PW_UPLOADED_IMAGE_NAME?.trim();
   if (!uploaded) return;
 
-  const current = createEnvironmentManager(rootDir).loadEnv().values.TEST_IMAGE_NAME?.trim() ?? '';
+  const current = createEnvironmentManager(rootDir).loadEnv().values.IMAGE_NAME?.trim() ?? '';
   showTitle();
   stdout.write('\n▶ 후속 테스트 이미지 선택\n\n');
   stdout.write(`업로드된 이미지: ${uploaded}\n`);
-  stdout.write(`현재 테스트 이미지(TEST_IMAGE_NAME): ${current || '(미설정)'}\n`);
+  stdout.write(`현재 테스트 이미지(IMAGE_NAME): ${current || '(미설정)'}\n`);
   const choice = await select(
     input,
-    ['업로드한 이미지 사용 (TEST_IMAGE_NAME을 업로드 이미지로 변경)', '현재 TEST_IMAGE_NAME 유지'],
+    ['업로드한 이미지 사용 (IMAGE_NAME을 업로드 이미지로 변경)', '현재 IMAGE_NAME 유지'],
     {
       showDivider: true,
       backLabel: '선택하지 않고 이전 메뉴로 돌아가기',
@@ -115,9 +115,9 @@ export async function chooseContrabassUploadedImage(
   if (choice === BACK) return;
   if (choice.startsWith('업로드한 이미지 사용')) {
     setTestImage(rootDir, env, uploaded);
-    stdout.write(`\n.env TEST_IMAGE_NAME을 업로드한 이미지로 바꿨습니다: ${uploaded}\n`);
-  } else if (choice === '현재 TEST_IMAGE_NAME 유지') {
-    stdout.write(`\nTEST_IMAGE_NAME을 그대로 사용합니다: ${current || '(미설정)'}\n`);
+    stdout.write(`\n.env IMAGE_NAME을 업로드한 이미지로 바꿨습니다: ${uploaded}\n`);
+  } else if (choice === '현재 IMAGE_NAME 유지') {
+    stdout.write(`\nIMAGE_NAME을 그대로 사용합니다: ${current || '(미설정)'}\n`);
   }
 }
 

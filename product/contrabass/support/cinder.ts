@@ -155,7 +155,7 @@ export class CinderPage {
       throw new Error(
         `[Cinder 사전조건] 프로젝트 "${projectName}"에서 이미지 "${imageName}"를 확인할 수 없습니다. `
         + (incomplete ? '이미지 목록이 일부만 조회되었습니다. ' : `일치하는 이미지: ${matches.length}개. `)
-        + '검증 환경의 TEST_IMAGE_NAME 또는 선택된 이미지를 확인하세요. '
+        + '검증 환경의 IMAGE_NAME 또는 선택된 이미지를 확인하세요. '
         + '요청한 이미지 대신 다른 이미지를 선택하지 않습니다.',
       );
     }

@@ -48,19 +48,19 @@ export function createEnvironmentManager(rootDir) {
   const apiEnvConfigLabel = 'API 목록에서 설정';
   const manualEnvConfigLabel = '직접 입력';
   const contrabassVerificationEnvKeys = [
-    'TEST_PROVIDER_NAME',
-    'TEST_PROJECT_NAME',
-    'TEST_IMAGE_NAME',
-    'TEST_VOLUME_TYPE_NAME',
-    'TEST_STORAGE_BACKEND_NAME',
-    'TEST_RESOURCE_PREFIX',
+    'PROVIDER_NAME',
+    'PROJECT_NAME',
+    'IMAGE_NAME',
+    'VOLUME_TYPE_NAME',
+    'STORAGE_BACKEND_NAME',
+    'RESOURCE_PREFIX',
   ];
   /*
    * API 목록 선택(공급자~스토리지 5단계) 뒤에 직접 입력으로 받는 검증 환경 값.
    * VM 웹콘솔 계정은 root/cloud1234로 고정했고(support/env.ts),
    * 마이그레이션 설정(028·047)은 시나리오 실행 직전에 런처가 묻는다(launcher/migration-config.mjs).
    */
-  const contrabassVerificationPromptKeys = ['TEST_RESOURCE_PREFIX'];
+  const contrabassVerificationPromptKeys = ['RESOURCE_PREFIX'];
   const CONTRABASS_API_STEP_COUNT = 5;
 
   function isContrabassSection(sectionNames) {
@@ -192,7 +192,7 @@ export function createEnvironmentManager(rootDir) {
         ? color.green
         : color.magenta;
       let displayValue = value;
-      if (key === 'TEST_VOLUME_TYPE_NAME' && value === '') {
+      if (key === 'VOLUME_TYPE_NAME' && value === '') {
         displayValue = '(사전조건에서 생성한 볼륨 타입 사용)';
       }
 
@@ -274,7 +274,7 @@ export function createEnvironmentManager(rootDir) {
       const valueColor = changedKeys.has(key)
         ? color.green
         : color.magenta;
-      const displayValue = key === 'TEST_VOLUME_TYPE_NAME' && value === ''
+      const displayValue = key === 'VOLUME_TYPE_NAME' && value === ''
         ? '(사전조건에서 생성한 볼륨 타입 사용)'
         : value;
 
@@ -670,7 +670,7 @@ export function createEnvironmentManager(rootDir) {
             continue;
           }
 
-          // API로 고른 5개 다음에 자원 이름 접두사(TEST_RESOURCE_PREFIX)를 직접 입력받는다.
+          // API로 고른 5개 다음에 자원 이름 접두사(RESOURCE_PREFIX)를 직접 입력받는다.
           if (updates !== QUIT && updates !== BACK) {
             const apiUpdates = updates;
             const apiChanged = new Set(

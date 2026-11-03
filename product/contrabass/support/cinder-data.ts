@@ -10,7 +10,7 @@ const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;
 
 export function assertValidCinderResourceName(name: string): void {
   if (name.length < 2 || name.length > CINDER_RESOURCE_NAME_MAX_LENGTH) {
-    throw new Error(`[Cinder 자원명 오류] "${name}" (${name.length}자): 이름은 2~${CINDER_RESOURCE_NAME_MAX_LENGTH}자여야 합니다. TEST_RESOURCE_PREFIX를 확인하세요.`);
+    throw new Error(`[Cinder 자원명 오류] "${name}" (${name.length}자): 이름은 2~${CINDER_RESOURCE_NAME_MAX_LENGTH}자여야 합니다. RESOURCE_PREFIX를 확인하세요.`);
   }
 }
 

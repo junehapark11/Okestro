@@ -469,7 +469,7 @@ export async function selectContrabassRequest({
 }) {
   const productPath = resolve(rootDir, 'product', 'contrabass');
   const modules = contrabassModules(productPath);
-  // 테스트 이미지는 .env TEST_IMAGE_NAME 하나로 관리한다. 예전 ids.env 선택값은 옮기고, 파일 값으로 다시 맞춘다.
+  // 테스트 이미지는 .env IMAGE_NAME 하나로 관리한다. 예전 ids.env 선택값은 옮기고, 파일 값으로 다시 맞춘다.
   const migratedImage = migrateLegacyActiveImage(rootDir, env);
   refreshTestImage(rootDir, env);
 
@@ -506,7 +506,7 @@ export async function selectContrabassRequest({
           ` 테스트 이미지: ${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
         );
         if (migratedImage) {
-          stdout.write(`${color.dim}   (ids.env에 남아 있던 업로드 이미지 선택값을 .env TEST_IMAGE_NAME으로 옮겼습니다)${color.reset}\n`);
+          stdout.write(`${color.dim}   (ids.env에 남아 있던 업로드 이미지 선택값을 .env IMAGE_NAME으로 옮겼습니다)${color.reset}\n`);
         }
       },
     });
@@ -522,7 +522,7 @@ export async function selectContrabassRequest({
         showTitle,
         {
           rootDir,
-          projectName: env.values.TEST_PROJECT_NAME,
+          projectName: env.values.PROJECT_NAME,
         },
       );
       if (uploadValues === BACK) continue;
@@ -640,7 +640,7 @@ export async function selectContrabassRequest({
 
     const notices = [
       usesBarbican && hasSpecs(resolve(scenarioPath, '06_barbican'))
-        ? `Barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).TEST_SSL_CERT_PATH?.trim() || '(미설정)'}`
+        ? `Barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).SSL_CERT_PATH?.trim() || '(미설정)'}`
         : '',
       includesLiveMigration(targets)
         ? `INT-CON-028 Live 블록 마이그레이션: ${migration.liveBlock}`
@@ -692,7 +692,7 @@ export async function completeContrabassRequest({
   if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
   if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
   if (passed && request.afterSuccess === 'chooseUploadedImage') {
-    // 여기서 바꾼 TEST_IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
+    // 여기서 바꾼 IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
     await chooseContrabassUploadedImage(input, showTitle, rootDir);
   }
 }

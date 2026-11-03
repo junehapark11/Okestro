@@ -483,7 +483,7 @@ export type NovaInstanceCreateOptions = {
   hostName?: string;
   /** hostName과 함께 고를 가용성 존. 기본값 nova. */
   availabilityZone?: string;
-  /** 생성 폼에서 고를 프로젝트. 없으면 TEST_PROJECT_NAME. (INT-CON-046 쿼터 프로젝트) */
+  /** 생성 폼에서 고를 프로젝트. 없으면 PROJECT_NAME. (INT-CON-046 쿼터 프로젝트) */
   projectName?: string;
   /** 고를 보안 그룹. 없으면 사전조건 보안 그룹(PW_SG_NAME). 'default'면 default만 체크한다. (INT-CON-046) */
   securityGroupName?: string;
@@ -657,7 +657,7 @@ function selectedNovaVolumeTypeName(): string {
     : configuredName;
 }
 
-/** volumeTypeName을 주지 않으면 기존처럼 TEST_VOLUME_TYPE_NAME → preconditions 볼륨 타입 순으로 쓴다. */
+/** volumeTypeName을 주지 않으면 기존처럼 VOLUME_TYPE_NAME → preconditions 볼륨 타입 순으로 쓴다. */
 export async function selectNovaVolumeType(
   page: Page,
   volumeTypeName: string = selectedNovaVolumeTypeName(),

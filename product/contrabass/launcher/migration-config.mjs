@@ -67,7 +67,7 @@ export function includesLiveMigration(targets) {
   ));
 }
 
-const NOVA_MIGRATION_KEYS = ['PW_MIGRATION_TARGET_HOST', 'PW_MIGRATION_BLOCK', 'TEST_LIVE_BLOCK_MIGRATION'];
+const NOVA_MIGRATION_KEYS = ['MIGRATION_TARGET_HOST', 'BLOCK_MIGRATION', 'LIVE_BLOCK_MIGRATION'];
 const NOT_CONFIGURED_LABEL = '(미설정)';
 
 /** .env에 마이그레이션 설정 3개가 모두 있는지 본다. 이동 호스트는 빈 값(자동)도 설정한 것으로 본다. */
@@ -79,9 +79,9 @@ export function isNovaMigrationConfigured(values) {
 export function novaMigrationSummary(values) {
   const show = (key, format) => (values[key] === undefined ? NOT_CONFIGURED_LABEL : format(values[key]));
   return {
-    targetHost: show('PW_MIGRATION_TARGET_HOST', value => value.trim() || MIGRATION_TARGET_AUTO_LABEL),
-    block: show('PW_MIGRATION_BLOCK', value => (value === '1' ? '사용' : '사용 안 함')),
-    liveBlock: show('TEST_LIVE_BLOCK_MIGRATION', value => (value.trim().toLowerCase() === 'true' ? '사용' : '사용 안 함')),
+    targetHost: show('MIGRATION_TARGET_HOST', value => value.trim() || MIGRATION_TARGET_AUTO_LABEL),
+    block: show('BLOCK_MIGRATION', value => (value.trim().toLowerCase() === 'true' ? '사용' : '사용 안 함')),
+    liveBlock: show('LIVE_BLOCK_MIGRATION', value => (value.trim().toLowerCase() === 'true' ? '사용' : '사용 안 함')),
   };
 }
 
@@ -176,9 +176,9 @@ export async function configureNovaMigration(input, showTitle, env, rootDir) {
     }
 
     const updates = {
-      PW_MIGRATION_TARGET_HOST: host === MIGRATION_TARGET_AUTO_LABEL ? '' : host,
-      PW_MIGRATION_BLOCK: block === LOCAL_DISK_MIGRATION_LABEL ? '1' : '0',
-      TEST_LIVE_BLOCK_MIGRATION: liveBlock === LOCAL_DISK_MIGRATION_LABEL ? 'true' : 'false',
+      MIGRATION_TARGET_HOST: host === MIGRATION_TARGET_AUTO_LABEL ? '' : host,
+      BLOCK_MIGRATION: block === LOCAL_DISK_MIGRATION_LABEL ? 'true' : 'false',
+      LIVE_BLOCK_MIGRATION: liveBlock === LOCAL_DISK_MIGRATION_LABEL ? 'true' : 'false',
     };
     showTitle();
     if (saveMode === MIGRATION_SAVE_ENV_LABEL) {

@@ -66,7 +66,7 @@ async function createQuotaProject(page: Page, projectName: string): Promise<void
  * INT-CON-046 [3.0.6] 프로젝트 인스턴스 쿼터(Quota) 임계치 제한 및 확장 확인.
  * API 자동화(cb_create_keystone.sh)와 같은 흐름:
  * 쿼터 전용 프로젝트 생성 → 쿼터 조회 → 인스턴스 쿼터 1로 수정 → 첫 VM 생성(성공) → 두 번째 VM 생성(거절).
- * 메인 테스트 프로젝트(TEST_PROJECT_NAME)는 건드리지 않고, 끝나면 상단 프로젝트를 원래대로 되돌린다.
+ * 메인 테스트 프로젝트(PROJECT_NAME)는 건드리지 않고, 끝나면 상단 프로젝트를 원래대로 되돌린다.
  */
 export async function verifyProjectInstanceQuota(page: Page, testInfo: TestInfo): Promise<void> {
   const projectName = generateResourceName('quota');

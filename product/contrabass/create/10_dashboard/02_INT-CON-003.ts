@@ -55,7 +55,7 @@ async function openGrafanaFromDetailButton(
  * INT-CON-003 대시보드 그라파나 연동 확인.
  * 상단 프로젝트를 "전체 프로젝트"로 바꾸면 대시보드에 "노드별 가상 자원 개요"(호스트 선택 + 상세 보기)가 나온다.
  * "상세 보기"를 누르면 새 탭에 Grafana "Node Resource Monitoring"이 열리고, 그 화면을 캡처한다.
- * 조회만 하고, 끝나면 상단 프로젝트를 TEST_PROJECT_NAME으로 되돌린다.
+ * 조회만 하고, 끝나면 상단 프로젝트를 PROJECT_NAME으로 되돌린다.
  */
 export async function verifyDashboardGrafanaLink(
   page: Page,

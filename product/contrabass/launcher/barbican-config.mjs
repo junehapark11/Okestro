@@ -27,7 +27,7 @@ import {
 } from './migration-config.mjs';
 
 /*
- * 06_barbican SSL 설정(TEST_SSL_CERT_PATH: SSL 인증서 파일 경로).
+ * 06_barbican SSL 설정(SSL_CERT_PATH: SSL 인증서 파일 경로).
  * 시나리오 선택 > 06_barbican > "SSL 관련 설정"에서 입력하고,
  * 이번 실행에만 쓰거나 .env(contrabass 구역)에 저장한다. 02_nova 마이그레이션 설정과 같은 방식.
  */
@@ -69,7 +69,7 @@ export function consumeOneTimeBarbicanSsl() {
 
 /** SSL 인증서 경로가 비어 있지 않으면 설정된 것으로 본다. */
 export function isBarbicanSslConfigured(values) {
-  return Boolean(values.TEST_SSL_CERT_PATH?.trim());
+  return Boolean(values.SSL_CERT_PATH?.trim());
 }
 
 /** 생성 전체, 06_barbican 전체, 06_barbican 개별 실행에 Barbican 시나리오가 포함된다. */
@@ -81,11 +81,11 @@ export function includesBarbican(targets) {
 }
 
 export function printBarbicanSslSettings(values) {
-  const sslPath = effectiveBarbicanSslValues(values).TEST_SSL_CERT_PATH?.trim();
+  const sslPath = effectiveBarbicanSslValues(values).SSL_CERT_PATH?.trim();
   stdout.write(oneTimeSsl
     ? '\n 📌 현재 SSL 설정 (이번 실행에만 사용 - .env에 저장 안 됨)\n'
     : '\n 📌 현재 SSL 설정\n');
-  stdout.write(`   • SSL 인증서 경로(TEST_SSL_CERT_PATH) : ${color.magenta}${sslPath || NOT_CONFIGURED_LABEL}${color.reset}\n`);
+  stdout.write(`   • SSL 인증서 경로(SSL_CERT_PATH) : ${color.magenta}${sslPath || NOT_CONFIGURED_LABEL}${color.reset}\n`);
 }
 
 /**
@@ -105,7 +105,7 @@ export async function configureBarbicanSsl(input, showTitle, env, rootDir) {
     if (step === 1) {
       // product/contrabass/certs 안의 인증서를 고르게 하고, 목록에 없으면 직접 입력한다.
       const certs = listCertFiles(rootDir);
-      const current = effectiveBarbicanSslValues(env.values).TEST_SSL_CERT_PATH?.trim() ?? '';
+      const current = effectiveBarbicanSslValues(env.values).SSL_CERT_PATH?.trim() ?? '';
       const choice = await select(input, [...certs, CERT_MANUAL_LABEL], {
         showDivider: false,
         backLabel: '이전 메뉴로 돌아가기',
@@ -159,7 +159,7 @@ export async function configureBarbicanSsl(input, showTitle, env, rootDir) {
       continue;
     }
 
-    const updates = { TEST_SSL_CERT_PATH: sslPath };
+    const updates = { SSL_CERT_PATH: sslPath };
     showTitle();
     if (saveMode === SAVE_ENV_LABEL) {
       createEnvironmentManager(rootDir).updateEnv(updates, ['contrabass']);

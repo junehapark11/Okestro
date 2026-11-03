@@ -8,7 +8,7 @@ export const ALL_PROJECTS = '전체 프로젝트';
 /**
  * 상단 프로젝트 선택(⇄, .btn-navigator)으로 현재 프로젝트를 바꾼다.
  * 팀원이 TC마다 하던 전환을 없애며 지운 switchProject(7a9de56 이전 utils.ts)를 되살린 것.
- * suitePage를 모든 TC가 함께 쓰므로, 바꾼 TC는 끝날 때 반드시 TEST_PROJECT_NAME으로 되돌려야 한다.
+ * suitePage를 모든 TC가 함께 쓰므로, 바꾼 TC는 끝날 때 반드시 PROJECT_NAME으로 되돌려야 한다.
  * (INT-CON-046 쿼터 프로젝트, INT-CON-003 전체 프로젝트)
  */
 export async function switchContrabassProject(page: Page, projectName: string): Promise<void> {

@@ -39,12 +39,12 @@ const ENV_KEY_LABELS = {
   BACKUP_REPO_URL: '백업 저장소 URL(SeaweedFS or Minio URL)',
   BACKUP_REPO_ID: '백업 아이디',
   BACKUP_REPO_PW: '백업 비밀번호',
-  TEST_PROVIDER_NAME: 'Contrabass 공급자',
-  TEST_PROJECT_NAME: 'Contrabass 프로젝트',
-  TEST_IMAGE_NAME: 'Contrabass 검증 이미지',
-  TEST_VOLUME_TYPE_NAME: 'VM 볼륨 타입',
-  TEST_STORAGE_BACKEND_NAME: 'Contrabass 스토리지',
-  TEST_RESOURCE_PREFIX: 'Contrabass 리소스 생성 접두사',
+  PROVIDER_NAME: 'Contrabass 공급자',
+  PROJECT_NAME: 'Contrabass 프로젝트',
+  IMAGE_NAME: 'Contrabass 검증 이미지',
+  VOLUME_TYPE_NAME: 'VM 볼륨 타입',
+  STORAGE_BACKEND_NAME: 'Contrabass 스토리지',
+  RESOURCE_PREFIX: 'Contrabass 리소스 생성 접두사',
 };
 
 export function envKeyLabel(key) {

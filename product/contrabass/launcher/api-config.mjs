@@ -94,20 +94,20 @@ function buildPendingEnvValues(selections) {
   };
 
   if (selections.provider) {
-    apply('TEST_PROVIDER_NAME', selections.provider.name);
+    apply('PROVIDER_NAME', selections.provider.name);
   }
 
   if (selections.project) {
-    apply('TEST_PROJECT_NAME', selections.project.name);
+    apply('PROJECT_NAME', selections.project.name);
   }
 
   if (selections.image) {
-    apply('TEST_IMAGE_NAME', selections.image.name);
+    apply('IMAGE_NAME', selections.image.name);
   }
 
   if (selections.volumeType) {
     apply(
-      'TEST_VOLUME_TYPE_NAME',
+      'VOLUME_TYPE_NAME',
       selections.volumeType.id === PRECONDITION_VOLUME_TYPE.id
         ? ''
         : selections.volumeType.name,
@@ -116,7 +116,7 @@ function buildPendingEnvValues(selections) {
 
   if (selections.storageProtocol) {
     apply(
-      'TEST_STORAGE_BACKEND_NAME',
+      'STORAGE_BACKEND_NAME',
       selections.storageProtocol.id,
     );
   }
@@ -297,7 +297,7 @@ async function authenticateBootFactory(
 }
 
 /**
- * .env의 공급자(TEST_PROVIDER_NAME, 없으면 유일한 공급자)·프로젝트(TEST_PROJECT_NAME) 기준으로
+ * .env의 공급자(PROVIDER_NAME, 없으면 유일한 공급자)·프로젝트(PROJECT_NAME) 기준으로
  * 사용 가능한 컴퓨트 호스트 이름을 조회한다.
  * INT-CON-047 다중 마이그레이션 이동 호스트 선택에 쓴다.
  */
@@ -379,21 +379,21 @@ async function withContrabassProject(envValues, run) {
       await readBootFactoryAccessToken(page),
     );
     const providers = await client.listProviders();
-    const providerName = envValues.TEST_PROVIDER_NAME?.trim();
+    const providerName = envValues.PROVIDER_NAME?.trim();
     const provider = providerName
       ? providers.find(candidate => candidate.name === providerName)
       : providers.length === 1 ? providers[0] : undefined;
     if (!provider) {
       throw new Error(
-        `[Contrabass API] 조회할 공급자를 정하지 못했습니다. TEST_PROVIDER_NAME=${providerName ?? ''} / 공급자: ${providers.map(candidate => candidate.name).join(', ')}`,
+        `[Contrabass API] 조회할 공급자를 정하지 못했습니다. PROVIDER_NAME=${providerName ?? ''} / 공급자: ${providers.map(candidate => candidate.name).join(', ')}`,
       );
     }
     const projects = await client.listProjects(provider);
-    const projectName = envValues.TEST_PROJECT_NAME?.trim();
+    const projectName = envValues.PROJECT_NAME?.trim();
     const project = projects.find(candidate => candidate.name === projectName);
     if (!project) {
       throw new Error(
-        `[Contrabass API] TEST_PROJECT_NAME=${projectName ?? ''} 프로젝트를 ${provider.name} 공급자에서 찾지 못했습니다.`,
+        `[Contrabass API] PROJECT_NAME=${projectName ?? ''} 프로젝트를 ${provider.name} 공급자에서 찾지 못했습니다.`,
       );
     }
     return await run(client, provider, project);
@@ -438,7 +438,7 @@ export async function configureContrabassFromApi(
       const provider = await selectResource(input, providers, {
         stepIndex: 1,
         stepLabel: '공급자',
-        envKey: 'TEST_PROVIDER_NAME',
+        envKey: 'PROVIDER_NAME',
         displayEnvState,
         selections,
         envValues: env.values,
@@ -453,7 +453,7 @@ export async function configureContrabassFromApi(
         const project = await selectResource(input, projects, {
           stepIndex: 2,
           stepLabel: '프로젝트',
-          envKey: 'TEST_PROJECT_NAME',
+          envKey: 'PROJECT_NAME',
           displayEnvState,
           selections,
           envValues: env.values,
@@ -474,7 +474,7 @@ export async function configureContrabassFromApi(
           const image = await selectResource(input, images, {
             stepIndex: 3,
             stepLabel: '이미지',
-            envKey: 'TEST_IMAGE_NAME',
+            envKey: 'IMAGE_NAME',
             displayEnvState,
             selections,
             envValues: env.values,
@@ -498,7 +498,7 @@ export async function configureContrabassFromApi(
           ];
 
           volumeTypeLoop: while (true) {
-            const configuredVolumeTypeName = env.values.TEST_VOLUME_TYPE_NAME?.trim();
+            const configuredVolumeTypeName = env.values.VOLUME_TYPE_NAME?.trim();
             const configuredVolumeType = !configuredVolumeTypeName
               ? PRECONDITION_VOLUME_TYPE.id
               : isDefaultVolumeType({ name: configuredVolumeTypeName })
@@ -507,7 +507,7 @@ export async function configureContrabassFromApi(
             const volumeType = await selectResource(input, volumeTypes, {
               stepIndex: 4,
               stepLabel: '볼륨 타입',
-              envKey: 'TEST_VOLUME_TYPE_NAME',
+              envKey: 'VOLUME_TYPE_NAME',
               displayEnvState,
               selections,
               envValues: env.values,
@@ -532,7 +532,7 @@ export async function configureContrabassFromApi(
               {
                 stepIndex: 5,
                 stepLabel: '스토리지',
-                envKey: 'TEST_STORAGE_BACKEND_NAME',
+                envKey: 'STORAGE_BACKEND_NAME',
                 displayEnvState,
                 selections,
                 envValues: env.values,
@@ -547,13 +547,13 @@ export async function configureContrabassFromApi(
             }
 
             return {
-              TEST_PROVIDER_NAME: provider.name,
-              TEST_PROJECT_NAME: project.name,
-              TEST_IMAGE_NAME: image.name,
-              TEST_VOLUME_TYPE_NAME: volumeType.id === PRECONDITION_VOLUME_TYPE.id
+              PROVIDER_NAME: provider.name,
+              PROJECT_NAME: project.name,
+              IMAGE_NAME: image.name,
+              VOLUME_TYPE_NAME: volumeType.id === PRECONDITION_VOLUME_TYPE.id
                 ? ''
                 : volumeType.name,
-              TEST_STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
+              STORAGE_BACKEND_NAME: selectedStorageProtocol.id,
             };
           }
         }

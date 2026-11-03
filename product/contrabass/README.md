@@ -4,7 +4,7 @@ Contrabass는 `fixtures.ts`에서 저장된 인증으로 진입하고 프로젝�
 
 ## Cinder 실행
 
-1. `.env`의 접속 정보와 `TEST_PROJECT_NAME`을 설정하고 `npm run test:contrabass:preconditions`를 실행합니다.
+1. `.env`의 접속 정보와 `PROJECT_NAME`을 설정하고 `npm run test:contrabass:preconditions`를 실행합니다.
 2. `npm test` → `contrabass` → `이미지 업로드`로 `INT-CON-004`를 실행합니다. 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다.
 3. `npm test` → `contrabass` → `생성` → `03_cinder`, 또는 아래 생성 명령을 실행합니다.
 4. 삭제는 `03_cinder`를 먼저 실행한 뒤 `01_preconditions`를 실행합니다. Cinder 생성과 삭제를 동시에 실행하지 않습니다.
@@ -24,14 +24,14 @@ npm run test:contrabass:cinder:delete
 
 | 자원 | 사전조건 TC | ids.env 키 |
 | --- | --- | --- |
-| 프로젝트 | INT-CON-001 | `.env`의 `TEST_PROJECT_NAME` |
+| 프로젝트 | INT-CON-001 | `.env`의 `PROJECT_NAME` |
 | 볼륨 그룹 | INT-CON-037 | `PW_VOLUME_GROUP_NAME` |
 | 업로드한 이미지 | INT-CON-004 | `PW_UPLOADED_IMAGE_NAME` |
 | 인스턴스 유형 | INT-CON-005 | `PW_FLAVOR_NAME` |
 | DHCP 네트워크 | INT-CON-006 | `PW_DHCP_NETWORK_NAME` |
 | 확장 TC의 STATIC 네트워크·서브넷·포트 | INT-CON-006 | `PW_STATIC_NETWORK_NAME`, `PW_STATIC_SUBNET_NAME`, `PW_STATIC_PORT_NAME` |
 
-이미지를 사용하는 Cinder TC는 업로드한 이미지를 필수로 사용합니다. `TEST_IMAGE_NAME`이나 `PW_ACTIVE_IMAGE_NAME`으로 대체하지 않습니다. 키페어를 사용하는 SSH 검증은 원본 Cinder 범위에 없어 추가하지 않았습니다.
+이미지를 사용하는 Cinder TC는 업로드한 이미지를 필수로 사용합니다. `IMAGE_NAME`이나 `PW_ACTIVE_IMAGE_NAME`으로 대체하지 않습니다. 키페어를 사용하는 SSH 검증은 원본 Cinder 범위에 없어 추가하지 않았습니다.
 
 041·039·017·059는 자원 생성 전에 선택한 프로젝트의 이미지 API 응답에서 업로드 이미지의 존재 여부와 ACTIVE 상태를 확인합니다. `ids.env`에 이름만 남고 실제 이미지가 삭제되었다면 검색 시간 초과 대신 사전조건 오류로 중단합니다. 이 경우 `INT-CON-004`로 이미지를 다시 업로드해 기록을 갱신한 뒤 실행합니다.
 
@@ -68,14 +68,14 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 | `02_nova/15_INT-CON-019` | DHCP VM 웹 콘솔을 열어 게스트 login/셸 프롬프트가 뜨면 성공, 캡처(로그인·명령 실행 안 함) | 자원 생성 없음 |
 | `02_nova/13_INT-CON-025` (026 포함) | 한 시나리오에서 025 → 026 실행: 025는 main.sh CPU 부하 후 대시보드 「프로젝트 가상 CPU 할당량」 상승 확인, 026은 같은 부하로 인스턴스 모니터링 탭 CPU 상승 → 소프트 리부트 → 감소 확인(결과서·캡처는 TC별) | DHCP VM (웹콘솔 계정 root/cloud1234 고정) |
 | `07_keystone/01_INT-CON-046` | 쿼터 전용 프로젝트 생성 → 쿼터 조회 → 인스턴스 쿼터 1로 수정 → (상단 프로젝트 전환) 첫 VM 생성 → 두 번째 VM 생성 거절 확인 → 원래 프로젝트 복귀 | 보안 그룹 default, 삭제는 `delete/07_keystone/01_DELETE_KEYSTONE`(INT-CON-057: 쿼터 VM → 전체 프로젝트로 전환 후 프로젝트) |
-| `02_nova/14_INT-CON-047` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 런처 02_nova > 마이그레이션 관련 설정(`PW_MIGRATION_TARGET_HOST`, `PW_MIGRATION_BLOCK`) |
+| `02_nova/14_INT-CON-047` | 같은 호스트에 VM 2대 생성 → 다중 마이그레이션 → 마이그레이션 이력 확인 | 런처 02_nova > 마이그레이션 관련 설정(`MIGRATION_TARGET_HOST`, `BLOCK_MIGRATION`) |
 | `05_octavia/05_INT-CON-064` | 임계치 로드밸런서에 PROMETHEUS 리스너 추가 → 모니터링 수치 확인 | 036의 로드밸런서 사용, 리스너는 057 삭제 시 함께 삭제 |
 | `08_management/06_INT-CON-048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
 | `08_management/07_INT-CON-049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
 | `08_management/08_INT-CON-061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
 | `09_masakari/01_INT-CON-054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
-| `10_dashboard/01_INT-CON-002` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드(공급자) 가상 자원 개요·전체 가상 CPU/Memory 할당량 값이 뜬 뒤 캡처(상단·하단) | 조회 전용, 끝나면 TEST_PROJECT_NAME으로 복귀 |
-| `10_dashboard/02_INT-CON-003` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드 「노드별 가상 자원 개요」 상세 보기 → 새 탭 Grafana Node Resource Monitoring 캡처 | 조회 전용, 끝나면 TEST_PROJECT_NAME으로 복귀 |
+| `10_dashboard/01_INT-CON-002` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드(공급자) 가상 자원 개요·전체 가상 CPU/Memory 할당량 값이 뜬 뒤 캡처(상단·하단) | 조회 전용, 끝나면 PROJECT_NAME으로 복귀 |
+| `10_dashboard/02_INT-CON-003` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드 「노드별 가상 자원 개요」 상세 보기 → 새 탭 Grafana Node Resource Monitoring 캡처 | 조회 전용, 끝나면 PROJECT_NAME으로 복귀 |
 
 `08_management`는 호스트에 영향을 주는 시나리오가 있어 생성 전체 실행에서 제외되며, 런처에서 하나씩 골라 실행합니다.
 
@@ -88,18 +88,18 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
 - `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
-- `support/nova-instance.ts` `createNovaInstance`의 `projectName`·`securityGroupName` 옵션: 생성 폼에서 고를 프로젝트·보안 그룹을 바꿉니다(없으면 TEST_PROJECT_NAME·사전조건 보안 그룹). `securityGroupName: 'default'`면 default 보안 그룹만 체크합니다. `expectFailure`는 쿼터 초과 문구(쿼터/quota)도 실패로 인식합니다(INT-CON-046).
+- `support/nova-instance.ts` `createNovaInstance`의 `projectName`·`securityGroupName` 옵션: 생성 폼에서 고를 프로젝트·보안 그룹을 바꿉니다(없으면 PROJECT_NAME·사전조건 보안 그룹). `securityGroupName: 'default'`면 default 보안 그룹만 체크합니다. `expectFailure`는 쿼터 초과 문구(쿼터/quota)도 실패로 인식합니다(INT-CON-046).
 - `support/nova-instance.ts` `waitForInstanceHostChange`: 마이그레이션 중 행에 ERROR/실패 표시가 잠깐 보여도 바로 실패하지 않고 로그만 남기고 기다립니다. 제한 시간 안에 ACTIVE·RUNNING + 호스트 변경이면 성공, 아니면 마지막 행 내용을 붙여 실패합니다(INT-CON-028·047).
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: Octavia 백엔드 VM 웹콘솔에서 `main.sh` 메뉴를 입력합니다(`utils.ts`의 `openInstanceWebConsole`과 별개).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
-- `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `TEST_PROVIDER_NAME`·`TEST_PROJECT_NAME` 기준으로 API 조회를 실행합니다.
+- `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `PROVIDER_NAME`·`PROJECT_NAME` 기준으로 API 조회를 실행합니다.
 - `support/console.ts` 콘솔 입력 재시도(`typeVisibleConsoleText`): 입력 글자가 화면에 안 보이면 Alt를 눌렀다 떼고 Ctrl+G를 보낸 뒤 다시 입력합니다(실행 중 Alt+Tab 등으로 VM에 Alt가 눌린 채 남아 `^[p^[i…`로 입력되는 문제 대응). 글자 비교는 OCR 공백·한 글자 오인식(`upt ine`)을 허용합니다.
 - `ui/table.ts` `openRowAction`: 행 작업(…) 버튼 후보에서 이름 칸 같은 링크형 버튼(`between-cell-value`, `ant-btn-link`)을 빼고, 재시도 전에 목록 화면을 벗어나 있으면 되돌아온 뒤 다시 엽니다(메뉴가 늦게 떠서 이름을 눌러 상세로 넘어가던 문제, 023·025).
-- `support/project.ts` `switchContrabassProject`: 상단 프로젝트 선택(⇄)으로 현재 프로젝트를 바꿉니다(`ALL_PROJECTS`=전체 프로젝트). suitePage를 공유하므로 쓴 TC는 끝에 TEST_PROJECT_NAME으로 되돌립니다(003, 046).
+- `support/project.ts` `switchContrabassProject`: 상단 프로젝트 선택(⇄)으로 현재 프로젝트를 바꿉니다(`ALL_PROJECTS`=전체 프로젝트). suitePage를 공유하므로 쓴 TC는 끝에 PROJECT_NAME으로 되돌립니다(003, 046).
 - `ocr/eng.traineddata`: 웹콘솔 로그인·명령 결과 확인용 OCR(tesseract.js) 영어 언어 파일(4.0.0_best_int). 저장소에 포함해 폐쇄망·배포본에서도 내려받지 않고 `utils.ts`의 `CONSOLE_OCR_LANG`으로 읽습니다.
 - `create/02_nova/nova-ui.ts` `createNovaInstanceSteps`: 인스턴스 생성을 run-log 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행하고 name·project·flavor·network 등을 기록합니다(동작 순서는 `createNovaInstance`와 같음).
-- 테스트 이미지는 .env `TEST_IMAGE_NAME` 하나로 관리(`support/env.ts` selectedImageName). 이미지 업로드 후 「업로드한 이미지 사용」을 고르면 런처가 TEST_IMAGE_NAME을 업로드 이미지로 바꿈(`launcher/resource-info.mjs`). ids.env `PW_ACTIVE_IMAGE_NAME`은 더 이상 쓰지 않고, 남아 있으면 런처가 시작할 때 TEST_IMAGE_NAME으로 옮김. 시나리오 선택 화면에 현재 테스트 이미지 표시.
+- 테스트 이미지는 .env `IMAGE_NAME` 하나로 관리(`support/env.ts` selectedImageName). 이미지 업로드 후 「업로드한 이미지 사용」을 고르면 런처가 IMAGE_NAME을 업로드 이미지로 바꿈(`launcher/resource-info.mjs`). ids.env `PW_ACTIVE_IMAGE_NAME`은 더 이상 쓰지 않고, 남아 있으면 런처가 시작할 때 IMAGE_NAME으로 옮김. 시나리오 선택 화면에 현재 테스트 이미지 표시.
 - 런처 화면의 모듈 이름은 앞 숫자를 빼고 표시(`launcher/config.mjs` contrabassModuleLabel, 02_nova → Nova, 첫 글자 대문자). 폴더 이름·실행 대상은 그대로.
 - 런처 메뉴: CONTRABASS 메뉴(생성/삭제/관리) 화면을 없애고 바로 시나리오(모듈) 선택 → 생성/삭제 선택 순서로 바꿈. 개별 실행은 [s] → 모듈 → 생성/삭제 → 시나리오. 저장된 리소스 정보 보기 [r]·이미지 업로드 [u]는 시나리오 선택 화면으로 옮김. 시나리오가 없는 모듈(06_barbican 등)도 목록에 나오고, 고르면 "시나리오가 없습니다" 안내 후 돌아감.
-- 런처 환경 설정: 「테스트 환경 설정」 메뉴를 없애고 「검증 환경 설정」만 남김. `TEST_RESOURCE_PREFIX`는 검증 환경(API 5단계 뒤 6번째 입력)으로 이동. VM 웹콘솔 계정은 `support/env.ts`에서 root/cloud1234 고정. 마이그레이션 설정은 시나리오 선택 > 02_nova > 「마이그레이션 관련 설정」(`launcher/migration-config.mjs`)에서 고름. 마지막 단계에서 「이번 실행에만 사용」(런처 메모리에만 두고 028·047이 들어간 다음 실행 1회 후 비움) 또는 「.env에 저장해 계속 사용」 선택: 047 이동 호스트(`PW_MIGRATION_TARGET_HOST`)·블록(`PW_MIGRATION_BLOCK`), 028 Live 블록(`TEST_LIVE_BLOCK_MIGRATION`). 02_nova 생성/삭제 화면과 실행 안내에 현재 값이 표시됨. 3개 중 하나라도 .env에 없으면 02_nova 생성·전체 생성을 고를 때 먼저 설정하라는 안내 후 막음(삭제·다른 모듈은 그대로). SSL 인증서 경로(`TEST_SSL_CERT_PATH`)는 시나리오 선택 > 06_barbican > 「SSL 관련 설정」(`launcher/barbican-config.mjs`)에서 `product/contrabass/certs/` 폴더(하위 폴더 포함, pem·crt·cer·cert·der·key·p12·pfx)의 인증서를 목록에서 고르거나 직접 입력하고(저장소 기준 상대 경로로 저장) 같은 방식(이번 실행에만 / .env 저장)으로 선택. 미설정이면 06_barbican 생성(바비칸 생성 시나리오가 생기면 전체 생성도)을 막음. 모듈별 설정은 `launcher/index.mjs` MODULE_SETTINGS에 등록.
+- 런처 환경 설정: 「테스트 환경 설정」 메뉴를 없애고 「검증 환경 설정」만 남김. `RESOURCE_PREFIX`는 검증 환경(API 5단계 뒤 6번째 입력)으로 이동. VM 웹콘솔 계정은 `support/env.ts`에서 root/cloud1234 고정. 마이그레이션 설정은 시나리오 선택 > 02_nova > 「마이그레이션 관련 설정」(`launcher/migration-config.mjs`)에서 고름. 마지막 단계에서 「이번 실행에만 사용」(런처 메모리에만 두고 028·047이 들어간 다음 실행 1회 후 비움) 또는 「.env에 저장해 계속 사용」 선택: 047 이동 호스트(`MIGRATION_TARGET_HOST`)·블록(`BLOCK_MIGRATION`), 028 Live 블록(`LIVE_BLOCK_MIGRATION`). 02_nova 생성/삭제 화면과 실행 안내에 현재 값이 표시됨. 3개 중 하나라도 .env에 없으면 02_nova 생성·전체 생성을 고를 때 먼저 설정하라는 안내 후 막음(삭제·다른 모듈은 그대로). SSL 인증서 경로(`SSL_CERT_PATH`)는 시나리오 선택 > 06_barbican > 「SSL 관련 설정」(`launcher/barbican-config.mjs`)에서 `product/contrabass/certs/` 폴더(하위 폴더 포함, pem·crt·cer·cert·der·key·p12·pfx)의 인증서를 목록에서 고르거나 직접 입력하고(저장소 기준 상대 경로로 저장) 같은 방식(이번 실행에만 / .env 저장)으로 선택. 미설정이면 06_barbican 생성(바비칸 생성 시나리오가 생기면 전체 생성도)을 막음. 모듈별 설정은 `launcher/index.mjs` MODULE_SETTINGS에 등록.
 - `create/05_octavia` 035·036·03·04·064, `delete/05_octavia` 057: Nova처럼 run-log 단계(`step`)·상세(`detail`)·자원(`resource`)을 기록합니다(동작 순서는 기존과 같음).
