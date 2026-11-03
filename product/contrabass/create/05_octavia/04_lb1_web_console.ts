@@ -11,11 +11,20 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForGuestConsoleText } from '../../support/console';
 import {
   openOctaviaWebConsole,
   readLoadBalancerVip,
   waitLoadBalancerReady,
 } from './octavia-ui';
+
+// 두 응답 문구가 한 화면에 모두 있어야 한다. OCR이 W를 H로 읽거나(Helcome) 공백을 넣는 경우가 있어
+// nginx 기본 페이지는 본문 문구(nginx web server, using nginx)로도 인정한다.
+const ROUND_ROBIN_RESPONSES = new RegExp(
+  '^(?=[\\s\\S]*Round\\s*robin\\s*LB\\s*test)'
+  + '(?=[\\s\\S]*(?:[WH]e[l1I]come\\s*to\\s*nginx|nginx\\s*web\\s*server|using\\s*nginx))',
+  'i',
+);
 
 export async function openLb1InstanceWebConsole(
   page: Page,
@@ -60,5 +69,12 @@ export async function openLb1InstanceWebConsole(
     ]);
     detail({ console: `main.sh → ${vip}` });
     await captureStep(consolePage, testInfo, 'INT-CON-035-lb1-web-console');
+    // 백엔드 두 대가 서로 다른 페이지를 응답한다. 두 응답이 화면에 모두 보이면 분산된 것으로 본다.
+    await waitForGuestConsoleText(consolePage, ROUND_ROBIN_RESPONSES, {
+      timeoutMs: 30_000,
+      message: 'VIP curl 결과에 "Round robin LB test"와 "Welcome to nginx" 응답이 모두 보이지 않습니다(분산 안 됨).',
+      evidenceLabel: 'octavia-round-robin-unconfirmed',
+    });
+    detail({ result: 'Round robin LB test·Welcome to nginx 응답 모두 확인' });
   });
 }

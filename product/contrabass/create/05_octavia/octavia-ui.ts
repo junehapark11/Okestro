@@ -8,10 +8,11 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../../common/utils/actions';
+import { loginGuestConsole, waitForGuestConsoleText } from '../../support/console';
 import { TEST_ENV } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
-import { findTableRow, waitForTableStatus } from '../../ui/table';
+import { findTableRow, openRowAction, waitForTableStatus } from '../../ui/table';
 import { clickListCreate, pageCreateSurface, selectByLabel, submitCreateForm } from '../../ui/form';
 
 export const LB_LIST_CANDIDATES = [
@@ -705,27 +706,36 @@ function requireGuestCredentials(): { username: string; password: string } {
   return { username, password };
 }
 
+// main.sh 메뉴 화면 표시(support/console.ts guestConsoleNeedsShellRecovery와 같은 기준).
+const OCTAVIA_MAIN_MENU = /select\s*:|golden image test scripts|press enter for menu/i;
+
 async function connectNoVncAndLogin(
   page: Page,
   afterMain: ConsoleMenuStep[] = SCALE_CONSOLE_STEPS,
 ): Promise<Page> {
   const { username, password } = requireGuestCredentials();
   const vnc = await resolveVncPage(page);
-  await clickNoVncConnectIfNeeded(vnc);
 
+  // noVNC 화면이 늦게 뜨면 "연결" 버튼이 나중에 나타난다. 화면이 보일 때까지 연결 버튼을 다시 확인한다.
   const canvas = vnc.locator('#noVNC_container canvas, canvas.noVNC_canvas, canvas').first();
-  await expect(canvas, 'noVNC 화면').toBeVisible({ timeout: 30_000 });
+  const connectDeadline = Date.now() + 90_000;
+  while (!await canvas.isVisible().catch(() => false) && Date.now() < connectDeadline) {
+    await clickNoVncConnectIfNeeded(vnc);
+    await canvas.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
+  }
+  await expect(canvas, 'noVNC 화면').toBeVisible({ timeout: 5_000 });
   await canvas.click({ position: { x: 40, y: 40 } });
   await vnc.waitForTimeout(800);
 
-  await vnc.keyboard.type(username, { delay: 120 });
-  await vnc.keyboard.press('Enter');
-  await vnc.waitForTimeout(1_500);
-  await vnc.keyboard.type(password, { delay: 120 });
-  await vnc.keyboard.press('Enter');
-  await vnc.waitForTimeout(2_000);
+  // 로그인·main.sh 메뉴 진입은 OCR로 화면을 확인한다. 메뉴 번호 입력은 기존처럼 정해진 순서대로 보낸다.
+  await loginGuestConsole(vnc, username, password, { waitForPrompts: true, promptTimeoutMs: 120_000 });
   await vnc.keyboard.type('./main.sh', { delay: 80 });
   await vnc.keyboard.press('Enter');
+  await waitForGuestConsoleText(vnc, OCTAVIA_MAIN_MENU, {
+    timeoutMs: 30_000,
+    message: 'main.sh 메뉴 화면을 확인하지 못했습니다.',
+    evidenceLabel: 'octavia-main-menu-unconfirmed',
+  });
 
   for (const step of afterMain) {
     await vnc.waitForTimeout(step.waitMs ?? 1_000);
@@ -756,7 +766,7 @@ export async function openOctaviaWebConsole(
   afterMain: ConsoleMenuStep[] = SCALE_CONSOLE_STEPS,
 ): Promise<Page> {
   await openInstanceList(page, expectedProject);
-  const row = await findTableRow(page, instanceName);
+  let row = await findTableRow(page, instanceName);
 
   const rowConsole = row.getByRole('button', { name: /웹\s*콘솔|콘솔|Console/ }).first()
     .or(row.locator('[title*="콘솔"], [aria-label*="콘솔"], [title*="Console"]').first());
@@ -766,18 +776,15 @@ export async function openOctaviaWebConsole(
     return connectNoVncAndLogin(consolePage, afterMain);
   }
 
-  const more = row.locator(
-    'button.ant-dropdown-trigger, .ant-dropdown-trigger, button[aria-label*="more"], .anticon-more',
-  ).last();
-  if (await isVisibleSoon(more, 800)) {
-    await more.click();
-    const menuConsole = page.getByRole('menuitem', { name: /웹\s*콘솔|콘솔|Console/ }).first();
-    if (await isVisibleSoon(menuConsole, 2_000)) {
-      await menuConsole.click();
-      const consolePage = await confirmOpenWebConsole(page);
-      return connectNoVncAndLogin(consolePage, afterMain);
-    }
+  // 행 작업(…) 메뉴의 "웹 콘솔". 작업 버튼이 늦게 그려져도 공용 openRowAction이 재시도한다.
+  const openedByMenu = await openRowAction(page, row, /웹\s*콘솔|콘솔|Console/)
+    .then(() => true, () => false);
+  if (openedByMenu) {
+    const consolePage = await confirmOpenWebConsole(page);
+    return connectNoVncAndLogin(consolePage, afterMain);
   }
+  await openInstanceList(page, expectedProject);
+  row = await findTableRow(page, instanceName);
 
   const nameLink = row.locator('a').filter({ hasText: instanceName }).first();
   if (await isVisibleSoon(nameLink, 1_500)) {
