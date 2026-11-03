@@ -600,8 +600,8 @@ async function authenticate(page, {
   emailCode,
 }) {
   const missing = [
-    !username && 'USERNAME',
-    !password && 'PASSWORD',
+    !username && CONSOLE_ENV_KEYS.loginId,
+    !password && CONSOLE_ENV_KEYS.loginPassword,
   ].filter(Boolean);
 
   if (missing.length > 0) {

@@ -26,6 +26,96 @@ export const line = {
   thin: `${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}`,
 };
 
+/** 런처 목록·입력 안내에만 쓰는 표시 이름 (.env 키는 그대로) */
+const ENV_KEY_LABELS = {
+  BASE_URL: '포털 URL',
+  USERNAME: '아이디',
+  PASSWORD: '비밀번호',
+  BF_EMAIL_CODE: '이메일 인증 코드',
+  CLUSTER_NAME: 'Viola 클러스터',
+  NAMESPACE: 'Viola 수행할 네임스페이스',
+  HARBOR_URL: 'Viola Harbor URL',
+  WORKER_NODE_NAME: 'Viola 리소스가 동작할 워커 노드',
+  BACKUP_REPO_URL: '백업 저장소 URL(SeaweedFS or Minio URL)',
+  BACKUP_REPO_ID: '백업 아이디',
+  BACKUP_REPO_PW: '백업 비밀번호',
+  TEST_PROVIDER_NAME: 'Contrabass 공급자',
+  TEST_PROJECT_NAME: 'Contrabass 프로젝트',
+  TEST_IMAGE_NAME: 'Contrabass 검증 이미지',
+  TEST_VOLUME_TYPE_NAME: 'VM 볼륨 타입',
+  TEST_STORAGE_BACKEND_NAME: 'Contrabass 스토리지',
+  TEST_RESOURCE_PREFIX: 'Contrabass 리소스 생성 접두사',
+};
+
+export function envKeyLabel(key) {
+  return ENV_KEY_LABELS[key] ?? key;
+}
+
+const WIDE_CHAR =
+  /[\u1100-\u115F\u2329\u232A\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+
+/** 환경변수 목록 한 줄 들여쓰기(공통·Viola·Contrabass 동일) */
+export const ENV_VAR_LINE_PREFIX = '  • ';
+
+function charDisplayWidth(ch) {
+  return WIDE_CHAR.test(ch) ? 2 : 1;
+}
+
+export function displayTextWidth(text) {
+  let width = 0;
+
+  for (const ch of String(text ?? '')) {
+    width += charDisplayWidth(ch);
+  }
+
+  return width;
+}
+
+/** 터미널 표시 너비(한글 2칸) */
+export function envKeyDisplayWidth(key) {
+  return displayTextWidth(envKeyLabel(key));
+}
+
+export function maxEnvKeyLabelWidth(keys, minWidth = 8) {
+  if (keys.length === 0) {
+    return minWidth;
+  }
+
+  return Math.max(
+    minWidth,
+    ...keys.map(key => envKeyDisplayWidth(key)),
+  );
+}
+
+export function padDisplayEnd(text, targetWidth) {
+  let padded = String(text ?? '');
+
+  while (displayTextWidth(padded) < targetWidth) {
+    padded += ' ';
+  }
+
+  return padded;
+}
+
+export function padEnvKeyLabel(key, targetWidth) {
+  return padDisplayEnd(envKeyLabel(key), targetWidth);
+}
+
+/** `:` 열이 터미널 표시 너비 기준으로 맞춰진 환경변수 한 줄 */
+export function formatEnvVarLine(
+  key,
+  value,
+  labelColumnWidth,
+  valueColor = '',
+) {
+  const label = padEnvKeyLabel(key, labelColumnWidth);
+  const coloredValue = valueColor
+    ? `${valueColor}${value}${color.reset}`
+    : value;
+
+  return `${ENV_VAR_LINE_PREFIX}${label} : ${coloredValue}\n`;
+}
+
 const HEADER_LABEL_WIDTH = 16;
 
 function versionLabel(version) {
@@ -240,14 +330,35 @@ export function printEnvPromptItem({
   value,
   showHint = true,
 }) {
+  const label = envKeyLabel(key);
+
   stdout.write(
-    `\n📄 ${color.cyan}[${index}/${total}] ${key}${color.reset}\n`,
+    `\n📄 ${color.cyan}[${index}/${total}] ${label}${color.reset}\n`,
   );
 
   stdout.write('\n');
   stdout.write(
-    `현재 ${key}: ${color.magenta}${value}${color.reset}\n`,
+    `현재 ${label}: ${color.magenta}${value}${color.reset}\n`,
   );
+
+  if (key === 'BASE_URL') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}테스트할 BootFactory 콘솔 주소를 입력하세요.
+      \n     예: https://306tst.console.bf.okestro.cloud/${color.reset}\n`,
+    );
+  }
+
+  if (key === 'USERNAME') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}콘솔 로그인에 사용할 아이디를 입력하세요.${color.reset}\n`,
+    );
+  }
+
+  if (key === 'PASSWORD') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}콘솔 로그인에 사용할 비밀번호를 입력하세요.${color.reset}\n`,
+    );
+  }
 
   if (key === 'BF_EMAIL_CODE') {
     stdout.write(
@@ -271,9 +382,10 @@ export function printEnvPromptItem({
 }
 
 export function envPromptQuestion(key, example) {
+  const label = envKeyLabel(key);
   const hint = example
     ? `${color.dim}(ex: ${example} )${color.reset}`
     : '';
 
-  return `\n   ✏️ 새로운 ${color.cyan}${key}${color.reset} 입력${hint} > `;
+  return `\n   ✏️ ${color.cyan}${label}${color.reset} 입력${hint} > `;
 }

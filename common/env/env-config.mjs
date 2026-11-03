@@ -22,6 +22,8 @@ import {
 import {
   color,
   envPromptQuestion,
+  formatEnvVarLine,
+  maxEnvKeyLabelWidth,
   printEnvPromptGuide,
   printEnvPromptItem,
 } from '../utils/ui.mjs';
@@ -41,9 +43,8 @@ export function createEnvironmentManager(rootDir) {
     'PIPELINE_LOCAL_TOOL_SRC',
   ]);
   const harborImageSuffix = '/library/nginx-golden:v1.2';
+  const applyNewConfigLabel = '새로운 설정 적용';
   const keepEnvConfigLabel = '기존 설정 유지';
-  const continueTestConfigLabel = '현재 설정으로 테스트 계속';
-  const verificationEnvConfigLabel = '검증 환경 설정';
   const apiEnvConfigLabel = 'API 목록에서 설정';
   const manualEnvConfigLabel = '직접 입력';
   const contrabassVerificationEnvKeys = [
@@ -61,12 +62,6 @@ export function createEnvironmentManager(rootDir) {
    */
   const contrabassVerificationPromptKeys = ['TEST_RESOURCE_PREFIX'];
   const CONTRABASS_API_STEP_COUNT = 5;
-  const contrabassEnvGroups = [
-    {
-      label: '🔐검증 환경',
-      keys: contrabassVerificationEnvKeys,
-    },
-  ];
 
   function isContrabassSection(sectionNames) {
     return sectionNames.some(
@@ -189,34 +184,21 @@ export function createEnvironmentManager(rootDir) {
     values,
     changedKeys = new Set(),
   ) {
-    const keyWidth = Math.max(
-      ...contrabassEnvGroups
-        .flatMap(group => group.keys)
-        .map(key => key.length),
-      8,
-    );
+    const keyWidth = maxEnvKeyLabelWidth(contrabassVerificationEnvKeys);
 
-    for (const [groupIndex, group] of contrabassEnvGroups.entries()) {
-      if (groupIndex > 0) {
-        stdout.write('\n');
+    for (const key of contrabassVerificationEnvKeys) {
+      const value = values[key] ?? '';
+      const valueColor = changedKeys.has(key)
+        ? color.green
+        : color.magenta;
+      let displayValue = value;
+      if (key === 'TEST_VOLUME_TYPE_NAME' && value === '') {
+        displayValue = '(사전조건에서 생성한 볼륨 타입 사용)';
       }
 
-      stdout.write(` ${group.label}\n`);
-
-      for (const key of group.keys) {
-        const value = values[key] ?? '';
-        const valueColor = changedKeys.has(key)
-          ? color.green
-          : color.magenta;
-        let displayValue = value;
-        if (key === 'TEST_VOLUME_TYPE_NAME' && value === '') {
-          displayValue = '(사전조건에서 생성한 볼륨 타입 사용)';
-        }
-
-        stdout.write(
-          `   • ${key.padEnd(keyWidth)} : ${valueColor}${displayValue}${color.reset}\n`,
-        );
-      }
+      stdout.write(
+        formatEnvVarLine(key, displayValue, keyWidth, valueColor),
+      );
     }
   }
 
@@ -280,9 +262,8 @@ export function createEnvironmentManager(rootDir) {
       return;
     }
 
-    const keyWidth = Math.max(
-      ...entries.map(([key]) => key.length),
-      8,
+    const keyWidth = maxEnvKeyLabelWidth(
+      entries.map(([key]) => key),
     );
 
     for (const [key, value] of entries) {
@@ -298,7 +279,7 @@ export function createEnvironmentManager(rootDir) {
         : value;
 
       stdout.write(
-        `  • ${key.padEnd(keyWidth)} : ${valueColor}${displayValue}${color.reset}\n`,
+        formatEnvVarLine(key, displayValue, keyWidth, valueColor),
       );
     }
   }
@@ -571,18 +552,10 @@ export function createEnvironmentManager(rootDir) {
 
       const contrabassApiMenu = Boolean(configureFromApi)
         && isContrabassSection(sectionNames);
-      const keepLabel = contrabassApiMenu
-        ? continueTestConfigLabel
-        : keepEnvConfigLabel;
-      const actions = contrabassApiMenu
-        ? [
-          verificationEnvConfigLabel,
-          keepLabel,
-        ]
-        : [
-          '새로운 설정 적용',
-          keepLabel,
-        ];
+      const actions = [
+        applyNewConfigLabel,
+        keepEnvConfigLabel,
+      ];
       const templateDefaults = getTemplateDefaults(sectionNames);
       const hasConfig = hasConfiguredValues(
         sectionValues,
@@ -601,10 +574,6 @@ export function createEnvironmentManager(rootDir) {
           actions,
           {
             ...selectOptions,
-            spacerAfterIndexes: contrabassApiMenu
-              ? [0]
-              : [],
-            spacerBeforeBackLabel: Boolean(contrabassApiMenu),
             redraw: () => {
               redraw?.();
               displayEnvSection(
@@ -634,14 +603,12 @@ export function createEnvironmentManager(rootDir) {
           new Set(),
           sectionNames,
         );
-        action = '새로운 설정 적용';
+        action = applyNewConfigLabel;
       }
 
-      if (action === keepLabel) {
+      if (action === keepEnvConfigLabel) {
         if (!hasConfig) {
-          emptyConfigNotice = isContrabassSection(sectionNames)
-            ? '설정된 환경변수가 없습니다. 검증 환경 설정을 진행해 주세요.'
-            : '설정된 환경변수가 없습니다. 새로운 설정 적용을 진행해 주세요.';
+          emptyConfigNotice = '설정된 환경변수가 없습니다. 새로운 설정 적용을 진행해 주세요.';
           showSelectionMenu = true;
           continue;
         }
@@ -666,27 +633,22 @@ export function createEnvironmentManager(rootDir) {
       };
 
       let updates;
-      if (action === verificationEnvConfigLabel) {
+      if (contrabassApiMenu && action === applyNewConfigLabel) {
         const verificationAction = await select(
           input,
           [
             apiEnvConfigLabel,
             manualEnvConfigLabel,
-            keepEnvConfigLabel,
           ],
           {
             backLabel: '이전 메뉴로 돌아가기',
-            heading: `▶ ${verificationEnvConfigLabel}`,
             redraw: () => {
               displayEnvState();
             },
           },
         );
 
-        if (
-          verificationAction === BACK
-          || verificationAction === keepEnvConfigLabel
-        ) {
+        if (verificationAction === BACK) {
           showSelectionMenu = true;
           redraw?.();
           continue;
@@ -780,7 +742,7 @@ export function createEnvironmentManager(rootDir) {
         }
       } else if (
         isViolaSection(sectionNames)
-        && action === '새로운 설정 적용'
+        && action === applyNewConfigLabel
         && configureFromApi
       ) {
         const backupValues = Object.fromEntries(
@@ -903,10 +865,7 @@ export function createEnvironmentManager(rootDir) {
       }
       await sleep(3000);
 
-      if (
-        configureFromApi
-        && action === verificationEnvConfigLabel
-      ) {
+      if (contrabassApiMenu && action === applyNewConfigLabel) {
         showSelectionMenu = true;
         continue;
       }
