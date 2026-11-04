@@ -541,6 +541,7 @@ export async function selectContrabassRequest({
         successMessage: '이미지 업로드 성공',
         failureMessage: '이미지 업로드 실패',
         afterSuccess: 'chooseUploadedImage',
+        skipExecutionNetworkPrompt: true,
       };
     }
 
@@ -687,13 +688,22 @@ export async function completeContrabassRequest({
   input,
   showTitle,
   rootDir,
+  env,
 }) {
   // "이번 실행에만 사용" 마이그레이션 설정은 실제로 실행한 뒤(성공·실패 무관) 비운다.
   if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
   if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
   if (passed && request.afterSuccess === 'chooseUploadedImage') {
     // 여기서 바꾼 IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
-    await chooseContrabassUploadedImage(input, showTitle, rootDir);
+    const imageChoice = await chooseContrabassUploadedImage(
+      input,
+      showTitle,
+      rootDir,
+      env,
+    );
+    if (imageChoice === BACK) {
+      return { skipWaitForEnter: true };
+    }
   }
 }
 

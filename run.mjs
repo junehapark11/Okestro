@@ -314,21 +314,26 @@ try {
               stdout.write(`\n${request.notice}\n`);
             }
 
-            const executionNetwork = await promptExecutionNetwork(
-              input,
-              {
-                envValue: request.values?.[EXECUTION_NETWORK_ENV]
-                  ?? env.values[EXECUTION_NETWORK_ENV]
-                  ?? executionNetworkFromEnv(),
-              },
-            );
+            const executionNetworkEnvValue = request.values?.[EXECUTION_NETWORK_ENV]
+              ?? env.values[EXECUTION_NETWORK_ENV]
+              ?? executionNetworkFromEnv();
+            let executionNetwork;
 
-            if (executionNetwork === BACK) {
-              continue;
-            }
+            if (request.skipExecutionNetworkPrompt) {
+              executionNetwork = executionNetworkEnvValue;
+            } else {
+              executionNetwork = await promptExecutionNetwork(
+                input,
+                { envValue: executionNetworkEnvValue },
+              );
 
-            if (executionNetwork === QUIT) {
-              quit(input);
+              if (executionNetwork === BACK) {
+                continue;
+              }
+
+              if (executionNetwork === QUIT) {
+                quit(input);
+              }
             }
 
             const runBatchStartedAt = Date.now();
@@ -401,15 +406,18 @@ try {
             }
 
             input = createInput();
-            await productLauncher.completeRequest({
+            const completion = await productLauncher.completeRequest({
               request,
               passed,
               input,
               showTitle,
               rootDir,
+              env,
             });
             input.close();
-            await waitForEnter();
+            if (!completion?.skipWaitForEnter) {
+              await waitForEnter();
+            }
             input = createInput();
           }
           continue;

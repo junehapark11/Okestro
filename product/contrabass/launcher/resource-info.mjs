@@ -94,10 +94,10 @@ export async function chooseContrabassUploadedImage(
   env,
 ) {
   const path = idsPath(rootDir);
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) return undefined;
   const values = dotenv.parse(readFileSync(path, 'utf8'));
   const uploaded = values.PW_UPLOADED_IMAGE_NAME?.trim();
-  if (!uploaded) return;
+  if (!uploaded) return undefined;
 
   const current = createEnvironmentManager(rootDir).loadEnv().values.IMAGE_NAME?.trim() ?? '';
   showTitle();
@@ -112,13 +112,14 @@ export async function chooseContrabassUploadedImage(
       backLabel: '선택하지 않고 이전 메뉴로 돌아가기',
     },
   );
-  if (choice === BACK) return;
+  if (choice === BACK) return BACK;
   if (choice.startsWith('업로드한 이미지 사용')) {
     setTestImage(rootDir, env, uploaded);
     stdout.write(`\n.env IMAGE_NAME을 업로드한 이미지로 바꿨습니다: ${uploaded}\n`);
   } else if (choice === '현재 IMAGE_NAME 유지') {
     stdout.write(`\nIMAGE_NAME을 그대로 사용합니다: ${current || '(미설정)'}\n`);
   }
+  return undefined;
 }
 
 export async function showContrabassResourceInfo(

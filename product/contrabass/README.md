@@ -5,7 +5,7 @@ Contrabass는 `fixtures.ts`에서 저장된 인증으로 진입하고 프로젝�
 ## Cinder 실행
 
 1. `.env`의 접속 정보와 `PROJECT_NAME`을 설정하고 `npm run test:contrabass:preconditions`를 실행합니다.
-2. `npm test` → `contrabass` → `이미지 업로드`로 `INT-CON-004`를 실행합니다. 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다.
+2. `npm test` → `contrabass` → `이미지 업로드`로 `INT-CON-004`를 실행합니다(수행망 선택 없음). 일반 preconditions 명령은 이미지 업로드를 제외합니다. 업로드한 이미지가 ACTIVE여야 합니다. 업로드만 실행하면 `report/run/contrabass/create/01_preconditions/INT-CON-004.xlsx`만 갱신되고, `01_preconditions-미지정-*.xlsx` 병합본은 만들지 않습니다. 이후 수행망을 지정해 preconditions를 돌리면 병합 리포트(`01_preconditions-{수행망}-{RUN_STAMP}.xlsx`) 맨 앞에 해당 업로드 결과가 포함됩니다.
 3. `npm test` → `contrabass` → `생성` → `03_cinder`, 또는 아래 생성 명령을 실행합니다.
 4. 삭제는 `03_cinder`를 먼저 실행한 뒤 `01_preconditions`를 실행합니다. Cinder 생성과 삭제를 동시에 실행하지 않습니다.
 

@@ -80,17 +80,47 @@ function screenshotOutputPath(
 
 const pendingScenarioVideos: Promise<void>[] = [];
 const queuedSharedVideos = new WeakSet<Video>();
+const persistedScenarioVideos = new WeakSet<Video>();
+
+function isDisposedVideoError(
+  error: unknown,
+): boolean {
+  return error instanceof Error
+    && /disposed more than once/i.test(error.message);
+}
+
+/*
+ * context.close() 뒤 saveAs만으로도 녹화본은 확정된다.
+ * delete()는 temp 파일 정리용인데, close 시 artifact가 이미 dispose되면 실패한다.
+ */
+async function deleteScenarioVideoIfNeeded(
+  video: Video,
+) {
+  try {
+    await video.delete();
+  } catch (error) {
+    if (isDisposedVideoError(error)) {
+      return;
+    }
+    throw error;
+  }
+}
 
 async function persistScenarioVideoFile(
   video: Video,
   videoPath: string,
 ) {
+  if (persistedScenarioVideos.has(video)) {
+    return;
+  }
+  persistedScenarioVideos.add(video);
+
   await mkdir(dirname(videoPath), {
     recursive: true,
   });
   await video.saveAs(videoPath);
-  await video.delete();
   writeSavedArtifact('영상', 'video', videoPath);
+  await deleteScenarioVideoIfNeeded(video);
 }
 
 async function persistScenarioVideo(

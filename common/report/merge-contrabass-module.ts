@@ -1,4 +1,5 @@
 import {
+  existsSync,
   readdirSync,
   statSync,
   unlinkSync,
@@ -32,6 +33,132 @@ type RunXlsxFile = {
   filePath: string;
   mtimeMs: number;
 };
+
+const CONTRABASS_PRECONDITIONS_MODULE = '01_preconditions';
+const CONTRABASS_IMAGE_UPLOAD_REPORT_FILE = 'INT-CON-004.xlsx';
+const CONTRABASS_IMAGE_UPLOAD_TC_IDS = new Set([
+  'INT-CON-004',
+  'INT-CON-010',
+]);
+
+function isPreconditionsCreateModule(
+  moduleReportDir: string,
+  flow: ContrabassFlow,
+) {
+  return flow === 'create'
+    && basename(moduleReportDir) === CONTRABASS_PRECONDITIONS_MODULE;
+}
+
+function canonicalImageUploadReportPath(
+  moduleReportDir: string,
+) {
+  return join(
+    moduleReportDir,
+    CONTRABASS_IMAGE_UPLOAD_REPORT_FILE,
+  );
+}
+
+function isImageUploadTcId(
+  tcId: string,
+) {
+  const normalized = tcId.trim().toUpperCase();
+
+  return [...CONTRABASS_IMAGE_UPLOAD_TC_IDS].some(
+    id => normalized.startsWith(id),
+  );
+}
+
+function runIncludesImageUpload(
+  xlsxFiles: RunXlsxFile[],
+) {
+  return xlsxFiles.some(
+    ({ tcId }) => isImageUploadTcId(tcId),
+  );
+}
+
+function isImageUploadOnlyRun(
+  xlsxFiles: RunXlsxFile[],
+) {
+  return xlsxFiles.length > 0
+    && xlsxFiles.every(
+      ({ tcId }) => isImageUploadTcId(tcId),
+    );
+}
+
+function cleanupRunDirStepXlsx(
+  runDir: string,
+  xlsxFiles: RunXlsxFile[],
+) {
+  for (const { filePath } of xlsxFiles) {
+    try {
+      unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const file of readdirSync(runDir)) {
+    if (
+      isLegacyContrabassModuleMergeFileName(file)
+      || isTcStepsXlsxInRunDir(file)
+    ) {
+      try {
+        unlinkSync(join(runDir, file));
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function persistCanonicalImageUploadReport(
+  moduleReportDir: string,
+  sourcePath: string,
+) {
+  const rows = await readStepsXlsx(sourcePath);
+
+  if (rows.length === 0) {
+    return;
+  }
+
+  await writeStepsXlsx(
+    canonicalImageUploadReportPath(moduleReportDir),
+    rows,
+  );
+}
+
+async function loadCanonicalImageUploadRows(
+  moduleReportDir: string,
+): Promise<StepResultRow[]> {
+  const path = canonicalImageUploadReportPath(moduleReportDir);
+
+  if (!existsSync(path)) {
+    return [];
+  }
+
+  try {
+    return await readStepsXlsx(path);
+  } catch {
+    return [];
+  }
+}
+
+function orderPreconditionsWithImageUploadFirst(
+  rows: StepResultRow[],
+): StepResultRow[] {
+  const uploadRows: StepResultRow[] = [];
+  const rest: StepResultRow[] = [];
+
+  for (const row of rows) {
+    if (isImageUploadTcId(row.tcId)) {
+      uploadRows.push(row);
+    } else {
+      rest.push(row);
+    }
+  }
+
+  return [...uploadRows, ...rest];
+}
 
 function executionNetworkFromEnv(): string {
   return process.env.PW_EXECUTION_NETWORK?.trim() ?? '';
@@ -308,7 +435,39 @@ async function mergeContrabassModuleReportsForFlow({
       );
     }
 
+    const preconditionsCreate = isPreconditionsCreateModule(
+      moduleReportDir,
+      flow,
+    );
+    const includesImageUpload = runIncludesImageUpload(xlsxFiles);
+
     if (xlsxFiles.length === 0) {
+      continue;
+    }
+
+    if (preconditionsCreate && includesImageUpload) {
+      for (const file of xlsxFiles) {
+        if (!isImageUploadTcId(file.tcId)) {
+          continue;
+        }
+
+        await persistCanonicalImageUploadReport(
+          moduleReportDir,
+          file.filePath,
+        );
+      }
+    }
+
+    const runDir = dirname(xlsxFiles[0].filePath);
+
+    if (
+      preconditionsCreate
+      && isImageUploadOnlyRun(xlsxFiles)
+    ) {
+      cleanupRunDirStepXlsx(runDir, xlsxFiles);
+      console.log(
+        `\n이미지 업로드 리포트 저장: ${canonicalImageUploadReportPath(moduleReportDir)}\n`,
+      );
       continue;
     }
 
@@ -319,7 +478,15 @@ async function mergeContrabassModuleReportsForFlow({
       allRows.push(...rows);
     }
 
-    const runDir = dirname(xlsxFiles[0].filePath);
+    if (
+      preconditionsCreate
+      && !includesImageUpload
+    ) {
+      allRows.push(
+        ...await loadCanonicalImageUploadRows(moduleReportDir),
+      );
+    }
+
     const scenarioName = basename(moduleReportDir);
     const moduleName = basename(moduleReportDir);
     const productModulePath = resolve(
@@ -335,7 +502,7 @@ async function mergeContrabassModuleReportsForFlow({
       specFiles = [];
     }
 
-    const mergedRows = specFiles.length > 0
+    let mergedRows = specFiles.length > 0
       ? buildContrabassModuleReportRows(specFiles, allRows)
       : allRows;
 
@@ -346,9 +513,13 @@ async function mergeContrabassModuleReportsForFlow({
     const stamp = runStampFromReportFolder(
       basename(runDir),
     );
-    const rowsToWrite = flow === 'delete'
+    let rowsToWrite = flow === 'delete'
       ? rowsWithFailIfAnyFailed(mergedRows)
       : mergedRows;
+
+    if (preconditionsCreate) {
+      rowsToWrite = orderPreconditionsWithImageUploadFirst(rowsToWrite);
+    }
     const outputPath = join(
       moduleReportDir,
       mergedScenarioReportFileName(
@@ -361,26 +532,7 @@ async function mergeContrabassModuleReportsForFlow({
     await writeStepsXlsx(outputPath, rowsToWrite);
     mergedPaths.push(outputPath);
 
-    for (const { filePath } of xlsxFiles) {
-      try {
-        unlinkSync(filePath);
-      } catch {
-        // ignore
-      }
-    }
-
-    for (const file of readdirSync(runDir)) {
-      if (
-        isLegacyContrabassModuleMergeFileName(file)
-        || isTcStepsXlsxInRunDir(file)
-      ) {
-        try {
-          unlinkSync(join(runDir, file));
-        } catch {
-          // ignore
-        }
-      }
-    }
+    cleanupRunDirStepXlsx(runDir, xlsxFiles);
 
     console.log(
       `\n병합 리포트 저장: ${outputPath}\n`,
