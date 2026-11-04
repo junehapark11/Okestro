@@ -3,6 +3,11 @@ import type {
   Page,
 } from 'playwright-core';
 
+import {
+  normalizePortalBaseUrl,
+  resolvePortalApiUrl,
+} from '../../../common/env/env-config.mjs';
+
 const PAGE_SIZE = 2_000;
 
 type JsonRecord = Record<string, unknown>;
@@ -392,9 +397,15 @@ function encodeHeaderValue(value: string): string {
 export class ContrabassResourceClient {
   readonly #requestContext: APIRequestContext;
 
+  readonly #portalBaseUrl: string;
+
   readonly #baseHeaders: Record<string, string>;
 
-  constructor(requestContext: APIRequestContext, accessToken: string) {
+  constructor(
+    requestContext: APIRequestContext,
+    accessToken: string,
+    portalBaseUrl: string,
+  ) {
     if (!requestContext) {
       throw new Error('[Contrabass API] API 요청 컨텍스트가 없습니다.');
     }
@@ -403,6 +414,7 @@ export class ContrabassResourceClient {
     }
 
     this.#requestContext = requestContext;
+    this.#portalBaseUrl = normalizePortalBaseUrl(portalBaseUrl);
     this.#baseHeaders = {
       Accept: 'application/json, text/plain, */*',
       'Content-Type': 'application/json',
@@ -431,7 +443,8 @@ export class ContrabassResourceClient {
       timeout?: number;
     } = {},
   ): Promise<unknown> {
-    const response = await this.#requestContext[method === 'GET' ? 'get' : 'put'](path, {
+    const url = resolvePortalApiUrl(this.#portalBaseUrl, path);
+    const response = await this.#requestContext[method === 'GET' ? 'get' : 'put'](url, {
       headers: {
         ...this.#baseHeaders,
         ...headers,

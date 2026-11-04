@@ -28,6 +28,27 @@ import {
   printEnvPromptItem,
 } from '../utils/ui.mjs';
 
+/** BootFactory 포털 BASE_URL 정규화 (끝 `/` 유무 통일). */
+export function normalizePortalBaseUrl(value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+
+  const url = new URL(trimmed);
+  const pathname = url.pathname.replace(/\/+$/, '');
+
+  return `${url.origin}${pathname}`;
+}
+
+/** Contrabass·Viola API 호출용 절대 URL. */
+export function resolvePortalApiUrl(baseUrl, path) {
+  const base = normalizePortalBaseUrl(baseUrl);
+  const apiPath = path.startsWith('/') ? path : `/${path}`;
+
+  return new URL(apiPath, `${base}/`).href;
+}
+
 export function createEnvironmentManager(rootDir) {
   const playwrightConfigPath = resolve(rootDir, 'playwright.config.ts');
   const envPath = resolve(dirname(playwrightConfigPath), '.env');
@@ -520,6 +541,20 @@ export function createEnvironmentManager(rootDir) {
           `   예: http://10.255.57.72:9001 or http://10.255.12.231:8888/\n\n`,
         );
         await input.question('[Enter] 계속 진행');
+        continue;
+      }
+
+      if (key === 'BASE_URL' && String(nextValue).trim() !== '') {
+        try {
+          updates[key] = normalizePortalBaseUrl(nextValue);
+        } catch {
+          stdout.write(
+            `\n${color.red}❌ BASE_URL은 http:// 또는 https://로 시작하는 포털 주소여야 합니다.${color.reset}\n\n`,
+          );
+          await input.question('[Enter] 계속 진행');
+          continue;
+        }
+        index += 1;
         continue;
       }
 

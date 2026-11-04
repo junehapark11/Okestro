@@ -22,6 +22,10 @@ import {
   LOGIN_UI_TIMEOUT,
   prepareLoginScreen,
 } from '../../../../common/login/login-page.mjs';
+import {
+  normalizePortalBaseUrl,
+  resolvePortalApiUrl,
+} from '../../../../common/env/env-config.mjs';
 
 const LOGIN_TIMEOUT = LOGIN_UI_TIMEOUT;
 const LOGIN_PREPARE_ATTEMPTS = 3;
@@ -243,9 +247,12 @@ class ViolaResourceClient {
 
   #token;
 
-  constructor(request, token) {
+  #portalBaseUrl;
+
+  constructor(request, token, portalBaseUrl) {
     this.#request = request;
     this.#token = token;
+    this.#portalBaseUrl = normalizePortalBaseUrl(portalBaseUrl);
   }
 
   #headers(headers, json) {
@@ -262,14 +269,15 @@ class ViolaResourceClient {
     data,
     allowFailure = false,
   } = {}) {
+    const url = resolvePortalApiUrl(this.#portalBaseUrl, path);
     const requestOptions = {
       headers: this.#headers(headers, data !== undefined),
       timeout: API_TIMEOUT,
       ...(data === undefined ? {} : { data }),
     };
     const response = method === 'POST'
-      ? await this.#request.post(path, requestOptions)
-      : await this.#request.get(path, requestOptions);
+      ? await this.#request.post(url, requestOptions)
+      : await this.#request.get(url, requestOptions);
     const body = await response.text();
     let payload;
 
@@ -1049,8 +1057,9 @@ export async function configureViolaFromApi(
     stdout.write(`\n${line.thin}\n`);
     stdout.write('\n 🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
 
+    const portalBaseUrl = normalizePortalBaseUrl(env.values.BASE_URL);
     const context = await browser.newContext({
-      baseURL: env.values.BASE_URL,
+      baseURL: portalBaseUrl,
       ignoreHTTPSErrors: true,
       locale: 'ko-KR',
     });
@@ -1067,7 +1076,11 @@ export async function configureViolaFromApi(
       );
     }
 
-    const client = new ViolaResourceClient(context.request, token);
+    const client = new ViolaResourceClient(
+      context.request,
+      token,
+      portalBaseUrl,
+    );
     const current = env.values;
     let selectedClusterName = current.CLUSTER_NAME;
 
@@ -1344,8 +1357,9 @@ export async function fetchStorageClasses(values) {
   try {
     stdout.write('\nStorageClass 목록을 조회합니다...\n');
 
+    const portalBaseUrl = normalizePortalBaseUrl(values.BASE_URL);
     const context = await browser.newContext({
-      baseURL: values.BASE_URL,
+      baseURL: portalBaseUrl,
       ignoreHTTPSErrors: true,
       locale: 'ko-KR',
     });
@@ -1363,7 +1377,11 @@ export async function fetchStorageClasses(values) {
       );
     }
 
-    const client = new ViolaResourceClient(context.request, token);
+    const client = new ViolaResourceClient(
+      context.request,
+      token,
+      portalBaseUrl,
+    );
     const clusters = await client.listClusters();
     const cluster = clusters.find(item => item.name === clusterName);
 

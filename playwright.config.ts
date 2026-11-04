@@ -1,7 +1,13 @@
 import 'dotenv/config';
 import { defineConfig } from '@playwright/test';
 
+import { normalizePortalBaseUrl } from './common/env/env-config.mjs';
 import { ensureRunStamp } from './common/report/paths';
+
+const portalBaseUrl = normalizePortalBaseUrl(process.env.BASE_URL ?? '');
+if (portalBaseUrl) {
+  process.env.BASE_URL = portalBaseUrl;
+}
 
 ensureRunStamp();
 
@@ -69,7 +75,7 @@ export default defineConfig({
   ],
 
   use: {
-    baseURL: process.env.BASE_URL,
+    baseURL: portalBaseUrl || process.env.BASE_URL,
     ignoreHTTPSErrors: true,
     storageState: './.playwright/auth/user.json',
 

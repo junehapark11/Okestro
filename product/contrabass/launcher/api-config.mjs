@@ -27,6 +27,9 @@ import {
   LOGIN_UI_TIMEOUT,
   prepareLoginScreen,
 } from '../../../common/login/login-page.mjs';
+import {
+  normalizePortalBaseUrl,
+} from '../../../common/env/env-config.mjs';
 
 const BOOTFACTORY_LOGIN_TIMEOUT = LOGIN_UI_TIMEOUT;
 const LOGIN_PREPARE_ATTEMPTS = 3;
@@ -361,10 +364,11 @@ export async function listContrabassMasakariSegments(envValues) {
 
 /** BootFactory 로그인 후 .env의 공급자·프로젝트를 찾아 API 조회 함수를 실행한다. */
 async function withContrabassProject(envValues, run) {
+  const portalBaseUrl = normalizePortalBaseUrl(envValues.BASE_URL);
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({
-      baseURL: envValues.BASE_URL,
+      baseURL: portalBaseUrl,
       ignoreHTTPSErrors: true,
       locale: 'ko-KR',
     });
@@ -377,6 +381,7 @@ async function withContrabassProject(envValues, run) {
     const client = new ContrabassResourceClient(
       context.request,
       await readBootFactoryAccessToken(page),
+      portalBaseUrl,
     );
     const providers = await client.listProviders();
     const providerName = envValues.PROVIDER_NAME?.trim();
@@ -415,8 +420,9 @@ export async function configureContrabassFromApi(
     stdout.write(`\n${line.thin}\n`);
     stdout.write('\n 🔑 BootFactory 로그인 및 API 세션을 준비합니다...\n');
 
+    const portalBaseUrl = normalizePortalBaseUrl(env.values.BASE_URL);
     const context = await browser.newContext({
-      baseURL: env.values.BASE_URL,
+      baseURL: portalBaseUrl,
       ignoreHTTPSErrors: true,
       locale: 'ko-KR',
     });
@@ -430,6 +436,7 @@ export async function configureContrabassFromApi(
     const resourceClient = new ContrabassResourceClient(
       context.request,
       accessToken,
+      portalBaseUrl,
     );
     const providers = await resourceClient.listProviders();
 

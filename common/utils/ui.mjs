@@ -37,8 +37,8 @@ const ENV_KEY_LABELS = {
   HARBOR_URL: 'Viola Harbor URL',
   WORKER_NODE_NAME: 'Viola 리소스가 동작할 워커 노드',
   BACKUP_REPO_URL: '백업 저장소 URL(SeaweedFS or Minio URL)',
-  BACKUP_REPO_ID: '백업 아이디',
-  BACKUP_REPO_PW: '백업 비밀번호',
+  BACKUP_REPO_ID: '백업 저장소 아이디',
+  BACKUP_REPO_PW: '백업 저장소 비밀번호',
   PROVIDER_NAME: 'Contrabass 공급자',
   PROJECT_NAME: 'Contrabass 프로젝트',
   IMAGE_NAME: 'Contrabass 검증 이미지',
@@ -344,7 +344,7 @@ export function printEnvPromptItem({
   if (key === 'BASE_URL') {
     stdout.write(
       `\n   ℹ️ ${color.dim}테스트할 BootFactory 콘솔 주소를 입력하세요.
-      \n     예: https://306tst.console.bf.okestro.cloud/${color.reset}\n`,
+      \n     예: https://306tst.console.bf.okestro.cloud or https://306tst.console.bf.okestro.cloud/${color.reset}\n`,
     );
   }
 
