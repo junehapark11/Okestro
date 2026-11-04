@@ -51,21 +51,14 @@ export async function captureOptimalPlacement(page: Page, testInfo: TestInfo): P
   await queryButton.click();
 
   /*
-   * 조회 중에는 화면 전체 로딩 표시 없이 버튼만 로딩 상태(ant-btn-loading)가 되고,
-   * "제안 선택" 영역이 사라졌다가 조회가 끝나면 다시 나타난다.
+   * 조회 버튼은 누른 뒤 사라지는 것이 정상이므로 완료 판단에 쓰지 않는다.
+   * 이전 결과가 있으면 "제안 선택"이 사라졌다가 조회가 끝나면 다시 나타나고, 첫 조회면 결과와 함께 나타난다.
    * 제안이 없으면 기준 시각은 "yyyy.mm.dd hh:mm:ss 기준" 자리표시 그대로이므로, 완료 판단에는 쓰지 않고 로그로만 남긴다.
    */
   const startedAt = Date.now();
-  // 클릭 직후에는 아직 로딩 상태가 아니고 "제안 선택"도 조회 전부터 있으므로, 로딩 시작을 먼저 확인한다.
-  const loadingStarted = await expect(queryButton).toHaveClass(/ant-btn-loading/, { timeout: 10_000 })
-    .then(() => true).catch(() => false);
-  if (!loadingStarted) {
-    console.log('[INT-CON-049] 최적 배치 조회 버튼 로딩 상태를 보지 못했습니다(이미 끝났을 수 있음). 결과를 확인합니다.');
-  }
-  await expect(queryButton, '최적 배치 조회 버튼 로딩이 끝나야 합니다.')
-    .not.toHaveClass(/ant-btn-loading/, { timeout: 5 * 60_000 });
   const proposalTitle = page.getByText(/^\s*제안 선택/).first();
-  await expect(proposalTitle, '"제안 선택" 영역이 다시 나타나야 합니다.').toBeVisible({ timeout: 60_000 });
+  await proposalTitle.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => undefined);
+  await expect(proposalTitle, '"제안 선택" 영역이 나타나야 합니다.').toBeVisible({ timeout: 5 * 60_000 });
   await waitForContrabassListReady(page);
 
   const basisTime = page.getByText(/\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}(:\d{2})?\s*기준/).first();

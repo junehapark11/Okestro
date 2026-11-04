@@ -86,6 +86,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `delete/03_cinder/01_DELETE_CINDER.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 한 시나리오에서 삭제합니다.
 - `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.
 - `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
+- `ui/screen.ts` `withCloudViewHandlerSuspended`: 넘긴 동작이 도는 동안만 위 자동 닫기를 끄고, 끝나면(실패해도) 다시 켭니다. Cloud View 패널 자체를 확인하는 TC용(INT-CON-062).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
 - `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
 - `support/nova-instance.ts` `createNovaInstance`의 `projectName`·`securityGroupName` 옵션: 생성 폼에서 고를 프로젝트·보안 그룹을 바꿉니다(없으면 PROJECT_NAME·사전조건 보안 그룹). `securityGroupName: 'default'`면 default 보안 그룹만 체크합니다. `expectFailure`는 쿼터 초과 문구(쿼터/quota)도 실패로 인식합니다(INT-CON-046).

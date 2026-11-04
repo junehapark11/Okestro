@@ -22,6 +22,7 @@ import {
   openInstanceWebConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
+import { withCloudViewHandlerSuspended } from '../../ui/screen';
 
 const STRESS_WAIT_MS = (THRESHOLD_ALARM_SETTINGS.durationMinutes + 1) * 60_000;
 const STRESS_TIMEOUT_SEC = (THRESHOLD_ALARM_SETTINGS.durationMinutes + 1) * 60;
@@ -73,15 +74,19 @@ export async function createThresholdAlarmAndWatchCloudView(
   }
 
   await page.waitForTimeout(STRESS_WAIT_MS);
-  await management.ensureCloudViewPanel();
-  await captureStep(page, testInfo, 'INT-CON-062-04-CloudView');
-
-  const alarmCenterPage = await management.openAlarmCenterFromCloudView(context);
+  // 자동 닫기가 켜져 있으면 패널을 연 직후 첫 확인에서 닫혀 버리므로, 패널을 쓰는 동안만 끈다.
+  const alarmCenterPage = await withCloudViewHandlerSuspended(page, async () => {
+    await management.ensureCloudViewPanel();
+    await captureStep(page, testInfo, 'INT-CON-062-04-CloudView');
+    return management.openAlarmCenterFromCloudView(context);
+  });
   try {
-    await management.closeCloudViewPanel(alarmCenterPage);
-    if (alarmCenterPage !== page) {
-      await management.closeCloudViewPanel(page);
-    }
+    await withCloudViewHandlerSuspended(page, async () => {
+      await management.closeCloudViewPanel(alarmCenterPage);
+      if (alarmCenterPage !== page) {
+        await management.closeCloudViewPanel(page);
+      }
+    });
     await management.searchAlarmCenterByPolicy(alarmCenterPage, alarm.name);
     await captureStep(alarmCenterPage, testInfo, 'INT-CON-062-05-알림센터');
   } finally {

@@ -204,14 +204,15 @@ async function dismissCloudView(page: Page): Promise<void> {
   await waitForCloudViewPanelClosed(page).catch(() => undefined);
 }
 
-async function withCloudViewHandlerSuspended(
+/** action 동안만 Cloud View 자동 닫기를 끈다. 끝나면(실패해도) 다시 켠다. */
+export async function withCloudViewHandlerSuspended<T>(
   page: Page,
-  action: () => Promise<void>,
-): Promise<void> {
+  action: () => Promise<T>,
+): Promise<T> {
   const openPanel = cloudViewHandlers.get(page);
   if (openPanel) await page.removeLocatorHandler(openPanel);
   try {
-    await action();
+    return await action();
   } finally {
     if (openPanel) {
       await page.addLocatorHandler(openPanel, () => handleCloudViewAutoPopup(page));
