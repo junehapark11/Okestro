@@ -18,6 +18,10 @@ import {
   normalizeDeleteFailureReport,
 } from './delete-failure-report';
 import {
+  popCurrentTcId,
+  pushCurrentTcId,
+} from './current-tc';
+import {
   takeScreenshot,
 } from './screenshot';
 
@@ -281,6 +285,9 @@ export async function runStep(
   body: () => Promise<void>,
 ): Promise<boolean> {
   const testInfo = test.info();
+  const { tcId } = parseStepTitle(title);
+  // 증적 파일명에 붙일 TC ID. runStep 밖에서 찍는 캡처는 테스트 제목에서 읽는다.
+  const tcDepth = pushCurrentTcId(testInfo, tcId);
 
   try {
     await test.step(title, body);
@@ -318,6 +325,8 @@ export async function runStep(
       .toBe(true);
     return false;
   } finally {
+    popCurrentTcId(testInfo, tcDepth);
+
     if (!isViolaResourceDeleteTest(testInfo.file)) {
       await saveScenarioStepsXlsx(testInfo);
     }

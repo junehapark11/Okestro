@@ -11,6 +11,7 @@ import {
   join,
 } from 'node:path';
 
+import { currentTcId } from './current-tc';
 import { scenarioReportDir } from '../report/paths';
 import { writeSavedArtifact } from '../log/log';
 
@@ -38,13 +39,42 @@ export function reportArtifactPath(
   );
 }
 
+/*
+ * 증적 파일명은 TC ID로 시작해야 통합 결과서가 TC와 이미지를 이어 붙일 수 있습니다.
+ * (report/integration/evidence-images.mjs 의 TC_IN_NAME 규칙과 같은 모양)
+ * 호출부가 이미 TC ID로 시작하는 이름을 넘겼으면 그대로 씁니다.
+ */
+const TC_ID_PREFIX = /^(INT[-_][A-Z0-9]+[-_]\d+)(?=[-_.]|$)/i;
+
+function normalizeTcId(
+  tcId: string,
+) {
+  return tcId.trim().toUpperCase().replace(/_/g, '-');
+}
+
+function evidenceFileName(
+  name: string,
+  tcId: string,
+) {
+  const normalized = normalizeTcId(tcId);
+
+  if (!normalized) return name;
+
+  const existing = name.match(TC_ID_PREFIX)?.[1];
+
+  if (existing && normalizeTcId(existing) === normalized) return name;
+
+  return `${normalized}-${name}`;
+}
+
 function screenshotOutputPath(
   testFile: string,
   name: string,
+  tcId: string,
 ) {
   return reportArtifactPath(
     testFile,
-    `${name}.png`,
+    `${evidenceFileName(name, tcId)}.png`,
   );
 }
 
@@ -141,6 +171,7 @@ export async function takeScreenshot(
   const screenshotPath = screenshotOutputPath(
     testInfo.file,
     name,
+    currentTcId(testInfo),
   );
 
   await mkdir(dirname(screenshotPath), {

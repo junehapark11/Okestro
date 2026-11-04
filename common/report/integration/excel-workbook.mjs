@@ -405,6 +405,61 @@ export function captureSummaryTemplateFormulas(workbook) {
   summaryTemplateFormulasByKind = byKind;
 }
 
+/**
+ * 요약 블록의 수식을 행 번호와 함께 떠 둡니다.
+ * 공유 수식(sharedFormula)은 기준 행을 지우면 남은 셀이 자기 자신을 가리키게 되어,
+ * ExcelJS 가 수식을 번역하다 스택이 넘칩니다(Maximum call stack size exceeded).
+ */
+function snapshotBlockFormulas(sheet, fromRow, toRow) {
+  const entries = [];
+
+  for (let r = fromRow; r <= toRow; r += 1) {
+    const row = sheet.getRow(r);
+
+    for (let c = 1; c <= 16; c += 1) {
+      const cell = row.getCell(c);
+      const model = cell._value?.model ?? cell.model;
+
+      if (!model?.formula && !model?.sharedFormula) {
+        continue;
+      }
+
+      entries.push({
+        row: r,
+        col: c,
+        formula: cell.formula,
+        result: model.result,
+      });
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * 행이 밀린 만큼 수식 안의 같은 시트 참조를 옮겨 다시 넣습니다.
+ * (C~G 열은 다른 시트 참조라 shiftSummaryBlockFormula 가 건드리지 않음)
+ */
+function restoreBlockFormulas(sheet, entries, deletedRows) {
+  for (const { row, col, formula, result } of entries) {
+    if (!formula) {
+      continue;
+    }
+
+    const shift = deletedRows.filter(r => r < row).length;
+    const newRow = row - shift;
+
+    if (newRow < SUMMARY_BLOCK_START) {
+      continue;
+    }
+
+    sheet.getRow(newRow).getCell(col).value = {
+      formula: shiftSummaryBlockFormula(formula, -shift),
+      result,
+    };
+  }
+}
+
 export function pruneSummaryProductRows(workbook, productMode) {
   const summary = workbook.getWorksheet(SUMMARY_SHEET_NAME);
 
@@ -426,6 +481,17 @@ export function pruneSummaryProductRows(workbook, productMode) {
     }
   }
 
+  if (deleteRows.length === 0) {
+    return;
+  }
+
+  // 행을 지우기 전에 수식을 떠 두고, 지운 뒤 새 행 위치에 맞춰 다시 넣음
+  const snapshot = snapshotBlockFormulas(
+    summary,
+    SUMMARY_BLOCK_START,
+    summaryBlockEnd + 4,
+  );
+
   deleteRows.sort((a, b) => b - a);
 
   for (const rowNum of deleteRows) {
@@ -435,6 +501,8 @@ export function pruneSummaryProductRows(workbook, productMode) {
       summaryBlockEnd -= 1;
     }
   }
+
+  restoreBlockFormulas(summary, snapshot, deleteRows);
 }
 
 function cloneSummaryBlock(sheet, srcStart, dstStart) {

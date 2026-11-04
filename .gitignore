@@ -10,9 +10,10 @@ node_modules/
 /codegen-output/
 
 # Reports and scenario logs
-/report/run/
-/report/result/
-!/report/run/.gitkeep
+# 증적 산출물(이미지·영상·압축 trace)은 커밋하지 않는다. TC 템플릿만 추적 유지.
+/report/*
+!/report/tc_template/
+!/report/tc_template/**
 /log/
 
 # Environment / secrets
