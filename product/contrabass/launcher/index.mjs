@@ -644,7 +644,7 @@ export async function selectContrabassRequest({
         ? `Barbican SSL 인증서 경로: ${effectiveBarbicanSslValues(env.values).SSL_CERT_PATH?.trim() || '(미설정)'}`
         : '',
       includesLiveMigration(targets)
-        ? `INT-CON-028 Live 블록 마이그레이션: ${migration.liveBlock}`
+        ? `INT-CON-028 Live 블록 마이그레이션: ${migration.block}`
         : '',
       includesMultiMigration(targets)
         ? `INT-CON-047 다중 마이그레이션: 이동 호스트 ${migration.targetHost} / 블록 마이그레이션: ${migration.block}`

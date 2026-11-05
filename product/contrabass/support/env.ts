@@ -63,8 +63,8 @@ export const TEST_ENV = {
   guestUsername: 'root',
   guestPassword: 'cloud1234',
   storageBackendName: process.env.STORAGE_BACKEND_NAME?.trim() || undefined,
-  // INT-CON-028 Live 블록 마이그레이션. 런처 02_nova > 마이그레이션 관련 설정에서 저장하고, 없으면 공유 스토리지 기준 false.
-  liveBlockMigration: process.env.LIVE_BLOCK_MIGRATION?.trim().toLowerCase() || 'false',
+  // INT-CON-028·047 블록 마이그레이션. 런처 02_nova > 마이그레이션 관련 설정에서 저장하고, 없으면 공유 스토리지 기준 false.
+  blockMigration: process.env.BLOCK_MIGRATION?.trim().toLowerCase() || 'false',
   // 06_barbican SSL 인증서 경로. 런처 06_barbican > SSL 관련 설정에서 이번 실행용 또는 .env 저장.
   sslCertPath: process.env.SSL_CERT_PATH?.trim() || undefined,
 };
