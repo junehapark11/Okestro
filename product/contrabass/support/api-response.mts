@@ -431,7 +431,7 @@ export class ContrabassResourceClient {
   }
 
   async #exchange(
-    method: 'GET' | 'PUT',
+    method: 'GET' | 'PUT' | 'DELETE',
     path: string,
     {
       headers = {},
@@ -444,7 +444,7 @@ export class ContrabassResourceClient {
     } = {},
   ): Promise<unknown> {
     const url = resolvePortalApiUrl(this.#portalBaseUrl, path);
-    const response = await this.#requestContext[method === 'GET' ? 'get' : 'put'](url, {
+    const response = await this.#requestContext[method.toLowerCase() as 'get' | 'put' | 'delete'](url, {
       headers: {
         ...this.#baseHeaders,
         ...headers,
@@ -477,6 +477,26 @@ export class ContrabassResourceClient {
     }
 
     return payload;
+  }
+
+  /** 공급자·프로젝트 헤더를 붙여 /v1/contrabass/admin API를 호출한다. 잔여 자원 삭제에서 쓴다. */
+  async projectRequest(
+    method: 'GET' | 'PUT' | 'DELETE',
+    path: string,
+    provider: ContrabassResourceOption,
+    project: ContrabassResourceOption,
+    data?: unknown,
+  ): Promise<unknown> {
+    return this.#exchange(method, `/v1/contrabass/admin${path}`, {
+      headers: {
+        'X-Provider-Id': provider.id,
+        'X-Provider-Name': encodeHeaderValue(provider.name),
+        'X-Project-Id': project.id,
+        'X-Project-Name': encodeHeaderValue(project.name),
+      },
+      data,
+      timeout: 60_000,
+    });
   }
 
   /** 로그인한 사용자의 시작 화면을 선택한 공급자·프로젝트로 저장한다. */

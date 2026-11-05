@@ -363,7 +363,7 @@ export async function listContrabassMasakariSegments(envValues) {
 }
 
 /** BootFactory 로그인 후 .env의 공급자·프로젝트를 찾아 API 조회 함수를 실행한다. */
-async function withContrabassProject(envValues, run) {
+export async function withContrabassProject(envValues, run) {
   const portalBaseUrl = normalizePortalBaseUrl(envValues.BASE_URL);
   const browser = await chromium.launch({ headless: true });
   try {
@@ -401,7 +401,26 @@ async function withContrabassProject(envValues, run) {
         `[Contrabass API] PROJECT_NAME=${projectName ?? ''} 프로젝트를 ${provider.name} 공급자에서 찾지 못했습니다.`,
       );
     }
-    return await run(client, provider, project);
+    // 오래 걸리는 작업에서 토큰이 만료되면 새 세션으로 다시 로그인한다.
+    const relogin = async () => {
+      const freshContext = await browser.newContext({
+        baseURL: portalBaseUrl,
+        ignoreHTTPSErrors: true,
+        locale: 'ko-KR',
+      });
+      const freshPage = await freshContext.newPage();
+      await authenticateBootFactory(freshPage, {
+        username: envValues.USERNAME,
+        password: envValues.PASSWORD,
+        emailCode: envValues.BF_EMAIL_CODE,
+      });
+      return new ContrabassResourceClient(
+        freshContext.request,
+        await readBootFactoryAccessToken(freshPage),
+        portalBaseUrl,
+      );
+    };
+    return await run(client, provider, project, relogin);
   } finally {
     await browser.close();
   }

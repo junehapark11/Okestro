@@ -30,6 +30,7 @@ export const CONTRABASS_RESOURCE_INFO_LABEL = '저장된 리소스 정보 보기
 export const CONTRABASS_INDIVIDUAL_SCENARIO_LABEL = '개별 시나리오 실행';
 export const CONTRABASS_API_CONFIG_LABEL = '검증 환경 설정';
 export const CONTRABASS_IMAGE_UPLOAD_LABEL = '이미지 업로드';
+export const CONTRABASS_RESOURCE_CLEANUP_LABEL = '잔여 리소스 삭제';
 
 /** 생성 전체 실행에서 제외하고 개별 시나리오로만 돌리는 모듈 */
 export const CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES = [

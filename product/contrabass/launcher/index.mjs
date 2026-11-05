@@ -22,6 +22,7 @@ import {
   CONTRABASS_IMAGE_UPLOAD_LABEL,
   CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES,
   CONTRABASS_INDIVIDUAL_SCENARIO_LABEL,
+  CONTRABASS_RESOURCE_CLEANUP_LABEL,
   CONTRABASS_RESOURCE_INFO_LABEL,
   CONTRABASS_SCENARIO_ORDER,
   containsContrabassSpec,
@@ -34,6 +35,9 @@ import {
 import {
   promptContrabassImageUpload,
 } from './image-upload.mjs';
+import {
+  promptContrabassResourceCleanup,
+} from './resource-cleanup.mjs';
 import {
   configureNovaMigration,
   consumeOneTimeNovaMigration,
@@ -498,6 +502,10 @@ export async function selectContrabassRequest({
           key: 'u',
           label: CONTRABASS_IMAGE_UPLOAD_LABEL,
         },
+        {
+          key: 'c',
+          label: CONTRABASS_RESOURCE_CLEANUP_LABEL,
+        },
       ],
       redraw: () => {
         showTitle();
@@ -514,6 +522,10 @@ export async function selectContrabassRequest({
     if (choice === BACK) return { kind: 'back' };
     if (choice === CONTRABASS_RESOURCE_INFO_LABEL) {
       await showContrabassResourceInfo(input, showTitle, rootDir);
+      continue;
+    }
+    if (choice === CONTRABASS_RESOURCE_CLEANUP_LABEL) {
+      await promptContrabassResourceCleanup(input, showTitle, env, rootDir, CONTRABASS_RESOURCE_CLEANUP_LABEL);
       continue;
     }
     if (choice === CONTRABASS_IMAGE_UPLOAD_LABEL) {

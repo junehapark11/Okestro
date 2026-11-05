@@ -154,8 +154,6 @@ export async function promptContrabassImageUpload(
 
   const fields = [
     ['OS Version', '24.04', value => value.length > 0],
-    ['시스템 디스크 최솟값 (GiB)', '0', value => /^\d+$/.test(value)],
-    ['메모리 최솟값 (MiB)', '0', value => /^\d+$/.test(value)],
   ];
   let selectedOs = 'Ubuntu';
 
@@ -186,7 +184,7 @@ export async function promptContrabassImageUpload(
       printEnvPromptGuide('CONTRABASS 이미지 업로드');
       printEnvPromptItem({
         index: index + 2,
-        total: 4,
+        total: 2,
         key: label,
         value: current,
       });
@@ -220,9 +218,7 @@ export async function promptContrabassImageUpload(
     stdout.write(`포맷             : ${diskFormat}\n`);
     stdout.write(`소유 프로젝트    : ${projectName}\n`);
     stdout.write(`OS               : ${selectedOs}\n`);
-    stdout.write(`OS Version       : ${values['OS Version']}\n`);
-    stdout.write(`시스템 디스크 최소: ${values['시스템 디스크 최솟값 (GiB)']} GiB\n`);
-    stdout.write(`메모리 최소       : ${values['메모리 최솟값 (MiB)']} MiB\n\n`);
+    stdout.write(`OS Version       : ${values['OS Version']}\n\n`);
     const confirmation = await select(input, ['업로드 실행'], {
       showDivider: true,
       backLabel: '이전 메뉴로 돌아가기',
@@ -233,8 +229,6 @@ export async function promptContrabassImageUpload(
       PW_IMAGE_UPLOAD_FILE: filePath,
       PW_IMAGE_UPLOAD_OS: selectedOs,
       PW_IMAGE_UPLOAD_OS_VERSION: values['OS Version'],
-      PW_IMAGE_UPLOAD_MIN_DISK: values['시스템 디스크 최솟값 (GiB)'],
-      PW_IMAGE_UPLOAD_MIN_RAM: values['메모리 최솟값 (MiB)'],
     };
   }
 }

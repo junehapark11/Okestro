@@ -35,8 +35,8 @@ test(TC_TITLE, async ({ page }, testInfo) => {
       projectName: TEST_ENV.projectName,
       os: process.env.PW_IMAGE_UPLOAD_OS?.trim() || 'Ubuntu',
       osVersion: process.env.PW_IMAGE_UPLOAD_OS_VERSION?.trim() || '24.04',
-      minDisk: process.env.PW_IMAGE_UPLOAD_MIN_DISK?.trim() || '0',
-      minRam: process.env.PW_IMAGE_UPLOAD_MIN_RAM?.trim() || '0',
+      minDisk: '0',
+      minRam: '0',
       diskFormat: '',
     });
   });
