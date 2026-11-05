@@ -38,6 +38,8 @@ const NAMESPACE_PATH = '/v1/viola/admin/v1/k8s/namespaces';
 const MANUAL_HARBOR_LABEL = '직접 설정';
 const CREATE_NAMESPACE_LABEL = '새로 생성';
 const SELECT_NAMESPACE_LABEL = '기존 목록에서 선택';
+const USE_EXISTING_NAMESPACE_LABEL = '그대로 사용';
+const DECLINE_EXISTING_NAMESPACE_LABEL = '사용 안 함';
 const KEEP_NAMESPACE = Symbol('keep-namespace');
 const KEEP_CURRENT = Symbol('keep-current');
 
@@ -445,6 +447,15 @@ class ViolaResourceClient {
     );
 
     return namespaces.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async getNamespaceRecord(cluster, name) {
+    const path = `${NAMESPACE_PATH}/${encodeURIComponent(name)}`;
+
+    return this.#exchange('GET', path, {
+      headers: this.providerHeaders(cluster),
+      allowFailure: true,
+    });
   }
 
   async createNamespace(cluster, name, userId) {
@@ -980,6 +991,57 @@ async function promptNewNamespace(
   }
 }
 
+async function promptUseExistingNamespace(
+  input,
+  name,
+  {
+    displayEnvState,
+    pending,
+    changedKeys,
+  },
+) {
+  const choice = await select(input, [
+    USE_EXISTING_NAMESPACE_LABEL,
+    DECLINE_EXISTING_NAMESPACE_LABEL,
+  ], {
+    showDivider: false,
+    allowBackCommand: true,
+    allowQuit: true,
+    indent: '   ',
+    redraw: () => {
+      displayEnvState?.(pending, changedKeys);
+      printEnvPromptGuide('VIOLA', {
+        quitAction: '취소',
+      });
+      printEnvPromptItem({
+        index: 2,
+        total: violaEnvTotal,
+        key: 'NAMESPACE',
+        value: name,
+      });
+      stdout.write(
+        `\n${color.yellow}⚠️ 네임스페이스 "${name}"은(는) 이미 존재합니다.${color.reset}\n`,
+      );
+      stdout.write(
+        `   입력한 이름을 그대로 사용하시겠습니까?\n`,
+      );
+    },
+  });
+
+  if (choice === QUIT) return QUIT;
+  if (
+    choice === BACK
+    || choice === DECLINE_EXISTING_NAMESPACE_LABEL
+  ) {
+    return BACK;
+  }
+  if (choice === USE_EXISTING_NAMESPACE_LABEL) {
+    return USE_EXISTING_NAMESPACE_LABEL;
+  }
+
+  return BACK;
+}
+
 function writeLoading(message) {
   stdout.write(`\n${color.dim}⏳ ${message}${color.reset}\n`);
 }
@@ -1135,36 +1197,79 @@ export async function configureViolaFromApi(
           if (named === BACK) continue namespaceLoop;
 
           if (!named.kept) {
-            const userId = textValue(env.values.USERNAME);
-            if (!userId) {
-              stdout.write(
-                `\n${color.red}❌ NAMESPACE를 만들려면 USERNAME이 필요합니다.${color.reset}\n\n`,
-              );
-              await input.question('[Enter] 계속 진행');
-              continue namespaceLoop;
-            }
+            const namespacePendingForCreate = {
+              ...clusterPending,
+              NAMESPACE: named.name,
+            };
+            const namespaceChangedForCreate = new Set([
+              ...clusterChanged,
+              'NAMESPACE',
+            ]);
 
             showStepLoading({
               displayEnvState,
-              pending: {
-                ...clusterPending,
-                NAMESPACE: named.name,
-              },
-              changedKeys: new Set([
-                ...clusterChanged,
-                'NAMESPACE',
-              ]),
+              pending: namespacePendingForCreate,
+              changedKeys: namespaceChangedForCreate,
               stepIndex: 2,
               stepLabel: 'NAMESPACE',
               envKey: 'NAMESPACE',
-              message: `네임스페이스 "${named.name}" 생성 중...`,
+              message: `네임스페이스 "${named.name}" 확인 중...`,
             });
 
-            try {
-              await client.createNamespace(cluster, named.name, userId);
-            } catch (error) {
+            const lookup = await client.getNamespaceRecord(
+              cluster,
+              named.name,
+            );
+
+            if (lookup.ok) {
+              const reuseChoice = await promptUseExistingNamespace(
+                input,
+                named.name,
+                {
+                  displayEnvState,
+                  pending: namespacePendingForCreate,
+                  changedKeys: namespaceChangedForCreate,
+                },
+              );
+              if (reuseChoice === QUIT) return QUIT;
+              if (reuseChoice === BACK) continue namespaceLoop;
+            } else if (lookup.status === 404) {
+              const userId = textValue(env.values.USERNAME);
+              if (!userId) {
+                stdout.write(
+                  `\n${color.red}❌ NAMESPACE를 만들려면 USERNAME이 필요합니다.${color.reset}\n\n`,
+                );
+                await input.question('[Enter] 계속 진행');
+                continue namespaceLoop;
+              }
+
+              showStepLoading({
+                displayEnvState,
+                pending: namespacePendingForCreate,
+                changedKeys: namespaceChangedForCreate,
+                stepIndex: 2,
+                stepLabel: 'NAMESPACE',
+                envKey: 'NAMESPACE',
+                message: `네임스페이스 "${named.name}" 생성 중...`,
+              });
+
+              try {
+                await client.createNamespace(cluster, named.name, userId);
+              } catch (error) {
+                stdout.write(
+                  `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
+                );
+                await input.question('[Enter] 계속 진행');
+                continue namespaceLoop;
+              }
+            } else {
+              const detail = lookup.message
+                ? `: ${lookup.message}`
+                : lookup.status
+                  ? ` (HTTP ${lookup.status})`
+                  : '';
               stdout.write(
-                `\n${color.red}❌ ${error instanceof Error ? error.message : String(error)}${color.reset}\n\n`,
+                `\n${color.red}❌ 네임스페이스 "${named.name}" 조회에 실패했습니다${detail}.${color.reset}\n\n`,
               );
               await input.question('[Enter] 계속 진행');
               continue namespaceLoop;
