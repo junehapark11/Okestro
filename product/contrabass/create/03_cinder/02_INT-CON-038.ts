@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
@@ -51,12 +50,6 @@ export async function createMultiAttachResources(
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
   };
-  assertCinderResourcesClean([
-    IDS_KEYS.CINDER_MULTI_INSTANCE_1_NAME,
-    IDS_KEYS.CINDER_MULTI_INSTANCE_2_NAME,
-    IDS_KEYS.CINDER_MULTI_VOLUME_TYPE_NAME,
-    IDS_KEYS.CINDER_MULTI_VOLUME_NAME,
-  ]);
 
   const cinder = new CinderPage(page);
   await step(1, 5, '업로드 이미지 확인', async () => {

@@ -24,7 +24,7 @@ import {
   runGuestConsoleCommands,
 } from '../../support/console';
 
-const VOLUME_SIZE_GIB = '10';
+const VOLUME_SIZE_GIB = '12';
 
 const MOUNT_COMMANDS = [
   'lsblk',

@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
@@ -43,11 +42,6 @@ export async function createMultipleAttachedVolumes(
 ): Promise<void> {
   const data = cinderInstancePrerequisites();
   const settings = CINDER_SETTINGS;
-  assertCinderResourcesClean([
-    IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME,
-    IDS_KEYS.CINDER_DATA_VOLUME_1_NAME,
-    IDS_KEYS.CINDER_DATA_VOLUME_2_NAME,
-  ]);
   const cinder = new CinderPage(page);
   await step(1, 4, '업로드 이미지 확인', async () => {
     await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);

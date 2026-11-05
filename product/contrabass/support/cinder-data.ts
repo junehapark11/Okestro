@@ -142,7 +142,7 @@ export function logCinderResource(
 
 /** 원본 Cinder TC에서 사용하는 공통 입력값. */
 export const CINDER_SETTINGS = {
-  bootVolumeSizeGiB: '10',
+  bootVolumeSizeGiB: '12',
   multiAttachSizeGiB: '20',
   standaloneSizeGiB: '12',
   extendedSizeGiB: '20',
@@ -166,23 +166,15 @@ export function cinderInstancePrerequisites() {
   };
 }
 
-export function assertCinderResourcesClean(keys: readonly CinderResourceKey[]): void {
-  const remaining = keys.filter(key => getIdsEnv(key));
-  if (remaining.length > 0) {
-    throw new Error(
-      `[Cinder] 이전 실행 자원이 남아 있습니다: ${remaining.join(', ')}. `
-      + 'delete/03_cinder를 실행한 뒤 다시 생성하세요. 기존 자원명은 덮어쓰지 않습니다.',
-    );
-  }
-}
-
-/** preconditions와 동일하게 생성이 확인된 자원 이름만 ids.env에 기록한다. */
+/**
+ * 생성이 확인된 자원 이름을 ids.env에 기록한다.
+ * 같은 TC를 여러 번 생성할 수 있도록 이전 실행 값이 있어도 막지 않고 최신 이름으로 덮어쓴다.
+ */
 export async function createTrackedCinderResource(
   key: CinderResourceKey,
   resourceType: string,
   create: (name: string) => Promise<void>,
 ): Promise<string> {
-  assertCinderResourcesClean([key]);
   const name = generateResourceName(resourceType);
   assertValidCinderResourceName(name);
   await create(name);

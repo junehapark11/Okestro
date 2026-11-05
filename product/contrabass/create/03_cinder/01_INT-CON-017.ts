@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
@@ -30,7 +29,6 @@ export async function extendInstanceBootVolume(
   const networkName = requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME);
   const portName = requireIdsEnv(IDS_KEYS.STATIC_PORT_NAME);
-  assertCinderResourcesClean([IDS_KEYS.CINDER_017_VOLUME_NAME, IDS_KEYS.CINDER_017_INSTANCE_NAME]);
   const cinder = new CinderPage(page);
   await step(1, 4, '업로드 이미지 확인', async () => {
     await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);

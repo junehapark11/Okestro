@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   CINDER_SETTINGS,
   createTrackedCinderResource,
 } from '../../support/cinder-data';
@@ -70,13 +69,6 @@ export async function createQosVolumeResources(
   const projectName = TEST_ENV.projectName;
   const volumeGroupName = requireIdsEnv(IDS_KEYS.VOLUME_GROUP_NAME);
   const individual = isIndividual041Run();
-  assertCinderResourcesClean([
-    IDS_KEYS.CINDER_VOLUME_TYPE_NAME,
-    IDS_KEYS.CINDER_QOS_NAME,
-    ...(individual
-      ? [IDS_KEYS.CINDER_041_INSTANCE_NAME, IDS_KEYS.CINDER_041_VOLUME_NAME] as const
-      : []),
-  ]);
   const cinder = new CinderPage(page);
   const stepTotal = individual ? 4 : 3;
   const volumeTypeName = await step(1, stepTotal, 'Cinder 볼륨 타입 생성', async () => {

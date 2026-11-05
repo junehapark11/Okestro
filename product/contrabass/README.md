@@ -53,7 +53,7 @@ npm run test:contrabass:cinder:delete
 
 ## 설정·재실행·증적
 
-용량과 IOPS는 원본 TC의 입력값을 따릅니다. 초기 부팅 볼륨은 10GiB, 다중 연결·확장 볼륨은 20GiB, 독립 볼륨은 12GiB, IOPS는 100입니다. 가용성 존은 UI에서 사용 가능한 첫 번째 값을 선택합니다.
+용량과 IOPS는 원본 TC의 입력값을 따릅니다. 초기 부팅 볼륨은 12GiB, 다중 연결·확장 볼륨은 20GiB, 독립 볼륨은 12GiB, IOPS는 100입니다. 가용성 존은 UI에서 사용 가능한 첫 번째 값을 선택합니다.
 
 preconditions와 동일한 `generateResourceName(type)`을 사용해 `접두사-종류-YYMMDDHHMMSS` 형식으로 이름을 생성합니다(예: `sj-qos-260910132428`, `sj-inst-multi1-260910132428`). 별도 난수나 Cinder 전용 이름 생성기는 사용하지 않습니다. 생성 전에 30자 제한을 확인하며, 접두사를 포함해 초과하면 설정 오류로 중단합니다.
 

@@ -4,7 +4,6 @@ import { detail, resource, step } from '../../../../common/log/contrabass-run-lo
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
-  getIdsEnv,
   IDS_KEYS,
   requireIdsEnv,
   saveIdsEnv,
@@ -44,16 +43,6 @@ function useBlockMigration(): boolean {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** 이전 실행 자원이 남아 있으면 덮어쓰지 않도록 중단한다. */
-function assertMigrationInstancesClean(): void {
-  const remaining = getIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES);
-  if (remaining) {
-    throw new Error(
-      ` >> 이전 실행의 마이그레이션 인스턴스가 ids.env에 남아 있습니다: ${remaining}. Nova 삭제 시나리오를 먼저 실행하세요.`,
-    );
-  }
 }
 
 async function createMigrationInstance(
@@ -444,7 +433,6 @@ async function verifyMigrationHistory(
  * 같은 호스트에 인스턴스 2대 생성 → 다중 마이그레이션(블록) → 호스트 변경 확인 → 이동 호스트 이력 확인.
  */
 export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInfo): Promise<void> {
-  assertMigrationInstancesClean();
   const { names, sourceHost } = await step(1, 4, '마이그레이션 인스턴스 생성', async () => {
     const created = await createMigrationInstances(page, testInfo);
     detail({ instances: created.names.join(', '), project: TEST_ENV.projectName, host: created.sourceHost });

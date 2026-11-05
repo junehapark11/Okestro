@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
@@ -116,7 +115,6 @@ export async function restoreInstanceFromRootSnapshot(
   const projectName = TEST_ENV.projectName;
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
-  assertCinderResourcesClean([IDS_KEYS.CINDER_ROOT_SNAPSHOT_NAME, IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME]);
   const cinder = new CinderPage(page);
 
   const { instanceName: sourceInstanceName, createdHere } = await step(1, 4, '원본 인스턴스 준비', async () => {

@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
@@ -14,9 +13,6 @@ import { captureImageApiHeaders, waitForImageApiActive } from '../../support/ima
 export async function createInstanceFromVolumeImage(page: Page, testInfo: TestInfo): Promise<void> {
   const data = cinderInstancePrerequisites();
   const settings = CINDER_SETTINGS;
-  assertCinderResourcesClean([
-    IDS_KEYS.CINDER_059_SOURCE_VOLUME_NAME, IDS_KEYS.CINDER_059_IMAGE_NAME, IDS_KEYS.CINDER_059_INSTANCE_NAME,
-  ]);
   const cinder = new CinderPage(page);
   const listHeaders = await step(1, 4, '업로드 이미지 확인', async () => {
     await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);

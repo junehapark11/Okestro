@@ -3,7 +3,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
-  assertCinderResourcesClean,
   CINDER_SETTINGS,
   cinderVolumePrerequisites,
   createTrackedCinderResource,
@@ -13,9 +12,6 @@ import { IDS_KEYS } from '../../support/env';
 export async function restoreVolumeFromSnapshot(page: Page, testInfo: TestInfo): Promise<void> {
   const data = cinderVolumePrerequisites();
   const settings = CINDER_SETTINGS;
-  assertCinderResourcesClean([
-    IDS_KEYS.CINDER_058_SOURCE_VOLUME_NAME, IDS_KEYS.CINDER_058_SNAPSHOT_NAME, IDS_KEYS.CINDER_058_RESTORED_VOLUME_NAME,
-  ]);
   const cinder = new CinderPage(page);
 
   const volumeName = await step(1, 3, '원본 볼륨 생성', async () => {
