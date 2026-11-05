@@ -211,7 +211,7 @@ test(
         });
         await step(2, 2, 'PV 바인딩 확인', async () => {
           await waitForBound('PersistentVolume', getYamlVar('s01', 'PV_NAME'));
-          await captureStep(page, testInfo, '05-persistent-volume-binding');
+          //await captureStep(page, testInfo, '05-persistent-volume-binding');
         });
 
       },
@@ -377,7 +377,7 @@ test(
             /"qosClass"\s*:\s*"BestEffort"/,
           );
           await scrollPodTerminalToTop(page);
-          await captureStep(page, testInfo, '14-01-auth-commands');
+          //await captureStep(page, testInfo, '14-01-auth-commands');
         });
         await step(3, 3, 'Pod watch 권한 확인', async () => {
           await runPodTerminalCommand(page, 'clear');
@@ -695,7 +695,7 @@ test(
 
             await returnToBackupRepoCluster(opened, clusterName);
             await openBackupRepoFolder(opened, clusterName, 'restores');
-            await captureStep(opened, testInfo, '124-backup-repo-restores');
+            //await captureStep(opened, testInfo, '124-backup-repo-restores');
           });
         } finally {
           await backupRepoPage?.close();

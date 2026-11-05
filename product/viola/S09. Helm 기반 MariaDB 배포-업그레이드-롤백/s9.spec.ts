@@ -76,7 +76,7 @@ test(
           await clickTableName(page, 'charts');
           await clickTableName(page, 'mariadb');
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '095-helm-charts');
+          //await captureStep(page, testInfo, '095-helm-charts');
         });
       },
     );
@@ -192,13 +192,13 @@ test(
           await openCatalogScreen(page, 'ConfigMap');
           await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
           await page.waitForTimeout(3_000);
-          await captureStep(page, testInfo, '100-configmap');
+          //await captureStep(page, testInfo, '100-configmap');
         });
         await step(3, total, 'Service 확인', async () => {
           await openCatalogScreen(page, 'Service');
           await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
           await page.waitForTimeout(3_000);
-          await captureStep(page, testInfo, '100-service');
+          //await captureStep(page, testInfo, '100-service');
         });
 
         if (!checkPvc) {
@@ -210,7 +210,7 @@ test(
           await searchByKeyword(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
           await clickTableName(page, getYamlVar('s09', 'CATALOG_STATEFULSET_NAME'));
           await page.waitForTimeout(3_000);
-          await captureStep(page, testInfo, '100-pvc');
+          //await captureStep(page, testInfo, '100-pvc');
         });
       },
     );

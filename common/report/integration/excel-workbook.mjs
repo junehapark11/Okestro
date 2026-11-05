@@ -441,8 +441,10 @@ function snapshotBlockFormulas(sheet, fromRow, toRow) {
  * (C~G 열은 다른 시트 참조라 shiftSummaryBlockFormula 가 건드리지 않음)
  */
 function restoreBlockFormulas(sheet, entries, deletedRows) {
+  const deleted = new Set(deletedRows);
+
   for (const { row, col, formula, result } of entries) {
-    if (!formula) {
+    if (!formula || deleted.has(row)) {
       continue;
     }
 

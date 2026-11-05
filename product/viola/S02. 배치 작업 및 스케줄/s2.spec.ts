@@ -114,7 +114,7 @@ test(
           await openCatalogScreen(page, 'Pod');
           await searchByKeyword(page, getYamlVar('s02', 'JOB_SUCCESS_NAME'));
           await expectTableNameCount(page, `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`, 1, 'COMPLETED');
-          await captureStep(page, testInfo, '25-job-success-pod');
+          //await captureStep(page, testInfo, '25-job-success-pod');
           await clickTableName(page, `${getYamlVar('s02', 'JOB_SUCCESS_NAME')}-*`);
           await page.waitForTimeout(2_000);
           await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'), '25-job-success-pod');
@@ -149,7 +149,7 @@ test(
           await openCatalogScreen(page, 'Pod');
           await searchByKeyword(page, getYamlVar('s02', 'JOB_FAIL_NAME'));
           await expectTableNameCount(page, `${getYamlVar('s02', 'JOB_FAIL_NAME')}-*`, 'STARTERROR');
-          await captureStep(page, testInfo, '26-job-fail-pod');
+          //await captureStep(page, testInfo, '26-job-fail-pod');
         });
       },
     );
@@ -175,7 +175,7 @@ test(
           await searchByKeyword(page, getYamlVar('s02', 'DAEMONSET_NAME'));
           await clickTableName(page, `${getYamlVar('s02', 'DAEMONSET_NAME')}-*`);
           await downloadPodLog(page, testInfo, getYamlVar('s02', 'CONTAINER_NAME'), '27-daemonset-pod');
-          await captureStep(page, testInfo, '27-daemonset-pod');
+          //await captureStep(page, testInfo, '27-daemonset-pod');
         });
       },
     );
@@ -218,14 +218,14 @@ test(
           await openCatalogScreen(page, 'PersistentVolumeClaim');
           await searchByKeyword(page, getYamlVar('s02', 'STATEFULSET_NAME'));
           await expectVolumeBound(page, `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`);
-          await captureStep(page, testInfo, '29-pvc');
+          //await captureStep(page, testInfo, '29-pvc');
         });
         await step(4, 4, 'Pod 마운트 확인', async () => {
           await openCatalogScreen(page, 'Pod');
           await searchByKeyword(page, getYamlVar('s02', 'STATEFULSET_NAME'));
           await clickTableName(page, `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`);
           await runPodTerminalCommand(page, `cat ${getYamlVar('s02', 'MOUNT_PATH')}/test.txt`, 'Hello from the StatefulSet');
-          await captureStep(page, testInfo, '29-statefulset-pod');
+          //await captureStep(page, testInfo, '29-statefulset-pod');
         });
       },
     );
@@ -239,7 +239,7 @@ test(
           await deleteTableRowsByNamespace(page, {
             name: `${getYamlVar('s02', 'STATEFULSET_NAME')}-*`,
           });
-          await captureStep(page, testInfo, '30-statefulset-delete');
+          //await captureStep(page, testInfo, '30-statefulset-delete');
         });
         await step(2, 2, '데이터 유지 확인', async () => {
           console.log(' \n >> Pod 재기동까지 40초 대기...');

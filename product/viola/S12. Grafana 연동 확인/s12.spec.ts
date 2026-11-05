@@ -33,7 +33,7 @@ async function openGrafanaAndCapture(
   page: Page,
   testInfo: TestInfo,
   buttonName: RegExp,
-  screenshotName: string,
+  screenshotName?: string,
 ) {
   await page.waitForTimeout(5_000);
 
@@ -55,15 +55,21 @@ async function openGrafanaAndCapture(
   await grafanaPage.waitForLoadState(
     'domcontentloaded',
   );
-  await grafanaPage.waitForTimeout(
-    8_000,
-  );
 
-  await captureStep(
-    grafanaPage,
-    testInfo,
-    screenshotName,
-  );
+  if (screenshotName) {
+    await grafanaPage.waitForTimeout(
+      12_000,
+    );
+    await captureStep(
+      grafanaPage,
+      testInfo,
+      screenshotName,
+    );
+  } else {
+    await grafanaPage.waitForTimeout(
+      5_000,
+    );
+  }
 
   await grafanaPage.close();
   await page.bringToFront();
@@ -83,7 +89,8 @@ test(
           await openGrafanaAndCapture( page, testInfo, /컴포넌트 상세\s*보기/, '121-component-grafana',);
         });
         await step(2, 2, 'ETCD Grafana 확인', async () => {
-          await openGrafanaAndCapture( page, testInfo, /ETCD 상세\s*보기/, '121-etcd-grafana',);
+          await openGrafanaAndCapture( page, testInfo, /ETCD 상세\s*보기/, );
+          //await openGrafanaAndCapture( page, testInfo, /ETCD 상세\s*보기/, '121-etcd-grafana',);
         });
       },
     );

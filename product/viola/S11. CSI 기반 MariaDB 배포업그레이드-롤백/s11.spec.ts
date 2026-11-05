@@ -64,7 +64,7 @@ test(
           await searchByKeyword(page, 'helm-controller');
           await clickTableName(page, 'helm-controller');
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '113-helm-controller');
+          //await captureStep(page, testInfo, '113-helm-controller');
         });
       },
     );
@@ -185,7 +185,7 @@ test(
           await clickTableName(page, getYamlVar('s11', 'SQL_CHECK_JOB_NAME'));
           await clickTab(page, 'YAML');
           await scrollYamlEditor(page, 900);
-          await captureStep(page, testInfo, '119-db-upgrade');
+          //await captureStep(page, testInfo, '119-db-upgrade');
           console.log(' \n >> MariaDB DB 추가 Job 실행을 위해 3분 대기...');
           await page.waitForTimeout(180_000); //job 완료를 위한 대기
         });
@@ -195,7 +195,7 @@ test(
           await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
           await clickTableName(page, `${getYamlVar('s11', 'STATEFULSET_NAME')}-0`);
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '119-image-upgrade-pod');
+          //await captureStep(page, testInfo, '119-image-upgrade-pod');
           await runPodTerminalCommand(
             page,
             `/opt/bitnami/mariadb/bin/mariadb -uroot -p${getYamlVar('s11', 'DB_ROOT_PASSWORD')}`,
@@ -221,7 +221,7 @@ test(
           await searchByKeyword(page, getYamlVar('s11', 'STATEFULSET_NAME'));
           await clickTableName(page, `${getYamlVar('s11', 'STATEFULSET_NAME')}-0`);
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '120-image-rollback');
+          //await captureStep(page, testInfo, '120-image-rollback');
         });
         await step(2, 2, 'MariaDB 이미지 롤백 후 DB data 확인', async () => {
           await runPodTerminalCommand(

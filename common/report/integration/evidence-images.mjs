@@ -10,6 +10,7 @@ import {
 } from 'node:path';
 
 import {
+  runReportFolderName,
   runStampFromReportFolder,
 } from '../report-names.mjs';
 import {
@@ -55,7 +56,33 @@ export function compareEvidenceImages(a, b) {
   return a.name.localeCompare(b.name);
 }
 
-/** 병합 run xlsx(<시나리오>-<망>-<stamp>.xlsx) 옆의 run 폴더(<stamp>-<망> 또는 <stamp>) */
+/**
+ * 병합 run xlsx(<시나리오>-<망>-<stamp>.xlsx) 옆의 run 폴더.
+ * stamp만 맞추면 같은 시각의 다른 망(외부망·운영망) 폴더까지 합쳐져 이미지가 중복 집계되므로
+ * xlsx에 기록된 망과 일치하는 폴더만 고릅니다.
+ */
+function runDirMatchesMergedXlsx(dirName, meta) {
+  if (runStampFromReportFolder(dirName) !== meta.stamp) {
+    return false;
+  }
+
+  const network = String(meta.network ?? '').trim();
+
+  if (!network) {
+    return true;
+  }
+
+  const expected = runReportFolderName(meta.stamp, network);
+
+  if (dirName === expected) {
+    return true;
+  }
+
+  // 예전 flat 폴더(<stamp>만) — 망 접미사 없을 때
+  return dirName === meta.stamp;
+}
+
+/** @param {{ absPath: string, stamp: string, network?: string }} meta */
 export function runDirsForMergedXlsx(meta) {
   const scenarioDir = dirname(meta.absPath);
   let entries = [];
@@ -67,7 +94,7 @@ export function runDirsForMergedXlsx(meta) {
   }
 
   return entries
-    .filter(name => runStampFromReportFolder(name) === meta.stamp)
+    .filter(name => runDirMatchesMergedXlsx(name, meta))
     .map(name => join(scenarioDir, name))
     .filter(path => {
       try {

@@ -564,30 +564,6 @@ function withUnrunSteps(
   return rows;
 }
 
-function testFailureText(
-  testInfo: TestInfo,
-) {
-  const messages = testInfo.errors
-    .map(error => error.message ?? '')
-    .filter(Boolean);
-
-  for (const message of messages) {
-    const soft = message.match(
-      /(?:INT[-_](?:VLA|CON)[-_]\d+|DEL-\d+)\s*\|\s*([^\n]+)/,
-    );
-
-    if (soft?.[1]?.trim()) {
-      return soft[1].trim();
-    }
-  }
-
-  return messages[0]
-    ?.split(/\r?\n/)
-    .map(line => line.trim())
-    .find(Boolean)
-    ?? '';
-}
-
 /*
  * 단계 기록과 fixture 저장이 겹쳐도 마지막 결과가 파일에 남도록
  * 같은 TC의 저장은 한 줄로 이어 실행합니다.
@@ -634,28 +610,11 @@ async function persistScenarioSteps(
     rowsByTest.delete(key);
   }
 
-  let rows = withUnrunSteps(
+  const rows = withUnrunSteps(
     testInfo.title,
     testInfo.file,
     recorded,
   );
-
-  if (
-    recorded.length === 0
-    && testInfo.errors.length > 0
-  ) {
-    const error = testFailureText(testInfo);
-
-    rows = rows.map(row => (
-      row.result === 'N/A'
-        ? {
-          ...row,
-          result: 'fail' as const,
-          error: error || row.error,
-        }
-        : row
-    ));
-  }
 
   if (rows.length === 0) {
     return;

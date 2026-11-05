@@ -68,7 +68,7 @@ test(
           await searchByKeyword(page, getYamlVar('s06', 'CONFIG_1_NAME'));
           await clickTableName(page, getYamlVar('s06', 'CONFIG_1_NAME'));
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '83-configmap-v1');
+          //await captureStep(page, testInfo, '83-configmap-v1');
         });
         await step(2, 2, 'ConfigMap 2 생성 및 확인', async () => {
           await openCatalogScreen(page, 'ConfigMap');
@@ -92,7 +92,7 @@ test(
           await searchByKeyword(page, getYamlVar('s06', 'DEPLOYMENT_1_NAME'));
           await clickTableName(page, getYamlVar('s06', 'DEPLOYMENT_1_NAME'));
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '84-deployment-v1');
+          //await captureStep(page, testInfo, '84-deployment-v1');
         });
         await step(2, 2, 'Deployment 2 생성 및 확인', async () => {
           await openCatalogScreen(page, 'Deployment');

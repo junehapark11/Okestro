@@ -62,7 +62,7 @@ test(
           await searchByKeyword(page, getYamlVar('s03', 'DEPLOYMENT_1_NAME'));
           await clickTableName(page, getYamlVar('s03', 'DEPLOYMENT_1_NAME'));
           await page.waitForTimeout(2_000);
-          await captureStep(page, testInfo, '31-deploy1');
+          //await captureStep(page, testInfo, '31-deploy1');
         });
         await step(2, 2, 'Deployment 2 생성 및 확인', async () => {
           await openCatalogScreen(page, 'Deployment');
@@ -97,7 +97,7 @@ test(
           await clickTableName(page, getYamlVar('s03', 'SERVICE_2_NAME'));
           await page.waitForTimeout(2_000);
           await saveServiceNodePort(page, getYamlVar('s03', 'SERVICE_2_NAME'));
-          await captureStep(page, testInfo, '32-svc2');
+          //await captureStep(page, testInfo, '32-svc2');
         });
       },
     );
@@ -224,7 +224,7 @@ test(
           await clickTableName(page, getYamlVar('s03', 'SERVICE_3_NAME'));
           await page.waitForTimeout(2_000);
           await saveServiceNodePort(page, getYamlVar('s03', 'SERVICE_3_NAME'));
-          await captureStep(page, testInfo, '39-svc3');
+          //await captureStep(page, testInfo, '39-svc3');
         });
       },
     );
@@ -282,7 +282,7 @@ test(
             /Welcome to nginx!/, { retry: true },
           );
           await scrollPodTerminalToTop(page);
-          await captureStep(page, testInfo, '42-pod3-network-policy-test-1');
+          //await captureStep(page, testInfo, '42-pod3-network-policy-test-1');
         });
         await step(3, 3, 'Deployment 3 -> 2 통신 확인', async () => {
           await runPodTerminalCommand(page, 'clear');

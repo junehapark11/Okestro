@@ -989,6 +989,7 @@ function buildBatchSummaryLines({
   requirementLabel,
   results,
   useColor,
+  executionNetwork = '',
 }) {
   const nameWidths = results.map(item => displayWidth(`${item.code} ${item.title}`));
   const nameWidth = Math.min(
@@ -1035,6 +1036,7 @@ function buildBatchSummaryLines({
     '',
     '테스트 정보',
     `Mode       : 전체 시나리오 (${requirementLabel})`,
+    `${padDisplay('수행망', 11)}: ${executionNetwork.trim() || '미지정'}`,
     `Started at : ${formatStamp(startedAt)}`,
     `Duration   : ${formatClock(Date.now() - startedAt.getTime())}`,
     `Scenarios  : ${results.map(item => item.code).join(' → ')}`,
@@ -1110,6 +1112,7 @@ async function writeBatchSummary({
   startedAt,
   requirementLabel,
   results,
+  executionNetwork = '',
 }) {
   const logDir = 'log/viola/batch';
   const absoluteLogDir = resolve(rootDir, logDir);
@@ -1124,6 +1127,7 @@ async function writeBatchSummary({
     requirementLabel,
     results,
     useColor: false,
+    executionNetwork,
   });
 
   await mkdir(absoluteLogDir, {
@@ -1140,6 +1144,7 @@ async function writeBatchSummary({
     requirementLabel,
     results,
     useColor: true,
+    executionNetwork,
   });
 
   stdout.write(`\n${coloredLines.join('\n')}\n`);
@@ -1313,6 +1318,7 @@ export async function runViolaBatch({
     startedAt: batchStartedAt,
     requirementLabel,
     results: scenarioResults,
+    executionNetwork,
   });
 
   return failed.length === 0;
