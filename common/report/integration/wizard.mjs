@@ -38,6 +38,7 @@ import {
   canonicalNetwork,
   EXECUTION_NETWORK_CHOICES,
   EXECUTION_NETWORK_MANUAL_LABEL,
+  dedupeSelectedRunToLatest,
   filterRunCandidates,
   listContrabassScenarios,
   listScenariosForProducts,
@@ -839,7 +840,7 @@ function printXlsxContextBanner(networks, productTitle, totalCount) {
     `\n  ${color.dim}${productTitle} ｜ `
       + `망 ${networks.join(' → ')} ｜ `
       + `후보 ${totalCount}건 ｜ 망별 · 시나리오순 · 최신순 ｜ `
-      + `번호 1~${totalCount} 복수 선택 (예: 1,3 · 1-${totalCount})${color.reset}\n`,
+      + `번호 1~${totalCount} 복수 선택 (예: 1,3 · 1-${totalCount}) ｜ `
   );
 }
 
@@ -1080,7 +1081,18 @@ async function combinedProductPickScreen(
       continue;
     }
 
-    const selected = parsed.indexes.map(n => indexed[n - 1]);
+    const picked = parsed.indexes.map(n => indexed[n - 1]);
+    const { kept: selected, droppedCount } = dedupeSelectedRunToLatest(
+      picked,
+    );
+
+    if (droppedCount > 0) {
+      stdout.write(
+        `\n  ${color.dim}동일 망·시나리오 ${droppedCount}건은 `
+          + `최신 수행 시각 run만 사용합니다.${color.reset}\n`,
+      );
+    }
+
     const gapOk = await confirmSelectedNetworksGap(
       input,
       redraw,

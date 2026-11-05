@@ -404,3 +404,48 @@ export function filterRunCandidates(
     return networks.some(net => networksMatch(net, entry.network));
   });
 }
+
+function runSelectionDedupeKey(meta) {
+  return [
+    meta.product,
+    meta.scenarioKey,
+    canonicalNetwork(meta.network),
+  ].join('\0');
+}
+
+/**
+ * 같은 제품·시나리오·망에 run xlsx가 여러 개면 stamp가 가장 최신인 하나만 남깁니다.
+ * 통합 결과·증적 이미지는 이 목록만 사용합니다.
+ */
+export function dedupeSelectedRunToLatest(selectedMeta) {
+  const bestByKey = new Map();
+
+  for (const meta of selectedMeta) {
+    const key = runSelectionDedupeKey(meta);
+    const existing = bestByKey.get(key);
+
+    if (!existing || meta.stamp > existing.stamp) {
+      bestByKey.set(key, meta);
+    }
+  }
+
+  const seen = new Set();
+  const kept = [];
+
+  for (const meta of selectedMeta) {
+    const key = runSelectionDedupeKey(meta);
+    const winner = bestByKey.get(key);
+
+    if (meta !== winner || seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    kept.push(meta);
+  }
+
+  return {
+    kept,
+    droppedCount: selectedMeta.length - kept.length,
+  };
+}
