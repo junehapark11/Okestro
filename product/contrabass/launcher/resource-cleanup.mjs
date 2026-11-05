@@ -335,10 +335,12 @@ async function moveBlockedCandidates(client, provider, project, groups) {
   const group = label => groups.find(entry => entry.step.label === label);
   const idsOf = label => new Set(group(label).items.map(item => item.id));
   const targetServers = idsOf('인스턴스');
-  const [ports, servers, volumes] = await Promise.all([
+  const targetLoadBalancers = idsOf('로드밸런서');
+  const [ports, servers, volumes, loadBalancers] = await Promise.all([
     listAll(client, provider, project, '/network/ports', 'ownerProjectId'),
     listAll(client, provider, project, '/compute/servers', 'projectId'),
     listAll(client, provider, project, '/block-storage/volumes', 'projectId'),
+    listAll(client, provider, project, '/load-balancer/loadbalancers', 'projectId'),
   ]);
   const serverNames = new Map(servers.map(server => [server.id, server.name]));
   const blockers = new Map();
@@ -369,7 +371,17 @@ async function moveBlockedCandidates(client, provider, project, groups) {
   for (const port of ports) {
     const isOtherServer = String(port.deviceOwner ?? '').startsWith('compute:') && !targetServers.has(port.deviceId);
     if (!isOtherServer) continue;
-    const user = `인스턴스 ${serverNames.get(port.deviceId) ?? `다른 프로젝트 ${String(port.deviceId).slice(0, 8)}`}`;
+    // 프로젝트 목록에 없는 VM이 로드밸런서 네트워크에 있으면 로드밸런서 내부 VM(amphora)으로 본다.
+    // 삭제 대상 로드밸런서의 것이면 함께 사라지고, 남는 로드밸런서가 있으면 그 이름을 표시한다.
+    const isAmphora = !serverNames.has(port.deviceId)
+      && loadBalancers.some(loadBalancer => loadBalancer.vipNetworkId === port.networkId);
+    const keptLoadBalancers = loadBalancers
+      .filter(loadBalancer => loadBalancer.vipNetworkId === port.networkId && !targetLoadBalancers.has(loadBalancer.id))
+      .map(loadBalancer => `로드밸런서 ${loadBalancer.name}`);
+    if (isAmphora && keptLoadBalancers.length === 0) continue;
+    const user = isAmphora
+      ? keptLoadBalancers.join(', ')
+      : `인스턴스 ${serverNames.get(port.deviceId) ?? `다른 프로젝트 ${String(port.deviceId).slice(0, 8)}`}`;
     if (networks.has(port.networkId)) block('네트워크', port.networkId, user);
     if (candidatePorts.has(port.id)) block('포트', port.id, user);
     for (const fixedIp of port.fixedIps ?? []) {
