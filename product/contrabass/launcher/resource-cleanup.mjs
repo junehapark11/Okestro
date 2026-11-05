@@ -14,6 +14,9 @@ import {
 } from 'node:timers/promises';
 
 import {
+  BACK,
+} from '../../../common/utils/menu.mjs';
+import {
   color,
 } from '../../../common/utils/ui.mjs';
 
@@ -31,6 +34,7 @@ const RETRY_DELAY_MS = 15_000;
 const MAX_ATTEMPTS = 3;
 const MIN_PREFIX_LENGTH = 3;
 const CONFIRM_WORD = 'delete';
+const DIRECT_EXCLUSION = '직접 제외';
 const VOLUME_DEPENDENT_LABELS = ['볼륨 백업 스케줄', '볼륨 백업', '볼륨 스냅샷'];
 
 /** payload 키만 다른 일반 일괄 삭제. */
@@ -131,6 +135,7 @@ function normalizeItem(item, step) {
     status: String(item.status ?? item.provisioningStatus ?? item.volumeStatus ?? '-'),
     parentId: item.parentId ?? item.parent_id ?? item.backup?.parentId ?? item.backup?.parent_id,
     networkId: item.networkId,
+    cidr: item.cidr,
     volumeId: item.volumeId ?? item.volume_id ?? item.backup?.volumeId ?? item.backup?.volume_id ?? item.volume?.id,
   };
 }
@@ -240,12 +245,34 @@ async function addVolumeDependents(client, provider, project, groups) {
   }
 }
 
-/** 라우터를 지우기 전에 정적 경로와 서브넷 연결을 뗀다. 이미 없으면 실패해도 넘어가고, 결과는 라우터 삭제에서 드러난다. */
-async function detachRouters(client, provider, project, routers, subnets) {
+function ipv4ToNumber(ip) {
+  const parts = String(ip).split('.').map(Number);
+  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return undefined;
+  return parts.reduce((value, part) => value * 256 + part, 0);
+}
+
+function isIpInCidr(ip, cidr) {
+  const [network, bits] = String(cidr).split('/');
+  const ipValue = ipv4ToNumber(ip);
+  const networkValue = ipv4ToNumber(network);
+  const prefixLength = Number(bits);
+  if (ipValue === undefined || networkValue === undefined || !Number.isInteger(prefixLength)) return false;
+  const size = 2 ** (32 - prefixLength);
+  return Math.floor(ipValue / size) === Math.floor(networkValue / size);
+}
+
+/**
+ * 라우터에서 정적 경로와 서브넷 연결을 뗀다. 이미 없으면 실패해도 넘어가고, 결과는 뒤의 삭제에서 드러난다.
+ * keepOtherRoutes면 남는 라우터이므로 지울 서브넷을 거치는 정적 경로만 뗀다.
+ */
+async function detachRouters(client, provider, project, routers, subnets, { keepOtherRoutes = false } = {}) {
   for (const router of routers) {
     const basePath = `/network/routers/${encodeURIComponent(router.id)}`;
     const detail = await client.projectRequest('GET', basePath, provider, project).catch(() => undefined);
-    const routes = detail?.data?.routes ?? detail?.data?.router?.routes ?? [];
+    const allRoutes = detail?.data?.routes ?? detail?.data?.router?.routes ?? [];
+    const routes = keepOtherRoutes
+      ? allRoutes.filter(route => subnets.some(subnet => isIpInCidr(route.nexthop, subnet.cidr)))
+      : allRoutes;
     if (routes.length > 0) {
       await client.projectRequest('PUT', `${basePath}/remove-extraroutes`, provider, project, {
         router: { routes },
@@ -354,8 +381,13 @@ async function moveBlockedCandidates(client, provider, project, groups) {
     }
   }
 
-  // 남는 라우터에 연결된 서브넷은 연결을 뗄 수 없어 지워지지 않으므로 함께 남긴다.
-  const keptRouters = new Map((group('라우터').blocked ?? []).map(({ item }) => [item.id, item.name]));
+  // 사용자가 직접 제외한 라우터는 건드리지 않으므로 연결된 서브넷도 남긴다.
+  // 사용 중이라 남는 라우터는 삭제할 서브넷의 연결만 떼므로(unusedRouterLinks) 여기서 막지 않는다.
+  const keptRouters = new Map(
+    (group('라우터').blocked ?? [])
+      .filter(({ users }) => users.includes(DIRECT_EXCLUSION))
+      .map(({ item }) => [item.id, item.name]),
+  );
   for (const port of ports) {
     if (!keptRouters.has(port.deviceId)) continue;
     for (const fixedIp of port.fixedIps ?? []) {
@@ -408,7 +440,12 @@ async function moveBlockedCandidates(client, provider, project, groups) {
   for (const volume of volumes) {
     const typeId = volumeTypes.get(volumeTypeNameOf(volume));
     const willBeDeleted = candidateVolumes.has(volume.id) && !isBlocked('볼륨', volume.id);
-    if (typeId && !willBeDeleted) block('볼륨 타입', typeId, `볼륨 ${volume.name || volume.id}`);
+    if (typeId && !willBeDeleted) {
+      const attachedTo = (volume.attachments ?? [])
+        .map(attachment => attachment.serverName || serverNames.get(attachment.serverId) || attachment.serverId);
+      const usage = attachedTo.length > 0 ? `인스턴스 ${attachedTo.join(', ')} 연결` : '연결 없음';
+      block('볼륨 타입', typeId, `볼륨 ${volume.name || volume.id} (${usage})`);
+    }
   }
 
   for (const entry of groups) {
@@ -421,6 +458,17 @@ async function moveBlockedCandidates(client, provider, project, groups) {
     ];
     entry.items = entry.items.filter(item => !isBlocked(label, item.id));
   }
+}
+
+/** 다른 인스턴스가 써서 남는 라우터와, 거기서 연결을 뗄 삭제 대상 서브넷. 직접 제외한 라우터는 건드리지 않는다. */
+function unusedRouterLinks(groups) {
+  const find = label => groups.find(group => group.step.label === label);
+  return {
+    routers: (find('라우터').blocked ?? [])
+      .filter(({ users }) => !users.includes(DIRECT_EXCLUSION))
+      .map(({ item }) => item),
+    subnets: find('서브넷').items,
+  };
 }
 
 /** 삭제 후보에 번호를 붙여 출력하고, 번호 순서대로 후보 목록을 돌려준다. */
@@ -462,7 +510,7 @@ function parseExcludeNumbers(text, count) {
 /**
  * 후보를 보여 주고 제외할 번호를 받는다. Enter면 끝낸다.
  * 제외할 때마다 연결 확인을 다시 해서, 제외한 자원이 쓰는 다른 후보도 함께 남긴다.
- * 반환: 삭제할 후보 수.
+ * 반환: 삭제할 후보 수. b를 입력하면 BACK.
  */
 async function selectExclusions(input, showTitle, title, client, provider, project, prefix, groups) {
   let message = '';
@@ -474,8 +522,9 @@ async function selectExclusions(input, showTitle, title, client, provider, proje
     if (message) stdout.write(`\n${color.red}${message}${color.reset}\n`);
     message = '';
 
-    const answer = (await input.question('\n제외할 번호 (여러 개는 쉼표나 공백, 없으면 Enter): ')).trim();
+    const answer = (await input.question('\n제외할 번호 (여러 개는 쉼표나 공백, 없으면 Enter, b: 뒤로): ')).trim();
     if (!answer) return numbered.length;
+    if (answer.toLowerCase() === 'b') return BACK;
     const numbers = parseExcludeNumbers(answer, numbered.length);
     if (!numbers) {
       message = `1~${numbered.length} 사이의 번호를 입력해 주세요.`;
@@ -483,7 +532,7 @@ async function selectExclusions(input, showTitle, title, client, provider, proje
     }
     for (const number of numbers) {
       const { group, item } = numbered[number - 1];
-      group.blocked = [...(group.blocked ?? []), { item, users: ['직접 제외'] }];
+      group.blocked = [...(group.blocked ?? []), { item, users: [DIRECT_EXCLUSION] }];
       group.items = group.items.filter(candidate => candidate.id !== item.id);
     }
     await moveBlockedCandidates(client, provider, project, groups);
@@ -515,8 +564,17 @@ async function runCleanup(rootDir, client, provider, project, groups) {
   const subnets = groups.find(group => group.step.label === '서브넷').items;
 
   for (const { step, items } of groups) {
+    if (step.label === '라우터') {
+      const links = unusedRouterLinks(groups);
+      if (links.routers.length > 0 && links.subnets.length > 0) {
+        await detachRouters(client, provider, project, links.routers, links.subnets, { keepOtherRoutes: true });
+      }
+    }
     if (items.length === 0) continue;
     stdout.write(`\n▶ ${step.label} ${items.length}개 삭제 중...\n`);
+    for (const item of items) {
+      stdout.write(`  - ${displayName(item)}\n`);
+    }
     if (step.label === '라우터') {
       await detachRouters(client, provider, project, items, subnets);
     }
@@ -550,57 +608,78 @@ async function runCleanup(rootDir, client, provider, project, groups) {
   }
 }
 
+/** 후보 조회부터 삭제까지. 후보 화면에서 b를 누르면 BACK을 돌려줘 이름 입력으로 돌아간다. */
+async function cleanupByPrefix(input, showTitle, title, env, rootDir, prefix) {
+  const { withContrabassProject } = await import('./api-config.mjs');
+  return withContrabassProject(env.values, async (firstClient, provider, project, relogin) => {
+    const client = createSessionClient(firstClient, relogin);
+    // 한 종류 조회가 실패해도 나머지는 진행한다. 인스턴스 스냅샷 목록에 테스트 이미지가 섞여도 지우지 않는다.
+    const testImageName = env.values.IMAGE_NAME?.trim();
+    const groups = [];
+    for (const step of CLEANUP_STEPS) {
+      try {
+        const found = await listMatching(client, provider, project, step, prefix);
+        const items = found.filter(item => !(step.label === '인스턴스 스냅샷' && item.name === testImageName));
+        groups.push({ step, items });
+      } catch (error) {
+        groups.push({ step, items: [], listError: errorText(error) });
+      }
+    }
+    await addVolumeDependents(client, provider, project, groups);
+    await moveBlockedCandidates(client, provider, project, groups);
+
+    while (true) {
+      const total = await selectExclusions(input, showTitle, title, client, provider, project, prefix, groups);
+      if (total === BACK) return BACK;
+      if (total === 0) {
+        stdout.write(`\n삭제할 대상이 없습니다.\n`);
+        return undefined;
+      }
+      stdout.write(`\n${color.red}위 ${total}개를 삭제합니다. 되돌릴 수 없습니다.${color.reset}\n`);
+      const confirm = (await input.question(`진행하려면 ${CONFIRM_WORD}를 입력하세요 (b: 뒤로): `)).trim();
+      if (confirm.toLowerCase() === 'b') continue;
+      if (confirm !== CONFIRM_WORD) {
+        stdout.write('\n취소했습니다. 아무것도 지우지 않았습니다.\n');
+        return undefined;
+      }
+      await runCleanup(rootDir, client, provider, project, groups);
+      return undefined;
+    }
+  });
+}
+
 /** 런처 메뉴 [c]. 후보를 보여 주고 사용자가 delete를 입력했을 때만 지운다. */
 export async function promptContrabassResourceCleanup(input, showTitle, env, rootDir, title) {
-  const defaultPrefix = env.values.RESOURCE_PREFIX?.trim() ?? '';
-  showTitle();
-  stdout.write(`\n▶ ${title}\n\n`);
-  stdout.write(`${color.yellow}※ 이름이 입력한 값으로 시작하는 자원을 ${env.values.PROJECT_NAME || '현재'} 프로젝트에서 지웁니다.\n`);
-  stdout.write(`  대상: ${CLEANUP_STEPS.map(step => step.label).join(', ')}${color.reset}\n\n`);
+  let defaultPrefix = env.values.RESOURCE_PREFIX?.trim() ?? '';
+  let message = '';
+  while (true) {
+    showTitle();
+    stdout.write(`\n▶ ${title}\n\n`);
+    stdout.write(`${color.yellow}※ 이름이 입력한 값으로 시작하는 자원을 ${env.values.PROJECT_NAME || '현재'} 프로젝트에서 지웁니다.\n`);
+    stdout.write('  삭제 안 하는 자원: 이미지, Swift 컨테이너, 프로젝트\n');
+    stdout.write(`  다른 사용자가 만든 자원이라도 이름이 입력한 값으로 시작하면 전부 삭제 후보로 표시됩니다. 목록을 꼭 확인하세요.${color.reset}\n\n`);
+    if (message) stdout.write(`${color.red}${message}${color.reset}\n\n`);
+    message = '';
 
-  const answer = (await input.question(`이름 시작 값 [${defaultPrefix}] (b: 뒤로): `)).trim();
-  if (answer.toLowerCase() === 'b') return;
-  const prefix = answer || defaultPrefix;
-  if (prefix.length < MIN_PREFIX_LENGTH) {
-    stdout.write(`\n${color.red}❌ 다른 자원을 지울 수 있어 ${MIN_PREFIX_LENGTH}글자 이상 입력해야 합니다.${color.reset}\n`);
+    const answer = (await input.question(`이름 시작 값 [${defaultPrefix}] (b: 뒤로): `)).trim();
+    if (answer.toLowerCase() === 'b') return;
+    const prefix = answer || defaultPrefix;
+    if (prefix.length < MIN_PREFIX_LENGTH) {
+      message = `❌ 다른 자원을 지울 수 있어 ${MIN_PREFIX_LENGTH}글자 이상 입력해야 합니다.`;
+      continue;
+    }
+
+    stdout.write('\n 🔑 삭제 후보를 조회합니다...\n');
+    try {
+      const result = await cleanupByPrefix(input, showTitle, title, env, rootDir, prefix);
+      if (result === BACK) {
+        defaultPrefix = prefix;
+        continue;
+      }
+    } catch (error) {
+      stdout.write(`\n${color.red}❌ 잔여 리소스 삭제 실패: ${errorText(error)}${color.reset}\n`);
+    }
     await input.question('\n[Enter] 돌아가기');
     return;
   }
-
-  stdout.write('\n 🔑 삭제 후보를 조회합니다...\n');
-  try {
-    const { withContrabassProject } = await import('./api-config.mjs');
-    await withContrabassProject(env.values, async (firstClient, provider, project, relogin) => {
-      const client = createSessionClient(firstClient, relogin);
-      // 한 종류 조회가 실패해도 나머지는 진행한다. 인스턴스 스냅샷 목록에 테스트 이미지가 섞여도 지우지 않는다.
-      const testImageName = env.values.IMAGE_NAME?.trim();
-      const groups = [];
-      for (const step of CLEANUP_STEPS) {
-        try {
-          const found = await listMatching(client, provider, project, step, prefix);
-          const items = found.filter(item => !(step.label === '인스턴스 스냅샷' && item.name === testImageName));
-          groups.push({ step, items });
-        } catch (error) {
-          groups.push({ step, items: [], listError: errorText(error) });
-        }
-      }
-      await addVolumeDependents(client, provider, project, groups);
-      await moveBlockedCandidates(client, provider, project, groups);
-      const total = await selectExclusions(input, showTitle, title, client, provider, project, prefix, groups);
-      if (total === 0) {
-        stdout.write(`\n"${prefix}"로 시작하는 삭제 대상이 없습니다.\n`);
-        return;
-      }
-      stdout.write(`\n${color.red}위 ${total}개를 삭제합니다. 되돌릴 수 없습니다.${color.reset}\n`);
-      const confirm = (await input.question(`진행하려면 ${CONFIRM_WORD}를 입력하세요: `)).trim();
-      if (confirm !== CONFIRM_WORD) {
-        stdout.write('\n취소했습니다. 아무것도 지우지 않았습니다.\n');
-        return;
-      }
-      await runCleanup(rootDir, client, provider, project, groups);
-    });
-  } catch (error) {
-    stdout.write(`\n${color.red}❌ 잔여 리소스 삭제 실패: ${errorText(error)}${color.reset}\n`);
-  }
-  await input.question('\n[Enter] 돌아가기');
 }
