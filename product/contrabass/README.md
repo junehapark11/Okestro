@@ -73,6 +73,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 | `08_management/06_INT-CON-048` | 호스트 유지보수 모드 실행 → 마이그레이션 → 이력 확인 → 유지보수 모드 해제 | 런처에서 유지보수·이동 호스트, 블록 마이그레이션 선택(`PW_MAINT_*`) |
 | `08_management/07_INT-CON-049` | 호스트 그룹 최적배치 조회 결과 캡처(실행 안 함) | 런처에서 호스트 그룹 선택(`PW_HOST_GROUP`) |
 | `08_management/08_INT-CON-061` | 관리 > 호스트 > 컨트롤러 탭의 DB 백업·호스트 백업 스케줄 캡처 | 조회 전용 |
+| `08_management/09_INT-CON-065` | CONTRABASS 엔진 연결 창에서 잘못된 Mole IP로 연결 확인 → 실패 문구·연결 버튼(활성·주황색) 확인 → 취소 | 저장 안 함, 기존 엔진 변경 없음 |
 | `09_masakari/01_INT-CON-054` | HA 설정 목록·상세·HA 호스트 캡처 | 런처에서 HA 설정 선택(`PW_MASAKARI_SEGMENT`), 조회 전용 |
 | `10_dashboard/01_INT-CON-002` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드(공급자) 가상 자원 개요·전체 가상 CPU/Memory 할당량 값이 뜬 뒤 캡처(상단·하단) | 조회 전용, 끝나면 PROJECT_NAME으로 복귀 |
 | `10_dashboard/02_INT-CON-003` | 상단 프로젝트를 전체 프로젝트로 바꿔 대시보드 「노드별 가상 자원 개요」 상세 보기 → 새 탭 Grafana Node Resource Monitoring 캡처 | 조회 전용, 끝나면 PROJECT_NAME으로 복귀 |
