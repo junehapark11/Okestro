@@ -29,6 +29,9 @@ import {
 import { createNovaInstanceSteps } from './nova-ui';
 
 const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
+const NONSTOP_OPTION_ATTEMPTS = 5;
+const NONSTOP_OPTION_WAIT_MS = 10_000;
+const NONSTOP_OPTION_RETRY_MS = 20_000;
 
 function formItem(root: Locator, label: RegExp): Locator {
   return root.locator('.ant-form-item, .form-item').filter({ hasText: label }).first();
@@ -80,6 +83,36 @@ async function enableNonstopResize(
   return findTableRow(page, instanceName);
 }
 
+/**
+ * 무중단 설정은 켠 뒤 1분쯤 지나야 사양 변경 창에 항목이 나타난다.
+ * 항목이 없으면 창을 닫고 기다렸다가 다시 연다.
+ */
+async function openNonstopResizeModal(
+  page: Page,
+  row: Locator,
+): Promise<{ modal: Locator; nonstop: Locator }> {
+  for (let attempt = 1; ; attempt += 1) {
+    await openRowAction(page, row, /사양\s*변경|Resize/);
+    const roleDialog = page.getByRole('dialog').last();
+    const modal = await roleDialog.isVisible().catch(() => false)
+      ? roleDialog
+      : page.locator('.ant-modal:visible').last();
+    await expect(modal).toBeVisible({ timeout: 15_000 });
+    const nonstop = modal.getByRole('radio', { name: /무중단 사양 변경/ }).first();
+    const appeared = await nonstop.waitFor({ state: 'visible', timeout: NONSTOP_OPTION_WAIT_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (appeared) return { modal, nonstop };
+    if (attempt >= NONSTOP_OPTION_ATTEMPTS) {
+      throw new Error('무중단 설정 후 약 2분이 지나도 무중단 사양 변경 항목이 나타나지 않았습니다.');
+    }
+    console.log(` >> 무중단 사양 변경 항목이 아직 없어 다시 확인합니다 (${attempt + 1}/${NONSTOP_OPTION_ATTEMPTS})`);
+    await modal.getByRole('button', { name: /취소|Cancel/ }).last().click();
+    await expect(modal).toBeHidden({ timeout: 15_000 });
+    await page.waitForTimeout(NONSTOP_OPTION_RETRY_MS);
+  }
+}
+
 async function resizeNonstopInstance(
   page: Page,
   row: Locator,
@@ -90,14 +123,7 @@ async function resizeNonstopInstance(
   await page.bringToFront();
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
-  await openRowAction(page, row, /사양\s*변경|Resize/);
-  const roleDialog = page.getByRole('dialog').last();
-  const modal = await roleDialog.isVisible().catch(() => false)
-    ? roleDialog
-    : page.locator('.ant-modal:visible').last();
-  await expect(modal).toBeVisible({ timeout: 15_000 });
-  const nonstop = modal.getByRole('radio', { name: /무중단 사양 변경/ }).first();
-  await expect(nonstop).toBeVisible({ timeout: 15_000 });
+  const { modal, nonstop } = await openNonstopResizeModal(page, row);
   await nonstop.scrollIntoViewIfNeeded();
   await nonstop.hover();
   await page.waitForTimeout(700);
