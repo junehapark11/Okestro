@@ -377,7 +377,7 @@ export async function init_log(
         options.scenario,
       ),
       executionNetwork: options.executionNetwork
-        ?? process.env.PW_EXECUTION_NETWORK?.trim(),
+        ?? process.env.TEST_EXECUTION?.trim(),
     },
   );
 

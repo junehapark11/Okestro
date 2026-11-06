@@ -147,7 +147,7 @@ function runSessionFolderForTest(testFile: string) {
   const stamp = ensureRunStamp();
   const folder = runReportFolderName(
     stamp,
-    process.env.PW_EXECUTION_NETWORK?.trim() ?? '',
+    process.env.TEST_EXECUTION?.trim() ?? '',
   );
   violaRunStampByFile.set(testFile, folder);
   return folder;

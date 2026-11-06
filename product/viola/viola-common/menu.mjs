@@ -14,9 +14,11 @@ import {
 } from 'node:process';
 
 import {
-  EXECUTION_NETWORK_ENV,
-  executionNetworkFromEnv,
-  promptExecutionNetwork,
+  formatTestExecutionDisplay,
+  resolveTestExecution,
+  TEST_EXECUTION_ENV,
+  TEST_EXECUTION_LABEL,
+  warnMissingTestExecution,
 } from '../../../common/env/execution-network.mjs';
 import {
   end_log,
@@ -105,6 +107,13 @@ function waitForEnter() {
   });
 }
 
+function printViolaScenarioMenuHeader(values) {
+  stdout.write(
+    `  ${color.dim}${TEST_EXECUTION_LABEL}:${color.reset} `
+    + `${formatTestExecutionDisplay(values)}\n`,
+  );
+}
+
 /*
  * Viola 시나리오 메뉴와 실행입니다.
  * 이미지 Push, 전체 실행, 리소스 삭제, 개별 시나리오를 여기서 고르고 실행합니다.
@@ -123,6 +132,8 @@ export async function runViolaMenu({
   const scenarios = directoriesWithSpecs(productPath);
 
   while (true) {
+    env = environment.loadEnv();
+
     const scenario = await select(
       currentInput,
       scenarios,
@@ -156,7 +167,8 @@ export async function runViolaMenu({
         ],
         redraw: () => {
           showTitle();
-          stdout.write('\n▶ 시나리오 선택\n');
+          stdout.write('\n▶ 시나리오 선택\n\n');
+          printViolaScenarioMenuHeader(env.values);
         },
       },
     );
@@ -198,21 +210,12 @@ export async function runViolaMenu({
         continue;
       }
 
-      const batchExecutionNetwork = await promptExecutionNetwork(
-        currentInput,
-        {
-          envValue: env.values[EXECUTION_NETWORK_ENV]
-            ?? executionNetworkFromEnv(),
-        },
-      );
+      const batchExecutionNetwork = resolveTestExecution(env.values);
 
-      if (batchExecutionNetwork === BACK) {
+      if (!batchExecutionNetwork) {
+        warnMissingTestExecution();
+        await currentInput.question('[Enter] 계속 진행');
         continue;
-      }
-
-      if (batchExecutionNetwork === QUIT) {
-        currentInput.close();
-        process.exit(0);
       }
 
       currentInput.close();
@@ -220,7 +223,7 @@ export async function runViolaMenu({
         rootDir,
         values: {
           ...env.values,
-          [EXECUTION_NETWORK_ENV]: batchExecutionNetwork,
+          [TEST_EXECUTION_ENV]: batchExecutionNetwork,
         },
         runTests,
         scenarios: batch.scenarios,
@@ -246,28 +249,19 @@ export async function runViolaMenu({
     };
 
     if (isDelete) {
-      delete runValues[EXECUTION_NETWORK_ENV];
+      delete runValues[TEST_EXECUTION_ENV];
     } else {
-      executionNetwork = await promptExecutionNetwork(
-        currentInput,
-        {
-          envValue: env.values[EXECUTION_NETWORK_ENV]
-            ?? executionNetworkFromEnv(),
-        },
-      );
+      executionNetwork = resolveTestExecution(env.values);
 
-      if (executionNetwork === BACK) {
+      if (!executionNetwork) {
+        warnMissingTestExecution();
+        await currentInput.question('[Enter] 계속 진행');
         continue;
-      }
-
-      if (executionNetwork === QUIT) {
-        currentInput.close();
-        process.exit(0);
       }
 
       runValues = {
         ...env.values,
-        [EXECUTION_NETWORK_ENV]: executionNetwork,
+        [TEST_EXECUTION_ENV]: executionNetwork,
       };
     }
 

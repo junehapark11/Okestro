@@ -20,10 +20,20 @@ import {
   select,
 } from '../utils/menu.mjs';
 import {
+  CHANGE_TEST_EXECUTION_ACTION_LABEL,
+  changeTestExecution,
+  TEST_EXECUTION_ENV,
+  TEST_EXECUTION_LABEL,
+  readTestExecutionSelection,
+} from './execution-network.mjs';
+import {
   color,
+  displayTextWidth,
+  ENV_VAR_LINE_PREFIX,
   envPromptQuestion,
   formatEnvVarLine,
   maxEnvKeyLabelWidth,
+  padDisplayEnd,
   printEnvPromptGuide,
   printEnvPromptItem,
 } from '../utils/ui.mjs';
@@ -66,6 +76,7 @@ export function createEnvironmentManager(rootDir) {
   const harborImageSuffix = '/library/nginx-golden:v1.2';
   const applyNewConfigLabel = '새로운 설정 적용';
   const keepEnvConfigLabel = '기존 설정 유지';
+  const changeTestExecutionLabel = CHANGE_TEST_EXECUTION_ACTION_LABEL;
   const apiEnvConfigLabel = 'API 목록에서 설정';
   const manualEnvConfigLabel = '직접 입력';
   const contrabassVerificationEnvKeys = [
@@ -101,6 +112,44 @@ export function createEnvironmentManager(rootDir) {
     'BACKUP_REPO_ID',
     'BACKUP_REPO_PW',
   ];
+
+  const COMMON_ENV_KEY_ORDER = [
+    'BASE_URL',
+    'USERNAME',
+    'PASSWORD',
+    'BF_EMAIL_CODE',
+    TEST_EXECUTION_ENV,
+  ];
+
+  function isCommonEnvSection(sectionNames) {
+    const normalized = sectionNames.map(
+      name => name.toLowerCase(),
+    );
+
+    return normalized.length === 2
+      && normalized.includes('root')
+      && normalized.includes('bootfactory');
+  }
+
+  function orderEnvEntries(
+    values,
+    keyOrder,
+  ) {
+    if (!keyOrder?.length) {
+      return Object.entries(values);
+    }
+
+    const ordered = keyOrder
+      .filter(key => key in values)
+      .map(key => [key, values[key]]);
+    const rest = Object.entries(values)
+      .filter(([key]) => !keyOrder.includes(key));
+
+    return [
+      ...ordered,
+      ...rest,
+    ];
+  }
 
   async function ensureEnvFile() {
     if (!existsSync(playwrightConfigPath)) {
@@ -201,6 +250,29 @@ export function createEnvironmentManager(rootDir) {
     return values;
   }
 
+  function displaySharedTestExecution(
+    rootValues,
+    changedKeys = new Set(),
+    labelColumnWidth = 8,
+  ) {
+    const value = String(rootValues[TEST_EXECUTION_ENV] ?? '').trim()
+      || '(미설정)';
+    const valueColor = changedKeys.has(TEST_EXECUTION_ENV)
+      ? color.green
+      : color.magenta;
+    const coloredValue = valueColor
+      ? `${valueColor}${value}${color.reset}`
+      : value;
+    const label = padDisplayEnd(
+      `${TEST_EXECUTION_LABEL} (공통)`,
+      labelColumnWidth,
+    );
+
+    stdout.write(
+      `${ENV_VAR_LINE_PREFIX}${label} : ${coloredValue}\n\n`,
+    );
+  }
+
   function displayContrabassEnvValues(
     values,
     changedKeys = new Set(),
@@ -228,18 +300,40 @@ export function createEnvironmentManager(rootDir) {
     values,
     changedKeys = new Set(),
     sectionNames = [],
+    rootValues = {},
   ) {
     stdout.write(`\n▶ ${contextLabel}\n`);
     stdout.write(
       `📌 현재 설정된 환경변수\n\n`,
     );
 
+    const isProductSection = isContrabassSection(sectionNames)
+      || isViolaSection(sectionNames);
+
+    if (isProductSection) {
+      const sharedLabelWidth = Math.max(
+        displayTextWidth(`${TEST_EXECUTION_LABEL} (공통)`),
+        isContrabassSection(sectionNames)
+          ? maxEnvKeyLabelWidth(contrabassVerificationEnvKeys)
+          : maxEnvKeyLabelWidth(Object.keys(values)),
+      );
+      displaySharedTestExecution(
+        rootValues,
+        changedKeys,
+        sharedLabelWidth,
+      );
+    }
+
     if (isContrabassSection(sectionNames)) {
       displayContrabassEnvValues(values, changedKeys);
       return;
     }
 
-    displayEnvValues(values, changedKeys);
+    const displayOrder = isCommonEnvSection(sectionNames)
+      ? COMMON_ENV_KEY_ORDER
+      : undefined;
+
+    displayEnvValues(values, changedKeys, displayOrder);
   }
 
   function getTemplateDefaults(sectionNames) {
@@ -273,8 +367,9 @@ export function createEnvironmentManager(rootDir) {
   function displayEnvValues(
     values,
     changedKeys = new Set(),
+    keyOrder,
   ) {
-    const entries = Object.entries(values);
+    const entries = orderEnvEntries(values, keyOrder);
 
     if (entries.length === 0) {
       stdout.write(
@@ -450,9 +545,11 @@ export function createEnvironmentManager(rootDir) {
     {
       indexOffset = 0,
       total,
+      keyOrder,
     } = {},
   ) {
-    const entries = Object.entries(values);
+    const entries = orderEnvEntries(values, keyOrder);
+    const stepTotal = total ?? entries.length;
 
     if (entries.length === 0) {
       stdout.write(
@@ -478,15 +575,40 @@ export function createEnvironmentManager(rootDir) {
             .filter(name => updates[name] !== values[name]),
         ),
       );
+
       printEnvPromptGuide(promptLabel, {
         quitAction: '취소',
       });
       printEnvPromptItem({
         index: indexOffset + index + 1,
-        total: total ?? entries.length,
+        total: stepTotal,
         key,
         value,
       });
+
+      if (key === TEST_EXECUTION_ENV) {
+        const picked = await readTestExecutionSelection(
+          input,
+          { current: value },
+        );
+
+        if (picked === QUIT) {
+          return QUIT;
+        }
+
+        if (picked === BACK) {
+          if (index === 0) {
+            return BACK;
+          }
+
+          index -= 1;
+          continue;
+        }
+
+        updates[key] = picked;
+        index += 1;
+        continue;
+      }
 
       const answer = (await input.question(
         envPromptQuestion(key, current),
@@ -584,13 +706,25 @@ export function createEnvironmentManager(rootDir) {
         ...collectSectionValues(template.sections, sectionNames),
         ...collectSectionValues(env.sections, sectionNames),
       };
+      const rootValues = collectSectionValues(
+        env.sections,
+        ['root'],
+      );
 
       const contrabassApiMenu = Boolean(configureFromApi)
         && isContrabassSection(sectionNames);
-      const actions = [
-        applyNewConfigLabel,
-        keepEnvConfigLabel,
-      ];
+      const productEnvMenu = isContrabassSection(sectionNames)
+        || isViolaSection(sectionNames);
+      const actions = productEnvMenu
+        ? [
+            keepEnvConfigLabel,
+            applyNewConfigLabel,
+            changeTestExecutionLabel,
+          ]
+        : [
+            applyNewConfigLabel,
+            keepEnvConfigLabel,
+          ];
       const templateDefaults = getTemplateDefaults(sectionNames);
       const hasConfig = hasConfiguredValues(
         sectionValues,
@@ -616,6 +750,7 @@ export function createEnvironmentManager(rootDir) {
                 sectionValues,
                 new Set(),
                 sectionNames,
+                rootValues,
               );
 
               if (emptyConfigNotice) {
@@ -637,8 +772,34 @@ export function createEnvironmentManager(rootDir) {
           sectionValues,
           new Set(),
           sectionNames,
+          rootValues,
         );
         action = applyNewConfigLabel;
+      }
+
+      if (action === changeTestExecutionLabel) {
+        const changeResult = await changeTestExecution(
+          input,
+          {
+            updateEnv: (updates, sections) => {
+              updateEnvFile(envPath, updates, sections);
+            },
+          },
+          {
+            currentValue: rootValues[TEST_EXECUTION_ENV] ?? '',
+          },
+        );
+
+        if (changeResult === QUIT) {
+          return QUIT;
+        }
+
+        if (changeResult !== BACK) {
+          env = loadEnvSections(envPath);
+        }
+
+        showSelectionMenu = true;
+        continue;
       }
 
       if (action === keepEnvConfigLabel) {
@@ -664,6 +825,7 @@ export function createEnvironmentManager(rootDir) {
           },
           changedKeys,
           sectionNames,
+          rootValues,
         );
       };
 
@@ -736,6 +898,7 @@ export function createEnvironmentManager(rootDir) {
                     ...changedKeys,
                   ]),
                   sectionNames,
+                  rootValues,
                 );
               },
               {
@@ -771,6 +934,7 @@ export function createEnvironmentManager(rootDir) {
                 },
                 changedKeys,
                 sectionNames,
+                rootValues,
               );
             },
           );
@@ -810,6 +974,7 @@ export function createEnvironmentManager(rootDir) {
                   ...changedKeys,
                 ]),
                 sectionNames,
+                rootValues,
               );
             },
             {
@@ -867,7 +1032,13 @@ export function createEnvironmentManager(rootDir) {
               },
               changedKeys,
               sectionNames,
+              rootValues,
             );
+          },
+          {
+            keyOrder: isCommonEnvSection(sectionNames)
+              ? COMMON_ENV_KEY_ORDER
+              : undefined,
           },
         );
       }
@@ -896,7 +1067,13 @@ export function createEnvironmentManager(rootDir) {
       if (isContrabassSection(sectionNames)) {
         displayContrabassEnvValues(savedValues, savedChangedKeys);
       } else {
-        displayEnvValues(savedValues, savedChangedKeys);
+        displayEnvValues(
+          savedValues,
+          savedChangedKeys,
+          isCommonEnvSection(sectionNames)
+            ? COMMON_ENV_KEY_ORDER
+            : undefined,
+        );
       }
       await sleep(3000);
 

@@ -3,6 +3,9 @@ import {
 } from 'node:fs';
 
 import {
+  TEST_EXECUTION_LABEL,
+} from '../env/execution-network.mjs';
+import {
   browserModeLabel,
   countLogTests,
   formatLogOs,
@@ -164,11 +167,11 @@ export function buildLogHeader(
   lines.push(`Timestamp: ${timestamp}`);
 
   const executionNetwork = meta.executionNetwork
-    ?? process.env.PW_EXECUTION_NETWORK?.trim()
+    ?? process.env.TEST_EXECUTION?.trim()
     ?? '';
 
   if (executionNetwork) {
-    lines.push(`수행망 : ${executionNetwork}`);
+    lines.push(`${TEST_EXECUTION_LABEL} : ${executionNetwork}`);
   }
 
   lines.push(

@@ -15,6 +15,9 @@ import {
 } from 'node:process';
 
 import {
+  TEST_EXECUTION_LABEL,
+} from '../../../common/env/execution-network.mjs';
+import {
   buildLogFileName,
   countLogTests,
   end_log,
@@ -1036,7 +1039,7 @@ function buildBatchSummaryLines({
     '',
     '테스트 정보',
     `Mode       : 전체 시나리오 (${requirementLabel})`,
-    `${padDisplay('수행망', 11)}: ${executionNetwork.trim() || '미지정'}`,
+    `${padDisplay(TEST_EXECUTION_LABEL, 22)}: ${executionNetwork.trim() || '미지정'}`,
     `Started at : ${formatStamp(startedAt)}`,
     `Duration   : ${formatClock(Date.now() - startedAt.getTime())}`,
     `Scenarios  : ${results.map(item => item.code).join(' → ')}`,

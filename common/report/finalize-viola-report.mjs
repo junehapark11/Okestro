@@ -68,7 +68,7 @@ export async function finalizeViolaScenarioReport({
   scenarioName,
   runStamp,
   runStartedAt,
-  executionNetwork = process.env.PW_EXECUTION_NETWORK?.trim() ?? '',
+  executionNetwork = process.env.TEST_EXECUTION?.trim() ?? '',
 }) {
   if (!/^\d{12}$/.test(runStamp)) {
     return;

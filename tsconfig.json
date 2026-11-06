@@ -20,6 +20,7 @@
     "product/**/*.mts",
     "common/**/*.ts",
     "common/**/*.mts",
+    "common/**/*.d.ts",
     "playwright.config.ts"
   ]
 }

@@ -10,6 +10,10 @@ import {
 } from 'node:process';
 
 import {
+  formatTestExecutionDisplay,
+  TEST_EXECUTION_LABEL,
+} from '../../../common/env/execution-network.mjs';
+import {
   BACK,
   QUIT,
   select,
@@ -509,9 +513,14 @@ export async function selectContrabassRequest({
       ],
       redraw: () => {
         showTitle();
-        stdout.write('\n▶ CONTRABASS 시나리오 선택\n');
+        stdout.write('\n▶ CONTRABASS 시나리오 선택\n\n');
         stdout.write(
-          ` 테스트 이미지: ${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
+          `  ${color.dim}${TEST_EXECUTION_LABEL}:${color.reset} `
+          + `${formatTestExecutionDisplay(env.values)}\n`,
+        );
+        stdout.write(
+          `  ${color.dim}테스트 이미지:${color.reset} `
+          + `${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
         );
         if (migratedImage) {
           stdout.write(`${color.dim}   (ids.env에 남아 있던 업로드 이미지 선택값을 .env IMAGE_NAME으로 옮겼습니다)${color.reset}\n`);

@@ -161,7 +161,7 @@ function orderPreconditionsWithImageUploadFirst(
 }
 
 function executionNetworkFromEnv(): string {
-  return process.env.PW_EXECUTION_NETWORK?.trim() ?? '';
+  return process.env.TEST_EXECUTION?.trim() ?? '';
 }
 
 function tcIdFromSpecPath(

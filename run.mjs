@@ -32,9 +32,14 @@ import {
   printHeader,
 } from './common/utils/ui.mjs';
 import {
-  EXECUTION_NETWORK_ENV,
-  executionNetworkFromEnv,
-  promptExecutionNetwork,
+  CHANGE_TEST_EXECUTION_ACTION_LABEL,
+  CHANGE_TEST_EXECUTION_MENU,
+  changeTestExecution,
+  formatTestExecutionDisplay,
+  resolveTestExecution,
+  TEST_EXECUTION_ENV,
+  TEST_EXECUTION_LABEL,
+  warnMissingTestExecution,
 } from './common/env/execution-network.mjs';
 import {
   end_log,
@@ -211,12 +216,43 @@ try {
               ? choice
               : choice.toUpperCase()
           ),
+          letterChoices: [
+            {
+              key: 'm',
+              label: CHANGE_TEST_EXECUTION_ACTION_LABEL,
+              value: CHANGE_TEST_EXECUTION_MENU,
+              position: 'top',
+            },
+          ],
+          subheading: () => {
+            stdout.write(
+              `  ${color.dim}${TEST_EXECUTION_LABEL}:${color.reset} `
+              + `${formatTestExecutionDisplay(env.values)}`,
+            );
+          },
           redraw: showTitle,
         },
       );
 
       if (product === BACK) {
         quit(input);
+      }
+
+      if (product === CHANGE_TEST_EXECUTION_MENU) {
+        const changeResult = await changeTestExecution(
+          input,
+          environment,
+          {
+            currentValue: resolveTestExecution(env.values),
+          },
+        );
+
+        if (changeResult === QUIT) {
+          quit(input);
+        }
+
+        env = environment.loadEnv();
+        continue;
       }
 
       if (product === '통합 결과서 생성') {
@@ -314,33 +350,29 @@ try {
               stdout.write(`\n${request.notice}\n`);
             }
 
-            const executionNetworkEnvValue = request.values?.[EXECUTION_NETWORK_ENV]
-              ?? env.values[EXECUTION_NETWORK_ENV]
-              ?? executionNetworkFromEnv();
-            let executionNetwork;
+            const executionNetwork = request.skipExecutionNetworkPrompt
+              ? ''
+              : resolveTestExecution({
+                ...env.values,
+                ...request.values,
+              });
 
-            if (request.skipExecutionNetworkPrompt) {
-              executionNetwork = executionNetworkEnvValue;
-            } else {
-              executionNetwork = await promptExecutionNetwork(
-                input,
-                { envValue: executionNetworkEnvValue },
-              );
-
-              if (executionNetwork === BACK) {
-                continue;
-              }
-
-              if (executionNetwork === QUIT) {
-                quit(input);
-              }
+            if (
+              !request.skipExecutionNetworkPrompt
+              && !executionNetwork
+            ) {
+              warnMissingTestExecution();
+              await input.question('[Enter] 계속 진행');
+              continue;
             }
 
             const runBatchStartedAt = Date.now();
             const runBatchStamp = runStampFromMs(runBatchStartedAt);
             const runValues = {
               ...request.values,
-              [EXECUTION_NETWORK_ENV]: executionNetwork,
+              ...(executionNetwork
+                ? { [TEST_EXECUTION_ENV]: executionNetwork }
+                : {}),
             };
 
             input.close();
@@ -435,6 +467,7 @@ try {
           });
 
           input = menu.input;
+          env = environment.loadEnv();
           continue;
         }
 

@@ -29,22 +29,23 @@ export const line = {
 /** 런처 목록·입력 안내에만 쓰는 표시 이름 (.env 키는 그대로) */
 const ENV_KEY_LABELS = {
   BASE_URL: '포털 URL',
+  TEST_EXECUTION: '테스트 수행망',
   USERNAME: '아이디',
   PASSWORD: '비밀번호',
   BF_EMAIL_CODE: '이메일 인증 코드',
-  CLUSTER_NAME: 'Viola 클러스터',
-  NAMESPACE: 'Viola 수행할 네임스페이스',
-  HARBOR_URL: 'Viola Harbor URL',
-  WORKER_NODE_NAME: 'Viola 리소스가 동작할 워커 노드',
+  CLUSTER_NAME: '클러스터',
+  NAMESPACE: '수행할 네임스페이스',
+  HARBOR_URL: 'Harbor URL',
+  WORKER_NODE_NAME: '리소스가 동작할 워커 노드',
   BACKUP_REPO_URL: '백업 저장소 URL(SeaweedFS or Minio URL)',
   BACKUP_REPO_ID: '백업 저장소 아이디',
   BACKUP_REPO_PW: '백업 저장소 비밀번호',
-  PROVIDER_NAME: 'Contrabass 공급자',
-  PROJECT_NAME: 'Contrabass 프로젝트',
-  IMAGE_NAME: 'Contrabass 검증 이미지',
+  PROVIDER_NAME: '공급자',
+  PROJECT_NAME: '프로젝트',
+  IMAGE_NAME: '검증 이미지',
   VOLUME_TYPE_NAME: 'VM 볼륨 타입',
-  STORAGE_BACKEND_NAME: 'Contrabass 스토리지',
-  RESOURCE_PREFIX: 'Contrabass 리소스 생성 접두사',
+  STORAGE_BACKEND_NAME: '스토리지',
+  RESOURCE_PREFIX: '리소스 생성 접두사',
 };
 
 export function envKeyLabel(key) {
@@ -178,6 +179,7 @@ export function printSelectMenu(
     indent = '',
     sections,
     heading,
+    subheading,
   } = {},
 ) {
   if (sections) {
@@ -186,6 +188,7 @@ export function printSelectMenu(
       formatChoice,
       backLabel,
       heading,
+      subheading,
     });
     return;
   }
@@ -265,12 +268,23 @@ function printSectionMenu(
     formatChoice,
     backLabel,
     heading,
+    subheading,
   },
 ) {
   stdout.write('\n');
 
   if (heading) {
-    stdout.write(`${heading}\n\n`);
+    stdout.write(`${heading}\n`);
+  }
+
+  if (subheading) {
+    stdout.write('\n');
+    subheading();
+    stdout.write('\n');
+  }
+
+  if (heading || subheading) {
+    stdout.write('\n');
   }
 
   choices.forEach((choice, index) => {
@@ -366,6 +380,12 @@ export function printEnvPromptItem({
     );
   }
 
+  if (key === 'TEST_EXECUTION') {
+    stdout.write(
+      `\n   ℹ️ ${color.dim}아래 목록 번호(1~5)를 입력하세요.${color.reset}\n`,
+    );
+  }
+
   if (key === 'HARBOR_URL') {
     stdout.write(
       `\n   ℹ️ ${color.dim}Harbor 주소만 입력하세요. 
@@ -386,6 +406,9 @@ export function envPromptQuestion(key, example) {
   const hint = example
     ? `${color.dim}(ex: ${example} )${color.reset}`
     : '';
+  const verb = key === 'TEST_EXECUTION'
+    ? '선택'
+    : '입력';
 
-  return `\n   ✏️ ${color.cyan}${label}${color.reset} 입력${hint} > `;
+  return `\n   ✏️ ${color.cyan}${label}${color.reset} ${verb}${hint} > `;
 }
