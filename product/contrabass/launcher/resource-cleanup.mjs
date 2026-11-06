@@ -229,6 +229,28 @@ function createSessionClient(initialClient, relogin) {
 }
 
 /**
+ * 삭제할 인스턴스에 연결된 볼륨은 이름이 달라도 후보에 넣는다.
+ * 부트 볼륨은 이름이 없어 prefix로 찾을 수 없고, 남으면 볼륨 타입도 지울 수 없기 때문이다.
+ */
+async function addAttachedVolumes(client, provider, project, groups) {
+  const volumeGroup = groups.find(group => group.step.label === '볼륨');
+  const serverGroup = groups.find(group => group.step.label === '인스턴스');
+  if (volumeGroup.listError || serverGroup.listError) return;
+
+  const servers = new Map(serverGroup.items.map(item => [item.id, item]));
+  const known = new Set(volumeGroup.items.map(item => item.id));
+  for (const volume of await listAll(client, provider, project, volumeGroup.step.path, volumeGroup.step.scope)) {
+    const item = normalizeItem(volume, volumeGroup.step);
+    const attachedServers = (volume.attachments ?? []).filter(attachment => servers.has(attachment.serverId));
+    if (!item || known.has(item.id) || attachedServers.length === 0) continue;
+    volumeGroup.items.push({
+      ...item,
+      attachedTo: attachedServers.map(attachment => displayName(servers.get(attachment.serverId))).join(', '),
+    });
+  }
+}
+
+/**
  * 삭제할 볼륨의 스냅샷·백업·백업 스케줄은 이름이 달라도 후보에 넣는다.
  * 스냅샷이 남으면 볼륨이 지워지지 않고, 자동 생성분은 prefix로 시작하지 않기 때문이다.
  */
@@ -456,7 +478,7 @@ async function moveBlockedCandidates(client, provider, project, groups) {
       const attachedTo = (volume.attachments ?? [])
         .map(attachment => attachment.serverName || serverNames.get(attachment.serverId) || attachment.serverId);
       const usage = attachedTo.length > 0 ? `인스턴스 ${attachedTo.join(', ')} 연결` : '연결 없음';
-      block('볼륨 타입', typeId, `볼륨 ${volume.name || volume.id} (${usage})`);
+      block('볼륨 타입', typeId, `볼륨 ${volume.name || volume.id.slice(0, 8)} (${usage})`);
     }
   }
 
@@ -497,17 +519,20 @@ function printCandidates(groups, provider, project, prefix) {
     stdout.write(`\n${step.label} ${items.length}개\n`);
     for (const item of items) {
       numbered.push({ group, item });
-      const owner = item.ownerName ? ` ${color.dim}← 볼륨 ${item.ownerName} 소속${color.reset}` : '';
+      const relation = item.ownerName ? `볼륨 ${item.ownerName} 소속` : item.attachedTo && `인스턴스 ${item.attachedTo} 연결`;
+      const owner = relation ? ` ${color.dim}← ${relation}${color.reset}` : '';
       stdout.write(`  [${numbered.length}] ${displayName(item)} (${item.status})${owner}\n`);
     }
   }
   const blocked = groups.flatMap(({ step, blocked: entries = [] }) => entries.map(entry => ({ step, ...entry })));
   if (blocked.length > 0) {
-    stdout.write(`\n${color.yellow}삭제 제외 ${blocked.length}개\n`);
+    stdout.write(`\n${color.yellow}삭제 제외 ${blocked.length}개${color.reset}\n`);
     for (const { step, item, users } of blocked) {
-      stdout.write(`  - ${step.label} ${displayName(item)} ← ${users.join(', ')}\n`);
+      stdout.write(`\n  ${color.yellow}${step.label} ${displayName(item)}${color.reset}\n`);
+      for (const user of users) {
+        stdout.write(`    └ ${user}\n`);
+      }
     }
-    stdout.write(color.reset);
   }
   return numbered;
 }
@@ -637,6 +662,7 @@ async function cleanupByPrefix(input, showTitle, title, env, rootDir, prefix) {
         groups.push({ step, items: [], listError: errorText(error) });
       }
     }
+    await addAttachedVolumes(client, provider, project, groups);
     await addVolumeDependents(client, provider, project, groups);
     await moveBlockedCandidates(client, provider, project, groups);
 
