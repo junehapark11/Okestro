@@ -1,12 +1,6 @@
 # VIOLA K8s API 자동화 테스트 실행 가이드
 
-> **문서 범위**
->
-> 이 문서는 `automation-unified` 저장소의 `products/viola/` 자동화에 대한
-> **VIOLA 테스트 실행 방법**을 안내합니다.
->
-> 문서에 표시된 파일 경로는 별도 표기가 없는 경우
-> `products/viola/`를 기준으로 한 상대 경로입니다.
+이 문서는 사용자 배포본에서 VIOLA API 자동화 테스트를 실행하는 방법을 안내합니다. 파일 경로는 배포본 폴더 기준입니다.
 
 VIOLA K8s API 자동화 테스트는 쿠버네티스 관련 VIOLA API를 cURL로 호출하여 검증하는 Bash 테스트 도구입니다.
 
@@ -28,7 +22,7 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
   * [6.3 연결 및 인증 설정](#63-연결-및-인증-설정)
   * [6.4 테스트 환경 설정](#64-테스트-환경-설정)
   * [6.5 메인 메뉴 진입](#65-메인-메뉴-진입)
-  * [6.6 통합 파이프라인 — Harbor push](#66-통합-파이프라인--harbor-push)
+  * [6.6 Docker/Helm 이미지 Push](#66-dockerhelm-이미지-push)
   * [6.7 시나리오 리소스 생성](#67-시나리오-리소스-생성)
   * [6.8 API Post 검증](#68-api-post-검증)
   * [6.9 시나리오 리소스 삭제](#69-시나리오-리소스-삭제)
@@ -40,8 +34,6 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 * [11. 전체 실행 순서](#11-전체-실행-순서)
 * [12. 로그 확인](#12-로그-확인)
 * [13. 테스트 종료 체크리스트](#13-테스트-종료-체크리스트)
-* [14. 프로젝트 구조](#14-프로젝트-구조)
-* [15. 코드 수정 시 참고](#15-코드-수정-시-참고)
 
 ---
 
@@ -56,8 +48,6 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 * 고객사 요구사항(Helm, GPU, StorageClass)에 맞춘 일괄 실행
 * 테스트 결과 및 로그 확인
 * 테스트 종료 후 잔여 리소스 확인 및 정리
-
-스크립트 수정, 시나리오 추가 또는 공통 모듈 변경이 필요한 경우에는 문서 하단의 [코드 수정 시 참고](#15-코드-수정-시-참고)를 확인하세요.
 
 ---
 
@@ -79,7 +69,7 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 ## 주요 주의사항
 
 * 운영 Namespace에서는 실행하지 마세요.
-* Namespace는 VIOLA(또는 포털)에서 **미리 생성**해 두어야 합니다. 자동화가 Namespace를 대신 만들어 주지 않습니다.
+* 대상 Namespace는 `[101]` 환경 설정에서 **새로 생성**하거나 기존 목록에서 선택할 수 있습니다.
 * Deploy 서버에 테스트 tool·검증 이미지를 반입한 뒤 파이프라인을 실행하세요.
 * 테스트 종료 후 시나리오 Delete 또는 `[103]` 잔여 리소스 삭제를 수행하세요.
 * Create부터 Delete가 끝날 때까지 Domain·Namespace·인증 정보를 바꾸지 않는 것을 권장합니다.
@@ -96,12 +86,12 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 | 필수 도구 (Deploy) | Bash 4 이상, curl, jq |
 | 파이프라인 | rsync (Deploy → Biz 파일 전송) |
 | Biz 전용 | nerdctl, helm (Harbor push) |
-| VIOLA 환경 | API 접근이 가능한 Domain, 사전 생성된 Namespace |
+| VIOLA 환경 | API 접근이 가능한 Domain |
 | 인증 방식 | CMP Cookie 또는 BootFactory Bearer Token |
 | 검증 파일 | Deploy 서버에 테스트 tool(tar/zip), Docker/Helm 검증 이미지 반입 |
 | Biz 접근 | Deploy에서 Biz master 노드로의 SSH |
 
-`./run.sh` 실행 시 필수 도구를 확인하며, 필요한 경우 자동 설치를 시도합니다.
+`./run.sh` 시작 시 Bash, curl, jq 사용 가능 여부를 확인합니다. PC에 curl 또는 jq가 없으면 배포본에 포함된 실행 파일을 사용합니다.
 
 ---
 
@@ -111,7 +101,7 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 
 * [ ] 테스트 대상 Domain에 접속할 수 있다.
 * [ ] 사용할 인증 방식이 Cookie인지 Bearer Token인지 확인했다.
-* [ ] 대상 Namespace를 미리 생성했다.
+* [ ] 대상 Namespace를 준비했다 (기존 Namespace 선택 또는 환경 설정에서 새로 생성).
 * [ ] Deploy 서버에 테스트 tool·검증 이미지를 반입했다.
 * [ ] Deploy에서 Biz 서버로 SSH 접속이 가능하다.
 * [ ] Helm / GPU / CSI(StorageClass) 사용 시 대상 클러스터 지원 여부를 확인했다.
@@ -124,23 +114,24 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 처음 사용하는 경우 아래 순서대로 진행하세요.
 
 ```text
-① 레포 루트에서 ./run.sh 실행
+① 배포본 폴더에서 ./run.sh 실행
 ② [2] VIOLA 선택
 ③ 인증 방식 선택 (Cookie / Bearer)
 ④ 환경 설정 (Domain, Namespace 등)
-⑤ [p] 통합 파이프라인 → 1) Harbor push
-⑥ 시나리오 Create
-⑦ [p] 통합 파이프라인 → 2) API Post 검증
-⑧ 시나리오 Delete
-⑨ [103] 잔여 리소스 확인·정리
-⑩ [102] 로그 확인 및 테스트 종료
+⑤ [i] Docker/Helm 이미지 Push
+⑥ 시나리오 번호 → [1] 리소스 생성 + Post 검증
+⑦ 같은 시나리오에서 [2] 리소스 삭제
+⑧ [103] 잔여 리소스 확인·정리
+⑨ [102] 로그 확인 및 테스트 종료
 ```
+
+시나리오 `[1]`은 Post가 있는 시나리오에서 생성 직후 Post 검증까지 수행합니다. S10은 Post가 없어 생성만 합니다. Post만 다시 돌릴 때는 `[p]`를 사용합니다.
 
 여러 시나리오를 연속으로 수행할 때는 다음을 권장합니다.
 
 ```text
-[p] Harbor push
-→ [b] 일괄 실행 (create → post → delete)
+[i] Docker/Helm 이미지 Push
+→ [20] 시나리오 전체 일괄 실행 (create → post → delete)
 → [103] 잔여 리소스 확인
 → [102] 로그 확인
 ```
@@ -153,8 +144,7 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 
 ## 6.1 자동화 실행
 
-레포 루트(`automation-unified/`)에서 아래 명령으로 실행합니다.  
-제품 스크립트는 직접 실행하지 말고, 반드시 `run.sh`를 통해 실행하세요.
+배포본 폴더에서 실행합니다. 제품 스크립트는 직접 실행하지 말고 `run.sh`로 실행하세요.
 
 ```bash
 ./run.sh
@@ -163,11 +153,11 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 최초 실행 시 다음 파일이 자동으로 생성됩니다.
 
 ```text
-config/env.sh.template
-→ config/env.sh
+config/viola/env.sh.template
+→ config/viola/env.sh
 ```
 
-`config/env.sh`에는 연결, 인증 및 테스트 환경 설정 정보가 저장됩니다.
+`config/viola/env.sh`에는 연결, 인증 및 테스트 환경 설정 정보가 저장됩니다.
 
 ---
 
@@ -183,6 +173,7 @@ config/env.sh.template
 
 * `[1]` CONTRABASS
 * `[2]` VIOLA
+* `[3]` 결과서 생성
 * `[0]` 종료하기
 
 본 가이드에서는 VIOLA를 선택합니다.
@@ -213,7 +204,7 @@ Cookie 모드에서는 별도의 토큰 데몬을 사용하지 않습니다.
 ```
 
 Bearer Token 모드에서는 토큰 데몬을 통해 토큰을 발급·갱신합니다.  
-토큰 관련 로그는 레포 루트 `logs/token_viola.log`에 기록됩니다.
+토큰 관련 로그는 배포본 `logs/token_viola.log`에 기록됩니다.
 
 이미 저장된 인증 정보가 있고 이전에 선택한 인증 방식과 같으면 **새로운 설정 적용** / **기존 설정 유지**를 선택할 수 있습니다.  
 인증 방식을 바꾸면 이전 방식의 자격 증명과 클러스터·네임스페이스·이미지 값을 비우고, 환경 설정을 다시 진행합니다.
@@ -226,7 +217,7 @@ Bearer Token 모드에서는 토큰 데몬을 통해 토큰을 발급·갱신합
 
 ### 완료 기준
 
-* 인증 정보가 `config/env.sh`에 저장되었다.
+* 인증 정보가 `config/viola/env.sh`에 저장되었다.
 * 인증 오류 없이 환경 설정 또는 메인 흐름으로 진행되었다.
 
 ---
@@ -237,7 +228,7 @@ Bearer Token 모드에서는 토큰 데몬을 통해 토큰을 발급·갱신합
 이후 변경은 메인 메뉴에서 다음을 사용합니다.
 
 ```text
-[101] 환경 설정 변경
+[101] 환경 설정
 ```
 
 ### 주요 설정 항목
@@ -246,15 +237,18 @@ Bearer Token 모드에서는 토큰 데몬을 통해 토큰을 발급·갱신합
 | --- | --- |
 | DOMAIN | VIOLA API Domain (`http(s)://` 입력, 경로 suffix 자동 보정) |
 | AUTH_COOKIE / 계정 | Cookie 또는 Bearer 계정 정보 |
-| NAMESPACE | 테스트 대상 Namespace (**사전 생성 필요**) |
+| NAMESPACE | 테스트 대상 Namespace. `[1] 새로 생성` 또는 `[2] 기존 목록에서 선택` |
 | X_PROVIDER_ID | Provider ID |
 | IMAGE_REPO | Harbor 등 이미지 저장소 |
 
-Biz SSH 정보와 tool/이미지 경로는 환경 마법사가 아니라 **`[p]` 파이프라인 실행 시** 입력되어 `config/env.sh`에 저장됩니다.
+Biz SSH 정보와 tool/이미지 경로는 환경 마법사가 아니라 **`[i]` Docker/Helm 이미지 Push** 실행 시 입력되어 `config/viola/env.sh`에 저장됩니다.
 
 ### Namespace 안내
 
-일반적으로 포털 또는 VIOLA에서 Namespace를 먼저 생성한 뒤, 자동화에서 해당 Namespace를 지정합니다.  
+NAMESPACE 항목에서 다음 중 하나를 선택합니다.  
+- `[1] 새로 생성`: 이름을 입력하면 VIOLA API로 Namespace를 만든 뒤 조회로 확인하고 저장합니다. 확인되지 않으면 설정을 바꾸지 않습니다.  
+- `[2] 기존 목록에서 선택`: 현재 Provider에 속한 Namespace 목록에서 고릅니다.  
+
 미리 제공되는 공용 테스트 Namespace가 있다고 가정하지 말고, 본인이 준비한 Namespace를 사용하세요.
 
 > ⚠️ 운영 Namespace를 선택하지 않도록 주의하세요.
@@ -272,19 +266,17 @@ Biz SSH 정보와 tool/이미지 경로는 환경 마법사가 아니라 **`[p]`
 
 화면에 다음이 표시됩니다.
 
-* VERSION / DOMAIN / NAMESPACE
-* 권장 수행 방법 (tool 반입 → 환경 설정 → Harbor push → Create → Post → Delete)
-* 시나리오·파이프라인·일괄 실행·관리자 메뉴
+* VERSION / DOMAIN / CLUSTER / NAMESPACE
+* 시나리오, `[i]` 이미지 Push, `[p]` Post 검증, `[20]` 일괄 실행, 관리 메뉴
 
 ---
 
-## 6.6 통합 파이프라인 — Harbor push
+## 6.6 Docker/Helm 이미지 Push
 
 시나리오 Create 전에 Harbor에 검증 이미지를 push해야 하는 경우 다음을 실행합니다.
 
 ```text
-[p] 통합 파이프라인
-→ 1) Docker, Helm 이미지 ➜ Harbor push
+[i] Docker/Helm 이미지 Push
 ```
 
 ### 사전 조건
@@ -297,12 +289,11 @@ Biz SSH 정보와 tool/이미지 경로는 환경 마법사가 아니라 **`[p]`
 | 단계 | 내용 |
 | --- | --- |
 | pre-condition | Deploy tool·이미지 반입 및 Biz SSH 확인 |
-| 입력 | Biz SSH (IP, user, port), tool/이미지 경로 → `config/env.sh` 저장 |
+| 입력 | Biz SSH (IP, user, port), Deploy의 `.tar.gz` 경로, Biz 반입 경로 → `config/viola/env.sh` 저장 |
 | 파일 이동 | Deploy → Biz로 tool·이미지 전송 (rsync), Biz에 배치 |
 | Harbor push | Biz에서 Docker / Helm 이미지를 Harbor repository에 push |
 
-Biz 측 자동화 tool 루트 기본값은 `/tmp/bqa` (`BIZ_TOOL_ROOT`)입니다.  
-Harbor push 소스는 Biz의 `config/images/docker/*.tar`, `config/images/helm/*.tgz` 경로를 사용합니다.
+`BIZ_TOOL_ROOT`가 비어 있으면 압축 해제 목록은 Biz의 `/tmp/bqa`를 봅니다. 해제된 검증 이미지는 `config/viola/images/docker`, `config/viola/images/helm`에 둡니다. 배포본 루트의 `config/images/`가 아닙니다.
 
 ### 완료 기준
 
@@ -317,19 +308,21 @@ Harbor push 소스는 Biz의 `config/images/docker/*.tar`, `config/images/helm/*
 
 ```text
 [시나리오 번호]
-→ [1] 리소스 생성 (Create)
+→ [1] 리소스 생성 + Post 검증
+→ [2] 리소스 삭제
 ```
 
 | 메뉴 | 설명 |
 | --- | --- |
-| `[1]`~`[6]`, `[9]`~`[11]` | 스크립트 제공 시나리오 Create / Delete |
-| `[7]`, `[8]`, `[12]` | UI 수동 확인 (자동화 스크립트 미제공) |
-| `[abn]` | 비정상 dataset TC |
+| `[1]`~`[6]`, `[9]`~`[11]` | 시나리오. 하위 `[1]`은 생성, Post가 있는 시나리오는 이어서 Post 검증. `[2]`는 삭제 |
+| `[a]` | 비정상 dataset TC |
+| S07, S08, S12 | 선택할 수 있는 번호가 아님. 메뉴 하단에 UI 수동 확인 안내로만 표시 |
 
-생성 중 발급된 리소스 ID는 `config/ids/` 아래 시나리오별 파일에 기록됩니다.
+S10은 Post 스크립트가 없어 `[1]`을 골라도 생성만 합니다.
 
-처음 여러 시나리오를 한 번에 돌릴 때는 `[b] 일괄 실행`을 권장합니다.  
-개별 메뉴는 특정 시나리오만 테스트하거나 실패를 재현할 때 사용하세요.
+생성 중 발급된 리소스 ID는 `config/viola/ids/` 아래 시나리오별 파일에 기록됩니다.
+
+처음 여러 시나리오를 한 번에 돌릴 때는 `[20] 시나리오 전체 일괄 실행`을 권장합니다. 개별 메뉴는 특정 시나리오만 테스트하거나 실패를 재현할 때 사용하세요.
 
 ---
 
@@ -338,12 +331,10 @@ Harbor push 소스는 Biz의 `config/images/docker/*.tar`, `config/images/helm/*
 Create가 끝난 뒤 Biz 클러스터에서 실제 리소스 상태를 검증합니다.
 
 ```text
-[p] 통합 파이프라인
-→ 2) API Post 검증
+[p] Post 검증
 ```
 
-Deploy 서버에서 Biz의 `biz-validate/sN_post.sh`를 원격 실행합니다.  
-시나리오 번호를 입력하면 해당 post 스크립트가 실행됩니다.
+시나리오 `[1]`을 실행했다면 Post가 있는 시나리오는 생성 직후 Post가 이미 돌아갑니다. `[p]`는 Post만 다시 실행할 때 사용합니다. Deploy 서버에서 Biz의 post 스크립트를 원격 실행하며, 시나리오 번호를 입력합니다.
 
 ### Post 지원 시나리오
 
@@ -362,10 +353,10 @@ abn post도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`).
 
 ```text
 [시나리오 번호]
-→ [2] 리소스 삭제 (Delete)
+→ [2] 리소스 삭제
 ```
 
-일괄 실행(`[b]`)을 사용한 경우 create → post → delete가 시나리오마다 연속으로 수행됩니다.
+`[20]` 일괄 실행은 시나리오마다 create → post → delete를 연속으로 수행합니다.
 
 삭제가 실패한 경우 다음 순서로 확인하세요.
 
@@ -382,17 +373,15 @@ abn post도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`).
 시나리오 Delete 후에도 리소스가 남아 있을 때 다음 메뉴를 사용합니다.
 
 ```text
-[103] 잔여 리소스 전체 삭제
+[103] 잔여 리소스 삭제
 ```
 
-`scripts/scenarios/delete/all_scenarios_delete.sh`를 통해 저장된 ID 기반으로 잔여 리소스를 정리합니다.
-
-잔여 삭제는 개별 시나리오 Delete를 대신하는 기능이 아닙니다.
+저장된 리소스 ID를 기준으로 남은 리소스를 정리합니다. 개별 시나리오 삭제를 대신하지 않습니다.
 
 ```text
-시나리오 Delete (또는 [b] 일괄)
+시나리오 [2] 삭제 (또는 [20] 일괄)
 → 실패 항목 재삭제
-→ [103] 잔여 리소스 전체 삭제
+→ [103] 잔여 리소스 삭제
 ```
 
 ---
@@ -406,10 +395,10 @@ abn post도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`).
 | PASS | API 요청과 후속 검증이 정상 완료됨 | 다음 단계 진행 |
 | FAIL | API 요청 실패 또는 상태가 기대와 다름 | 오류 정보 및 로그 확인 |
 | SKIP | 선행조건 부족·post 미지원 등으로 실행하지 않음 | 선행 FAIL 또는 시나리오 특성 확인 |
-| OK / FAIL / SKIP (일괄) | `[b]` manifest 요약 상태 | `config/ids/batch/manifest.tsv` 확인 |
+| OK / FAIL / SKIP (일괄) | `[20]` manifest 요약 상태 | `config/viola/ids/batch/manifest.tsv` 확인 |
 
 시나리오 단계 로그에는 `✅ PASS` / `❌ FAIL` 형식으로 표시됩니다.  
-일괄 실행(`[b]`)은 시나리오별 create·post·delete 결과를 OK / FAIL / SKIP으로 집계합니다.  
+일괄 실행(`[20]`)은 시나리오별 create·post·delete 결과를 OK / FAIL / SKIP으로 집계합니다.  
 create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니다.
 
 ## FAIL 발생 시 확인 순서
@@ -435,8 +424,8 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 
 ## Namespace / 환경 설정 오류
 
-* Namespace를 미리 생성했는지
-* `[101]`에서 NAMESPACE가 올바르게 저장되었는지
+* Namespace가 생성되었거나 목록에서 선택되었는지
+* `[101]` 환경 설정에서 NAMESPACE가 올바르게 저장되었는지
 * Provider ID·IMAGE_REPO가 대상 환경과 맞는지
 
 ## Harbor push / 파이프라인 실패
@@ -444,7 +433,7 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 * Deploy에 tool·이미지 파일이 반입되었는지
 * Biz SSH (IP, user, port)가 올바른지
 * Biz에 nerdctl·helm이 설치되어 있는지
-* `BIZ_TOOL_ROOT` 및 `config/images/` 배치가 정상적인지
+* `BIZ_TOOL_ROOT`와 `config/viola/images/` 배치가 정상적인지
 
 ## Create / Delete 실패
 
@@ -480,6 +469,7 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 | --- | --- |
 | `[1]` | CONTRABASS |
 | `[2]` | VIOLA |
+| `[3]` | 결과서 생성 |
 | `[0]` | 종료하기 |
 
 ## 9.2 인증 방식
@@ -494,15 +484,16 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 
 | 메뉴 | 설명 |
 | --- | --- |
-| `[1]`~`[6]`, `[9]`~`[11]` | 시나리오 Create / Delete |
-| `[7]`, `[8]`, `[12]` | UI 수동 확인 (스크립트 미제공) |
-| `[abn]` | 비정상 dataset TC |
-| `[p]` | 통합 파이프라인 (Harbor push · API Post 검증) |
-| `[b]` | 시나리오 별 전체 일괄 실행 (create → post → delete) |
+| `[i]` | Docker/Helm 이미지 Push |
+| `[1]`~`[6]`, `[9]`~`[11]` | 시나리오. 하위 `[1]` 생성(+ Post), `[2]` 삭제 |
+| `[p]` | Post 검증 |
+| `[a]` | 비정상 dataset TC |
+| S07, S08, S12 | 선택 메뉴 아님. UI 수동 확인 안내 |
+| `[20]` | 시나리오 전체 일괄 실행 (create → post → delete) |
 | `[100]` | 환경 재선택 (Auth / Bearer) |
-| `[101]` | 환경 설정 변경 |
+| `[101]` | 환경 설정 |
 | `[102]` | 로그 조회 |
-| `[103]` | 잔여 리소스 전체 삭제 |
+| `[103]` | 잔여 리소스 삭제 |
 | `[0]` | 제품 선택으로 나가기 |
 
 ---
@@ -532,17 +523,18 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 ## 11.1 개별 시나리오 권장 흐름
 
 ```text
-[p] Harbor push
-→ 시나리오 Create
-→ [p] API Post 검증
-→ 시나리오 Delete
+[i] Docker/Helm 이미지 Push
+→ 시나리오 [1] 생성 + Post 검증
+→ 시나리오 [2] 삭제
 → [103] 잔여 확인
 ```
 
-## 11.2 일괄 실행 `[b]`
+Post만 다시 실행할 때는 `[p]`를 사용합니다.
+
+## 11.2 일괄 실행 `[20]`
 
 ```text
-[b] 시나리오 별 전체 일괄 실행
+[20] 시나리오 전체 일괄 실행
 ```
 
 고객사 요구사항을 선택하면 일괄 대상 시나리오가 결정됩니다.
@@ -565,7 +557,7 @@ create 일부 실패가 있어도 post·delete는 계속 진행될 수 있습니
 요구사항 선택
 → Biz SSH 확인
 → 시나리오마다 create → post → delete
-→ manifest 요약 (config/ids/batch/manifest.tsv)
+→ manifest 요약 (config/viola/ids/batch/manifest.tsv)
 ```
 
 S09 / S10 / S11은 일괄 시작 전 preflight 확인이 있을 수 있습니다.
@@ -574,8 +566,8 @@ S09 / S10 / S11은 일괄 시작 전 preflight 확인이 있을 수 있습니다
 
 ```text
 환경·인증 설정
-→ [p] Harbor push
-→ [b] 일괄 실행 또는 개별 Create/Post/Delete
+→ [i] Docker/Helm 이미지 Push
+→ [20] 일괄 실행 또는 개별 생성/Post/삭제
 → [103] 잔여 리소스 확인
 → [102] 로그 확인
 ```
@@ -584,13 +576,11 @@ S09 / S10 / S11은 일괄 시작 전 preflight 확인이 있을 수 있습니다
 
 # 12. 로그 확인
 
-로그는 레포 루트의 다음 경로에 저장됩니다.
+로그는 배포본 루트의 다음 경로에 저장됩니다.
 
 ```text
 logs/viola/
 ```
-
-`products/viola/` 내부가 아니라 레포 루트의 `logs/` 디렉터리입니다.
 
 | 구분 | 기본 경로 |
 | --- | --- |
@@ -599,7 +589,7 @@ logs/viola/
 | 파이프라인 (Docker/Helm Push · Biz post) | `logs/viola/pipeline/` |
 | 토큰 데몬 | `logs/token_viola.log` |
 
-경로가 `env.sh`에서 바뀌었을 수 있으므로, 실제 값은 `config/env.sh`의 `LOG_*_DIR`를 확인하세요.
+경로가 바뀌었을 수 있으므로, 실제 값은 `config/viola/env.sh`의 `LOG_*_DIR`를 확인하세요.
 
 메인 메뉴에서 다음으로 로그를 조회할 수 있습니다.
 
@@ -627,99 +617,3 @@ logs/viola/
 * [ ] 필요한 로그를 보관했다.
 * [ ] 인증 정보가 로그 또는 문서에 포함되지 않았는지 확인했다.
 
----
-
-# 14. 프로젝트 구조
-
-```text
-products/viola/
-├── main.sh
-├── config/
-│   ├── env.sh.template
-│   └── images/
-│       ├── docker/
-│       └── helm/
-├── scripts/
-│   ├── common/
-│   │   ├── menu.sh
-│   │   ├── vl_env_flow.sh
-│   │   ├── env_setup.sh
-│   │   ├── scenario_common.sh
-│   │   ├── pipeline/
-│   │   ├── batch/
-│   │   └── logging/
-│   ├── scenarios/
-│   │   ├── create/
-│   │   └── delete/
-│   └── biz-cluster-script/
-│       ├── harbor-image-push/
-│       └── biz-validate/
-└── templates/
-```
-
-### 주요 경로
-
-| 경로 | 설명 |
-| --- | --- |
-| `main.sh` | VIOLA 내부 진입점 (`run.sh`가 호출) |
-| `config/env.sh.template` | 환경 설정 template |
-| `config/env.sh` | 실제 환경 설정값 |
-| `config/images/` | Harbor push용 Docker/Helm 아티팩트 |
-| `scripts/common/menu.sh` | 메인 메뉴 |
-| `scripts/common/pipeline/` | 통합 파이프라인 |
-| `scripts/common/batch/` | 일괄 실행 |
-| `scripts/scenarios/` | 시나리오 Create / Delete |
-| `scripts/biz-cluster-script/` | Biz Harbor push · post 검증 |
-| `templates/` | 시나리오별 API 요청 JSON |
-
-레포 공용 라이브러리:
-
-```text
-lib/
-```
-
-* `ui.sh`
-* `env_check.sh`
-* `logger.sh`
-* `token.sh`
-
----
-
-# 15. 코드 수정 시 참고
-
-이 섹션은 자동화 스크립트를 수정하거나 신규 테스트를 추가하는 담당자를 위한 내용입니다.
-
-| 작업 | 주요 수정 위치 |
-| --- | --- |
-| 시나리오 Create / Delete 단계 | `scripts/scenarios/create/`, `scripts/scenarios/delete/`, `templates/` |
-| 메뉴 연결 | `scripts/common/menu.sh` |
-| 환경 변수 추가 | `config/env.sh.template`, `scripts/common/env_setup.sh` |
-| Auth / Bearer 흐름 | `scripts/common/vl_env_flow.sh` |
-| Post 검증 추가 | `scripts/biz-cluster-script/biz-validate/`, `pipeline/` |
-| Harbor push 대상 변경 | `config/images/`, `harbor-image-push/` |
-| 일괄 실행 범위 | `scripts/common/batch/` |
-
-단계별 공통 기능은 `scripts/common/`을 우선 확인하세요.
-
-주요 공통 범위:
-
-* HTTP 요청 및 인증 헤더
-* 토큰 갱신 (Bearer)
-* 시나리오 시작·종료·실패 수집
-* 로그 포맷 (PASS / FAIL)
-* 파이프라인·일괄 실행 연동
-* 리소스 ID 저장
-
----
-
-# 라이선스 및 보안
-
-본 자동화는 내부 테스트 도구로 제공됩니다.
-
-외부 배포 전 다음 항목을 검토해야 합니다.
-
-* 라이선스
-* 인증 정보 노출 여부
-* 내부 Domain 및 URL 노출 여부
-* 테스트 계정 정보
-* 로그에 포함된 Namespace 및 리소스 정보

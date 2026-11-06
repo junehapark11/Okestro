@@ -2,6 +2,7 @@
 # MAJOR.MINOR.PATCH — major 구조 · minor 기능 · patch 수정
 # bump ./lib/bump-version.sh {major|minor|patch} "변경 요약"  |  이력: 최신 위
 
+1.4.0    # CB, VL API 테스트 자동화 도구 1차 패키징 및 배포
 1.3.0    # bump 스크립트 적용
 1.2.0    # CB, VL 시나리오 수행 배치 추가
 1.1.0    # CB, VL 인터페이스 편의성 개선
