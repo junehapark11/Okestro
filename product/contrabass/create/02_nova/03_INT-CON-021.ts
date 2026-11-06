@@ -14,11 +14,10 @@ import {
   requireIdsEnv,
   TEST_ENV,
 } from '../../support/env';
-import { assertContrabassResponse } from '../../ui/screen';
+import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
 import { findTableRow, openRowAction } from '../../ui/table';
 import { waitForCreateSurface } from '../../ui/form';
 import {
-  waitForInstanceFlavor,
   waitForInstanceStatus,
 } from '../../support/nova-instance';
 import { withContrabassAuthRetry } from '../../support/session-retry';
@@ -29,6 +28,7 @@ import {
 import { createNovaInstanceSteps } from './nova-ui';
 
 const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
+const NONSTOP_MAX_VALUE = '16';
 const NONSTOP_OPTION_ATTEMPTS = 5;
 const NONSTOP_OPTION_WAIT_MS = 10_000;
 const NONSTOP_OPTION_RETRY_MS = 20_000;
@@ -55,17 +55,16 @@ async function enableNonstopResize(
     .or(item.getByRole('switch').first());
   await expect(toggle).toBeVisible({ timeout: 15_000 });
   if (await toggle.getAttribute('aria-checked') !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-  for (const placeholder of [/가상 CPU를 입력해 주세요/, /메모리를 입력해 주세요/]) {
-    const input = surface
-      .getByRole('spinbutton')
-      .and(surface.getByPlaceholder(placeholder))
-      .and(surface.locator('input:enabled'))
-      .first();
-    await expect(input).toBeVisible({ timeout: 10_000 });
-    await input.fill('16');
+  // 최소 값 칸은 읽기 전용이므로 "최대" 제목 바로 뒤의 입력 칸을 정확히 고른다.
+  for (const label of [/^최대 가상 CPU/, /^최대 메모리/]) {
+    const input = surface.getByText(label).first()
+      .locator('xpath=following::input[not(@disabled)][1]');
+    await expect(input, `${label} 입력 칸`).toBeVisible({ timeout: 10_000 });
+    await input.fill(NONSTOP_MAX_VALUE);
     await input.press('Tab');
-    await expect(input).toHaveValue('16');
+    await expect(input).toHaveValue(NONSTOP_MAX_VALUE);
   }
   await withContrabassAuthRetry(page, async () => {
     const responsePromise = page.waitForResponse(
@@ -77,21 +76,26 @@ async function enableNonstopResize(
     await expect(submit).toBeVisible({ timeout: 15_000 });
     await expect(submit).toBeEnabled();
     await submit.click();
-    await assertContrabassResponse(await responsePromise, '무중단 인스턴스 설정');
+    const response = await responsePromise;
+    console.log(` >> 무중단 설정 저장 요청: ${response.request().postData() ?? '(본문 없음)'}`);
+    await assertContrabassResponse(response, '무중단 인스턴스 설정');
   });
   await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);
   return findTableRow(page, instanceName);
 }
 
 /**
- * 무중단 설정은 켠 뒤 1분쯤 지나야 사양 변경 창에 항목이 나타난다.
- * 항목이 없으면 창을 닫고 기다렸다가 다시 연다.
+ * 무중단 사양 변경 항목은 화면을 새로고침해야 나타난다(사용자 확인).
+ * 항목이 없으면 창을 닫고 기다렸다가 새로고침 후 다시 연다.
  */
 async function openNonstopResizeModal(
   page: Page,
-  row: Locator,
+  instanceName: string,
 ): Promise<{ modal: Locator; nonstop: Locator }> {
   for (let attempt = 1; ; attempt += 1) {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForContrabassListReady(page);
+    const row = await findTableRow(page, instanceName);
     await openRowAction(page, row, /사양\s*변경|Resize/);
     const roleDialog = page.getByRole('dialog').last();
     const modal = await roleDialog.isVisible().catch(() => false)
@@ -113,6 +117,38 @@ async function openNonstopResizeModal(
   }
 }
 
+/** 목록이 자동으로 갱신되지 않을 수 있어 새로고침하며 사양 변경 완료를 기다리고 행이 바뀌면 로그를 남긴다. */
+async function waitForNonstopFlavor(
+  page: Page,
+  instanceName: string,
+  flavorName: string,
+): Promise<Locator> {
+  let lastText = '';
+  let errorText = '';
+  await expect.poll(async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForContrabassListReady(page);
+    const row = await findTableRow(page, instanceName).catch(() => undefined);
+    if (!row) return false;
+    const text = (await row.innerText()).replace(/\s+/g, ' ');
+    if (text !== lastText) {
+      console.log(` >> 사양 변경 대기: ${text}`);
+      lastText = text;
+    }
+    if (/ERROR|FAILED|오류|실패/i.test(text)) {
+      errorText = text;
+      return true;
+    }
+    return /ACTIVE|활성/i.test(text) && text.includes(flavorName);
+  }, {
+    timeout: 10 * 60_000,
+    intervals: [20_000],
+    message: `${instanceName}의 인스턴스 유형이 ${flavorName}(으)로 변경되지 않았습니다. 마지막: ${lastText}`,
+  }).toBe(true);
+  if (errorText) throw new Error(`${instanceName} 사양 변경 중 오류 상태입니다: ${errorText}`);
+  return findTableRow(page, instanceName);
+}
+
 async function resizeNonstopInstance(
   page: Page,
   row: Locator,
@@ -123,7 +159,7 @@ async function resizeNonstopInstance(
   await page.bringToFront();
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
-  const { modal, nonstop } = await openNonstopResizeModal(page, row);
+  const { modal, nonstop } = await openNonstopResizeModal(page, instanceName);
   await nonstop.scrollIntoViewIfNeeded();
   await nonstop.hover();
   await page.waitForTimeout(700);
@@ -160,12 +196,7 @@ async function resizeNonstopInstance(
     await submit.click();
     await assertContrabassResponse(await responsePromise, '무중단 인스턴스 사양 변경');
   });
-  const resizedRow = await waitForInstanceFlavor(
-    page,
-    instanceName,
-    flavorName,
-    10 * 60_000,
-  );
+  const resizedRow = await waitForNonstopFlavor(page, instanceName, flavorName);
   await captureStep(page, testInfo, 'INT-CON-021-resize-completed');
   await page.waitForTimeout(2_000);
   return resizedRow;
