@@ -370,9 +370,9 @@ try {
             const runBatchStamp = runStampFromMs(runBatchStartedAt);
             const runValues = {
               ...request.values,
-              ...(executionNetwork
-                ? { [TEST_EXECUTION_ENV]: executionNetwork }
-                : {}),
+              // 이미지 업로드 등 수행망 없는 실행은 빈 값으로 덮어써야
+              // process.env.TEST_EXECUTION이 캡처 폴더명에 붙지 않는다.
+              [TEST_EXECUTION_ENV]: executionNetwork,
             };
 
             input.close();

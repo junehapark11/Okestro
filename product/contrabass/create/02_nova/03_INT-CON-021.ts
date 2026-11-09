@@ -160,6 +160,7 @@ async function resizeNonstopInstance(
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
   const { modal, nonstop } = await openNonstopResizeModal(page, instanceName);
+  await expect(nonstop).toBeVisible({ timeout: 15_000 });
   await nonstop.scrollIntoViewIfNeeded();
   await nonstop.hover();
   await page.waitForTimeout(700);

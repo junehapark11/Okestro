@@ -2,6 +2,7 @@
 // 실행: node common/report/integration/evidence.selftest.mjs
 import assert from 'node:assert/strict';
 import {
+  mkdirSync,
   mkdtempSync,
   rmSync,
   utimesSync,
@@ -13,6 +14,9 @@ import test from 'node:test';
 
 import ExcelJS from 'exceljs';
 
+import {
+  latestImageUploadRunDir,
+} from '../contrabass-image-upload-evidence.mjs';
 import {
   compareEvidenceImages,
   groupImagesByTc,
@@ -200,6 +204,24 @@ test('증적 시트 삽입: TC 행·가로 확장·망별 시트·깨진 이미�
     const back = new ExcelJS.Workbook();
     await back.xlsx.readFile(out);
     assert.equal(back.worksheets[0].getImages().length, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('01_preconditions: 이미지 업로드 run 폴더는 stamp 최신으로 고른다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'upload-evidence-'));
+
+  try {
+    const older = join(dir, '261101120000');
+    const newer = join(dir, '261102120000-내부망');
+    mkdirSync(older, { recursive: true });
+    mkdirSync(newer, { recursive: true });
+    writeFileSync(join(older, 'INT-CON-001-success.png'), '');
+    writeFileSync(join(older, 'INT-CON-004-success.png'), 'a');
+    writeFileSync(join(newer, 'INT-CON-004-success.png'), 'b');
+
+    assert.equal(latestImageUploadRunDir(dir), newer);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

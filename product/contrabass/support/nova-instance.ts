@@ -166,16 +166,13 @@ export type InstanceRowSnapshot = {
   fingerprint: string;
 };
 
-/**
- * 인스턴스 목록 행에서 상태·전원 상태·호스트만 읽어 진행 로그에 쓴다.
- * 상태 열 제목에는 도움말 아이콘 글자가 붙고, "작업" 열은 전원 상태가 아니라 행 작업(…) 버튼이다.
- */
+/** 인스턴스 목록 행에서 상태·작업·호스트만 읽어 진행 로그에 쓴다. */
 export async function readInstanceRowSnapshot(
   page: Page,
   row: Locator,
 ): Promise<InstanceRowSnapshot> {
-  const status = await readInstanceListColumn(page, row, /^상태(?![가-힣])|^Status(?![a-z])/i);
-  const task = await readInstanceListColumn(page, row, /^전원\s*상태|^Power|^Task$/i);
+  const status = await readInstanceListColumn(page, row, /^상태$|^Status$/i);
+  const task = await readInstanceListColumn(page, row, /^작업$|^Task$|^전원$|^Power$/i);
   const host = await readInstanceListColumn(page, row, /^호스트$|^Host$/i);
   return {
     status,

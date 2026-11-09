@@ -359,8 +359,6 @@ async function searchDialogTable(root: Page | Locator, name: string): Promise<vo
   await waitDialogTableReady(root);
 }
 
-const SEGMENT_DIALOG_ATTEMPTS = 3;
-
 async function addInstanceNetwork(
   page: Page,
   networkName: string,
@@ -371,37 +369,11 @@ async function addInstanceNetwork(
   if (!await isVisibleSoon(onSegmentStep, 1_500)) return false;
 
   const assigned = page.locator('tbody tr').filter({ hasText: networkName }).first();
+  if (await isVisibleSoon(assigned, 800)) return true;
+
+  await onSegmentStep.click();
+
   const dialog = page.locator('.ant-modal:visible, .ant-drawer:visible').last();
-
-  for (let attempt = 1; ; attempt += 1) {
-    if (await isVisibleSoon(assigned, 800)) return true;
-    try {
-      await onSegmentStep.click();
-      await fillSegmentDialog(page, dialog, networkName, subnetName);
-      return true;
-    } catch (error) {
-      if (attempt >= SEGMENT_DIALOG_ATTEMPTS) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      console.log(` >> 세그먼트 설정 창이 닫혔거나 완료되지 않아 다시 시도 (${attempt + 1}/${SEGMENT_DIALOG_ATTEMPTS}): ${message.split('\n')[0]}`);
-      await closeSegmentDialog(dialog);
-    }
-  }
-}
-
-/** 세그먼트 설정 창이 남아 있으면 취소로 닫는다. 다시 시도하기 전에 표 행 검색이 창 안을 잡지 않게 한다. */
-async function closeSegmentDialog(dialog: Locator): Promise<void> {
-  if (!await dialog.isVisible().catch(() => false)) return;
-  const cancel = dialog.getByRole('button', { name: /취소|Cancel/ }).last();
-  if (await cancel.isVisible().catch(() => false)) await cancel.click();
-  await expect(dialog).toBeHidden({ timeout: 10_000 });
-}
-
-async function fillSegmentDialog(
-  page: Page,
-  dialog: Locator,
-  networkName: string,
-  subnetName: string,
-): Promise<void> {
   await expect(dialog, '세그먼트 설정 모달').toBeVisible({ timeout: 10_000 });
 
   // 'div'까지 후보로 두면 모달 전체를 감싼 div(tabindex=0)가 잡혀 그 가운데를 누르다 모달이 닫힌 적이 있다.
@@ -439,6 +411,7 @@ async function fillSegmentDialog(
     page.locator('tbody tr').filter({ hasText: networkName }).first(),
     `세그먼트 "${networkName}"가 인스턴스에 추가되지 않았습니다`,
   ).toBeVisible({ timeout: 10_000 });
+  return true;
 }
 
 async function addInstanceSecurityGroup(

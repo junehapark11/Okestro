@@ -10,6 +10,9 @@ import {
 } from 'node:path';
 
 import {
+  latestImageUploadRunDir,
+} from '../contrabass-image-upload-evidence.mjs';
+import {
   runReportFolderName,
   runStampFromReportFolder,
 } from '../report-names.mjs';
@@ -80,6 +83,28 @@ function runDirMatchesMergedXlsx(dirName, meta) {
 
   // 예전 flat 폴더(<stamp>만) — 망 접미사 없을 때
   return dirName === meta.stamp;
+}
+
+function isContrabassPreconditionsCreateMeta(meta) {
+  return meta.product === 'contrabass'
+    && meta.flow === 'create'
+    && meta.scenario === '01_preconditions';
+}
+
+function runDirsForImageEvidence(meta) {
+  const dirs = runDirsForMergedXlsx(meta);
+
+  if (!isContrabassPreconditionsCreateMeta(meta)) {
+    return dirs;
+  }
+
+  const uploadDir = latestImageUploadRunDir(dirname(meta.absPath));
+
+  if (uploadDir && !dirs.includes(uploadDir)) {
+    dirs.push(uploadDir);
+  }
+
+  return dirs;
 }
 
 /** @param {{ absPath: string, stamp: string, network?: string }} meta */
@@ -207,9 +232,12 @@ export function collectEvidenceImages({
 
     const bucket = result.get(meta.product).get(env);
 
-    for (const dir of runDirsForMergedXlsx(meta)) {
+    for (const dir of runDirsForImageEvidence(meta)) {
       bucket.runDirs.push(dir);
-      bucket.images.push(...listImagesInDir(dir, meta.stamp));
+      bucket.images.push(...listImagesInDir(
+        dir,
+        runStampFromReportFolder(basename(dir)),
+      ));
     }
   }
 

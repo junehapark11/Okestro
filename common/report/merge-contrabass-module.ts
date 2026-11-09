@@ -12,6 +12,9 @@ import {
 } from 'node:path';
 
 import {
+  copyImageUploadEvidenceToRunDir,
+} from './contrabass-image-upload-evidence';
+import {
   isLegacyContrabassModuleMergeFileName,
   isRunReportFolderEntry,
   isTcStepsXlsxInRunDir,
@@ -484,6 +487,10 @@ async function mergeContrabassModuleReportsForFlow({
     ) {
       allRows.push(
         ...await loadCanonicalImageUploadRows(moduleReportDir),
+      );
+      copyImageUploadEvidenceToRunDir(
+        moduleReportDir,
+        runDir,
       );
     }
 
