@@ -365,6 +365,70 @@ async function askMaintenanceOptions(input, showTitle, envValues) {
   }
 }
 
+/** INT-CON-063(최적 배치 가용 호스트 필터링) 개별 실행이 포함된다. */
+function includesHostFilter(targets) {
+  return targets.some(target => (
+    /\/08_management\/\d+_INT-CON-063\.spec\.ts$/.test(target)
+  ));
+}
+
+/**
+ * INT-CON-063에서 비활성화할 호스트를 고른다. ENABLED·UP 호스트 중 호스트 그룹에 속한 것만 보여 준다.
+ * 결과는 PW_DISABLE_HOST, PW_DISABLE_HOST_GROUP으로 전달한다.
+ */
+async function askDisableHost(input, showTitle, envValues) {
+  const printNotice = () => {
+    stdout.write('\n▶ INT-CON-063 비활성화할 호스트 선택\n');
+    stdout.write(`${color.yellow}※ 주의 사항\n`);
+    stdout.write('  - 호스트 그룹이 미리 만들어져 있고, 비활성화할 호스트가 그 그룹에 들어 있어야 합니다. (관리 > 호스트 그룹)\n');
+    stdout.write('  - 그룹 생성·호스트 추가는 자동으로 하지 않습니다. 그룹에 속한 ENABLED·UP 호스트만 아래 목록에 나옵니다.\n');
+    stdout.write('  - 선택한 호스트의 이용 상태를 DISABLED로 바꾼 뒤, 그 호스트 그룹의 최적 배치 화면에서 제외됐는지 확인합니다.\n');
+    stdout.write('  - 비활성화된 동안 그 호스트에는 새 VM이 배치되지 않습니다. 공용 환경이면 다른 사용자에게 알리세요.\n');
+    stdout.write(`  - 테스트 마지막에 성공·실패와 관계없이 호스트를 다시 ENABLED로 돌려놓습니다.${color.reset}\n`);
+  };
+  showTitle();
+  printNotice();
+  stdout.write('\n 🔑 호스트와 호스트 그룹 목록을 조회합니다...\n');
+
+  let candidates = [];
+  try {
+    const { listContrabassComputeHostDetails, listContrabassHostGroups } = await import('./api-config.mjs');
+    const hosts = await listContrabassComputeHostDetails(envValues);
+    const groups = await listContrabassHostGroups(envValues);
+    candidates = hosts.flatMap(host => {
+      const group = groups.find(item => item.hosts.includes(host.name));
+      return group ? [{ ...host, group: group.name }] : [];
+    });
+  } catch (error) {
+    stdout.write(
+      `\n${color.red}❌ 호스트 목록을 조회하지 못해 INT-CON-063을 진행할 수 없습니다: ${error instanceof Error ? error.message : String(error)}${color.reset}\n`,
+    );
+    await input.question('[Enter] 계속 진행');
+    return BACK;
+  }
+  if (candidates.length === 0) {
+    stdout.write(`\n${color.red}❌ 호스트 그룹에 속한 ENABLED·UP 호스트가 없습니다.${color.reset}\n`);
+    stdout.write('   관리 > 호스트 그룹에서 그룹을 만들고 ENABLED·UP 호스트를 추가한 뒤 다시 실행하세요.\n');
+    stdout.write('   (최적 배치 화면에서 제외되는지 비교하려면 그룹에 호스트가 2개 이상 있는 것이 좋습니다.)\n');
+    await input.question('[Enter] 계속 진행');
+    return BACK;
+  }
+
+  const labels = candidates.map(host => `${host.name}  (그룹 ${host.group}, 실행 중 VM ${host.runningVms ?? '?'}개)`);
+  const choice = await select(input, labels, {
+    showDivider: false,
+    backLabel: '이전 메뉴로 돌아가기',
+    backPosition: 'top',
+    redraw: () => {
+      showTitle();
+      printNotice();
+    },
+  });
+  if (choice === BACK) return BACK;
+  const host = candidates[labels.indexOf(choice)];
+  return { PW_DISABLE_HOST: host.name, PW_DISABLE_HOST_GROUP: host.group };
+}
+
 const FIRST_HOST_GROUP_LABEL = '호스트 그룹 목록의 첫 번째 항목';
 
 /** INT-CON-049 개별 실행에 최적배치(049)가 포함된다. 08_management는 개별 실행 전용이라 생성 전체·모듈 전체 실행에는 없다. */
@@ -653,6 +717,13 @@ export async function selectContrabassRequest({
       hostGroupValues = hostGroupAnswer;
     }
 
+    let disableHostValues = {};
+    if (includesHostFilter(targets)) {
+      const disableHostAnswer = await askDisableHost(input, showTitle, env.values);
+      if (disableHostAnswer === BACK) continue;
+      disableHostValues = disableHostAnswer;
+    }
+
     let masakariValues = {};
     if (includesMasakari(targets)) {
       const segmentAnswer = await askMasakariSegment(input, showTitle, env.values);
@@ -677,6 +748,9 @@ export async function selectContrabassRequest({
       includesOptimalPlacement(targets)
         ? `INT-CON-049 최적배치 호스트 그룹: ${hostGroupValues.PW_HOST_GROUP || FIRST_HOST_GROUP_LABEL} (조회까지만 진행)`
         : '',
+      includesHostFilter(targets)
+        ? `INT-CON-063 비활성화 호스트: ${disableHostValues.PW_DISABLE_HOST} (그룹 ${disableHostValues.PW_DISABLE_HOST_GROUP}, 끝나면 다시 활성화)`
+        : '',
       includesMasakari(targets)
         ? `INT-CON-054 HA 설정: ${masakariValues.PW_MASAKARI_SEGMENT || MASAKARI_FIRST_SEGMENT_LABEL} (화면 캡처만 진행)`
         : '',
@@ -692,6 +766,7 @@ export async function selectContrabassRequest({
         ...oneTimeSslValues,
         ...maintenanceValues,
         ...hostGroupValues,
+        ...disableHostValues,
         ...masakariValues,
       },
       ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),

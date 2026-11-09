@@ -66,7 +66,7 @@ function warnMissingVms(options: ReturnType<typeof maintenanceOptions>, precheck
 }
 
 /** 관리 > 호스트 > 컴퓨트 탭으로 이동한다. */
-async function openComputeHostList(page: Page): Promise<void> {
+export async function openComputeHostList(page: Page): Promise<void> {
   await openContrabassMenuList(page, CONTRABASS_MENU.host);
   const computeTab = page.getByRole('tab', { name: /^컴퓨트$|^Compute$/ }).first();
   await expect(computeTab).toBeVisible({ timeout: 15_000 });
@@ -86,7 +86,7 @@ async function selectTargetHost(modal: Locator, targetHost: string): Promise<voi
 }
 
 /** 컴퓨트 호스트 표에서 호스트 행의 이용 상태 글자(ENABLED/DISABLED)를 읽는다. 배지 글자는 소문자일 수 있다. */
-async function hostUsageState(page: Page, hostName: string): Promise<'enabled' | 'disabled' | 'unknown'> {
+export async function hostUsageState(page: Page, hostName: string): Promise<'enabled' | 'disabled' | 'unknown'> {
   const text = (await (await findTableRow(page, hostName)).innerText({ timeout: 10_000 })).toLowerCase();
   if (/\bdisabled\b/.test(text)) return 'disabled';
   if (/\benabled\b/.test(text)) return 'enabled';
