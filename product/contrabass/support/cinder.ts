@@ -61,6 +61,8 @@ export type AttachedVolume = {
 
 const RESOURCE_STATUS_TIMEOUT_MS = 10 * 60_000;
 const CREATE_STEP_TIMEOUT_MS = 60_000;
+const QOS_METADATA_ATTEMPTS = 3;
+const QOS_DIALOG_ACTION_TIMEOUT_MS = 10_000;
 const SERVER_LIST_API = '/v1/contrabass/admin/compute/servers';
 const VOLUME_LIST_API = '/v1/contrabass/admin/block-storage/volumes';
 const VOLUME_GROUP_LIST_API = '/v1/contrabass/admin/block-storage/volume-groups';
@@ -356,48 +358,65 @@ export class CinderPage {
   }
 
   async configureQosMetadata(qosName: string, metadata: Readonly<Record<string, string>>): Promise<void> {
-    await this.openQosTab();
-    const qosRow = await findTableRow(this.page, qosName);
-    await openRowAction(this.page, qosRow, /QoS Specs 관리|Manage QoS/i);
+    const entries = Object.entries(metadata);
+    if (entries.length === 0) {
+      throw new Error(`${qosName} QoS Specs에 설정할 메타데이터가 없습니다.`);
+    }
 
     const metadataDialog = this.page
       .getByRole('dialog')
       .filter({ visible: true })
       .filter({ has: this.page.getByPlaceholder(/Key를 입력해 주세요|Enter Key/i) })
       .last();
-    await expect(metadataDialog).toBeVisible({ timeout: 20_000 });
-    const metadataRows = metadataDialog
-      .getByRole('row')
-      .filter({ has: this.page.getByPlaceholder(/Key를 입력해 주세요|Enter Key/i) });
-    const entries = Object.entries(metadata);
-    if (entries.length === 0) {
-      throw new Error(`${qosName} QoS Specs에 설정할 메타데이터가 없습니다.`);
-    }
-
-    await expect(metadataRows).toHaveCount(1);
-    for (const [index, [key, value]] of entries.entries()) {
-      if (index > 0) {
-        await metadataDialog
-          .getByRole('button', { name: /필드 추가|Add Field/i })
-          .click();
+    // 입력 중 창이 저절로 닫히는 경우가 있어 창이 사라졌을 때만 다시 열어 처음부터 입력한다.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await this.fillQosMetadataDialog(qosName, metadataDialog, entries);
+        break;
+      } catch (error) {
+        if (attempt >= QOS_METADATA_ATTEMPTS || await metadataDialog.isVisible().catch(() => false)) throw error;
+        console.warn(`[Cinder] ${qosName} QoS Specs 관리 창이 닫혀 다시 시도 (${attempt + 1}/${QOS_METADATA_ATTEMPTS})`);
       }
-      await expect(metadataRows).toHaveCount(index + 1);
-      const row = metadataRows.nth(index);
-      await expect(row).toBeVisible();
-      await row.getByPlaceholder(/Key를 입력해 주세요|Enter Key/i).fill(key);
-      await row.getByPlaceholder(/Value를 입력해 주세요|Enter Value/i).fill(value);
     }
-
-    await metadataDialog
-      .getByRole('button', { name: /확인|Confirm|OK/i, exact: true })
-      .click();
-    await expect(metadataDialog).toBeHidden({ timeout: 60_000 });
 
     await this.openQosTab();
     const configuredRow = await findTableRow(this.page, qosName);
     for (const [key, value] of entries) {
       await expect(configuredRow).toContainText(`${key}=${value}`);
     }
+  }
+
+  private async fillQosMetadataDialog(
+    qosName: string,
+    metadataDialog: Locator,
+    entries: readonly (readonly [string, string])[],
+  ): Promise<void> {
+    await this.openQosTab();
+    const qosRow = await findTableRow(this.page, qosName);
+    await openRowAction(this.page, qosRow, /QoS Specs 관리|Manage QoS/i);
+    await expect(metadataDialog).toBeVisible({ timeout: 20_000 });
+
+    const metadataRows = metadataDialog
+      .getByRole('row')
+      .filter({ has: this.page.getByPlaceholder(/Key를 입력해 주세요|Enter Key/i) });
+    await expect(metadataRows).toHaveCount(1);
+    for (const [index, [key, value]] of entries.entries()) {
+      if (index > 0) {
+        await metadataDialog
+          .getByRole('button', { name: /필드 추가|Add Field/i })
+          .click({ timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
+      }
+      await expect(metadataRows).toHaveCount(index + 1);
+      const row = metadataRows.nth(index);
+      await expect(row).toBeVisible();
+      await row.getByPlaceholder(/Key를 입력해 주세요|Enter Key/i).fill(key, { timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
+      await row.getByPlaceholder(/Value를 입력해 주세요|Enter Value/i).fill(value, { timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
+    }
+
+    await metadataDialog
+      .getByRole('button', { name: /확인|Confirm|OK/i, exact: true })
+      .click({ timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
+    await expect(metadataDialog).toBeHidden({ timeout: 60_000 });
   }
 
   async associateQosSpec(volumeTypeName: string, qosName: string): Promise<void> {
