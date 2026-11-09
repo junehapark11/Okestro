@@ -1,4 +1,5 @@
 import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
 import { CinderPage } from '../../support/cinder';
 import { assertValidCinderResourceName, cinderInstancePrerequisites } from '../../support/cinder-data';
@@ -325,7 +326,6 @@ export async function mountAdditionalVolumeOnConsole(
 
   const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
-  await ui.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceName = await createTrackedSwiftResource(IDS_KEYS.SWIFT_INSTANCE_NAME, 'inst-swift',
     name => ui.createInstance({
@@ -335,7 +335,7 @@ export async function mountAdditionalVolumeOnConsole(
       networkName: data.networkName,
       bootVolumeSizeGiB: VOLUME_SIZE_GIB,
     }));
-  await ui.expectInstanceRunning(instanceName);
+  await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
 
   const volumeName = await createTrackedSwiftResource(IDS_KEYS.SWIFT_VOLUME_NAME, 'vol-swift',
     name => ui.createVolume(data.projectName, {

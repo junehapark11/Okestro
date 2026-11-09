@@ -664,15 +664,6 @@ export async function createOctaviaBackendInstance(
   return listPath;
 }
 
-export async function waitInstanceActive(
-  page: Page,
-  name: string,
-  expectedProject?: string,
-): Promise<void> {
-  const listPath = await openInstanceList(page, expectedProject);
-  await waitForTableStatus(page, listPath, name, /ACTIVE|활성/, 10 * 60_000);
-}
-
 async function resolveVncPage(page: Page): Promise<Page> {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {

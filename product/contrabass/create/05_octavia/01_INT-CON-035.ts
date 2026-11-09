@@ -13,10 +13,11 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { findTableRow } from '../../ui/table';
 import {
   createOctaviaBackendInstance,
   createRoundRobinLoadBalancer,
-  waitInstanceActive,
 } from './octavia-ui';
 
 export async function verifyRoundRobinLoadBalancer(
@@ -66,11 +67,13 @@ export async function verifyRoundRobinLoadBalancer(
     await captureStep(page, testInfo, 'INT-CON-035-instance2-created');
   });
 
-  await step(3, 4, '백엔드 인스턴스 ACTIVE 확인', async () => {
-    await waitInstanceActive(page, instance1, projectName);
-    await captureStep(page, testInfo, 'INT-CON-035-instance1-active');
-    await waitInstanceActive(page, instance2, projectName);
-    await captureStep(page, testInfo, 'INT-CON-035-instance2-active');
+  await step(3, 4, '백엔드 인스턴스 ACTIVE / RUNNING 확인', async () => {
+    const instances = [instance1, instance2];
+    await waitForInstancesReadyByApi(page, instances, projectName);
+    for (const [index, name] of instances.entries()) {
+      await findTableRow(page, name);
+      await captureStep(page, testInfo, `INT-CON-035-instance${index + 1}-active`);
+    }
     detail({ active: `${instance1}, ${instance2}` });
   });
 

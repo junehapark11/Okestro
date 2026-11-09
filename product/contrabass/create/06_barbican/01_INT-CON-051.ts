@@ -2,7 +2,8 @@ import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
 import { generateResourceName, IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
-import { createNovaInstance, waitForInstancesReady } from '../../support/nova-instance';
+import { createNovaInstance } from '../../support/nova-instance';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { openPreparedGuestConsole, waitForGuestConsoleText, runGuestConsoleCommands } from '../../support/console';
 import { switchContrabassProject } from '../../support/project';
 import { createSslLoadBalancer, readSslCertificateFile, registerSslCertificate, verifySslLoadBalancer, type SslLoadBalancerOptions } from '../../support/barbican';
@@ -45,8 +46,7 @@ async function prepareBackend(page: Page, instanceName: string, testInfo: TestIn
 
 /** 모든 VM의 생성 완료를 먼저 확인한 뒤 백엔드 서비스를 준비한다. */
 export async function prepareSslBackends(page: Page, names: readonly string[], testInfo: TestInfo): Promise<void> {
-  const prefix = TEST_ENV.resourcePrefix.endsWith('-') ? TEST_ENV.resourcePrefix : `${TEST_ENV.resourcePrefix}-`;
-  await waitForInstancesReady(page, names, { searchText: `${prefix}ssl-vm` });
+  await waitForInstancesReadyByApi(page, names, TEST_ENV.projectName);
   for (const [index, name] of names.entries()) {
     detail({ instance: name, action: '웹콘솔 nginx 준비 시작' });
     await prepareBackend(page, name, testInfo, index + 1);

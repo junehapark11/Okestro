@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -52,7 +53,7 @@ export async function extendInstanceBootVolume(
       instance => cinder.createInstanceFromBootableVolume({
         name: instance, volumeName, flavorName: data.flavorName, networkName, subnetName, portName,
       }));
-    await cinder.expectInstanceRunning(name);
+    await waitForInstancesReadyByApi(page, [name], data.projectName);
     await cinder.expectInstanceAttachedVolumes(name, [{ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB }]);
     detail({ name, volume: volumeName, network: networkName, port: portName });
     return name;

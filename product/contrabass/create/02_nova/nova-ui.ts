@@ -3,16 +3,15 @@ import { detail, resource, step } from '../../../../common/log/contrabass-run-lo
 import { TEST_ENV } from '../../support/env';
 import {
   createNovaInstance,
-  waitForInstanceStatus,
   type NovaInstanceCreateOptions,
 } from '../../support/nova-instance';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { waitForContrabassListReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow } from '../../ui/table';
 
 /**
- * 인스턴스 생성을 사전조건 로그 형식에 맞춰 "생성 폼 입력"과 "ACTIVE 확인" 두 단계로 나눠 실행한다.
- * createNovaInstance(상태 대기 없이) → ACTIVE 대기 → 행 반환 순서라 기존 createNovaInstance와 동작은 같다.
+ * 인스턴스 생성 요청과 ACTIVE / RUNNING 확인을 별도 단계로 기록한다.
  */
 export async function createNovaInstanceSteps(
   page: Page,
@@ -25,7 +24,7 @@ export async function createNovaInstanceSteps(
     resource('CREATED', 'instance', options.name);
     detail({
       name: options.name,
-      project: TEST_ENV.projectName,
+      project: options.projectName ?? TEST_ENV.projectName,
       flavor: options.flavorName,
       network: options.networkName,
       subnet: options.subnetName,
@@ -35,8 +34,8 @@ export async function createNovaInstanceSteps(
       host: options.hostName,
     });
   });
-  return step(steps.active, steps.total, `${label} ACTIVE 확인`, async () => {
-    await waitForInstanceStatus(page, options.name, /ACTIVE|활성/i);
+  return step(steps.active, steps.total, `${label} 상태 확인`, async () => {
+    await waitForInstancesReadyByApi(page, [options.name], options.projectName ?? TEST_ENV.projectName);
     return findTableRow(page, options.name);
   });
 }

@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -118,7 +119,7 @@ export async function createQosVolumeResources(
           bootVolumeSizeGiB: settings.bootVolumeSizeGiB,
         }),
       );
-      await cinder.expectInstanceRunning(instanceName);
+      await waitForInstancesReadyByApi(page, [instanceName], projectName);
 
       const volumeName = await createTrackedCinderResource(
         IDS_KEYS.CINDER_041_VOLUME_NAME,

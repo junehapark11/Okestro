@@ -1,3 +1,4 @@
+import { waitForInstancesMigratedByApi, waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
@@ -10,15 +11,14 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
-import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { clickListRefresh, CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow, openRowAction } from '../../ui/table';
 import { waitForCreateSurface } from '../../ui/form';
 import {
   createNovaInstance,
   findInstanceRow,
   readInstanceHost,
-  waitForInstanceHostChange,
-  waitForInstanceStatus,
+  readInstanceId,
 } from '../../support/nova-instance';
 
 const MIGRATION_INSTANCE_COUNT = 2;
@@ -68,7 +68,6 @@ async function createMigrationInstance(
   saveIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES, names.join(','));
   resource('CREATED', 'instance', name);
   console.log(` >> 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
-  await waitForInstanceStatus(page, name, /ACTIVE|활성/i);
   return name;
 }
 
@@ -120,19 +119,22 @@ async function createMigrationInstances(
   const pinnedSource = targetHost ? await chooseSourceHostExcluding(page, targetHost) : undefined;
 
   const first = await createMigrationInstance(page, names, 1, pinnedSource);
-  const sourceHost = await instanceHost(page, first);
-  if (pinnedSource && sourceHost !== pinnedSource) {
-    throw new Error(` >> ${first}이(가) 지정한 호스트(${pinnedSource})가 아닌 ${sourceHost}에 생성되었습니다.`);
+  let sourceHost = pinnedSource;
+  if (!sourceHost) {
+    await waitForInstancesReadyByApi(page, [first], TEST_ENV.projectName);
+    sourceHost = await instanceHost(page, first);
   }
-  console.log(` >> ${first} ACTIVE 확인, 호스트: ${sourceHost}`);
-
   for (let index = 2; index <= MIGRATION_INSTANCE_COUNT; index += 1) {
-    const name = await createMigrationInstance(page, names, index, sourceHost);
+    await createMigrationInstance(page, names, index, sourceHost);
+  }
+
+  await waitForInstancesReadyByApi(page, names, TEST_ENV.projectName);
+  for (const name of names) {
     const host = await instanceHost(page, name);
     if (host !== sourceHost) {
       throw new Error(` >> ${name}이(가) 지정한 호스트(${sourceHost})가 아닌 ${host}에 생성되었습니다.`);
     }
-    console.log(` >> ${name} ACTIVE 확인, 호스트: ${host}`);
+    console.log(` >> ${name} ACTIVE / RUNNING 확인, 호스트: ${host}`);
   }
 
   await captureStep(page, testInfo, 'INT-CON-047-instances');
@@ -352,21 +354,23 @@ async function migrateInstances(
   return target.name;
 }
 
-/** 인스턴스 목록에서 각 인스턴스의 호스트가 이동 호스트로 바뀔 때까지 기다린다. */
 async function waitForInstancesOnHost(
   page: Page,
   testInfo: TestInfo,
-  instanceNames: readonly string[],
+  instances: readonly { id: string; name: string }[],
   sourceHost: string,
   targetHost: string,
 ): Promise<void> {
-  for (const name of instanceNames) {
-    const { host } = await waitForInstanceHostChange(page, name, sourceHost, MIGRATION_TIMEOUT_MS);
-    if (host !== targetHost) {
-      throw new Error(` >> ${name}이(가) 선택한 호스트(${targetHost})가 아닌 ${host}로 이동했습니다.`);
-    }
-    console.log(` >> ${name} 이동 완료`);
-    console.log(`             └ host=${sourceHost} → ${host}`);
+  await waitForInstancesMigratedByApi(page, instances, TEST_ENV.projectName, {
+    sourceHost,
+    targetHost,
+    timeout: MIGRATION_TIMEOUT_MS,
+  });
+  await openContrabassList(page, CONTRABASS_MENU.instance.pathPrefix, TEST_ENV.projectName);
+  for (const { name } of instances) {
+    const row = await findTableRow(page, name);
+    const host = await readInstanceHost(page, row);
+    expect(host, `${name}의 화면 호스트가 목적지와 일치해야 합니다.`).toBe(targetHost);
   }
   await captureStep(page, testInfo, 'INT-CON-047-instances-migrated');
 }
@@ -438,10 +442,15 @@ export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInf
     detail({ instances: created.names.join(', '), project: TEST_ENV.projectName, host: created.sourceHost });
     return created;
   });
-  const targetHost = await step(2, 4, '다중 마이그레이션 폼 입력', async () => {
+  const { targetHost, instances } = await step(2, 4, '다중 마이그레이션 폼 입력', async () => {
+    const instances: { id: string; name: string }[] = [];
+    for (const name of names) {
+      const row = await findInstanceRow(page, name);
+      instances.push({ id: await readInstanceId(row, name), name });
+    }
     const target = await migrateInstances(page, testInfo, names, sourceHost);
     detail({ route: `${sourceHost} > ${target}`, block: useBlockMigration() ? '사용' : '사용 안 함' });
-    return target;
+    return { targetHost: target, instances };
   });
   await step(3, 4, '인스턴스 호스트 변경 확인', async () => {
     detail({
@@ -449,7 +458,7 @@ export async function verifyMultiInstanceMigration(page: Page, testInfo: TestInf
       route: `${sourceHost} → ${targetHost}`,
       path: CONTRABASS_MENU.instance.pathPrefix,
     });
-    await waitForInstancesOnHost(page, testInfo, names, sourceHost, targetHost);
+    await waitForInstancesOnHost(page, testInfo, instances, sourceHost, targetHost);
   });
   await step(4, 4, '마이그레이션 이력 확인', () => (
     verifyMigrationHistory(page, testInfo, names, sourceHost, targetHost)

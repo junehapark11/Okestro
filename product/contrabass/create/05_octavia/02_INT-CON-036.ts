@@ -13,10 +13,11 @@ import {
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { findTableRow } from '../../ui/table';
 import {
   createOctaviaBackendInstance,
   createThresholdLoadBalancer,
-  waitInstanceActive,
 } from './octavia-ui';
 
 export async function verifyThresholdAutoscalingLoadBalancer(
@@ -49,8 +50,9 @@ export async function verifyThresholdAutoscalingLoadBalancer(
     await captureStep(page, testInfo, 'INT-CON-036-instance-created');
   });
 
-  await step(2, 3, '백엔드 인스턴스 ACTIVE 확인', async () => {
-    await waitInstanceActive(page, instanceName, projectName);
+  await step(2, 3, '백엔드 인스턴스 ACTIVE / RUNNING 확인', async () => {
+    await waitForInstancesReadyByApi(page, [instanceName], projectName);
+    await findTableRow(page, instanceName);
     await captureStep(page, testInfo, 'INT-CON-036-instance-active');
   });
 

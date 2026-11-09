@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -51,7 +52,7 @@ export async function createMultipleAttachedVolumes(
   const instanceName = await step(2, 4, '인스턴스 생성', async () => {
     const name = await createTrackedCinderResource(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, 'inst-vol',
       instance => cinder.createInstance({ ...data, name: instance, bootVolumeSizeGiB: settings.bootVolumeSizeGiB }));
-    await cinder.expectInstanceRunning(name);
+    await waitForInstancesReadyByApi(page, [name], data.projectName);
     detail({ name, flavor: data.flavorName, network: data.networkName });
     return name;
   });

@@ -10,11 +10,12 @@ import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
 import { assertContrabassResponse } from '../../ui/screen';
-import { openRowAction } from '../../ui/table';
+import { CONTRABASS_MENU, openContrabassList } from '../../ui/menu';
+import { findTableRow, openRowAction } from '../../ui/table';
 import {
   findInstanceRow,
   readInstanceHost,
-  waitForInstanceHostChange,
+  readInstanceId,
   waitForInstancePowerMenuReady,
 } from '../../support/nova-instance';
 import {
@@ -23,6 +24,7 @@ import {
   runGuestConsoleCommands,
   waitForGuestConsoleShell,
 } from '../../support/console';
+import { waitForInstancesMigratedByApi } from '../../support/instance-status-api';
 import { countEnabledUpComputeHosts } from './nova-ui';
 
 type MigrationType = 'LIVE' | 'COLD';
@@ -116,8 +118,9 @@ async function migrateInstance(
   previousHost: string,
   type: MigrationType,
   liveBlockMigration: boolean,
-): Promise<{ host: string; row: Locator }> {
+): Promise<{ host: string }> {
   const row = await findInstanceRow(page, instanceName);
+  const id = await readInstanceId(row, instanceName);
   await openRowAction(page, row, /마이그레이션|Migration/i);
   const modal = await migrationDialog(page);
 
@@ -143,7 +146,16 @@ async function migrateInstance(
     `${instanceName} ${type} 마이그레이션`,
   );
 
-  return waitForInstanceHostChange(page, instanceName, previousHost, 10 * 60_000);
+  const hosts = await waitForInstancesMigratedByApi(page, [{ id, name: instanceName }], TEST_ENV.projectName, {
+    sourceHost: previousHost,
+    timeout: 10 * 60_000,
+  });
+  const host = hosts.get(id);
+  await openContrabassList(page, CONTRABASS_MENU.instance.pathPrefix, TEST_ENV.projectName);
+  const migratedRow = await findTableRow(page, instanceName);
+  const uiHost = await readInstanceHost(page, migratedRow);
+  expect(uiHost, `${instanceName}의 화면 호스트가 API 결과와 일치해야 합니다.`).toBe(host);
+  return { host: uiHost };
 }
 
 async function captureUptime(

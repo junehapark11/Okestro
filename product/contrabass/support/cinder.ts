@@ -10,12 +10,11 @@ import {
   ContrabassResponseError,
   waitForContrabassListReady,
   waitForContrabassReady,
-  isSuccessfulReturnCode,
 } from '../ui/screen';
 import { openContrabassList } from '../ui/menu';
 import { findTableRow, openRowAction, waitForTableStatus } from '../ui/table';
 import { clickListCreate, pageCreateSurface, submitCreateForm } from '../ui/form';
-import { extendContrabassSessionIfPrompted } from './auth';
+import { authorizationFromCookie, captureListHeaders, fetchNamedRecordsFresh, LIST_API_HEADER_NAMES } from './list-api';
 import { captureImageApiHeaders, refreshAndFindActiveImage, waitForImageApiActive } from './image';
 import { waitForClickedDelete } from './delete';
 import { assertValidCinderResourceName } from './cinder-data';
@@ -63,19 +62,9 @@ const RESOURCE_STATUS_TIMEOUT_MS = 10 * 60_000;
 const CREATE_STEP_TIMEOUT_MS = 60_000;
 const QOS_METADATA_ATTEMPTS = 3;
 const QOS_DIALOG_ACTION_TIMEOUT_MS = 10_000;
-const SERVER_LIST_API = '/v1/contrabass/admin/compute/servers';
 const VOLUME_LIST_API = '/v1/contrabass/admin/block-storage/volumes';
 const VOLUME_GROUP_LIST_API = '/v1/contrabass/admin/block-storage/volume-groups';
 const SNAPSHOT_LIST_API = '/v1/contrabass/admin/block-storage/volumes/snapshots';
-const LIST_API_HEADER_NAMES = [
-  'accept',
-  'accept-language',
-  'authorization',
-  'x-project-id',
-  'x-project-name',
-  'x-provider-id',
-  'x-provider-name',
-] as const;
 const confirmedPrerequisiteImages = new Set<string>();
 
 export class CinderPage {
@@ -176,7 +165,8 @@ export class CinderPage {
     let terminalStatus = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const fetched = await this.fetchNamedRecordsFresh(
+      const fetched = await fetchNamedRecordsFresh(
+        this.page,
         VOLUME_GROUP_LIST_API,
         headers,
         () => this.captureVolumeGroupListHeaders(),
@@ -220,7 +210,7 @@ export class CinderPage {
       }
     }
     if (!headers.authorization) {
-      const authorization = await this.authorizationFromCookie();
+      const authorization = await authorizationFromCookie(this.page);
       if (authorization) headers.authorization = authorization;
     }
     if (!headers.authorization) {
@@ -619,49 +609,6 @@ export class CinderPage {
     await expect(this.configDriveSwitch).toHaveAttribute('aria-checked', 'true');
   }
 
-  async expectInstanceRunning(name: string): Promise<void> {
-    await this.waitForApiRecord(
-      CINDER_PATHS.instance,
-      SERVER_LIST_API,
-      name,
-      '인스턴스는 ACTIVE 및 전원 RUNNING 상태여야 합니다.',
-      record => this.instanceStatus(record) === 'ACTIVE' && this.instancePowerRunning(record),
-      status => {
-        const normalized = status.toUpperCase();
-        return normalized === 'ERROR' || normalized === 'NOSTATE';
-      },
-    );
-    await openContrabassList(this.page, CINDER_PATHS.instance);
-    const row = await findTableRow(this.page, name);
-    await expect(row).toContainText(/ACTIVE|활성/i);
-    await expect(row).toContainText(/RUNNING/i);
-  }
-
-  async expectInstancesRunning(names: readonly string[]): Promise<void> {
-    if (names.length === 0) return;
-    if (names.length === 1) {
-      await this.expectInstanceRunning(names[0]);
-      return;
-    }
-    await this.waitForApiRecords(
-      CINDER_PATHS.instance,
-      SERVER_LIST_API,
-      names,
-      '인스턴스는 ACTIVE 및 전원 RUNNING 상태여야 합니다.',
-      record => this.instanceStatus(record) === 'ACTIVE' && this.instancePowerRunning(record),
-      status => {
-        const normalized = status.toUpperCase();
-        return normalized === 'ERROR' || normalized === 'NOSTATE';
-      },
-    );
-    await openContrabassList(this.page, CINDER_PATHS.instance);
-    for (const name of names) {
-      const row = await findTableRow(this.page, name);
-      await expect(row).toContainText(/ACTIVE|활성/i);
-      await expect(row).toContainText(/RUNNING/i);
-    }
-  }
-
   async createVolume(projectName: string, data: CinderVolumeData): Promise<void> {
     try {
       await this.createVolumeOnce(projectName, data);
@@ -816,15 +763,6 @@ export class CinderPage {
     return Boolean(await this.optionalTableRow(name));
   }
 
-  private instanceStatus(record: Record<string, unknown>): string {
-    return String(record.status ?? '').toUpperCase();
-  }
-
-  private instancePowerRunning(record: Record<string, unknown>): boolean {
-    const power = record.osExtStsPowerState;
-    return power === 1 || String(power ?? '').toUpperCase() === 'RUNNING';
-  }
-
   private volumeAttachmentNames(record: Record<string, unknown>): string[] {
     if (!Array.isArray(record.attachments)) return [];
     return record.attachments.flatMap(item => {
@@ -832,99 +770,6 @@ export class CinderPage {
       const serverName = (item as { serverName?: unknown }).serverName;
       return typeof serverName === 'string' && serverName.trim() ? [serverName] : [];
     });
-  }
-
-  private async captureListHeaders(
-    uiPath: string,
-    apiPath: string,
-  ): Promise<Record<string, string>> {
-    const requestPromise = this.page.waitForRequest(request => {
-      try {
-        return request.method() === 'GET' && new URL(request.url()).pathname === apiPath;
-      } catch {
-        return false;
-      }
-    }, { timeout: 60_000 });
-    await openContrabassList(this.page, uiPath);
-    const source = (await requestPromise).headers();
-    const headers: Record<string, string> = {};
-    for (const name of LIST_API_HEADER_NAMES) {
-      if (source[name]) headers[name] = source[name];
-    }
-    if (!headers.authorization) {
-      const authorization = await this.authorizationFromCookie();
-      if (authorization) headers.authorization = authorization;
-    }
-    if (!headers.authorization) {
-      throw new Error(`${apiPath} 상태 확인에 필요한 인증 헤더를 확인하지 못했습니다.`);
-    }
-    return headers;
-  }
-
-  private async authorizationFromCookie(): Promise<string | undefined> {
-    const accessToken = (await this.page.context().cookies()).find(cookie => (
-      cookie.name === 'accessToken'
-    ))?.value;
-    return accessToken ? `Bearer ${accessToken}` : undefined;
-  }
-
-  private async currentListHeaders(
-    base: Record<string, string>,
-  ): Promise<Record<string, string>> {
-    const headers = { ...base };
-    const authorization = await this.authorizationFromCookie();
-    if (authorization) headers.authorization = authorization;
-    return headers;
-  }
-
-  private isListAuthError(error: unknown): boolean {
-    return error instanceof ContrabassResponseError
-      && (error.status === 401 || error.status === 403);
-  }
-
-  private async fetchNamedRecordsFresh(
-    apiPath: string,
-    headers: Record<string, string>,
-    recapture: () => Promise<Record<string, string>>,
-  ): Promise<{ records: Record<string, unknown>[]; headers: Record<string, string> }> {
-    const next = await this.currentListHeaders(headers);
-    try {
-      return { records: await this.fetchNamedRecords(apiPath, next), headers: next };
-    } catch (error) {
-      if (!this.isListAuthError(error)) throw error;
-      await extendContrabassSessionIfPrompted(this.page);
-      const refreshed = await recapture();
-      return { records: await this.fetchNamedRecords(apiPath, refreshed), headers: refreshed };
-    }
-  }
-
-  private async fetchNamedRecords(
-    apiPath: string,
-    headers: Record<string, string>,
-  ): Promise<Record<string, unknown>[]> {
-    const endpoint = new URL(apiPath, this.page.url());
-    endpoint.searchParams.set('size', '2000');
-    endpoint.searchParams.set('page', '0');
-    const response = await this.page.request.get(endpoint.toString(), {
-      headers,
-      timeout: 30_000,
-    });
-    if (!response.ok()) {
-      throw new ContrabassResponseError(
-        `${apiPath} 목록 요청이 실패했습니다. HTTP ${response.status()}`,
-        response.status(),
-      );
-    }
-    const payload = await response.json() as Record<string, unknown>;
-    if (!isSuccessfulReturnCode(payload.returnCode)) {
-      throw new Error(`${apiPath} returnCode가 실패입니다: ${JSON.stringify(payload.returnCode)}`);
-    }
-    if (!Array.isArray(payload.data)) {
-      throw new Error(`${apiPath} 응답에 data 배열이 없습니다.`);
-    }
-    return payload.data.filter((item): item is Record<string, unknown> => (
-      Boolean(item) && typeof item === 'object' && !Array.isArray(item)
-    ));
   }
 
   private async waitForApiRecords(
@@ -936,15 +781,16 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    let headers = await this.captureListHeaders(uiPath, apiPath);
+    let headers = await captureListHeaders(this.page, uiPath, apiPath);
     const pending = new Set(names);
     let failure = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const fetched = await this.fetchNamedRecordsFresh(
+      const fetched = await fetchNamedRecordsFresh(
+        this.page,
         apiPath,
         headers,
-        () => this.captureListHeaders(uiPath, apiPath),
+        () => captureListHeaders(this.page, uiPath, apiPath),
       );
       headers = fetched.headers;
       const { records } = fetched;
@@ -976,14 +822,15 @@ export class CinderPage {
     terminal: (status: string) => boolean = status => /error|failed/i.test(status),
     timeout = RESOURCE_STATUS_TIMEOUT_MS,
   ): Promise<void> {
-    let headers = await this.captureListHeaders(uiPath, apiPath);
+    let headers = await captureListHeaders(this.page, uiPath, apiPath);
     let terminalStatus = '';
     await expect.poll(async () => {
       await this.extendSessionIfPrompted();
-      const fetched = await this.fetchNamedRecordsFresh(
+      const fetched = await fetchNamedRecordsFresh(
+        this.page,
         apiPath,
         headers,
-        () => this.captureListHeaders(uiPath, apiPath),
+        () => captureListHeaders(this.page, uiPath, apiPath),
       );
       headers = fetched.headers;
       const { records } = fetched;

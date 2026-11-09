@@ -1,4 +1,5 @@
 import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
 import { CinderPage } from '../../support/cinder';
 import { assertValidCinderResourceName, cinderInstancePrerequisites } from '../../support/cinder-data';
@@ -396,7 +397,6 @@ export async function createIncrementalVolumeBackup(
 
   const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
-  await ui.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
 
   const instanceName = await createTrackedResource(IDS_KEYS.SWIFT_INCR_INSTANCE_NAME, 'inst-incr',
     name => ui.createInstance({
@@ -406,7 +406,7 @@ export async function createIncrementalVolumeBackup(
       networkName: data.networkName,
       bootVolumeSizeGiB: VOLUME_SIZE_GIB,
     }));
-  await ui.expectInstanceRunning(instanceName);
+  await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
 
   const volumeName = await createTrackedResource(IDS_KEYS.SWIFT_INCR_VOLUME_NAME, 'vol-incr',
     name => ui.createVolume(data.projectName, {

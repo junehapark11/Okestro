@@ -10,7 +10,7 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import { waitForContrabassListReady } from '../../ui/screen';
-import { CONTRABASS_MENU, clickListRefresh, openContrabassMenuList } from '../../ui/menu';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow } from '../../ui/table';
 import {
   clickListCreate,
@@ -20,7 +20,8 @@ import {
   submitCreateForm,
   waitForCreateSurface,
 } from '../../ui/form';
-import { createNovaInstance, openInstanceListByMenu } from '../../support/nova-instance';
+import { createNovaInstance } from '../../support/nova-instance';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { countEnabledUpComputeHosts } from './nova-ui';
 
 const POLICY = /Anti-?A[f]*inity|안티[\s-]*어피니티/i;
@@ -63,66 +64,6 @@ async function createPlacementGroupInstance(
     skipIdsSave: true,
     skipStatusWait: true,
   });
-}
-
-async function readBatchListRows(page: Page, groupName: string): Promise<string[]> {
-  const rows = page.locator('tbody tr').filter({ hasText: groupName });
-  const count = await rows.count();
-  const texts: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const text = (await rows.nth(index).innerText()).replace(/\s+/g, ' ').trim();
-    if (text && !/데이터 없음|no data/i.test(text)) texts.push(text);
-  }
-  return texts;
-}
-
-/**
- * 배치 그룹으로 만든 인스턴스가 모두 생성 진행을 끝낼 때까지(ACTIVE 또는 ERROR) 기다린다.
- * 호스트 수보다 많이 만든 VM과 자원이 부족한 호스트로 간 VM은 ERROR가 될 수 있으므로 ERROR 자체로 실패하지 않는다.
- * ACTIVE가 된 VM 이름을 돌려주고, 호스트 분산(Anti-Affinity)은 다음 단계에서 이 VM들로 확인한다.
- */
-async function waitForBatchInstanceList(
-  page: Page,
-  groupName: string,
-  names: readonly string[],
-): Promise<{ rows: string[]; activeNames: string[] }> {
-  await openInstanceListByMenu(page);
-  await findTableRow(page, groupName);
-  let rows: string[] = [];
-  let summary = '';
-  let lastLogged = '';
-  const statusOf = (name: string): string => {
-    const text = rows.find(row => row.includes(name)) ?? '';
-    if (!text) return '없음';
-    if (/ERROR|FAILED|오류|실패/i.test(text)) return 'ERROR';
-    if (/ACTIVE|활성/i.test(text)) return 'ACTIVE';
-    return '진행 중';
-  };
-  console.log(` >> 배치 그룹 인스턴스 ${names.length}대 생성 완료 대기(ACTIVE 또는 ERROR, 최대 10분)`);
-  await expect.poll(async () => {
-    await clickListRefresh(page);
-    await findTableRow(page, groupName);
-    rows = await readBatchListRows(page, groupName);
-    const statuses = names.map(name => statusOf(name));
-    summary = names.map((name, index) => `${name.slice(-2)}=${statuses[index]}`).join(', ');
-    if (summary !== lastLogged) {
-      console.log(` >> 배치 그룹 인스턴스 상태: ${summary}`);
-      lastLogged = summary;
-    }
-    return statuses.every(status => status === 'ACTIVE' || status === 'ERROR');
-  }, {
-    timeout: 10 * 60_000,
-    intervals: [5_000],
-    message: `배치 그룹 ${groupName} 인스턴스 생성이 10분 안에 끝나지 않았습니다.`,
-  }).toBe(true).catch(error => {
-    throw new Error(`배치 그룹 ${groupName} 인스턴스 생성이 10분 안에 끝나지 않았습니다. 마지막 상태: ${summary}`, { cause: error });
-  });
-
-  const activeNames = names.filter(name => statusOf(name) === 'ACTIVE');
-  if (activeNames.length === 0) {
-    throw new Error(`배치 그룹 ${groupName} 인스턴스가 하나도 ACTIVE가 되지 않았습니다: ${summary}`);
-  }
-  return { rows, activeNames };
 }
 
 async function verifyBatchMemberHosts(
@@ -229,12 +170,16 @@ export async function createAntiAffinityServerGroup(
     saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
     resource('CREATED', 'instance', overflowName);
 
-    const batch = await waitForBatchInstanceList(page, groupName, createdNames);
-    expect(batch.rows.length, `배치 검색 결과: ${batch.rows.join(' | ')}`)
-      .toBeGreaterThanOrEqual(createdNames.length);
-    detail({ active: batch.activeNames.length, total: createdNames.length });
+    const readyNames = await waitForInstancesReadyByApi(page, createdNames, TEST_ENV.projectName, {
+      allowFailedInstances: true,
+    });
+    if (readyNames.length === 0) {
+      throw new Error(`배치 그룹 ${groupName}에서 ACTIVE / RUNNING 상태인 인스턴스가 없습니다.`);
+    }
+    await findTableRow(page, groupName);
+    detail({ active: readyNames.length, total: createdNames.length });
     await captureStep(page, testInfo, 'INT-CON-027-instances');
-    return batch.activeNames;
+    return readyNames;
   });
 
   await step(6, 6, '배치 그룹 멤버 호스트 확인', async () => {

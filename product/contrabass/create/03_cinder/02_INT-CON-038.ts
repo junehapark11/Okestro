@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -67,7 +68,7 @@ export async function createMultiAttachResources(
         name => cinder.createInstance({ ...data, name, bootVolumeSizeGiB: settings.bootVolumeSizeGiB }));
       names.push(instanceName);
     }
-    await cinder.expectInstancesRunning(names);
+    await waitForInstancesReadyByApi(page, names, projectName);
     detail({ instances: names.join(', ') });
     return names;
   });

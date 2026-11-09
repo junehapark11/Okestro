@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/log/contrabass-run-log';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
@@ -78,14 +79,14 @@ async function runGuestConsoleStep(
   await page.bringToFront();
 }
 
-async function ensureSourceInstance(cinder: CinderPage): Promise<{
+async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
   instanceName: string;
   createdHere: boolean;
 }> {
   if (canReuse039SourceInstance()) {
     const existing = requireIdsEnv(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME);
     removeIdsEnv(IDS_KEYS.CINDER_040_OWNED_SOURCE);
-    await cinder.expectInstanceRunning(existing);
+    await waitForInstancesReadyByApi(page, [existing], TEST_ENV.projectName);
     return { instanceName: existing, createdHere: false };
   }
 
@@ -103,7 +104,7 @@ async function ensureSourceInstance(cinder: CinderPage): Promise<{
     }),
   );
   saveIdsEnv(IDS_KEYS.CINDER_040_OWNED_SOURCE, '1');
-  await cinder.expectInstanceRunning(instanceName);
+  await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
   return { instanceName, createdHere: true };
 }
 
@@ -118,7 +119,7 @@ export async function restoreInstanceFromRootSnapshot(
   const cinder = new CinderPage(page);
 
   const { instanceName: sourceInstanceName, createdHere } = await step(1, 4, '원본 인스턴스 준비', async () => {
-    const source = await ensureSourceInstance(cinder);
+    const source = await ensureSourceInstance(page, cinder);
     detail({
       name: source.instanceName,
       source: source.createdHere ? '개별 생성' : '039 재사용',
@@ -148,7 +149,7 @@ export async function restoreInstanceFromRootSnapshot(
       'inst-restore',
       instance => cinder.createInstanceFromVolumeSnapshot(snapshotName, { name: instance, flavorName, networkName }),
     );
-    await cinder.expectInstanceRunning(name);
+    await waitForInstancesReadyByApi(page, [name], projectName);
     detail({ snapshot: snapshotName, instance: name });
     return name;
   });
