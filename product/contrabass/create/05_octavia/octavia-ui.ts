@@ -9,6 +9,7 @@ import {
   openMenuGroup,
 } from '../../../../common/utils/actions';
 import { loginGuestConsole, waitForGuestConsoleText } from '../../support/console';
+import { protectGuestConsoleInput } from '../../support/console-input';
 import { TEST_ENV } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
@@ -733,6 +734,7 @@ async function connectNoVncAndLogin(
 ): Promise<Page> {
   const { username, password } = requireGuestCredentials();
   const vnc = await resolveVncPage(page);
+  await protectGuestConsoleInput(vnc);
 
   // noVNC 화면이 늦게 뜨면 "연결" 버튼이 나중에 나타난다. 화면이 보일 때까지 연결 버튼을 다시 확인한다.
   const canvas = vnc.locator('#noVNC_container canvas, canvas.noVNC_canvas, canvas').first();

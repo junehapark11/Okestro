@@ -14,6 +14,7 @@ import { ContrabassResponseError, isSuccessfulReturnCode } from '../ui/screen';
 import { findTableRow, openRowAction } from '../ui/table';
 import { openInstanceListByMenu } from './nova-instance';
 import { withContrabassAuthRetry } from './session-retry';
+import { protectGuestConsoleInput } from './console-input';
 
 /** Connect 버튼·캔버스가 그려질 때까지(운영망 noVNC는 30초를 넘기는 경우가 있다). */
 const NOVNC_CONNECT_WAIT_MS = 60_000;
@@ -91,6 +92,7 @@ async function openRemoteConsolePopup(
       `${instanceName} 원격 콘솔 API는 성공했지만 새 콘솔 창이 60초 안에 열리지 않았습니다.`,
     );
   }
+  await protectGuestConsoleInput(consolePage);
   await consolePage.waitForLoadState('domcontentloaded');
   return consolePage;
 }
