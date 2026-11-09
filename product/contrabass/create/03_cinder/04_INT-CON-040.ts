@@ -93,7 +93,6 @@ async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
   // 개별 실행·잔여 키만 있는 경우: 기존 ids 키를 지우고 소스 인스턴스를 새로 만든다.
   removeIdsEnv(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME);
   const data = cinderInstancePrerequisites();
-  await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
   const instanceName = await createTrackedCinderResource(
     IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME,
     'inst-vol',

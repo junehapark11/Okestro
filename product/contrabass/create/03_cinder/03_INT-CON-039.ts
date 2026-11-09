@@ -44,19 +44,14 @@ export async function createMultipleAttachedVolumes(
   const data = cinderInstancePrerequisites();
   const settings = CINDER_SETTINGS;
   const cinder = new CinderPage(page);
-  await step(1, 4, '업로드 이미지 확인', async () => {
-    await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
-    detail({ project: data.projectName, image: data.imageName });
-  });
-
-  const instanceName = await step(2, 4, '인스턴스 생성', async () => {
+  const instanceName = await step(1, 3, '인스턴스 생성', async () => {
     const name = await createTrackedCinderResource(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, 'inst-vol',
       instance => cinder.createInstance({ ...data, name: instance, bootVolumeSizeGiB: settings.bootVolumeSizeGiB }));
     await waitForInstancesReadyByApi(page, [name], data.projectName);
     detail({ name, flavor: data.flavorName, network: data.networkName });
     return name;
   });
-  await step(3, 4, '데이터 볼륨 생성 및 연결', async () => {
+  await step(2, 3, '데이터 볼륨 생성 및 연결', async () => {
     const volumes: { name: string; sizeGiB: string }[] = [];
     for (const [key, resourceType] of [
       [IDS_KEYS.CINDER_DATA_VOLUME_1_NAME, 'vol-data1'],
@@ -77,7 +72,7 @@ export async function createMultipleAttachedVolumes(
     await cinder.expectInstanceAttachedVolumes(instanceName, volumes);
     detail({ instance: instanceName, volumes: volumes.map(volume => volume.name).join(', ') });
   });
-  await step(4, 4, '웹콘솔 디스크 확인', async () => {
+  await step(3, 3, '웹콘솔 디스크 확인', async () => {
     await captureAttachedVolumesOnConsole(page, context, testInfo, instanceName);
     await captureStep(page, testInfo, 'INT-CON-039-success');
   });

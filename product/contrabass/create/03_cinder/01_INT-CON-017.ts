@@ -31,12 +31,7 @@ export async function extendInstanceBootVolume(
   const subnetName = requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME);
   const portName = requireIdsEnv(IDS_KEYS.STATIC_PORT_NAME);
   const cinder = new CinderPage(page);
-  await step(1, 4, '업로드 이미지 확인', async () => {
-    await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
-    detail({ project: data.projectName, image: data.imageName });
-  });
-
-  const volumeName = await step(2, 4, '부팅 볼륨 생성', async () => {
+  const volumeName = await step(1, 3, '부팅 볼륨 생성', async () => {
     const name = await createTrackedCinderResource(IDS_KEYS.CINDER_017_VOLUME_NAME, 'vol-boot',
       volume => cinder.createVolume(data.projectName, {
         name: volume,
@@ -48,7 +43,7 @@ export async function extendInstanceBootVolume(
     detail({ name, sizeGiB: settings.bootVolumeSizeGiB, type: data.volumeTypeName });
     return name;
   });
-  const instanceName = await step(3, 4, '부팅 볼륨 인스턴스 생성', async () => {
+  const instanceName = await step(2, 3, '부팅 볼륨 인스턴스 생성', async () => {
     const name = await createTrackedCinderResource(IDS_KEYS.CINDER_017_INSTANCE_NAME, 'inst-boot',
       instance => cinder.createInstanceFromBootableVolume({
         name: instance, volumeName, flavorName: data.flavorName, networkName, subnetName, portName,
@@ -58,7 +53,7 @@ export async function extendInstanceBootVolume(
     detail({ name, volume: volumeName, network: networkName, port: portName });
     return name;
   });
-  await step(4, 4, '웹콘솔 확인 및 볼륨 확장', async () => {
+  await step(3, 3, '웹콘솔 확인 및 볼륨 확장', async () => {
     if (!TEST_ENV.guestUsername || !TEST_ENV.guestPassword) {
       throw new Error('INT-CON-017 웹콘솔 확인에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
     }

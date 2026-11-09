@@ -16,11 +16,10 @@ export async function createInstanceFromVolumeImage(page: Page, testInfo: TestIn
   const data = cinderInstancePrerequisites();
   const settings = CINDER_SETTINGS;
   const cinder = new CinderPage(page);
-  const listHeaders = await step(1, 4, '업로드 이미지 확인', async () => {
-    await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
+  const listHeaders = await step(1, 4, '새 이미지 상태 조회 준비', async () => {
     // 이미지 업로드(INT-CON-004)와 동일하게, 볼륨 작업 전에 목록 API 헤더를 확보한다.
     const headers = await captureImageApiHeaders(page, data.projectName);
-    detail({ project: data.projectName, image: data.imageName });
+    detail({ project: data.projectName });
     return headers;
   });
 

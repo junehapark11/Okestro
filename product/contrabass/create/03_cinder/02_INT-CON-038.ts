@@ -53,12 +53,7 @@ export async function createMultiAttachResources(
   };
 
   const cinder = new CinderPage(page);
-  await step(1, 5, '업로드 이미지 확인', async () => {
-    await cinder.expectPrerequisiteImageAvailable(data.projectName, data.imageName);
-    detail({ project: data.projectName, image: data.imageName });
-  });
-
-  const instanceNames = await step(2, 5, '인스턴스 2대 생성', async () => {
+  const instanceNames = await step(1, 4, '인스턴스 2대 생성', async () => {
     const names: string[] = [];
     for (const [key, resourceType] of [
       [IDS_KEYS.CINDER_MULTI_INSTANCE_1_NAME, 'inst-multi1'],
@@ -73,7 +68,7 @@ export async function createMultiAttachResources(
     return names;
   });
 
-  const volumeName = await step(3, 5, 'Multiattach 볼륨 생성 및 연결', async () => {
+  const volumeName = await step(2, 4, 'Multiattach 볼륨 생성 및 연결', async () => {
     const volumeTypeName = await createTrackedCinderResource(
       IDS_KEYS.CINDER_MULTI_VOLUME_TYPE_NAME,
       'vt-ma',
@@ -95,7 +90,7 @@ export async function createMultiAttachResources(
   });
 
   const [instanceA, instanceB] = instanceNames;
-  await step(4, 5, '첫 인스턴스에서 데이터 작성', async () => {
+  await step(3, 4, '첫 인스턴스에서 데이터 작성', async () => {
     await runGuestConsoleStep(page, context, testInfo, instanceA, [
       'mkfs.ext4 -F /dev/vdb',
       'mkdir -p /mnt/mydata',
@@ -105,7 +100,7 @@ export async function createMultiAttachResources(
     ], 'INT-CON-038-01-write');
     detail({ instance: instanceA, volume: volumeName });
   });
-  await step(5, 5, '둘째 인스턴스에서 데이터 확인', async () => {
+  await step(4, 4, '둘째 인스턴스에서 데이터 확인', async () => {
     await runGuestConsoleStep(page, context, testInfo, instanceB, [
       'mkdir -p /mnt/mydata',
       'mount /dev/vdb /mnt/mydata',

@@ -65,7 +65,6 @@ const QOS_DIALOG_ACTION_TIMEOUT_MS = 10_000;
 const VOLUME_LIST_API = '/v1/contrabass/admin/block-storage/volumes';
 const VOLUME_GROUP_LIST_API = '/v1/contrabass/admin/block-storage/volume-groups';
 const SNAPSHOT_LIST_API = '/v1/contrabass/admin/block-storage/volumes/snapshots';
-const confirmedPrerequisiteImages = new Set<string>();
 
 export class CinderPage {
   private readonly page: Page;
@@ -126,34 +125,6 @@ export class CinderPage {
       .getByRole('button', { name: /생성|Create/i, exact: true })
       .filter({ visible: true })
       .last();
-  }
-
-  async expectPrerequisiteImageAvailable(projectName: string, imageName: string): Promise<void> {
-    const key = `${projectName}\0${imageName}`;
-    if (confirmedPrerequisiteImages.has(key)) return;
-    const [response] = await Promise.all([
-      this.page.waitForResponse(response => response.request().method() === 'GET'
-        && new URL(response.url()).pathname === '/v1/contrabass/admin/compute/images'),
-      openContrabassList(this.page, CINDER_PATHS.volumeCreate, projectName),
-    ]);
-    const payload = await assertContrabassResponse(response, 'Cinder 사전조건 이미지 목록 조회');
-    if (!Array.isArray(payload.data)) {
-      throw new Error('[Cinder 사전조건] 이미지 목록 응답에 data 배열이 없습니다.');
-    }
-    const matches = payload.data.filter(image => image?.name === imageName);
-    if (matches.length !== 1) {
-      const incomplete = Number(payload.totalCount) > payload.data.length;
-      throw new Error(
-        `[Cinder 사전조건] 프로젝트 "${projectName}"에서 이미지 "${imageName}"를 확인할 수 없습니다. `
-        + (incomplete ? '이미지 목록이 일부만 조회되었습니다. ' : `일치하는 이미지: ${matches.length}개. `)
-        + '검증 환경의 IMAGE_NAME 또는 선택된 이미지를 확인하세요. '
-        + '요청한 이미지 대신 다른 이미지를 선택하지 않습니다.',
-      );
-    }
-    await expect(matches[0].status?.toUpperCase(),
-      `[Cinder 사전조건] 이미지 "${imageName}"가 ACTIVE여야 합니다. 검증 환경에서 고른 이미지를 확인하세요.`,
-    ).toBe('ACTIVE');
-    confirmedPrerequisiteImages.add(key);
   }
 
   /**

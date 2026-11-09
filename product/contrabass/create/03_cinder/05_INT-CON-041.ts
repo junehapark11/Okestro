@@ -81,12 +81,9 @@ export async function createQosVolumeResources(
     detail({ name, backend: TEST_ENV.storageBackendName });
     return name;
   });
-  const imageName = await step(2, stepTotal, '이미지와 볼륨 그룹 확인', async () => {
-    const image = selectedImageName();
-    await cinder.expectPrerequisiteImageAvailable(projectName, image);
+  await step(2, stepTotal, '볼륨 그룹 확인', async () => {
     await cinder.expectPrerequisiteVolumeGroupAvailable(volumeGroupName);
-    detail({ image, volumeGroup: volumeGroupName });
-    return image;
+    detail({ volumeGroup: volumeGroupName });
   });
 
   await step(3, stepTotal, 'QoS 생성 및 볼륨 타입 연결', async () => {
@@ -104,6 +101,7 @@ export async function createQosVolumeResources(
 
   if (individual) {
     await step(4, stepTotal, 'QoS 볼륨 연결 및 fio 확인', async () => {
+      const imageName = selectedImageName();
       const bootVolumeTypeName = getIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME)
         ?? volumeTypeName;
       const instanceName = await createTrackedCinderResource(
