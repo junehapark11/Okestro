@@ -10,9 +10,10 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants as fileConstants } from 'node:fs';
 import { resolve } from 'node:path';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../ui/menu';
 import { ContrabassResponseError, isSuccessfulReturnCode } from '../ui/screen';
 import { findTableRow, openRowAction } from '../ui/table';
-import { openInstanceListByMenu } from './nova-instance';
+import { switchContrabassProject } from './project';
 import { withContrabassAuthRetry } from './session-retry';
 import { protectGuestConsoleInput } from './console-input';
 
@@ -26,75 +27,135 @@ function isRemoteConsoleAuthFailure(
   return /TOKEN_EXPIRED|토큰이 만료|returnCode["']?\s*:\s*603/.test(serialized);
 }
 
-/** 웹 콘솔 확인 → POST /remote-consoles → popup. 401/403·토큰 만료 시 상위에서 재시도한다. */
-async function openRemoteConsolePopup(
+const REMOTE_CONSOLE_TIMEOUT_MS = 60_000;
+const WEB_CONSOLE_ACTION = /웹\s*콘솔|^콘솔$|^Console$/i;
+const NOVNC_MARKER = '#noVNC_container, #noVNC_connect_button, canvas.noVNC_canvas, #noVNC_canvas';
+
+function remoteConsoleDialog(page: Page): Locator {
+  return page.getByRole('dialog').filter({ hasText: /웹\s*콘솔|web console/i }).last();
+}
+
+async function openRemoteConsoleDialog(
   page: Page,
   instanceName: string,
   row: Locator,
-): Promise<Page> {
+  expectedProject?: string,
+): Promise<void> {
   await page.keyboard.press('Escape').catch(() => undefined);
   await page.bringToFront();
-  await openRowAction(page, row, /웹 콘솔/, {
-    maxAttempts: 3,
-    refreshListOnRetry: true,
-  });
+  try {
+    await openRowAction(page, row, WEB_CONSOLE_ACTION, {
+      actionLabel: '웹 콘솔',
+      maxAttempts: 3,
+      refreshListOnRetry: true,
+    });
+    return;
+  } catch (error) {
+    if (page.isClosed()) throw error;
+    if (await remoteConsoleDialog(page).isVisible()) return;
+  }
 
+  await openContrabassMenuList(page, CONTRABASS_MENU.instance, expectedProject);
+  const freshRow = await findTableRow(page, instanceName);
+  const rowConsole = freshRow.getByRole('button', { name: WEB_CONSOLE_ACTION })
+    .or(freshRow.locator('[title*="콘솔"], [aria-label*="콘솔"], [title*="Console"]'))
+    .first();
+  if (await rowConsole.isVisible()) {
+    await rowConsole.click();
+    return;
+  }
+
+  await freshRow.getByText(instanceName, { exact: true }).first().click();
+  const consoleTab = page.getByRole('tab', { name: WEB_CONSOLE_ACTION })
+    .or(page.getByRole('link', { name: WEB_CONSOLE_ACTION }))
+    .or(page.getByText(/^(?:웹\s*콘솔|콘솔 연결)$/))
+    .filter({ visible: true }).first();
+  await consoleTab.click({ timeout: 15_000 });
+  const dialog = remoteConsoleDialog(page);
+  const connect = page.getByRole('button', { name: /^(?:콘솔 연결|웹\s*콘솔|연결|Connect|Console)$/i }).first();
+  await connect.or(dialog).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  if (!await dialog.isVisible()) await connect.click({ timeout: 15_000 });
+}
+
+async function findNewRemoteConsoleTab(
+  page: Page,
+  existingPages: ReadonlySet<Page>,
+  consoleUrl: string | undefined,
+): Promise<Page | undefined> {
+  const matches: Page[] = [];
+  for (const candidate of page.context().pages()) {
+    if (existingPages.has(candidate) || candidate.isClosed()) continue;
+    if (consoleUrl) {
+      if (candidate.url() === consoleUrl) matches.push(candidate);
+    } else if (await candidate.opener() === page
+      && await candidate.locator(NOVNC_MARKER).first().count().catch(() => 0)) {
+      matches.push(candidate);
+    }
+  }
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** 확인 버튼으로 원격 콘솔을 요청하고, 이번 요청으로 열린 새 탭을 찾는다. */
+async function openRemoteConsolePopup(page: Page, instanceName: string): Promise<Page> {
+  const namedDialog = remoteConsoleDialog(page);
   const roleDialog = page.getByRole('dialog').last();
-  const modal = await roleDialog.isVisible().catch(() => false)
-    ? roleDialog
-    : page.locator('.ant-modal:visible').last();
+  const modal = await namedDialog.isVisible() ? namedDialog
+    : await roleDialog.isVisible() ? roleDialog : page.locator('.ant-modal:visible').last();
   await expect(modal).toBeVisible({ timeout: 15_000 });
 
-  const remoteConsoleResponsePromise = page.waitForResponse(response => {
-    try {
-      return response.request().method() === 'POST'
-        && new URL(response.url()).pathname.endsWith('/remote-consoles');
-    } catch {
-      return false;
-    }
-  }, { timeout: 60_000 });
-  const popupPromise = page
-    .waitForEvent('popup', { timeout: 60_000 })
-    .catch(() => undefined);
-  await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
+  const existingPages = new Set(page.context().pages());
+  let popup: Page | undefined;
+  const onPopup = (candidate: Page) => {
+    if (!existingPages.has(candidate)) popup ??= candidate;
+  };
+  page.on('popup', onPopup);
+  const responsePromise = page.waitForResponse(response => (
+    response.request().method() === 'POST'
+    && new URL(response.url()).pathname.endsWith('/remote-consoles')
+  ), { timeout: REMOTE_CONSOLE_TIMEOUT_MS }).catch(() => undefined);
+  const deadline = Date.now() + REMOTE_CONSOLE_TIMEOUT_MS;
 
-  let remoteConsoleResponse: Response;
   try {
-    remoteConsoleResponse = await remoteConsoleResponsePromise;
-  } catch {
-    const popup = await popupPromise;
-    await popup?.close().catch(() => undefined);
-    throw new Error(
-      `${instanceName} 원격 콘솔 API가 60초 안에 응답하지 않았습니다.`,
-    );
-  }
-  if (!remoteConsoleResponse.ok()) {
-    void popupPromise.then(popup => popup?.close().catch(() => undefined));
-    throw new ContrabassResponseError(
-      `${instanceName} 원격 콘솔 API 요청이 실패했습니다. HTTP ${remoteConsoleResponse.status()}`,
-      remoteConsoleResponse.status(),
-    );
-  }
-  const remoteConsolePayload = await remoteConsoleResponse.json() as Record<string, unknown>;
-  if (!isSuccessfulReturnCode(remoteConsolePayload.returnCode)) {
-    void popupPromise.then(popup => popup?.close().catch(() => undefined));
-    const status = isRemoteConsoleAuthFailure(remoteConsolePayload) ? 401 : 400;
-    throw new ContrabassResponseError(
-      `${instanceName} 원격 콘솔 API returnCode가 실패입니다: ${JSON.stringify(remoteConsolePayload.returnCode)}`,
-      status,
-      String(remoteConsolePayload.returnCode ?? ''),
-    );
-  }
+    await modal.getByRole('button', { name: /확인|Confirm/ }).last().click();
+    const response: Response | undefined = await responsePromise;
+    if (!response) throw new Error(`${instanceName} 원격 콘솔 API가 60초 안에 응답하지 않았습니다.`);
+    if (!response.ok()) {
+      throw new ContrabassResponseError(
+        `${instanceName} 원격 콘솔 API 요청이 실패했습니다. HTTP ${response.status()}`,
+        response.status(),
+      );
+    }
+    const payload = await response.json() as Record<string, unknown> & {
+      data?: { remoteConsole?: { url?: string } };
+    };
+    if (!isSuccessfulReturnCode(payload.returnCode)) {
+      const status = isRemoteConsoleAuthFailure(payload) ? 401 : 400;
+      throw new ContrabassResponseError(
+        `${instanceName} 원격 콘솔 API returnCode가 실패입니다: ${JSON.stringify(payload.returnCode)}`,
+        status,
+        String(payload.returnCode ?? ''),
+      );
+    }
 
-  const consolePage = await popupPromise;
-  if (!consolePage) {
-    throw new Error(
-      `${instanceName} 원격 콘솔 API는 성공했지만 새 콘솔 창이 60초 안에 열리지 않았습니다.`,
-    );
+    const url = payload.data?.remoteConsole?.url;
+    const consoleUrl = url && URL.canParse(url, response.url()) ? new URL(url, response.url()).href : undefined;
+    while (true) {
+      if (popup && !popup.isClosed()
+        && (consoleUrl ? popup.url() === consoleUrl : popup.url() !== 'about:blank')) {
+        return popup;
+      }
+      const consolePage = await findNewRemoteConsoleTab(page, existingPages, consoleUrl);
+      if (consolePage) return consolePage;
+      if (Date.now() >= deadline) break;
+      await page.waitForTimeout(300);
+    }
+    throw new Error(`${instanceName} 원격 콘솔 API는 성공했지만 새 콘솔 창이 60초 안에 열리지 않았습니다.`);
+  } catch (error) {
+    await popup?.close().catch(() => undefined);
+    throw error;
+  } finally {
+    page.off('popup', onPopup);
   }
-  await protectGuestConsoleInput(consolePage);
-  await consolePage.waitForLoadState('domcontentloaded');
-  return consolePage;
 }
 
 /** 인스턴스 작업 메뉴에서 웹 콘솔을 열고 noVNC 입력 화면을 준비한다. */
@@ -104,22 +165,20 @@ export async function openInstanceWebConsole(
   instanceName: string,
   instanceRow?: Locator,
   waitForGuestPrompt = true,
+  expectedProject?: string,
 ): Promise<Page> {
   void context;
-  if (!instanceRow) {
-    await openInstanceListByMenu(page);
-  }
-  const row = instanceRow ?? await findTableRow(page, instanceName);
-  await expect(row).toContainText(/ACTIVE|활성/i);
-
-  const consolePage = await withContrabassAuthRetry(
-    page,
-    async () => {
-      await openInstanceListByMenu(page);
-      const freshRow = await findTableRow(page, instanceName);
-      return openRemoteConsolePopup(page, instanceName, freshRow);
-    },
-  );
+  if (instanceRow) await expect(instanceRow).toContainText(/ACTIVE|활성/i);
+  const consolePage = await withContrabassAuthRetry(page, async () => {
+    if (expectedProject) await switchContrabassProject(page, expectedProject);
+    await openContrabassMenuList(page, CONTRABASS_MENU.instance, expectedProject);
+    const row = await findTableRow(page, instanceName);
+    await expect(row).toContainText(/ACTIVE|활성/i);
+    await openRemoteConsoleDialog(page, instanceName, row, expectedProject);
+    return openRemoteConsolePopup(page, instanceName);
+  });
+  await protectGuestConsoleInput(consolePage);
+  await consolePage.waitForLoadState('domcontentloaded');
   await focusGuestConsole(consolePage);
 
   const advancedByRole = consolePage

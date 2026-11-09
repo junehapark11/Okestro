@@ -8,12 +8,11 @@ import {
   clickMenuItem,
   openMenuGroup,
 } from '../../../../common/utils/actions';
-import { loginGuestConsole, waitForGuestConsoleText } from '../../support/console';
-import { protectGuestConsoleInput } from '../../support/console-input';
+import { loginGuestConsole, openInstanceWebConsole, waitForGuestConsoleText } from '../../support/console';
 import { TEST_ENV } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
-import { findTableRow, openRowAction, waitForTableStatus } from '../../ui/table';
+import { findTableRow, waitForTableStatus } from '../../ui/table';
 import { clickListCreate, pageCreateSurface, selectByLabel, submitCreateForm } from '../../ui/form';
 
 export const LB_LIST_CANDIDATES = [
@@ -665,44 +664,6 @@ export async function createOctaviaBackendInstance(
   return listPath;
 }
 
-async function resolveVncPage(page: Page): Promise<Page> {
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    for (const candidate of page.context().pages()) {
-      const marker = candidate.locator(
-        '#noVNC_container, canvas.noVNC_canvas, #noVNC_connect_button, canvas',
-      ).first();
-      const logo = candidate.getByText(/noVNC/i).first();
-      if (await marker.isVisible().catch(() => false) || await logo.isVisible().catch(() => false)) {
-        return candidate;
-      }
-    }
-    await page.waitForTimeout(300);
-  }
-  return page;
-}
-
-async function clickNoVncConnectIfNeeded(page: Page): Promise<void> {
-  const canvas = page.locator('#noVNC_container canvas, canvas.noVNC_canvas, canvas').first();
-  if (await canvas.isVisible().catch(() => false)) return;
-
-  const connect = page.locator('#noVNC_connect_button').first()
-    .or(page.locator('div, span, a').filter({ hasText: /연결|Connect/ }).filter({ visible: true }).last());
-  if (await isVisibleSoon(connect, 8_000)) {
-    await connect.click({ force: true });
-    return;
-  }
-
-  await page.evaluate(() => {
-    const nodes = Array.from(document.querySelectorAll('div, span, a, button'));
-    const button = nodes.find((el) => {
-      const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      return (text === '연결' || text === 'Connect') && el.getBoundingClientRect().width > 20;
-    }) as HTMLElement | undefined;
-    button?.click();
-  }).catch(() => undefined);
-}
-
 export type ConsoleMenuStep = {
   keys: string;
   enter?: boolean;
@@ -728,25 +689,14 @@ function requireGuestCredentials(): { username: string; password: string } {
 // main.sh 메뉴 화면 표시(support/console.ts guestConsoleNeedsShellRecovery와 같은 기준).
 const OCTAVIA_MAIN_MENU = /select\s*:|golden image test scripts|press enter for menu/i;
 
-async function connectNoVncAndLogin(
+export async function openOctaviaWebConsole(
   page: Page,
+  instanceName: string,
+  expectedProject?: string,
   afterMain: ConsoleMenuStep[] = SCALE_CONSOLE_STEPS,
 ): Promise<Page> {
   const { username, password } = requireGuestCredentials();
-  const vnc = await resolveVncPage(page);
-  await protectGuestConsoleInput(vnc);
-
-  // noVNC 화면이 늦게 뜨면 "연결" 버튼이 나중에 나타난다. 화면이 보일 때까지 연결 버튼을 다시 확인한다.
-  const canvas = vnc.locator('#noVNC_container canvas, canvas.noVNC_canvas, canvas').first();
-  const connectDeadline = Date.now() + 90_000;
-  while (!await canvas.isVisible().catch(() => false) && Date.now() < connectDeadline) {
-    await clickNoVncConnectIfNeeded(vnc);
-    await canvas.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
-  }
-  await expect(canvas, 'noVNC 화면').toBeVisible({ timeout: 5_000 });
-  await canvas.click({ position: { x: 40, y: 40 } });
-  await vnc.waitForTimeout(800);
-
+  const vnc = await openInstanceWebConsole(page, page.context(), instanceName, undefined, false, expectedProject);
   // 로그인·main.sh 메뉴 진입은 OCR로 화면을 확인한다. 메뉴 번호 입력은 기존처럼 정해진 순서대로 보낸다.
   await loginGuestConsole(vnc, username, password, { waitForPrompts: true, promptTimeoutMs: 120_000 });
   await vnc.keyboard.type('./main.sh', { delay: 80 });
@@ -765,70 +715,6 @@ async function connectNoVncAndLogin(
 
   await vnc.waitForTimeout(3_000);
   return vnc;
-}
-
-async function confirmOpenWebConsole(page: Page): Promise<Page> {
-  const dialog = page.locator('.ant-modal:visible, [role="dialog"]').filter({
-    hasText: /웹\s*콘솔을 여시겠습니까|웹 콘솔 접근/,
-  }).last();
-  await expect(dialog, '웹콘솔 알림').toBeVisible({ timeout: 15_000 });
-  const ok = dialog.getByRole('button', { name: '확인', exact: true }).last();
-  const popupPromise = page.waitForEvent('popup', { timeout: 20_000 }).catch(() => null);
-  await ok.click();
-  await expect(dialog).toBeHidden({ timeout: 10_000 }).catch(() => undefined);
-  return (await popupPromise) ?? page;
-}
-
-export async function openOctaviaWebConsole(
-  page: Page,
-  instanceName: string,
-  expectedProject?: string,
-  afterMain: ConsoleMenuStep[] = SCALE_CONSOLE_STEPS,
-): Promise<Page> {
-  await openInstanceList(page, expectedProject);
-  let row = await findTableRow(page, instanceName);
-
-  const rowConsole = row.getByRole('button', { name: /웹\s*콘솔|콘솔|Console/ }).first()
-    .or(row.locator('[title*="콘솔"], [aria-label*="콘솔"], [title*="Console"]').first());
-  if (await isVisibleSoon(rowConsole, 1_500)) {
-    await rowConsole.click();
-    const consolePage = await confirmOpenWebConsole(page);
-    return connectNoVncAndLogin(consolePage, afterMain);
-  }
-
-  // 행 작업(…) 메뉴의 "웹 콘솔". 작업 버튼이 늦게 그려져도 공용 openRowAction이 재시도한다.
-  const openedByMenu = await openRowAction(page, row, /웹\s*콘솔|콘솔|Console/)
-    .then(() => true, () => false);
-  if (openedByMenu) {
-    const consolePage = await confirmOpenWebConsole(page);
-    return connectNoVncAndLogin(consolePage, afterMain);
-  }
-  await openInstanceList(page, expectedProject);
-  row = await findTableRow(page, instanceName);
-
-  const nameLink = row.locator('a').filter({ hasText: instanceName }).first();
-  if (await isVisibleSoon(nameLink, 1_500)) {
-    await nameLink.click();
-  } else {
-    await row.getByText(instanceName, { exact: true }).first().click();
-  }
-  await expect(page.getByText(instanceName).first()).toBeVisible({ timeout: 15_000 });
-
-  const tab = page.getByRole('tab', { name: /웹\s*콘솔|콘솔|Console/ }).first();
-  if (await isVisibleSoon(tab, 5_000)) {
-    await tab.click();
-  } else {
-    const nav = page.getByRole('link', { name: /웹\s*콘솔|콘솔|Console/ }).first()
-      .or(page.getByText(/웹\s*콘솔|콘솔 연결/).first());
-    if (await isVisibleSoon(nav, 2_000)) await nav.click();
-  }
-
-  const connect = page.getByRole('button', { name: /콘솔 연결|웹\s*콘솔|연결|Connect|Console/ }).first();
-  if (await isVisibleSoon(connect, 3_000)) {
-    await connect.click();
-  }
-  const consolePage = await confirmOpenWebConsole(page);
-  return connectNoVncAndLogin(consolePage, afterMain);
 }
 
 function firstPrivateOrPublicIpv4(text: string): string | undefined {
