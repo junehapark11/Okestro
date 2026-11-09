@@ -113,11 +113,11 @@ export async function performInstancePowerAction(
   responsePath: RegExp,
   expectedStatus: RegExp,
 ): Promise<void> {
-  const actionLabel = String(action);
+  const actionLabel = action.source.split('|', 1)[0];
   const isInstanceStart = isNovaServerStartPath(responsePath);
   if (isInstanceStart) {
     await waitForInstanceStatus(page, instanceName, /SHUTOFF|종료|꺼짐/i, 5 * 60_000);
-  } else if (/reboot|리부트|마이그/i.test(actionLabel)) {
+  } else if (/reboot|리부트|마이그/i.test(action.source)) {
     await waitForInstancePowerMenuReady(page, instanceName);
   }
 
@@ -125,6 +125,7 @@ export async function performInstancePowerAction(
     const row = await findInstanceRow(page, instanceName);
     await openRowAction(page, row, action, {
       maxAttempts: 3,
+      actionLabel,
       refreshListOnRetry: true,
     });
     const responsePromise = page.waitForResponse(response => (
@@ -133,7 +134,7 @@ export async function performInstancePowerAction(
       && response.status() !== 401
     ), { timeout: 45_000 });
     await confirmVisibleModal(page);
-    await assertContrabassResponse(await responsePromise, `${instanceName} ${action}`);
+    await assertContrabassResponse(await responsePromise, `${instanceName} ${actionLabel}`);
   });
   const statusWaitMs = isInstanceStart ? 10 * 60_000 : 5 * 60_000;
   await waitForInstanceStatus(page, instanceName, expectedStatus, statusWaitMs);
@@ -186,7 +187,14 @@ export async function waitForInstanceStatus(
     await openInstanceListByMenu(page);
   }
 
-  console.log(`\n [NOVA] ${instanceName} 상태가 ${expected}가 될 때까지 대기합니다 (최대 ${Math.round(timeout / 60_000)}분)\n`);
+  const statusLabels: Readonly<Partial<Record<string, string>>> = {
+    'ACTIVE|활성': 'ACTIVE(활성)',
+    'SHUTOFF|종료|꺼짐': 'SHUTOFF(종료)',
+  };
+  const statusLabel = statusLabels[expected.source] ?? '목표 상태';
+  progress(`인스턴스 ${statusLabel} 대기 (최대 ${Math.ceil(timeout / 60_000)}분)`, [
+    `instance=${instanceName}`,
+  ]);
 
   let rowText = '';
   await expect.poll(async () => {

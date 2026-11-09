@@ -77,7 +77,18 @@ async function enableNonstopResize(
     await expect(submit).toBeEnabled();
     await submit.click();
     const response = await responsePromise;
-    console.log(` >> 무중단 설정 저장 요청: ${response.request().postData() ?? '(본문 없음)'}`);
+    let maxResources: { maxCpu?: string | number; maxMemory?: string | number; hostName?: string } | undefined;
+    try {
+      maxResources = response.request().postDataJSON()?.maxResources;
+    } catch {
+      // 로그에 필요한 요청 본문을 읽지 못해도 응답 검증은 진행한다.
+    }
+    detail({
+      instance: instanceName,
+      maxCpu: maxResources?.maxCpu,
+      maxMemoryMiB: maxResources?.maxMemory,
+      host: maxResources?.hostName,
+    });
     await assertContrabassResponse(response, '무중단 인스턴스 설정');
   });
   await waitForInstanceStatus(page, instanceName, /ACTIVE|활성/i, 10 * 60_000);

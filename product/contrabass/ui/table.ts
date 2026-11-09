@@ -87,6 +87,7 @@ export async function setTableRowChecked(
 }
 
 export type OpenRowActionOptions = {
+  actionLabel?: string;
   maxAttempts?: number;
   /** 재시도 전 목록 새로고침 (전원·리부트 등 행 상태가 바뀐 뒤 메뉴가 안 열릴 때) */
   refreshListOnRetry?: boolean;
@@ -108,6 +109,7 @@ export async function openRowAction(
   ];
   const listUrl = page.url();
   const maxAttempts = options.maxAttempts ?? 2;
+  const actionLabel = options.actionLabel ?? String(actionName);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     // 앞 시도에서 다른 화면(상세 등)으로 넘어갔으면 목록으로 되돌아온 뒤 다시 시도한다.
     if (attempt > 1 && page.url() !== listUrl) {
@@ -157,10 +159,10 @@ export async function openRowAction(
       }
     }
     if (attempt < maxAttempts) {
-      console.warn(`[행 작업] ${String(actionName)} 메뉴 상태가 유실되어 다시 엽니다 (${attempt + 1}/${maxAttempts}).`);
+      console.warn(`[행 작업] 행 작업 메뉴에서 "${actionLabel}"을 실행하지 못해 다시 시도합니다 (${attempt + 1}/${maxAttempts}).`);
     }
   }
-  throw new Error(`${String(actionName)} 행 작업 메뉴를 ${maxAttempts}회 연속 열지 못했습니다.`);
+  throw new Error(`행 작업 메뉴에서 "${actionLabel}"을 실행하지 못했습니다 (${maxAttempts}회 시도).`);
 }
 
 async function visibleRowActionMenu(page: Page, actionName: string | RegExp): Promise<Locator | undefined> {
