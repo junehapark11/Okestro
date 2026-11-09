@@ -16,7 +16,7 @@ import ExcelJS from 'exceljs';
 
 import {
   latestImageUploadRunDir,
-} from '../contrabass-image-upload-evidence.mjs';
+} from './contrabass-image-upload-evidence.mjs';
 import {
   compareEvidenceImages,
   groupImagesByTc,
@@ -24,16 +24,14 @@ import {
   tcIdFromImageName,
 } from './evidence-images.mjs';
 import {
+  decodePngToRgb,
+  encodeRgbToPng,
   fitImageBox,
   insertEvidenceIntoSheet,
   prepareEvidenceSheets,
-} from './evidence-sheet.mjs';
-import {
-  decodePngToRgb,
-  encodeRgbToPng,
   readImageSize,
   shrinkEvidenceImage,
-} from './png-resize.mjs';
+} from './image_xlsx/index.mjs';
 
 function gradientPng(width, height) {
   const data = Buffer.alloc(width * height * 3);

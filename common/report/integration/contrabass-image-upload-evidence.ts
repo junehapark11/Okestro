@@ -1,3 +1,4 @@
+// 통합 결과서(evidence-images.mjs)는 .mjs 쪽을 사용합니다. 로직 변경 시 .mjs와 맞춰 주세요.
 import {
   copyFileSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
 import {
   isRunReportFolderEntry,
   runStampFromReportFolder,
-} from './report-names';
+} from '../report-names';
 
 const IMAGE_UPLOAD_TC = /^(INT-CON-004|INT-CON-010)(?=[-_.]|$)/i;
 const IMAGE_EXT = /\.(png|jpe?g)$/i;

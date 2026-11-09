@@ -5,13 +5,13 @@ import {
 
 import {
   isProductSheet,
-} from './excel-workbook.mjs';
+} from '../excel-workbook.mjs';
 import {
   normalizeTcId,
-} from './run-sources.mjs';
+} from '../run-sources.mjs';
 import {
   shrinkEvidenceImage,
-} from './png-resize.mjs';
+} from './resize.mjs';
 
 const EV_COL_TC = 2;
 const EV_COL_IMAGE = 4;

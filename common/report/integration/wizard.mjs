@@ -25,10 +25,12 @@ import {
 } from 'node:path';
 
 import {
-  attachEvidenceToReport,
   generateIntegrationReport,
   resolveUniqueOutputPath,
 } from './build-report.mjs';
+import {
+  attachEvidenceToReport,
+} from './image_xlsx/index.mjs';
 import {
   OUTPUT_BASENAME,
   RESULT_DIR_REL,

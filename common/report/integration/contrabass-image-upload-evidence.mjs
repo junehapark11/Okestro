@@ -1,3 +1,4 @@
+// Playwright teardown(merge)는 .ts 쪽을 사용합니다. 로직 변경 시 .ts와 맞춰 주세요.
 import {
   copyFileSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
 import {
   isRunReportFolderEntry,
   runStampFromReportFolder,
-} from './report-names.mjs';
+} from '../report-names.mjs';
 
 const IMAGE_UPLOAD_TC = /^(INT-CON-004|INT-CON-010)(?=[-_.]|$)/i;
 const IMAGE_EXT = /\.(png|jpe?g)$/i;

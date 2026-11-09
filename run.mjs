@@ -20,7 +20,9 @@ import {
 } from './common/runner.mjs';
 import {
   MAIN_MENU as REPORT_MAIN_MENU,
-} from './common/report/integration/index.mjs';
+  runAttachEvidenceWizard,
+  runIntegrationReportWizard,
+} from './common/report/integration/wizard.mjs';
 import {
   BACK,
   QUIT,
@@ -58,10 +60,6 @@ import {
 import {
   contrabassLauncher,
 } from './product/contrabass/launcher/index.mjs';
-import {
-  runAttachEvidenceWizard,
-  runIntegrationReportWizard,
-} from './common/report/integration/index.mjs';
 import {
   configureViolaEnvironment,
   runViolaMenu,

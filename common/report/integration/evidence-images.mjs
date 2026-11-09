@@ -11,7 +11,7 @@ import {
 
 import {
   latestImageUploadRunDir,
-} from '../contrabass-image-upload-evidence.mjs';
+} from './contrabass-image-upload-evidence.mjs';
 import {
   runReportFolderName,
   runStampFromReportFolder,

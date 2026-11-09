@@ -13,7 +13,7 @@ import {
 
 import {
   copyImageUploadEvidenceToRunDir,
-} from './contrabass-image-upload-evidence';
+} from './integration/contrabass-image-upload-evidence';
 import {
   isLegacyContrabassModuleMergeFileName,
   isRunReportFolderEntry,
