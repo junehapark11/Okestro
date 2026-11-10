@@ -22,7 +22,7 @@ function normalizeTcId(tcId: string) {
   return tcId.trim().toUpperCase().replace(/_/g, '-');
 }
 
-export function isImageUploadEvidenceFileName(fileName: string) {
+function isImageUploadEvidenceFileName(fileName: string) {
   const base = basename(fileName);
 
   if (!IMAGE_EXT.test(base) || base.startsWith('.')) {

@@ -23,6 +23,9 @@ import {
   runStampFromReportFolder,
 } from './report-names';
 import {
+  isContrabassIndividualRun,
+} from './paths';
+import {
   buildContrabassModuleReportRows,
   readStepsXlsx,
   type StepResultRow,
@@ -549,40 +552,6 @@ async function mergeContrabassModuleReportsForFlow({
   return mergedPaths;
 }
 
-export async function mergeContrabassCreateModuleReports({
-  rootDir,
-  target,
-  runStartedAt,
-}: {
-  rootDir: string;
-  target: string;
-  runStartedAt: number;
-}) {
-  return mergeContrabassModuleReportsForFlow({
-    rootDir,
-    target,
-    runStartedAt,
-    flow: 'create',
-  });
-}
-
-export async function mergeContrabassDeleteModuleReports({
-  rootDir,
-  target,
-  runStartedAt,
-}: {
-  rootDir: string;
-  target: string;
-  runStartedAt: number;
-}) {
-  return mergeContrabassModuleReportsForFlow({
-    rootDir,
-    target,
-    runStartedAt,
-    flow: 'delete',
-  });
-}
-
 async function runContrabassModuleMergeTeardown(
   flow: ContrabassFlow,
 ) {
@@ -600,6 +569,10 @@ async function runContrabassModuleMergeTeardown(
     || !Number.isFinite(runStartedAt)
     || runStartedAt <= 0
   ) {
+    return;
+  }
+
+  if (isContrabassIndividualRun()) {
     return;
   }
 

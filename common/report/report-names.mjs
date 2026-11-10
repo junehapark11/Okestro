@@ -4,6 +4,28 @@ export function sanitizeReportNameSegment(label) {
   return String(label).trim().replace(FILENAME_UNSAFE, '_');
 }
 
+const CONTRABASS_INDIVIDUAL_REPORT_BASE = /^INT-CON-\d{3}-\d{12}$/i;
+const CONTRABASS_INDIVIDUAL_REPORT_XLSX = /^INT-CON-\d{3}-\d{12}\.xlsx$/i;
+
+export function isContrabassIndividualReportFolderName(entryName) {
+  return CONTRABASS_INDIVIDUAL_REPORT_BASE.test(String(entryName).trim());
+}
+
+export function isContrabassIndividualReportXlsxFileName(fileName) {
+  return CONTRABASS_INDIVIDUAL_REPORT_XLSX.test(String(fileName).trim());
+}
+
+export function contrabassIndividualArtifactBaseName(tcId, runStamp) {
+  const id = sanitizeReportNameSegment(String(tcId).trim());
+  const stamp = String(runStamp).trim();
+
+  return `${id}-${stamp}`;
+}
+
+export function isIntegrationMergeExcludedRunXlsxFileName(fileName) {
+  return /^INT/i.test(String(fileName).trim());
+}
+
 export function runReportFolderName(
   runStamp,
   executionNetwork,
@@ -29,6 +51,14 @@ export function isRunReportFolderEntry(entryName) {
 }
 
 export function runStampFromReportFolder(folderName) {
+  const individual = String(folderName).match(
+    /^INT-CON-\d{3}-(\d{12})$/i,
+  );
+
+  if (individual) {
+    return individual[1];
+  }
+
   const match = String(folderName).match(/^(\d{12})/);
 
   return match?.[1] ?? String(folderName).trim();
@@ -56,11 +86,19 @@ export function isLegacyContrabassModuleMergeFileName(
 export function isMergedScenarioReportFileName(
   fileName,
 ) {
+  if (isIntegrationMergeExcludedRunXlsxFileName(fileName)) {
+    return false;
+  }
+
   const match = fileName.match(
     /^(.+)-(\d{12})\.xlsx$/,
   );
 
   if (!match) {
+    return false;
+  }
+
+  if (isContrabassIndividualReportXlsxFileName(fileName)) {
     return false;
   }
 
@@ -89,6 +127,10 @@ export function isTcStepsXlsxInRunDir(
   }
 
   if (isMergedScenarioReportFileName(fileName)) {
+    return false;
+  }
+
+  if (isContrabassIndividualReportXlsxFileName(fileName)) {
     return false;
   }
 

@@ -26,6 +26,39 @@ export function runReportFolderName(
   return `${stamp}-${sanitizeReportNameSegment(network)}`;
 }
 
+const CONTRABASS_INDIVIDUAL_REPORT_BASE = /^INT-CON-\d{3}-\d{12}$/i;
+const CONTRABASS_INDIVIDUAL_REPORT_XLSX = /^INT-CON-\d{3}-\d{12}\.xlsx$/i;
+
+export function isContrabassIndividualReportFolderName(
+  entryName: string,
+): boolean {
+  return CONTRABASS_INDIVIDUAL_REPORT_BASE.test(entryName.trim());
+}
+
+export function isContrabassIndividualReportXlsxFileName(
+  fileName: string,
+): boolean {
+  return CONTRABASS_INDIVIDUAL_REPORT_XLSX.test(fileName.trim());
+}
+
+/** Contrabass 개별 TC 실행: INT-CON-021-261109164320 */
+export function contrabassIndividualArtifactBaseName(
+  tcId: string,
+  runStamp: string,
+): string {
+  const id = sanitizeReportNameSegment(tcId.trim());
+  const stamp = runStamp.trim();
+
+  return `${id}-${stamp}`;
+}
+
+/** 통합 결과서 merge(wizard) 후보에서 제외 — Contrabass 개별 TC xlsx 등 */
+export function isIntegrationMergeExcludedRunXlsxFileName(
+  fileName: string,
+): boolean {
+  return /^INT/i.test(fileName.trim());
+}
+
 export function isRunReportFolderEntry(
   entryName: string,
 ): boolean {
@@ -37,6 +70,14 @@ export function isRunReportFolderEntry(
 export function runStampFromReportFolder(
   folderName: string,
 ): string {
+  const individual = folderName.match(
+    /^INT-CON-\d{3}-(\d{12})$/i,
+  );
+
+  if (individual) {
+    return individual[1];
+  }
+
   const match = folderName.match(/^(\d{12})/);
 
   return match?.[1] ?? folderName.trim();
@@ -59,11 +100,19 @@ export function mergedScenarioReportFileName(
 export function isMergedScenarioReportFileName(
   fileName: string,
 ): boolean {
+  if (isIntegrationMergeExcludedRunXlsxFileName(fileName)) {
+    return false;
+  }
+
   const match = fileName.match(
     /^(.+)-(\d{12})\.xlsx$/,
   );
 
   if (!match) {
+    return false;
+  }
+
+  if (isContrabassIndividualReportXlsxFileName(fileName)) {
     return false;
   }
 
@@ -99,6 +148,10 @@ export function isTcStepsXlsxInRunDir(
   }
 
   if (isMergedScenarioReportFileName(fileName)) {
+    return false;
+  }
+
+  if (isContrabassIndividualReportXlsxFileName(fileName)) {
     return false;
   }
 

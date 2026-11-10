@@ -24,6 +24,7 @@ import {
 import {
   applyResultCellDisplay,
   cloneWorksheetBlockMerges,
+  colLetter,
   extendResultConditionalFormatting,
   insertColumnsPreserveLayout,
   repairTitleRowMerge,
@@ -55,19 +56,6 @@ function summaryStride() {
 }
 
 // --- sheet helpers ---
-
-export function colLetter(n) {
-  let s = '';
-  let num = n;
-
-  while (num > 0) {
-    const rem = (num - 1) % 26;
-    s = String.fromCharCode(65 + rem) + s;
-    num = Math.floor((num - 1) / 26);
-  }
-
-  return s;
-}
 
 function cellStr(value) {
   if (value == null) {

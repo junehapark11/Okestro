@@ -22,7 +22,6 @@ import {
   countLogTests,
   end_log,
   init_log,
-  resolveViolaLogContext,
   writeRunPreamble,
 } from '../../../common/log/scenario-log.mjs';
 import {
@@ -41,6 +40,10 @@ import {
 import {
   askScenarioPreconditions,
 } from './scenario-preconditions.mjs';
+import {
+  resolveViolaLogContext,
+  VIOLA_SCENARIOS,
+} from '../viola-common/scenarios.mjs';
 
 const BASIC_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 12];
 
@@ -129,32 +132,28 @@ function scenarioCode(number) {
 function indexScenarios(productPath) {
   const catalog = new Map();
 
-  for (const name of readdirSync(productPath)) {
-    const full = resolve(productPath, name);
+  for (const meta of VIOLA_SCENARIOS) {
+    const full = resolve(productPath, meta.folder);
 
-    if (!statSync(full).isDirectory()) {
+    try {
+      if (!statSync(full).isDirectory()) {
+        continue;
+      }
+    } catch {
       continue;
     }
 
-    const match = name.match(/^S(\d+)/i);
-
-    if (!match) {
-      continue;
-    }
-
-    const number = Number(match[1]);
-    const title = name.replace(/^S\d+\.?\s*/i, '').trim();
     const targets = readdirSync(full)
       .filter(entry => entry.endsWith('.spec.ts'))
       .sort((a, b) => a.localeCompare(b))
-      .map(entry => `product/viola/${name}/${entry}`);
+      .map(entry => `product/viola/${meta.folder}/${entry}`);
 
-    catalog.set(number, {
-      number,
-      code: scenarioCode(number),
-      orderLabel: `S${number}`,
-      title,
-      folder: name,
+    catalog.set(meta.number, {
+      number: meta.number,
+      code: scenarioCode(meta.number),
+      orderLabel: `S${meta.number}`,
+      title: meta.title,
+      folder: meta.folder,
       targets,
     });
   }

@@ -7,61 +7,15 @@ import {
   join,
 } from 'node:path';
 
-import ExcelJS from 'exceljs';
-
 import {
   isTcStepsXlsxInRunDir,
   mergedScenarioReportFileName,
   runReportFolderName,
 } from './report-names.mjs';
-
-async function readStepsXlsx(filePath) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
-  const sheet = workbook.getWorksheet('Test Steps')
-    ?? workbook.worksheets[0];
-
-  if (!sheet) {
-    return [];
-  }
-
-  const rows = [];
-
-  sheet.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) {
-      return;
-    }
-
-    rows.push({
-      testTitle: String(row.getCell(1).value ?? ''),
-      tcId: String(row.getCell(2).value ?? ''),
-      tcName: String(row.getCell(3).value ?? ''),
-      result: String(row.getCell(4).value ?? '').trim().toLowerCase(),
-      error: String(row.getCell(5).value ?? ''),
-    });
-  });
-
-  return rows;
-}
-
-async function writeStepsXlsx(filePath, rows) {
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('Test Steps');
-
-  sheet.columns = [
-    { header: 'Test Title', key: 'testTitle', width: 40 },
-    { header: 'TC ID', key: 'tcId', width: 18 },
-    { header: 'TC Name', key: 'tcName', width: 48 },
-    { header: 'Result', key: 'result', width: 12 },
-    { header: 'Error', key: 'error', width: 64 },
-  ];
-
-  for (const row of rows) {
-    sheet.addRow(row);
-  }
-
-  await workbook.xlsx.writeFile(filePath);
-}
+import {
+  readStepsXlsx,
+  writeStepsXlsxPlain,
+} from './steps-xlsx.mjs';
 
 export async function finalizeViolaScenarioReport({
   rootDir,
@@ -122,7 +76,9 @@ export async function finalizeViolaScenarioReport({
   const allRows = [];
 
   for (const filePath of sourceFiles) {
-    const rows = await readStepsXlsx(filePath);
+    const rows = await readStepsXlsx(filePath, {
+      resultFormat: 'playwright',
+    });
     allRows.push(...rows);
   }
 
@@ -139,7 +95,7 @@ export async function finalizeViolaScenarioReport({
     ),
   );
 
-  await writeStepsXlsx(outputPath, allRows);
+  await writeStepsXlsxPlain(outputPath, allRows);
 
   for (const filePath of sourceFiles) {
     try {

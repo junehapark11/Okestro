@@ -13,16 +13,15 @@ import {
   isRunReportFolderEntry,
   runStampFromReportFolder,
 } from '../report-names.mjs';
+import {
+  IMAGE_EXT,
+  normalizeTcId,
+  TC_IN_NAME,
+} from './evidence-naming.mjs';
 
 const IMAGE_UPLOAD_TC = /^(INT-CON-004|INT-CON-010)(?=[-_.]|$)/i;
-const IMAGE_EXT = /\.(png|jpe?g)$/i;
-const TC_IN_NAME = /^(INT[-_][A-Z0-9]+[-_]\d+)(?=[-_.]|$)/i;
 
-function normalizeTcId(tcId) {
-  return String(tcId ?? '').trim().toUpperCase().replace(/_/g, '-');
-}
-
-export function isImageUploadEvidenceFileName(fileName) {
+function isImageUploadEvidenceFileName(fileName) {
   const base = basename(fileName);
 
   if (!IMAGE_EXT.test(base) || base.startsWith('.')) {

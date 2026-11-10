@@ -61,6 +61,9 @@ export function createRunner({
               : '',
             ...(runStamp ? { RUN_STAMP: runStamp } : {}),
             PW_CONTRABASS_MERGE_TARGET: options.mergeTarget ?? '',
+            ...(options.mergeTarget?.replaceAll('\\', '/').endsWith('.spec.ts')
+              ? { PW_INDIVIDUAL_SCENARIO: '1' }
+              : {}),
           },
           stdio: logSession
             ? ['inherit', 'pipe', 'pipe']

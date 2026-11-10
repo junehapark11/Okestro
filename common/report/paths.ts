@@ -4,6 +4,7 @@ import {
 } from 'node:path';
 
 import {
+  contrabassIndividualArtifactBaseName,
   runReportFolderName,
 } from './report-names';
 
@@ -75,10 +76,58 @@ function scenarioReportParts(
   };
 }
 
+export function contrabassTcIdFromTestFile(
+  testFile: string,
+): string | undefined {
+  const normalized = testFile.replaceAll(
+    '\\',
+    '/',
+  );
+  const match = normalized.match(
+    /\/product\/contrabass\/(?:create|delete)\/[^/]+\/([^/]+)\.spec\.ts$/,
+  );
+
+  if (!match) {
+    return undefined;
+  }
+
+  return match[1].replace(/^\d+_/, '');
+}
+
+/** Contrabass 개별 TC 실행(런처 또는 단일 spec 타깃) */
+export function isContrabassIndividualRun(): boolean {
+  if (process.env.PW_INDIVIDUAL_SCENARIO === '1') {
+    return true;
+  }
+
+  const target = process.env.PW_CONTRABASS_MERGE_TARGET
+    ?.replaceAll('\\', '/')
+    .trim() ?? '';
+
+  return target.endsWith('.spec.ts');
+}
+
+export function contrabassModuleReportDir(
+  testFile: string,
+): string {
+  const {
+    rootDir,
+    reportParts,
+  } = scenarioReportParts(testFile);
+
+  return join(
+    rootDir,
+    'report',
+    'run',
+    ...reportParts.slice(0, -1),
+  );
+}
+
 /*
  * 스펙 경로에서 시나리오 리포트 디렉터리를 만듭니다.
  * Viola는 report/run/viola/{시나리오}/yymmddhhmmss[-{수행망}],
- * Contrabass는 report/run/contrabass/{create|delete}/{스위트}/yymmddhhmmss[-{수행망}] 에 모읍니다.
+ * Contrabass 모듈 실행은 report/run/contrabass/{create|delete}/{스위트}/yymmddhhmmss[-{수행망}],
+ * Contrabass 개별 TC는 report/run/contrabass/{create|delete}/{스위트}/INT-CON-xxx-yymmddhhmmss
  */
 export function scenarioReportDir(
   testFile: string,
@@ -145,10 +194,24 @@ function runSessionFolderForTest(testFile: string) {
   }
 
   const stamp = ensureRunStamp();
-  const folder = runReportFolderName(
-    stamp,
-    process.env.TEST_EXECUTION?.trim() ?? '',
-  );
+  let folder: string;
+
+  if (isContrabassIndividualRun()) {
+    const tcId = contrabassTcIdFromTestFile(testFile);
+
+    folder = tcId
+      ? contrabassIndividualArtifactBaseName(tcId, stamp)
+      : runReportFolderName(
+        stamp,
+        process.env.TEST_EXECUTION?.trim() ?? '',
+      );
+  } else {
+    folder = runReportFolderName(
+      stamp,
+      process.env.TEST_EXECUTION?.trim() ?? '',
+    );
+  }
+
   violaRunStampByFile.set(testFile, folder);
   return folder;
 }
@@ -161,6 +224,18 @@ export function stepsXlsxPath(
     product,
     scenario,
   } = scenarioReportParts(testFile);
+
+  if (product === 'contrabass' && isContrabassIndividualRun()) {
+    const stamp = ensureRunStamp();
+    const tcId = contrabassTcIdFromTestFile(testFile) ?? scenario;
+    const fileName = `${contrabassIndividualArtifactBaseName(tcId, stamp)}.xlsx`;
+
+    return join(
+      contrabassModuleReportDir(testFile),
+      fileName,
+    );
+  }
+
   const fileName = product === 'viola' || product === 'contrabass'
     ? `${scenario}.xlsx`
     : `${scenario}-${reportTimestamp(at)}.xlsx`;

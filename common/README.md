@@ -113,9 +113,7 @@
 6. plannedStepsFromSpec - 스펙 파일의 `runStep` 제목 목록을 읽음
 
 [report/merge-contrabass-module.ts]
-1. mergeContrabassCreateModuleReports - Contrabass 생성 모듈별 엑셀 결과를 하나로 합침
-2. mergeContrabassDeleteModuleReports - Contrabass 삭제 모듈별 엑셀 결과를 하나로 합침
-3. default (mergeContrabassTeardown) - Playwright globalTeardown에서 create/delete 병합 실행
+1. default (mergeContrabassTeardown) - Playwright globalTeardown에서 create/delete 모듈별 엑셀 병합 실행
 
 [env/env-config.mjs]
 1. createEnvironmentManager - `.env` 값을 읽고 런처에서 수정

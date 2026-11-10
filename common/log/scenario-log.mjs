@@ -585,21 +585,6 @@ export function violaScenarioFromTestFile(
   return match?.[1];
 }
 
-export function resolveViolaLogContext(
-  scenario,
-) {
-  const scenarioLabel = scenario === '전체'
-    ? '전체 시나리오'
-    : scenario;
-
-  return {
-    logDir: scenario === '전체'
-      ? 'log/viola/전체'
-      : `log/viola/${scenario}`,
-    scenario: scenarioLabel,
-  };
-}
-
 /*
  * product/contrabass/create/02_nova/... → log/contrabass/create/02_nova
  * product/contrabass/create 만 있으면 log/contrabass/create

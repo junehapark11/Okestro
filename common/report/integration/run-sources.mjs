@@ -8,8 +8,6 @@ import {
   join,
 } from 'node:path';
 
-import ExcelJS from 'exceljs';
-
 import {
   sanitizeExecutionNetworkForFile,
   EXECUTION_NETWORK_CHOICES,
@@ -18,7 +16,12 @@ import {
 import {
   isMergedScenarioReportFileName,
 } from '../report-names.mjs';
-
+import {
+  readStepsXlsx as readStepsXlsxShared,
+} from '../steps-xlsx.mjs';
+import {
+  normalizeTcId as normalizeTcIdFromNaming,
+} from './evidence-naming.mjs';
 export {
   EXECUTION_NETWORK_CHOICES,
   EXECUTION_NETWORK_MANUAL_LABEL,
@@ -148,44 +151,12 @@ export function stampToISODate(stamp) {
   return `20${yy}-${mm}-${dd}`;
 }
 
-// --- read run steps xlsx ---
+export const normalizeTcId = normalizeTcIdFromNaming;
 
-function cellText(value) {
-  if (value == null) {
-    return '';
-  }
-
-  if (
-    typeof value === 'object'
-    && 'richText' in value
-    && Array.isArray(value.richText)
-  ) {
-    return value.richText.map(part => part.text).join('');
-  }
-
-  return String(value);
-}
-
-function parseResult(value) {
-  const result = value.trim().toLowerCase();
-
-  if (result === 'pass') {
-    return 'pass';
-  }
-
-  if (result === 'fail') {
-    return 'fail';
-  }
-
-  if (result === 'n/a' || result === 'block') {
-    return 'n/a';
-  }
-
-  return 'fail';
-}
-
-export function normalizeTcId(tcId) {
-  return tcId.trim().toUpperCase().replace(/_/g, '-');
+export async function readStepsXlsx(filePath) {
+  return readStepsXlsxShared(filePath, {
+    resultFormat: 'integration',
+  });
 }
 
 export function toTemplateResult(result) {
@@ -199,35 +170,6 @@ export function toTemplateResult(result) {
     default:
       return 'N/A';
   }
-}
-
-export async function readStepsXlsx(filePath) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
-  const sheet = workbook.getWorksheet('Test Steps')
-    ?? workbook.worksheets[0];
-
-  if (!sheet) {
-    return [];
-  }
-
-  const rows = [];
-
-  sheet.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) {
-      return;
-    }
-
-    rows.push({
-      testTitle: cellText(row.getCell(1).value),
-      tcId: cellText(row.getCell(2).value),
-      tcName: cellText(row.getCell(3).value),
-      result: parseResult(cellText(row.getCell(4).value)),
-      error: cellText(row.getCell(5).value) || '',
-    });
-  });
-
-  return rows;
 }
 
 export async function xlsxPassFailStats(filePath) {
@@ -331,8 +273,9 @@ function listMergedXlsxInScenarioDir(dir) {
   try {
     return readdirSync(dir)
       .filter(name => (
-        isMergedScenarioReportFileName(name)
-        && !name.startsWith('~$')
+        !name.startsWith('~$')
+        && !/^INT/i.test(name)
+        && isMergedScenarioReportFileName(name)
       ))
       .map(name => join(dir, name));
   } catch {

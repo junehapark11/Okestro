@@ -17,22 +17,17 @@ import {
   runStampFromReportFolder,
 } from '../report-names.mjs';
 import {
-  networksMatch,
+  IMAGE_EXT,
   normalizeTcId,
+  tcIdFromFileName,
+} from './evidence-naming.mjs';
+import {
+  networksMatch,
 } from './run-sources.mjs';
-
-const IMAGE_EXT = /\.(png|jpe?g)$/i;
-const TC_IN_NAME = /^(INT[-_][A-Z0-9]+[-_]\d+)(?=[-_.]|$)/i;
 // 마지막 결과 캡처 (…-success.png, …-delete-success.png, …-failure.png)
 const FINAL_SHOT = /[-_](success|failure|fail)$/i;
 
-export function tcIdFromImageName(fileName) {
-  const match = basename(fileName).match(TC_IN_NAME);
-
-  return match ? normalizeTcId(match[1]) : '';
-}
-
-export function isFinalShot(fileName) {
+function isFinalShot(fileName) {
   return FINAL_SHOT.test(basename(fileName).replace(IMAGE_EXT, ''));
 }
 
@@ -40,7 +35,7 @@ export function isFinalShot(fileName) {
  * 한 TC 이미지 순서: run(수행 시각) 순 → 같은 run 안에서는 파일 수정 시각(촬영 순서) 순,
  * 최종 결과 캡처(-success / -failure)는 맨 뒤. 같으면 파일명 순.
  */
-export function compareEvidenceImages(a, b) {
+function compareEvidenceImages(a, b) {
   if (a.stamp !== b.stamp) {
     return a.stamp < b.stamp ? -1 : 1;
   }
@@ -108,7 +103,7 @@ function runDirsForImageEvidence(meta) {
 }
 
 /** @param {{ absPath: string, stamp: string, network?: string }} meta */
-export function runDirsForMergedXlsx(meta) {
+function runDirsForMergedXlsx(meta) {
   const scenarioDir = dirname(meta.absPath);
   let entries = [];
 
@@ -162,7 +157,7 @@ function listImagesInDir(dir, stamp) {
         stamp,
         mtimeMs: st.mtimeMs,
         size: st.size,
-        tcId: tcIdFromImageName(name),
+        tcId: tcIdFromFileName(name),
       });
     } catch {
       // ignore
@@ -173,7 +168,7 @@ function listImagesInDir(dir, stamp) {
 }
 
 /** 순수 함수: 이미지 목록 → { byTc: Map<tc, image[]>, unmatched: image[] } */
-export function groupImagesByTc(images) {
+function groupImagesByTc(images) {
   const byTc = new Map();
   const unmatched = [];
   const seen = new Set();
@@ -259,24 +254,4 @@ export function collectEvidenceImages({
   }
 
   return out;
-}
-
-export function countEvidenceImages(collected) {
-  let matched = 0;
-  let unmatched = 0;
-
-  for (const { envs } of collected.values()) {
-    for (const e of envs) {
-      for (const list of e.byTc.values()) {
-        matched += list.length;
-      }
-
-      unmatched += e.unmatched.length;
-    }
-  }
-
-  return {
-    matched,
-    unmatched,
-  };
 }

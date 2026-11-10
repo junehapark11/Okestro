@@ -23,7 +23,6 @@ import {
 import {
   end_log,
   init_log,
-  resolveViolaLogContext,
   writeRunPreamble,
 } from '../../../common/log/scenario-log.mjs';
 import {
@@ -47,6 +46,11 @@ import {
 import {
   runImagePush,
 } from './ssh/image-push.mjs';
+import {
+  listViolaScenarioMenuFolders,
+  resolveViolaLogContext,
+  violaMenuLabel,
+} from './scenarios.mjs';
 
 export {
   configureViolaFromApi as configureViolaEnvironment,
@@ -62,34 +66,6 @@ function containsSpec(directory) {
 
     return entry.endsWith('.spec.ts');
   });
-}
-
-function directoriesWithSpecs(directory) {
-  return readdirSync(directory)
-    .filter(name => {
-      const path = resolve(directory, name);
-
-      if (
-        !statSync(path).isDirectory()
-        || name === 'viola-common'
-        || name === 'all'
-      ) {
-        return false;
-      }
-
-      // S10처럼 지원 예정 폴더는 spec이 없어도 메뉴에 노출합니다.
-      return containsSpec(path) || /^S\d+/.test(name);
-    })
-    .sort((a, b) => {
-      const numA = Number(a.match(/^S(\d+)/)?.[1] ?? NaN);
-      const numB = Number(b.match(/^S(\d+)/)?.[1] ?? NaN);
-
-      if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
-        return numA - numB;
-      }
-
-      return a.localeCompare(b);
-    });
 }
 
 function createInput() {
@@ -129,7 +105,7 @@ export async function runViolaMenu({
   environment,
 }) {
   let currentInput = input;
-  const scenarios = directoriesWithSpecs(productPath);
+  const scenarios = listViolaScenarioMenuFolders(productPath);
 
   while (true) {
     env = environment.loadEnv();
@@ -141,11 +117,13 @@ export async function runViolaMenu({
         showDivider: false,
         backLabel: '이전 메뉴로 돌아가기',
         backPosition: 'top',
-        formatChoice: choice => (
-          String(choice).includes('지원 예정')
-            ? `${color.dim}${color.yellow}${choice}${color.reset}`
-            : choice
-        ),
+        formatChoice: choice => {
+          const label = violaMenuLabel(choice);
+
+          return String(label).includes('지원 예정')
+            ? `${color.dim}${color.yellow}${label}${color.reset}`
+            : label;
+        },
         letterChoices: [
           {
             key: 'i',
@@ -189,11 +167,12 @@ export async function runViolaMenu({
       && scenario !== '삭제'
       && !containsSpec(resolve(productPath, scenario))
     ) {
-      const planned = String(scenario).includes('지원 예정');
+      const label = violaMenuLabel(scenario);
+      const planned = String(label).includes('지원 예정');
       stdout.write(
         planned
-          ? `\n${color.yellow}ℹ️ ${scenario}은(는) 아직 지원 예정입니다.${color.reset}\n\n`
-          : `\n${color.yellow}ℹ️ ${scenario}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
+          ? `\n${color.yellow}ℹ️ ${label}은(는) 아직 지원 예정입니다.${color.reset}\n\n`
+          : `\n${color.yellow}ℹ️ ${label}에 실행할 시나리오가 없습니다.${color.reset}\n\n`,
       );
       await currentInput.question('[Enter] 계속 진행');
       continue;
