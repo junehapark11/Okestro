@@ -178,8 +178,28 @@ export const IDS_KEYS = {
   QUOTA_INSTANCE_NAMES: 'PW_QUOTA_INSTANCE_NAMES',
 } as const;
 
-const IDS_FILE = path.resolve(process.cwd(), '.playwright/contrabass/ids.env');
+const IDS_FILE = (process.env.PW_CONTRABASS_IDS_FILE?.trim()
+  || path.resolve(process.cwd(), '.playwright/contrabass/ids.env'));
 const LEGACY_JSON_FILE = path.join(__dirname, 'created_resources.json');
+
+const IDS_FILE_HEADER = [
+  '# Playwright E2E created resource names',
+  '# Auto-managed — do not edit manually during suite runs',
+  '',
+].join('\n');
+const SECTION_SEPARATOR = '# ----------------------------------------------------------------------';
+const SECTION_TITLE_PREFIX = '# Playwright resources ';
+
+/** 이 Playwright 프로세스에서 열어 둔 기록 회차 지문. 없으면 아직 새 회차를 만들지 않음. */
+let activeWriteSectionFingerprint: string | undefined;
+/**
+ * 사전조건 삭제 실행에서 최신 회차만 보도록 고정한 섹션 지문.
+ * 회차가 비워져 제거되면 gone=true 로 두어 같은 프로세스에서 이전 회차가 보이지 않게 한다.
+ */
+let pinnedSectionFingerprint: string | undefined;
+let pinnedSectionGone = false;
+/** 같은 초에도 회차 제목이 겹치지 않도록 단조 증가 */
+let sectionSequence = 0;
 
 function ensureIdsFile(): void {
   fs.mkdirSync(path.dirname(IDS_FILE), { recursive: true });
@@ -218,44 +238,237 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+function isSectionSeparator(line: string): boolean {
+  return /^#\s*-{20,}\s*$/.test(line);
+}
+
+function formatSectionTimestamp(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ].join('-') + ' ' + [
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join(':');
+}
+
+function unquoteEnvValue(raw: string): string {
+  let value = raw.trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1);
+  }
+  return value;
+}
+
+function parseExportLine(line: string): { key: string; value: string } | undefined {
+  const match = line.match(/^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+  if (!match) return undefined;
+  return { key: match[1], value: unquoteEnvValue(match[2]) };
+}
+
 function parseIdsEnv(content: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const line of content.split('\n')) {
-    const match = line.match(/^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) continue;
-    let value = match[2].trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    result[match[1]] = value;
+    const parsed = parseExportLine(line);
+    if (parsed) result[parsed.key] = parsed.value;
   }
   return result;
 }
 
-function readIdsEnvData(): Record<string, string> {
+type IdsSection = {
+  /** 구분선·제목·export 를 포함한 섹션 본문 줄 */
+  lines: string[];
+  /** 구분선 없는 구형(평탄) 블록 */
+  flat: boolean;
+};
+
+type IdsFileParts = {
+  preamble: string[];
+  sections: IdsSection[];
+};
+
+function sectionFingerprint(section: IdsSection): string {
+  // 구분선은 회차마다 동일하므로 제목(또는 첫 export)으로 식별한다.
+  return section.lines.find(line => line.startsWith(SECTION_TITLE_PREFIX))
+    ?? section.lines.find(line => parseExportLine(line))
+    ?? section.lines.find(line => isSectionSeparator(line))
+    ?? section.lines[0]
+    ?? '';
+}
+
+function parseIdsFileParts(content: string): IdsFileParts {
+  const lines = content.split('\n');
+  // 파일 끝의 단일 트레일링 개행으로 생긴 빈 줄은 파싱에서 제외
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const separatorIndexes = lines
+    .map((line, index) => (isSectionSeparator(line) ? index : -1))
+    .filter(index => index >= 0);
+
+  if (separatorIndexes.length === 0) {
+    return {
+      preamble: [],
+      sections: [{ lines, flat: true }],
+    };
+  }
+
+  const preamble = lines.slice(0, separatorIndexes[0]);
+  const sections: IdsSection[] = [];
+  for (let i = 0; i < separatorIndexes.length; i += 1) {
+    const start = separatorIndexes[i];
+    const end = i + 1 < separatorIndexes.length ? separatorIndexes[i + 1] : lines.length;
+    sections.push({ lines: lines.slice(start, end), flat: false });
+  }
+  return { preamble, sections };
+}
+
+function sectionExportMap(section: IdsSection): Record<string, string> {
+  return parseIdsEnv(section.lines.join('\n'));
+}
+
+function sectionHasExports(section: IdsSection): boolean {
+  return section.lines.some(line => parseExportLine(line));
+}
+
+function rewriteSectionExports(section: IdsSection, data: Record<string, string>): IdsSection {
+  const headerLines: string[] = [];
+  for (const line of section.lines) {
+    if (parseExportLine(line)) break;
+    headerLines.push(line);
+  }
+  while (headerLines.length > 0 && headerLines[headerLines.length - 1] === '') {
+    headerLines.pop();
+  }
+
+  const exportLines = Object.entries(data)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}`);
+
+  if (section.flat) {
+    const commentLines = headerLines.filter(line => line.trim() === '' || line.trim().startsWith('#'));
+    const body = [...commentLines];
+    if (body.length > 0 && body[body.length - 1] !== '') body.push('');
+    body.push(...exportLines);
+    return { lines: body, flat: true };
+  }
+
+  const body = [...headerLines, ...exportLines];
+  return { lines: body, flat: false };
+}
+
+function createMarkedSection(data: Record<string, string>, date = new Date()): IdsSection {
+  sectionSequence += 1;
+  const exportLines = Object.entries(data)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}`);
+  return {
+    flat: false,
+    lines: [
+      SECTION_SEPARATOR,
+      `${SECTION_TITLE_PREFIX}${formatSectionTimestamp(date)} #${sectionSequence}`,
+      ...exportLines,
+    ],
+  };
+}
+
+function serializeIdsFile(parts: IdsFileParts): string {
+  const chunks: string[] = [];
+  const preamble = [...parts.preamble];
+  while (preamble.length > 0 && preamble[preamble.length - 1] === '') preamble.pop();
+  if (preamble.length > 0) {
+    chunks.push(preamble.join('\n'));
+  } else if (parts.sections.some(section => !section.flat)) {
+    chunks.push(IDS_FILE_HEADER.trimEnd());
+  }
+
+  for (const section of parts.sections) {
+    const lines = [...section.lines];
+    while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    if (lines.length === 0) continue;
+    if (chunks.length > 0) chunks.push('');
+    chunks.push(lines.join('\n'));
+  }
+
+  return `${chunks.join('\n').replace(/\n+$/g, '')}\n`;
+}
+
+function writeIdsFileParts(parts: IdsFileParts): void {
+  ensureIdsFile();
+  const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(temporary, serializeIdsFile(parts), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporary, IDS_FILE);
+}
+
+function readIdsFileParts(): IdsFileParts {
   ensureIdsFile();
   migrateFromJsonIfNeeded();
   if (!fs.existsSync(IDS_FILE)) {
-    return {};
+    return { preamble: [], sections: [] };
   }
-  return parseIdsEnv(fs.readFileSync(IDS_FILE, 'utf8'));
+  return parseIdsFileParts(fs.readFileSync(IDS_FILE, 'utf8'));
+}
+
+/** 평탄 파일을 한 섹션으로, 구분선 블록은 회차로 나열한다. */
+function listedSections(parts: IdsFileParts): IdsSection[] {
+  const sections: IdsSection[] = [];
+  if (parts.preamble.some(line => parseExportLine(line))) {
+    sections.push({ lines: parts.preamble, flat: true });
+  } else if (parts.sections.length === 0 && parts.preamble.length > 0) {
+    sections.push({ lines: parts.preamble, flat: true });
+  }
+  sections.push(...parts.sections);
+  return sections;
+}
+
+function isPreconditionsDeleteProcess(): boolean {
+  return /delete[/\\]01_preconditions/.test(process.argv.join(' '));
+}
+
+function ensurePinnedLatestSection(parts: IdsFileParts): void {
+  if (!isPreconditionsDeleteProcess() || pinnedSectionGone || pinnedSectionFingerprint !== undefined) {
+    return;
+  }
+  const sections = listedSections(parts);
+  if (sections.length === 0) {
+    pinnedSectionGone = true;
+    return;
+  }
+  pinnedSectionFingerprint = sectionFingerprint(sections[sections.length - 1]);
+}
+
+function findPinnedSectionIndex(sections: IdsSection[]): number {
+  if (pinnedSectionFingerprint === undefined) return -1;
+  return sections.findIndex(section => sectionFingerprint(section) === pinnedSectionFingerprint);
+}
+
+function lookupKeyInSections(sections: IdsSection[], envKey: string): string | undefined {
+  for (let i = sections.length - 1; i >= 0; i -= 1) {
+    const data = sectionExportMap(sections[i]);
+    if (envKey in data) return data[envKey];
+  }
+  return undefined;
 }
 
 function writeIdsEnvData(data: Record<string, string>): void {
-  ensureIdsFile();
-  const header = [
-    '# Playwright E2E created resource names',
-    '# Auto-managed — do not edit manually during suite runs',
-    '',
-  ].join('\n');
-  const lines = Object.entries(data)
+  // 레거시 JSON 마이그레이션·빈 덮어쓰기용. 구분선 없는 평탄 한 회차로 기록한다.
+  const exportLines = Object.entries(data)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `export ${key}=${shellQuote(value)}`);
   const temporary = `${IDS_FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, `${header}${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.mkdirSync(path.dirname(IDS_FILE), { recursive: true });
+  fs.writeFileSync(
+    temporary,
+    `${IDS_FILE_HEADER}${exportLines.join('\n')}${exportLines.length > 0 ? '\n' : ''}`,
+    { encoding: 'utf8', mode: 0o600 },
+  );
   fs.renameSync(temporary, IDS_FILE);
 }
 
@@ -277,27 +490,163 @@ function migrateFromJsonIfNeeded(): void {
   }
 }
 
-/** 특정 리소스 삭제 시 ids.env에서 해당 키 제거 */
+/**
+ * 단위테스트에서 프로세스 단위 회차·핀 상태를 초기화한다.
+ * 공개 시나리오 코드에서는 호출하지 않는다.
+ */
+export function resetIdsEnvProcessStateForTests(): void {
+  activeWriteSectionFingerprint = undefined;
+  pinnedSectionFingerprint = undefined;
+  pinnedSectionGone = false;
+  // sectionSequence 는 파일에 기록된 회차 번호와 겹치지 않게 유지한다.
+}
+
+/** 특정 리소스 삭제 시 ids.env에서 해당 키 제거(가장 최근 회차만). */
 export function removeIdsEnv(key: string): void {
   const envKey = resolveEnvKey(key);
-  const data = readIdsEnvData();
-  if (envKey in data) {
-    delete data[envKey];
-    writeIdsEnvData(data);
+  const parts = readIdsFileParts();
+  ensurePinnedLatestSection(parts);
+  const sections = listedSections(parts);
+  if (sections.length === 0) return;
+
+  let targetIndex = -1;
+  if (pinnedSectionFingerprint !== undefined) {
+    if (pinnedSectionGone) return;
+    targetIndex = findPinnedSectionIndex(sections);
+    if (targetIndex < 0) {
+      pinnedSectionGone = true;
+      return;
+    }
+  } else {
+    for (let i = sections.length - 1; i >= 0; i -= 1) {
+      if (envKey in sectionExportMap(sections[i])) {
+        targetIndex = i;
+        break;
+      }
+    }
   }
+  if (targetIndex < 0) return;
+
+  const target = sections[targetIndex];
+  const targetFingerprint = sectionFingerprint(target);
+  const data = sectionExportMap(target);
+  if (!(envKey in data)) return;
+  delete data[envKey];
+
+  const preambleHasExports = parts.preamble.some(line => parseExportLine(line));
+  const flatOffset = preambleHasExports || (parts.sections.length === 0 && parts.preamble.length > 0) ? 1 : 0;
+
+  if (Object.keys(data).length === 0) {
+    // 회차가 비면 구분선·제목까지 제거해 다음 삭제가 이전 회차를 보게 한다.
+    if (target.flat && flatOffset === 1 && targetIndex === 0) {
+      parts.preamble = parts.preamble.filter(line => !parseExportLine(line));
+    } else {
+      const markedIndex = targetIndex - flatOffset;
+      if (markedIndex >= 0) parts.sections.splice(markedIndex, 1);
+    }
+    if (pinnedSectionFingerprint !== undefined) {
+      pinnedSectionGone = true;
+    }
+    if (activeWriteSectionFingerprint === targetFingerprint) {
+      activeWriteSectionFingerprint = undefined;
+    }
+    writeIdsFileParts(parts);
+    return;
+  }
+
+  const rewritten = rewriteSectionExports(target, data);
+  if (target.flat && flatOffset === 1 && targetIndex === 0) {
+    parts.preamble = rewritten.lines;
+  } else {
+    const markedIndex = targetIndex - flatOffset;
+    parts.sections[markedIndex] = rewritten;
+  }
+  if (activeWriteSectionFingerprint === targetFingerprint) {
+    activeWriteSectionFingerprint = sectionFingerprint(rewritten);
+  }
+  if (pinnedSectionFingerprint === targetFingerprint) {
+    pinnedSectionFingerprint = sectionFingerprint(rewritten);
+  }
+  writeIdsFileParts(parts);
+}
+
+function replaceListedSection(parts: IdsFileParts, listedIndex: number, rewritten: IdsSection): void {
+  const preambleHasExports = parts.preamble.some(line => parseExportLine(line));
+  const flatOffset = preambleHasExports || (parts.sections.length === 0 && parts.preamble.length > 0) ? 1 : 0;
+  const target = listedSections(parts)[listedIndex];
+  if (target.flat && flatOffset === 1 && listedIndex === 0) {
+    parts.preamble = rewritten.lines;
+    return;
+  }
+  const markedIndex = listedIndex - flatOffset;
+  parts.sections[markedIndex] = rewritten;
 }
 
 export function saveIdsEnv(key: string, value: string): void {
   const envKey = resolveEnvKey(key);
-  const data = readIdsEnvData();
+  const parts = readIdsFileParts();
+  const sections = listedSections(parts);
+
+  if (activeWriteSectionFingerprint === undefined) {
+    // 이 프로세스의 첫 저장 → 새 회차 섹션을 append (unified incremental header 와 동일 역할)
+    const section = createMarkedSection({ [envKey]: String(value) });
+    const onlyEmptyFlat = parts.sections.length === 1
+      && parts.sections[0].flat
+      && !sectionHasExports(parts.sections[0])
+      && !parts.preamble.some(line => parseExportLine(line));
+    if (onlyEmptyFlat) {
+      // 템플릿만 있는 빈 파일은 평탄 껍데기를 유지하지 않고 첫 회차 섹션으로 대체한다.
+      const comments = parts.sections[0].lines.filter(line => line.trim() === '' || line.trim().startsWith('#'));
+      parts.preamble = comments.length > 0 ? comments : IDS_FILE_HEADER.trimEnd().split('\n');
+      parts.sections = [section];
+    } else {
+      parts.sections.push(section);
+    }
+    activeWriteSectionFingerprint = sectionFingerprint(section);
+    writeIdsFileParts(parts);
+    return;
+  }
+
+  let targetIndex = sections.findIndex(
+    section => sectionFingerprint(section) === activeWriteSectionFingerprint,
+  );
+  if (targetIndex < 0) {
+    const section = createMarkedSection({ [envKey]: String(value) });
+    parts.sections.push(section);
+    activeWriteSectionFingerprint = sectionFingerprint(section);
+    writeIdsFileParts(parts);
+    return;
+  }
+
+  const target = sections[targetIndex];
+  const data = sectionExportMap(target);
   data[envKey] = String(value);
-  writeIdsEnvData(data);
+  const rewritten = rewriteSectionExports(target, data);
+  replaceListedSection(parts, targetIndex, rewritten);
+  activeWriteSectionFingerprint = sectionFingerprint(rewritten);
+  writeIdsFileParts(parts);
 }
 
 export function getIdsEnv(key: string): string | undefined {
   const envKey = resolveEnvKey(key);
-  const data = readIdsEnvData();
-  return data[envKey];
+  const parts = readIdsFileParts();
+  ensurePinnedLatestSection(parts);
+  const sections = listedSections(parts);
+  if (sections.length === 0) return undefined;
+
+  if (pinnedSectionFingerprint !== undefined) {
+    if (pinnedSectionGone) return undefined;
+    const pinnedIndex = findPinnedSectionIndex(sections);
+    if (pinnedIndex < 0) {
+      pinnedSectionGone = true;
+      return undefined;
+    }
+    const data = sectionExportMap(sections[pinnedIndex]);
+    return data[envKey];
+  }
+
+  // 최신 회차 우선. 시나리오가 쓰지 않은 키는 이전 회차 값을 읽는다.
+  return lookupKeyInSections(sections, envKey);
 }
 
 const IDS_ENV_MISSING_REASON: Record<string, string> = {
