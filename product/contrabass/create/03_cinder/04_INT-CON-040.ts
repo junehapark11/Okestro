@@ -145,7 +145,7 @@ export async function restoreInstanceFromRootSnapshot(
     await cinder.expectSnapshotAvailable(snapshotName);
     const name = await createTrackedCinderResource(
       IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME,
-      'inst-restore',
+      'inst-rst',
       instance => cinder.createInstanceFromVolumeSnapshot(snapshotName, { name: instance, flavorName, networkName }),
     );
     await waitForInstancesReadyByApi(page, [name], projectName);

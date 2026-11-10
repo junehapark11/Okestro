@@ -94,7 +94,8 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/nova-instance.ts` `createNovaInstance`의 `projectName`·`securityGroupName` 옵션: 생성 폼에서 고를 프로젝트·보안 그룹을 바꿉니다(없으면 PROJECT_NAME·사전조건 보안 그룹). `securityGroupName: 'default'`면 default 보안 그룹만 체크합니다. `expectFailure`는 쿼터 초과 문구(쿼터/quota)도 실패로 인식합니다(INT-CON-046).
 - `support/instance-status-api.ts`의 `waitForInstancesMigratedByApi`는 인스턴스 ID로 목록 API를 조회합니다. `028`은 출발 호스트에서 이동한 VM, `047`은 지정 목적지에 도착한 전체 VM의 ACTIVE·RUNNING을 확인합니다. 중간 오류는 기록하고 계속 대기하며, 시간 초과 시 마지막 상태를 남깁니다.
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: 공통 `openInstanceWebConsole`로 Octavia 백엔드 VM의 콘솔을 열고, 로그인 후 `main.sh` 메뉴를 입력합니다. `addInstanceNetwork`: 세그먼트 설정 창이 닫히거나 완료되지 않으면 최대 3번 다시 시도하고 로그를 남깁니다.
-- `support/cinder.ts` `configureQosMetadata`: QoS Specs 관리 창이 입력 중 사라지면 다시 열어 최대 3번 입력하고 로그를 남깁니다(INT-CON-041).
+- `create/04_swift/01_INT-CON-043.ts` `waitForRestoredVolumeAvailable`: 백업 복원 볼륨이 RESTORING 없이 AVAILABLE이 될 때까지 볼륨 목록 행으로 기다립니다(최대 15분, 상태 바뀔 때 로그). 복원 직후 잠깐 available로 보이는 문제 대응, INT-CON-044도 사용.
+- `support/cinder.ts` `configureQosMetadata`: QoS Specs 관리 창이 입력 중 사라지면 다시 열어 최대 3번 입력하고 로그를 남깁니다. 확인 후 저장 요청(`volume-type-qos-meta`) 응답까지 기다린 뒤 목록을 엽니다(INT-CON-041).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
 - `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `PROVIDER_NAME`·`PROJECT_NAME` 기준으로 API 조회를 실행합니다.
 - `support/console.ts` 콘솔 입력 재시도(`typeVisibleConsoleText`): 입력 글자가 화면에 안 보이면 Alt를 눌렀다 떼고 Ctrl+G를 보낸 뒤 다시 입력합니다(실행 중 Alt+Tab 등으로 VM에 Alt가 눌린 채 남아 `^[p^[i…`로 입력되는 문제 대응). 글자 비교는 OCR 공백·한 글자 오인식(`upt ine`)을 허용합니다.

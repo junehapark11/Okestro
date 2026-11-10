@@ -374,9 +374,17 @@ export class CinderPage {
       await row.getByPlaceholder(/Value를 입력해 주세요|Enter Value/i).fill(value, { timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
     }
 
+    // 확인을 누르면 창은 바로 닫히지만 저장 요청은 그 뒤에 끝난다.
+    // 응답 전에 목록으로 이동하면 저장 요청이 취소돼 Specs가 비는 일이 있어(2026-11-10 rack3) 응답까지 기다린다.
+    const saveResponse = this.page.waitForResponse(response => (
+      response.request().method() === 'POST'
+      && /\/volume-type-qos-meta(?:\?|$)/.test(new URL(response.url()).pathname)
+    ), { timeout: 60_000 });
+    saveResponse.catch(() => undefined);
     await metadataDialog
       .getByRole('button', { name: /확인|Confirm|OK/i, exact: true })
       .click({ timeout: QOS_DIALOG_ACTION_TIMEOUT_MS });
+    await assertContrabassResponse(await saveResponse, `QoS Specs ${qosName} 메타데이터 저장`);
     await expect(metadataDialog).toBeHidden({ timeout: 60_000 });
   }
 

@@ -24,6 +24,7 @@ import {
   openInstanceWebConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
+import { waitForRestoredVolumeAvailable } from './01_INT-CON-043';
 
 const VOLUME_SIZE_GIB = '12';
 
@@ -317,6 +318,7 @@ async function restoreVolumeOntoInstance(
   );
 
   const ui = new CinderPage(page);
+  await waitForRestoredVolumeAvailable(page, restoredName);
   await ui.expectVolumeAvailable(restoredName);
   await captureStep(page, testInfo, 'INT-CON-044-backup-restore');
   await ui.attachVolume(instanceName, restoredName);

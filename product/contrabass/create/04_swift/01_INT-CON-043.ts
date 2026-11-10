@@ -1,7 +1,7 @@
 import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
-import { CinderPage } from '../../support/cinder';
+import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { assertValidCinderResourceName, cinderInstancePrerequisites } from '../../support/cinder-data';
 import {
   generateResourceName,
@@ -10,7 +10,7 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import { assertContrabassResponse } from '../../ui/screen';
-import { clickListRefresh } from '../../ui/menu';
+import { clickListRefresh, openContrabassList } from '../../ui/menu';
 import { findTableRow, openRowAction } from '../../ui/table';
 import {
   clickListCreate,
@@ -233,9 +233,40 @@ async function restoreVolumeFromBackup(
   );
 
   const ui = new CinderPage(page);
+  await waitForRestoredVolumeAvailable(page, restoredName);
   await ui.expectVolumeAvailable(restoredName);
   await captureStep(page, testInfo, 'INT-CON-043-backup-restore');
   await verifyRestoredVolumeOnInstance(page, context, testInfo, instanceName, restoredName);
+}
+
+const RESTORE_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * 백업 복원 볼륨이 AVAILABLE이 될 때까지 볼륨 목록 행으로 기다린다.
+ * 복원 볼륨은 생성 직후 잠깐 available이었다가 restoring-backup으로 바뀌므로,
+ * API의 첫 available만 보고 넘어가면 화면은 RESTORING_BACKUP인 채로 실패한다(2026-11-10 043).
+ * 복원 중(RESTORING·CREATING) 표시가 없고 AVAILABLE일 때만 완료로 본다. INT-CON-044도 사용.
+ */
+export async function waitForRestoredVolumeAvailable(page: Page, volumeName: string): Promise<void> {
+  await openContrabassList(page, CINDER_PATHS.volume);
+  let lastState = '';
+  await expect.poll(async () => {
+    await clickListRefresh(page);
+    const row = page.locator('tbody tr').filter({ hasText: volumeName }).first();
+    if (!await row.isVisible().catch(() => false)) return 'missing';
+    const text = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ');
+    const state = /ERROR|오류/i.test(text) ? 'error'
+      : /RESTORING|CREATING|복원\s*중|생성\s*중/i.test(text) ? 'restoring'
+        : /AVAILABLE|사용\s*가능/i.test(text) ? 'available' : 'other';
+    if (state !== lastState) console.log(`[Swift] 복원 볼륨 ${volumeName} 상태: ${state} (${text})`);
+    lastState = state;
+    if (state === 'error') throw new Error(`복원 볼륨 ${volumeName}이(가) 오류 상태입니다: ${text}`);
+    return state;
+  }, {
+    timeout: RESTORE_TIMEOUT_MS,
+    intervals: [10_000],
+    message: `복원 볼륨 ${volumeName}이(가) ${RESTORE_TIMEOUT_MS / 60_000}분 안에 AVAILABLE이 되지 않았습니다.`,
+  }).toBe('available');
 }
 
 /** 복원 볼륨을 앞에서 만든 인스턴스에 연결해 웹콘솔에서 데이터를 확인한다. */
