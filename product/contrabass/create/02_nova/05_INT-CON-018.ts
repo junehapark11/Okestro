@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
-import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import {
   captureStep,
   clickMenuItem,

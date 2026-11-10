@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
-import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { generateResourceName, IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import { createNovaInstance } from '../../support/nova-instance';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';

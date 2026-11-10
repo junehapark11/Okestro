@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { progress } from '../../../common/log/contrabass-run-log';
+import { progress } from '../../../common/logging/contrabass-run-log';
 import {
   IDS_KEYS,
   requireIdsEnv,

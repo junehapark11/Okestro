@@ -5,7 +5,7 @@ import { accessSync, constants as fileConstants } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { getIdsEnv, IDS_KEYS, saveIdsEnv, TEST_ENV } from './env';
-import { resource } from '../../../common/log/contrabass-run-log';
+import { resource } from '../../../common/logging/contrabass-run-log';
 import { switchContrabassProject } from './project';
 import { assertContrabassResponse, waitForContrabassReady, waitForContrabassListReady } from '../ui/screen';
 import { CONTRABASS_MENU, clickListRefresh, isContrabassListPath, openContrabassMenuList } from '../ui/menu';

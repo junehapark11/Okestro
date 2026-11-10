@@ -23,13 +23,13 @@ import {
   end_log,
   init_log,
   writeRunPreamble,
-} from '../../../common/log/scenario-log.mjs';
+} from '../../../common/logging/scenario-log.mjs';
 import {
   finalizeViolaScenarioReport,
-} from '../../../common/report/finalize-viola-report.mjs';
+} from '../../../common/reporting/finalize-viola-report.mjs';
 import {
   runStampFromMs,
-} from '../../../common/report/run-stamp.mjs';
+} from '../../../common/reporting/run-stamp.mjs';
 import {
   color,
   LINE_WIDTH,

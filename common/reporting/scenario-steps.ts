@@ -11,8 +11,8 @@ import ExcelJS, {
 } from 'exceljs';
 
 import { mergeFailureReportLines } from '../utils/delete-failure-report';
-import { isRunLogActive, warn } from '../log/contrabass-run-log';
-import { writeSavedArtifact } from '../log/log';
+import { isRunLogActive, warn } from '../logging/contrabass-run-log';
+import { writeSavedArtifact } from '../logging/test-log';
 import {
   isViolaResourceDeleteTest,
   stepsXlsxPath,

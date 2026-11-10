@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Response } from '@playwright/test';
-import { warn } from '../../../common/log/contrabass-run-log';
+import { warn } from '../../../common/logging/contrabass-run-log';
 
 export function isSuccessfulReturnCode(value: unknown): boolean {
   if (value === undefined) return true;

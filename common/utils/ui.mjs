@@ -3,9 +3,9 @@ import {
 } from 'node:process';
 import {
   formatHeaderOs,
-} from '../log/format-log-os.mjs';
+} from '../logging/format-log-os.mjs';
 
-/** CLI·로그 구분선 너비 — common/log/log-shared.mts LINE_WIDTH 와 동일 값 유지. */
+/** CLI·로그 구분선 너비 — common/logging/log-shared.mts LINE_WIDTH 와 동일 값 유지. */
 export const LINE_WIDTH = 110;
 
 export const color = {

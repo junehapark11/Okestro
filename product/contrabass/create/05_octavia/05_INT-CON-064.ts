@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { generateResourceName, IDS_KEYS, requireIdsEnv } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';

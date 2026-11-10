@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { waitForContrabassListReady } from '../../ui/screen';
 import { clickListRefresh } from '../../ui/menu';
 import { findTableRow, openRowAction } from '../../ui/table';

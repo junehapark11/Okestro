@@ -12,16 +12,16 @@ import {
 
 import {
   isViolaResourceDeleteTest,
-} from './report/paths';
+} from './reporting/paths';
 import {
   resetScenarioSteps,
   saveScenarioStepsXlsx,
-} from './report/scenario-steps';
+} from './reporting/scenario-steps';
 import {
   end_log,
   init_log,
   violaScenarioFromTestFile,
-} from './log/log';
+} from './logging/test-log';
 import { flushScenarioVideos, saveScenarioVideo } from './utils/screenshot';
 
 /** page fixture setup: 최초 1회 + 실패 시 1회 재시도 */

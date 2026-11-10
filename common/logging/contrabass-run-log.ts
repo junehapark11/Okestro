@@ -17,8 +17,8 @@ import type {
   Suite,
 } from '@playwright/test/reporter';
 
-import { scenarioReportDir } from '../report/paths';
-import { useEvidencePath } from './log';
+import { scenarioReportDir } from '../reporting/paths';
+import { useEvidencePath } from './test-log';
 
 export type RunKind = 'create' | 'delete';
 export type RunStatus = 'PASS' | 'FAIL' | 'SKIP';

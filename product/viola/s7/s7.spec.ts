@@ -13,7 +13,7 @@ import {
 
 import {
   step,
-} from '../../../common/log/viola-step-log';
+} from '../../../common/logging/viola-step-log';
 
 import {
   captureStep,

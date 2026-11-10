@@ -182,7 +182,7 @@ playwright/
       login.spec.ts    공통 로그인 확인
       global-setup.ts  테스트 시작 전 로그인해서 인증 정보를 저장
     utils/             메뉴 클릭, 검색, 스크린샷 등
-    report/            엑셀 파일 경로와 작성
+    reporting/         엑셀 파일 경로와 작성
   product/
     viola/             Viola 시나리오와 Viola 전용 함수
       utils.ts

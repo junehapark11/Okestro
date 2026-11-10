@@ -4,7 +4,7 @@ import {
   detail,
   resource as logResource,
   step,
-} from '../../../../common/log/contrabass-run-log';
+} from '../../../../common/logging/contrabass-run-log';
 import {
   getIdsEnv,
   IDS_KEYS,

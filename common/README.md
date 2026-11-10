@@ -49,7 +49,7 @@
 2. BACK - 뒤로 가기 선택값
 3. QUIT - 종료 선택값
 
-[log/log.ts]
+[logging/test-log.ts]
 1. init_log - 시나리오 로그 파일을 만들고 콘솔 출력을 파일에도 기록
 2. end_log - 로그 세션을 닫음
 3. writeSavedArtifact - 저장된 증적, 영상, 로그 파일을 콘솔에 같은 형식으로 출력
@@ -72,14 +72,14 @@
    video       261021180128/video.webm
 ```
 
-[log/viola-step-log.ts]
+[logging/viola-step-log.ts]
 1. step - Viola TC 안의 세부 단계를 실행하고 완료 시각, 순번, 소요 시간을 한 줄로 출력
 
 ```text
 18:04:19  [STEP 1/2] istiod pod 재시작 ........ ✅ 46.8s
 ```
 
-[log/scenario-log.mjs]
+[logging/scenario-log.mjs]
 1. init_log - 런처용 로그 파일을 만들고 헤더를 기록
 2. end_log - 런처 로그 세션을 닫음
 3. writeRunPreamble - 실행 대상과 구분선을 기록
@@ -88,7 +88,7 @@
 6. resolveViolaLogContext - Viola 실행 대상의 로그 폴더와 시나리오 이름 결정
 7. resolveContrabassLogContext - Contrabass 실행 대상의 로그 폴더와 시나리오 이름 결정
 
-[log/contrabass-run-log.ts]
+[logging/contrabass-run-log.ts]
 1. step - Contrabass TC의 세부 단계를 실행하고 결과 한 줄을 출력
 2. detail - 단계 아래에 보조 정보를 출력
 3. resource - 생성·삭제된 리소스를 기록
@@ -96,15 +96,15 @@
 5. testEnd - TC 종료와 PASS/FAIL/SKIP을 기록
 6. openRunSession - Contrabass 실행 로그 세션을 염
 
-[log/failure-summary-reporter.ts]
+[logging/failure-summary-reporter.ts]
 1. Viola TC 시작 구분선, 제목, PASS/FAIL과 소요 시간을 콘솔에 출력
 2. 실패 원인과 시나리오 요약을 정리
 
-[report/paths.ts]
+[reporting/paths.ts]
 1. scenarioReportDir - 스펙 경로에서 결과 디렉터리 생성 (`report/run/<제품>/<시나리오>/<실행시각>/`)
 2. stepsXlsxPath - 단계 결과 엑셀 경로 생성
 
-[report/scenario-steps.ts]
+[reporting/scenario-steps.ts]
 1. recordScenarioStep - TC 결과를 메모리에 기록
 2. saveScenarioStepsXlsx - 시나리오 종료 시 결과를 xlsx로 저장
 3. writeStepsXlsx - 단계 결과 엑셀 저장
@@ -112,7 +112,7 @@
 5. parseStepTitle - `TC ID | TC 이름` 제목을 분리
 6. plannedStepsFromSpec - 스펙 파일의 `runStep` 제목 목록을 읽음
 
-[report/merge-contrabass-module.ts]
+[reporting/merge-contrabass-module.ts]
 1. default (mergeContrabassTeardown) - Playwright globalTeardown에서 create/delete 모듈별 엑셀 병합 실행
 
 [env/env-config.mjs]

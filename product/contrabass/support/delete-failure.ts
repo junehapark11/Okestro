@@ -1,4 +1,4 @@
-import { failedDeleteResource } from '../../../common/log/contrabass-run-log';
+import { failedDeleteResource } from '../../../common/logging/contrabass-run-log';
 import {
   formatResourceFailureReport,
   type ResourceFailure,

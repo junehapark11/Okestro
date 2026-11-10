@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { progress } from '../../../common/log/contrabass-run-log';
+import { progress } from '../../../common/logging/contrabass-run-log';
 import { CONTRABASS_MENU } from '../ui/menu';
 import { extendContrabassSessionIfPrompted, recoverContrabassSession } from './auth';
 import { captureListHeaders, fetchNamedRecordsFresh } from './list-api';

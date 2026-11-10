@@ -60,7 +60,7 @@ TOOLS="$BUNDLE/runtime/tools"
 STAMP="$DIST/ui-test-${BUNDLE_ID}-x64-${APP_VERSION}.quick-stamp"
 
 copy_app_tree() {
-  # ./report/run·result(로컬 산출물)만 제외합니다. ./report 로만 제외하면 common/report 소스까지 빠집니다.
+  # ./report/run·result(로컬 산출물)만 제외합니다. common/reporting 소스는 ./report 밖에 있습니다.
   # report/tc_template 은 통합 결과서 템플릿이므로 포함합니다.
   tar -C "$REPO" \
     --exclude=./.git \

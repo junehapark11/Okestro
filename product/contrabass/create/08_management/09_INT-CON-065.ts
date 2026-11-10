@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
-import { step } from '../../../../common/log/contrabass-run-log';
+import { step } from '../../../../common/logging/contrabass-run-log';
 import { waitForContrabassListReady } from '../../ui/screen';
 
 const ENGINE_MENU = 'CONTRABASS 엔진';

@@ -14,7 +14,7 @@ import {
 
 import {
   writeSavedArtifact,
-} from '../../../common/log/log';
+} from '../../../common/logging/test-log';
 
 import {
   reportArtifactPath,

@@ -19,19 +19,19 @@ import {
 import {
   resetScenarioSteps,
   saveScenarioStepsXlsx,
-} from '../../common/report/scenario-steps';
+} from '../../common/reporting/scenario-steps';
 import {
   bindRunSession,
   contrabassRunLogSuite,
   testEnd,
   testStart,
   type RunStatus,
-} from '../../common/log/contrabass-run-log';
+} from '../../common/logging/contrabass-run-log';
 import {
   acquireContrabassSuiteLog,
   contrabassLogContextFromTestFile,
   releaseContrabassSuiteLog,
-} from '../../common/log/log';
+} from '../../common/logging/test-log';
 import {
   flushScenarioVideos,
   queueSharedScenarioVideo,

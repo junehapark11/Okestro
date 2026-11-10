@@ -1,6 +1,6 @@
 import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep, clickMenuItem } from '../../../../common/utils/actions';
 import { TEST_ENV } from '../../support/env';
 import { ALL_PROJECTS, switchContrabassProject } from '../../support/project';

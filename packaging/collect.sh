@@ -109,7 +109,7 @@ export PATH="$WORK/node/bin:$PATH"
 "$NODE" -p "process.version + ' ' + process.arch" || die "이 OS에서 Node.js 가 실행되지 않습니다."
 
 log "애플리케이션 복사"
-# ./report/run·result 만 제외합니다. ./report 로만 제외하면 common/report 소스까지 빠집니다.
+# ./report/run·result 만 제외합니다. common/reporting 소스는 ./report 밖에 있습니다.
 tar -C "$REPO" \
   --exclude=./.git \
   --exclude=./node_modules \

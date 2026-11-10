@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { TEST_ENV } from '../../support/env';
 import {
   createNovaInstance,

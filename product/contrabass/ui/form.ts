@@ -4,7 +4,7 @@ import {
   type Page,
   type Response,
 } from '@playwright/test';
-import { debugApi } from '../../../common/log/contrabass-run-log';
+import { debugApi } from '../../../common/logging/contrabass-run-log';
 import { withContrabassAuthRetry } from '../support/session-retry';
 import { assertContrabassResponse } from './screen';
 

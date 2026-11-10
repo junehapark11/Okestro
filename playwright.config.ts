@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { defineConfig } from '@playwright/test';
 
 import { normalizePortalBaseUrl } from './common/env/env-config.mjs';
-import { ensureRunStamp } from './common/report/paths';
+import { ensureRunStamp } from './common/reporting/paths';
 
 const portalBaseUrl = normalizePortalBaseUrl(process.env.BASE_URL ?? '');
 if (portalBaseUrl) {
@@ -66,12 +66,12 @@ export default defineConfig({
    */
   outputDir: `./.playwright/test-results/${runId}`,
   globalSetup: require.resolve('./common/login/global-setup'),
-  globalTeardown: require.resolve('./common/report/merge-contrabass-module'),
+  globalTeardown: require.resolve('./common/reporting/merge-contrabass-module'),
 
   reporter: [
     ['list'],
-    ['./common/log/failure-summary-reporter.ts'],
-    ['./common/log/contrabass-run-log.ts'],
+    ['./common/logging/failure-summary-reporter.ts'],
+    ['./common/logging/contrabass-run-log.ts'],
   ],
 
   use: {

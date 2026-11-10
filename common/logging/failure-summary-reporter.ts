@@ -12,7 +12,7 @@ import {
   isReportableTcStep,
   parseStepTitle,
   plannedStepsFromSpec,
-} from '../report/scenario-steps';
+} from '../reporting/scenario-steps';
 import { mergeFailureReportLines } from '../utils/delete-failure-report';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
 
@@ -523,7 +523,7 @@ function isS09Spec(
 ) {
   return file
     .replaceAll('\\', '/')
-    .includes('/S09.');
+    .includes('/viola/s9/');
 }
 
 function hasTcIdAndName(

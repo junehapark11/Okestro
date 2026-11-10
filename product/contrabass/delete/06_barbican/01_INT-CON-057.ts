@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { deleteListResource, type DeleteResourceOptions } from '../../support/delete';

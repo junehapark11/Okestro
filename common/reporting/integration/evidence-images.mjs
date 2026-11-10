@@ -27,7 +27,7 @@ import {
 // 마지막 결과 캡처 (…-success.png, …-delete-success.png, …-failure.png)
 const FINAL_SHOT = /[-_](success|failure|fail)$/i;
 
-function isFinalShot(fileName) {
+export function isFinalShot(fileName) {
   return FINAL_SHOT.test(basename(fileName).replace(IMAGE_EXT, ''));
 }
 
@@ -35,7 +35,7 @@ function isFinalShot(fileName) {
  * 한 TC 이미지 순서: run(수행 시각) 순 → 같은 run 안에서는 파일 수정 시각(촬영 순서) 순,
  * 최종 결과 캡처(-success / -failure)는 맨 뒤. 같으면 파일명 순.
  */
-function compareEvidenceImages(a, b) {
+export function compareEvidenceImages(a, b) {
   if (a.stamp !== b.stamp) {
     return a.stamp < b.stamp ? -1 : 1;
   }
@@ -168,7 +168,7 @@ function listImagesInDir(dir, stamp) {
 }
 
 /** 순수 함수: 이미지 목록 → { byTc: Map<tc, image[]>, unmatched: image[] } */
-function groupImagesByTc(images) {
+export function groupImagesByTc(images) {
   const byTc = new Map();
   const unmatched = [];
   const seen = new Set();

@@ -12,8 +12,8 @@ import {
 } from 'node:path';
 
 import { currentTcId } from './current-tc';
-import { scenarioReportDir } from '../report/paths';
-import { writeSavedArtifact } from '../log/log';
+import { scenarioReportDir } from '../reporting/paths';
+import { writeSavedArtifact } from '../logging/test-log';
 
 interface ScreenshotOptions {
   mask?: Locator[];
@@ -41,7 +41,7 @@ export function reportArtifactPath(
 
 /*
  * 증적 파일명은 TC ID로 시작해야 통합 결과서가 TC와 이미지를 이어 붙일 수 있습니다.
- * (report/integration/evidence-images.mjs 의 TC_IN_NAME 규칙과 같은 모양)
+ * (reporting/integration/evidence-images.mjs 의 TC_IN_NAME 규칙과 같은 모양)
  * 호출부가 이미 TC ID로 시작하는 이름을 넘겼으면 그대로 씁니다.
  */
 const TC_ID_PREFIX = /^(INT[-_][A-Z0-9]+[-_]\d+)(?=[-_.]|$)/i;

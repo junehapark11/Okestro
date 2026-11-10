@@ -6,7 +6,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { selectedImageName, TEST_ENV } from '../../support/env';
 import {
   assertContrabassResponse,

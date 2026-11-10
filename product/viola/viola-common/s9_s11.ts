@@ -19,7 +19,7 @@ import {
 
 import { UI_TIMEOUT } from '../../../common/utils/actions';
 
-import { writeScenarioLogLine } from '../../../common/log/log';
+import { writeScenarioLogLine } from '../../../common/logging/test-log';
 
 import {
   listStorageClasses,

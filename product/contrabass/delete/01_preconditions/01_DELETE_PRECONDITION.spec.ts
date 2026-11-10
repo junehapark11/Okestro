@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 
 import { test } from '../../fixtures';
 import { runStep } from '../../../../common/utils/actions';
-import { deletedResource, detail, step } from '../../../../common/log/contrabass-run-log';
+import { deletedResource, detail, step } from '../../../../common/logging/contrabass-run-log';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, removeIdsEnv, IDS_KEYS } from '../../support/env';
 import {

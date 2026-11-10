@@ -4,7 +4,7 @@ import {
   detail,
   resource as logResource,
   step,
-} from '../../../../common/log/contrabass-run-log';
+} from '../../../../common/logging/contrabass-run-log';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import { deleteFailuresError, type DeleteFailure } from '../../support/delete-failure';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv } from '../../support/env';

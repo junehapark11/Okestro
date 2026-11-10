@@ -1,7 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
   cinderInstancePrerequisites,

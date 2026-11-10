@@ -8,12 +8,12 @@ import {
 
 import {
   isViolaResourceDeleteTest,
-} from '../report/paths';
+} from '../reporting/paths';
 import {
   parseStepTitle,
   recordScenarioStep,
   saveScenarioStepsXlsx,
-} from '../report/scenario-steps';
+} from '../reporting/scenario-steps';
 import {
   normalizeDeleteFailureReport,
 } from './delete-failure-report';

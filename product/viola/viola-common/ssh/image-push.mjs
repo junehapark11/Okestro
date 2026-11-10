@@ -31,7 +31,7 @@ import {
 import {
   formatLogTimestamp,
   stripAnsi,
-} from '../../../../common/log/scenario-log.mjs';
+} from '../../../../common/logging/scenario-log.mjs';
 import {
   color,
   LINE_WIDTH,

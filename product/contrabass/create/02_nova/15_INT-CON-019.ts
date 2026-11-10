@@ -5,7 +5,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import { detail, step } from '../../../../common/log/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, requireIdsEnv, TEST_ENV } from '../../support/env';
 import { findInstanceRow } from '../../support/nova-instance';

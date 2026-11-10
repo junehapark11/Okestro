@@ -6,7 +6,7 @@ import {
 } from '@playwright/test';
 
 import { captureStep } from '../../../../common/utils/actions';
-import { detail, resource, step } from '../../../../common/log/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
 import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { openRowAction } from '../../ui/table';

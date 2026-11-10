@@ -3,7 +3,7 @@ import {
   resource,
   step,
   type ResourceAction,
-} from '../../../common/log/contrabass-run-log';
+} from '../../../common/logging/contrabass-run-log';
 import { deleteFailuresError, type DeleteFailure } from './delete-failure';
 import { generateResourceName, getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, selectedImageName, TEST_ENV } from './env';
 const CINDER_RESOURCE_NAME_MAX_LENGTH = 30;

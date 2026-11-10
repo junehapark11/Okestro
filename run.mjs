@@ -22,7 +22,7 @@ import {
   MAIN_MENU as REPORT_MAIN_MENU,
   runAttachEvidenceWizard,
   runIntegrationReportWizard,
-} from './common/report/integration/wizard.mjs';
+} from './common/reporting/integration/wizard.mjs';
 import {
   BACK,
   QUIT,
@@ -48,10 +48,10 @@ import {
   init_log,
   resolveContrabassLogContext,
   writeRunPreamble,
-} from './common/log/scenario-log.mjs';
+} from './common/logging/scenario-log.mjs';
 import {
   runStampFromMs,
-} from './common/report/run-stamp.mjs';
+} from './common/reporting/run-stamp.mjs';
 import {
   contrabassRunnerOptions,
   contrabassSpecLabel,
