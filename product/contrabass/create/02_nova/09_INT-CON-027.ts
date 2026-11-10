@@ -23,6 +23,7 @@ import {
 import { createNovaInstance } from '../../support/nova-instance';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { countEnabledUpComputeHosts } from './nova-ui';
+import { isContrabassAuthError } from '../../support/session-retry';
 
 const POLICY = /Anti-?A[f]*inity|안티[\s-]*어피니티/i;
 
@@ -64,6 +65,29 @@ async function createPlacementGroupInstance(
     skipIdsSave: true,
     skipStatusWait: true,
   });
+}
+
+/** 세션 만료로 다시 로그인되면서 생성 화면이 사라진 경우인지 본다(023과 같은 기준). */
+function isSessionInterruption(error: unknown): boolean {
+  if (isContrabassAuthError(error)) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /확인 버튼|생성 버튼|name: '확인'|name: '생성'|화면에 없습니다|TOKEN_EXPIRED|토큰이 만료/.test(message);
+}
+
+/**
+ * 배치 그룹 인스턴스를 만든다. 실행 20분 이후 생성 요청 중 세션이 만료되면 공용 재시도가 다시 로그인한 뒤
+ * 사라진 생성 화면에서 버튼을 찾다 실패하는데(2026-11-10), 그때 인스턴스가 이미 목록에 있으면 생성된 것으로 보고 계속한다.
+ */
+async function createPlacementGroupInstanceSafely(page: Page, name: string, groupName: string): Promise<void> {
+  try {
+    await createPlacementGroupInstance(page, name, groupName);
+  } catch (error) {
+    if (!isSessionInterruption(error)) throw error;
+    await openContrabassMenuList(page, CONTRABASS_MENU.instance);
+    const row = await findTableRow(page, name).catch(() => undefined);
+    if (!row) throw error;
+    console.log(` >> ${name} 생성 중 세션이 끊겼지만 인스턴스가 이미 생성돼 있어 계속 진행합니다.`);
+  }
 }
 
 async function verifyBatchMemberHosts(
@@ -160,12 +184,12 @@ export async function createAntiAffinityServerGroup(
   const activeNames = await step(5, 6, '배치 그룹 인스턴스 생성', async () => {
     const createdNames: string[] = [];
     for (const name of names) {
-      await createPlacementGroupInstance(page, name, groupName);
+      await createPlacementGroupInstanceSafely(page, name, groupName);
       createdNames.push(name);
       saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
       resource('CREATED', 'instance', name);
     }
-    await createPlacementGroupInstance(page, overflowName, groupName);
+    await createPlacementGroupInstanceSafely(page, overflowName, groupName);
     createdNames.push(overflowName);
     saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
     resource('CREATED', 'instance', overflowName);

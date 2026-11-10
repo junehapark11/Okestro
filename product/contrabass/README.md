@@ -87,7 +87,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/cinder-data.ts`: 사전조건 조회, 설정 검증, 고유 자원명 생성·기록, 덮어쓰기 방지 및 삭제 의존성 처리를 제공합니다.
 - `delete/03_cinder/01_DELETE_CINDER.ts`: 위 자원 기록 처리와 기존 `deleteListResource`를 조합하여 한 시나리오에서 삭제합니다.
 - `support/env.ts`: `IDS_KEYS`의 `CINDER_*` 키로 이관한 테스트 자원을 관리합니다.
-- `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨).
+- `utils.ts` `installCloudViewDismissHandler`: fixture가 등록하며, 클릭·입력·확인 직전에 Cloud View 패널이 화면을 가리면 닫습니다(자동 팝업 설정은 브라우저 localStorage `cloudview_alert_auto_popup`에 저장됨). 닫을 때는 패널 닫기(X)를 누르고 2초 안에 닫히면 끝내며, 안 닫힐 때만 상단 Cloud View 버튼을 누릅니다(애니메이션 중 다시 열림 방지).
 - `ui/screen.ts` `withCloudViewHandlerSuspended`: 넘긴 동작이 도는 동안만 위 자동 닫기를 끄고, 끝나면(실패해도) 다시 켭니다. Cloud View 패널 자체를 확인하는 TC용(INT-CON-062).
 - `utils.ts` `optionalRow`: 목록에서 이름으로 행을 찾고, 없으면 실패 대신 `undefined`를 반환합니다.
 - `utils.ts` `createNovaInstance`의 `hostName`·`availabilityZone` 옵션: 가용성 존을 고른 뒤 지정한 호스트에 인스턴스를 생성합니다.
@@ -95,6 +95,8 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `support/instance-status-api.ts`의 `waitForInstancesMigratedByApi`는 인스턴스 ID로 목록 API를 조회합니다. `028`은 출발 호스트에서 이동한 VM, `047`은 지정 목적지에 도착한 전체 VM의 ACTIVE·RUNNING을 확인합니다. 중간 오류는 기록하고 계속 대기하며, 시간 초과 시 마지막 상태를 남깁니다.
 - `create/05_octavia/octavia-ui.ts` `waitLoadBalancerReady`: 로드밸런서 프로비저닝 상태가 ACTIVE(PENDING 없음)가 될 때까지 기다립니다. `openOctaviaWebConsole`: 공통 `openInstanceWebConsole`로 Octavia 백엔드 VM의 콘솔을 열고, 로그인 후 `main.sh` 메뉴를 입력합니다. `addInstanceNetwork`: 세그먼트 설정 창이 닫히거나 완료되지 않으면 최대 3번 다시 시도하고 로그를 남깁니다.
 - `create/04_swift/01_INT-CON-043.ts` `waitForRestoredVolumeAvailable`: 백업 복원 볼륨이 RESTORING 없이 AVAILABLE이 될 때까지 볼륨 목록 행으로 기다립니다(최대 15분, 상태 바뀔 때 로그). 복원 직후 잠깐 available로 보이는 문제 대응, INT-CON-044도 사용.
+- `create/02_nova/14_INT-CON-047.ts` `hostAvailabilityZone`: 관리 > 호스트 > 컴퓨트 표에서 출발 호스트의 가용성 존을 읽어 호스트 지정 생성에 넘깁니다(환경마다 nova·internal 등 존 이름이 달라 고정값 미사용).
+- `create/02_nova/09_INT-CON-027.ts` `createPlacementGroupInstanceSafely`: 배치 그룹 VM 생성 중 세션 만료로 생성 화면이 사라져 실패해도, 인스턴스가 목록에 이미 있으면 생성된 것으로 보고 계속 진행합니다.
 - `support/cinder.ts` `configureQosMetadata`: QoS Specs 관리 창이 입력 중 사라지면 다시 열어 최대 3번 입력하고 로그를 남깁니다. 확인 후 저장 요청(`volume-type-qos-meta`) 응답까지 기다린 뒤 목록을 엽니다(INT-CON-041).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.
 - `launcher/api-config.mjs` `withContrabassProject`: 로그인 후 `PROVIDER_NAME`·`PROJECT_NAME` 기준으로 API 조회를 실행합니다.

@@ -50,6 +50,7 @@ async function createMigrationInstance(
   names: string[],
   index: number,
   hostName?: string,
+  availabilityZone?: string,
 ): Promise<string> {
   const name = generateResourceName(`vm-mig${index}`);
   await createNovaInstance(page, {
@@ -60,6 +61,7 @@ async function createMigrationInstance(
     flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
     networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     hostName,
+    availabilityZone,
     skipIdsSave: true,
     skipStatusWait: true,
   });
@@ -69,6 +71,29 @@ async function createMigrationInstance(
   resource('CREATED', 'instance', name);
   console.log(` >> 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
   return name;
+}
+
+/**
+ * 관리 > 호스트 > 컴퓨트 표에서 호스트의 가용성 존을 읽는다.
+ * 호스트 지정 생성은 가용성 존을 먼저 골라야 하는데, 환경마다 존 이름이 달라(nova, internal 등) 고정값을 쓰지 않는다.
+ */
+async function hostAvailabilityZone(page: Page, hostName: string): Promise<string> {
+  await openComputeHostList(page);
+  const row = await findTableRow(page, hostName);
+  const table = page.locator('table').filter({ has: row }).first();
+  const headers = (await table.locator('thead th').allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim());
+  const headerIndex = headers.findIndex(header => /^가용성\s*존|^Availability\s*Zone/i.test(header));
+  if (headerIndex < 0) {
+    throw new Error(` >> 컴퓨트 호스트 표에서 가용성 존 열을 찾지 못했습니다: ${headers.join(' | ')}`);
+  }
+  const cells = (await row.locator('td').allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim());
+  // 행에 선택 칸 등이 더 있으면 제목과 칸 수가 달라 뒤쪽 기준으로 맞춘다.
+  const zone = cells[headerIndex + Math.max(0, cells.length - headers.length)] ?? '';
+  if (!zone || zone === '-') {
+    throw new Error(` >> 호스트 ${hostName}의 가용성 존을 읽지 못했습니다.`);
+  }
+  console.log(` >> 출발 호스트 ${hostName} 가용성 존: ${zone}`);
+  return zone;
 }
 
 async function instanceHost(page: Page, name: string): Promise<string> {
@@ -118,14 +143,16 @@ async function createMigrationInstances(
   const targetHost = configuredTargetHost();
   const pinnedSource = targetHost ? await chooseSourceHostExcluding(page, targetHost) : undefined;
 
-  const first = await createMigrationInstance(page, names, 1, pinnedSource);
+  const pinnedZone = pinnedSource ? await hostAvailabilityZone(page, pinnedSource) : undefined;
+  const first = await createMigrationInstance(page, names, 1, pinnedSource, pinnedZone);
   let sourceHost = pinnedSource;
   if (!sourceHost) {
     await waitForInstancesReadyByApi(page, [first], TEST_ENV.projectName);
     sourceHost = await instanceHost(page, first);
   }
+  const sourceZone = pinnedZone ?? await hostAvailabilityZone(page, sourceHost);
   for (let index = 2; index <= MIGRATION_INSTANCE_COUNT; index += 1) {
-    await createMigrationInstance(page, names, index, sourceHost);
+    await createMigrationInstance(page, names, index, sourceHost, sourceZone);
   }
 
   await waitForInstancesReadyByApi(page, names, TEST_ENV.projectName);

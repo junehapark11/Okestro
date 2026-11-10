@@ -197,6 +197,9 @@ async function dismissCloudView(page: Page): Promise<void> {
   const closeButton = cloudViewCloseButton(panel);
   if (await closeButton.isVisible().catch(() => false)) {
     await domClick(closeButton);
+    // 닫히는 애니메이션 중에 상단 버튼을 누르면 패널이 다시 열려 8초씩 기다리게 된다(2026-11-10 영상 확인).
+    // 닫기 버튼 결과를 먼저 기다리고, 그래도 열려 있을 때만 상단 버튼으로 닫는다.
+    if (await waitForCloudViewPanelClosed(page, 2_000).then(() => true, () => false)) return;
   }
   if (await isCloudViewPanelOpen(page)) {
     await toggleCloudViewFromHeader(page);
