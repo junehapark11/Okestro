@@ -432,7 +432,29 @@ function isPreconditionsDeleteProcess(): boolean {
   return /delete[/\\]01_preconditions/.test(process.argv.join(' '));
 }
 
+/*
+ * 런처 삭제 회차 선택(launcher/ids-sections.mjs).
+ * PW_IDS_SECTION: 고른 회차 제목("2026-11-10 16:28:18 #1"), PW_IDS_SECTION_KEYS: 그 모듈이 지우는 키(쉼표 구분).
+ * 이 키들은 고른 회차에서만 읽고 지운다. 나머지 키(사전조건 값 등)는 지금처럼 최신 회차에서 읽는다.
+ */
+const LAUNCHER_SECTION_TITLE = process.env.PW_IDS_SECTION?.trim()
+  ? `${SECTION_TITLE_PREFIX}${process.env.PW_IDS_SECTION.trim()}`
+  : undefined;
+const LAUNCHER_SECTION_KEYS = new Set(
+  (process.env.PW_IDS_SECTION_KEYS ?? '').split(',').map(key => key.trim()).filter(Boolean),
+);
+
+function isLauncherSectionKey(envKey: string): boolean {
+  return LAUNCHER_SECTION_TITLE !== undefined && LAUNCHER_SECTION_KEYS.has(envKey);
+}
+
+function findLauncherSectionIndex(sections: IdsSection[]): number {
+  return sections.findIndex(section => sectionFingerprint(section) === LAUNCHER_SECTION_TITLE);
+}
+
 function ensurePinnedLatestSection(parts: IdsFileParts): void {
+  // 런처가 회차를 골라 넘긴 실행은 런처 선택을 따른다.
+  if (LAUNCHER_SECTION_TITLE !== undefined) return;
   if (!isPreconditionsDeleteProcess() || pinnedSectionGone || pinnedSectionFingerprint !== undefined) {
     return;
   }
@@ -510,7 +532,9 @@ export function removeIdsEnv(key: string): void {
   if (sections.length === 0) return;
 
   let targetIndex = -1;
-  if (pinnedSectionFingerprint !== undefined) {
+  if (isLauncherSectionKey(envKey)) {
+    targetIndex = findLauncherSectionIndex(sections);
+  } else if (pinnedSectionFingerprint !== undefined) {
     if (pinnedSectionGone) return;
     targetIndex = findPinnedSectionIndex(sections);
     if (targetIndex < 0) {
@@ -587,6 +611,18 @@ export function saveIdsEnv(key: string, value: string): void {
   const parts = readIdsFileParts();
   const sections = listedSections(parts);
 
+  // 회차를 골라 삭제하는 중 일부만 지워 남은 이름을 다시 쓸 때는 새 회차가 아니라 고른 회차를 고친다.
+  if (isLauncherSectionKey(envKey)) {
+    const launcherIndex = findLauncherSectionIndex(sections);
+    if (launcherIndex >= 0) {
+      const data = sectionExportMap(sections[launcherIndex]);
+      data[envKey] = String(value);
+      replaceListedSection(parts, launcherIndex, rewriteSectionExports(sections[launcherIndex], data));
+      writeIdsFileParts(parts);
+      return;
+    }
+  }
+
   if (activeWriteSectionFingerprint === undefined) {
     // 이 프로세스의 첫 저장 → 새 회차 섹션을 append (unified incremental header 와 동일 역할)
     const section = createMarkedSection({ [envKey]: String(value) });
@@ -633,6 +669,12 @@ export function getIdsEnv(key: string): string | undefined {
   ensurePinnedLatestSection(parts);
   const sections = listedSections(parts);
   if (sections.length === 0) return undefined;
+
+  if (isLauncherSectionKey(envKey)) {
+    // 고른 회차에 없는 키는 다른 회차 값을 읽지 않는다(엉뚱한 회차 자원을 지우지 않게).
+    const index = findLauncherSectionIndex(sections);
+    return index < 0 ? undefined : sectionExportMap(sections[index])[envKey];
+  }
 
   if (pinnedSectionFingerprint !== undefined) {
     if (pinnedSectionGone) return undefined;

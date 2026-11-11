@@ -315,7 +315,8 @@ function idsFilePath(rootDir) {
 /** 삭제한 이름을 ids.env에서 뺀다. 쉼표로 묶인 값은 지운 이름만 빼고, 남는 값이 없으면 줄을 지운다. */
 function removeDeletedNames(rootDir, names) {
   const path = idsFilePath(rootDir);
-  if (names.length === 0 || !existsSync(path)) return 0;
+  // 지운 이름이 없어도 이름 없는 회차 찌꺼기는 정리한다.
+  if (!existsSync(path)) return 0;
 
   const deleted = new Set(names);
   let removed = 0;
@@ -331,8 +332,46 @@ function removeDeletedNames(rootDir, names) {
     const value = kept.join(',');
     return [`export ${key}=${/[\s,]/.test(value) ? `'${value}'` : value}`];
   });
-  writeFileSync(path, lines.join('\n'));
-  return removed;
+  const cleaned = dropNamelessSections(lines);
+  writeFileSync(path, cleaned.lines.join('\n'));
+  return removed + cleaned.removed;
+}
+
+/** 자원 이름이 아닌 부가 값(서브넷 CIDR, IP, VIP, 생성 여부 표시). 이것만 남은 회차는 정리한다. */
+const VALUE_ONLY_KEY = /_(CIDR|IP|VIP|CREATED)$/;
+const SECTION_SEPARATOR = /^#\s*-{20,}\s*$/;
+
+/**
+ * 회차 구역(구분선으로 시작) 중 자원 이름 키가 하나도 없는 구역을 통째로 지운다.
+ * 이름만 지우면 SUBNET_CIDR 같은 부가 값과 회차 제목이 찌꺼기로 남아 삭제 회차 목록에 계속 보였다(2026-11-11).
+ * 파일 맨 위 공통 값(회차 표시 없음)은 건드리지 않는다.
+ */
+function dropNamelessSections(lines) {
+  const kept = [];
+  let removed = 0;
+  let index = 0;
+  while (index < lines.length) {
+    if (!SECTION_SEPARATOR.test(lines[index])) {
+      kept.push(lines[index]);
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (end < lines.length && !SECTION_SEPARATOR.test(lines[end])) end += 1;
+    const section = lines.slice(index, end);
+    const keys = section
+      .map(line => line.match(/^export ([A-Za-z0-9_]+)=/)?.[1])
+      .filter(Boolean);
+    if (keys.every(key => VALUE_ONLY_KEY.test(key))) {
+      removed += keys.length;
+    } else {
+      kept.push(...section);
+    }
+    index = end;
+  }
+  // 구역을 지우며 생긴 연속 빈 줄을 하나로 줄인다.
+  const compact = kept.filter((line, position) => !(line === '' && kept[position - 1] === ''));
+  return { lines: compact, removed };
 }
 
 async function listAll(client, provider, project, path, scope) {

@@ -43,6 +43,10 @@ import {
   promptContrabassResourceCleanup,
 } from './resource-cleanup.mjs';
 import {
+  askDeleteSections,
+  sectionRunValues,
+} from './ids-sections.mjs';
+import {
   configureNovaMigration,
   consumeOneTimeNovaMigration,
   effectiveNovaMigrationValues,
@@ -88,6 +92,10 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
     );
     await input.question('[Enter] 계속 진행');
     return BACK;
+  }
+  // 고를 시나리오가 하나뿐이면(삭제 모듈 대부분) 선택 화면 없이 바로 그 시나리오로 진행한다.
+  if (specs.length === 1) {
+    return relative(rootDir, specs[0]).replaceAll('\\', '/');
   }
 
   const labels = specs.map(contrabassSpecLabel);
@@ -690,6 +698,14 @@ export async function selectContrabassRequest({
             .map(name => `${targetRoot}/${name}`)
           : [`${targetRoot}/${scenario}`];
 
+    // 모듈 삭제(전체 삭제 제외)는 ids.env 회차 하나를 골라 그 회차 자원만 지운다(launcher/ids-sections.mjs).
+    let deleteSection;
+    if (flow.directory === 'delete' && scenario !== '전체') {
+      const sectionAnswer = await askDeleteSections(input, showTitle, rootDir, scenario, contrabassModuleLabel(scenario));
+      if (sectionAnswer === BACK) continue;
+      deleteSection = sectionAnswer;
+    }
+
     // 마이그레이션 설정(028·047)은 02_nova > 마이그레이션 관련 설정에서 .env에 저장한 값을 쓴다.
     const migration = novaMigrationSummary(effectiveNovaMigrationValues(env.values));
     // "이번 실행에만 사용"으로 고른 값은 028·047이 들어간 이번 실행에 넘기고, 실행이 끝나면 비운다(completeContrabassRequest).
@@ -754,6 +770,9 @@ export async function selectContrabassRequest({
       includesMasakari(targets)
         ? `INT-CON-054 HA 설정: ${masakariValues.PW_MASAKARI_SEGMENT || MASAKARI_FIRST_SEGMENT_LABEL} (화면 캡처만 진행)`
         : '',
+      deleteSection
+        ? `삭제 회차: ${deleteSection.title} (이 회차에 기록된 자원만 지웁니다)`
+        : '',
     ].filter(Boolean);
 
     return {
@@ -768,6 +787,7 @@ export async function selectContrabassRequest({
         ...hostGroupValues,
         ...disableHostValues,
         ...masakariValues,
+        ...(deleteSection ? sectionRunValues(deleteSection) : {}),
       },
       ...(notices.length > 0 ? { notice: notices.join('\n') } : {}),
       successMessage: '시나리오 수행 성공',
