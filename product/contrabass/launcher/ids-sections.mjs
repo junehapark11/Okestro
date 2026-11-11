@@ -108,10 +108,6 @@ export function moduleDeleteKeys(rootDir, module) {
   return [...keys].sort();
 }
 
-function shortValue(value) {
-  return value.length > 60 ? `${value.slice(0, 57)}...` : value;
-}
-
 /**
  * 모듈 삭제 전에 지울 회차 하나를 고른다(한 번 실행에 한 회차. 여러 회차는 삭제를 반복 실행).
  * 반환: { title, keys } / BACK / undefined (지울 기록 없음 → 기존 방식대로 실행)
@@ -138,7 +134,7 @@ export async function askDeleteSections(input, showTitle, rootDir, module, modul
   while (true) {
     showTitle();
     stdout.write(`\n▶ ${moduleLabel} 삭제 회차 선택 (최신순)\n\n`);
-    // 목록에는 회차와 개수만 보여 주고, 번호를 고르면 그 회차의 ids 값을 펼쳐 확인한 뒤 삭제한다.
+    // 목록에는 회차와 ids 개수만 보여 주고, 번호를 고르면 바로 그 회차를 삭제한다.
     sections.forEach((section, index) => {
       stdout.write(`  ${String(index + 1).padStart(2)}) ${color.cyan}${section.title}${color.reset}`
         + `${color.dim}  (ids ${section.owned.length}개)${color.reset}\n`);
@@ -157,23 +153,8 @@ export async function askDeleteSections(input, showTitle, rootDir, module, modul
       message = `1~${sections.length} 사이의 번호 하나를 입력해 주세요.`;
       continue;
     }
-    const section = sections[number - 1];
-    const confirmed = await confirmSection(input, showTitle, moduleLabel, section);
-    if (confirmed) return { title: section.title, keys };
+    return { title: sections[number - 1].title, keys };
   }
-}
-
-/** 고른 회차의 ids 값을 펼쳐 보여 주고 삭제 여부를 묻는다. */
-async function confirmSection(input, showTitle, moduleLabel, section) {
-  showTitle();
-  stdout.write(`\n▶ ${moduleLabel} 삭제 회차 확인: ${color.cyan}${section.title}${color.reset}\n\n`);
-  const width = Math.max(...section.owned.map(([key]) => key.replace(/^PW_/, '').length));
-  for (const [key, value] of section.owned) {
-    stdout.write(`    ${key.replace(/^PW_/, '').padEnd(width)} = ${shortValue(value)}\n`);
-  }
-  stdout.write(`\n${color.dim}    이 회차에 기록된 위 자원만 지웁니다.${color.reset}\n`);
-  const answer = (await input.question('\ny: 이 회차 삭제 / Enter·b: 목록으로 ')).trim().toLowerCase();
-  return answer === 'y';
 }
 
 /** 고른 회차를 삭제 실행 값으로 넘긴다(support/env.ts가 읽음). */

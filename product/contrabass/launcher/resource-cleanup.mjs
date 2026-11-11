@@ -32,8 +32,6 @@ const WAIT_AFTER_REQUEST_MS = 5 * 60_000;
 const WAIT_AFTER_ERROR_MS = 20_000;
 const RETRY_DELAY_MS = 15_000;
 const MAX_ATTEMPTS = 3;
-const MIN_PREFIX_LENGTH = 3;
-const CONFIRM_WORD = 'delete';
 const DIRECT_EXCLUSION = '직접 제외';
 const VOLUME_DEPENDENT_LABELS = ['볼륨 백업 스케줄', '볼륨 백업', '볼륨 스냅샷'];
 
@@ -713,9 +711,10 @@ async function cleanupByPrefix(input, showTitle, title, env, rootDir, prefix) {
         return undefined;
       }
       stdout.write(`\n${color.red}위 ${total}개를 삭제합니다. 되돌릴 수 없습니다.${color.reset}\n`);
-      const confirm = (await input.question(`진행하려면 ${CONFIRM_WORD}를 입력하세요 (b: 뒤로): `)).trim();
+      // Enter로 바로 삭제한다(사용자 요청). b는 뒤로, 그 밖의 입력은 취소.
+      const confirm = (await input.question('Enter: 삭제 진행 / b: 뒤로 / 그 밖의 입력: 취소 ')).trim();
       if (confirm.toLowerCase() === 'b') continue;
-      if (confirm !== CONFIRM_WORD) {
+      if (confirm) {
         stdout.write('\n취소했습니다. 아무것도 지우지 않았습니다.\n');
         return undefined;
       }
@@ -725,7 +724,7 @@ async function cleanupByPrefix(input, showTitle, title, env, rootDir, prefix) {
   });
 }
 
-/** 런처 메뉴 [c]. 후보를 보여 주고 사용자가 delete를 입력했을 때만 지운다. */
+/** 런처 메뉴 [c]. 후보를 보여 주고 사용자가 Enter를 누르면 삭제한다. */
 export async function promptContrabassResourceCleanup(input, showTitle, env, rootDir, title) {
   let defaultPrefix = env.values.RESOURCE_PREFIX?.trim() ?? '';
   let message = '';
@@ -741,8 +740,9 @@ export async function promptContrabassResourceCleanup(input, showTitle, env, roo
     const answer = (await input.question(`이름 시작 값 [${defaultPrefix}] (b: 뒤로): `)).trim();
     if (answer.toLowerCase() === 'b') return;
     const prefix = answer || defaultPrefix;
-    if (prefix.length < MIN_PREFIX_LENGTH) {
-      message = `❌ 다른 자원을 지울 수 있어 ${MIN_PREFIX_LENGTH}글자 이상 입력해야 합니다.`;
+    // 글자 수 제한은 없다. 빈 값은 프로젝트의 모든 자원이 후보가 되므로 막는다.
+    if (!prefix) {
+      message = '❌ 이름 시작 값을 입력해 주세요.';
       continue;
     }
 

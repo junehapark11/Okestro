@@ -364,7 +364,7 @@ function rewriteSectionExports(section: IdsSection, data: Record<string, string>
   return { lines: body, flat: false };
 }
 
-function createMarkedSection(data: Record<string, string>, date = new Date()): IdsSection {
+function createMarkedSection(data: Record<string, string>, date = new Date(), title?: string): IdsSection {
   sectionSequence += 1;
   const exportLines = Object.entries(data)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -373,10 +373,22 @@ function createMarkedSection(data: Record<string, string>, date = new Date()): I
     flat: false,
     lines: [
       SECTION_SEPARATOR,
-      `${SECTION_TITLE_PREFIX}${formatSectionTimestamp(date)} #${sectionSequence}`,
+      title ?? `${SECTION_TITLE_PREFIX}${formatSectionTimestamp(date)} #${sectionSequence}`,
       ...exportLines,
     ],
   };
+}
+
+/**
+ * 실행(RUN_STAMP) 기준 회차 제목. 런처는 실행마다 RUN_STAMP(YYMMDDHHMMSS)를 넘기고 워커가 재시작돼도 같은 값이다.
+ * 없으면(npx 직접 실행 등) undefined → 기존처럼 프로세스 기준 제목을 쓴다.
+ */
+function runSectionTitle(): string | undefined {
+  const stamp = process.env.RUN_STAMP?.trim();
+  const match = stamp?.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?$/);
+  if (!match) return undefined;
+  const [, yy, mm, dd, hh, mi, ss = '00'] = match;
+  return `${SECTION_TITLE_PREFIX}20${yy}-${mm}-${dd} ${hh}:${mi}:${ss} #1`;
 }
 
 function serializeIdsFile(parts: IdsFileParts): string {
@@ -624,8 +636,16 @@ export function saveIdsEnv(key: string, value: string): void {
   }
 
   if (activeWriteSectionFingerprint === undefined) {
+    // 같은 실행(RUN_STAMP)의 회차가 이미 있으면 이어서 쓴다.
+    // 실패하면 Playwright가 워커 프로세스를 새로 띄워, 프로세스 기준이면 한 실행이 회차 여러 개로 쪼개졌다(2026-11-11).
+    const runTitle = runSectionTitle();
+    if (runTitle && sections.some(section => sectionFingerprint(section) === runTitle)) {
+      activeWriteSectionFingerprint = runTitle;
+      saveIdsEnv(key, value);
+      return;
+    }
     // 이 프로세스의 첫 저장 → 새 회차 섹션을 append (unified incremental header 와 동일 역할)
-    const section = createMarkedSection({ [envKey]: String(value) });
+    const section = createMarkedSection({ [envKey]: String(value) }, new Date(), runTitle);
     const onlyEmptyFlat = parts.sections.length === 1
       && parts.sections[0].flat
       && !sectionHasExports(parts.sections[0])
