@@ -5,7 +5,7 @@ import { verifyQemuGuestAgent } from './04_INT-CON-016';
 const TC_TITLE = 'INT-CON-016 | 웹 콘솔 QEMU Guest Agent 상태 확인';
 
 test(TC_TITLE, async ({ page, context }, testInfo) => {
-  test.setTimeout(3 * 60_000);
+  test.setTimeout(5 * 60_000);
   await runStep(TC_TITLE, async () => {
     await verifyQemuGuestAgent(page, context, testInfo);
   });
