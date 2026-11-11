@@ -99,7 +99,7 @@ const CREATED_BY_ENV_KEY: Record<string, string> = {
 
 let session: SessionFile | undefined;
 let activeTest: ActiveTest | undefined;
-let pendingDetails: string[] = [];
+let stepDepth = 0;
 let lastLineBlank = true;
 
 function useColor(): boolean {
@@ -120,16 +120,6 @@ function paint(
 
 export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, '');
-}
-
-function displayWidth(text: string): number {
-  let width = 0;
-  for (const char of text) {
-    width += /[\u1100-\u115F\u2329\u232A\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(char)
-      ? 2
-      : 1;
-  }
-  return width;
 }
 
 function clock(date = new Date()): string {
@@ -316,45 +306,40 @@ export async function step<T>(
 ): Promise<T> {
   if (!activeTest) return fn();
   const started = Date.now();
-  pendingDetails = [];
+  const position = total > 0 ? `${index}/${total}` : String(index);
+  writeLine(`${clock()}  [STEP ${position}] ${desc}`);
+  stepDepth += 1;
   try {
     const value = await fn();
-    writeStepLine(index, total, desc, true, Date.now() - started);
-    flushDetails();
+    writeStepResult(position, true, Date.now() - started);
     return value;
   } catch (error) {
-    const elapsed = Date.now() - started;
-    writeStepLine(index, total, desc, false, elapsed);
-    flushDetails();
+    writeStepResult(position, false, Date.now() - started);
     const message = maskSecrets(oneLine(error instanceof Error ? error.message : String(error)));
     writeLine(`             └ ${message.slice(0, 180)}`);
     throw error;
+  } finally {
+    stepDepth -= 1;
   }
 }
 
-function writeStepLine(
-  index: number,
-  total: number,
-  desc: string,
+function writeStepResult(
+  position: string,
   ok: boolean,
   elapsedMs: number,
 ): void {
-  const progress = total > 0 ? `${index}/${total}` : String(index);
-  const label = `[STEP ${progress}] ${desc}`;
-  const target = 42;
-  const dots = Math.max(2, target - displayWidth(label));
+  const result = ok ? '완료' : '실패';
   const mark = ok ? paint('✅', 32) : paint('❌', 31);
-  writeLine(`${clock()}  ${label} ${'.'.repeat(dots)} ${mark} ${formatDuration(elapsedMs)}`);
+  writeLine(`${clock()}  [STEP ${position}] ${result} (${formatDuration(elapsedMs)}) ${mark}`);
 }
 
 export function detail(fields: Record<string, string | number | undefined>): void {
-  if (!activeTest) return;
+  if (!activeTest || stepDepth === 0) return;
   const pairs = Object.entries(fields)
     .filter((entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== '')
     .map(([key, value]) => `${key}=${maskSecrets(String(value))}`);
-  if (pairs.length === 0) return;
   for (const pair of pairs) {
-    pendingDetails.push(`             └ ${pair}`);
+    writeLine(`             └ ${pair}`);
   }
 }
 
@@ -364,11 +349,6 @@ export function progress(message: string, lines: readonly string[] = []): void {
   for (const line of lines.flatMap(value => value.split(/\r?\n/)).map(value => value.trim()).filter(Boolean)) {
     writeLine(`             └ ${line}`);
   }
-}
-
-function flushDetails(): void {
-  for (const line of pendingDetails) writeLine(line);
-  pendingDetails = [];
 }
 
 export function detected(
