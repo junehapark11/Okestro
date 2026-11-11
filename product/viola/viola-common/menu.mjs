@@ -27,7 +27,7 @@ import {
 } from '../../../common/logging/scenario-log.mjs';
 import {
   finalizeViolaScenarioReport,
-} from '../../../common/reporting/finalize-viola-report.mjs';
+} from '../../../common/reporting/product-report/finalize-viola-report.mjs';
 import {
   runStampFromMs,
 } from '../../../common/reporting/run-stamp.mjs';
@@ -48,6 +48,7 @@ import {
 } from './ssh/image-push.mjs';
 import {
   listViolaScenarioMenuFolders,
+  listViolaScenarioSpecTargets,
   resolveViolaLogContext,
   violaMenuLabel,
 } from './scenarios.mjs';
@@ -218,9 +219,17 @@ export async function runViolaMenu({
     }
 
     const isDelete = scenario === '삭제';
-    const target = isDelete
-      ? 'product/viola/viola-common/delete/delete.spec.ts'
-      : `product/viola/${scenario}`;
+    const specTargets = isDelete
+      ? ['product/viola/viola-common/delete/delete.spec.ts']
+      : listViolaScenarioSpecTargets(productPath, scenario);
+
+    if (!isDelete && specTargets.length === 0) {
+      stdout.write(
+        `\n${color.yellow}ℹ️ ${violaMenuLabel(scenario)}에 실행할 spec.ts가 없습니다.${color.reset}\n\n`,
+      );
+      await currentInput.question('[Enter] 계속 진행');
+      continue;
+    }
 
     let executionNetwork;
     let runValues = {
@@ -253,26 +262,38 @@ export async function runViolaMenu({
     const logSession = await init_log({
       rootDir,
       ...resolveViolaLogContext(logScenario),
-      target,
+      target: specTargets[0],
       ...(executionNetwork
         ? { executionNetwork }
         : {}),
     });
 
-    writeRunPreamble(
-      logSession,
-      target,
-    );
+    let scenarioFailed = false;
 
-    await runTests(
-      target,
-      runValues,
-      {
+    for (const target of specTargets) {
+      writeRunPreamble(
         logSession,
-        runStartedAt,
-        runStamp,
-      },
-    );
+        target,
+      );
+
+      const exitCode = await runTests(
+        target,
+        runValues,
+        {
+          logSession,
+          runStartedAt,
+          runStamp,
+          args: [
+            '--workers=1',
+            '--project=chromium',
+          ],
+        },
+      );
+
+      if (exitCode !== 0) {
+        scenarioFailed = true;
+      }
+    }
 
     if (!isDelete) {
       await finalizeViolaScenarioReport({
@@ -282,6 +303,10 @@ export async function runViolaMenu({
         runStartedAt,
         executionNetwork,
       });
+    }
+
+    if (scenarioFailed) {
+      logSession.writeLine('❌ 시나리오 실행이 실패했습니다.');
     }
 
     await end_log(logSession);

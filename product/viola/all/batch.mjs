@@ -26,7 +26,7 @@ import {
 } from '../../../common/logging/scenario-log.mjs';
 import {
   finalizeViolaScenarioReport,
-} from '../../../common/reporting/finalize-viola-report.mjs';
+} from '../../../common/reporting/product-report/finalize-viola-report.mjs';
 import {
   runStampFromMs,
 } from '../../../common/reporting/run-stamp.mjs';

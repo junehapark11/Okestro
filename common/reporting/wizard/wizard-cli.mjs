@@ -144,7 +144,7 @@ function scenarioXlsxStatusWorkGuideBullets(emptyColumn) {
     );
   } else {
     bullets.push(
-      '일부만 ✗이어도 해당 망·시나리오 xlsx가 있으면 아래 목록에서 선택할 수 있습니다.',
+      '시나리오·망당 xlsx가 1건이면 자동 선택하고, 2건 이상일 때는 망·시나리오별 화면에서 고릅니다.',
     );
   }
 

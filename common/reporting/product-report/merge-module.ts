@@ -12,25 +12,33 @@ import {
 } from 'node:path';
 
 import {
+  CONTRABASS_IMAGE_UPLOAD_CANONICAL_FILE,
   copyImageUploadEvidenceToRunDir,
-} from './integration/contrabass-image-upload-evidence';
+  finalizeContrabassImageUploadRows,
+} from './contrabass-image-upload-evidence';
 import {
+  listContrabassSpecFiles,
+  postprocessContrabassIndividualCreateRun,
+} from './contrabass-individual-postprocess';
+import {
+  contrabassImageUploadRunFolderName,
   isLegacyContrabassModuleMergeFileName,
   isRunReportFolderEntry,
   isTcStepsXlsxInRunDir,
   mergedScenarioReportFileName,
   runReportFolderName,
   runStampFromReportFolder,
-} from './report-names';
+} from '../report-names';
 import {
+  isContrabassImageUploadRun,
   isContrabassIndividualRun,
-} from './paths';
+} from '../paths';
 import {
   buildContrabassModuleReportRows,
   readStepsXlsx,
   type StepResultRow,
   writeStepsXlsx,
-} from './scenario-steps';
+} from '../scenario-steps';
 
 type ContrabassFlow = 'create' | 'delete';
 
@@ -41,7 +49,8 @@ type RunXlsxFile = {
 };
 
 const CONTRABASS_PRECONDITIONS_MODULE = '01_preconditions';
-const CONTRABASS_IMAGE_UPLOAD_REPORT_FILE = 'INT-CON-004.xlsx';
+const CONTRABASS_IMAGE_UPLOAD_REPORT_FILE =
+  CONTRABASS_IMAGE_UPLOAD_CANONICAL_FILE;
 const CONTRABASS_IMAGE_UPLOAD_TC_IDS = new Set([
   'INT-CON-004',
   'INT-CON-010',
@@ -117,19 +126,59 @@ function cleanupRunDirStepXlsx(
   }
 }
 
+function normalizeUploadTcId(tcId: string) {
+  return tcId.trim().toUpperCase().replace(/_/g, '-');
+}
+
 async function persistCanonicalImageUploadReport(
   moduleReportDir: string,
   sourcePath: string,
 ) {
-  const rows = await readStepsXlsx(sourcePath);
+  const incoming = await readStepsXlsx(sourcePath);
 
-  if (rows.length === 0) {
+  if (incoming.length === 0) {
     return;
   }
 
+  const outPath = canonicalImageUploadReportPath(moduleReportDir);
+  const sourceTcId = normalizeUploadTcId(
+    basename(sourcePath, '.xlsx'),
+  );
+  let existing: StepResultRow[] = [];
+
+  try {
+    if (existsSync(outPath)) {
+      existing = await readStepsXlsx(outPath);
+    }
+  } catch {
+    existing = [];
+  }
+
+  const byId = new Map(
+    existing.map(row => [
+      normalizeUploadTcId(row.tcId),
+      row,
+    ]),
+  );
+
+  for (const row of incoming) {
+    if (!isImageUploadTcId(row.tcId)) {
+      continue;
+    }
+
+    if (normalizeUploadTcId(row.tcId) !== sourceTcId) {
+      continue;
+    }
+
+    byId.set(
+      normalizeUploadTcId(row.tcId),
+      row,
+    );
+  }
+
   await writeStepsXlsx(
-    canonicalImageUploadReportPath(moduleReportDir),
-    rows,
+    outPath,
+    finalizeContrabassImageUploadRows([...byId.values()]),
   );
 }
 
@@ -143,7 +192,9 @@ async function loadCanonicalImageUploadRows(
   }
 
   try {
-    return await readStepsXlsx(path);
+    const rows = await readStepsXlsx(path);
+
+    return finalizeContrabassImageUploadRows(rows);
   } catch {
     return [];
   }
@@ -177,29 +228,28 @@ function tcIdFromSpecPath(
     .replace(/^\d+_/, '');
 }
 
-function listContrabassSpecFiles(
-  directory: string,
-): string[] {
-  return readdirSync(directory)
-    .flatMap(name => {
-      const path = join(directory, name);
-
-      if (statSync(path).isDirectory()) {
-        return listContrabassSpecFiles(path);
-      }
-
-      return name.endsWith('.spec.ts') ? [path] : [];
-    })
-    .filter(path => (
-      basename(path) !== '10_INT-CON-004.spec.ts'
-    ))
-    .sort((a, b) => a.localeCompare(b));
-}
-
 function currentRunDirs(
   moduleReportDir: string,
 ) {
   const stamp = process.env.RUN_STAMP?.trim() ?? '';
+
+  if (
+    /^\d{12}$/.test(stamp)
+    && isContrabassImageUploadRun()
+  ) {
+    const stamped = join(
+      moduleReportDir,
+      contrabassImageUploadRunFolderName(stamp),
+    );
+
+    try {
+      return statSync(stamped).isDirectory()
+        ? [stamped]
+        : [];
+    } catch {
+      return [];
+    }
+  }
 
   if (!/^\d{12}$/.test(stamp)) {
     return readdirSync(moduleReportDir)
@@ -573,6 +623,13 @@ async function runContrabassModuleMergeTeardown(
   }
 
   if (isContrabassIndividualRun()) {
+    if (flow === 'create') {
+      await postprocessContrabassIndividualCreateRun({
+        rootDir: process.cwd(),
+        target,
+      });
+    }
+
     return;
   }
 

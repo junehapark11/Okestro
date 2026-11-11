@@ -10,8 +10,8 @@ import {
 } from 'node:path';
 
 import {
-  latestImageUploadRunDir,
-} from './contrabass-image-upload-evidence.mjs';
+  imageUploadRunDirForStamp,
+} from '../product-report/contrabass-image-upload-evidence.mjs';
 import {
   runReportFolderName,
   runStampFromReportFolder,
@@ -93,7 +93,10 @@ function runDirsForImageEvidence(meta) {
     return dirs;
   }
 
-  const uploadDir = latestImageUploadRunDir(dirname(meta.absPath));
+  const uploadDir = imageUploadRunDirForStamp(
+    dirname(meta.absPath),
+    meta.stamp,
+  );
 
   if (uploadDir && !dirs.includes(uploadDir)) {
     dirs.push(uploadDir);

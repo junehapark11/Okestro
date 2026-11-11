@@ -1,4 +1,4 @@
-// Playwright teardown(merge)는 .ts 쪽을 사용합니다. 로직 변경 시 .ts와 맞춰 주세요.
+// merge-module(teardown)과 wizard 증적 파이프라인이 이 파일을 사용합니다.
 import {
   copyFileSync,
   readdirSync,
@@ -10,6 +10,7 @@ import {
 } from 'node:path';
 
 import {
+  isContrabassImageUploadRunFolder,
   isRunReportFolderEntry,
   runStampFromReportFolder,
 } from '../report-names.mjs';
@@ -17,7 +18,7 @@ import {
   IMAGE_EXT,
   normalizeTcId,
   TC_IN_NAME,
-} from './evidence-naming.mjs';
+} from '../integration/evidence-naming.mjs';
 
 const IMAGE_UPLOAD_TC = /^(INT-CON-004|INT-CON-010)(?=[-_.]|$)/i;
 
@@ -57,7 +58,10 @@ export function latestImageUploadRunDir(scenarioDir) {
   let bestStamp = '';
 
   for (const name of entries) {
-    if (!isRunReportFolderEntry(name)) {
+    if (
+      !isContrabassImageUploadRunFolder(name)
+      && !isRunReportFolderEntry(name)
+    ) {
       continue;
     }
 
@@ -83,6 +87,64 @@ export function latestImageUploadRunDir(scenarioDir) {
   }
 
   return bestDir;
+}
+
+/** 선택한 merge xlsx stamp에 맞는 IMAGE 업로드 run 폴더 (통합 증적 첨부용) */
+export function imageUploadRunDirForStamp(scenarioDir, runStamp) {
+  const stamp = String(runStamp ?? '').trim();
+
+  if (!/^\d{12}$/.test(stamp)) {
+    return null;
+  }
+
+  const candidates = [
+    `${stamp}-IMAGE`,
+    stamp,
+  ];
+
+  for (const name of candidates) {
+    const dir = join(scenarioDir, name);
+
+    try {
+      if (
+        statSync(dir).isDirectory()
+        && dirHasImageUploadEvidence(dir)
+      ) {
+        return dir;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  let entries = [];
+
+  try {
+    entries = readdirSync(scenarioDir);
+  } catch {
+    return null;
+  }
+
+  for (const name of entries) {
+    if (runStampFromReportFolder(name) !== stamp) {
+      continue;
+    }
+
+    const dir = join(scenarioDir, name);
+
+    try {
+      if (
+        statSync(dir).isDirectory()
+        && dirHasImageUploadEvidence(dir)
+      ) {
+        return dir;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return null;
 }
 
 /** preconditions 병합 run 폴더에 업로드 TC 증적 png를 복사 (통합 결과서·run 폴더 일치) */

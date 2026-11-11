@@ -14,6 +14,7 @@ import {
   plannedStepsFromSpec,
 } from '../reporting/scenario-steps';
 import { mergeFailureReportLines } from '../utils/delete-failure-report';
+import { isContrabassImageUploadSpecFile } from '../reporting/paths';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
 
 /** common/utils/ui.mjs · log-shared.mts LINE_WIDTH 와 동일 값 유지. */
@@ -147,6 +148,18 @@ export default class FailureSummaryReporter implements Reporter {
       const entry = this.entries.get(test.id);
 
       if (!entry) {
+        return;
+      }
+
+      if (
+        isContrabassImageUploadSpecFile(test.location.file)
+        && !imageUploadSpecHadRunStep(test, result)
+      ) {
+        this.finishEntry(
+          entry,
+          'N/A',
+          result.duration,
+        );
         return;
       }
 
@@ -507,7 +520,28 @@ function contrabassUsesRunStepEntries(
     return false;
   }
 
+  if (isContrabassImageUploadSpecFile(file)) {
+    return false;
+  }
+
   return plannedStepsFromSpec(file).length > 0;
+}
+
+function plannedStepsForContrabassTest(
+  test: TestCase,
+) {
+  const planned = plannedStepsFromSpec(test.location.file);
+
+  if (!isContrabassImageUploadSpecFile(test.location.file)) {
+    return planned;
+  }
+
+  const { tcId } = parseStepTitle(test.title);
+  const normalized = normalizeTcId(tcId);
+
+  return planned.filter(
+    plan => normalizeTcId(plan.tcId) === normalized,
+  );
 }
 
 function isViolaDeleteSpec(
@@ -554,7 +588,59 @@ function buildTcRows(
       continue;
     }
 
-    const planned = plannedStepsFromSpec(test.location.file);
+    if (isContrabassImageUploadSpecFile(test.location.file)) {
+      const planned = plannedStepsForContrabassTest(test);
+      const executed = executedRunSteps(result);
+
+      for (const plan of planned) {
+        if (!hasTcIdAndName(plan)) {
+          continue;
+        }
+
+        const step = executed.get(normalizeTcId(plan.tcId));
+
+        if (!step) {
+          rows.push({
+            testTitle,
+            testDurationMs,
+            tcId: plan.tcId,
+            tcName: plan.tcName,
+            outcome: 'pending',
+            durationMs: result?.duration ?? 0,
+          });
+          continue;
+        }
+
+        const softReasons = softFailureReasons(result);
+
+        if (step.error || softReasons.has(plan.tcId)) {
+          rows.push({
+            testTitle,
+            testDurationMs,
+            tcId: plan.tcId,
+            tcName: plan.tcName,
+            outcome: 'fail',
+            durationMs: step.duration,
+            reason: softReasons.get(plan.tcId)
+              ?? reasonFromError(plan.tcId, step.error?.message ?? ''),
+          });
+          continue;
+        }
+
+        rows.push({
+          testTitle,
+          testDurationMs,
+          tcId: plan.tcId,
+          tcName: plan.tcName,
+          outcome: 'pass',
+          durationMs: step.duration,
+        });
+      }
+
+      continue;
+    }
+
+    const planned = plannedStepsForContrabassTest(test);
 
     if (planned.length === 0) {
       /*
@@ -710,6 +796,21 @@ function normalizeTcId(
     .trim()
     .toUpperCase()
     .replace(/_/g, '-');
+}
+
+/** 이미지 업로드 spec에서 runStep이 실제로 실행됐는지 */
+function imageUploadSpecHadRunStep(
+  test: TestCase,
+  result: TestResult,
+) {
+  const { tcId } = parseStepTitle(test.title);
+  const key = normalizeTcId(tcId);
+
+  if (!key) {
+    return false;
+  }
+
+  return executedRunSteps(result).has(key);
 }
 
 function executedRunSteps(

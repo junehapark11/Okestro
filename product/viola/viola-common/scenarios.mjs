@@ -158,3 +158,24 @@ export function listViolaScenarioMenuFolders(productPath) {
     .filter(entry => onDisk.has(entry.folder))
     .map(entry => entry.folder);
 }
+
+/*
+ * Playwright CLI 인자는 경로에 대한 정규식입니다.
+ * product/viola/s1 은 s10·s11·s12 경로에도 걸리므로 spec.ts 전체 경로를 씁니다.
+ */
+export function listViolaScenarioSpecTargets(productPath, folder) {
+  const full = resolve(productPath, folder);
+
+  try {
+    if (!statSync(full).isDirectory()) {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+
+  return readdirSync(full)
+    .filter(entry => entry.endsWith('.spec.ts'))
+    .sort((left, right) => left.localeCompare(right))
+    .map(entry => `product/viola/${folder}/${entry}`);
+}

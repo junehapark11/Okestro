@@ -18,11 +18,9 @@ import {
 import {
   createRunner,
 } from './common/runner.mjs';
-import {
-  MAIN_MENU as REPORT_MAIN_MENU,
-  runAttachEvidenceWizard,
-  runIntegrationReportWizard,
-} from './common/reporting/integration/wizard.mjs';
+import { runAttachEvidenceWizard } from './common/reporting/wizard/wizard-attach.mjs';
+import { MAIN_MENU as REPORT_MAIN_MENU } from './common/reporting/wizard/wizard-cli.mjs';
+import { runIntegrationReportWizard } from './common/reporting/wizard/wizard-integration.mjs';
 import {
   BACK,
   QUIT,

@@ -23,15 +23,15 @@ import {
 
 import {
   attachEvidenceToReport,
-} from './image_xlsx/index.mjs';
+} from '../integration/image_xlsx/index.mjs';
 import {
   OUTPUT_BASENAME,
   RESULT_DIR_REL,
   STAGING_DIR_REL,
-} from './constants.mjs';
+} from '../integration/constants.mjs';
 import {
   parseMergedRunXlsx,
-} from './run-sources.mjs';
+} from '../integration/run-sources.mjs';
 import {
   MAIN_MENU,
   evidenceProgressPrinter,

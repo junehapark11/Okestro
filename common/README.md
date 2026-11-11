@@ -112,8 +112,18 @@
 5. parseStepTitle - `TC ID | TC 이름` 제목을 분리
 6. plannedStepsFromSpec - 스펙 파일의 `runStep` 제목 목록을 읽음
 
-[reporting/merge-contrabass-module.ts]
-1. default (mergeContrabassTeardown) - Playwright globalTeardown에서 create/delete 모듈별 엑셀 병합 실행
+[reporting/product-report/]
+1. merge-module.ts - Playwright globalTeardown (contrabass 모듈 통합·개별 후처리)
+2. contrabass-individual-postprocess.ts - 개별 TC 후 통합 패치·합성, spec 목록 헬퍼
+3. contrabass-image-upload-evidence.ts / .mjs - 004·010 canonical xlsx 행·증적 폴더 (teardown은 .ts, wizard는 .mjs)
+5. finalize-viola-report.mjs - Viola 시나리오 run 종료 후 모듈 통합 xlsx
+
+[common/reporting/wizard/]
+1. wizard-integration.mjs / wizard-attach.mjs — 통합 결과서·증적 첨부 흐름
+2. wizard-pick.mjs — 제품·망·확인 화면
+3. wizard-pick-run-select.mjs — merged xlsx 선택·합의
+4. wizard-pick-xlsx-ui.mjs — xlsx 목록·매트릭스 출력
+5. wizard-cli.mjs — 공통 프롬프트
 
 [env/env-config.mjs]
 1. createEnvironmentManager - `.env` 값을 읽고 런처에서 수정

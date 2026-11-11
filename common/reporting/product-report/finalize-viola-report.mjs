@@ -11,11 +11,11 @@ import {
   isTcStepsXlsxInRunDir,
   mergedScenarioReportFileName,
   runReportFolderName,
-} from './report-names.mjs';
+} from '../report-names.mjs';
 import {
   readStepsXlsx,
   writeStepsXlsxPlain,
-} from './steps-xlsx.mjs';
+} from '../steps-xlsx.mjs';
 
 export async function finalizeViolaScenarioReport({
   rootDir,

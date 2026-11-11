@@ -4,22 +4,75 @@ export function sanitizeReportNameSegment(label) {
   return String(label).trim().replace(FILENAME_UNSAFE, '_');
 }
 
-const CONTRABASS_INDIVIDUAL_REPORT_BASE = /^INT-CON-\d{3}-\d{12}$/i;
-const CONTRABASS_INDIVIDUAL_REPORT_XLSX = /^INT-CON-\d{3}-\d{12}\.xlsx$/i;
+const CONTRABASS_INDIVIDUAL_XLSX_RE =
+  /^(INT-CON-\d{3})-(.+)-(\d{12})\.xlsx$/i;
+const CONTRABASS_INDIVIDUAL_FOLDER_RE =
+  /^(\d{12})-(.+)-(INT-CON-\d{3})$/i;
+const CONTRABASS_IMAGE_UPLOAD_FOLDER_RE = /^(\d{12})-IMAGE$/i;
 
-export function isContrabassIndividualReportFolderName(entryName) {
-  return CONTRABASS_INDIVIDUAL_REPORT_BASE.test(String(entryName).trim());
+export function contrabassImageUploadRunFolderName(runStamp) {
+  return `${String(runStamp).trim()}-IMAGE`;
+}
+
+export function isContrabassImageUploadRunFolder(entryName) {
+  return CONTRABASS_IMAGE_UPLOAD_FOLDER_RE.test(
+    String(entryName).trim(),
+  );
+}
+
+export function contrabassIndividualRunFolderName(
+  runStamp,
+  executionNetwork,
+  tcId,
+) {
+  const stamp = String(runStamp).trim();
+  const network = sanitizeReportNameSegment(
+    String(executionNetwork).trim() || '미지정',
+  );
+  const id = sanitizeReportNameSegment(
+    String(tcId).trim().toUpperCase(),
+  );
+
+  return `${stamp}-${network}-${id}`;
+}
+
+export function contrabassIndividualXlsxFileName(
+  tcId,
+  executionNetwork,
+  runStamp,
+) {
+  const id = sanitizeReportNameSegment(
+    String(tcId).trim().toUpperCase(),
+  );
+  const network = sanitizeReportNameSegment(
+    String(executionNetwork).trim() || '미지정',
+  );
+  const stamp = String(runStamp).trim();
+
+  return `${id}-${network}-${stamp}.xlsx`;
+}
+
+export function parseContrabassIndividualXlsxFileName(fileName) {
+  const match = String(fileName).trim().match(
+    CONTRABASS_INDIVIDUAL_XLSX_RE,
+  );
+
+  if (!match) {
+    return null;
+  }
+
+  return {
+    tcId: match[1].toUpperCase(),
+    network: match[2],
+    stamp: match[3],
+    fileName,
+  };
 }
 
 export function isContrabassIndividualReportXlsxFileName(fileName) {
-  return CONTRABASS_INDIVIDUAL_REPORT_XLSX.test(String(fileName).trim());
-}
-
-export function contrabassIndividualArtifactBaseName(tcId, runStamp) {
-  const id = sanitizeReportNameSegment(String(tcId).trim());
-  const stamp = String(runStamp).trim();
-
-  return `${id}-${stamp}`;
+  return CONTRABASS_INDIVIDUAL_XLSX_RE.test(
+    String(fileName).trim(),
+  );
 }
 
 export function isIntegrationMergeExcludedRunXlsxFileName(fileName) {
@@ -51,17 +104,34 @@ export function isRunReportFolderEntry(entryName) {
 }
 
 export function runStampFromReportFolder(folderName) {
-  const individual = String(folderName).match(
+  const trimmed = String(folderName).trim();
+  const individualNew = trimmed.match(
+    CONTRABASS_INDIVIDUAL_FOLDER_RE,
+  );
+
+  if (individualNew) {
+    return individualNew[1];
+  }
+
+  const imageUpload = trimmed.match(
+    CONTRABASS_IMAGE_UPLOAD_FOLDER_RE,
+  );
+
+  if (imageUpload) {
+    return imageUpload[1];
+  }
+
+  const legacyIndividual = trimmed.match(
     /^INT-CON-\d{3}-(\d{12})$/i,
   );
 
-  if (individual) {
-    return individual[1];
+  if (legacyIndividual) {
+    return legacyIndividual[1];
   }
 
-  const match = String(folderName).match(/^(\d{12})/);
+  const match = trimmed.match(/^(\d{12})/);
 
-  return match?.[1] ?? String(folderName).trim();
+  return match?.[1] ?? trimmed;
 }
 
 export function mergedScenarioReportFileName(

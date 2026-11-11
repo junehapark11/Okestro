@@ -12,7 +12,7 @@ import {
 import {
   generateIntegrationReport,
   resolveUniqueOutputPath,
-} from './build-report.mjs';
+} from '../integration/build-report.mjs';
 import {
   MAIN_MENU,
   evidenceProgressPrinter,

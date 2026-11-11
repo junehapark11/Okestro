@@ -4,7 +4,9 @@ import {
 } from 'node:path';
 
 import {
-  contrabassIndividualArtifactBaseName,
+  contrabassImageUploadRunFolderName,
+  contrabassIndividualRunFolderName,
+  contrabassIndividualXlsxFileName,
   runReportFolderName,
 } from './report-names';
 
@@ -91,11 +93,42 @@ export function contrabassTcIdFromTestFile(
     return undefined;
   }
 
-  return match[1].replace(/^\d+_/, '');
+  return match[1].replace(/^\d+_/, '').toUpperCase();
 }
 
-/** Contrabass 개별 TC 실행(런처 또는 단일 spec 타깃) */
+/** 이미지 업로드 전용 스펙 (한 파일에 004·010 두 test) */
+export function isContrabassImageUploadSpecFile(
+  testFile: string,
+): boolean {
+  return testFile
+    .replaceAll('\\', '/')
+    .includes('/10_INT-CON-004.spec.ts');
+}
+
+/** Contrabass 이미지 업로드 전용 spec (10_INT-CON-004) */
+export function isContrabassImageUploadRun(
+  testFile?: string,
+): boolean {
+  if (
+    testFile
+    && isContrabassImageUploadSpecFile(testFile)
+  ) {
+    return true;
+  }
+
+  const target = process.env.PW_CONTRABASS_MERGE_TARGET
+    ?.replaceAll('\\', '/')
+    .trim() ?? '';
+
+  return isContrabassImageUploadSpecFile(target);
+}
+
+/** Contrabass 개별 TC 실행(런처 또는 단일 spec 타깃). 이미지 업로드는 제외 */
 export function isContrabassIndividualRun(): boolean {
+  if (isContrabassImageUploadRun()) {
+    return false;
+  }
+
   if (process.env.PW_INDIVIDUAL_SCENARIO === '1') {
     return true;
   }
@@ -105,6 +138,10 @@ export function isContrabassIndividualRun(): boolean {
     .trim() ?? '';
 
   return target.endsWith('.spec.ts');
+}
+
+function executionNetworkFromEnv(): string {
+  return process.env.TEST_EXECUTION?.trim() ?? '';
 }
 
 export function contrabassModuleReportDir(
@@ -126,8 +163,9 @@ export function contrabassModuleReportDir(
 /*
  * 스펙 경로에서 시나리오 리포트 디렉터리를 만듭니다.
  * Viola는 report/run/viola/{시나리오}/yymmddhhmmss[-{수행망}],
- * Contrabass 모듈 실행은 report/run/contrabass/{create|delete}/{스위트}/yymmddhhmmss[-{수행망}],
- * Contrabass 개별 TC는 report/run/contrabass/{create|delete}/{스위트}/INT-CON-xxx-yymmddhhmmss
+ * Contrabass 모듈 실행은 report/run/contrabass/{create|delete}/{스위트}/{stamp}-{망},
+ * Contrabass 개별 TC는 report/run/.../{stamp}-{망}-INT-CON-xxx,
+ * Contrabass 이미지 업로드는 report/run/.../{stamp}-IMAGE
  */
 export function scenarioReportDir(
   testFile: string,
@@ -194,22 +232,23 @@ function runSessionFolderForTest(testFile: string) {
   }
 
   const stamp = ensureRunStamp();
+  const network = executionNetworkFromEnv();
   let folder: string;
 
-  if (isContrabassIndividualRun()) {
+  if (isContrabassImageUploadRun()) {
+    folder = contrabassImageUploadRunFolderName(stamp);
+  } else if (isContrabassIndividualRun()) {
     const tcId = contrabassTcIdFromTestFile(testFile);
 
     folder = tcId
-      ? contrabassIndividualArtifactBaseName(tcId, stamp)
-      : runReportFolderName(
+      ? contrabassIndividualRunFolderName(
         stamp,
-        process.env.TEST_EXECUTION?.trim() ?? '',
-      );
+        network,
+        tcId,
+      )
+      : runReportFolderName(stamp, network);
   } else {
-    folder = runReportFolderName(
-      stamp,
-      process.env.TEST_EXECUTION?.trim() ?? '',
-    );
+    folder = runReportFolderName(stamp, network);
   }
 
   violaRunStampByFile.set(testFile, folder);
@@ -228,7 +267,11 @@ export function stepsXlsxPath(
   if (product === 'contrabass' && isContrabassIndividualRun()) {
     const stamp = ensureRunStamp();
     const tcId = contrabassTcIdFromTestFile(testFile) ?? scenario;
-    const fileName = `${contrabassIndividualArtifactBaseName(tcId, stamp)}.xlsx`;
+    const fileName = contrabassIndividualXlsxFileName(
+      tcId,
+      executionNetworkFromEnv(),
+      stamp,
+    );
 
     return join(
       contrabassModuleReportDir(testFile),

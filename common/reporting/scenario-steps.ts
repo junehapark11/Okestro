@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import {
   basename,
   dirname,
+  join,
 } from 'node:path';
 
 import type { TestInfo } from '@playwright/test';
@@ -14,7 +15,10 @@ import { mergeFailureReportLines } from '../utils/delete-failure-report';
 import { isRunLogActive, warn } from '../logging/contrabass-run-log';
 import { writeSavedArtifact } from '../logging/test-log';
 import {
+  isContrabassImageUploadRun,
+  isContrabassIndividualRun,
   isViolaResourceDeleteTest,
+  scenarioReportDir,
   stepsXlsxPath,
 } from './paths';
 
@@ -593,6 +597,41 @@ export function saveScenarioStepsXlsx(
   return tracked;
 }
 
+function contrabassImageUploadStepsXlsxPath(
+  testInfo: TestInfo,
+): string | undefined {
+  const { tcId } = parseStepTitle(testInfo.title);
+  const normalized = tcId
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, '-');
+
+  if (!/^INT-CON-\d{3}$/.test(normalized)) {
+    return undefined;
+  }
+
+  return join(
+    scenarioReportDir(testInfo.file),
+    `${normalized}.xlsx`,
+  );
+}
+
+function resolveStepsXlsxPath(
+  testInfo: TestInfo,
+): string {
+  if (isContrabassImageUploadRun(testInfo.file)) {
+    const imageUploadPath = contrabassImageUploadStepsXlsxPath(
+      testInfo,
+    );
+
+    if (imageUploadPath) {
+      return imageUploadPath;
+    }
+  }
+
+  return stepsXlsxPath(testInfo.file);
+}
+
 async function persistScenarioSteps(
   testInfo: TestInfo,
   key: string,
@@ -610,19 +649,22 @@ async function persistScenarioSteps(
     rowsByTest.delete(key);
   }
 
-  const rows = withUnrunSteps(
-    testInfo.title,
-    testInfo.file,
-    recorded,
-  );
+  const rows = (
+    isContrabassIndividualRun()
+    || isContrabassImageUploadRun(testInfo.file)
+  )
+    ? recorded
+    : withUnrunSteps(
+      testInfo.title,
+      testInfo.file,
+      recorded,
+    );
 
   if (rows.length === 0) {
     return;
   }
 
-  const filePath = stepsXlsxPath(
-    testInfo.file,
-  );
+  const filePath = resolveStepsXlsxPath(testInfo);
 
   try {
     await writeStepsXlsx(filePath, rows);
@@ -635,7 +677,14 @@ async function persistScenarioSteps(
     }
 
     if (isRunLogActive() && !loggedXlsx.has(key)) {
-      writeSavedArtifact('증적', 'xlsx', filePath);
+      const hasRecordedResult = rows.some(
+        row => row.result !== 'N/A',
+      );
+
+      if (hasRecordedResult) {
+        writeSavedArtifact('증적', 'xlsx', filePath);
+      }
+
       loggedXlsx.add(key);
     }
   } catch (error) {

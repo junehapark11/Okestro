@@ -348,12 +348,46 @@ export function filterRunCandidates(
   });
 }
 
-function runSelectionDedupeKey(meta) {
+export function runSelectionDedupeKey(meta) {
   return [
     meta.product,
     meta.scenarioKey,
     canonicalNetwork(meta.network),
   ].join('\0');
+}
+
+/**
+ * 시나리오·망당 후보 1건은 자동 선택, 2건 이상만 사용자 선택 목록에 넣습니다.
+ */
+export function partitionRunCandidatesForPick(items) {
+  const byKey = new Map();
+
+  for (const meta of items) {
+    const key = runSelectionDedupeKey(meta);
+    const group = byKey.get(key);
+
+    if (group) {
+      group.push(meta);
+    } else {
+      byKey.set(key, [meta]);
+    }
+  }
+
+  const autoPicked = [];
+  const ambiguousItems = [];
+
+  for (const group of byKey.values()) {
+    if (group.length === 1) {
+      autoPicked.push(group[0]);
+    } else {
+      ambiguousItems.push(...group);
+    }
+  }
+
+  return {
+    autoPicked,
+    ambiguousItems,
+  };
 }
 
 /**
