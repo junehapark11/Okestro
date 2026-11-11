@@ -7,31 +7,34 @@ import {
   IDS_KEYS,
   requireIdsEnv,
 } from '../../support/env';
-import { createNovaInstanceSteps } from './nova-ui';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
+import { findTableRow } from '../../ui/table';
 
 export async function createDhcpNovaInstance(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
   const instanceName = generateResourceName('vm-dhcp');
-  const row = await createNovaInstanceSteps(page, {
-    role: 'DHCP',
-    name: instanceName,
-    description: 'BQA Test DHCP Instance',
-    idsKey: IDS_KEYS.DHCP_INSTANCE_NAME,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
-    toggleKeypairName: requireIdsEnv(IDS_KEYS.KEYPAIR_NAME),
-    verifySecurityGuide: true,
-  }, { form: 1, active: 2, total: 4 });
+  const row = await step(1, 3, '인스턴스 생성', async () => {
+    const toggleKeypairName = requireIdsEnv(IDS_KEYS.KEYPAIR_NAME);
+    await createReadyInstance(page, IDS_KEYS.DHCP_INSTANCE_NAME, {
+      ...presetInstanceOptions(),
+      name: instanceName,
+      description: 'BQA Test DHCP Instance',
+      toggleKeypairName,
+      verifySecurityGuide: true,
+    });
+    detail({ name: instanceName, keypair: toggleKeypairName });
+    return findTableRow(page, instanceName);
+  });
 
-  await step(3, 4, 'DHCP IP 할당 확인', async () => {
+  await step(2, 3, 'DHCP IP 할당 확인', async () => {
     await expect(row).toContainText(/172\.16\.0\./);
     const ip = (await row.innerText()).match(/172\.16\.0\.\d+/)?.[0];
     detail({ ip });
   });
 
-  await step(4, 4, '보안 그룹 안내 문구 확인', async () => {
+  await step(3, 3, '보안 그룹 안내 문구 확인', async () => {
     await row.getByRole('link', { name: instanceName, exact: true }).click();
     const securityTab = page.getByRole('tab', { name: /보안 그룹/ }).first();
     await expect(securityTab).toBeVisible({ timeout: 20_000 });

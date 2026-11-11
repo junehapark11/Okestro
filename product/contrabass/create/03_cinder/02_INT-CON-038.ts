@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { createInstance, presetInstanceOptions, recordCreatedInstance } from '../../support/instance-create';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
@@ -6,6 +7,7 @@ import { CinderPage } from '../../support/cinder';
 import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
 import { IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import {
@@ -59,8 +61,9 @@ export async function createMultiAttachResources(
       [IDS_KEYS.CINDER_MULTI_INSTANCE_1_NAME, 'inst-multi1'],
       [IDS_KEYS.CINDER_MULTI_INSTANCE_2_NAME, 'inst-multi2'],
     ] as const) {
-      const instanceName = await createTrackedCinderResource(key, resourceType,
-        name => cinder.createInstance({ ...data, name, bootVolumeSizeGiB: settings.bootVolumeSizeGiB }));
+      const instanceName = newCinderResourceName(resourceType);
+      await createInstance(page, { ...presetInstanceOptions(), name: instanceName });
+      recordCreatedInstance(key, instanceName);
       names.push(instanceName);
     }
     await waitForInstancesReadyByApi(page, names, projectName);

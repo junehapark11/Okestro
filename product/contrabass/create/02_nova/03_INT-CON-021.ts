@@ -25,7 +25,7 @@ import {
   openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
-import { createNovaInstanceSteps } from './nova-ui';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 
 const NONSTOP_INSTANCE_DESCRIPTION = 'BQA Test Nonstop Resize Instance';
 const NONSTOP_MAX_VALUE = '16';
@@ -225,16 +225,17 @@ export async function verifyNonstopInstance(
   }
 
   const instanceName = generateResourceName('vm-nonstop');
-  const created = await createNovaInstanceSteps(page, {
-    role: 'NONSTOP',
-    name: instanceName,
-    description: NONSTOP_INSTANCE_DESCRIPTION,
-    idsKey: IDS_KEYS.NONSTOP_INSTANCE_NAME,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
-    enableNonstop: false,
-  }, { form: 1, active: 2, total: 8 });
-  let row = await step(3, 8, '무중단 사양 변경 설정', () => enableNonstopResize(
+  const created = await step(1, 7, '인스턴스 생성', async () => {
+    await createReadyInstance(page, IDS_KEYS.NONSTOP_INSTANCE_NAME, {
+      ...presetInstanceOptions(),
+      name: instanceName,
+      description: NONSTOP_INSTANCE_DESCRIPTION,
+      enableNonstop: false,
+    });
+    detail({ name: instanceName });
+    return findTableRow(page, instanceName);
+  });
+  let row = await step(2, 7, '무중단 사양 변경 설정', () => enableNonstopResize(
     page,
     created,
     instanceName,
@@ -248,7 +249,7 @@ export async function verifyNonstopInstance(
   ] as const;
   const finalFlavor = requireIdsEnv(IDS_KEYS.NONSTOP_FLAVOR_NAME);
 
-  const consolePage = await step(4, 8, '인스턴스 웹콘솔 진입', async () => {
+  const consolePage = await step(3, 7, '인스턴스 웹콘솔 진입', async () => {
     detail({ instance: instanceName });
     return openPreparedGuestConsole(
       page,
@@ -260,7 +261,7 @@ export async function verifyNonstopInstance(
     );
   });
   try {
-    await step(5, 8, '변경 전 사양 확인', async () => {
+    await step(4, 7, '변경 전 사양 확인', async () => {
       await runGuestConsoleCommands(consolePage, [
         'echo "=== BEFORE RESIZE ==="',
         ...commands,
@@ -268,7 +269,7 @@ export async function verifyNonstopInstance(
       await captureStep(consolePage, testInfo, 'INT-CON-021-before-resize');
     });
 
-    row = await step(6, 8, '무중단 사양 변경', async () => {
+    row = await step(5, 7, '무중단 사양 변경', async () => {
       await page.bringToFront();
       await page.waitForTimeout(2_000);
       detail({ flavor: finalFlavor });
@@ -281,7 +282,7 @@ export async function verifyNonstopInstance(
       );
     });
 
-    await step(7, 8, '변경 후 사양 확인', async () => {
+    await step(6, 7, '변경 후 사양 확인', async () => {
       await consolePage.bringToFront();
       await consolePage.waitForTimeout(1_000);
       await runGuestConsoleCommands(consolePage, [
@@ -294,7 +295,7 @@ export async function verifyNonstopInstance(
     await consolePage.close().catch(() => undefined);
   }
 
-  await step(8, 8, '인스턴스 상태 확인', async () => {
+  await step(7, 7, '인스턴스 상태 확인', async () => {
     await expect(row).toContainText(/ACTIVE|활성/i);
     await expect(row.getByText(finalFlavor, { exact: false }).first()).toBeVisible();
     await row.getByRole('link', { name: instanceName, exact: true }).click();

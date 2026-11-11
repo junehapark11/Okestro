@@ -7,6 +7,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 import { basename, extname } from 'node:path';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { IDS_KEYS, saveIdsEnv } from '../../support/env';
 import {
@@ -330,134 +331,140 @@ export async function createImageUpload(
     throw new Error(`이미지 포맷이 파일 확장자와 일치하지 않습니다: ${expectedFormat} != ${selectedFormat}`);
   }
 
-  const listHeaders = await captureImageApiHeaders(page, options.projectName);
-  await clickListCreate(page);
-  const surface = await waitForCreateSurface(page, /이미지 생성|Create Image/i);
+  const { listHeaders, surface } = await step(1, 2, '이미지 생성 폼 입력', async () => {
+    const listHeaders = await captureImageApiHeaders(page, options.projectName);
+    await clickListCreate(page);
+    const surface = await waitForCreateSurface(page, /이미지 생성|Create Image/i);
 
-  await fillImageField(surface, [/^이름$|이미지명|Image Name/i], options.imageName);
-  const description = surface.getByPlaceholder(/설명/).first();
-  if (await description.isVisible().catch(() => false)) await description.fill('BQA Test Image Upload');
+    await fillImageField(surface, [/^이름$|이미지명|Image Name/i], options.imageName);
+    const description = surface.getByPlaceholder(/설명/).first();
+    if (await description.isVisible().catch(() => false)) await description.fill('BQA Test Image Upload');
 
-  const projectItem = imageFormItem(surface, /소유 프로젝트|Project/i);
-  const projectControl = projectItem.getByRole('combobox').first();
-  if (await projectControl.isVisible().catch(() => false)
-    && await projectControl.isEnabled().catch(() => false)) {
-    await selectImageOption(surface, [/소유 프로젝트|Project/i], options.projectName);
-  } else {
-    await expect(projectItem).toContainText(options.projectName);
-  }
-  await selectImageOption(surface, [/^포맷|Disk Format/i], new RegExp(expectedFormat, 'i'));
-  await selectImageOption(surface, [/^OS Version$|OS 버전|OS version/i], options.osVersion).catch(async () => {
-    await fillImageField(surface, [/^OS Version$|OS 버전|OS version/i], options.osVersion);
+    const projectItem = imageFormItem(surface, /소유 프로젝트|Project/i);
+    const projectControl = projectItem.getByRole('combobox').first();
+    if (await projectControl.isVisible().catch(() => false)
+      && await projectControl.isEnabled().catch(() => false)) {
+      await selectImageOption(surface, [/소유 프로젝트|Project/i], options.projectName);
+    } else {
+      await expect(projectItem).toContainText(options.projectName);
+    }
+    await selectImageOption(surface, [/^포맷|Disk Format/i], new RegExp(expectedFormat, 'i'));
+    await selectImageOption(surface, [/^OS Version$|OS 버전|OS version/i], options.osVersion).catch(async () => {
+      await fillImageField(surface, [/^OS Version$|OS 버전|OS version/i], options.osVersion);
+    });
+    await selectImageOption(surface, [/^OS(?! Version)|운영 체제|운영체제|Operating System/i], options.os).catch(async () => {
+      await fillImageField(surface, [/^OS(?! Version)|운영 체제|운영체제|Operating System/i], options.os);
+    });
+    await fillImageField(surface, [/시스템 디스크 최솟값|최소 디스크|Min(?:imum)? Disk/i], options.minDisk);
+    await fillImageField(surface, [/메모리 최솟값|최소 메모리|Min(?:imum)? (?:RAM|Memory)/i], options.minRam);
+
+    await setImagePublicVisibility(surface);
+    await disableImageProtection(surface);
+
+    const fileInput = surface.locator('input[type="file"]').first();
+    await expect(fileInput).toHaveCount(1, { timeout: 15_000 });
+    await fileInput.setInputFiles(options.filePath);
+    detail({ name: options.imageName, format: expectedFormat, project: options.projectName });
+    return { listHeaders, surface };
   });
-  await selectImageOption(surface, [/^OS(?! Version)|운영 체제|운영체제|Operating System/i], options.os).catch(async () => {
-    await fillImageField(surface, [/^OS(?! Version)|운영 체제|운영체제|Operating System/i], options.os);
-  });
-  await fillImageField(surface, [/시스템 디스크 최솟값|최소 디스크|Min(?:imum)? Disk/i], options.minDisk);
-  await fillImageField(surface, [/메모리 최솟값|최소 메모리|Min(?:imum)? (?:RAM|Memory)/i], options.minRam);
 
-  await setImagePublicVisibility(surface);
-  await disableImageProtection(surface);
+  await step(2, 2, '이미지 업로드 및 ACTIVE 확인', async () => {
+    const metadataResponsePromise = page.waitForResponse(
+      response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === IMAGE_LIST_API_PATH,
+      { timeout: IMAGE_UPLOAD_TIMEOUT_MS },
+    );
+    const fileUploadWaiter = waitForImageFileUploadResponse(
+      page,
+      IMAGE_UPLOAD_TIMEOUT_MS,
+    );
 
-  const fileInput = surface.locator('input[type="file"]').first();
-  await expect(fileInput).toHaveCount(1, { timeout: 15_000 });
-  await fileInput.setInputFiles(options.filePath);
-
-  const metadataResponsePromise = page.waitForResponse(
-    response => response.request().method() === 'POST'
-      && new URL(response.url()).pathname === IMAGE_LIST_API_PATH,
-    { timeout: IMAGE_UPLOAD_TIMEOUT_MS },
-  );
-  const fileUploadWaiter = waitForImageFileUploadResponse(
-    page,
-    IMAGE_UPLOAD_TIMEOUT_MS,
-  );
-
-  try {
-    await clickCreateSubmitInSurface(surface);
-  } catch (error) {
-    fileUploadWaiter.cancel();
-    throw error;
-  }
-  const stopInput = await startImageUploadGuard(page);
-
-  try {
-    const metadataResponse = await metadataResponsePromise;
-    const metadata = await assertContrabassResponse(metadataResponse, '이미지 생성');
-    const metadataRecord = imageRecord(metadata.data);
-    const imageId = metadataRecord?.id;
-    if (!imageId || metadataRecord?.name !== options.imageName) {
-      throw new Error(
-        `이미지 생성 응답에서 이름 또는 ID를 확인하지 못했습니다: ${JSON.stringify(metadataRecord)}`,
-      );
-    }
-    const initialStatus = metadataRecord.status?.trim().toLocaleLowerCase();
-    if (!initialStatus || IMAGE_TERMINAL_FAILURE_STATUSES.has(initialStatus)) {
-      throw new Error(
-        `이미지 생성 응답의 초기 상태가 올바르지 않습니다: ${initialStatus ?? '(없음)'}`,
-      );
-    }
-
-    // POST로 이미지 리소스가 만들어진 즉시 이름을 보존해 QUEUED 고착도 추적할 수 있게 한다.
-    saveIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME, options.imageName);
-
-    const fileUploadResponse = await fileUploadWaiter.promise;
-    const uploadedId = imageUploadIdFromUrl(fileUploadResponse.url());
-    if (uploadedId !== imageId) {
-      throw new Error(`이미지 파일 업로드 대상 ID가 일치하지 않습니다: ${uploadedId ?? '(확인 불가)'} != ${imageId}`);
-    }
-    if (!fileUploadResponse.ok()) {
-      throw new Error(`이미지 파일 업로드가 실패했습니다. HTTP ${fileUploadResponse.status()}`);
-    }
-
-    let activeRecord: ContrabassImageRecord;
     try {
-      activeRecord = await waitForImageApiActive(
-        page,
-        listHeaders,
-        imageId,
-        options.imageName,
-      );
+      await clickCreateSubmitInSurface(surface);
     } catch (error) {
-      if (error instanceof ImageUploadTerminalError) {
-        await stopInput();
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForContrabassReady(page, options.projectName);
-        await waitForContrabassListReady(page);
-      }
+      fileUploadWaiter.cancel();
       throw error;
     }
+    const stopInput = await startImageUploadGuard(page);
 
-    await stopInput();
-    // ACTIVE 확인 이후에만 페이지를 한 번 갱신해 최종 상태를 UI에서도 검증한다.
-    const row = await refreshAndFindActiveImage(page, options.projectName, options.imageName);
-    const rowText = await row.innerText();
-    await expect(
-      row.getByText(options.projectName, { exact: true }).first(),
-    ).toBeVisible();
-    await expect(
-      row.getByText(new RegExp(`^${expectedFormat}$`, 'i')).first(),
-    ).toBeVisible();
-    await expect(
-      row.getByText(/^(public|공개)$/i).first(),
-    ).toBeVisible();
+    try {
+      const metadataResponse = await metadataResponsePromise;
+      const metadata = await assertContrabassResponse(metadataResponse, '이미지 생성');
+      const metadataRecord = imageRecord(metadata.data);
+      const imageId = metadataRecord?.id;
+      if (!imageId || metadataRecord?.name !== options.imageName) {
+        throw new Error(
+          `이미지 생성 응답에서 이름 또는 ID를 확인하지 못했습니다: ${JSON.stringify(metadataRecord)}`,
+        );
+      }
+      const initialStatus = metadataRecord.status?.trim().toLocaleLowerCase();
+      if (!initialStatus || IMAGE_TERMINAL_FAILURE_STATUSES.has(initialStatus)) {
+        throw new Error(
+          `이미지 생성 응답의 초기 상태가 올바르지 않습니다: ${initialStatus ?? '(없음)'}`,
+        );
+      }
 
-    const apiFormat = activeRecord.diskFormat?.trim().toLocaleLowerCase();
-    if (apiFormat && apiFormat !== expectedFormat.toLocaleLowerCase()) {
-      throw new Error(`API에서 확인한 이미지 포맷이 일치하지 않습니다: ${apiFormat} != ${expectedFormat.toLocaleLowerCase()}`);
-    }
-    const protectedValue = String(activeRecord.isProtected ?? '').toLocaleLowerCase();
-    if (protectedValue === 'true') {
-      throw new Error('API에서 확인한 이미지 보호 설정이 해제되지 않았습니다.');
-    }
-    if (!rowText.trim()) {
-      throw new Error('이미지 목록에서 생성된 이미지 행을 읽지 못했습니다.');
-    }
+      // POST로 이미지 리소스가 만들어진 즉시 이름을 보존해 QUEUED 고착도 추적할 수 있게 한다.
+      saveIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME, options.imageName);
 
-    const tcId = testInfo.title.split('|')[0]?.trim() || 'INT-CON-004';
-    await captureStep(page, testInfo, `${tcId}-success`);
-  } finally {
-    fileUploadWaiter.cancel();
-    await stopInput();
-  }
+      const fileUploadResponse = await fileUploadWaiter.promise;
+      const uploadedId = imageUploadIdFromUrl(fileUploadResponse.url());
+      if (uploadedId !== imageId) {
+        throw new Error(`이미지 파일 업로드 대상 ID가 일치하지 않습니다: ${uploadedId ?? '(확인 불가)'} != ${imageId}`);
+      }
+      if (!fileUploadResponse.ok()) {
+        throw new Error(`이미지 파일 업로드가 실패했습니다. HTTP ${fileUploadResponse.status()}`);
+      }
+
+      let activeRecord: ContrabassImageRecord;
+      try {
+        activeRecord = await waitForImageApiActive(
+          page,
+          listHeaders,
+          imageId,
+          options.imageName,
+        );
+      } catch (error) {
+        if (error instanceof ImageUploadTerminalError) {
+          await stopInput();
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForContrabassReady(page, options.projectName);
+          await waitForContrabassListReady(page);
+        }
+        throw error;
+      }
+
+      await stopInput();
+      // ACTIVE 확인 이후에만 페이지를 한 번 갱신해 최종 상태를 UI에서도 검증한다.
+      const row = await refreshAndFindActiveImage(page, options.projectName, options.imageName);
+      const rowText = await row.innerText();
+      await expect(
+        row.getByText(options.projectName, { exact: true }).first(),
+      ).toBeVisible();
+      await expect(
+        row.getByText(new RegExp(`^${expectedFormat}$`, 'i')).first(),
+      ).toBeVisible();
+      await expect(
+        row.getByText(/^(public|공개)$/i).first(),
+      ).toBeVisible();
+
+      const apiFormat = activeRecord.diskFormat?.trim().toLocaleLowerCase();
+      if (apiFormat && apiFormat !== expectedFormat.toLocaleLowerCase()) {
+        throw new Error(`API에서 확인한 이미지 포맷이 일치하지 않습니다: ${apiFormat} != ${expectedFormat.toLocaleLowerCase()}`);
+      }
+      const protectedValue = String(activeRecord.isProtected ?? '').toLocaleLowerCase();
+      if (protectedValue === 'true') {
+        throw new Error('API에서 확인한 이미지 보호 설정이 해제되지 않았습니다.');
+      }
+      if (!rowText.trim()) {
+        throw new Error('이미지 목록에서 생성된 이미지 행을 읽지 못했습니다.');
+      }
+
+      const tcId = testInfo.title.split('|')[0]?.trim() || 'INT-CON-004';
+      await captureStep(page, testInfo, `${tcId}-success`);
+    } finally {
+      fileUploadWaiter.cancel();
+      await stopInput();
+    }
+  });
 }

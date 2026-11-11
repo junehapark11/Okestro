@@ -11,9 +11,11 @@ import {
 import { loginGuestConsole, openInstanceWebConsole, waitForGuestConsoleText } from '../../support/console';
 import { TEST_ENV } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassReady } from '../../ui/screen';
-import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
+import { openContrabassList } from '../../ui/menu';
 import { findTableRow, waitForTableStatus } from '../../ui/table';
-import { clickListCreate, pageCreateSurface, selectByLabel, submitCreateForm } from '../../ui/form';
+import {
+  clickListCreate, pageCreateSurface, selectByLabel,
+} from '../../ui/form';
 
 export const LB_LIST_CANDIDATES = [
   '/contrabass/network/load-balancer',
@@ -87,15 +89,6 @@ export async function resolveContrabassListPath(
   }
 
   throw new Error(`목록 화면을 찾지 못했습니다: ${candidates.join(', ')}`);
-}
-
-export async function openInstanceList(
-  page: Page,
-  expectedProject?: string,
-): Promise<string> {
-  // 다른 nova 시나리오와 같이 왼쪽 메뉴로 이동한다(새로고침 없음).
-  await openContrabassMenuList(page, CONTRABASS_MENU.instance, expectedProject);
-  return CONTRABASS_MENU.instance.pathPrefix;
 }
 
 export async function openLoadBalancerList(
@@ -176,12 +169,6 @@ async function waitForCreateForm(page: Page): Promise<void> {
   });
 }
 
-function submitButton(page: Page): Locator {
-  return page.getByRole('button', { name: '저장', exact: true }).last()
-    .or(page.getByRole('button', { name: '생성', exact: true }).last())
-    .or(page.getByRole('button', { name: 'Create', exact: true }).last());
-}
-
 async function clickNextIfEnabled(page: Page): Promise<boolean> {
   const next = page.getByRole('button', { name: /^(다음|Next)$/ }).last();
   if (await isVisibleSoon(next) && await next.isEnabled().catch(() => false)) {
@@ -257,65 +244,6 @@ async function selectTableRadioByName(
   return true;
 }
 
-async function selectImageByName(
-  page: Page,
-  imageName: string,
-): Promise<boolean> {
-  const sourceImage = page.getByRole('radio', { name: /^이미지$/ }).first()
-    .or(page.locator('.ant-radio-wrapper').filter({ hasText: /^이미지$/ }).first());
-  if (await isVisibleSoon(sourceImage)) {
-    await sourceImage.click();
-  }
-  return selectTableRadioByName(page, /디스크 포맷|공유 범위/, imageName);
-}
-
-async function selectFlavorByName(
-  page: Page,
-  flavorName: string,
-): Promise<boolean> {
-  return selectTableRadioByName(page, /가상 CPU|가상 메모리/, flavorName);
-}
-
-async function fillVolumeSize(page: Page, size: string): Promise<boolean> {
-  const row = page.locator('div, .ant-row, .ant-form-item, .form-item').filter({
-    hasText: /볼륨 크기/,
-  }).filter({
-    has: page.locator('.ant-input-number, input[role="spinbutton"], input'),
-  }).last();
-  const input = row.locator('.ant-input-number input, input[role="spinbutton"], input:not([type="checkbox"]):not([type="radio"]):not([type="search"])').last();
-  if (!await isVisibleSoon(input)) return false;
-  await input.click();
-  await input.fill(size);
-  return true;
-}
-
-async function clickWizardAdd(page: Page, name: RegExp): Promise<boolean> {
-  const candidates = [
-    page.getByRole('button', { name }),
-    page.getByRole('link', { name }),
-    page.getByText(name),
-    page.locator('a, button, span, div').filter({ hasText: name }),
-  ];
-  for (const locator of candidates) {
-    const target = locator.first();
-    if (!await isVisibleSoon(target, 500)) continue;
-    await target.click();
-    await page.waitForTimeout(400);
-    return true;
-  }
-  return false;
-}
-
-async function confirmVisibleDialog(page: Page): Promise<void> {
-  const dialog = page.locator('.ant-modal:visible, .ant-drawer:visible').last();
-  if (!await isVisibleSoon(dialog)) return;
-  const confirm = dialog.getByRole('button', { name: /확인|추가|선택|OK/ }).last();
-  if (await isVisibleSoon(confirm) && await confirm.isEnabled().catch(() => false)) {
-    await confirm.click();
-    await page.waitForTimeout(400);
-  }
-}
-
 async function selectRowRadio(
   root: Page | Locator,
   name: string,
@@ -359,136 +287,6 @@ async function searchDialogTable(root: Page | Locator, name: string): Promise<vo
   await waitDialogTableReady(root);
 }
 
-const SEGMENT_DIALOG_ATTEMPTS = 3;
-
-async function addInstanceNetwork(
-  page: Page,
-  networkName: string,
-  subnetName: string,
-): Promise<boolean> {
-  const onSegmentStep = page.getByText('+ 고정 IP 추가').first()
-    .or(page.getByText(/고정 IP 추가/).first());
-  if (!await isVisibleSoon(onSegmentStep, 1_500)) return false;
-
-  const assigned = page.locator('tbody tr').filter({ hasText: networkName }).first();
-  const dialog = page.locator('.ant-modal:visible, .ant-drawer:visible').last();
-
-  for (let attempt = 1; ; attempt += 1) {
-    if (await isVisibleSoon(assigned, 800)) return true;
-    try {
-      await onSegmentStep.click();
-      await fillSegmentDialog(page, dialog, networkName, subnetName);
-      return true;
-    } catch (error) {
-      if (attempt >= SEGMENT_DIALOG_ATTEMPTS) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      console.log(` >> 세그먼트 설정 창이 닫혔거나 완료되지 않아 다시 시도 (${attempt + 1}/${SEGMENT_DIALOG_ATTEMPTS}): ${message.split('\n')[0]}`);
-      await closeSegmentDialog(dialog);
-    }
-  }
-}
-
-/** 세그먼트 설정 창이 남아 있으면 취소로 닫는다. 다시 시도하기 전에 표 행 검색이 창 안을 잡지 않게 한다. */
-async function closeSegmentDialog(dialog: Locator): Promise<void> {
-  if (!await dialog.isVisible().catch(() => false)) return;
-  const cancel = dialog.getByRole('button', { name: /취소|Cancel/ }).last();
-  if (await cancel.isVisible().catch(() => false)) await cancel.click();
-  await expect(dialog).toBeHidden({ timeout: 10_000 });
-}
-
-async function fillSegmentDialog(
-  page: Page,
-  dialog: Locator,
-  networkName: string,
-  subnetName: string,
-): Promise<void> {
-  await expect(dialog, '세그먼트 설정 모달').toBeVisible({ timeout: 10_000 });
-
-  // 'div'까지 후보로 두면 모달 전체를 감싼 div(tabindex=0)가 잡혀 그 가운데를 누르다 모달이 닫힌 적이 있다.
-  // 라디오만 찾아, 이미 선택돼 있으면(기본값) 누르지 않는다.
-  const autoAssign = dialog.locator('.ant-radio-wrapper').filter({ hasText: /세그먼트 내 자동 할당/ }).first();
-  if (await isVisibleSoon(autoAssign, 3_000)) {
-    const radio = autoAssign.locator('input[type="radio"]').first();
-    if (!await radio.isChecked().catch(() => false)) {
-      await autoAssign.click();
-    }
-  }
-
-  await waitDialogTableReady(dialog);
-  await searchDialogTable(dialog, networkName);
-
-  if (!await selectRowRadio(dialog, networkName)) {
-    const clear = dialog.locator('.anticon-close, .ant-input-clear-icon').first();
-    if (await isVisibleSoon(clear, 800)) {
-      await clear.click();
-      await waitDialogTableReady(dialog);
-    }
-    if (!await selectRowRadio(dialog, networkName)) {
-      throw new Error(`사전조건 DHCP 세그먼트 "${networkName}"를 찾지 못했습니다.`);
-    }
-  }
-
-  await selectRowRadio(dialog, subnetName).catch(() => undefined);
-
-  const add = dialog.getByRole('button', { name: '추가', exact: true }).last();
-  await expect(add).toBeVisible({ timeout: 10_000 });
-  await expect(add).toBeEnabled();
-  await add.click();
-
-  await expect(
-    page.locator('tbody tr').filter({ hasText: networkName }).first(),
-    `세그먼트 "${networkName}"가 인스턴스에 추가되지 않았습니다`,
-  ).toBeVisible({ timeout: 10_000 });
-}
-
-async function addInstanceSecurityGroup(
-  page: Page,
-  securityGroupName: string,
-): Promise<boolean> {
-  const checked = page.locator('tbody tr, .ant-checkbox-wrapper, .ant-transfer-list-content-item')
-    .filter({ hasText: securityGroupName })
-    .first();
-  const addVisible = await clickWizardAdd(page, /보안 그룹 추가|Add Security Group/);
-  const table = page.locator('.ant-table, table').filter({ hasText: /보안 그룹|Security Group/ }).first();
-  if (!addVisible && !await isVisibleSoon(table) && !await isVisibleSoon(checked, 800)) {
-    return false;
-  }
-
-  const dialog = page.locator('.ant-modal:visible, .ant-drawer:visible').last();
-  const root = await isVisibleSoon(dialog) ? dialog : page;
-  const search = root.getByPlaceholder(/항목 이름 또는 값을 입력해 주세요|Please enter/).first();
-  if (await isVisibleSoon(search, 3_000)) {
-    await search.fill(securityGroupName);
-    await search.press('Enter');
-    await page.waitForTimeout(400);
-  }
-
-  const row = root.locator('tbody tr').filter({ hasText: securityGroupName }).first();
-  if (await isVisibleSoon(row, 10_000)) {
-    const checkbox = row.locator('input[type="checkbox"]').first();
-    const radio = row.locator('.ant-radio-wrapper, input[type="radio"]').first();
-    if (await isVisibleSoon(checkbox) && !await checkbox.isChecked()) {
-      await checkbox.check({ force: true });
-    } else if (await isVisibleSoon(radio)) {
-      await radio.click();
-    } else {
-      await row.click();
-    }
-  } else if (await isVisibleSoon(checked, 3_000)) {
-    const box = checked.locator('input[type="checkbox"]').first();
-    if (await isVisibleSoon(box) && !await box.isChecked()) {
-      await box.check({ force: true });
-    } else {
-      await checked.click();
-    }
-  } else {
-    throw new Error(`사전조건 보안 그룹 "${securityGroupName}"를 찾지 못했습니다.`);
-  }
-
-  await confirmVisibleDialog(page);
-  return true;
-}
-
 async function fillLabeledInput(
   root: Page | Locator,
   label: RegExp,
@@ -530,138 +328,6 @@ async function fillExactLabeledNumber(
     return true;
   }
   return false;
-}
-
-async function enableConfigDrive(page: Page): Promise<boolean> {
-  const label = /설정 드라이브|설정 디스크|Config Drive|컨피그 드라이브|구성 드라이브/;
-  const labelText = page.getByText('설정 드라이브', { exact: true }).first();
-  const candidates = [
-    page.getByRole('checkbox', { name: label }),
-    page.getByRole('switch', { name: label }),
-    page.getByLabel(label),
-    page.locator('.ant-checkbox-wrapper').filter({ hasText: label }).locator('input[type="checkbox"]'),
-    page.locator('div, .ant-form-item, .form-item, .ant-row, label').filter({ hasText: label })
-      .locator('input[type="checkbox"], .ant-checkbox-input, button[role="switch"], .ant-switch')
-      .first(),
-  ];
-
-  if (await isVisibleSoon(labelText, 1_500)) {
-    const row = page.locator('div, label, .ant-form-item, .ant-row, .ant-checkbox-wrapper')
-      .filter({ has: labelText })
-      .last();
-    candidates.unshift(row.locator('input[type="checkbox"], .ant-checkbox').first());
-  }
-
-  for (const locator of candidates) {
-    const control = locator.first();
-    if (!await isVisibleSoon(control, 800)) continue;
-    const checked = await control.getAttribute('aria-checked') === 'true'
-      || await control.isChecked().catch(() => false);
-    if (!checked) await control.click({ force: true });
-    return true;
-  }
-
-  if (await isVisibleSoon(labelText, 800)) {
-    await labelText.click();
-    return true;
-  }
-  return false;
-}
-
-export type OctaviaInstanceOptions = {
-  name: string;
-  imageName: string;
-  flavorName: string;
-  networkName: string;
-  subnetName: string;
-  securityGroupName: string;
-  volumeTypeName: string;
-  volumeSize?: string;
-};
-
-export async function createOctaviaBackendInstance(
-  page: Page,
-  options: OctaviaInstanceOptions,
-  expectedProject?: string,
-): Promise<string> {
-  const listPath = await openInstanceList(page, expectedProject);
-  await clickListCreate(page);
-  await waitForCreateForm(page);
-
-  let filledName = false;
-  let filledImage = false;
-  let filledFlavor = false;
-  let filledNetwork = false;
-  let filledSg = false;
-  let filledVolumeType = false;
-  let filledVolumeSize = false;
-  let enabledConfigDrive = false;
-
-  for (let step = 0; step < 8; step += 1) {
-    const form = pageCreateSurface(page);
-    if (!filledName) {
-      filledName = await fillResourceName(form, options.name);
-      if (!filledName) {
-        throw new Error(`인스턴스 이름 입력란을 찾지 못했습니다: ${options.name}`);
-      }
-    }
-    if (!filledImage) {
-      filledImage = await selectImageByName(page, options.imageName);
-    }
-    if (!filledFlavor) {
-      filledFlavor = await selectFlavorByName(page, options.flavorName);
-    }
-    if (!filledNetwork) {
-      filledNetwork = await addInstanceNetwork(page, options.networkName, options.subnetName);
-    }
-    if (!filledSg) {
-      filledSg = await addInstanceSecurityGroup(page, options.securityGroupName);
-    }
-    if (!filledVolumeType) {
-      filledVolumeType = await selectIfPresent(
-        form,
-        /볼륨 타입|Volume Type|볼륨 유형/,
-        options.volumeTypeName,
-      );
-    }
-    if (!filledVolumeSize) {
-      filledVolumeSize = await fillVolumeSize(page, options.volumeSize ?? '12');
-    }
-    if (!enabledConfigDrive) {
-      enabledConfigDrive = await enableConfigDrive(page);
-    }
-    if (!await advanceWizardOrReadyToSubmit(page)) break;
-  }
-
-  if (!filledImage) {
-    throw new Error(`메타데이터 이미지 "${options.imageName}"를 인스턴스 소스 목록에서 찾지 못했습니다.`);
-  }
-  if (!filledFlavor) {
-    throw new Error(`사전조건 인스턴스 유형 "${options.flavorName}"를 목록에서 찾지 못했습니다.`);
-  }
-  if (!filledNetwork) {
-    throw new Error(`사전조건 DHCP 세그먼트 "${options.networkName}"를 인스턴스에 추가하지 못했습니다.`);
-  }
-  if (!enabledConfigDrive) {
-    enabledConfigDrive = await enableConfigDrive(page);
-  }
-  if (!enabledConfigDrive) {
-    throw new Error('설정 드라이브 체크박스를 찾지 못했습니다.');
-  }
-
-  if (!await isVisibleSoon(submitButton(page), 2_000)) {
-    throw new Error('인스턴스 생성 버튼을 찾지 못했습니다. 마법사 필수 단계가 끝나지 않았습니다.');
-  }
-
-  await submitCreateForm(
-    page,
-    pageCreateSurface(page),
-    (url, method) => method === 'POST' && /\/compute\/servers(?:\?|$)/.test(url),
-    `Octavia 인스턴스 ${options.name} 생성`,
-  );
-  await openContrabassList(page, listPath, expectedProject);
-  await findTableRow(page, options.name);
-  return listPath;
 }
 
 export type ConsoleMenuStep = {

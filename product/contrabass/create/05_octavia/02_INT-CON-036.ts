@@ -1,3 +1,4 @@
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import {
   type Page,
   type TestInfo,
@@ -9,14 +10,13 @@ import {
   generateResourceName,
   IDS_KEYS,
   requireIdsEnv,
-  requireMetadataImageName,
+  requireImageName,
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow } from '../../ui/table';
 import {
-  createOctaviaBackendInstance,
   createThresholdLoadBalancer,
 } from './octavia-ui';
 
@@ -28,36 +28,23 @@ export async function verifyThresholdAutoscalingLoadBalancer(
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
-  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
-  const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
-  const imageName = requireMetadataImageName();
+  const imageName = requireImageName();
 
 
   const instanceName = generateResourceName('scale');
-  await step(1, 3, '백엔드 인스턴스 scale 생성 요청', async () => {
+  await step(1, 2, '백엔드 인스턴스 scale 생성', async () => {
     detail({ name: instanceName, project: projectName, image: imageName, flavor: flavorName, network: networkName });
-    await createOctaviaBackendInstance(page, {
+    await createReadyInstance(page, IDS_KEYS.OCTAVIA_INSTANCE3_NAME, {
+      ...presetInstanceOptions(),
       name: instanceName,
-      imageName,
-      flavorName,
-      networkName,
-      subnetName,
-      securityGroupName,
-      volumeTypeName,
-    }, projectName);
-    saveIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE3_NAME, instanceName);
-    resource('CREATED', 'instance', instanceName);
-    await captureStep(page, testInfo, 'INT-CON-036-instance-created');
-  });
-
-  await step(2, 3, '백엔드 인스턴스 ACTIVE / RUNNING 확인', async () => {
-    await waitForInstancesReadyByApi(page, [instanceName], projectName);
+    });
+    await openContrabassMenuList(page, CONTRABASS_MENU.instance, projectName);
     await findTableRow(page, instanceName);
     await captureStep(page, testInfo, 'INT-CON-036-instance-active');
   });
 
   const lbName = generateResourceName('lbt');
-  await step(3, 3, '임계치 오토스케일링 로드밸런서 생성', async () => {
+  await step(2, 2, '임계치 오토스케일링 로드밸런서 생성', async () => {
     detail({ name: lbName, member: instanceName, scaleIn: 'CPU 30% 1분 1대', scaleOut: 'CPU 50% 1분 3대' });
     await createThresholdLoadBalancer(page, {
       name: lbName,

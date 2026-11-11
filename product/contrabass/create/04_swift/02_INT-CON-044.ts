@@ -1,8 +1,9 @@
 import { expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
-import { assertValidCinderResourceName, cinderInstancePrerequisites } from '../../support/cinder-data';
+import { assertValidCinderResourceName, cinderInstancePrerequisites, newCinderResourceName } from '../../support/cinder-data';
 import {
   generateResourceName,
   IDS_KEYS,
@@ -54,7 +55,6 @@ const RESTORED_VOLUME_COMMANDS = [
 ] as const;
 
 type IncrementalResourceKey =
-  | typeof IDS_KEYS.SWIFT_INCR_INSTANCE_NAME
   | typeof IDS_KEYS.SWIFT_INCR_VOLUME_NAME
   | typeof IDS_KEYS.SWIFT_INCR_BACKUP_SCHEDULE_NAME
   | typeof IDS_KEYS.SWIFT_INCR_RESTORED_VOLUME_NAME;
@@ -400,36 +400,41 @@ export async function createIncrementalVolumeBackup(
   const data = cinderInstancePrerequisites();
   const ui = new CinderPage(page);
 
-  const instanceName = await createTrackedResource(IDS_KEYS.SWIFT_INCR_INSTANCE_NAME, 'inst-incr',
-    name => ui.createInstance({
-      name,
-      imageName: data.imageName,
-      flavorName: data.flavorName,
-      networkName: data.networkName,
-      bootVolumeSizeGiB: VOLUME_SIZE_GIB,
-    }));
-  await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
+  const instanceName = await step(1, 4, '인스턴스 생성', async () => {
+    const name = newCinderResourceName('inst-incr');
+    await createReadyInstance(page, IDS_KEYS.SWIFT_INCR_INSTANCE_NAME, { ...presetInstanceOptions(), name });
+    detail({ name });
+    return name;
+  });
 
-  const volumeName = await createTrackedResource(IDS_KEYS.SWIFT_INCR_VOLUME_NAME, 'vol-incr',
-    name => ui.createVolume(data.projectName, {
-      name,
-      volumeTypeName: data.volumeTypeName,
-      sizeGiB: VOLUME_SIZE_GIB,
-    }));
-  await ui.expectVolumeAvailable(volumeName);
-  await ui.attachVolume(instanceName, volumeName);
+  const volumeName = await step(2, 4, '추가 볼륨 생성 및 연결', async () => {
+    const name = await createTrackedResource(IDS_KEYS.SWIFT_INCR_VOLUME_NAME, 'vol-incr',
+      volume => ui.createVolume(data.projectName, {
+        name: volume,
+        volumeTypeName: data.volumeTypeName,
+        sizeGiB: VOLUME_SIZE_GIB,
+      }));
+    await ui.expectVolumeAvailable(name);
+    await ui.attachVolume(instanceName, name);
+    detail({ name, sizeGiB: VOLUME_SIZE_GIB, instance: instanceName });
+    return name;
+  });
 
-  const consolePage = await openInstanceWebConsole(page, context, instanceName);
-  try {
-    await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
-      waitForPrompts: true,
-      promptTimeoutMs: 90_000,
-    });
-    await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS, undefined, { fastTyping: true });
-    await captureStep(consolePage, testInfo, 'INT-CON-044-mount');
-  } finally {
-    await consolePage.close().catch(() => undefined);
-  }
+  await step(3, 4, '웹콘솔 볼륨 마운트', async () => {
+    const consolePage = await openInstanceWebConsole(page, context, instanceName);
+    try {
+      await loginGuestConsole(consolePage, TEST_ENV.guestUsername, TEST_ENV.guestPassword, {
+        waitForPrompts: true,
+        promptTimeoutMs: 90_000,
+      });
+      await runGuestConsoleCommands(consolePage, MOUNT_COMMANDS, undefined, { fastTyping: true });
+      await captureStep(consolePage, testInfo, 'INT-CON-044-mount');
+    } finally {
+      await consolePage.close().catch(() => undefined);
+    }
+  });
 
-  await createIncrementalBackupSchedule(page, context, testInfo, instanceName, volumeName);
+  await step(4, 4, '증분 볼륨 백업 스케줄 생성 및 복원 확인', () => (
+    createIncrementalBackupSchedule(page, context, testInfo, instanceName, volumeName)
+  ));
 }

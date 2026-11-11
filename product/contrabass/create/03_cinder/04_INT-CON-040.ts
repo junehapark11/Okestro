@@ -1,12 +1,12 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CINDER_PATHS, CinderPage } from '../../support/cinder';
 import {
-  cinderInstancePrerequisites,
-  CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
 import { getIdsEnv, IDS_KEYS, removeIdsEnv, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
 import { ContrabassResponseError } from '../../ui/screen';
@@ -79,7 +79,7 @@ async function runGuestConsoleStep(
   await page.bringToFront();
 }
 
-async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
+async function ensureSourceInstance(page: Page): Promise<{
   instanceName: string;
   createdHere: boolean;
 }> {
@@ -92,18 +92,9 @@ async function ensureSourceInstance(page: Page, cinder: CinderPage): Promise<{
 
   // 개별 실행·잔여 키만 있는 경우: 기존 ids 키를 지우고 소스 인스턴스를 새로 만든다.
   removeIdsEnv(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME);
-  const data = cinderInstancePrerequisites();
-  const instanceName = await createTrackedCinderResource(
-    IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME,
-    'inst-vol',
-    name => cinder.createInstance({
-      ...data,
-      name,
-      bootVolumeSizeGiB: CINDER_SETTINGS.bootVolumeSizeGiB,
-    }),
-  );
+  const instanceName = newCinderResourceName('inst-vol');
+  await createReadyInstance(page, IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, { ...presetInstanceOptions(), name: instanceName });
   saveIdsEnv(IDS_KEYS.CINDER_040_OWNED_SOURCE, '1');
-  await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
   return { instanceName, createdHere: true };
 }
 
@@ -112,13 +103,10 @@ export async function restoreInstanceFromRootSnapshot(
   context: BrowserContext,
   testInfo: TestInfo,
 ): Promise<void> {
-  const projectName = TEST_ENV.projectName;
-  const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
-  const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const cinder = new CinderPage(page);
 
   const { instanceName: sourceInstanceName, createdHere } = await step(1, 4, '원본 인스턴스 준비', async () => {
-    const source = await ensureSourceInstance(page, cinder);
+    const source = await ensureSourceInstance(page);
     detail({
       name: source.instanceName,
       source: source.createdHere ? '개별 생성' : '039 재사용',
@@ -143,12 +131,10 @@ export async function restoreInstanceFromRootSnapshot(
     const snapshotName = await createTrackedCinderResource(IDS_KEYS.CINDER_ROOT_SNAPSHOT_NAME, 'snap-root',
       name => createRootSnapshot(cinder, sourceInstanceName, name));
     await cinder.expectSnapshotAvailable(snapshotName);
-    const name = await createTrackedCinderResource(
-      IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME,
-      'inst-rst',
-      instance => cinder.createInstanceFromVolumeSnapshot(snapshotName, { name: instance, flavorName, networkName }),
-    );
-    await waitForInstancesReadyByApi(page, [name], projectName);
+    const name = newCinderResourceName('inst-rst');
+    await createReadyInstance(page, IDS_KEYS.CINDER_RESTORED_INSTANCE_NAME, {
+      ...presetInstanceOptions(), name, source: { kind: 'volumeSnapshot', name: snapshotName },
+    });
     detail({ snapshot: snapshotName, instance: name });
     return name;
   });

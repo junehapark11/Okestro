@@ -18,7 +18,10 @@ import {
   submitCreateForm,
   waitForCreateSurface,
 } from '../../ui/form';
-import { createNovaInstance, openInstanceListByMenu } from '../../support/nova-instance';
+import { openInstanceListByMenu } from '../../support/nova-instance';
+import { createInstance, expectInstanceCreationRejected, presetInstanceOptions } from '../../support/instance-create';
+import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { findTableRow } from '../../ui/table';
 import {
   findProjectRow,
   openProjectQuotaEdit,
@@ -109,34 +112,25 @@ export async function verifyProjectInstanceQuota(page: Page, testInfo: TestInfo)
   try {
     await step(4, 5, '첫 번째 인스턴스 생성(쿼터 이내)', async () => {
       await switchContrabassProject(page, projectName);
-      await createNovaInstance(page, {
-        role: 'DHCP',
+      await createInstance(page, {
+        ...presetInstanceOptions(QUOTA_SECURITY_GROUP),
         name: firstName,
         description: 'BQA Quota Test Instance 1',
-        idsKey: IDS_KEYS.QUOTA_INSTANCE_NAMES,
-        flavorName,
-        networkName,
         projectName,
-        securityGroupName: QUOTA_SECURITY_GROUP,
-        skipIdsSave: true,
       });
+      await waitForInstancesReadyByApi(page, [firstName], projectName);
+      await findTableRow(page, firstName);
       resource('CREATED', 'instance', firstName);
       detail({ name: firstName, project: projectName, flavor: flavorName, network: networkName });
       await captureStep(page, testInfo, 'INT-CON-046-first-instance');
     });
 
     await step(5, 5, '두 번째 인스턴스 생성 거절 확인(쿼터 초과)', async () => {
-      await createNovaInstance(page, {
-        role: 'DHCP',
+      await expectInstanceCreationRejected(page, {
+        ...presetInstanceOptions(QUOTA_SECURITY_GROUP),
         name: secondName,
         description: 'BQA Quota Test Instance 2',
-        idsKey: IDS_KEYS.QUOTA_INSTANCE_NAMES,
-        flavorName,
-        networkName,
         projectName,
-        securityGroupName: QUOTA_SECURITY_GROUP,
-        skipIdsSave: true,
-        expectFailure: true,
       });
       await captureStep(page, testInfo, 'INT-CON-046-quota-exceeded');
 

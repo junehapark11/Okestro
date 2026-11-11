@@ -2,7 +2,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { generateResourceName, IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
-import { createNovaInstance } from '../../support/nova-instance';
+import { createInstance, presetInstanceOptions, recordCreatedInstance } from '../../support/instance-create';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { openPreparedGuestConsole, waitForGuestConsoleText, runGuestConsoleCommands } from '../../support/console';
 import { switchContrabassProject } from '../../support/project';
@@ -61,10 +61,8 @@ export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promi
   const certificate = readSslCertificateFile(TEST_ENV.sslCertPath);
   const imageName = selectedImageName().trim();
   if (!imageName) throw new Error('TEST_IMAGE_NAME에 인스턴스 생성용 이미지를 설정하세요.');
-  const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
-  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
   const certificateName = generateResourceName('ssl-cert');
   const instance1 = generateResourceName('ssl-vm1');
   const instance2 = generateResourceName('ssl-vm2');
@@ -90,13 +88,12 @@ export async function verifySslOffloading(page: Page, testInfo: TestInfo): Promi
       [instance1, IDS_KEYS.BARBICAN_INSTANCE1_NAME],
       [instance2, IDS_KEYS.BARBICAN_INSTANCE2_NAME],
     ] as const) {
-      await createNovaInstance(page, {
+      await createInstance(page, {
         // DHCP는 저장된 세그먼트에서 자동 IP 할당한다. subnetName은 수동 IP 입력 옵션이다.
-        role: 'DHCP', name, idsKey, flavorName, networkName, securityGroupName,
+        ...presetInstanceOptions(), name,
         description: 'BQA Test SSL Backend Instance',
-        skipStatusWait: true,
       });
-      resource('CREATED', 'instance', name);
+      recordCreatedInstance(idsKey, name);
       detail({ name, network: networkName });
     }
   });

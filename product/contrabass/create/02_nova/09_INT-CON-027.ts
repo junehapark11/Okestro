@@ -5,7 +5,6 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
@@ -20,7 +19,7 @@ import {
   submitCreateForm,
   waitForCreateSurface,
 } from '../../ui/form';
-import { createNovaInstance } from '../../support/nova-instance';
+import { createInstance, presetInstanceOptions, recordCreatedInstance } from '../../support/instance-create';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { countEnabledUpComputeHosts } from './nova-ui';
 import { isContrabassAuthError } from '../../support/session-retry';
@@ -53,17 +52,12 @@ async function createPlacementGroupInstance(
   page: Page,
   name: string,
   groupName: string,
-): Promise<Locator> {
-  return createNovaInstance(page, {
-    role: 'DHCP',
+): Promise<void> {
+  return createInstance(page, {
+    ...presetInstanceOptions(),
     name,
     description: 'BQA Test Anti-Affinity Instance',
-    idsKey: IDS_KEYS.BATCH_INSTANCE_NAMES,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     placementGroupName: groupName,
-    skipIdsSave: true,
-    skipStatusWait: true,
   });
 }
 
@@ -186,13 +180,11 @@ export async function createAntiAffinityServerGroup(
     for (const name of names) {
       await createPlacementGroupInstanceSafely(page, name, groupName);
       createdNames.push(name);
-      saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
-      resource('CREATED', 'instance', name);
+      recordCreatedInstance(IDS_KEYS.BATCH_INSTANCE_NAMES, name, createdNames.join(','));
     }
     await createPlacementGroupInstanceSafely(page, overflowName, groupName);
     createdNames.push(overflowName);
-    saveIdsEnv(IDS_KEYS.BATCH_INSTANCE_NAMES, createdNames.join(','));
-    resource('CREATED', 'instance', overflowName);
+    recordCreatedInstance(IDS_KEYS.BATCH_INSTANCE_NAMES, overflowName, createdNames.join(','));
 
     const readyNames = await waitForInstancesReadyByApi(page, createdNames, TEST_ENV.projectName, {
       allowFailedInstances: true,

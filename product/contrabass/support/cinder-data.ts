@@ -14,6 +14,13 @@ export function assertValidCinderResourceName(name: string): void {
   }
 }
 
+/** 이름 길이 제한을 확인한 자원 이름을 만든다. */
+export function newCinderResourceName(resourceType: string): string {
+  const name = generateResourceName(resourceType);
+  assertValidCinderResourceName(name);
+  return name;
+}
+
 export type CinderResourceKey = Extract<
   typeof IDS_KEYS[keyof typeof IDS_KEYS],
   `PW_CINDER_${string}`
@@ -175,8 +182,7 @@ export async function createTrackedCinderResource(
   resourceType: string,
   create: (name: string) => Promise<void>,
 ): Promise<string> {
-  const name = generateResourceName(resourceType);
-  assertValidCinderResourceName(name);
+  const name = newCinderResourceName(resourceType);
   await create(name);
   saveIdsEnv(key, name);
   logCinderResource('CREATED', key, name);

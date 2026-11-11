@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep, clickMenuItem, openMenuGroup } from '../../../../common/utils/actions';
 import { waitForContrabassListReady } from '../../ui/screen';
 import { findTableRow } from '../../ui/table';
@@ -45,13 +46,20 @@ async function openHaSettingDetail(page: Page): Promise<string> {
  * HA 관리 > HA 설정 목록 → 선택한 HA 설정 상세(HA 호스트 탭) → HA 관리 > HA 호스트 목록.
  */
 export async function captureMasakariScreens(page: Page, testInfo: TestInfo): Promise<void> {
-  await openHaMenu(page, 'HA 설정');
-  await captureStep(page, testInfo, 'INT-CON-054-01-ha-settings');
+  await step(1, 3, 'HA 설정 목록 확인', async () => {
+    await openHaMenu(page, 'HA 설정');
+    await captureStep(page, testInfo, 'INT-CON-054-01-ha-settings');
+  });
 
-  const segmentName = await openHaSettingDetail(page);
-  console.log(`[INT-CON-054] HA 설정 상세 확인: ${segmentName}`);
-  await captureStep(page, testInfo, 'INT-CON-054-02-ha-setting-detail');
+  await step(2, 3, 'HA 설정 상세 확인', async () => {
+    const segmentName = await openHaSettingDetail(page);
+    console.log(`[INT-CON-054] HA 설정 상세 확인: ${segmentName}`);
+    await captureStep(page, testInfo, 'INT-CON-054-02-ha-setting-detail');
+    detail({ segment: segmentName });
+  });
 
-  await openHaMenu(page, 'HA 호스트');
-  await captureStep(page, testInfo, 'INT-CON-054-03-ha-hosts');
+  await step(3, 3, 'HA 호스트 목록 확인', async () => {
+    await openHaMenu(page, 'HA 호스트');
+    await captureStep(page, testInfo, 'INT-CON-054-03-ha-hosts');
+  });
 }

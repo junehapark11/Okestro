@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+import { step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 
 const SYSTEM_SERVICE_TABS = [
@@ -24,15 +25,20 @@ export async function captureSystemServiceTabs(
   page: Page,
   testInfo: TestInfo,
 ): Promise<void> {
-  await page.getByText('settings관리', { exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('menuitem', { name: '시스템 정보' }).click();
+  const total = SYSTEM_SERVICE_TABS.length + 1;
+  await step(1, total, '시스템 정보 화면 진입', async () => {
+    await page.getByText('settings관리', { exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole('menuitem', { name: '시스템 정보' }).click();
+  });
 
-  for (const tab of SYSTEM_SERVICE_TABS) {
-    const tabLocator = page.getByRole('tab', { name: tab.name, exact: tab.exact });
-    await expect(tabLocator).toBeVisible({ timeout: 30_000 });
-    await tabLocator.click();
-    await expect(tabLocator).toHaveAttribute('aria-selected', 'true');
-    await waitForTabContentReady(page, tab.name);
-    await captureStep(page, testInfo, `INT-CON-060-${tab.shot}`);
+  for (const [index, tab] of SYSTEM_SERVICE_TABS.entries()) {
+    await step(index + 2, total, `${tab.name} 탭 확인`, async () => {
+      const tabLocator = page.getByRole('tab', { name: tab.name, exact: tab.exact });
+      await expect(tabLocator).toBeVisible({ timeout: 30_000 });
+      await tabLocator.click();
+      await expect(tabLocator).toHaveAttribute('aria-selected', 'true');
+      await waitForTabContentReady(page, tab.name);
+      await captureStep(page, testInfo, `INT-CON-060-${tab.shot}`);
+    });
   }
 }

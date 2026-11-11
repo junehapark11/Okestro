@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
 import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
@@ -270,54 +271,70 @@ export async function verifyHostMaintenanceMode(page: Page, testInfo: TestInfo):
     console.log(`[INT-CON-048] VM별 블록 마이그레이션: ${Object.entries(perVm).map(([name, on]) => `${name}=${on ? '체크' : '안 함'}`).join(', ')}`);
   }
 
-  await openComputeHostList(page);
-  // 이전 실행이 해제 전에 끝나 유지보수 모드로 남아 있으면 실행 메뉴가 없으므로 먼저 알려준다.
-  if (await hostUsageState(page, sourceHost) === 'disabled') {
-    throw new Error(`[INT-CON-048] ${sourceHost}가 이미 유지보수 모드(DISABLED)입니다. 행 작업에서 "유지 보수 모드 해제" 후 다시 실행하세요.`);
-  }
-  const sourceRow = await findTableRow(page, sourceHost);
-  await openRowAction(page, sourceRow, /^유지 보수 모드 실행$/);
-  const modal = await waitForCreateSurface(page, '유지 보수 모드');
-  await expect(modal.getByText(sourceHost, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
-  await captureStep(page, testInfo, 'INT-CON-048-01-maintenance');
+  const modal = await step(1, 5, '유지보수 모드 창 열기', async () => {
+    await openComputeHostList(page);
+    // 이전 실행이 해제 전에 끝나 유지보수 모드로 남아 있으면 실행 메뉴가 없으므로 먼저 알려준다.
+    if (await hostUsageState(page, sourceHost) === 'disabled') {
+      throw new Error(`[INT-CON-048] ${sourceHost}가 이미 유지보수 모드(DISABLED)입니다. 행 작업에서 "유지 보수 모드 해제" 후 다시 실행하세요.`);
+    }
+    const sourceRow = await findTableRow(page, sourceHost);
+    await openRowAction(page, sourceRow, /^유지 보수 모드 실행$/);
+    const modal = await waitForCreateSurface(page, '유지 보수 모드');
+    await expect(modal.getByText(sourceHost, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+    await captureStep(page, testInfo, 'INT-CON-048-01-maintenance');
+    detail({ source: sourceHost });
+    return modal;
+  });
 
-  await selectTargetHost(modal, targetHost);
-  await modal.getByRole('button', { name: '사전 점검', exact: true }).last().click();
-  await waitForContrabassListReady(page);
-  await expect(modal.getByText('사전 점검 결과', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  await captureStep(page, testInfo, 'INT-CON-048-02-precheck');
+  await step(2, 5, '이동 호스트 선택 및 사전 점검', async () => {
+    await selectTargetHost(modal, targetHost);
+    await modal.getByRole('button', { name: '사전 점검', exact: true }).last().click();
+    await waitForContrabassListReady(page);
+    await expect(modal.getByText('사전 점검 결과', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await captureStep(page, testInfo, 'INT-CON-048-02-precheck');
+    detail({ target: targetHost });
+  });
 
-  const applied = await applyBlockMigration(modal, options);
-  await captureStep(page, testInfo, 'INT-CON-048-03-block-migration');
+  const applied = await step(3, 5, '블록 마이그레이션 설정', async () => {
+    const applied = await applyBlockMigration(modal, options);
+    await captureStep(page, testInfo, 'INT-CON-048-03-block-migration');
+    detail({ block: blockMode });
+    return applied;
+  });
 
   // 확인을 누른 뒤에는 어떤 단계에서 실패해도 유지보수 모드 해제를 시도해 호스트를 원래대로 돌려놓는다.
   let failure: unknown;
   let failedVms: { name: string; status: string }[] = [];
   try {
-    failedVms = await submitMaintenance(page, modal, applied);
-    const failedNames = new Set(failedVms.map(vm => vm.name));
-    const migratedVms = Object.keys(applied).filter(name => !failedNames.has(name));
-    if (migratedVms.length > 0) {
-      await waitForMigrationHistory(page, testInfo, migratedVms, sourceHost, targetHost);
-    }
-    await openComputeHostList(page);
-    await expect.poll(() => hostUsageState(page, sourceHost), {
-      timeout: 2 * 60_000,
-      message: `${sourceHost} 이용 상태가 DISABLED(유지보수 모드)로 바뀌지 않았습니다.`,
-    }).toBe('disabled');
-    console.log(`[INT-CON-048] ${sourceHost} 유지보수 모드 진입 확인 (이용 상태 DISABLED)`);
-    await captureStep(page, testInfo, 'INT-CON-048-05-maintenance-on');
+    failedVms = await step(4, 5, '유지보수 모드 실행 및 마이그레이션 확인', async () => {
+      const failed = await submitMaintenance(page, modal, applied);
+      const failedNames = new Set(failed.map(vm => vm.name));
+      const migratedVms = Object.keys(applied).filter(name => !failedNames.has(name));
+      if (migratedVms.length > 0) {
+        await waitForMigrationHistory(page, testInfo, migratedVms, sourceHost, targetHost);
+      }
+      await openComputeHostList(page);
+      await expect.poll(() => hostUsageState(page, sourceHost), {
+        timeout: 2 * 60_000,
+        message: `${sourceHost} 이용 상태가 DISABLED(유지보수 모드)로 바뀌지 않았습니다.`,
+      }).toBe('disabled');
+      console.log(`[INT-CON-048] ${sourceHost} 유지보수 모드 진입 확인 (이용 상태 DISABLED)`);
+      await captureStep(page, testInfo, 'INT-CON-048-05-maintenance-on');
+      return failed;
+    });
   } catch (error) {
     failure = error;
   }
 
   try {
-    await openComputeHostList(page);
-    if (await hostUsageState(page, sourceHost) === 'disabled') {
-      await exitMaintenanceMode(page, testInfo, sourceHost);
-    } else {
-      console.log(`[INT-CON-048] ${sourceHost} 이용 상태가 DISABLED가 아니라 해제를 건너뜁니다.`);
-    }
+    await step(5, 5, '유지보수 모드 해제', async () => {
+      await openComputeHostList(page);
+      if (await hostUsageState(page, sourceHost) === 'disabled') {
+        await exitMaintenanceMode(page, testInfo, sourceHost);
+      } else {
+        console.log(`[INT-CON-048] ${sourceHost} 이용 상태가 DISABLED가 아니라 해제를 건너뜁니다.`);
+      }
+    });
   } catch (error) {
     console.error(`[INT-CON-048] 유지보수 모드 해제 실패(콘솔에서 직접 해제 필요): ${error instanceof Error ? error.message : String(error)}`);
     if (!failure) failure = error;

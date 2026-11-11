@@ -750,8 +750,8 @@ export function selectedImageName(): string {
   return TEST_ENV.imageName;
 }
 
-/** 옥타비아 인스턴스가 쓸 이미지(IMAGE_NAME). */
-export function requireMetadataImageName(): string {
+/** 인스턴스에 쓸 이미지(IMAGE_NAME). 비어 있으면 생성 화면에 들어가기 전에 실패한다. */
+export function requireImageName(): string {
   const name = selectedImageName().trim();
   if (!name) {
     throw new Error(

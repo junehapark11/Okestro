@@ -1,5 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -7,6 +7,7 @@ import {
   cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
 import { IDS_KEYS, TEST_ENV } from '../../support/env';
 import {
@@ -45,9 +46,8 @@ export async function createMultipleAttachedVolumes(
   const settings = CINDER_SETTINGS;
   const cinder = new CinderPage(page);
   const instanceName = await step(1, 3, '인스턴스 생성', async () => {
-    const name = await createTrackedCinderResource(IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, 'inst-vol',
-      instance => cinder.createInstance({ ...data, name: instance, bootVolumeSizeGiB: settings.bootVolumeSizeGiB }));
-    await waitForInstancesReadyByApi(page, [name], data.projectName);
+    const name = newCinderResourceName('inst-vol');
+    await createReadyInstance(page, IDS_KEYS.CINDER_SINGLE_INSTANCE_NAME, { ...presetInstanceOptions(), name });
     detail({ name, flavor: data.flavorName, network: data.networkName });
     return name;
   });

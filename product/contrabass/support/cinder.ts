@@ -13,12 +13,13 @@ import {
 } from '../ui/screen';
 import { openContrabassList } from '../ui/menu';
 import { findTableRow, openRowAction, waitForTableStatus } from '../ui/table';
-import { clickListCreate, pageCreateSurface, submitCreateForm } from '../ui/form';
+import {
+  clickListCreate, pageCreateSurface, ResourceForm, submitCreateForm,
+} from '../ui/form';
 import { authorizationFromCookie, captureListHeaders, fetchNamedRecordsFresh, LIST_API_HEADER_NAMES } from './list-api';
 import { captureImageApiHeaders, refreshAndFindActiveImage, waitForImageApiActive } from './image';
 import { waitForClickedDelete } from './delete';
 import { assertValidCinderResourceName } from './cinder-data';
-import { selectNovaNamedRow, selectNovaVolumeType } from './nova-instance';
 
 export const CINDER_PATHS = {
   image: '/contrabass/initialization/image',
@@ -30,18 +31,6 @@ export const CINDER_PATHS = {
   volumeGroup: '/contrabass/storage/volume-group',
   volumeType: '/contrabass/storage/volume-type',
 } as const;
-
-export type CinderInstanceData = {
-  name: string;
-  imageName: string;
-  flavorName: string;
-  networkName: string;
-  bootVolumeSizeGiB: string;
-  /** 1단계 프로젝트 표에서 고를 소유 프로젝트. 없으면 화면 기본값을 둔다. */
-  projectName?: string;
-  /** 부팅 볼륨 타입. 없으면 화면 기본값을 둔다. */
-  volumeTypeName?: string;
-};
 
 export type CinderVolumeData = {
   name: string;
@@ -68,29 +57,21 @@ const SNAPSHOT_LIST_API = '/v1/contrabass/admin/block-storage/volumes/snapshots'
 
 export class CinderPage {
   private readonly page: Page;
+  private readonly form: ResourceForm;
   private readonly listCreateButton: Locator;
   private readonly itemSearchInputs: Locator;
   private readonly resourceNameInput: Locator;
-  private readonly nextButton: Locator;
-  private readonly addFixedIpButton: Locator;
-  private readonly instanceSubmitButton: Locator;
   private readonly surface: Locator;
   private readonly volumeSizeInput: Locator;
   private readonly volumeExtensionSizeInput: Locator;
   private readonly confirmButton: Locator;
-  private readonly bootableVolumeSource: Locator;
-  private readonly configDriveCheckbox: Locator;
-  private readonly configDriveSwitch: Locator;
   private readonly snapshotCreateHeading: Locator;
-  private readonly loadingControls: Locator;
-  private readonly formErrors: Locator;
   private readonly sessionDialog: Locator;
 
   constructor(page: Page) {
     this.page = page;
+    this.form = new ResourceForm(page);
     this.surface = pageCreateSurface(page);
-    this.loadingControls = this.surface.locator('.ant-spin-spinning, .ant-spin-blur, .ant-select-loading').filter({ visible: true });
-    this.formErrors = this.surface.locator('.ant-form-item-has-error').filter({ visible: true });
     this.sessionDialog = page.getByRole('dialog').filter({ visible: true })
       .filter({ hasText: /로그인 시간이 만료|계속 작업하시려면/ }).last();
     this.snapshotCreateHeading = page.getByRole('heading', {
@@ -101,10 +82,6 @@ export class CinderPage {
       .filter({ visible: true }).last();
     this.confirmButton = page.getByRole('button', { name: /확인|Confirm|OK/i, exact: true })
       .filter({ visible: true }).last();
-    this.bootableVolumeSource = page.getByRole('radio', { name: '부팅 가능한 볼륨', exact: true });
-    this.configDriveCheckbox = page.getByRole('checkbox', { name: '설정 디스크를 붙여서 인스턴스 부팅' });
-    this.configDriveSwitch = page.getByText('설정 드라이브', { exact: true })
-      .locator('xpath=ancestor::*[.//*[@role="switch"]][1]').getByRole('switch');
     this.listCreateButton = page
       .getByRole('button', { name: /^(?:add\s*)?생성$|^\+\s*생성$|^Create$/i })
       .filter({ visible: true });
@@ -114,17 +91,6 @@ export class CinderPage {
     this.resourceNameInput = page
       .getByRole('textbox', { name: /이름을 입력해 주세요\.?/ })
       .first();
-    this.nextButton = page
-      .getByRole('button', { name: /다음|Next/i, exact: true })
-      .filter({ visible: true })
-      .last();
-    this.addFixedIpButton = page.getByRole('button', {
-      name: /고정 IP 추가|Add Fixed IP/i,
-    });
-    this.instanceSubmitButton = page
-      .getByRole('button', { name: /생성|Create/i, exact: true })
-      .filter({ visible: true })
-      .last();
   }
 
   /**
@@ -500,94 +466,6 @@ export class CinderPage {
     return true;
   }
 
-  async createInstance(data: CinderInstanceData): Promise<void> {
-    await openContrabassList(this.page, CINDER_PATHS.instance);
-    await this.clickListCreate();
-    await this.page.waitForURL(/\/compute\/instance\/create/);
-    await expect(this.page.getByText(/인스턴스 생성|Create Instance/i).first()).toBeVisible();
-
-    await this.fillResourceName(data.name);
-    if (data.projectName) await selectNovaNamedRow(this.page, data.projectName);
-    await this.goToNextStep(this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i));
-    await this.selectInstanceImage(data.imageName);
-    await this.configureBootVolume(data.bootVolumeSizeGiB);
-    if (data.volumeTypeName) await selectNovaVolumeType(this.page, data.volumeTypeName);
-    await this.completeInstanceCreation(data);
-  }
-
-  async createInstanceFromVolumeSnapshot(
-    snapshotName: string,
-    data: Omit<CinderInstanceData, 'imageName' | 'bootVolumeSizeGiB'>,
-  ): Promise<void> {
-    await openContrabassList(this.page, CINDER_PATHS.snapshot);
-    const snapshotRow = await findTableRow(this.page, snapshotName);
-    await expect(snapshotRow).toContainText(/AVAILABLE|사용 가능|사용가능/i);
-    await openRowAction(this.page, snapshotRow, /인스턴스 생성|Create Instance/i);
-    await this.page.waitForURL(/\/compute\/instance\/create/);
-
-    await this.fillResourceName(data.name);
-    await this.goToNextStep();
-    const snapshotSource = this.page.getByRole('radio', {
-      name: /볼륨 스냅샷|Volume Snapshot/i,
-    });
-    await expect(snapshotSource).toBeChecked();
-    await expect(
-      this.page.getByRole('row').filter({ hasText: snapshotName }).first(),
-    ).toBeVisible();
-    await this.completeInstanceCreation(data);
-  }
-
-  async createInstanceFromBootableVolume(data: {
-    name: string;
-    volumeName: string;
-    flavorName: string;
-    networkName: string;
-    subnetName: string;
-    portName: string;
-  }): Promise<void> {
-    await openContrabassList(this.page, CINDER_PATHS.instance);
-    await this.clickListCreate();
-    await this.page.waitForURL(/\/compute\/instance\/create/);
-    await this.fillResourceName(data.name);
-    await this.goToNextStep(this.bootableVolumeSource);
-    await this.bootableVolumeSource.check();
-    await expect(this.bootableVolumeSource).toBeChecked();
-    const volumeRow = await this.searchAndSelectRow(
-      this.surface, this.itemSearchInputs.first(), data.volumeName, '부팅 가능한 볼륨',
-    );
-    await expect(volumeRow).toContainText(/AVAILABLE|사용 가능|사용가능/i);
-    await this.completeInstanceCreation(data, { subnetName: data.subnetName, portName: data.portName });
-  }
-
-  private async completeInstanceCreation(
-    data: Pick<CinderInstanceData, 'name' | 'flavorName' | 'networkName'>,
-    port?: { subnetName: string; portName: string },
-  ): Promise<void> {
-    await this.selectInstanceFlavor(data.flavorName);
-    await this.goToNextStep(this.addFixedIpButton);
-    await this.addNetwork(data.networkName, port);
-    await this.goToNextStep();
-    await this.goToNextStep();
-    if (port) await this.enableConfigDrive();
-    await expect(this.instanceSubmitButton).toBeEnabled();
-    await this.instanceSubmitButton.click();
-    await this.page.waitForURL(/\/compute\/instance(?:\?.*)?$/);
-    await expect(await findTableRow(this.page, data.name)).toBeVisible({ timeout: RESOURCE_STATUS_TIMEOUT_MS });
-  }
-
-  private async enableConfigDrive(): Promise<void> {
-    if (await this.configDriveCheckbox.isVisible()) {
-      await this.configDriveCheckbox.check();
-      await expect(this.configDriveCheckbox).toBeChecked();
-      return;
-    }
-    await expect(this.configDriveSwitch).toBeVisible();
-    if (await this.configDriveSwitch.getAttribute('aria-checked') !== 'true') {
-      await this.configDriveSwitch.click();
-    }
-    await expect(this.configDriveSwitch).toHaveAttribute('aria-checked', 'true');
-  }
-
   async createVolume(projectName: string, data: CinderVolumeData): Promise<void> {
     try {
       await this.createVolumeOnce(projectName, data);
@@ -621,10 +499,10 @@ export class CinderPage {
           await imageSource.check();
           await expect(imageSource).toBeChecked();
         }
-        const imageTable = this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i);
+        const imageTable = this.form.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i);
         await expect(imageTable, '볼륨 생성 이미지 표가 표시되어야 합니다.')
           .toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-        const imageRow = await this.searchAndSelectRow(
+        const imageRow = await this.form.searchAndSelectRow(
           imageTable,
           imageTable.getByRole('textbox', {
             name: /항목 이름 또는 값을 입력해 주세요\.?|Please enter/i,
@@ -634,7 +512,7 @@ export class CinderPage {
         );
         await expect(imageRow).toContainText(/ACTIVE|활성/i);
       }
-      await this.waitForFormReady();
+      await this.form.waitForFormReady();
       if (!data.volumeTypeName) {
         throw new Error(`${data.name} 볼륨 생성에는 볼륨 타입 이름이 필요합니다.`);
       }
@@ -738,7 +616,7 @@ export class CinderPage {
 
   async resourceExists(path: string, name: string): Promise<boolean> {
     await openContrabassList(this.page, path);
-    await this.waitForFormReady();
+    await this.form.waitForFormReady();
     return Boolean(await this.optionalTableRow(name));
   }
 
@@ -884,7 +762,7 @@ export class CinderPage {
       await expect.poll(async () => {
         await this.extendSessionIfPrompted();
         await openContrabassList(this.page, CINDER_PATHS.volume);
-        await this.waitForFormReady();
+        await this.form.waitForFormReady();
         const row = await this.optionalTableRow(name);
         if (!row) return true;
         const status = row.getByRole('cell').filter({ hasText: /^(AVAILABLE|DELETING|ERROR(?:_CREATING|_DELETING)?)$/ });
@@ -917,13 +795,13 @@ export class CinderPage {
         await expect(dialog).toBeVisible({ timeout: 20_000 });
         const modalPanel = dialog.locator('.ant-modal').filter({ visible: true }).first();
         if (await modalPanel.isVisible()) await expect(modalPanel).not.toHaveClass(/ant-zoom-(?:enter|leave)/);
-        await this.waitForFormReady();
+        await this.form.waitForFormReady();
         const volumeRow = dialog
           .getByRole('row')
           .filter({ has: this.page.getByText(volumeName, { exact: true }) })
           .first();
         await expect(volumeRow).toBeVisible({ timeout: 60_000 });
-        await this.selectRowControl(volumeRow, '볼륨', volumeName);
+        await this.form.selectRowControl(volumeRow, '볼륨', volumeName);
 
         submitted = true;
         const responsePromise = this.page.waitForResponse(response => (
@@ -1006,7 +884,7 @@ export class CinderPage {
         await waitForContrabassReady(this.page);
         await expect(volumeTab).toBeVisible({ timeout: 30_000 });
         await volumeTab.click();
-        await this.waitForFormReady();
+        await this.form.waitForFormReady();
       }
       return complete;
     }, { message: `${instanceName} 연결 볼륨 상태·용량 갱신`, timeout: 120_000, intervals: [5_000, 10_000] }).toBe(true);
@@ -1066,7 +944,7 @@ export class CinderPage {
     await expect(snapshotRow).toContainText(/AVAILABLE|사용 가능|사용가능/i);
     await openRowAction(this.page, snapshotRow, /볼륨 생성|Create Volume/i);
     await expect(this.page.getByText(/볼륨 생성|Create Volume/i).first()).toBeVisible();
-    await this.waitForFormReady();
+    await this.form.waitForFormReady();
     await this.fillResourceName(data.name);
     await this.volumeSizeInput.fill(data.sizeGiB);
     await expect(this.volumeSizeInput).toHaveValue(data.sizeGiB);
@@ -1169,202 +1047,10 @@ export class CinderPage {
     await clickListCreate(this.page);
   }
 
-  private async waitForFormReady(): Promise<void> {
-    await this.surface.evaluate(() => new Promise<void>(resolve => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    }));
-    await expect(this.loadingControls, '비동기 입력 항목 로딩 완료').toHaveCount(0, { timeout: 120_000 });
-  }
-
   private async extendSessionIfPrompted(): Promise<void> {
     if (!await this.sessionDialog.isVisible()) return;
     await this.sessionDialog.getByRole('button', { name: '연장', exact: true }).click();
     await expect(this.sessionDialog).toBeHidden();
-  }
-
-  private async goToNextStep(destination?: Locator): Promise<void> {
-    const maxAttempts = destination ? 2 : 1;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (destination && await destination.isVisible()) return;
-      await this.waitForFormReady();
-      await expect(this.formErrors, '다음 단계 이동 전 필수 입력 오류 확인').toHaveCount(0);
-      await expect(this.nextButton).toBeEnabled({ timeout: CREATE_STEP_TIMEOUT_MS });
-      await this.nextButton.click();
-      await this.waitForFormReady();
-      if (!destination) return;
-      try {
-        await destination.waitFor({ state: 'visible', timeout: 10_000 });
-        return;
-      } catch (error) {
-        if (attempt === maxAttempts || this.page.isClosed()) throw error;
-        console.warn('[Cinder] 다음 단계가 표시되지 않아 입력 상태 확인 후 다시 이동합니다.');
-      }
-    }
-  }
-
-  private async selectInstanceImage(imageName: string): Promise<void> {
-    const imageTable = this.resourceTable(/^이미지(?:\s|$)|^Image(?:\s|$)/i);
-    const search = imageTable.getByRole('textbox', {
-      name: /항목 이름 또는 값을 입력해 주세요\.?|Please enter/i,
-    }).first();
-    await expect(imageTable, '인스턴스 생성 이미지 표가 표시되어야 합니다.')
-      .toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-    const selectedImageRow = await this.searchAndSelectRow(
-      imageTable,
-      search,
-      imageName,
-      '이미지',
-    );
-    await expect(selectedImageRow).toContainText(/ACTIVE|활성/i);
-  }
-
-  private resourceTable(columnHeader: string | RegExp): Locator {
-    return this.surface
-      .locator('.ant-table-wrapper, .ant-pro-table')
-      .filter({ visible: true })
-      .filter({ has: this.page.getByRole('columnheader', { name: columnHeader }) })
-      .first();
-  }
-
-  private async configureBootVolume(sizeGiB: string): Promise<void> {
-    const sizeInput = this.page
-      .getByRole('spinbutton', { name: /볼륨을 입력해 주세요\.?/ })
-      .first();
-    await expect(sizeInput).toBeVisible();
-    await sizeInput.fill(sizeGiB);
-    await expect(sizeInput).toHaveValue(sizeGiB);
-
-    const checkbox = this.page
-      .getByRole('checkbox', { name: /인스턴스와 일괄 삭제|Delete.*instance/i })
-      .first();
-    const switchControl = this.page
-      .getByText(/인스턴스와 일괄 삭제|Delete.*instance/i, { exact: true })
-      .locator('xpath=ancestor::*[.//*[@role="switch"]][1]')
-      .getByRole('switch')
-      .first();
-    if (await checkbox.isVisible().catch(() => false)) {
-      if (!await checkbox.isChecked()) await checkbox.check();
-      await expect(checkbox).toBeChecked();
-    } else {
-      await expect(switchControl).toBeVisible();
-      if (await switchControl.getAttribute('aria-checked') !== 'true') {
-        await switchControl.click();
-      }
-      await expect(switchControl).toHaveAttribute('aria-checked', 'true');
-    }
-  }
-
-  private async selectInstanceFlavor(flavorName: string): Promise<void> {
-    const flavorTable = this.resourceTable(/^인스턴스 유형(?:\s|$)|^Flavor(?:\s|$)/i);
-    await expect(flavorTable, '인스턴스 유형 표가 표시되어야 합니다.')
-      .toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-    const search = flavorTable.getByRole('textbox', {
-      name: /항목 이름 또는 값을 입력해 주세요\.?|Please enter/i,
-    }).first();
-    await this.searchAndSelectRow(
-      flavorTable,
-      search,
-      flavorName,
-      '인스턴스 유형',
-    );
-  }
-
-  private async addNetwork(
-    networkName: string,
-    port?: { subnetName: string; portName: string },
-  ): Promise<void> {
-    await expect(this.addFixedIpButton).toBeEnabled({ timeout: CREATE_STEP_TIMEOUT_MS });
-    await this.addFixedIpButton.click();
-    const search = this.itemSearchInputs;
-    const floating = this.page
-      .locator('.ant-modal, .ant-drawer, [role="dialog"]')
-      .filter({ visible: true })
-      .filter({ has: search })
-      .last();
-    const closesAfterSubmit = await floating.isVisible().catch(() => false);
-    const container = closesAfterSubmit
-      ? floating
-      : this.surface;
-    const selectionSearch = container.locator(this.itemSearchInputs).filter({ visible: true }).first();
-    if (port) {
-      const portMode = container.getByRole('radio', { name: /^포트 지정(?:\s|$)/ });
-      await portMode.check();
-      await expect(portMode).toBeChecked();
-    }
-    await this.searchAndSelectRow(container, selectionSearch, networkName, 'VPC 세그먼트');
-    if (port) {
-      const next = container.getByRole('button', { name: '다음', exact: true }).filter({ visible: true }).last();
-      await next.click();
-      await this.waitForFormReady();
-      await this.searchAndSelectRow(container, selectionSearch, port.subnetName, '서브넷');
-      await next.click();
-      await this.waitForFormReady();
-      await this.searchAndSelectRow(container, selectionSearch, port.portName, '포트');
-    }
-    const submit = container.getByRole('button', { name: /추가|Add/i, exact: true }).last();
-    await expect(submit).toBeEnabled();
-    await submit.click();
-    if (closesAfterSubmit) await expect(floating).toBeHidden({ timeout: 30_000 });
-    await this.waitForFormReady();
-  }
-
-  private async searchAndSelectRow(
-    root: Locator,
-    search: Locator,
-    name: string,
-    resourceLabel: string,
-  ): Promise<Locator> {
-    await this.waitForFormReady();
-    const row = root.getByRole('row').filter({ has: this.page.getByText(name, { exact: true }) }).first();
-    if (resourceLabel === '이미지' || !await row.isVisible()) {
-      await expect(search, `${resourceLabel} 검색 입력`).toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-      await expect(search).toBeEnabled();
-      const maxAttempts = resourceLabel === '이미지' ? 2 : 1;
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        await search.click();
-        await search.fill('');
-        await search.fill(name);
-        await expect(search).toHaveValue(name);
-        await search.press('Enter');
-        try {
-          await expect(row, `${resourceLabel} ${name} 검색 결과`).toBeVisible({ timeout: CREATE_STEP_TIMEOUT_MS });
-          break;
-        } catch (error) {
-          if (attempt === maxAttempts || this.page.isClosed()) throw error;
-          console.warn(`[Cinder] ${name} 이미지 검색 결과가 없어 입력을 다시 적용합니다.`);
-          await this.waitForFormReady();
-        }
-      }
-    }
-    await this.selectRowControl(row, resourceLabel, name);
-    return row;
-  }
-
-  private async selectRowControl(
-    row: Locator,
-    resourceLabel: string,
-    name: string,
-  ): Promise<void> {
-    const semantic = row.getByRole('radio').or(row.getByRole('checkbox')).first();
-    const control = await semantic.count() ? semantic : row.getByLabel('', { exact: true }).first();
-    await expect(control, `${resourceLabel} ${name} 선택 컨트롤`).toBeEnabled();
-    if (await control.isChecked()) return;
-    const candidates = [control, control.locator('xpath=ancestor::label[1]'), row.getByRole('cell').first()];
-    for (const candidate of candidates) {
-      if (!await candidate.isVisible()) continue;
-      try {
-        await candidate.click({ timeout: 5_000 });
-        await expect.poll(async () => await control.isChecked()
-          || await row.getAttribute('aria-selected') === 'true'
-          || /ant-table-row-selected/.test(await row.getAttribute('class') ?? '')
-          || await row.locator('.ant-checkbox-checked').count() > 0,
-        { timeout: 2_000, intervals: [50, 100, 250] }).toBe(true);
-        return;
-      } catch (error) {
-        if (this.page.isClosed()) throw error;
-      }
-    }
-    await expect(control, `${resourceLabel} ${name}: 라디오·라벨·선택 셀 클릭 후에도 선택되지 않았습니다.`).toBeChecked();
   }
 
   private async selectOwnerProject(projectName: string): Promise<void> {
@@ -1412,7 +1098,7 @@ export class CinderPage {
       await expect(item).toContainText(selectedName);
     }
     await expect(dropdown).toBeHidden();
-    await this.waitForFormReady();
+    await this.form.waitForFormReady();
   }
 
   private async selectVolumeType(volumeTypeName: string): Promise<void> {
@@ -1427,7 +1113,7 @@ export class CinderPage {
     const row = table.getByRole('row')
       .filter({ has: this.page.getByText(volumeTypeName, { exact: true }) }).first();
     await expect(row).toBeVisible({ timeout: RESOURCE_STATUS_TIMEOUT_MS });
-    await this.selectRowControl(row, '볼륨 타입', volumeTypeName);
+    await this.form.selectRowControl(row, '볼륨 타입', volumeTypeName);
   }
 
   private async createSnapshotFromRow(row: Locator, snapshotName: string): Promise<void> {
@@ -1571,7 +1257,7 @@ export class CinderPage {
     await search.fill(value);
     await search.press('Enter');
     await waitForContrabassListReady(this.page);
-    await this.waitForFormReady();
+    await this.form.waitForFormReady();
   }
 
   private async optionalTableRow(name: string): Promise<Locator | undefined> {

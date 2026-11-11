@@ -274,3 +274,90 @@ export function pageCreateSurface(page: Page): Locator {
   // 정확한 `생성`/`Create` 버튼만 고르는 submit helper에 body 전체를 전달한다.
   return page.locator('body');
 }
+
+const FORM_SELECTION_TIMEOUT_MS = 60_000;
+
+/** 인스턴스와 볼륨 생성 화면에서 사용하는 로딩 대기와 표 선택. */
+export class ResourceForm {
+  protected readonly surface: Locator;
+
+  constructor(protected readonly page: Page) {
+    this.surface = pageCreateSurface(page);
+  }
+
+  async waitForFormReady(): Promise<void> {
+    await this.surface.evaluate(() => new Promise<void>(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    const loadingControls = this.surface
+      .locator('.ant-spin-spinning, .ant-spin-blur, .ant-select-loading').filter({ visible: true });
+    await expect(loadingControls, '비동기 입력 항목 로딩 완료').toHaveCount(0, { timeout: 120_000 });
+  }
+
+  resourceTable(columnHeader: string | RegExp): Locator {
+    return this.surface
+      .locator('.ant-table-wrapper, .ant-pro-table')
+      .filter({ visible: true })
+      .filter({ has: this.page.getByRole('columnheader', { name: columnHeader }) })
+      .first();
+  }
+
+  async searchAndSelectRow(
+    root: Locator,
+    search: Locator,
+    name: string,
+    resourceLabel: string,
+  ): Promise<Locator> {
+    await this.waitForFormReady();
+    const row = root.getByRole('row').filter({ has: this.page.getByText(name, { exact: true }) }).first();
+    if (resourceLabel === '이미지' || !await row.isVisible()) {
+      await expect(search, `${resourceLabel} 검색 입력`).toBeVisible({ timeout: FORM_SELECTION_TIMEOUT_MS });
+      await expect(search).toBeEnabled();
+      const maxAttempts = resourceLabel === '이미지' ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        await search.click();
+        await search.fill('');
+        await search.fill(name);
+        await expect(search).toHaveValue(name);
+        await search.press('Enter');
+        try {
+          await expect(row, `${resourceLabel} ${name} 검색 결과`).toBeVisible({ timeout: FORM_SELECTION_TIMEOUT_MS });
+          break;
+        } catch (error) {
+          if (attempt === maxAttempts || this.page.isClosed()) throw error;
+          console.warn(`[리소스 폼] ${name} 이미지 검색 결과가 없어 입력을 다시 적용합니다.`);
+          await this.waitForFormReady();
+        }
+      }
+    }
+    await this.selectRowControl(row, resourceLabel, name);
+    return row;
+  }
+
+  async selectRowControl(
+    row: Locator,
+    resourceLabel: string,
+    name: string,
+  ): Promise<void> {
+    const semantic = row.getByRole('radio').or(row.getByRole('checkbox')).first();
+    const control = await semantic.count() ? semantic : row.getByLabel('', { exact: true }).first();
+    await expect(control, `${resourceLabel} ${name} 선택 컨트롤`).toBeEnabled();
+    if (await control.isChecked()) return;
+    const candidates = [control, control.locator('xpath=ancestor::label[1]'), row.getByRole('cell').first()];
+    for (const candidate of candidates) {
+      if (!await candidate.isVisible()) continue;
+      try {
+        await candidate.click({ timeout: 5_000 });
+        await expect.poll(async () => await control.isChecked()
+          || await row.getAttribute('aria-selected') === 'true'
+          || /ant-table-row-selected/.test(await row.getAttribute('class') ?? '')
+          || await row.locator('.ant-checkbox-checked').count() > 0,
+        { timeout: 2_000, intervals: [50, 100, 250] }).toBe(true);
+        return;
+      } catch (error) {
+        if (this.page.isClosed()) throw error;
+      }
+    }
+    await expect(control, `${resourceLabel} ${name}: 라디오·라벨·선택 셀 클릭 후에도 선택되지 않았습니다.`).toBeChecked();
+  }
+}

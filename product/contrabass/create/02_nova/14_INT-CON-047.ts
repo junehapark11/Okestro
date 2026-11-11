@@ -1,13 +1,12 @@
+import { createInstance, presetInstanceOptions, recordCreatedInstance } from '../../support/instance-create';
 import { waitForInstancesMigratedByApi, waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
-import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
+import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
 import {
   generateResourceName,
   IDS_KEYS,
-  requireIdsEnv,
-  saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
@@ -15,7 +14,6 @@ import { clickListRefresh, CONTRABASS_MENU, openContrabassList, openContrabassMe
 import { findTableRow, openRowAction } from '../../ui/table';
 import { waitForCreateSurface } from '../../ui/form';
 import {
-  createNovaInstance,
   findInstanceRow,
   readInstanceHost,
   readInstanceId,
@@ -53,22 +51,16 @@ async function createMigrationInstance(
   availabilityZone?: string,
 ): Promise<string> {
   const name = generateResourceName(`vm-mig${index}`);
-  await createNovaInstance(page, {
-    role: 'DHCP',
+  await createInstance(page, {
+    ...presetInstanceOptions(),
     name,
     description: 'BQA Test Multi Migration Instance',
-    idsKey: IDS_KEYS.MIGRATION_INSTANCE_NAMES,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
     hostName,
     availabilityZone,
-    skipIdsSave: true,
-    skipStatusWait: true,
   });
   // 생성 요청이 성공한 이름은 바로 기록해, 다음 생성이 실패해도 삭제 시나리오가 정리할 수 있게 한다.
   names.push(name);
-  saveIdsEnv(IDS_KEYS.MIGRATION_INSTANCE_NAMES, names.join(','));
-  resource('CREATED', 'instance', name);
+  recordCreatedInstance(IDS_KEYS.MIGRATION_INSTANCE_NAMES, name, names.join(','));
   console.log(` >> 인스턴스 생성 요청 완료 (${index}/${MIGRATION_INSTANCE_COUNT}): ${name}${hostName ? ` → ${hostName}` : ''}`);
   return name;
 }

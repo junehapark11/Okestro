@@ -1,13 +1,14 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
 import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
-import { getIdsEnv, IDS_KEYS, requireIdsEnv, saveIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
+import { IDS_KEYS, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
 import {
   loginGuestConsole,
   openInstanceWebConsole,
@@ -101,23 +102,8 @@ export async function createQosVolumeResources(
 
   if (individual) {
     await step(4, stepTotal, 'QoS 볼륨 연결 및 fio 확인', async () => {
-      const imageName = selectedImageName();
-      const bootVolumeTypeName = getIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME)
-        ?? volumeTypeName;
-      const instanceName = await createTrackedCinderResource(
-        IDS_KEYS.CINDER_041_INSTANCE_NAME,
-        'inst-qos',
-        name => cinder.createInstance({
-          projectName,
-          name,
-          imageName,
-          flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-          networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
-          volumeTypeName: bootVolumeTypeName,
-          bootVolumeSizeGiB: settings.bootVolumeSizeGiB,
-        }),
-      );
-      await waitForInstancesReadyByApi(page, [instanceName], projectName);
+      const instanceName = newCinderResourceName('inst-qos');
+      await createReadyInstance(page, IDS_KEYS.CINDER_041_INSTANCE_NAME, { ...presetInstanceOptions(), name: instanceName });
 
       const volumeName = await createTrackedCinderResource(
         IDS_KEYS.CINDER_041_VOLUME_NAME,

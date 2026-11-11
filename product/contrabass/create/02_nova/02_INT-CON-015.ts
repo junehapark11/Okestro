@@ -8,7 +8,8 @@ import {
   requireIdsEnv,
   saveIdsEnv,
 } from '../../support/env';
-import { createNovaInstanceSteps } from './nova-ui';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
+import { findTableRow } from '../../ui/table';
 
 function hostInCidr(cidr: string, host: number): string {
   const [address] = cidr.split('/');
@@ -24,20 +25,22 @@ export async function createManualIpNovaInstance(
 ): Promise<void> {
   const instanceName = generateResourceName('vm-static');
   const fixedIp = hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), 20);
-  const row = await createNovaInstanceSteps(page, {
-    role: 'STATIC',
-    name: instanceName,
-    description: 'BQA Test STATIC Instance',
-    idsKey: IDS_KEYS.MANUAL_INSTANCE_NAME,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME),
-    subnetName: requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME),
-    fixedIp,
-    enableSnapshotSchedule: true,
-  }, { form: 1, active: 2, total: 3 });
+  const row = await step(1, 2, '인스턴스 생성', async () => {
+    const networkName = requireIdsEnv(IDS_KEYS.STATIC_NETWORK_NAME);
+    await createReadyInstance(page, IDS_KEYS.MANUAL_INSTANCE_NAME, {
+      ...presetInstanceOptions(),
+      name: instanceName,
+      description: 'BQA Test STATIC Instance',
+      networkName,
+      network: { mode: 'fixedIp', subnetName: requireIdsEnv(IDS_KEYS.STATIC_SUBNET_NAME), address: fixedIp },
+      enableSnapshotSchedule: true,
+    });
+    detail({ name: instanceName, network: networkName, ip: fixedIp });
+    return findTableRow(page, instanceName);
+  });
   saveIdsEnv(IDS_KEYS.MANUAL_INSTANCE_IP, fixedIp);
 
-  await step(3, 3, '고정 IP 할당 확인', async () => {
+  await step(2, 2, '고정 IP 할당 확인', async () => {
     await expect(row).toContainText(fixedIp);
     detail({ ip: fixedIp });
     await captureStep(page, testInfo, 'INT-CON-015-success');

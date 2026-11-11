@@ -1,4 +1,7 @@
 import {
+  createInstance, presetInstanceOptions, recordCreatedInstance,
+} from '../../support/instance-create';
+import {
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -9,14 +12,14 @@ import {
   generateResourceName,
   IDS_KEYS,
   requireIdsEnv,
-  requireMetadataImageName,
+  requireImageName,
   saveIdsEnv,
   TEST_ENV,
 } from '../../support/env';
 import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow } from '../../ui/table';
 import {
-  createOctaviaBackendInstance,
   createRoundRobinLoadBalancer,
 } from './octavia-ui';
 
@@ -28,42 +31,32 @@ export async function verifyRoundRobinLoadBalancer(
   const flavorName = requireIdsEnv(IDS_KEYS.FLAVOR_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const subnetName = requireIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME);
-  const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
-  const volumeTypeName = requireIdsEnv(IDS_KEYS.VOLUME_TYPE_NAME);
-  const imageName = requireMetadataImageName();
+  const imageName = requireImageName();
 
 
   const instance1 = generateResourceName('lb1');
   const instance2 = generateResourceName('lb2');
   await step(1, 4, '백엔드 인스턴스 lb1 생성 요청', async () => {
     detail({ name: instance1, project: projectName, image: imageName, flavor: flavorName, network: networkName });
-    await createOctaviaBackendInstance(page, {
+    await createInstance(page, {
+      ...presetInstanceOptions(),
       name: instance1,
-      imageName,
-      flavorName,
-      networkName,
-      subnetName,
-      securityGroupName,
-      volumeTypeName,
-    }, projectName);
-    saveIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE1_NAME, instance1);
-    resource('CREATED', 'instance', instance1);
+    });
+    recordCreatedInstance(IDS_KEYS.OCTAVIA_INSTANCE1_NAME, instance1);
+    await openContrabassMenuList(page, CONTRABASS_MENU.instance, projectName);
+    await findTableRow(page, instance1);
     await captureStep(page, testInfo, 'INT-CON-035-instance1-created');
   });
 
   await step(2, 4, '백엔드 인스턴스 lb2 생성 요청', async () => {
     detail({ name: instance2 });
-    await createOctaviaBackendInstance(page, {
+    await createInstance(page, {
+      ...presetInstanceOptions(),
       name: instance2,
-      imageName,
-      flavorName,
-      networkName,
-      subnetName,
-      securityGroupName,
-      volumeTypeName,
-    }, projectName);
-    saveIdsEnv(IDS_KEYS.OCTAVIA_INSTANCE2_NAME, instance2);
-    resource('CREATED', 'instance', instance2);
+    });
+    recordCreatedInstance(IDS_KEYS.OCTAVIA_INSTANCE2_NAME, instance2);
+    await openContrabassMenuList(page, CONTRABASS_MENU.instance, projectName);
+    await findTableRow(page, instance2);
     await captureStep(page, testInfo, 'INT-CON-035-instance2-created');
   });
 

@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
+import { createReadyInstance, presetBootSource, presetInstanceOptions } from '../../support/instance-create';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
@@ -7,6 +7,7 @@ import {
   cinderInstancePrerequisites,
   CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
 import { findTableRow } from '../../ui/table';
 import { IDS_KEYS } from '../../support/env';
@@ -44,9 +45,10 @@ export async function createInstanceFromVolumeImage(page: Page, testInfo: TestIn
     return name;
   });
   await step(4, 4, '생성 이미지로 인스턴스 생성', async () => {
-    const instanceName = await createTrackedCinderResource(IDS_KEYS.CINDER_059_INSTANCE_NAME, 'inst-image',
-      name => cinder.createInstance({ ...data, name, imageName, bootVolumeSizeGiB: settings.standaloneSizeGiB }));
-    await waitForInstancesReadyByApi(page, [instanceName], data.projectName);
+    const instanceName = newCinderResourceName('inst-image');
+    await createReadyInstance(page, IDS_KEYS.CINDER_059_INSTANCE_NAME, {
+      ...presetInstanceOptions(), name: instanceName, source: presetBootSource('image', imageName),
+    });
     detail({ name: instanceName, image: imageName });
     await findTableRow(page, instanceName);
     await captureStep(page, testInfo, 'INT-CON-059-success');

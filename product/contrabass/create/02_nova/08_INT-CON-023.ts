@@ -23,7 +23,8 @@ import {
   openPreparedGuestConsole,
   runGuestConsoleCommands,
 } from '../../support/console';
-import { createNovaInstanceSteps, findVolumeSnapshotByPrefix } from './nova-ui';
+import { createReadyInstance, presetBootSource, presetInstanceOptions } from '../../support/instance-create';
+import { findVolumeSnapshotByPrefix } from './nova-ui';
 
 const GUEST_USERNAME = TEST_ENV.guestUsername || 'root';
 const GUEST_PASSWORD = TEST_ENV.guestPassword || 'cloud1234';
@@ -128,13 +129,13 @@ export async function createInstanceSnapshot(
   testInfo: TestInfo,
 ): Promise<void> {
   const instanceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
-  await step(1, 7, '게스트 데이터 준비', async () => {
+  await step(1, 6, '게스트 데이터 준비', async () => {
     detail({ instance: instanceName, project: TEST_ENV.projectName });
     await prepareInstanceSnapshotGuest(page, context, instanceName, testInfo);
   });
 
   const snapshotName = generateResourceName('inst-snap');
-  await step(2, 7, '인스턴스 스냅샷 생성 폼 입력', async () => {
+  await step(2, 6, '인스턴스 스냅샷 생성 폼 입력', async () => {
     // 토큰 만료(401)면 공용 재시도가 다시 로그인하며 대시보드로 이동해 생성 창이 닫힌다.
     // 그 경우 창이 없어 "확인 버튼" 오류가 나므로, 생성 창 열기부터 한 번 더 시도한다.
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -149,7 +150,7 @@ export async function createInstanceSnapshot(
     detail({ name: snapshotName, instance: instanceName });
   });
 
-  await step(3, 7, '인스턴스 스냅샷 생성 확인', async () => {
+  await step(3, 6, '인스턴스 스냅샷 생성 확인', async () => {
     await waitForTableStatus(
       page,
       '/contrabass/compute/instance-snapshot',
@@ -167,7 +168,7 @@ export async function createInstanceSnapshot(
     await captureStep(page, testInfo, 'INT-CON-023-success');
   });
 
-  await step(4, 7, '볼륨 스냅샷 생성 확인', async () => {
+  await step(4, 6, '볼륨 스냅샷 생성 확인', async () => {
     const volumeSnapshot = await findVolumeSnapshotByPrefix(
       page,
       `snapshot for ${snapshotName}`,
@@ -179,18 +180,19 @@ export async function createInstanceSnapshot(
   });
 
   const restoredName = generateResourceName('vm-snap');
-  await createNovaInstanceSteps(page, {
-    role: 'DHCP',
-    name: restoredName,
-    description: 'BQA Test Snapshot Restore Instance',
-    idsKey: IDS_KEYS.SNAPSHOT_INSTANCE_NAME,
-    flavorName: requireIdsEnv(IDS_KEYS.FLAVOR_NAME),
-    networkName: requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME),
-    instanceSnapshotName: snapshotName,
-    enableNonstop: false,
-  }, { form: 5, active: 6, total: 7, label: '복원 인스턴스' });
+  await step(5, 6, '복원 인스턴스 생성', async () => {
+    await createReadyInstance(page, IDS_KEYS.SNAPSHOT_INSTANCE_NAME, {
+      ...presetInstanceOptions(),
+      name: restoredName,
+      description: 'BQA Test Snapshot Restore Instance',
+      source: presetBootSource('instanceSnapshot', snapshotName),
+      enableNonstop: false,
+    });
+    detail({ name: restoredName, snapshot: snapshotName });
+    await findTableRow(page, restoredName);
+  });
   await captureStep(page, testInfo, 'INT-CON-023-restored-instance');
-  await step(7, 7, '복원 인스턴스 데이터 확인', () => (
+  await step(6, 6, '복원 인스턴스 데이터 확인', () => (
     verifyRestoredSnapshotGuest(page, context, restoredName, testInfo)
   ));
 }

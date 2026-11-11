@@ -1,11 +1,12 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
-import { waitForInstancesReadyByApi } from '../../support/instance-status-api';
 import { captureStep } from '../../../../common/utils/actions';
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
 import { CinderPage } from '../../support/cinder';
+import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import {
   CINDER_SETTINGS,
   createTrackedCinderResource,
+  newCinderResourceName,
 } from '../../support/cinder-data';
 import { IDS_KEYS, requireIdsEnv, selectedImageName, TEST_ENV } from '../../support/env';
 import {
@@ -44,11 +45,14 @@ export async function extendInstanceBootVolume(
     return name;
   });
   const instanceName = await step(2, 3, '부팅 볼륨 인스턴스 생성', async () => {
-    const name = await createTrackedCinderResource(IDS_KEYS.CINDER_017_INSTANCE_NAME, 'inst-boot',
-      instance => cinder.createInstanceFromBootableVolume({
-        name: instance, volumeName, flavorName: data.flavorName, networkName, subnetName, portName,
-      }));
-    await waitForInstancesReadyByApi(page, [name], data.projectName);
+    const name = newCinderResourceName('inst-boot');
+    await createReadyInstance(page, IDS_KEYS.CINDER_017_INSTANCE_NAME, {
+      ...presetInstanceOptions(),
+      name,
+      source: { kind: 'bootableVolume', name: volumeName },
+      networkName,
+      network: { mode: 'port', subnetName, portName },
+    });
     await cinder.expectInstanceAttachedVolumes(name, [{ name: volumeName, sizeGiB: settings.bootVolumeSizeGiB }]);
     detail({ name, volume: volumeName, network: networkName, port: portName });
     return name;
