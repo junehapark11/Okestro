@@ -115,76 +115,64 @@ async function promptNetworkName(input, index) {
   }
 }
 
+const MAX_INTEGRATION_NETWORKS = 3;
+
 async function screenNetworks(input, redraw) {
-  const networks = [];
-
-  while (networks.length < 3) {
-    const net = await promptNetworkName(
-      input,
-      networks.length + 1,
-    );
-
-    if (net === BACK) {
-      if (networks.length === 0) {
-        return BACK;
-      }
-
-      networks.pop();
-      continue;
-    }
-
-  if (net === MAIN_MENU) {
-      return MAIN_MENU;
-    }
-
-    networks.push(net);
-
+  while (true) {
     redraw?.();
     screenOpen(
-      '수행망을 선택하세요. (최대 3망)',
-      '망이 여러 개면 통합 결과서에 망별 열이 생깁니다.',
+      '통합 결과서에 반영할 망 개수와 수행망을 입력하세요.',
+      `망이 여러 개면 통합 결과서에 망별 열이 생깁니다. (최대 ${MAX_INTEGRATION_NETWORKS}망)`,
     );
 
-    networks.forEach((name, index) => {
-      stdout.write(
-        `  ${color.green}✓${color.reset} 망 ${index + 1}: ${name}\n`,
-      );
-    });
-
-    if (networks.length < 3) {
-      opt(networks.length + 1, '망 추가');
-    }
-
-    opt('d', '완료');
     navBackMain();
 
-    const choice = await readChoice(input);
+    const countRaw = await readChoice(
+      input,
+      '결과서에 작성할 망 개수 > ',
+    );
 
-    if (choice === '0') {
+    if (countRaw === '0') {
       return MAIN_MENU;
     }
 
-    if (choice === 'b') {
-      if (networks.length === 0) {
-        return BACK;
-      }
+    if (countRaw === 'b') {
+      return BACK;
+    }
 
-      networks.pop();
+    const count = Number(countRaw);
+
+    if (
+      !Number.isInteger(count)
+      || count < 1
+      || count > MAX_INTEGRATION_NETWORKS
+    ) {
+      await pauseInvalid(input);
       continue;
     }
 
-    if (choice === 'd' || choice === String(networks.length + 1)) {
-      if (choice === 'd') {
-        return networks;
+    const networks = [];
+
+    for (let i = 1; i <= count; i += 1) {
+      const name = await promptNetworkName(input, i);
+
+      if (name === MAIN_MENU) {
+        return MAIN_MENU;
       }
 
+      if (name === BACK) {
+        break;
+      }
+
+      networks.push(name);
+    }
+
+    if (networks.length !== count) {
       continue;
     }
 
-    await pauseInvalid(input);
+    return networks;
   }
-
-  return networks;
 }
 
 async function screenConfirm(

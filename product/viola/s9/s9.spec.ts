@@ -90,7 +90,7 @@ test(
             await createResourceFromYaml(page, 's09/pv.yaml');
             await page.waitForTimeout(3_000);
             await searchByKeyword(page, getYamlVar('s09', 'PV_NAME'));
-            await captureStep(page, testInfo, '096-pv');
+            //await captureStep(page, testInfo, '096-pv');
           });
           await step(2, 2, 'PVC 생성 및 확인', async () => {
             await openCatalogScreen(page, 'PersistentVolumeClaim');

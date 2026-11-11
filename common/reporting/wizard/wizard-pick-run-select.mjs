@@ -26,6 +26,9 @@ import {
   readChoice,
   screenOpen,
 } from './wizard-cli.mjs';
+
+/** 망 누락 확인에서 [n] 다시 선택 — xlsx 재선택(또는 후보 없으면 상위로) */
+const GAP_RESELECT = Symbol('gap-reselect');
 import {
   ambiguousGroupsMissingSelection,
   networkPresentCount,
@@ -118,8 +121,12 @@ async function confirmSelectedNetworksGap(
       return MAIN_MENU;
     }
 
-    if (choice === 'b' || choice === 'n' || choice === 'no') {
+    if (choice === 'b') {
       return BACK;
+    }
+
+    if (choice === 'n' || choice === 'no') {
+      return GAP_RESELECT;
     }
 
     if (choice === 'y' || choice === 'yes') {
@@ -476,7 +483,11 @@ async function combinedProductPickScreen(
       );
 
       if (gapOk === BACK) {
-        continue;
+        return BACK;
+      }
+
+      if (gapOk === GAP_RESELECT) {
+        return BACK;
       }
 
       if (gapOk === MAIN_MENU) {
@@ -514,6 +525,10 @@ async function combinedProductPickScreen(
     );
 
     if (gapOk === BACK) {
+      return BACK;
+    }
+
+    if (gapOk === GAP_RESELECT) {
       continue;
     }
 

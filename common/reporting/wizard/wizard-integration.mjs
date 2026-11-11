@@ -38,22 +38,33 @@ export async function runIntegrationReportWizard({
     return productMode;
   }
 
-  const networks = await screenNetworks(input, redraw);
+  let networks;
+  let selectedMeta;
 
-  if (networks === BACK || networks === MAIN_MENU) {
-    return networks;
-  }
+  while (true) {
+    networks = await screenNetworks(input, redraw);
 
-  const selectedMeta = await screenCombinedProductPick(
-    input,
-    redraw,
-    rootDir,
-    productMode,
-    networks,
-  );
+    if (networks === BACK || networks === MAIN_MENU) {
+      return networks;
+    }
 
-  if (selectedMeta === BACK || selectedMeta === MAIN_MENU) {
-    return selectedMeta;
+    selectedMeta = await screenCombinedProductPick(
+      input,
+      redraw,
+      rootDir,
+      productMode,
+      networks,
+    );
+
+    if (selectedMeta === MAIN_MENU) {
+      return selectedMeta;
+    }
+
+    if (selectedMeta === BACK) {
+      continue;
+    }
+
+    break;
   }
 
   const includeEvidenceImages = await screenEvidenceChoice(input, redraw);

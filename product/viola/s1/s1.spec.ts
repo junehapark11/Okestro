@@ -667,7 +667,7 @@ test(
           await openCatalogScreen(page, 'BackupRestoreHistory');
           await page.waitForTimeout(20_000);
           await searchByKeyword(page, getYamlVar('s01', 'SCHEDULE_NAME'));
-          await captureStep(page, testInfo, '81-restore-backup');
+          //await captureStep(page, testInfo, '81-restore-backup');
         });
       },
     );
