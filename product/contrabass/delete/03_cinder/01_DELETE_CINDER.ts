@@ -175,7 +175,7 @@ export async function deleteCinderResources(page: Page): Promise<void> {
     if (!unique.has(target.key)) unique.set(target.key, target);
   }
   await cleanupTrackedCinderResources([...unique.values()], async (item, resourceName) => {
-    await deleteTrackedResource(page, cinder, item, resourceName);
+    return deleteTrackedResource(page, cinder, item, resourceName);
   });
 
   if (!getIdsEnv(IDS_KEYS.CINDER_041_INSTANCE_NAME) && !getIdsEnv(IDS_KEYS.CINDER_041_VOLUME_NAME)) {
