@@ -10,6 +10,7 @@ const POWER_STATE_LABELS: Readonly<Partial<Record<string, string>>> = {
   '0': 'NOSTATE',
   '1': 'RUNNING',
 };
+const INSTANCE_FAILED_STATUS = /^(ERROR|FAILED|오류|실패)$/;
 
 async function openInstanceStatusReader(page: Page, projectName: string) {
   const capture = () => captureListHeaders(page, CONTRABASS_MENU.instance.pathPrefix, SERVER_LIST_API, projectName);
@@ -65,7 +66,7 @@ export async function waitForInstancesReadyByApi(
     });
     const lines = states.map(({ name, status, power }) => `${name}: ${status || '목록에 없음'} / ${power || '—'}`);
     const ready = states.filter(({ status, power }) => status === 'ACTIVE' && power === 'RUNNING');
-    const failed = states.filter(({ status }) => /^(ERROR|FAILED|오류|실패)$/.test(status));
+    const failed = states.filter(({ status }) => INSTANCE_FAILED_STATUS.test(status));
     const completed = ready.length + (allowFailedInstances ? failed.length : 0);
     const nextSummary = lines.join('\n');
     if (nextSummary !== summary) {
@@ -103,10 +104,12 @@ export async function waitForInstancesMigratedByApi(
   while (Date.now() < deadline) {
     const records = await readRecords();
     const readyHosts = new Map<string, string>();
+    let hasFailedInstance = false;
     const lines = instances.map(({ id, name }) => {
       const record = records.find(item => item.id === id);
       if (!record) return `${name}: 목록에 없음`;
       const { status, power } = readInstancePowerStatus(record);
+      if (INSTANCE_FAILED_STATUS.test(status)) hasFailedInstance = true;
       const host = String(record.osExtSrvAttrHost ?? '').trim();
       const task = String(record.osExtStsTaskState ?? '').trim();
       const hostChanged = host && !/^[-—]+$/.test(host) && host !== sourceHost;
@@ -120,6 +123,7 @@ export async function waitForInstancesMigratedByApi(
       progress(`인스턴스 마이그레이션 확인: ${readyHosts.size}/${instances.length} 완료`, lines);
       summary = nextSummary;
     }
+    if (hasFailedInstance) throw new Error(`인스턴스 마이그레이션 실패\n${summary}`);
     if (readyHosts.size === instances.length) return readyHosts;
     const remaining = deadline - Date.now();
     if (remaining > 0) await page.waitForTimeout(Math.min(30_000, remaining));
