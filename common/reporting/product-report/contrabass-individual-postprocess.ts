@@ -420,7 +420,9 @@ async function synthesizeIntegratedReport({
   }
 
   let mergedRows = specFiles.length > 0
-    ? buildContrabassModuleReportRows(specFiles, allRows)
+    ? buildContrabassModuleReportRows(specFiles, allRows, {
+      unrecordedResult: '',
+    })
     : allRows;
 
   if (preconditions) {

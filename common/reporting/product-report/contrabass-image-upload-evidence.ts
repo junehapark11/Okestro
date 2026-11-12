@@ -41,7 +41,7 @@ function imageUploadPlaceholderRow(
     testTitle: title,
     tcId,
     tcName,
-    result: 'N/A',
+    result: 'BLOCK',
   };
 }
 

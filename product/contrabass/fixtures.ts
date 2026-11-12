@@ -99,7 +99,7 @@ function scenarioId(testInfo: TestInfo): string {
 }
 
 function runStatus(testInfo: TestInfo): RunStatus {
-  if (testInfo.status === 'skipped') return 'SKIP';
+  if (testInfo.status === 'skipped') return 'BLOCK';
   if (
     testInfo.errors.length > 0
     || testInfo.status === 'failed'

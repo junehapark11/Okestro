@@ -149,7 +149,7 @@ test(
       },
     );
 
-    const catalogInstalled = await runStep(  //INT-VLA-099가 실패하면 그 뒤 단계는 실행하지 않고 SKIP
+    const catalogInstalled = await runStep(  // INT-VLA-099가 실패하면 그 뒤 단계는 실행하지 않고 BLOCK
       'INT-VLA-099 | [Helm 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백5] 카탈로그 설치',
       async () => {
         await step(1, 2, '카탈로그 설치', async () => {

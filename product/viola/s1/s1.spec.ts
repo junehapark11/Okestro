@@ -315,7 +315,7 @@ test(
       },
     );
 
-    const quotaChecked = await runStep( // INT-VLA-011이 실패하면 이후 TC는 실행하지 않고 N/A로 남깁니다.
+    const quotaChecked = await runStep( // INT-VLA-011이 실패하면 이후 TC는 실행하지 않고 BLOCK으로 남깁니다.
       'INT-VLA-011 |  Nginx Deployment 에 리소스 쿼터 확인',
       async () => {
         await step(1, 2, 'Pod 목록 조회', async () => {

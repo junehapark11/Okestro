@@ -93,7 +93,7 @@ export const test = base.extend<
    */
   /*
    * page setup 실패(제품 전환·타임아웃 등)여도 teardown에서 xlsx를 남깁니다.
-   * runStep 계획 대비 미실행 TC는 N/A로 채웁니다.
+   * runStep 계획 대비 미실행 TC는 BLOCK으로 채웁니다.
    */
   scenarioStepsReport: [
     async ({}, use, testInfo) => {

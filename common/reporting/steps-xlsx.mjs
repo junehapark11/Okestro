@@ -50,7 +50,7 @@ export function parseIntegrationResult(value) {
   return 'fail';
 }
 
-/** Playwright TC 단계 xlsx·Contrabass 모듈 병합용 (결과 값: pass | fail | N/A) */
+/** Playwright TC 단계 xlsx·Contrabass 모듈 병합용 (결과 값: pass | fail | BLOCK | 빈칸) */
 export function parsePlaywrightStepResult(value) {
   const result = value.trim().toLowerCase();
 
@@ -58,8 +58,16 @@ export function parsePlaywrightStepResult(value) {
     return result;
   }
 
-  if (result === 'n/a' || result === '#n/a') {
-    return 'N/A';
+  if (
+    result === 'n/a'
+    || result === '#n/a'
+    || result === 'block'
+  ) {
+    return 'BLOCK';
+  }
+
+  if (result === '') {
+    return '';
   }
 
   return 'fail';

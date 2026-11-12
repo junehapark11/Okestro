@@ -26,7 +26,7 @@ export type StepResultRow = {
   testTitle: string;
   tcId: string;
   tcName: string;
-  result: 'pass' | 'fail' | 'N/A';
+  result: 'pass' | 'fail' | 'BLOCK' | '';
   error?: string;
 };
 
@@ -75,7 +75,7 @@ export function isReportableTcStep(
 
 /*
  * spec의 runStep 제목에서 리포트에 넣을 TC 목록을 뽑습니다.
- * 실행되지 않은 항목을 N/A로 채울 때 사용합니다.
+ * 실행되지 않은 항목을 BLOCK으로 채울 때 사용합니다.
  */
 export function plannedStepsFromSpec(
   file: string,
@@ -182,7 +182,7 @@ const failFill: FillPattern = {
   fgColor: { argb: 'FFFFC7CE' },
 };
 
-const naFill: FillPattern = {
+const blockFill: FillPattern = {
   type: 'pattern',
   pattern: 'solid',
   fgColor: { argb: 'FFD9D9D9' },
@@ -241,28 +241,25 @@ export async function writeStepsXlsx(
       'result',
     );
 
-    const resultStyle = row.result === 'pass'
-      ? {
-        fill: passFill,
-        color: 'FF006100',
-      }
-      : row.result === 'N/A'
-        ? {
-          fill: naFill,
-          color: 'FF595959',
-        }
-        : {
-          fill: failFill,
-          color: 'FF9C0006',
-        };
-
-    resultCell.fill = resultStyle.fill;
-    resultCell.font = {
-      bold: true,
-      color: {
-        argb: resultStyle.color,
-      },
-    };
+    if (row.result === 'pass') {
+      resultCell.fill = passFill;
+      resultCell.font = {
+        bold: true,
+        color: { argb: 'FF006100' },
+      };
+    } else if (row.result === 'fail') {
+      resultCell.fill = failFill;
+      resultCell.font = {
+        bold: true,
+        color: { argb: 'FF9C0006' },
+      };
+    } else if (row.result === 'BLOCK') {
+      resultCell.fill = blockFill;
+      resultCell.font = {
+        bold: true,
+        color: { argb: 'FF595959' },
+      };
+    }
     added.alignment = {
       vertical: 'middle',
       wrapText: true,
@@ -317,8 +314,16 @@ function parseResult(
     return result;
   }
 
-  if (result === 'n/a' || result === '#n/a') {
-    return 'N/A';
+  if (
+    result === 'n/a'
+    || result === '#n/a'
+    || result === 'block'
+  ) {
+    return 'BLOCK';
+  }
+
+  if (result === '') {
+    return '';
   }
 
   return 'fail';
@@ -439,7 +444,13 @@ function mergeStepResults(
   later: StepResultRow,
 ): StepResultRow {
   const resultRank = (result: StepResultRow['result']) => (
-    result === 'fail' ? 2 : result === 'pass' ? 1 : 0
+    result === 'fail'
+      ? 3
+      : result === 'pass'
+        ? 2
+        : result === 'BLOCK'
+          ? 1
+          : 0
   );
   const result = resultRank(earlier.result) >= resultRank(later.result)
     ? earlier.result
@@ -476,12 +487,16 @@ function recordedRowsByTcId(
 }
 
 /*
- * 모듈 병합 시 spec·runStep 계획에 있으나 xlsx가 없던 TC는 N/A로 채웁니다.
+ * 모듈 병합 시 spec·runStep 계획에 있으나 xlsx가 없던 TC는 BLOCK(또는 빈칸)으로 채웁니다.
  */
 export function buildContrabassModuleReportRows(
   specPaths: string[],
   recorded: StepResultRow[],
+  options?: {
+    unrecordedResult?: 'BLOCK' | '';
+  },
 ): StepResultRow[] {
+  const unrecordedResult = options?.unrecordedResult ?? 'BLOCK';
   const byId = recordedRowsByTcId(recorded);
   const used = new Set<string>();
   const rows: StepResultRow[] = [];
@@ -512,7 +527,7 @@ export function buildContrabassModuleReportRows(
           testTitle,
           tcId: step.tcId,
           tcName: step.tcName,
-          result: 'N/A',
+          result: unrecordedResult,
         },
       );
     }
@@ -555,7 +570,7 @@ function withUnrunSteps(
       testTitle,
       tcId: plan.tcId,
       tcName: plan.tcName,
-      result: 'N/A',
+      result: 'BLOCK',
     });
   }
 
@@ -678,7 +693,7 @@ async function persistScenarioSteps(
 
     if (isRunLogActive() && !loggedXlsx.has(key)) {
       const hasRecordedResult = rows.some(
-        row => row.result !== 'N/A',
+        row => row.result === 'pass' || row.result === 'fail',
       );
 
       if (hasRecordedResult) {

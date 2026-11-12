@@ -448,7 +448,7 @@ function rowsWithFailIfAnyFailed(
   }
 
   return rows.map(row => (
-    row.result === 'N/A'
+    row.result === 'BLOCK'
       ? {
         ...row,
         result: 'fail' as const,

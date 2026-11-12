@@ -21,12 +21,12 @@ import { scenarioReportDir } from '../reporting/paths';
 import { useEvidencePath } from './test-log';
 
 export type RunKind = 'create' | 'delete';
-export type RunStatus = 'PASS' | 'FAIL' | 'SKIP';
+export type RunStatus = 'PASS' | 'FAIL' | 'BLOCK';
 export type ResourceAction = 'CREATED' | 'DELETED' | 'SKIPPED' | 'LEFTOVER';
 
 /*
  * Create는 spec 하나가 TC 하나이므로 실행 폴더명으로 묶어야
- * 최종 FAIL·N/A 요약 아래에 TC가 한 번씩만 표시됩니다.
+ * 최종 FAIL·BLOCK 요약 아래에 TC가 한 번씩만 표시됩니다.
  */
 export function contrabassCreateSummaryTitle(
   file: string,

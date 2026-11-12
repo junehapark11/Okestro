@@ -167,8 +167,10 @@ export function toTemplateResult(result) {
       return 'FAIL';
     case 'n/a':
       return 'N/A';
+    case 'block':
+      return 'BLOCK';
     default:
-      return 'N/A';
+      return result === '' ? '' : 'N/A';
   }
 }
 
@@ -176,27 +178,33 @@ export async function xlsxPassFailStats(filePath) {
   const rows = await readStepsXlsx(filePath);
   let pass = 0;
   let fail = 0;
-  let skip = 0;
+  let block = 0;
+  let total = 0;
 
   for (const row of rows) {
     if (!normalizeTcId(row.tcId)) {
       continue;
     }
 
+    total += 1;
+
     if (row.result === 'pass') {
       pass += 1;
     } else if (row.result === 'fail') {
       fail += 1;
-    } else {
-      skip += 1;
+    } else if (
+      row.result === 'n/a'
+      || row.result === 'block'
+    ) {
+      block += 1;
     }
   }
 
   return {
-    total: pass + fail + skip,
+    total,
     pass,
     fail,
-    skip,
+    block,
     rows,
   };
 }

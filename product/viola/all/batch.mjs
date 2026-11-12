@@ -922,11 +922,16 @@ function scenarioResultFromLog(item, logFile, scenarioFailed, failures = []) {
     const text = readFileSync(logFile, 'utf8');
     pass = lastCount(text, 'PASS');
     fail = lastCount(text, 'FAIL');
-    na = lastCount(text, 'N/A');
-    const skip = lastCount(text, 'SKIP');
+    na = lastCount(text, 'BLOCK');
+    const legacyNa = lastCount(text, 'N/A');
+    const legacySkip = lastCount(text, 'SKIP');
 
-    if (skip) {
-      na = (na ?? 0) + skip;
+    if (legacyNa) {
+      na = (na ?? 0) + legacyNa;
+    }
+
+    if (legacySkip) {
+      na = (na ?? 0) + legacySkip;
     }
   } catch {
     pass = null;
@@ -1019,15 +1024,15 @@ function buildBatchSummaryLines({
   });
   const totalStatus = results.some(item => item.status === 'FAIL')
     ? 'FAIL'
-    : results.every(item => item.status === 'N/A')
-      ? 'N/A'
+    : results.every(item => item.status === 'BLOCK')
+      ? 'BLOCK'
       : 'OK';
   const header = [
     padEndWidth('시나리오', nameWidth),
     padStartWidth('Total', 5),
     padStartWidth('PASS', 5),
     padStartWidth('FAIL', 5),
-    padStartWidth('N/A', 5),
+    padStartWidth('BLOCK', 5),
     padStartWidth('Status', 6),
   ].join('  ');
 
@@ -1309,7 +1314,7 @@ export async function runViolaBatch({
       pass: null,
       fail: null,
       na: null,
-      status: 'N/A',
+      status: 'BLOCK',
       failures: [],
     });
   }

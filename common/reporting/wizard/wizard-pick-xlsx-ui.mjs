@@ -288,14 +288,14 @@ function formatStatsCompact(stats, resultColWidth) {
   const tcText = `TC ${stats.total}`;
   const passText = `PASS ${stats.pass}`;
   const failText = `FAIL ${stats.fail}`;
-  const skipText = stats.skip > 0 ? `SKIP ${stats.skip}` : '';
+  const blockText = stats.block > 0 ? `BLOCK ${stats.block}` : '';
 
   let plain = padCell(tcText, 7)
     + padCell(passText, 9)
     + padCell(failText, 9);
 
-  if (stats.skip > 0) {
-    plain += padCell(skipText, 9);
+  if (stats.block > 0) {
+    plain += padCell(blockText, 9);
   }
 
   const width = resultColWidth ?? XLSX_COL.result;
@@ -324,11 +324,11 @@ function formatStatsCompact(stats, resultColWidth) {
       : `${color.dim}${failText}${color.reset}`,
   );
 
-  if (stats.skip > 0) {
+  if (stats.block > 0) {
     line = colorizeSegment(
       line,
-      skipText,
-      `${color.yellow}${skipText}${color.reset}`,
+      blockText,
+      `${color.yellow}${blockText}${color.reset}`,
     );
   }
 
@@ -393,7 +393,7 @@ function scenarioLabel(item) {
 
 const XLSX_COL = computeXlsxTableColumns();
 
-/** 터미널 너비(LINE_WIDTH) 안에 결과(TC/PASS/FAIL/SKIP) 열이 잘리지 않도록 맞춥니다. */
+/** 터미널 너비(LINE_WIDTH) 안에 결과(TC/PASS/FAIL/BLOCK) 열이 잘리지 않도록 맞춥니다. */
 function computeXlsxTableColumns() {
   const gap = 2;
   const num = 4;
