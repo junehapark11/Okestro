@@ -227,7 +227,7 @@ _env_setup_menu_invalid() {
 
 # Token 모드에서 PASSWORD_BASE64로 ACCESS/REFRESH 토큰 발급
 _cb_contrabass_issue_tokens_after_password() {
-  local domain user pass env_file token_cli _issue_err=""
+  local domain user pass env_file token_cli
   : "${YELLOW:=}" "${GREEN:=}" "${NC:=}"
   env_file=$(get_env_file_path)
   domain=$(get_env_var "DOMAIN")
@@ -240,11 +240,13 @@ _cb_contrabass_issue_tokens_after_password() {
   else
     token_cli=$(_cb_contrabass_get_token_cli_path)
     if [[ -n "$token_cli" && -f "$token_cli" ]]; then
+      # 실패 원인 진단(token_diag_report)에 쓰도록 토큰 로그를 남김
+      local token_log="${TOKEN_LOG_FILE:-${LOG_ROOT:+$LOG_ROOT/token_contrabass.log}}"
+      token_log="${token_log:-/dev/null}"
       echo ""
       echo "🔑 Bootfactory 토큰 발급 중..."
-      # stdout은 버리고 stderr(QUIET 모드 실패 원인 '↳' 줄)만 받아 실패 시 표시
-      if _issue_err=$(TOKEN_QUIET=1 TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" \
-           bash "$token_cli" issue 2>&1 >/dev/null); then
+      declare -f _token_clear_last_error >/dev/null 2>&1 && TOKEN_LOG_FILE="$token_log" _token_clear_last_error
+      if TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="$token_log" bash "$token_cli" issue >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "$env_file" 2>/dev/null || true
         set_env_var "ACCESS_TOKEN" "${ACCESS_TOKEN:-}"
@@ -254,13 +256,17 @@ _cb_contrabass_issue_tokens_after_password() {
         sleep 1
         return 0
       fi
+      # 입력 화면이 다시 그려지며 지워지므로 Enter 대기
+      if declare -f token_diag_report >/dev/null 2>&1; then
+        TOKEN_LOG_FILE="$token_log" token_diag_report
+        echo ""
+        read -rp "Enter를 누르면 입력 화면으로 돌아갑니다..." _
+        return 1
+      fi
     fi
   fi
   echo ""
   echo -e "${YELLOW}⚠️ 토큰 발급에 실패했습니다. DOMAIN·USER_ID·PASSWORD_BASE64를 확인하세요.${NC}"
-  local _hint
-  _hint=$(printf '%s\n' "$_issue_err" | grep '↳' | tail -1)
-  [[ -n "$_hint" ]] && echo -e "${YELLOW}${_hint}${NC}"
   echo ""
   sleep 2
   return 1
@@ -1352,12 +1358,8 @@ _write_env_vars_flush() {
   source "$env_file"
 }
 
-# 토큰 사용 불가 시 안내 메시지 출력
+# 토큰 사용 불가 시 메뉴 복귀 대기 (원인·조치는 직전 token_diag_report 출력)
 _cb_prompt_token_unavailable() {
-  echo ""
-  echo "❌ 토큰을 사용할 수 없습니다."
-  echo ""
-  echo "⚠️ 연결/인증 설정을 완료한 후 다시 시도하세요."
   echo ""
   read -rp "Enter를 누르면 메뉴로 돌아갑니다..." _
 }

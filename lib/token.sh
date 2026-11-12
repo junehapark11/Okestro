@@ -9,6 +9,13 @@ export LIB_TOKEN_LOADED="true"
 TOKEN_REFRESH_INTERVAL="${TOKEN_REFRESH_INTERVAL:-480}"
 TOKEN_EXPIRY_BUFFER_SEC="${TOKEN_EXPIRY_BUFFER_SEC:-180}"
 TOKEN_RETRY_DELAY_SEC="${TOKEN_RETRY_DELAY_SEC:-60}"
+TOKEN_CONNECT_TIMEOUT="${TOKEN_CONNECT_TIMEOUT:-10}"
+# 연결 후 응답이 없는 장비(보안 장비·프록시 등)에서 무한 대기하지 않도록 요청 전체 시간 제한
+TOKEN_MAX_TIME="${TOKEN_MAX_TIME:-30}"
+
+# 첫 토큰 발급 실패 진단 (token_diag_report)
+_TOKEN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ -f "$_TOKEN_LIB_DIR/token_diag.sh" ]] && source "$_TOKEN_LIB_DIR/token_diag.sh"
 
 # JWT payload에서 claim 추출
 get_jwt_claim() {
@@ -109,6 +116,10 @@ token_print_issue_failed() {
   local _tl="${TOKEN_LOG_FILE:-}"
   [[ -z "$_tl" || "$_tl" == "/dev/null" ]] && _tl="logs/token_viola.log 또는 logs/token_contrabass.log"
   token_log "❌ 토큰 발급에 실패하여 토큰 데몬을 시작할 수 없습니다."
+  if declare -f token_diag_report >/dev/null 2>&1; then
+    token_diag_report
+    return 0
+  fi
   token_maybe_echo_stderr "❌ 토큰 데몬 시작 실패 — ${_tl} 에서 HTTP 코드·응답을 확인하세요."
 }
 token_print_already_running() {
@@ -167,39 +178,87 @@ _bootfactory_parse_token_response() {
   return 1
 }
 
-# 발급 API 1회 호출 (성공 시 env 반영, _BOOTFACTORY_HTTP_CODE·_BOOTFACTORY_LAST_BODY 설정)
+# 마지막 토큰 요청 실패 정보 파일 (TOKEN_LOG_FILE 옆, 데몬 기동 실패 시 진단 화면용)
+_token_last_error_file() {
+  local log_file="${TOKEN_LOG_FILE:-}"
+  [[ -z "$log_file" || "$log_file" == "/dev/null" ]] && return 1
+  echo "$(dirname "$log_file")/.$(basename "$log_file" .log).last_error"
+}
+
+_token_clear_last_error() {
+  local f
+  f=$(_token_last_error_file) || return 0
+  rm -f "$f" 2>/dev/null || true
+}
+
+# POST 요청 → _BOOTFACTORY_RESPONSE(본문+HTTP_CODE 줄)·_BOOTFACTORY_CURL_RC·_BOOTFACTORY_CURL_ERR
+_bootfactory_post() {
+  local url="$1"
+  shift
+  local curl_bin="${CURL_PATH:-curl}"
+  local err_file
+  err_file=$(mktemp "${TMPDIR:-/tmp}/bf_curl_err.XXXXXX" 2>/dev/null) || err_file="/dev/null"
+  _BOOTFACTORY_RESPONSE=$("$curl_bin" -sS -w '\nHTTP_CODE:%{http_code}\n' -X POST "$url" \
+    --connect-timeout "$TOKEN_CONNECT_TIMEOUT" --max-time "$TOKEN_MAX_TIME" -k -L "$@" 2>"$err_file")
+  _BOOTFACTORY_CURL_RC=$?
+  _BOOTFACTORY_CURL_ERR=""
+  if [[ "$err_file" != "/dev/null" ]]; then
+    _BOOTFACTORY_CURL_ERR=$(head -1 "$err_file" | sed -E 's/^curl: \([0-9]+\) //')
+    rm -f "$err_file"
+  fi
+}
+
+# 요청 실패를 로그에 기록하고 실패 정보 파일 저장 ($1=발급|갱신, $2=URL)
+_bootfactory_record_failure() {
+  local op="$1"
+  local url="$2"
+  local jq_cmd="${JQ_CMD:-${JQ_PATH:-jq}}"
+  local body msg user_status detail
+  body=$(echo "$_BOOTFACTORY_RESPONSE" | sed '/HTTP_CODE:/d')
+  msg=$(echo "$body" | "$jq_cmd" -r '.message // empty' 2>/dev/null | head -1)
+  user_status=$(echo "$body" | "$jq_cmd" -r '.data.userStatus // empty' 2>/dev/null | head -1)
+  detail="HTTP ${_BOOTFACTORY_HTTP_CODE}"
+  if [[ "$_BOOTFACTORY_CURL_RC" -ne 0 ]]; then
+    detail="${detail}, curl ${_BOOTFACTORY_CURL_RC}: ${_BOOTFACTORY_CURL_ERR}"
+  fi
+  if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
+    token_log "❌ 응답에 ACCESS_TOKEN 값이 없습니다. (${detail}) POST ${url}"
+  else
+    token_log "❌ 토큰 ${op} 실패 (${detail}) POST ${url}"
+  fi
+  [[ -n "$msg" ]] && token_log "   서버 메시지: ${msg}"
+  # 본문 앞부분을 남기는 경우: 메시지 없는 오류 응답(HTML 오류 페이지 등), 토큰 없는 200 응답(MFA 추가 인증 등)
+  if [[ -n "$body" ]] && [[ -z "$msg" || "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
+    token_log "   서버 응답: $(echo "$body" | tr -d '\r\n' | cut -c1-200)"
+  fi
+  local f
+  f=$(_token_last_error_file) || return 0
+  {
+    echo "URL=${url}"
+    echo "CURL_RC=${_BOOTFACTORY_CURL_RC}"
+    echo "CURL_ERR=${_BOOTFACTORY_CURL_ERR}"
+    echo "HTTP_CODE=${_BOOTFACTORY_HTTP_CODE}"
+    echo "MESSAGE=${msg}"
+    echo "USER_STATUS=${user_status}"
+  } > "$f" 2>/dev/null || true
+}
+
+# 발급 API 1회 호출 (성공 시 env 반영, _BOOTFACTORY_HTTP_CODE·_BOOTFACTORY_RESPONSE 설정)
 _bootfactory_issue_once() {
   local issue_url="$1"
   local user_id="$2"
   local password_b64="$3"
-  local curl_bin="${CURL_PATH:-curl}"
   token_log_verbose "   엔드포인트: $issue_url"
-  local response
-  response=$("$curl_bin" -s -w '\nHTTP_CODE:%{http_code}\n' -X POST "$issue_url" \
+  _bootfactory_post "$issue_url" \
     -H "Content-Type: application/json" \
-    -d "{\"userId\": \"$user_id\", \"password\": \"$password_b64\"}" \
-    -k -L 2>&1)
-  _BOOTFACTORY_LAST_BODY=$(echo "$response" | sed '/HTTP_CODE:/d')
-  _bootfactory_parse_token_response "$response"
-}
-
-# 발급 실패 원인 안내 문구 ($1: HTTP 코드 또는 200_NO_TOKEN)
-token_issue_fail_hint() {
-  local result="${1:-}"
-  case "$result" in
-    000)          echo "서버에 연결하지 못했습니다. DOMAIN 주소와 네트워크를 확인하세요." ;;
-    400|401)      echo "인증에 실패했습니다 (HTTP ${result}). USER_ID와 PASSWORD(암호화 값)를 확인하세요." ;;
-    403)          echo "접근이 거부되었습니다 (HTTP 403). 계정 권한 또는 PASSWORD(암호화 값)를 확인하세요." ;;
-    404|405)      echo "로그인 API를 찾지 못했습니다 (HTTP ${result}, token/issue·mfa/session 모두 미지원). 개발자 도구 > Network에서 로그인 요청 경로를 확인하세요." ;;
-    200_NO_TOKEN) echo "로그인 응답에 토큰이 없습니다. MFA 추가 인증을 요구하는 환경일 수 있으니 토큰 로그의 응답 내용을 확인하세요." ;;
-    5??)          echo "서버 오류입니다 (HTTP ${result}). 잠시 후 다시 시도하세요." ;;
-    *)            echo "토큰 발급 실패 (HTTP ${result}). 토큰 로그를 확인하세요." ;;
-  esac
+    -d "{\"userId\": \"$user_id\", \"password\": \"$password_b64\"}"
+  _bootfactory_parse_token_response "$_BOOTFACTORY_RESPONSE"
 }
 
 # POST /bootfactory/api/token/issue (404/405면 /bootfactory/api/mfa/session 으로 1회 재시도)
 #   - 로그인 API가 issue → session 으로 바뀐 환경 대응
 #   - 인증 실패(400/401 등)는 재시도하지 않음
+#   - 실패 원인 안내는 마지막 요청 기준으로 진단 화면(token_diag_report)에 출력
 bootfactory_issue_token() {
   local base_domain="$1"
   local user_id="$2"
@@ -218,22 +277,11 @@ bootfactory_issue_token() {
   fi
 
   if [[ "$ok" -eq 1 ]]; then
+    _token_clear_last_error
     token_log "✅ 토큰 발급 완료 (HTTP ${_BOOTFACTORY_HTTP_CODE}, ${path##*/api/})"
     return 0
   fi
-
-  local result="${_BOOTFACTORY_HTTP_CODE:-000}"
-  if [[ "$result" =~ ^(200|201)$ ]]; then
-    result="200_NO_TOKEN"
-    token_log "❌ ${path##*/api/} 응답에 ACCESS_TOKEN 값이 없습니다: $(echo "$_BOOTFACTORY_LAST_BODY" | tr -d '\n' | cut -c1-200)"
-  else
-    token_log "❌ 토큰 발급 실패 (HTTP ${result}, ${path##*/api/})"
-  fi
-  # 원인 안내: 로그에 기록 + QUIET 모드(TUI)면 stderr에도 출력 → TUI가 '↳' 줄을 받아 화면에 표시
-  local hint
-  hint="   ↳ $(token_issue_fail_hint "$result")"
-  token_log "$hint"
-  token_maybe_echo_stderr "$hint"
+  _bootfactory_record_failure "발급" "${base_domain}${path}"
   return 1
 }
 
@@ -242,23 +290,17 @@ bootfactory_refresh_token() {
   local base_domain="$1"
   local refresh_token="$2"
   local refresh_url="${base_domain}/bootfactory/api/token/extend"
-  local curl_bin="${CURL_PATH:-curl}"
   token_log_verbose "🔄 토큰 갱신을 요청합니다."
   token_log_verbose "   엔드포인트: $refresh_url"
-  local response
-  response=$("$curl_bin" -s -w '\nHTTP_CODE:%{http_code}\n' -X POST "$refresh_url" \
+  _bootfactory_post "$refresh_url" \
     -H "Content-Type: application/json" \
-    -H "Authorization: Bearer ${refresh_token}" \
-    -k -L 2>&1)
-  if _bootfactory_parse_token_response "$response"; then
+    -H "Authorization: Bearer ${refresh_token}"
+  if _bootfactory_parse_token_response "$_BOOTFACTORY_RESPONSE"; then
+    _token_clear_last_error
     token_log "✅ 토큰 갱신 완료 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
     return 0
   fi
-  if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
-    token_log "❌ 응답에 ACCESS_TOKEN 값이 없습니다. (HTTP ${_BOOTFACTORY_HTTP_CODE})"
-  else
-    token_log "❌ 토큰 갱신 실패 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
-  fi
+  _bootfactory_record_failure "갱신" "$refresh_url"
   return 1
 }
 
@@ -456,6 +498,8 @@ cleanup_existing_token_daemons() {
 # ensure_valid_token 후 백그라운드 daemon 기동
 start_token_daemon() {
   local cli="${TOKEN_CLI:-${LIB_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/token_cli.sh}"
+  # 이전 세션(백그라운드 데몬)이 남긴 실패 기록이 이번 실패 진단에 섞이지 않도록 맨 먼저 지움
+  _token_clear_last_error
   [[ ! -f "$cli" ]] && { token_print_issue_failed; return 1; }
   unset TOKEN_STOP_MESSAGE_EMITTED
   cleanup_existing_token_daemons
