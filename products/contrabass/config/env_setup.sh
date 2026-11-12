@@ -227,7 +227,7 @@ _env_setup_menu_invalid() {
 
 # Token 모드에서 PASSWORD_BASE64로 ACCESS/REFRESH 토큰 발급
 _cb_contrabass_issue_tokens_after_password() {
-  local domain user pass env_file token_cli
+  local domain user pass env_file token_cli _issue_err=""
   : "${YELLOW:=}" "${GREEN:=}" "${NC:=}"
   env_file=$(get_env_file_path)
   domain=$(get_env_var "DOMAIN")
@@ -242,7 +242,9 @@ _cb_contrabass_issue_tokens_after_password() {
     if [[ -n "$token_cli" && -f "$token_cli" ]]; then
       echo ""
       echo "🔑 Bootfactory 토큰 발급 중..."
-      if TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" bash "$token_cli" issue >/dev/null 2>&1; then
+      # stdout은 버리고 stderr(QUIET 모드 실패 원인 '↳' 줄)만 받아 실패 시 표시
+      if _issue_err=$(TOKEN_QUIET=1 TOKEN_ENV_FILE="$env_file" TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" \
+           bash "$token_cli" issue 2>&1 >/dev/null); then
         # shellcheck source=/dev/null
         source "$env_file" 2>/dev/null || true
         set_env_var "ACCESS_TOKEN" "${ACCESS_TOKEN:-}"
@@ -256,6 +258,9 @@ _cb_contrabass_issue_tokens_after_password() {
   fi
   echo ""
   echo -e "${YELLOW}⚠️ 토큰 발급에 실패했습니다. DOMAIN·USER_ID·PASSWORD_BASE64를 확인하세요.${NC}"
+  local _hint
+  _hint=$(printf '%s\n' "$_issue_err" | grep '↳' | tail -1)
+  [[ -n "$_hint" ]] && echo -e "${YELLOW}${_hint}${NC}"
   echo ""
   sleep 2
   return 1

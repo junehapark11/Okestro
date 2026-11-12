@@ -434,16 +434,23 @@ change_user_and_password() {
                     fi
                 done
                 # 상세 과정은 token_viola.log만 — 화면에는 성공/실패 한 줄
+                # stderr는 화면에 내지 않고 임시 파일로 받아, 실패 시 원인('↳' 줄)만 표시
+                local _issue_errf
+                _issue_errf=$(mktemp 2>/dev/null || echo "/tmp/vl_token_issue_err.$$")
                 if TOKEN_QUIET=1 \
                    LOG_ROOT="$_log_root" \
                    TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-$_log_root/token_viola.log}" \
-                   start_token_refresh_daemon 2>/dev/null; then
+                   start_token_refresh_daemon 2>"$_issue_errf"; then
                     # shellcheck source=/dev/null
                     source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
                     echo "✅ ACCESS_TOKEN 발급 완료"
                 else
                     echo -e "   ${RED}❌ Bearer 토큰 발급에 실패했습니다. USER_ID/PASSWORD를 확인하세요.${NC}"
+                    local _hint
+                    _hint=$(grep '↳' "$_issue_errf" 2>/dev/null | tail -1)
+                    [[ -n "$_hint" ]] && echo -e "${YELLOW}${_hint}${NC}"
                 fi
+                rm -f "$_issue_errf" 2>/dev/null || true
             else
                 echo -e "   ${RED}❌ 토큰 모듈을 불러오지 못했습니다.${NC}"
             fi

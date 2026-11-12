@@ -157,8 +157,8 @@ _bootfactory_parse_token_response() {
   response_body=$(echo "$response" | sed '/HTTP_CODE:/d')
   if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
     local access_token refresh_token
-    access_token=$(echo "$response_body" | "$jq_cmd" -r '.data.accessToken // empty')
-    refresh_token=$(echo "$response_body" | "$jq_cmd" -r '.data.refreshToken // empty')
+    access_token=$(echo "$response_body" | "$jq_cmd" -r '.data.accessToken // .accessToken // empty' 2>/dev/null)
+    refresh_token=$(echo "$response_body" | "$jq_cmd" -r '.data.refreshToken // .refreshToken // empty' 2>/dev/null)
     if [[ -n "$access_token" ]]; then
       update_token_env "$access_token" "$refresh_token"
       return 0
@@ -167,29 +167,73 @@ _bootfactory_parse_token_response() {
   return 1
 }
 
-# POST /bootfactory/api/token/issue
-bootfactory_issue_token() {
-  local base_domain="$1"
+# 발급 API 1회 호출 (성공 시 env 반영, _BOOTFACTORY_HTTP_CODE·_BOOTFACTORY_LAST_BODY 설정)
+_bootfactory_issue_once() {
+  local issue_url="$1"
   local user_id="$2"
   local password_b64="$3"
-  local issue_url="${base_domain}/bootfactory/api/token/issue"
   local curl_bin="${CURL_PATH:-curl}"
-  token_log_verbose "🔑 토큰 발급을 요청합니다."
   token_log_verbose "   엔드포인트: $issue_url"
   local response
   response=$("$curl_bin" -s -w '\nHTTP_CODE:%{http_code}\n' -X POST "$issue_url" \
     -H "Content-Type: application/json" \
     -d "{\"userId\": \"$user_id\", \"password\": \"$password_b64\"}" \
     -k -L 2>&1)
-  if _bootfactory_parse_token_response "$response"; then
-    token_log "✅ 토큰 발급 완료 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
+  _BOOTFACTORY_LAST_BODY=$(echo "$response" | sed '/HTTP_CODE:/d')
+  _bootfactory_parse_token_response "$response"
+}
+
+# 발급 실패 원인 안내 문구 ($1: HTTP 코드 또는 200_NO_TOKEN)
+token_issue_fail_hint() {
+  local result="${1:-}"
+  case "$result" in
+    000)          echo "서버에 연결하지 못했습니다. DOMAIN 주소와 네트워크를 확인하세요." ;;
+    400|401)      echo "인증에 실패했습니다 (HTTP ${result}). USER_ID와 PASSWORD(암호화 값)를 확인하세요." ;;
+    403)          echo "접근이 거부되었습니다 (HTTP 403). 계정 권한 또는 PASSWORD(암호화 값)를 확인하세요." ;;
+    404|405)      echo "로그인 API를 찾지 못했습니다 (HTTP ${result}, token/issue·mfa/session 모두 미지원). 개발자 도구 > Network에서 로그인 요청 경로를 확인하세요." ;;
+    200_NO_TOKEN) echo "로그인 응답에 토큰이 없습니다. MFA 추가 인증을 요구하는 환경일 수 있으니 토큰 로그의 응답 내용을 확인하세요." ;;
+    5??)          echo "서버 오류입니다 (HTTP ${result}). 잠시 후 다시 시도하세요." ;;
+    *)            echo "토큰 발급 실패 (HTTP ${result}). 토큰 로그를 확인하세요." ;;
+  esac
+}
+
+# POST /bootfactory/api/token/issue (404/405면 /bootfactory/api/mfa/session 으로 1회 재시도)
+#   - 로그인 API가 issue → session 으로 바뀐 환경 대응
+#   - 인증 실패(400/401 등)는 재시도하지 않음
+bootfactory_issue_token() {
+  local base_domain="$1"
+  local user_id="$2"
+  local password_b64="$3"
+  local path="/bootfactory/api/token/issue"
+  local fallback_path="/bootfactory/api/mfa/session"
+  token_log_verbose "🔑 토큰 발급을 요청합니다."
+
+  local ok=0
+  if _bootfactory_issue_once "${base_domain}${path}" "$user_id" "$password_b64"; then
+    ok=1
+  elif [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(404|405)$ ]]; then
+    token_log "⚠️ token/issue 미지원 (HTTP ${_BOOTFACTORY_HTTP_CODE}) → mfa/session 으로 재시도합니다."
+    path="$fallback_path"
+    _bootfactory_issue_once "${base_domain}${path}" "$user_id" "$password_b64" && ok=1
+  fi
+
+  if [[ "$ok" -eq 1 ]]; then
+    token_log "✅ 토큰 발급 완료 (HTTP ${_BOOTFACTORY_HTTP_CODE}, ${path##*/api/})"
     return 0
   fi
-  if [[ "${_BOOTFACTORY_HTTP_CODE}" =~ ^(200|201)$ ]]; then
-    token_log "❌ 응답에 ACCESS_TOKEN 값이 없습니다. (HTTP ${_BOOTFACTORY_HTTP_CODE})"
+
+  local result="${_BOOTFACTORY_HTTP_CODE:-000}"
+  if [[ "$result" =~ ^(200|201)$ ]]; then
+    result="200_NO_TOKEN"
+    token_log "❌ ${path##*/api/} 응답에 ACCESS_TOKEN 값이 없습니다: $(echo "$_BOOTFACTORY_LAST_BODY" | tr -d '\n' | cut -c1-200)"
   else
-    token_log "❌ 토큰 발급 실패 (HTTP ${_BOOTFACTORY_HTTP_CODE})"
+    token_log "❌ 토큰 발급 실패 (HTTP ${result}, ${path##*/api/})"
   fi
+  # 원인 안내: 로그에 기록 + QUIET 모드(TUI)면 stderr에도 출력 → TUI가 '↳' 줄을 받아 화면에 표시
+  local hint
+  hint="   ↳ $(token_issue_fail_hint "$result")"
+  token_log "$hint"
+  token_maybe_echo_stderr "$hint"
   return 1
 }
 
