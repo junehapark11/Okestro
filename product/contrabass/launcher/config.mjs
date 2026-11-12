@@ -32,6 +32,14 @@ export const CONTRABASS_API_CONFIG_LABEL = '검증 환경 설정';
 export const CONTRABASS_IMAGE_UPLOAD_LABEL = '이미지 업로드';
 export const CONTRABASS_RESOURCE_CLEANUP_LABEL = '잔여 리소스 삭제';
 
+/**
+ * 개별 시나리오 선택 목록에서 숨기는 spec(모듈 전체·생성 전체 실행에서만 돈다).
+ * 02_nova/16_INT-CON-024: 024 복제본 마지막 확인. 개별 실행은 01_INT-CON-024가 확인까지 한다.
+ */
+export const CONTRABASS_HIDDEN_INDIVIDUAL_SPECS = [
+  /[\\/]02_nova[\\/]16_INT-CON-024\.spec\.ts$/,
+];
+
 /** 생성 전체 실행에서 제외하고 개별 시나리오로만 돌리는 모듈 */
 export const CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES = [
   '08_management',

@@ -23,7 +23,7 @@ const MIGRATION_INSTANCE_COUNT = 2;
 const MIGRATION_TIMEOUT_MS = 15 * 60_000;
 
 /*
- * 이동 대상 호스트. 런처 02_nova > 마이그레이션 관련 설정에서 저장한 MIGRATION_TARGET_HOST를 쓰고,
+ * 이동 대상 호스트. 런처 08_management > 마이그레이션 관련 설정에서 저장한 MIGRATION_TARGET_HOST를 쓰고,
  * 자동을 고르거나 런처 없이 실행하면 비어 있어 CPU·메모리 할당률이 가장 낮은 호스트로 이동한다.
  */
 function configuredTargetHost(): string | undefined {
@@ -31,7 +31,7 @@ function configuredTargetHost(): string | undefined {
 }
 
 /*
- * 블록 마이그레이션 사용 여부. 런처 02_nova > 마이그레이션 관련 설정에서 저장한 BLOCK_MIGRATION을 쓰고, 없으면 미사용.
+ * 블록 마이그레이션 사용 여부. 런처 08_management > 마이그레이션 관련 설정에서 저장한 BLOCK_MIGRATION을 쓰고, 없으면 미사용.
  * - 미사용: 공유 스토리지(Ceph, NFS 등) 환경
  * - 사용: 호스트 로컬 디스크 환경
  */

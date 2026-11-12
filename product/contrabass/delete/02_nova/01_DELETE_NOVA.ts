@@ -25,15 +25,16 @@ type NovaResource = {
 };
 
 const INSTANCE_RESOURCES: NovaResource[] = [
+  // 복제본(INT-CON-024)은 원본 DHCP VM보다 먼저 지운다. VM만 지우고 볼륨은 건드리지 않는다.
+  {
+    label: '복제 인스턴스',
+    path: '/contrabass/compute/instance',
+    key: IDS_KEYS.CLONE_INSTANCE_NAME,
+  },
   {
     label: '배치 그룹 인스턴스',
     path: '/contrabass/compute/instance',
     key: IDS_KEYS.BATCH_INSTANCE_NAMES,
-  },
-  {
-    label: '다중 마이그레이션 인스턴스',
-    path: '/contrabass/compute/instance',
-    key: IDS_KEYS.MIGRATION_INSTANCE_NAMES,
   },
   {
     label: '스냅샷 복원 인스턴스',

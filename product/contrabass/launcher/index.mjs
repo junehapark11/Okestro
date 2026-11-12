@@ -24,6 +24,7 @@ import {
 import {
   CONTRABASS_FLOWS,
   CONTRABASS_IMAGE_UPLOAD_LABEL,
+  CONTRABASS_HIDDEN_INDIVIDUAL_SPECS,
   CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES,
   CONTRABASS_INDIVIDUAL_SCENARIO_LABEL,
   CONTRABASS_RESOURCE_CLEANUP_LABEL,
@@ -67,6 +68,15 @@ import {
   printBarbicanSslSettings,
 } from './barbican-config.mjs';
 import {
+  CLONE_SETTING_LABEL,
+  cloneConsistentSnapshotLabel,
+  configureClone,
+  consumeOneTimeClone,
+  effectiveCloneValues,
+  includesClone,
+  printCloneSettings,
+} from './clone-config.mjs';
+import {
   chooseContrabassUploadedImage,
   currentContrabassTestImage,
   migrateLegacyActiveImage,
@@ -85,7 +95,8 @@ function isIndividualOnlyModule(flow, scenario) {
 
 /** 모듈 안의 시나리오 하나를 고른다. 반환: 실행할 spec 경로 또는 BACK. */
 async function selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow) {
-  const specs = contrabassSpecFiles(resolve(scenarioPath, scenario));
+  const specs = contrabassSpecFiles(resolve(scenarioPath, scenario))
+    .filter(spec => !CONTRABASS_HIDDEN_INDIVIDUAL_SPECS.some(pattern => pattern.test(spec)));
   if (specs.length === 0) {
     stdout.write(
       `\n${color.yellow}ℹ️ ${contrabassModuleLabel(scenario)}에 개별 실행할 시나리오가 없습니다.${color.reset}\n\n`,
@@ -124,7 +135,7 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
 }
 
 /**
- * 생성·삭제 중 하나를 고른다. 02_nova는 마이그레이션 관련 설정(028·047)도 여기서 고친다.
+ * 생성·삭제 중 하나를 고른다. 02_nova·08_management는 마이그레이션 관련 설정(028·047)도 여기서 고친다.
  * 반환: CONTRABASS_FLOWS 항목 또는 BACK.
  */
 /*
@@ -132,12 +143,22 @@ async function selectSpecInModule(input, scenarioPath, scenario, showTitle, root
  * 설정이 안 돼 있으면 그 모듈 생성(전체 생성 포함)을 막는다.
  */
 const MODULE_SETTINGS = {
+  // 마이그레이션 설정(028·047 공용)은 02_nova·08_management 어디서 해도 같은 값(.env)을 쓴다.
   '02_nova': {
     label: NOVA_MIGRATION_SETTING_LABEL,
     print: printNovaMigrationSettings,
     configure: configureNovaMigration,
     isConfigured: values => isNovaMigrationConfigured(effectiveNovaMigrationValues(values)),
-    missingMessage: 'Nova 생성(INT-CON-028·047)에는 마이그레이션 관련 설정이 먼저 필요합니다.',
+    missingMessage: 'Nova 생성(INT-CON-028)에는 마이그레이션 관련 설정이 먼저 필요합니다.',
+  },
+  // 08_management는 047을 고를 때만 확인한다(다른 Management 시나리오는 설정 없이 실행).
+  '08_management': {
+    label: NOVA_MIGRATION_SETTING_LABEL,
+    print: printNovaMigrationSettings,
+    configure: configureNovaMigration,
+    isConfigured: values => isNovaMigrationConfigured(effectiveNovaMigrationValues(values)),
+    missingMessage: 'INT-CON-047 다중 마이그레이션에는 마이그레이션 관련 설정이 먼저 필요합니다.',
+    requiredFor: target => includesMultiMigration([target]),
   },
   '06_barbican': {
     label: BARBICAN_SSL_SETTING_LABEL,
@@ -146,6 +167,20 @@ const MODULE_SETTINGS = {
     isConfigured: values => isBarbicanSslConfigured(effectiveBarbicanSslValues(values)),
     missingMessage: 'Barbican 생성에는 SSL 관련 설정(SSL 인증서 경로)이 먼저 필요합니다.',
   },
+};
+
+/*
+ * 생성을 막지 않는 추가 설정. 미설정이면 기본값으로 실행한다.
+ * 02_nova 복제(024): 일관성 보장 스냅샷 허용(기본 ON).
+ */
+const MODULE_OPTIONAL_SETTINGS = {
+  '02_nova': [
+    {
+      label: CLONE_SETTING_LABEL,
+      print: printCloneSettings,
+      configure: configureClone,
+    },
+  ],
 };
 
 /** 전체 생성에서 확인할 모듈 설정: 생성 시나리오가 실제로 있는 모듈만. */
@@ -157,50 +192,65 @@ function wholeCreateSettings(productPath) {
 }
 
 /**
- * 생성·삭제 중 하나를 고른다. 02_nova(마이그레이션)·06_barbican(SSL)은 사전 설정도 여기서 고친다.
+ * 생성·삭제 중 하나를 고른다. 02_nova·08_management(마이그레이션)·06_barbican(SSL)은 사전 설정도 여기서 고친다.
  * 반환: CONTRABASS_FLOWS 항목 또는 BACK.
  */
 async function selectFlow(input, showTitle, title, { env, rootDir } = {}) {
   const labels = CONTRABASS_FLOWS.map(flow => flow.label);
   const settings = env ? MODULE_SETTINGS[title] : undefined;
+  const menuSettings = env
+    ? [...(settings ? [settings] : []), ...(MODULE_OPTIONAL_SETTINGS[title] ?? [])]
+    : [];
   while (true) {
-    const choice = await select(input, settings ? [...labels, settings.label] : labels, {
+    const choice = await select(input, [...labels, ...menuSettings.map(item => item.label)], {
       showDivider: false,
       backLabel: '시나리오 선택으로 돌아가기',
       backPosition: 'top',
-      spacerAfterIndexes: settings ? [labels.length - 1] : [],
+      spacerAfterIndexes: menuSettings.length > 0 ? [labels.length - 1] : [],
       redraw: () => {
         showTitle();
         stdout.write(`\n▶ ${contrabassModuleLabel(title)} - 생성/삭제 선택\n`);
-        settings?.print(env.values);
+        for (const item of menuSettings) item.print(env.values);
       },
     });
     if (choice === BACK) return BACK;
-    if (settings && choice === settings.label) {
-      await settings.configure(input, showTitle, env, rootDir);
+    const chosenSetting = menuSettings.find(item => item.label === choice);
+    if (chosenSetting) {
+      await chosenSetting.configure(input, showTitle, env, rootDir);
       continue;
     }
     const flow = CONTRABASS_FLOWS[labels.indexOf(choice)];
     if (flow.directory === 'create' && env) {
       const required = title === '전체 시나리오'
         ? wholeCreateSettings(resolve(rootDir, 'product', 'contrabass'))
-        : settings ? [title] : [];
-      const missing = required.filter(name => !MODULE_SETTINGS[name].isConfigured(env.values));
-      if (missing.length > 0) {
-        stdout.write(`\n${color.red}❌ 생성 전에 필요한 설정이 되어 있지 않습니다.${color.reset}\n`);
-        for (const name of missing) {
-          stdout.write(
-            `${color.yellow}   - ${MODULE_SETTINGS[name].missingMessage}\n`
-            + `     시나리오 선택 > ${contrabassModuleLabel(name)} > ${MODULE_SETTINGS[name].label}에서 먼저 설정해 주세요.${color.reset}\n`,
-          );
-        }
-        stdout.write('\n');
-        await input.question('[Enter] 뒤로 가기');
-        continue;
-      }
+        // requiredFor가 있는 모듈은 시나리오를 고른 뒤에 확인한다(missingTargetSettings).
+        : settings && !settings.requiredFor ? [title] : [];
+      if (await warnMissingSettings(input, required, env.values)) continue;
     }
     return flow;
   }
+}
+
+/** 설정이 안 된 모듈이 있으면 안내하고 true. */
+async function warnMissingSettings(input, names, values) {
+  const missing = names.filter(name => !MODULE_SETTINGS[name].isConfigured(values));
+  if (missing.length === 0) return false;
+  stdout.write(`\n${color.red}❌ 생성 전에 필요한 설정이 되어 있지 않습니다.${color.reset}\n`);
+  for (const name of missing) {
+    stdout.write(
+      `${color.yellow}   - ${MODULE_SETTINGS[name].missingMessage}\n`
+      + `     시나리오 선택 > ${contrabassModuleLabel(name)} > ${MODULE_SETTINGS[name].label}에서 먼저 설정해 주세요.${color.reset}\n`,
+    );
+  }
+  stdout.write('\n');
+  await input.question('[Enter] 뒤로 가기');
+  return true;
+}
+
+/** 개별 시나리오 단위로 필요한 설정(requiredFor)이 있는 모듈 이름 목록. 예: 08_management의 047. */
+function missingTargetSettings(flow, scenario, target) {
+  const settings = MODULE_SETTINGS[scenario];
+  return flow.directory === 'create' && settings?.requiredFor?.(target) ? [scenario] : [];
 }
 
 /** 생성·삭제 폴더의 모듈 목록(모듈 순서 유지). 시나리오가 아직 없는 모듈(06_barbican 등)도 보여 준다. */
@@ -671,6 +721,7 @@ export async function selectContrabassRequest({
       }
       individualTarget = await selectSpecInModule(input, scenarioPath, scenario, showTitle, rootDir, flow);
       if (individualTarget === BACK) continue;
+      if (await warnMissingSettings(input, missingTargetSettings(flow, scenario, individualTarget), env.values)) continue;
     }
 
     if (
@@ -703,7 +754,7 @@ export async function selectContrabassRequest({
       ? latestDeleteSection(rootDir, scenario)
       : undefined;
 
-    // 마이그레이션 설정(028·047)은 02_nova > 마이그레이션 관련 설정에서 .env에 저장한 값을 쓴다.
+    // 마이그레이션 설정(028·047)은 02_nova 또는 08_management > 마이그레이션 관련 설정에서 .env에 저장한 값을 쓴다.
     const migration = novaMigrationSummary(effectiveNovaMigrationValues(env.values));
     // "이번 실행에만 사용"으로 고른 값은 028·047이 들어간 이번 실행에 넘기고, 실행이 끝나면 비운다(completeContrabassRequest).
     const usesMigration = includesLiveMigration(targets) || includesMultiMigration(targets);
@@ -714,6 +765,12 @@ export async function selectContrabassRequest({
     const usesBarbican = includesBarbican(targets);
     const oneTimeSslValues = usesBarbican
       ? effectiveBarbicanSslValues({})
+      : {};
+
+    // 024 복제 설정(일관성 보장 스냅샷)도 같은 방식.
+    const usesClone = flow.directory === 'create' && includesClone(targets);
+    const oneTimeCloneValues = usesClone
+      ? effectiveCloneValues({})
       : {};
 
     let maintenanceValues = {};
@@ -754,6 +811,9 @@ export async function selectContrabassRequest({
       includesMultiMigration(targets)
         ? `INT-CON-047 다중 마이그레이션: 이동 호스트 ${migration.targetHost} / 블록 마이그레이션: ${migration.block}`
         : '',
+      usesClone
+        ? `INT-CON-024 복제 일관성 보장 스냅샷: ${cloneConsistentSnapshotLabel(env.values)}`
+        : '',
       includesMaintenance(targets)
         ? `INT-CON-048 유지보수 모드: ${maintenanceValues.PW_MAINT_SOURCE_HOST} → ${maintenanceValues.PW_MAINT_TARGET_HOST}`
           + ` / 블록 마이그레이션: ${MAINTENANCE_BLOCK_CHOICES.find(choice => choice.value === maintenanceValues.PW_MAINT_BLOCK)?.label}`
@@ -780,6 +840,7 @@ export async function selectContrabassRequest({
         ...(individualTarget ? { PW_INDIVIDUAL_SCENARIO: '1' } : {}),
         ...oneTimeMigrationValues,
         ...oneTimeSslValues,
+        ...oneTimeCloneValues,
         ...maintenanceValues,
         ...hostGroupValues,
         ...disableHostValues,
@@ -791,6 +852,7 @@ export async function selectContrabassRequest({
       failureMessage: '시나리오 수행 실패',
       ...(usesMigration ? { clearOneTimeMigration: true } : {}),
       ...(usesBarbican ? { clearOneTimeSsl: true } : {}),
+      ...(usesClone ? { clearOneTimeClone: true } : {}),
     };
   }
 }
@@ -806,6 +868,7 @@ export async function completeContrabassRequest({
   // "이번 실행에만 사용" 마이그레이션 설정은 실제로 실행한 뒤(성공·실패 무관) 비운다.
   if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
   if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
+  if (request.clearOneTimeClone) consumeOneTimeClone();
   if (passed && request.afterSuccess === 'chooseUploadedImage') {
     // 여기서 바꾼 IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
     const imageChoice = await chooseContrabassUploadedImage(

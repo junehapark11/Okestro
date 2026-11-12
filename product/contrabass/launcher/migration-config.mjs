@@ -14,8 +14,8 @@ import {
 } from '../../../common/utils/ui.mjs';
 
 /*
- * 02_nova 마이그레이션 설정(INT-CON-028·047).
- * 시나리오 선택 > 02_nova > "마이그레이션 관련 설정"에서 고르고 .env(contrabass 구역)에 저장한다.
+ * 마이그레이션 설정(INT-CON-028 Nova·047 Management).
+ * 시나리오 선택 > 02_nova 또는 08_management > "마이그레이션 관련 설정"에서 고르고 .env(contrabass 구역)에 저장한다.
  */
 
 export const NOVA_MIGRATION_SETTING_LABEL = '마이그레이션 관련 설정';
@@ -49,12 +49,10 @@ export function consumeOneTimeNovaMigration() {
   return values;
 }
 
-/** 생성 전체, 02_nova 전체, INT-CON-047 개별 실행에 다중 마이그레이션(047)이 포함된다. */
+/** INT-CON-047 개별 실행에 다중 마이그레이션(047)이 포함된다. 08_management는 개별 실행 전용이라 생성 전체·모듈 전체 실행에는 없다. */
 export function includesMultiMigration(targets) {
   return targets.some(target => (
-    target === 'product/contrabass/create'
-    || target === 'product/contrabass/create/02_nova'
-    || /\/02_nova\/\d+_INT-CON-047\.spec\.ts$/.test(target)
+    /\/08_management\/\d+_INT-CON-047\.spec\.ts$/.test(target)
   ));
 }
 
@@ -103,7 +101,7 @@ export function printNovaMigrationSettings(values) {
 export async function configureNovaMigration(input, showTitle, env, rootDir) {
   const printHeader = (step, label) => {
     showTitle();
-    stdout.write(`\n▶ Nova ${NOVA_MIGRATION_SETTING_LABEL} [${step}/${STEP_TOTAL}] ${label}\n`);
+    stdout.write(`\n▶ ${NOVA_MIGRATION_SETTING_LABEL}(028·047) [${step}/${STEP_TOTAL}] ${label}\n`);
     printNovaMigrationSettings(env.values);
     stdout.write(`\n${color.yellow}※ 주의 사항\n`);
     stdout.write('  - INT-CON-047: VM이 생성된 출발 호스트는 이동 대상이 될 수 없습니다.\n');
