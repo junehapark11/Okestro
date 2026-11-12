@@ -8,21 +8,10 @@ import {
   join,
   resolve,
 } from 'node:path';
-import {
-  stdout,
-} from 'node:process';
-
-import {
-  BACK,
-} from '../../../common/utils/menu.mjs';
-import {
-  color,
-} from '../../../common/utils/ui.mjs';
-
 /*
- * 삭제 회차 선택.
+ * 삭제 회차 자동 선택.
  * ids.env는 실행할 때마다 "# Playwright resources {시각} #{번호}" 회차가 아래에 쌓인다(support/env.ts).
- * 모듈 삭제 전에 그 모듈이 지우는 키가 들어 있는 회차를 최신순으로 보여 주고, 고른 회차만 최신부터 지운다.
+ * 모듈 삭제 전에 그 모듈이 지우는 키가 들어 있는 회차 중 가장 최근 회차를 골라, 그 회차 자원만 지운다.
  * 고른 회차는 PW_IDS_SECTION·PW_IDS_SECTION_KEYS로 넘기고, env.ts가 그 키들만 해당 회차에서 읽고 지운다.
  */
 
@@ -109,52 +98,17 @@ export function moduleDeleteKeys(rootDir, module) {
 }
 
 /**
- * 모듈 삭제 전에 지울 회차 하나를 고른다(한 번 실행에 한 회차. 여러 회차는 삭제를 반복 실행).
- * 반환: { title, keys } / BACK / undefined (지울 기록 없음 → 기존 방식대로 실행)
+ * 모듈 삭제 대상 회차: 그 모듈 자원이 기록된 회차 중 가장 최근(제목 날짜 기준) 하나를 자동으로 고른다.
+ * 반환: { title, keys } / undefined (지울 기록 없음 → 기존 방식(최신 값)으로 실행)
+ * 여러 회차가 쌓여 있으면 삭제를 다시 실행할 때마다 그다음 최신 회차가 지워진다.
  */
-export async function askDeleteSections(input, showTitle, rootDir, module, moduleLabel) {
+export function latestDeleteSection(rootDir, module) {
   const keys = moduleDeleteKeys(rootDir, module);
   const sections = readIdsSections(rootDir)
-    .map(section => ({
-      ...section,
-      owned: Object.entries(section.values).filter(([key]) => keys.includes(key)),
-    }))
-    .filter(section => section.owned.length > 0)
-    .reverse();
-
-  if (sections.length === 0) {
-    showTitle();
-    stdout.write(`\n▶ ${moduleLabel} 삭제 회차 선택\n\n`);
-    stdout.write(`${color.yellow}ℹ️ ids.env에 ${moduleLabel}이(가) 지울 회차 기록이 없습니다. 기존 방식(최신 값)으로 삭제를 실행합니다.${color.reset}\n\n`);
-    const answer = (await input.question('[Enter] 계속 / b: 뒤로 ')).trim().toLowerCase();
-    return answer === 'b' ? BACK : undefined;
-  }
-
-  let message = '';
-  while (true) {
-    showTitle();
-    stdout.write(`\n▶ ${moduleLabel} 삭제 회차 선택 (최신순)\n\n`);
-    // 목록에는 회차와 ids 개수만 보여 주고, 번호를 고르면 바로 그 회차를 삭제한다.
-    sections.forEach((section, index) => {
-      stdout.write(`  ${String(index + 1).padStart(2)}) ${color.cyan}${section.title}${color.reset}`
-        + `${color.dim}  (ids ${section.owned.length}개)${color.reset}\n`);
-    });
-    stdout.write(`${color.dim}\n   한 번에 한 회차씩 지웁니다. 여러 회차는 삭제를 다시 실행하세요(최신 회차부터 권장).${color.reset}\n`);
-    if (module === PRECONDITIONS_MODULE) {
-      stdout.write(`\n${color.yellow}⚠ 사전조건 자원은 다른 모듈 VM 등이 쓰고 있을 수 있습니다. 다른 모듈 삭제를 먼저 진행하세요.${color.reset}\n`);
-    }
-    if (message) stdout.write(`\n${color.red}${message}${color.reset}\n`);
-    message = '';
-
-    const answer = (await input.question('\n지울 회차 번호 (b: 뒤로): ')).trim().toLowerCase();
-    if (answer === 'b') return BACK;
-    const number = Number(answer);
-    if (!Number.isInteger(number) || number < 1 || number > sections.length) {
-      message = `1~${sections.length} 사이의 번호 하나를 입력해 주세요.`;
-      continue;
-    }
-    return { title: sections[number - 1].title, keys };
-  }
+    .filter(section => Object.keys(section.values).some(key => keys.includes(key)))
+    // 제목이 "YYYY-MM-DD HH:MM:SS #n"이라 문자열 정렬이 곧 시간순이다.
+    .sort((left, right) => right.title.localeCompare(left.title));
+  return sections.length > 0 ? { title: sections[0].title, keys } : undefined;
 }
 
 /** 고른 회차를 삭제 실행 값으로 넘긴다(support/env.ts가 읽음). */

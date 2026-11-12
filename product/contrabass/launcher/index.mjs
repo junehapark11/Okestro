@@ -43,7 +43,7 @@ import {
   promptContrabassResourceCleanup,
 } from './resource-cleanup.mjs';
 import {
-  askDeleteSections,
+  latestDeleteSection,
   sectionRunValues,
 } from './ids-sections.mjs';
 import {
@@ -698,13 +698,10 @@ export async function selectContrabassRequest({
             .map(name => `${targetRoot}/${name}`)
           : [`${targetRoot}/${scenario}`];
 
-    // 모듈 삭제(전체 삭제 제외)는 ids.env 회차 하나를 골라 그 회차 자원만 지운다(launcher/ids-sections.mjs).
-    let deleteSection;
-    if (flow.directory === 'delete' && scenario !== '전체') {
-      const sectionAnswer = await askDeleteSections(input, showTitle, rootDir, scenario, contrabassModuleLabel(scenario));
-      if (sectionAnswer === BACK) continue;
-      deleteSection = sectionAnswer;
-    }
+    // 모듈 삭제(전체 삭제 제외)는 그 모듈 자원이 기록된 가장 최근 회차를 자동으로 골라 그 회차 자원만 지운다(launcher/ids-sections.mjs).
+    const deleteSection = flow.directory === 'delete' && scenario !== '전체'
+      ? latestDeleteSection(rootDir, scenario)
+      : undefined;
 
     // 마이그레이션 설정(028·047)은 02_nova > 마이그레이션 관련 설정에서 .env에 저장한 값을 쓴다.
     const migration = novaMigrationSummary(effectiveNovaMigrationValues(env.values));
