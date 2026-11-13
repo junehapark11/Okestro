@@ -53,6 +53,8 @@ const LABEL = {
 
 // 파일 목록 맨 끝 선택지. 고르면 그 TC는 이번 실행에서 업로드하지 않는다(파일이 하나뿐이거나 한쪽만 다시 돌릴 때).
 const SKIP_UPLOAD_LABEL = '업로드 안 함';
+const CONFIRM_RUN_LABEL = '업로드 실행';
+const CONFIRM_EXIT_LABEL = '이전 메뉴로 돌아가기';
 
 function formatImageSize(bytes) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -155,9 +157,13 @@ export async function promptContrabassImageUpload(
     const backLabel = stepIndex === 0 ? '이전 메뉴로 돌아가기' : '이전 단계로 돌아가기';
 
     if (key === 'confirm') {
-      // 둘 다 업로드 안 함이면 실행할 것이 없으므로 [0]으로 돌아가 고르게 한다.
+      // 둘 다 업로드 안 함이면 실행할 것이 없으므로 다시 고르거나 메뉴로 나가게만 한다.
+      // [0]은 한 단계 뒤로, '이전 메뉴로 돌아가기'는 첫 단계의 [0]과 같은 이미지 업로드·삭제 메뉴로 바로 나간다.
       const nothingToUpload = Object.values(tcs).every(tc => tc.file === null);
-      const confirmation = await select(input, nothingToUpload ? [] : ['업로드 실행'], {
+      const confirmChoices = nothingToUpload
+        ? [CONFIRM_EXIT_LABEL]
+        : [CONFIRM_RUN_LABEL, CONFIRM_EXIT_LABEL];
+      const confirmation = await select(input, confirmChoices, {
         showDivider: false,
         backLabel,
         backPosition: 'top',
@@ -172,6 +178,7 @@ export async function promptContrabassImageUpload(
         stepIndex -= 1;
         continue;
       }
+      if (confirmation === CONFIRM_EXIT_LABEL) return BACK;
       // 업로드 안 함은 빈 값으로 넘겨 spec이 그 TC를 건너뛰게 한다.
       return {
         PW_IMAGE_UPLOAD_FILE_004: tcs['004'].file || '',
