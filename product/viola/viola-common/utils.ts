@@ -317,7 +317,80 @@ export async function clickTableName(
   return [clickedName];
 }
 
-/* 우측 상단 클러스터 선택 팝업에서 CLUSTER_NAME을 선택하고 적용합니다. */
+function violaClusterSelectionModal(page: Page) {
+  return page
+    .getByRole('dialog')
+    .filter({
+      has: page.getByRole('heading', {
+        name: '클러스터 선택',
+        exact: true,
+      }),
+    })
+    .last();
+}
+
+/*
+ * 대시보드 진입 시 뜨는 중앙 모달(체크 후 [선택])에서 CLUSTER_NAME을 고릅니다.
+ * 모달이 없으면 false, 처리했으면 true.
+ */
+async function selectViolaClusterFromModal(
+  page: Page,
+  clusterName: string,
+): Promise<boolean> {
+  const modal = violaClusterSelectionModal(page);
+
+  if (!await modal.isVisible().catch(() => false)) {
+    return false;
+  }
+
+  const search = modal
+    .getByPlaceholder(
+      /항목 이름 또는 값을 입력해 주세요/,
+    )
+    .first();
+
+  await expect(search).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await search.fill(clusterName);
+
+  const clusterRow = modal
+    .getByRole('button', {
+      name: clusterName,
+      exact: true,
+    })
+    .or(
+      modal.getByText(clusterName, {
+        exact: true,
+      }),
+    )
+    .first();
+
+  await expect(
+    clusterRow,
+    `클러스터 선택 모달에 "${clusterName}" 클러스터가 없습니다`,
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+  await clusterRow.click();
+
+  const confirm = modal.getByRole('button', {
+    name: '선택',
+    exact: true,
+  });
+
+  await expect(confirm).toBeEnabled({
+    timeout: UI_TIMEOUT,
+  });
+  await confirm.click();
+  await expect(modal).toBeHidden({
+    timeout: UI_TIMEOUT,
+  });
+
+  return true;
+}
+
+/* 우측 상단 클러스터 선택(popover) 또는 중앙 모달에서 CLUSTER_NAME을 선택하고 적용합니다. */
 export async function selectViolaNavigatorCluster(
   page: Page,
 ) {
@@ -341,17 +414,28 @@ export async function selectViolaNavigatorCluster(
   await expect(currentCluster).toBeVisible({
     timeout: UI_TIMEOUT,
   });
-  await expect(currentCluster).toHaveText(/\S/, {
-    timeout: UI_TIMEOUT,
-  });
 
   if ((await currentCluster.innerText()).trim() === clusterName) {
+    return;
+  }
+
+  if (await selectViolaClusterFromModal(page, clusterName)) {
+    await expect(currentCluster).toHaveText(clusterName, {
+      timeout: UI_TIMEOUT,
+    });
     return;
   }
 
   await navigator.click({
     timeout: UI_TIMEOUT,
   });
+
+  if (await selectViolaClusterFromModal(page, clusterName)) {
+    await expect(currentCluster).toHaveText(clusterName, {
+      timeout: UI_TIMEOUT,
+    });
+    return;
+  }
 
   const popover = page
     .locator('.ant-popover')
