@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { detail, step } from '../../../../common/logging/contrabass-run-log';
-import { captureStep } from '../../../../common/utils/actions';
+import { captureStep, runStep } from '../../../../common/utils/actions';
 import { generateResourceName, getIdsEnv, IDS_KEYS, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
 import { openInstanceNetworkPicker, selectInstanceSegment } from '../../support/instance-create';
 import { findInstanceRow, openInstanceListByMenu } from '../../support/nova-instance';
@@ -20,6 +20,13 @@ import { applySearch, openRowAction, setTableRowChecked } from '../../ui/table';
 
 /** 개별 실행: 복제본이 ACTIVE가 될 때까지 기다리는 최대 시간. */
 const CLONE_WAIT_TIMEOUT_MS = 15 * 60_000;
+/** 개별 실행용 TC 단계. spec에 직접 적으면 전체 실행 때 BLOCK으로 집계돼서 여기서 감싼다. */
+export async function runInstanceCloneTc(page: Page, testInfo: TestInfo, title: string): Promise<void> {
+  await runStep(title, async () => {
+    await verifyInstanceCloneNow(page, testInfo);
+  });
+}
+
 /** Nova 마지막 확인: 행은 있는데 아직 만들어지는 중이면 더 기다리는 시간. */
 const CLONE_FINAL_WAIT_TIMEOUT_MS = 5 * 60_000;
 const CLONE_POLL_INTERVAL_MS = 15_000;
