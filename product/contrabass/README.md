@@ -20,7 +20,7 @@ npm run test:contrabass:cinder:delete
 
 ## 사전조건 데이터
 
-원본 `playwright-project`의 manifest, 환경별 자원명, 이미지는 가져오지 않습니다. `.playwright/contrabass/ids.env`에서 현재 프로젝트가 생성한 이름을 읽으며 필수 값이 없으면 누락된 키와 함께 실패합니다.
+원본 `playwright-project`의 manifest, 환경별 자원명, 이미지는 가져오지 않습니다. `product/contrabass/ids.env`(git 제외)에서 현재 프로젝트가 생성한 이름을 읽으며 필수 값이 없으면 누락된 키와 함께 실패합니다.
 
 | 자원 | 사전조건 TC | ids.env 키 |
 | --- | --- | --- |

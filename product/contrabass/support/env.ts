@@ -185,7 +185,7 @@ export const IDS_KEYS = {
 } as const;
 
 const IDS_FILE = (process.env.PW_CONTRABASS_IDS_FILE?.trim()
-  || path.resolve(process.cwd(), '.playwright/contrabass/ids.env'));
+  || path.resolve(process.cwd(), 'product/contrabass/ids.env'));
 const LEGACY_JSON_FILE = path.join(__dirname, 'created_resources.json');
 
 const IDS_FILE_HEADER = [

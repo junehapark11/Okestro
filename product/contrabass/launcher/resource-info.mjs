@@ -27,7 +27,7 @@ import {
 } from '../../../common/utils/ui.mjs';
 
 function idsPath(rootDir) {
-  return resolve(rootDir, '.playwright', 'contrabass', 'ids.env');
+  return resolve(rootDir, 'product', 'contrabass', 'ids.env');
 }
 
 function displayResourceValues(values) {

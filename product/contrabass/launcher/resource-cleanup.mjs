@@ -307,7 +307,7 @@ async function detachRouters(client, provider, project, routers, subnets, { keep
 }
 
 function idsFilePath(rootDir) {
-  return resolve(rootDir, '.playwright', 'contrabass', 'ids.env');
+  return resolve(rootDir, 'product', 'contrabass', 'ids.env');
 }
 
 /** 삭제한 이름을 ids.env에서 뺀다. 쉼표로 묶인 값은 지운 이름만 빼고, 남는 값이 없으면 줄을 지운다. */

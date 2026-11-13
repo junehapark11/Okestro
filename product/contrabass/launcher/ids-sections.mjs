@@ -22,7 +22,7 @@ const IMAGE_UPLOAD_KEYS = ['PW_UPLOADED_IMAGE_NAME', 'PW_UPLOADED_IMAGE_ACTIVE_N
 
 function idsFilePath(rootDir) {
   return process.env.PW_CONTRABASS_IDS_FILE?.trim()
-    || resolve(rootDir, '.playwright/contrabass/ids.env');
+    || resolve(rootDir, 'product/contrabass/ids.env');
 }
 
 function unquote(raw) {

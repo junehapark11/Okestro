@@ -52,6 +52,9 @@ Thumbs.db
 /packaging/dist/
 /packaging/cache/
 
+# Contrabass 생성 자원 기록(실행할 때마다 바뀌는 PC별 기록, 백업·임시 파일 포함)
+/product/contrabass/ids.env*
+
 # Contrabass local image upload inputs
 /product/contrabass/images/*
 !/product/contrabass/images/.gitkeep
