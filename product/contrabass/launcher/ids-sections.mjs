@@ -18,6 +18,7 @@ import {
 const SECTION_SEPARATOR = /^#\s*-{20,}\s*$/;
 const SECTION_TITLE_PREFIX = '# Playwright resources ';
 const PRECONDITIONS_MODULE = '01_preconditions';
+const IMAGE_UPLOAD_KEYS = ['PW_UPLOADED_IMAGE_NAME', 'PW_UPLOADED_IMAGE_ACTIVE_NAME', 'PW_UPLOADED_ISO_IMAGE_NAME'];
 
 function idsFilePath(rootDir) {
   return process.env.PW_CONTRABASS_IDS_FILE?.trim()
@@ -94,6 +95,9 @@ export function moduleDeleteKeys(rootDir, module) {
   if (module !== PRECONDITIONS_MODULE) {
     for (const key of referencedKeys(rootDir, PRECONDITIONS_MODULE, keyMap)) keys.delete(key);
   }
+  // 업로드 이미지는 재활용하므로 런처 이미지 메뉴에서만 지운다(delete/01_preconditions/02_DELETE_IMAGE.ts).
+  // 회차 선택 키에 넣으면 사전조건 삭제가 이미지만 든 회차를 골라 사전조건 자원을 못 지운다.
+  for (const key of IMAGE_UPLOAD_KEYS) keys.delete(key);
   return [...keys].sort();
 }
 

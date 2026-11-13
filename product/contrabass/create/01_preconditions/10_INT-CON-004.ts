@@ -7,9 +7,9 @@ import {
   type TestInfo,
 } from '@playwright/test';
 import { basename, extname } from 'node:path';
-import { detail, step } from '../../../../common/logging/contrabass-run-log';
+import { detail, resource, step } from '../../../../common/logging/contrabass-run-log';
 import { captureStep } from '../../../../common/utils/actions';
-import { IDS_KEYS, saveIdsEnv } from '../../support/env';
+import { saveIdsEnv } from '../../support/env';
 import {
   assertContrabassResponse,
   waitForContrabassReady,
@@ -31,6 +31,8 @@ import {
 export type ImageUploadOptions = {
   filePath: string;
   imageName: string;
+  /** 생성한 이미지 이름을 저장할 ids.env 키 */
+  idsKey: string;
   projectName: string;
   os: string;
   osVersion: string;
@@ -405,7 +407,8 @@ export async function createImageUpload(
       }
 
       // POST로 이미지 리소스가 만들어진 즉시 이름을 보존해 QUEUED 고착도 추적할 수 있게 한다.
-      saveIdsEnv(IDS_KEYS.UPLOADED_IMAGE_NAME, options.imageName);
+      saveIdsEnv(options.idsKey, options.imageName);
+      resource('CREATED', 'image', options.imageName, imageId);
 
       const fileUploadResponse = await fileUploadWaiter.promise;
       const uploadedId = imageUploadIdFromUrl(fileUploadResponse.url());

@@ -87,37 +87,56 @@ export function migrateLegacyActiveImage(rootDir, env) {
   return active;
 }
 
+/** INT-CON-004가 ACTIVE·목록 검증까지 통과한 마지막 업로드 이미지 이름(ids.env). 없으면 빈 문자열. */
+export function readUploadedActiveImage(rootDir) {
+  const path = idsPath(rootDir);
+  if (!existsSync(path)) return '';
+  return dotenv.parse(readFileSync(path, 'utf8')).PW_UPLOADED_IMAGE_ACTIVE_NAME?.trim() ?? '';
+}
+
+/**
+ * 이번 실행에서 INT-CON-004가 ACTIVE까지 확인한 이미지가 새로 생겼을 때만 검증 이미지(IMAGE_NAME) 등록을 묻는다.
+ * previous: 실행 전 readUploadedActiveImage 값. passed: 실행 전체 통과 여부(010 실패 안내에만 쓴다).
+ */
 export async function chooseContrabassUploadedImage(
   input,
   showTitle,
   rootDir,
   env,
+  { previous, passed },
 ) {
-  const path = idsPath(rootDir);
-  if (!existsSync(path)) return undefined;
-  const values = dotenv.parse(readFileSync(path, 'utf8'));
-  const uploaded = values.PW_UPLOADED_IMAGE_NAME?.trim();
-  if (!uploaded) return undefined;
+  const uploaded = readUploadedActiveImage(rootDir);
+  if (!uploaded || uploaded === previous) return undefined;
 
   const current = createEnvironmentManager(rootDir).loadEnv().values.IMAGE_NAME?.trim() ?? '';
-  showTitle();
-  stdout.write('\n▶ 후속 테스트 이미지 선택\n\n');
-  stdout.write(`업로드된 이미지: ${uploaded}\n`);
-  stdout.write(`현재 테스트 이미지(IMAGE_NAME): ${current || '(미설정)'}\n`);
+  const useUploadedLabel = '업로드한 이미지를 검증 이미지로 사용';
   const choice = await select(
     input,
-    ['업로드한 이미지 사용 (IMAGE_NAME을 업로드 이미지로 변경)', '현재 IMAGE_NAME 유지'],
+    [useUploadedLabel, '현재 검증 이미지 유지'],
     {
-      showDivider: true,
-      backLabel: '선택하지 않고 이전 메뉴로 돌아가기',
+      // [0] 뒤로 가기는 [2] 유지와 결과가 같아 두지 않는다.
+      showDivider: false,
+      redraw: () => {
+        showTitle();
+        stdout.write('\n▶ 검증 이미지 선택\n');
+        stdout.write('\n 📌 검증 이미지(IMAGE_NAME) 설정\n');
+        // 한글은 화면에서 두 칸을 차지해 공백으로 폭을 맞춘다.
+        stdout.write(`   • 업로드한 이미지  : ${color.magenta}${uploaded}${color.reset}\n`);
+        stdout.write(`   • 현재 검증 이미지 : ${color.magenta}${current || '(미설정)'}${color.reset}\n`);
+        if (!passed) {
+          stdout.write(
+            `\n${color.yellow}※ INT-CON-010은 실패했지만 INT-CON-004 이미지는 ACTIVE까지 확인했습니다.${color.reset}\n`,
+          );
+        }
+      },
     },
   );
-  if (choice === BACK) return BACK;
-  if (choice.startsWith('업로드한 이미지 사용')) {
+  // 뒤이어 run.mjs가 띄우는 [Enter] 계속 진행과 한 줄 띄운다(다른 설정 화면과 같은 모양).
+  if (choice === useUploadedLabel) {
     setTestImage(rootDir, env, uploaded);
-    stdout.write(`\n.env IMAGE_NAME을 업로드한 이미지로 바꿨습니다: ${uploaded}\n`);
-  } else if (choice === '현재 IMAGE_NAME 유지') {
-    stdout.write(`\nIMAGE_NAME을 그대로 사용합니다: ${current || '(미설정)'}\n`);
+    stdout.write(`\n${color.green}✅ 검증 이미지를 .env에 저장했습니다: ${uploaded}${color.reset}\n\n`);
+  } else {
+    stdout.write(`\n${color.green}✅ 검증 이미지를 그대로 사용합니다: ${current || '(미설정)'}${color.reset}\n\n`);
   }
   return undefined;
 }

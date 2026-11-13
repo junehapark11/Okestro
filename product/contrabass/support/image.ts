@@ -2,19 +2,18 @@ import {
   expect,
   type Locator,
   type Page,
-  type Request,
   type Response,
 } from '@playwright/test';
 import { isSuccessfulReturnCode } from '../ui/screen';
 import {
   openContrabassList,
   CONTRABASS_MENU,
-  openContrabassMenuList,
-  clickListRefresh,
   refreshContrabassMenuList,
 } from '../ui/menu';
 import { findTableRow, optionalRow } from '../ui/table';
 import { extendContrabassSessionIfPrompted, softenContrabassAuthDuringTest } from './auth';
+import { captureListHeaders } from './list-api';
+import { progress, warn } from '../../../common/logging/contrabass-run-log';
 
 export const IMAGE_LIST_API_PATH = '/v1/contrabass/admin/compute/images';
 export const IMAGE_UPLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -67,83 +66,15 @@ class ImageStatusTransientError extends Error {
   }
 }
 
-function isImageListRequest(request: Request): boolean {
-  try {
-    return request.method() === 'GET'
-      && new URL(request.url()).pathname === IMAGE_LIST_API_PATH;
-  } catch {
-    return false;
-  }
-}
-
-function imageApiHeaders(request: Request): ImageListHeaders {
-  const source = request.headers();
-  const headers: ImageListHeaders = {};
-  for (const name of [
-    'accept',
-    'accept-language',
-    'authorization',
-    'x-project-id',
-    'x-project-name',
-    'x-provider-id',
-    'x-provider-name',
-  ]) {
-    if (source[name]) headers[name] = source[name];
-  }
-  return headers;
-}
-
+/**
+ * 이미지 목록 화면을 주소로 다시 열어 목록 API 요청의 헤더(인증·프로젝트·공급자)를 얻는다.
+ * 메뉴 클릭은 이미 이미지 목록 화면이면 요청이 새로 나가지 않으므로 쓰지 않는다.
+ */
 export async function captureImageApiHeaders(
   page: Page,
   expectedProject?: string,
 ): Promise<ImageListHeaders> {
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const requestPromise = page.waitForRequest(isImageListRequest, {
-      timeout: 90_000,
-    }).catch(() => undefined);
-    await openContrabassMenuList(
-      page,
-      CONTRABASS_MENU.image,
-      expectedProject,
-      true,
-    );
-    let request = await requestPromise;
-    // 메뉴 전환이 느려 첫 요청을 놓친 경우 새로고침으로 목록 API를 다시 유도한다.
-    if (!request && await clickListRefresh(page)) {
-      request = await page.waitForRequest(isImageListRequest, {
-        timeout: 60_000,
-      }).catch(() => undefined);
-    }
-    if (request) {
-      const headers = imageApiHeaders(request);
-      if (!headers.authorization) {
-        const accessToken = (await page.context().cookies()).find(cookie => (
-          cookie.name === 'accessToken'
-        ))?.value;
-        if (accessToken) headers.authorization = `Bearer ${accessToken}`;
-      }
-      if (!headers.authorization) {
-        throw new Error('이미지 상태 확인에 필요한 인증 토큰을 확인하지 못했습니다.');
-      }
-      return headers;
-    }
-    console.warn(
-      `[이미지] 목록 API 헤더 캡처 실패 (${attempt}/${maxAttempts}). 재시도합니다.`,
-    );
-  }
-
-  // 업로드(INT-CON-004)와 같이 cookie만으로라도 ACTIVE 폴링은 진행한다.
-  const accessToken = (await page.context().cookies()).find(cookie => (
-    cookie.name === 'accessToken'
-  ))?.value;
-  if (accessToken) {
-    console.warn(
-      '[이미지] 목록 API를 가로채지 못해 cookie 인증으로 이미지 상태를 확인합니다.',
-    );
-    return { authorization: `Bearer ${accessToken}` };
-  }
-  throw new Error('이미지 상태 확인에 필요한 목록 API 요청을 확인하지 못했습니다.');
+  return captureListHeaders(page, CONTRABASS_MENU.image.pathPrefix, IMAGE_LIST_API_PATH, expectedProject);
 }
 
 async function currentImageApiHeaders(
@@ -272,6 +203,8 @@ export async function waitForImageApiActive(
   let missingSince = 0;
   let followOnScreen = false;
   let polls = 0;
+  let reportedStatus = '';
+  let warnedNameLookup = false;
 
   while (Date.now() < deadline) {
     if (page.isClosed()) {
@@ -336,8 +269,9 @@ export async function waitForImageApiActive(
         }
       } else {
         missingSince = 0;
-        if (!byId) {
-          console.warn(`[이미지] 생성 응답 ID 대신 이름 "${imageName}"으로 상태를 확인합니다.`);
+        if (!byId && !warnedNameLookup) {
+          warn(`[이미지] 생성 응답 ID 대신 이름 "${imageName}"으로 상태를 확인합니다.`);
+          warnedNameLookup = true;
         }
         lastStatus = record.status?.trim().toLocaleLowerCase() || 'unknown';
         if (lastStatus === 'active') return record;
@@ -359,6 +293,12 @@ export async function waitForImageApiActive(
           { cause: error },
         );
       }
+    }
+
+    // 인스턴스 대기처럼 상태가 바뀔 때만 진행 줄을 남긴다.
+    if (lastStatus !== reportedStatus) {
+      progress('이미지 상태 확인', [`${imageName}: ${lastStatus}`]);
+      reportedStatus = lastStatus;
     }
 
     const remaining = deadline - Date.now();

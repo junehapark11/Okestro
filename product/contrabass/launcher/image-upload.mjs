@@ -15,15 +15,10 @@ import {
 
 import {
   BACK,
-  QUIT,
   select,
 } from '../../../common/utils/menu.mjs';
 import {
   color,
-  envPromptQuestion,
-  printEnvPromptGuide,
-  printEnvPromptItem,
-  printSelectMenu,
 } from '../../../common/utils/ui.mjs';
 import {
   CONTRABASS_IMAGE_UPLOAD_LABEL,
@@ -48,11 +43,13 @@ const IMAGE_OS_OPTIONS = [
   'Rocky Linux',
 ];
 
-function sleep(ms) {
-  return new Promise(done => {
-    setTimeout(done, ms);
-  });
-}
+// 설정 표시 라벨. 한글은 화면에서 두 칸을 차지해 공백으로 폭(13칸)을 맞춘다.
+const LABEL = {
+  file: '파일         ',
+  os: 'OS           ',
+  osVersion: 'OS Version   ',
+  project: '소유 프로젝트',
+};
 
 function formatImageSize(bytes) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -78,37 +75,6 @@ function listImageFiles(imageDir) {
     .sort((a, b) => a.localeCompare(b));
 }
 
-async function promptImageOs(input, currentOs) {
-  printEnvPromptGuide('CONTRABASS 이미지 업로드');
-  printEnvPromptItem({
-    index: 1,
-    total: 4,
-    key: 'OS',
-    value: currentOs,
-  });
-  printSelectMenu(IMAGE_OS_OPTIONS, { showDivider: false });
-
-  while (true) {
-    const answer = (await input.question(envPromptQuestion('OS'))).trim();
-    const command = answer.toLowerCase();
-    if (command === 'q') return QUIT;
-    if (command === 'b') return BACK;
-    if (answer === '') return currentOs;
-
-    const choice = IMAGE_OS_OPTIONS[Number(answer) - 1];
-    if (choice) return choice;
-
-    stdout.write(
-      `\n${color.red}❌ 잘못된 선택입니다: ${answer}${color.reset}\n`,
-    );
-    stdout.write(
-      `${color.yellow}목록 번호를 입력하거나 Enter로 현재값을 유지하세요.${color.reset}\n`,
-    );
-    await sleep(3000);
-    return undefined;
-  }
-}
-
 function diskFormatFor(filePath) {
   const extension = extname(filePath).toLowerCase();
   if (extension === '.qcow2') return 'QCOW2';
@@ -116,6 +82,15 @@ function diskFormatFor(filePath) {
   if (extension === '.iso') return 'ISO';
   if (extension === '.vmdk') return 'VMDK';
   return 'VHD';
+}
+
+function printTcSettings(tc, projectName) {
+  const file = tc.file ? `${basename(tc.file)} (${diskFormatFor(tc.file)})` : '(미선택)';
+  stdout.write(`\n 📌 ${tc.tcId} 업로드 설정\n`);
+  stdout.write(`   • ${LABEL.file} : ${color.magenta}${file}${color.reset}\n`);
+  stdout.write(`   • ${LABEL.os} : ${color.magenta}${tc.os}${color.reset}\n`);
+  stdout.write(`   • ${LABEL.osVersion} : ${color.magenta}${tc.osVersion}${color.reset}\n`);
+  stdout.write(`   • ${LABEL.project} : ${color.magenta}${projectName || '(미설정)'}${color.reset}\n`);
 }
 
 export async function promptContrabassImageUpload(
@@ -131,104 +106,89 @@ export async function promptContrabassImageUpload(
   const files = listImageFiles(imageDir);
   if (files.length === 0) {
     showTitle();
-    stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n\n`);
-    stdout.write(`${color.yellow}업로드할 이미지 파일이 없습니다.${color.reset}\n`);
-    stdout.write(`이미지 파일을 다음 폴더에 넣어 주세요.\n${imageDir}\n`);
-    stdout.write('지원 확장자: qcow2, img, raw, iso, vmdk, vhd, vhdx\n\n');
-    await input.question('Enter를 누르면 이전 메뉴로 돌아갑니다...');
+    stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n`);
+    stdout.write(`\n${color.yellow}※ 업로드할 이미지 파일이 없습니다. 아래 폴더에 이미지 파일을 넣어 주세요.${color.reset}\n`);
+    stdout.write(`  ${imageDir}\n`);
+    stdout.write('  지원 확장자: qcow2, img, raw, iso, vmdk, vhd, vhdx\n');
+    await input.question('\n[Enter] 돌아가기');
     return BACK;
   }
 
-  showTitle();
-  stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n`);
   const fileLabels = files.map(filePath => (
     `${basename(filePath)} (${formatImageSize(statSync(filePath).size)})`
   ));
-  const fileChoice = await select(input, fileLabels, {
-    showDivider: true,
-    backLabel: '이전 메뉴로 돌아가기',
-  });
-  if (fileChoice === BACK) return BACK;
-  const filePath = files[fileLabels.indexOf(fileChoice)];
-  const diskFormat = diskFormatFor(filePath);
-
-  const fields = [
-    ['OS Version', '24.04', value => value.length > 0],
+  const tcs = {
+    '004': { tcId: 'INT-CON-004', file: undefined, os: 'Ubuntu', osVersion: '24.04' },
+    '010': { tcId: 'INT-CON-010', file: undefined, os: 'Windows', osVersion: '22H4' },
+  };
+  // 004·010은 각자 고른 파일과 OS 값을 그대로 쓴다. 크기로 나누지 않고 폴더의 이미지를 모두 보여 준다.
+  // [0]·b는 바로 앞 단계로 돌아가고, 첫 단계에서는 메뉴로 나간다.
+  const steps = [
+    ['004', 'file', '파일'], ['004', 'os', 'OS'], ['004', 'osVersion', 'OS Version'],
+    ['010', 'file', '파일'], ['010', 'os', 'OS'], ['010', 'osVersion', 'OS Version'],
+    ['confirm', undefined, '확인'],
   ];
-  let selectedOs = 'Ubuntu';
+  let stepIndex = 0;
 
   while (true) {
-    showTitle();
-    stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n`);
-    stdout.write(`\n파일: ${basename(filePath)}\n`);
-    stdout.write(`포맷: ${diskFormat}\n`);
-    stdout.write(`소유 프로젝트: ${projectName || '(미설정)'}\n`);
-    const osChoice = await promptImageOs(input, selectedOs);
-    if (osChoice === QUIT) return QUIT;
-    if (osChoice === BACK) return BACK;
-    if (!osChoice) continue;
-    selectedOs = osChoice;
-
-    const values = {};
-    let index = 0;
-    let backToOs = false;
-    while (index < fields.length) {
+    const [key, field, stepLabel] = steps[stepIndex];
+    const printHeader = (title, tcList, notice) => {
       showTitle();
-      stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL}\n`);
-      stdout.write(`\n파일: ${basename(filePath)}\n`);
-      stdout.write(`포맷: ${diskFormat}\n`);
-      stdout.write(`소유 프로젝트: ${projectName || '(미설정)'}\n`);
-      stdout.write(`OS: ${selectedOs}\n`);
-      const [label, defaultValue, isValid] = fields[index];
-      const current = values[label] ?? defaultValue;
-      printEnvPromptGuide('CONTRABASS 이미지 업로드');
-      printEnvPromptItem({
-        index: index + 2,
-        total: 2,
-        key: label,
-        value: current,
-      });
-      const answer = (await input.question(
-        envPromptQuestion(label, current),
-      )).trim();
-      const command = answer.toLowerCase();
-      if (command === 'q') return QUIT;
-      if (command === 'b') {
-        if (index === 0) {
-          backToOs = true;
-          break;
-        }
-        index -= 1;
-        continue;
-      }
-      const value = answer === '' ? current : answer;
-      if (!isValid(value)) {
-        stdout.write(`${color.red}❌ ${label} 값을 확인해 주세요.${color.reset}\n`);
-        await sleep(1200);
-        continue;
-      }
-      values[label] = value;
-      index += 1;
-    }
-    if (backToOs) continue;
-
-    showTitle();
-    stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL} 확인\n`);
-    stdout.write(`파일             : ${filePath}\n`);
-    stdout.write(`포맷             : ${diskFormat}\n`);
-    stdout.write(`소유 프로젝트    : ${projectName}\n`);
-    stdout.write(`OS               : ${selectedOs}\n`);
-    stdout.write(`OS Version       : ${values['OS Version']}\n\n`);
-    const confirmation = await select(input, ['업로드 실행'], {
-      showDivider: true,
-      backLabel: '이전 메뉴로 돌아가기',
-    });
-    if (confirmation === BACK) continue;
-
-    return {
-      PW_IMAGE_UPLOAD_FILE: filePath,
-      PW_IMAGE_UPLOAD_OS: selectedOs,
-      PW_IMAGE_UPLOAD_OS_VERSION: values['OS Version'],
+      stdout.write(`\n▶ ${CONTRABASS_IMAGE_UPLOAD_LABEL} [${stepIndex + 1}/${steps.length}] ${title}\n`);
+      for (const tc of tcList) printTcSettings(tc, projectName);
+      if (notice) stdout.write(`\n${color.yellow}※ ${notice}${color.reset}\n`);
     };
+    const backLabel = stepIndex === 0 ? '이전 메뉴로 돌아가기' : '이전 단계로 돌아가기';
+
+    if (key === 'confirm') {
+      const confirmation = await select(input, ['업로드 실행'], {
+        showDivider: false,
+        backLabel,
+        backPosition: 'top',
+        redraw: () => printHeader(stepLabel, Object.values(tcs)),
+      });
+      if (confirmation === BACK) {
+        stepIndex -= 1;
+        continue;
+      }
+      return {
+        PW_IMAGE_UPLOAD_FILE_004: tcs['004'].file,
+        PW_IMAGE_UPLOAD_OS_004: tcs['004'].os,
+        PW_IMAGE_UPLOAD_OS_VERSION_004: tcs['004'].osVersion,
+        PW_IMAGE_UPLOAD_FILE_010: tcs['010'].file,
+        PW_IMAGE_UPLOAD_OS_010: tcs['010'].os,
+        PW_IMAGE_UPLOAD_OS_VERSION_010: tcs['010'].osVersion,
+      };
+    }
+
+    const tc = tcs[key];
+    const title = `${tc.tcId} ${stepLabel}`;
+    let result;
+    if (field === 'osVersion') {
+      printHeader(title, [tc], '[Enter] 현재값 유지 · [b] 이전 단계로 돌아가기');
+      const answer = (await input.question(`\n   ✏️ OS Version 입력 (현재: ${tc.osVersion}) > `)).trim();
+      result = answer.toLowerCase() === 'b' ? BACK : answer || tc.osVersion;
+    } else {
+      const choices = field === 'file' ? fileLabels : IMAGE_OS_OPTIONS;
+      const currentChoice = field === 'file'
+        ? fileLabels[files.indexOf(tc.file)]
+        : tc.os;
+      const choice = await select(input, choices, {
+        showDivider: false,
+        backLabel,
+        backPosition: 'top',
+        defaultChoice: currentChoice,
+        redraw: () => printHeader(title, [tc], currentChoice ? '[Enter] 현재값 유지' : undefined),
+      });
+      result = choice === BACK || field === 'os' ? choice : files[fileLabels.indexOf(choice)];
+    }
+
+    if (result === BACK) {
+      if (stepIndex === 0) return BACK;
+      stepIndex -= 1;
+      continue;
+    }
+    tc[field] = result;
+    stepIndex += 1;
   }
 }

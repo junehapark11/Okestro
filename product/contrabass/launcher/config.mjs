@@ -30,7 +30,16 @@ export const CONTRABASS_RESOURCE_INFO_LABEL = '저장된 리소스 정보 보기
 export const CONTRABASS_INDIVIDUAL_SCENARIO_LABEL = '개별 시나리오 실행';
 export const CONTRABASS_API_CONFIG_LABEL = '검증 환경 설정';
 export const CONTRABASS_IMAGE_UPLOAD_LABEL = '이미지 업로드';
+export const CONTRABASS_IMAGE_DELETE_LABEL = '이미지 삭제';
+export const CONTRABASS_IMAGE_MENU_LABEL = '이미지 업로드·삭제';
 export const CONTRABASS_RESOURCE_CLEANUP_LABEL = '잔여 리소스 삭제';
+
+/**
+ * 업로드 이미지 삭제 spec. 런처 이미지 메뉴에서만 실행한다.
+ * 사전조건·전체 삭제 실행에서는 테스트 제목으로 빼고(--grep-invert), 개별 실행 목록에도 넣지 않는다.
+ */
+export const CONTRABASS_IMAGE_DELETE_SPEC = 'product/contrabass/delete/01_preconditions/02_DELETE_IMAGE.spec.ts';
+const CONTRABASS_IMAGE_DELETE_TEST_TITLE = '업로드 이미지 삭제';
 
 /**
  * 개별 시나리오 선택 목록에서 숨기는 spec(모듈 전체·생성 전체 실행에서만 돈다).
@@ -123,6 +132,7 @@ export function contrabassSpecFiles(directory) {
       return name.endsWith('.spec.ts') ? [path] : [];
     })
     .filter(path => basename(path) !== '10_INT-CON-004.spec.ts')
+    .filter(path => !path.replaceAll('\\', '/').endsWith(CONTRABASS_IMAGE_DELETE_SPEC))
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -150,6 +160,12 @@ export function contrabassRunnerOptions(target) {
     || target === 'product/contrabass/create/01_preconditions'
   ) {
     args.push('--grep-invert=INT-CON-004|INT-CON-010');
+  }
+  if (
+    target === 'product/contrabass/delete'
+    || target === 'product/contrabass/delete/01_preconditions'
+  ) {
+    args.push(`--grep-invert=${CONTRABASS_IMAGE_DELETE_TEST_TITLE}`);
   }
   return {
     args,

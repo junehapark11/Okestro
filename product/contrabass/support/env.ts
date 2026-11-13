@@ -102,6 +102,10 @@ export const IDS_KEYS = {
   VOLUME_GROUP_TYPE_NAME: 'PW_VOLUME_GROUP_TYPE_NAME',
   VOLUME_GROUP_NAME: 'PW_VOLUME_GROUP_NAME',
   UPLOADED_IMAGE_NAME: 'PW_UPLOADED_IMAGE_NAME',
+  /** INT-CON-004가 ACTIVE·목록 검증까지 통과한 이미지 이름. 런처가 검증 이미지(IMAGE_NAME) 등록을 물을 때 쓴다. */
+  UPLOADED_IMAGE_ACTIVE_NAME: 'PW_UPLOADED_IMAGE_ACTIVE_NAME',
+  /** INT-CON-010 대용량 ISO 업로드 이미지 이름. 후속 테스트 이미지(IMAGE_NAME) 후보에는 쓰지 않는다. */
+  UPLOADED_ISO_IMAGE_NAME: 'PW_UPLOADED_ISO_IMAGE_NAME',
   ACTIVE_IMAGE_NAME: 'PW_ACTIVE_IMAGE_NAME',
 
   DHCP_INSTANCE_NAME: 'PW_DHCP_INSTANCE_NAME',
@@ -606,6 +610,48 @@ export function removeIdsEnv(key: string): void {
     pinnedSectionFingerprint = sectionFingerprint(rewritten);
   }
   writeIdsFileParts(parts);
+}
+
+/**
+ * 모든 회차에서 key의 값을 모은다(중복 제거, 오래된 회차부터).
+ * 회차 고정·런처 회차 선택을 따르지 않는다. 업로드 이미지처럼 회차와 상관없이 쌓였다가 한꺼번에 지우는 값에 쓴다.
+ */
+export function listIdsEnvAllSections(key: string): string[] {
+  const envKey = resolveEnvKey(key);
+  const values = listedSections(readIdsFileParts())
+    .map(section => sectionExportMap(section)[envKey])
+    .filter((value): value is string => Boolean(value));
+  return [...new Set(values)];
+}
+
+/**
+ * 모든 회차에서 값이 value인 key 줄을 지운다. 그 때문에 비는 회차는 구분선·제목까지 지운다.
+ * listIdsEnvAllSections의 짝으로, 회차 고정·런처 회차 선택을 따르지 않는다.
+ */
+export function removeIdsEnvValueAllSections(key: string, value: string): void {
+  const envKey = resolveEnvKey(key);
+  const parts = readIdsFileParts();
+  const sections = listedSections(parts);
+  let changed = false;
+  // 뒤 회차부터 지워야 앞 회차의 위치가 바뀌지 않는다.
+  for (let index = sections.length - 1; index >= 0; index -= 1) {
+    const data = sectionExportMap(sections[index]);
+    if (data[envKey] !== value) continue;
+    delete data[envKey];
+    changed = true;
+    if (Object.keys(data).length > 0) {
+      replaceListedSection(parts, index, rewriteSectionExports(sections[index], data));
+      continue;
+    }
+    const preambleHasExports = parts.preamble.some(line => parseExportLine(line));
+    const flatOffset = preambleHasExports || (parts.sections.length === 0 && parts.preamble.length > 0) ? 1 : 0;
+    if (sections[index].flat && flatOffset === 1 && index === 0) {
+      parts.preamble = parts.preamble.filter(line => !parseExportLine(line));
+    } else if (index - flatOffset >= 0) {
+      parts.sections.splice(index - flatOffset, 1);
+    }
+  }
+  if (changed) writeIdsFileParts(parts);
 }
 
 function replaceListedSection(parts: IdsFileParts, listedIndex: number, rewritten: IdsSection): void {

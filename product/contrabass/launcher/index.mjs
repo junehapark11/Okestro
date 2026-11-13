@@ -15,7 +15,6 @@ import {
 } from '../../../common/env/execution-network.mjs';
 import {
   BACK,
-  QUIT,
   select,
 } from '../../../common/utils/menu.mjs';
 import {
@@ -23,6 +22,9 @@ import {
 } from '../../../common/utils/ui.mjs';
 import {
   CONTRABASS_FLOWS,
+  CONTRABASS_IMAGE_DELETE_LABEL,
+  CONTRABASS_IMAGE_DELETE_SPEC,
+  CONTRABASS_IMAGE_MENU_LABEL,
   CONTRABASS_IMAGE_UPLOAD_LABEL,
   CONTRABASS_HIDDEN_INDIVIDUAL_SPECS,
   CONTRABASS_INDIVIDUAL_ONLY_CREATE_MODULES,
@@ -37,6 +39,9 @@ import {
   contrabassSpecFiles,
   contrabassSpecLabel,
 } from './config.mjs';
+import {
+  promptContrabassImageDelete,
+} from './image-delete.mjs';
 import {
   promptContrabassImageUpload,
 } from './image-upload.mjs';
@@ -80,6 +85,7 @@ import {
   chooseContrabassUploadedImage,
   currentContrabassTestImage,
   migrateLegacyActiveImage,
+  readUploadedActiveImage,
   refreshTestImage,
   showContrabassResourceInfo,
 } from './resource-info.mjs';
@@ -626,7 +632,7 @@ export async function selectContrabassRequest({
         },
         {
           key: 'u',
-          label: CONTRABASS_IMAGE_UPLOAD_LABEL,
+          label: CONTRABASS_IMAGE_MENU_LABEL,
         },
         {
           key: 'c',
@@ -641,7 +647,7 @@ export async function selectContrabassRequest({
           + `${formatTestExecutionDisplay(env.values)}\n`,
         );
         stdout.write(
-          `  ${color.dim}테스트 이미지:${color.reset} `
+          `  ${color.dim}검증 이미지:${color.reset} `
           + `${color.magenta}${currentContrabassTestImage(env.values) || '(미설정)'}${color.reset}\n`,
         );
         if (migratedImage) {
@@ -659,17 +665,46 @@ export async function selectContrabassRequest({
       await promptContrabassResourceCleanup(input, showTitle, env, rootDir, CONTRABASS_RESOURCE_CLEANUP_LABEL);
       continue;
     }
-    if (choice === CONTRABASS_IMAGE_UPLOAD_LABEL) {
-      const uploadValues = await promptContrabassImageUpload(
-        input,
-        showTitle,
-        {
-          rootDir,
-          projectName: env.values.PROJECT_NAME,
-        },
-      );
-      if (uploadValues === BACK) continue;
-      if (uploadValues === QUIT) return { kind: 'quit' };
+    if (choice === CONTRABASS_IMAGE_MENU_LABEL) {
+      // 이미지는 여러 실행에 걸쳐 재활용하므로 업로드와 삭제를 이 메뉴에서 함께 다룬다.
+      // 업로드 첫 화면에서 뒤로 가면 이 하위 메뉴로 돌아온다.
+      let uploadValues;
+      while (true) {
+        const action = await select(input, [CONTRABASS_IMAGE_UPLOAD_LABEL, CONTRABASS_IMAGE_DELETE_LABEL], {
+          showDivider: false,
+          backLabel: '이전 메뉴로 돌아가기',
+          backPosition: 'top',
+          redraw: () => {
+            showTitle();
+            stdout.write(`\n▶ ${CONTRABASS_IMAGE_MENU_LABEL}\n`);
+          },
+        });
+        if (action === BACK) break;
+        if (action === CONTRABASS_IMAGE_DELETE_LABEL) {
+          if (await promptContrabassImageDelete(input, showTitle, env, rootDir) === BACK) continue;
+          // 삭제는 Playwright spec이 ids.env의 업로드 이미지를 이미지 목록 화면에서 지운다.
+          return {
+            kind: 'run',
+            targets: runTargets([CONTRABASS_IMAGE_DELETE_SPEC]),
+            values: { ...env.values },
+            logScenario: '이미지 삭제',
+            notice: '이미지 삭제가 끝날 때까지 브라우저 페이지를 조작하지 마세요.',
+            successMessage: '이미지 삭제 성공',
+            failureMessage: '이미지 삭제 실패',
+            skipExecutionNetworkPrompt: true,
+          };
+        }
+        uploadValues = await promptContrabassImageUpload(
+          input,
+          showTitle,
+          {
+            rootDir,
+            projectName: env.values.PROJECT_NAME,
+          },
+        );
+        if (uploadValues !== BACK) break;
+      }
+      if (uploadValues === undefined || uploadValues === BACK) continue;
 
       const target = 'product/contrabass/create/01_preconditions/10_INT-CON-004.spec.ts';
       return {
@@ -683,7 +718,9 @@ export async function selectContrabassRequest({
         notice: '이미지 업로드가 ACTIVE가 될 때까지 브라우저 페이지를 조작하지 마세요.',
         successMessage: '이미지 업로드 성공',
         failureMessage: '이미지 업로드 실패',
-        afterSuccess: 'chooseUploadedImage',
+        afterRun: 'chooseUploadedImage',
+        // 실행 뒤 이 값과 달라졌으면 이번 실행에서 004가 ACTIVE까지 확인한 것이다.
+        uploadedImageBefore: readUploadedActiveImage(rootDir),
         skipExecutionNetworkPrompt: true,
       };
     }
@@ -869,17 +906,19 @@ export async function completeContrabassRequest({
   if (request.clearOneTimeMigration) consumeOneTimeNovaMigration();
   if (request.clearOneTimeSsl) consumeOneTimeBarbicanSsl();
   if (request.clearOneTimeClone) consumeOneTimeClone();
-  if (passed && request.afterSuccess === 'chooseUploadedImage') {
+  if (request.afterRun === 'chooseUploadedImage') {
+    // 010이 실패해도 004가 ACTIVE까지 확인했으면 묻는다(전체 통과 여부로 거르지 않는다).
     // 여기서 바꾼 IMAGE_NAME은 다음 시나리오 선택 때 refreshTestImage가 런처 세션에 반영한다.
-    const imageChoice = await chooseContrabassUploadedImage(
+    await chooseContrabassUploadedImage(
       input,
       showTitle,
       rootDir,
       env,
+      {
+        previous: request.uploadedImageBefore,
+        passed,
+      },
     );
-    if (imageChoice === BACK) {
-      return { skipWaitForEnter: true };
-    }
   }
 }
 
