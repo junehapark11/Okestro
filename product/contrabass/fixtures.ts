@@ -44,7 +44,11 @@ import {
   maintainContrabassSessionDuringTest,
   prepareContrabassSessionBeforeTest,
 } from './support/session-lifecycle';
-import { disableCloudViewAutoPopup, installCloudViewDismissHandler } from './ui/screen';
+import {
+  disableCloudViewAutoPopup,
+  installCloudViewDismissHandler,
+  presetCloudViewAutoPopupOff,
+} from './ui/screen';
 
 type ContrabassFixtures = {
   artifactPath: (name: string) => string;
@@ -142,6 +146,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
         size: videoSize,
       },
     });
+    await presetCloudViewAutoPopupOff(context);
     const page = await context.newPage();
     if (projectUse.actionTimeout) {
       page.setDefaultTimeout(projectUse.actionTimeout);

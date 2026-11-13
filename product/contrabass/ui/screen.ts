@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page, type Response } from '@playwright/test';
 import { warn } from '../../../common/logging/contrabass-run-log';
 
 export function isSuccessfulReturnCode(value: unknown): boolean {
@@ -142,6 +142,21 @@ function cloudViewCloseButton(panel: Locator): Locator {
     .or(panel.getByRole('button', { name: /^close$/i }).first());
 }
 
+/**
+ * 앱(cloudViewAlertCenterStore)은 페이지를 불러올 때 이 localStorage 값을 한 번만 읽어 자동 팝업 여부를 정한다(없으면 켜짐).
+ * 불러온 뒤에 바꾸면 반영되지 않아, 실시간 알림이 오면 패널이 다시 열렸다(2026-11-13 INT-CON-005).
+ * 페이지 스크립트보다 먼저 꺼 두려고 문서를 열 때마다 실행되는 init script로 넣는다.
+ */
+export async function presetCloudViewAutoPopupOff(context: BrowserContext): Promise<void> {
+  await context.addInitScript((storageKey) => {
+    try {
+      localStorage.setItem(storageKey, 'false');
+    } catch {
+      // about:blank처럼 저장소를 쓸 수 없는 문서는 건너뛴다.
+    }
+  }, CLOUDVIEW_AUTO_POPUP_STORAGE_KEY);
+}
+
 async function persistCloudViewAutoPopupOff(page: Page): Promise<void> {
   await page.evaluate((storageKey) => {
     localStorage.setItem(storageKey, 'false');
@@ -237,9 +252,10 @@ async function handleCloudViewAutoPopup(page: Page): Promise<void> {
   if (cloudViewDismissInFlight.has(page)) return;
   cloudViewDismissInFlight.add(page);
   try {
-    await withCloudViewHandlerSuspended(page, async () => {
-      await dismissCloudView(page);
-    });
+    // 핸들러 안에서는 자기 자신을 해제·재등록하지 않는다(withCloudViewHandlerSuspended 금지).
+    // 해제하면 Playwright가 멈춰 둔 동작에 완료 신호를 보내지 못해 그 동작이 타임아웃까지 멈춘다(2026-11-13 INT-CON-005).
+    // 핸들러가 도는 동안에는 Playwright가 핸들러를 다시 부르지 않아 해제할 필요도 없다.
+    await dismissCloudView(page);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     warn(`Cloud View 패널을 닫지 못했습니다: ${message.split('\n')[0]}`);
