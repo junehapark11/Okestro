@@ -2,7 +2,7 @@ import { failedDeleteResource } from '../../../common/logging/contrabass-run-log
 import {
   formatResourceFailureReport,
   type ResourceFailure,
-} from '../../../common/utils/delete-failure-report';
+} from '../../../common/reporting/delete-failure-report';
 
 export type DeleteFailure = ResourceFailure & {
   envKey?: string;

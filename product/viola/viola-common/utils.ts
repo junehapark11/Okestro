@@ -5,6 +5,9 @@ import {
 } from '@playwright/test';
 
 import {
+  noteCreatedYaml,
+} from '../../../common/logging/test-log';
+import {
   UI_TIMEOUT,
 } from '../../../common/utils/actions';
 
@@ -1714,6 +1717,7 @@ export async function createResourceFromYaml(
   await expect(confirmDialog).toBeHidden({
     timeout: UI_TIMEOUT,
   });
+  noteCreatedYaml(yaml);
 
   if (options?.createTitle) {
     await expect(

@@ -5,6 +5,9 @@ import {
 } from '@playwright/test';
 
 import {
+  noteCreatedYaml,
+} from '../../../common/logging/test-log';
+import {
   UI_TIMEOUT,
 } from '../../../common/utils/actions';
 
@@ -551,7 +554,8 @@ export async function createServiceFromYamlWithPortRetry(
       exact: true,
     });
 
-    await fillYamlEditor(page, loadYamlText(file, ports));
+    const yaml = loadYamlText(file, ports);
+    await fillYamlEditor(page, yaml);
     await expect(validate).toBeVisible({
       timeout: UI_TIMEOUT,
     });
@@ -561,6 +565,7 @@ export async function createServiceFromYamlWithPortRetry(
 
     if (result === 'creatable') {
       await confirmServiceCreate(page);
+      noteCreatedYaml(yaml);
       return;
     }
 

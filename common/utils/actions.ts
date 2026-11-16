@@ -7,6 +7,9 @@ import {
 } from '@playwright/test';
 
 import {
+  drainResourceLog,
+} from '../logging/test-log';
+import {
   isViolaResourceDeleteTest,
 } from '../reporting/paths';
 import {
@@ -16,7 +19,7 @@ import {
 } from '../reporting/scenario-steps';
 import {
   normalizeDeleteFailureReport,
-} from './delete-failure-report';
+} from '../reporting/delete-failure-report';
 import {
   popCurrentTcId,
   pushCurrentTcId,
@@ -332,6 +335,10 @@ export async function runStep(
     return false;
   } finally {
     popCurrentTcId(testInfo, tcDepth);
+
+    for (const line of drainResourceLog()) {
+      process.stdout.write(`${line}\n`);
+    }
 
     if (!isViolaResourceDeleteTest(testInfo.file)) {
       await saveScenarioStepsXlsx(testInfo);

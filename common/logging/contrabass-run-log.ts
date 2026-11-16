@@ -14,7 +14,7 @@ import {
 } from 'node:path';
 
 import { scenarioReportDir } from '../reporting/paths';
-import { useEvidencePath } from './test-log';
+import { formatResourceLog, useEvidencePath } from './test-log';
 
 export type RunKind = 'create' | 'delete';
 export type RunStatus = 'PASS' | 'FAIL' | 'BLOCK';
@@ -97,6 +97,17 @@ let session: SessionFile | undefined;
 let activeTest: ActiveTest | undefined;
 let stepDepth = 0;
 let lastLineBlank = true;
+const stepDetails: string[] = [];
+
+const WIDE_CHAR = /[\u1100-\u115F\u2329\u232A\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+
+function displayWidth(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    width += WIDE_CHAR.test(char) ? 2 : 1;
+  }
+  return width;
+}
 
 function useColor(): boolean {
   return Boolean(
@@ -294,6 +305,18 @@ export function testStart(
   };
 }
 
+function formatStepLine(
+  position: string,
+  desc: string,
+  ok: boolean,
+  elapsedMs: number,
+): string {
+  const label = `[STEP ${position}] ${desc}`;
+  const dots = Math.max(2, 42 - displayWidth(label));
+  const mark = ok ? '✅' : '❌';
+  return `${clock()}  ${label} ${'.'.repeat(dots)} ${mark} ${formatDuration(elapsedMs)}`;
+}
+
 export async function step<T>(
   index: number,
   total: number,
@@ -303,30 +326,21 @@ export async function step<T>(
   if (!activeTest) return fn();
   const started = Date.now();
   const position = total > 0 ? `${index}/${total}` : String(index);
-  writeLine(`${clock()}  [STEP ${position}] ${desc}`);
   stepDepth += 1;
+  const detailStart = stepDetails.length;
+  let errorMessage: string | undefined;
   try {
-    const value = await fn();
-    writeStepResult(position, true, Date.now() - started);
-    return value;
+    return await fn();
   } catch (error) {
-    writeStepResult(position, false, Date.now() - started);
-    const message = maskSecrets(oneLine(error instanceof Error ? error.message : String(error)));
-    writeLine(`             └ ${message.slice(0, 180)}`);
+    errorMessage = maskSecrets(oneLine(error instanceof Error ? error.message : String(error))).slice(0, 180);
     throw error;
   } finally {
     stepDepth -= 1;
+    const details = stepDetails.splice(detailStart);
+    writeLine(formatStepLine(position, desc, errorMessage === undefined, Date.now() - started));
+    for (const line of details) writeLine(line);
+    if (errorMessage) writeLine(`             └ ${errorMessage}`);
   }
-}
-
-function writeStepResult(
-  position: string,
-  ok: boolean,
-  elapsedMs: number,
-): void {
-  const result = ok ? '완료' : '실패';
-  const mark = ok ? paint('✅', 32) : paint('❌', 31);
-  writeLine(`${clock()}  [STEP ${position}] ${result} (${formatDuration(elapsedMs)}) ${mark}`);
 }
 
 export function detail(fields: Record<string, string | number | undefined>): void {
@@ -335,7 +349,7 @@ export function detail(fields: Record<string, string | number | undefined>): voi
     .filter((entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== '')
     .map(([key, value]) => `${key}=${maskSecrets(String(value))}`);
   for (const pair of pairs) {
-    writeLine(`             └ ${pair}`);
+    stepDetails.push(`             └ ${pair}`);
   }
 }
 
@@ -462,26 +476,14 @@ function shortId(id: string): string {
   return `${id.slice(0, 4)}…${id.slice(-3)}`;
 }
 
-function actionMark(action: ResourceAction): string {
-  if (action === 'CREATED') return '+';
-  if (action === 'DELETED') return '-';
-  if (action === 'LEFTOVER') return '!';
-  return '·';
-}
-
 export function testEnd(
   _status: RunStatus,
   _durationMs: number,
 ): void {
   if (!activeTest) return;
   const current = activeTest;
-  if (current.resources.length > 0) {
-    blankLine();
-    writeLine('📦 리소스');
-    for (const item of current.resources) {
-      const id = item.id ? `  (id: ${shortId(item.id)})` : '';
-      writeLine(`   ${actionMark(item.action)} ${item.action}  ${item.type}  ${item.name}${id}`);
-    }
+  for (const line of formatResourceLog(current.resources)) {
+    writeLine(line);
   }
   activeTest = undefined;
 }

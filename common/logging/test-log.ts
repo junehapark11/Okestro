@@ -467,3 +467,119 @@ export async function releaseContrabassSuiteLog(): Promise<void> {
   directRunSuiteLogHandle = undefined;
   directRunSuiteLogDir = undefined;
 }
+
+export type ResourceLogEntry = {
+  action: 'CREATED' | 'DELETED' | 'SKIPPED' | 'LEFTOVER';
+  type: string;
+  name: string;
+  id?: string;
+};
+
+const pendingResources: ResourceLogEntry[] = [];
+
+function shortResourceId(id: string) {
+  if (id.length <= 12) {
+    return id;
+  }
+
+  return `${id.slice(0, 4)}…${id.slice(-3)}`;
+}
+
+function resourceActionMark(action: ResourceLogEntry['action']) {
+  if (action === 'CREATED') {
+    return '+';
+  }
+
+  if (action === 'DELETED') {
+    return '-';
+  }
+
+  if (action === 'LEFTOVER') {
+    return '!';
+  }
+
+  return '·';
+}
+
+/** Contrabass·Viola가 같이 쓰는 리소스 블록입니다. 항목이 없으면 빈 배열입니다. */
+export function formatResourceLog(items: readonly ResourceLogEntry[]) {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const lines = [
+    '',
+    '📦 리소스',
+  ];
+
+  for (const item of items) {
+    const id = item.id
+      ? `  (id: ${shortResourceId(item.id)})`
+      : '';
+
+    lines.push(
+      `   ${resourceActionMark(item.action)} ${item.action}  ${item.type}  ${item.name}${id}`,
+    );
+  }
+
+  return lines;
+}
+
+export function noteCreatedResource(type: string, name: string) {
+  if (!type || !name) {
+    return;
+  }
+
+  pendingResources.push({
+    action: 'CREATED',
+    type,
+    name,
+  });
+}
+
+/*
+ * 치환이 끝난 매니페스트의 최상위 kind, metadata.name만 기록합니다.
+ * 더 깊게 들여쓴 파드 템플릿 이름은 제외합니다.
+ */
+export function noteCreatedYaml(text: string) {
+  let kind = '';
+  let inRootMetadata = false;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (/^metadata:\s*$/.test(line)) {
+      inRootMetadata = true;
+      continue;
+    }
+
+    if (inRootMetadata) {
+      const name = /^ {2}name:\s*(.+?)\s*$/.exec(line)?.[1];
+
+      if (name && kind) {
+        noteCreatedResource(
+          kind,
+          name.replace(/^['"]|['"]$/g, ''),
+        );
+        return;
+      }
+
+      if (line.trim() !== '' && !line.startsWith(' ')) {
+        inRootMetadata = false;
+      }
+
+      continue;
+    }
+
+    const foundKind = /^kind:\s*(\S+)\s*$/.exec(line)?.[1];
+
+    if (foundKind) {
+      kind = foundKind;
+    }
+  }
+}
+
+export function drainResourceLog() {
+  const lines = formatResourceLog(pendingResources);
+
+  pendingResources.length = 0;
+  return lines;
+}

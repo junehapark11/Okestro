@@ -11,7 +11,7 @@ import ExcelJS, {
   type FillPattern,
 } from 'exceljs';
 
-import { mergeFailureReportLines } from '../utils/delete-failure-report';
+import { mergeFailureReportLines } from './delete-failure-report';
 import { isRunLogActive, warn } from '../logging/contrabass-run-log';
 import { writeSavedArtifact } from '../logging/test-log';
 import {

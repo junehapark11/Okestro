@@ -4,6 +4,9 @@ import {
 } from '@playwright/test';
 
 import {
+  noteCreatedResource,
+} from '../../../common/logging/test-log';
+import {
   UI_TIMEOUT,
 } from '../../../common/utils/actions';
 
@@ -963,4 +966,5 @@ export async function createCriticalPoint(
   await expect(confirmDialog).toBeHidden({
     timeout: UI_TIMEOUT,
   });
+  noteCreatedResource('CriticalPoint', name);
 }

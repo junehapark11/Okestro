@@ -4,6 +4,9 @@ import {
 } from '@playwright/test';
 
 import {
+  noteCreatedResource,
+} from '../../../common/logging/test-log';
+import {
   UI_TIMEOUT,
 } from '../../../common/utils/actions';
 
@@ -372,6 +375,7 @@ export async function createScheduleBackup(page: Page) {
   })).toBeHidden({
     timeout: UI_TIMEOUT,
   });
+  noteCreatedResource('Schedule', scheduleName);
 
   return scheduleName;
 }

@@ -19,7 +19,7 @@ import {
 
 import { UI_TIMEOUT } from '../../../common/utils/actions';
 
-import { writeScenarioLogLine } from '../../../common/logging/test-log';
+import { noteCreatedResource, writeScenarioLogLine } from '../../../common/logging/test-log';
 
 import {
   listStorageClasses,
@@ -1321,6 +1321,7 @@ export async function createS9HelmCatalog(page: Page) {
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
+  noteCreatedResource('Catalog', catalogName);
 }
 
 /*
@@ -1396,6 +1397,7 @@ export async function installS9HelmCatalog(page: Page) {
   ).toBeVisible({
     timeout: UI_TIMEOUT,
   });
+  noteCreatedResource('HelmRelease', deployName);
 }
 
 async function scrollYamlEditorBy(

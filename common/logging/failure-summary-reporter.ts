@@ -13,7 +13,7 @@ import {
   parseStepTitle,
   plannedStepsFromSpec,
 } from '../reporting/scenario-steps';
-import { mergeFailureReportLines } from '../utils/delete-failure-report';
+import { mergeFailureReportLines } from '../reporting/delete-failure-report';
 import { isContrabassImageUploadSpecFile } from '../reporting/paths';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
 
