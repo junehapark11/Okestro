@@ -10,6 +10,8 @@ import {
   runReportFolderName,
 } from './report-names';
 
+export const CONTRABASS_SUITE_VIDEO_DIR = 'contrabass-suite-video';
+
 export function isViolaResourceDeleteTest(
   testFile: string,
 ): boolean {

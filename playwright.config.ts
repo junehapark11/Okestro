@@ -71,7 +71,6 @@ export default defineConfig({
   reporter: [
     ['list'],
     ['./common/logging/failure-summary-reporter.ts'],
-    ['./common/logging/contrabass-run-log.ts'],
   ],
 
   use: {

@@ -4,12 +4,15 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import { rmdir } from 'node:fs/promises';
 import {
   basename,
   dirname,
   join,
   resolve,
 } from 'node:path';
+
+import type { FullConfig } from '@playwright/test';
 
 import {
   CONTRABASS_IMAGE_UPLOAD_CANONICAL_FILE,
@@ -30,6 +33,7 @@ import {
   runStampFromReportFolder,
 } from '../report-names';
 import {
+  CONTRABASS_SUITE_VIDEO_DIR,
   isContrabassImageUploadRun,
   isContrabassIndividualRun,
 } from '../paths';
@@ -641,7 +645,30 @@ async function runContrabassModuleMergeTeardown(
   });
 }
 
-export default async function mergeContrabassTeardown() {
-  await runContrabassModuleMergeTeardown('create');
-  await runContrabassModuleMergeTeardown('delete');
+async function removeEmptyDirectory(directory: string): Promise<boolean> {
+  try {
+    await rmdir(directory);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') {
+      console.warn('[Contrabass] 임시 증적 폴더 정리 실패:', directory, error);
+    }
+    return false;
+  }
+}
+
+export default async function mergeContrabassTeardown(config: FullConfig) {
+  try {
+    await runContrabassModuleMergeTeardown('create');
+    await runContrabassModuleMergeTeardown('delete');
+  } finally {
+    // 모든 워커가 영상 저장을 마친 뒤 실행 단위의 빈 폴더만 지웁니다.
+    const outputDir = config.projects.find(
+      project => project.name === 'contrabass-chromium',
+    )?.outputDir;
+    if (outputDir && await removeEmptyDirectory(join(outputDir, CONTRABASS_SUITE_VIDEO_DIR))) {
+      await removeEmptyDirectory(outputDir);
+    }
+  }
 }

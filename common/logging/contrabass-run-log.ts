@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   unlinkSync,
@@ -11,11 +12,6 @@ import {
   relative,
   sep,
 } from 'node:path';
-import type {
-  FullConfig,
-  Reporter,
-  Suite,
-} from '@playwright/test/reporter';
 
 import { scenarioReportDir } from '../reporting/paths';
 import { useEvidencePath } from './test-log';
@@ -490,20 +486,6 @@ export function testEnd(
   activeTest = undefined;
 }
 
-export function prepareSuiteFiles(next: SessionFile): void {
-  mkdirSync(next.suiteDir, { recursive: true });
-  writeFileSync(
-    `${next.suiteDir}/resources.json`,
-    `${JSON.stringify({ resources: [] }, null, 2)}\n`,
-    'utf8',
-  );
-  writeFileSync(
-    `${next.suiteDir}/run-session.json`,
-    `${JSON.stringify(next, null, 2)}\n`,
-    'utf8',
-  );
-}
-
 const contrabassSuitePattern = /\/product\/contrabass\/(create|delete)\/(\d+_[^/]+)\//;
 
 export type ContrabassRunLogSuite = {
@@ -524,19 +506,28 @@ export function contrabassRunLogSuite(file: string): ContrabassRunLogSuite | und
   };
 }
 
-export default class ContrabassRunLogReporter implements Reporter {
-  onBegin(_config: FullConfig, suite: Suite): void {
-    const prepared = new Set<string>();
-    for (const test of suite.allTests()) {
-      const target = contrabassRunLogSuite(test.location.file);
-      if (!target || prepared.has(target.scope)) continue;
-      prepared.add(target.scope);
-      prepareSuiteFiles({
-        suiteDir: target.suiteDir,
-        logFile: join(target.suiteDir, `run-${basename(target.suiteDir)}.log`),
-        startedAt: Date.now(),
-        scope: target.scope,
-      });
+export function prepareContrabassRunSession(file: string): void {
+  const target = contrabassRunLogSuite(file);
+  if (!target) return;
+
+  const { suiteDir, scope } = target;
+  const resourcesFile = join(suiteDir, 'resources.json');
+  const sessionFile = join(suiteDir, 'run-session.json');
+
+  mkdirSync(suiteDir, { recursive: true });
+  withLock(suiteDir, () => {
+    // 재시도나 새 워커가 같은 실행 폴더를 사용해도 기존 기록을 보존합니다.
+    if (!existsSync(resourcesFile)) {
+      writeFileSync(resourcesFile, `${JSON.stringify({ resources: [] }, null, 2)}\n`, 'utf8');
     }
-  }
+    if (!existsSync(sessionFile)) {
+      const next: SessionFile = {
+        suiteDir,
+        logFile: join(suiteDir, `run-${basename(suiteDir)}.log`),
+        startedAt: Date.now(),
+        scope,
+      };
+      writeFileSync(sessionFile, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+    }
+  });
 }

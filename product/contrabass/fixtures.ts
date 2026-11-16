@@ -16,6 +16,7 @@ import {
   join,
 } from 'node:path';
 
+import { CONTRABASS_SUITE_VIDEO_DIR } from '../../common/reporting/paths';
 import {
   resetScenarioSteps,
   saveScenarioStepsXlsx,
@@ -23,6 +24,7 @@ import {
 import {
   bindRunSession,
   contrabassRunLogSuite,
+  prepareContrabassRunSession,
   testEnd,
   testStart,
   type RunStatus,
@@ -132,7 +134,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
 
   suitePage: [async ({ browser }, use, workerInfo) => {
     const projectUse = workerInfo.project.use;
-    const videoDir = join(workerInfo.project.outputDir, 'contrabass-suite-video');
+    const videoDir = join(workerInfo.project.outputDir, CONTRABASS_SUITE_VIDEO_DIR);
     await mkdir(videoDir, { recursive: true });
     const videoOption = projectUse.video;
     const videoSize = videoOption
@@ -175,6 +177,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
    */
   contrabassLog: [
     async ({}, use, testInfo) => {
+      prepareContrabassRunSession(testInfo.file);
       const context = contrabassLogContextFromTestFile(
         testInfo.file,
       );
