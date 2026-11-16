@@ -10,7 +10,7 @@ import {
   TEST_ENV,
 } from '../../support/env';
 import { assertContrabassResponse, waitForContrabassListReady } from '../../ui/screen';
-import { clickListRefresh, CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
+import { CONTRABASS_MENU, openContrabassList, openContrabassMenuList } from '../../ui/menu';
 import { findTableRow, openRowAction } from '../../ui/table';
 import { waitForCreateSurface } from '../../ui/form';
 import {
@@ -402,26 +402,32 @@ async function verifyMigrationHistory(
   sourceHost: string,
   targetHost: string,
 ): Promise<void> {
-  await openComputeHostList(page);
-  const hostRow = await findTableRow(page, targetHost);
-  await hostRow.getByText(targetHost, { exact: true }).first().click();
-
   const historyTab = page.getByRole('tab', { name: '마이그레이션 이력', exact: true }).first();
-  await expect(historyTab).toBeVisible({ timeout: 20_000 });
-  await historyTab.click();
-  await waitForContrabassListReady(page);
-
-  // 이미 선택된 "마이그레이션 이력" 탭을 다시 눌러도 목록을 새로 불러오지 않는다.
-  // 새로고침 버튼이 없으면 "인스턴스" 탭으로 갔다가 돌아와서 이력을 다시 불러온다.
   const instanceTab = page.getByRole('tab', { name: '인스턴스', exact: true }).first();
-  const reloadHistory = async () => {
-    if (await clickListRefresh(page)) return;
-    if (await instanceTab.isVisible().catch(() => false)) {
-      await instanceTab.click();
-      await waitForContrabassListReady(page).catch(() => undefined);
-    }
+  /** 호스트 목록 → 이동 호스트 이름 클릭 → "마이그레이션 이력" 탭. */
+  const openHistory = async () => {
+    await openComputeHostList(page);
+    const hostRow = await findTableRow(page, targetHost);
+    await hostRow.getByText(targetHost, { exact: true }).first().click();
+    await expect(historyTab).toBeVisible({ timeout: 20_000 });
     await historyTab.click();
     await waitForContrabassListReady(page).catch(() => undefined);
+  };
+  await openHistory();
+
+  // 이미 선택된 "마이그레이션 이력" 탭을 다시 눌러도 목록을 새로 불러오지 않아서 "인스턴스" 탭에 갔다가 돌아온다.
+  // 상세 화면의 새로고침 버튼(clickListRefresh)은 호스트 목록으로 돌아가 버려서 쓰지 않는다(2026-11-16 실패 원인).
+  // 그래도 상세 화면을 벗어났으면 이력 화면을 처음부터 다시 연다.
+  const reloadHistory = async () => {
+    if (await instanceTab.isVisible().catch(() => false) && await historyTab.isVisible().catch(() => false)) {
+      await instanceTab.click();
+      await waitForContrabassListReady(page).catch(() => undefined);
+      await historyTab.click();
+      await waitForContrabassListReady(page).catch(() => undefined);
+      return;
+    }
+    console.log(` >> ${targetHost} 상세 화면을 벗어나 마이그레이션 이력을 다시 엽니다.`);
+    await openHistory();
   };
 
   const route = new RegExp(`${escapeRegExp(sourceHost)}\\s*>\\s*${escapeRegExp(targetHost)}`);
@@ -435,7 +441,10 @@ async function verifyMigrationHistory(
     }
     lastStatus = pending.join(' | ');
     if (pending.length === 0) return 'OK';
-    await reloadHistory();
+    // 다시 불러오기 중 오류(클릭 시간 초과 등)가 나도 대기를 끝내지 않고 다음 확인에서 다시 연다.
+    await reloadHistory().catch(error => {
+      console.log(` >> 이력 다시 불러오기 실패(다음 확인에서 재시도): ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+    });
     return lastStatus;
   }, {
     timeout: 5 * 60_000,
