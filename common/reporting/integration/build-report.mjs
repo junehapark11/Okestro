@@ -233,17 +233,6 @@ export async function generateIntegrationReport({
   const stagingDir = stagingSessionDir(rootDir, sessionId);
   await mkdir(stagingDir, { recursive: true });
 
-  await writeFile(
-    join(stagingDir, 'selection.json'),
-    `${JSON.stringify({
-      outputPath,
-      productMode,
-      networkOrder,
-      files: selectedMeta.map(m => m.absPath),
-    }, null, 2)}\n`,
-    'utf8',
-  );
-
   await copyTemplate(rootDir, outputPath);
   await pruneProductSheets(outputPath, productMode);
 

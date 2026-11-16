@@ -69,12 +69,6 @@ function padCell(text, width) {
   return s + ' '.repeat(width - w);
 }
 
-const SCENARIO_RUN_MATRIX = {
-  scenarioMin: 14,
-  netMin: 10,
-  gap: 2,
-};
-
 function networkPresentCount(
   picked,
   runXlsxCoverage,
@@ -93,72 +87,6 @@ function networkPresentCount(
   return present;
 }
 
-/** 망 블록을 LINE_WIDTH 오른쪽에 고정 — 시나리오 열은 남는 너비 전부(잘림) */
-function computeScenarioMatrixLayout(
-  networks,
-  picked,
-  runXlsxCoverage,
-  total,
-) {
-  const indentLen = 2;
-  const gap = SCENARIO_RUN_MATRIX.gap;
-  const netCount = networks.length;
-  const gapTotal = netCount * gap;
-  const tableInner = LINE_WIDTH - indentLen;
-
-  let netNeed = SCENARIO_RUN_MATRIX.netMin;
-
-  for (const net of networks) {
-    const present = networkPresentCount(
-      picked,
-      runXlsxCoverage,
-      net,
-    );
-
-    netNeed = Math.max(
-      netNeed,
-      displayWidth(net),
-      displayWidth(`${present}/${total}`),
-      displayWidth('○'),
-      displayWidth('✗'),
-    );
-  }
-
-  let netCol = Math.max(
-    SCENARIO_RUN_MATRIX.netMin,
-    netNeed + 1,
-  );
-
-  while (netCol >= SCENARIO_RUN_MATRIX.netMin) {
-    const netBlock = netCount * netCol + gapTotal;
-    const scenarioCol = tableInner - netBlock;
-
-    if (scenarioCol >= SCENARIO_RUN_MATRIX.scenarioMin) {
-      return {
-        scenarioCol,
-        netCol,
-        gap: ' '.repeat(gap),
-        indent: ' '.repeat(indentLen),
-      };
-    }
-
-    netCol -= 1;
-  }
-
-  netCol = SCENARIO_RUN_MATRIX.netMin;
-  const netBlock = netCount * netCol + gapTotal;
-
-  return {
-    scenarioCol: Math.max(
-      SCENARIO_RUN_MATRIX.scenarioMin,
-      tableInner - netBlock,
-    ),
-    netCol,
-    gap: ' '.repeat(gap),
-    indent: ' '.repeat(indentLen),
-  };
-}
-
 function padMatrixStatusCell(
   hasXlsx,
   width,
@@ -175,89 +103,6 @@ function padMatrixStatusCell(
   return plain.slice(0, at)
     + `${tone}${label}${color.reset}`
     + plain.slice(at + label.length);
-}
-
-function appendMatrixNetColumns(
-  line,
-  networks,
-  netCol,
-  gap,
-  cellForNet,
-) {
-  let next = line;
-
-  for (const net of networks) {
-    next += gap + padCell(cellForNet(net), netCol);
-  }
-
-  return next;
-}
-
-function printScenarioRunXlsxMatrix(
-  picked,
-  networks,
-  runXlsxCoverage,
-) {
-  const total = picked.length;
-  const {
-    scenarioCol,
-    netCol,
-    gap,
-    indent,
-  } = computeScenarioMatrixLayout(
-    networks,
-    picked,
-    runXlsxCoverage,
-    total,
-  );
-
-  let headerNet = indent + padCell('시나리오', scenarioCol);
-  headerNet = appendMatrixNetColumns(
-    headerNet,
-    networks,
-    netCol,
-    gap,
-    net => net,
-  );
-
-  stdout.write(`${color.dim}${headerNet}${color.reset}\n`);
-
-  let headerRatio = indent + padCell('', scenarioCol);
-  headerRatio = appendMatrixNetColumns(
-    headerRatio,
-    networks,
-    netCol,
-    gap,
-    net => {
-      const present = networkPresentCount(
-        picked,
-        runXlsxCoverage,
-        net,
-      );
-
-      return `${present}/${total}`;
-    },
-  );
-
-  stdout.write(`${color.dim}${headerRatio}${color.reset}\n\n`);
-
-  for (const scen of picked) {
-    const { missingNetworks } = runXlsxCoverage.get(scen.key);
-    let line = indent + padCell(scen.label, scenarioCol);
-
-    for (const net of networks) {
-      const hasXlsx = !missingNetworks.includes(net);
-
-      line += gap + padMatrixStatusCell(hasXlsx, netCol);
-    }
-
-    stdout.write(`${line}\n`);
-  }
-
-  stdout.write(
-    `\n  ${color.dim}${color.green}○${color.reset}${color.dim} report/run xlsx 있음  `
-      + `${color.red}✗${color.reset}${color.dim} 없음${color.reset}\n`,
-  );
 }
 
 function formatPerformStamp(stamp) {
@@ -465,28 +310,27 @@ function ambiguousGroupsMissingSelection(ambiguousItems, userPicked) {
   return [...needed].filter(key => !covered.has(key)).length;
 }
 
-function printXlsxNetworkSectionHeader(
-  network,
-  count,
-  {
-    pickStep = false,
-  } = {},
-) {
+function printXlsxNetworkSectionHeader(network, count) {
   stdout.write(
     `\n${color.blue}${'─'.repeat(LINE_WIDTH)}${color.reset}\n`,
   );
   stdout.write(
     `  ${color.magenta}▸ ${network}${color.reset}`
-      + `  ${color.dim}${count}건${color.reset}`,
+      + `  ${color.dim}${count}건${color.reset}\n`,
   );
+}
 
-  if (pickStep) {
+function printAutoPickedItemLines(items) {
+  for (const item of items) {
     stdout.write(
-      `  ${color.cyan}｜ 이 망에서만 번호를 고릅니다${color.reset}`,
+      `  ${color.green}✓${color.reset} `
+        + `${color.white}${scenarioLabel(item)}${color.reset} ｜ `
+        + `${formatPerformStamp(item.stamp)}\n`,
+    );
+    stdout.write(
+      `    ${color.dim}↳ ${item.fileName}${color.reset}\n`,
     );
   }
-
-  stdout.write('\n');
 }
 
 function printAutoPickedRunSummary(autoPicked, networkOrder) {
@@ -506,17 +350,7 @@ function printAutoPickedRunSummary(autoPicked, networkOrder) {
 
   for (const group of groups) {
     printXlsxNetworkSectionHeader(group.network, group.items.length);
-
-    for (const item of group.items) {
-      stdout.write(
-        `  ${color.green}✓${color.reset} `
-          + `${color.white}${scenarioLabel(item)}${color.reset} ｜ `
-          + `${formatPerformStamp(item.stamp)}\n`,
-      );
-      stdout.write(
-        `    ${color.dim}↳ ${item.fileName}${color.reset}\n`,
-      );
-    }
+    printAutoPickedItemLines(group.items);
   }
 }
 
@@ -530,20 +364,29 @@ function printAutoPickedRunSummaryForNetwork(network, autoPicked) {
       + `${color.reset}\n`,
   );
 
-  for (const item of autoPicked) {
-    stdout.write(
-      `  ${color.green}✓${color.reset} `
-        + `${color.white}${scenarioLabel(item)}${color.reset} ｜ `
-        + `${formatPerformStamp(item.stamp)}\n`,
-    );
-    stdout.write(
-      `    ${color.dim}↳ ${item.fileName}${color.reset}\n`,
-    );
-  }
+  printAutoPickedItemLines(autoPicked);
 }
 
-function printXlsxNetworkSubgroup(network, count) {
-  printXlsxNetworkSectionHeader(network, count);
+function printMissingRunXlsxRows(title, rows) {
+  if (rows.length === 0) {
+    return;
+  }
+
+  stdout.write(
+    `\n  ${color.dim}▸ ${title}${color.reset}\n`,
+  );
+
+  for (const { label, net } of rows) {
+    stdout.write(
+      `${color.dim}${xlsxRowPrefix(
+        '',
+        label,
+        net,
+        padMatrixStatusCell(false, XLSX_COL.report),
+        '',
+      )}${color.reset}\n`,
+    );
+  }
 }
 
 function printMissingRunXlsxCombosForNetwork(
@@ -569,25 +412,7 @@ function printMissingRunXlsxCombosForNetwork(
     }
   }
 
-  if (missing.length === 0) {
-    return;
-  }
-
-  stdout.write(
-    `\n  ${color.dim}▸ report/run xlsx 없음 (${network})${color.reset}\n`,
-  );
-
-  for (const { label, net } of missing) {
-    stdout.write(
-      `${color.dim}${xlsxRowPrefix(
-        '',
-        label,
-        net,
-        padMatrixStatusCell(false, XLSX_COL.report),
-        '',
-      )}${color.reset}\n`,
-    );
-  }
+  printMissingRunXlsxRows(`report/run xlsx 없음 (${network})`, missing);
 }
 
 function printMissingRunXlsxCombos(
@@ -607,25 +432,7 @@ function printMissingRunXlsxCombos(
     }
   }
 
-  if (missing.length === 0) {
-    return;
-  }
-
-  stdout.write(
-    `\n  ${color.dim}▸ report/run xlsx 없음 (후보 제외)${color.reset}\n`,
-  );
-
-  for (const { label, net } of missing) {
-    stdout.write(
-      `${color.dim}${xlsxRowPrefix(
-        '',
-        label,
-        net,
-        padMatrixStatusCell(false, XLSX_COL.report),
-        '',
-      )}${color.reset}\n`,
-    );
-  }
+  printMissingRunXlsxRows('report/run xlsx 없음 (후보 제외)', missing);
 }
 
 function xlsxReportPresenceCell() {
@@ -667,18 +474,6 @@ function printXlsxTableHeader(options = {}) {
   );
 }
 
-function printXlsxSectionHeader(title, count) {
-  const label = `${title}  ${count}건`;
-
-  stdout.write(
-    `\n  ${color.magenta}▸ ${label}${color.reset}\n`,
-  );
-  stdout.write(
-    `${color.dim}${'─'.repeat(LINE_WIDTH)}${color.reset}\n`,
-  );
-  printXlsxTableHeader();
-}
-
 function printXlsxRow(num, item, stats, options = {}) {
   const numLabel = formatXlsxChoiceNum(num);
   const networkText = options.omitNetworkColumn
@@ -702,41 +497,6 @@ function printXlsxRow(num, item, stats, options = {}) {
   );
 }
 
-function printXlsxContextBannerForNetwork(
-  network,
-  productTitle,
-  pickCount,
-  autoCount,
-  networkOrder,
-) {
-  const multi = networkOrder.length > 1;
-
-  stdout.write(
-    `\n  ${color.dim}${productTitle} ｜ `
-      + `망 ${color.reset}${color.magenta}${network}${color.reset}`,
-  );
-
-  if (multi) {
-    const idx = networkOrder.findIndex(n => networksMatch(n, network)) + 1;
-
-    stdout.write(
-      `${color.dim} (${idx}/${networkOrder.length}) ｜ ${color.reset}`,
-    );
-  }
-
-  if (autoCount > 0) {
-    stdout.write(
-      `${color.green}자동 ${autoCount}건${color.reset}${color.dim} ｜ `,
-    );
-  }
-
-  stdout.write(
-    `${color.dim}선택 필요 ${pickCount}건 ｜ 시나리오순 · 최신순 ｜ `
-      + (pickCount > 0
-        ? `번호 1~${pickCount} (예: 1,3 · 1-${pickCount})${color.reset}`
-        : `${color.reset}`),
-  );
-}
 function printXlsxContextBannerForScenarioStep({
   productTitle,
   network,
@@ -768,18 +528,14 @@ function printXlsxContextBannerForScenarioStep({
 
 export {
   ambiguousGroupsMissingSelection,
-  formatPerformStamp,
-  groupCandidatesByNetworkOrder,
   networkPresentCount,
   sortItemsWithinNetworkGroup,
   printAutoPickedRunSummary,
   printAutoPickedRunSummaryForNetwork,
   printMissingRunXlsxCombos,
   printMissingRunXlsxCombosForNetwork,
-  printScenarioRunXlsxMatrix,
   printXlsxContextBanner,
   printXlsxContextBannerForScenarioStep,
-  printXlsxNetworkSectionHeader,
   printXlsxRow,
   printXlsxTableHeader,
   scenarioLabel,

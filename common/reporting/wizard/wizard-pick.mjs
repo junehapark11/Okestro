@@ -23,7 +23,6 @@ import {
   readChoice,
   screenOpen,
 } from './wizard-cli.mjs';
-import { formatPerformStamp } from './wizard-pick-xlsx-ui.mjs';
 import { screenCombinedProductPick } from './wizard-pick-run-select.mjs';
 
 // --- wizard screens ---
@@ -280,7 +279,6 @@ async function screenReportFormat(input, redraw) {
 }
 
 export {
-  formatPerformStamp,
   screenCombinedProductPick,
   screenConfirm,
   screenNetworks,

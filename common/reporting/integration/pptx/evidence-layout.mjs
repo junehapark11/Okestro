@@ -5,7 +5,7 @@ const GAP = 114300;
 const PAD = 57150;
 
 /** 박스 안에 비율 유지로 맞추고 가운데 정렬 */
-export function fitInBox(box, imgW, imgH) {
+function fitInBox(box, imgW, imgH) {
   const w = imgW > 0 ? imgW : 16;
   const h = imgH > 0 ? imgH : 9;
   const scale = Math.min(box.w / w, box.h / h);
