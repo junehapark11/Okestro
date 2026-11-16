@@ -1,5 +1,6 @@
 import {
   expect,
+  type Locator,
   type Page,
 } from '@playwright/test';
 
@@ -1454,6 +1455,59 @@ export async function fillYamlEditor(
   await page.keyboard.press(`${modifier}+V`);
 }
 
+/*
+ * 열린 ant-select 목록에서 옵션이 나타날 때까지 아래로 내립니다.
+ * 목록이 가상 스크롤이라 화면 밖 옵션은 DOM에 없으므로, 맨 위부터 한 화면씩 내리며 찾습니다.
+ * 끝까지 내려도 없으면 그대로 돌아가고, 호출한 쪽의 expect가 실패를 알립니다.
+ */
+export async function revealSelectOption(
+  dropdown: Locator,
+  option: Locator,
+) {
+  await expect(
+    dropdown,
+    '선택 목록이 열리지 않았습니다',
+  ).toBeVisible({
+    timeout: UI_TIMEOUT,
+  });
+
+  if (await option.isVisible()) {
+    return;
+  }
+
+  const holder = dropdown
+    .locator('.rc-virtual-list-holder')
+    .first();
+
+  if (await holder.count() === 0) {
+    return;
+  }
+
+  await holder.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await dropdown.page().waitForTimeout(150);
+
+  for (let step = 0; step < 100; step += 1) {
+    if (await option.isVisible()) {
+      return;
+    }
+
+    const moved = await holder.evaluate((element) => {
+      const before = element.scrollTop;
+
+      element.scrollTop += Math.max(element.clientHeight - 32, 32);
+      return element.scrollTop !== before;
+    });
+
+    if (!moved) {
+      return;
+    }
+
+    await dropdown.page().waitForTimeout(150);
+  }
+}
+
 async function selectFormCluster(
   page: Page,
   clusterName: string,
@@ -1512,6 +1566,8 @@ async function selectFormCluster(
       ),
     })
     .first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(
     option,

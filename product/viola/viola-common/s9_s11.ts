@@ -30,6 +30,7 @@ import {
   getClusterName,
   getNamespace,
   globToRegExp,
+  revealSelectOption,
 } from './utils';
 
 import {
@@ -859,6 +860,8 @@ async function ensureFormCluster(
     })
     .first();
 
+  await revealSelectOption(dropdown, option);
+
   await expect(
     option,
     `클러스터 "${clusterName}" 옵션을 찾지 못했습니다`,
@@ -939,6 +942,8 @@ async function chooseLabeledSelect(
     ).toBeVisible({
       timeout: UI_TIMEOUT,
     });
+    await revealSelectOption(dropdown, row);
+
     await expect(
       row,
       `${label}에서 "${value}"를 찾지 못했습니다`,
@@ -963,6 +968,8 @@ async function chooseLabeledSelect(
       hasText: new RegExp(`^${escapeRegExp(value)}$`),
     })
     .first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(
     option,

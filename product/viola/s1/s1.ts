@@ -9,6 +9,7 @@ import {
 
 import {
   getNamespace,
+  revealSelectOption,
 } from '../viola-common/utils';
 
 import {
@@ -195,6 +196,8 @@ async function selectScheduleCluster(
       `^${clusterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
     ),
   }).first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(option, `클러스터 "${clusterName}" 옵션을 찾지 못했습니다`).toBeVisible({
     timeout: UI_TIMEOUT,

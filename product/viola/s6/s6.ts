@@ -9,6 +9,7 @@ import {
 
 import {
   clickTab,
+  revealSelectOption,
 } from '../viola-common/utils';
 
 const serviceClusterIps = new Map<string, string>();
@@ -81,6 +82,8 @@ export async function setIstioInjection(
       hasText: new RegExp(`^${status}$`),
     })
     .first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(
     option,

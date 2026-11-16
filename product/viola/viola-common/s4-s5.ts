@@ -10,6 +10,7 @@ import {
 import {
   getNamespace,
   globToRegExp,
+  revealSelectOption,
 } from './utils';
 
 const HPA_TRUE_TYPES = [
@@ -359,6 +360,8 @@ export async function selectDashboardNamespace(
       ),
     })
     .first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(
     option,
@@ -838,6 +841,8 @@ async function chooseFormSelect(
       }),
     })
     .first();
+
+  await revealSelectOption(dropdown, option);
 
   await expect(
     option,

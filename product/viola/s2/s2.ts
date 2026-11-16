@@ -22,6 +22,7 @@ import {
 
 import {
   clickTab,
+  revealSelectOption,
 } from '../viola-common/utils';
 
 async function columnIndexByHeader(
@@ -249,6 +250,8 @@ export async function downloadPodLog(
         })
         .first()
       : options.first();
+
+    await revealSelectOption(dropdown, option);
 
     await expect(option).toBeVisible({
       timeout: UI_TIMEOUT,
