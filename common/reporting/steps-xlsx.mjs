@@ -31,7 +31,7 @@ export function cellText(value) {
   return String(value);
 }
 
-/** 통합 결과서·CLI 병합용 (결과 값: pass | fail | n/a) */
+/** 통합 결과서·CLI 병합용 (결과 값: pass | fail | block | n/a) */
 export function parseIntegrationResult(value) {
   const result = value.trim().toLowerCase();
 
@@ -43,7 +43,11 @@ export function parseIntegrationResult(value) {
     return 'fail';
   }
 
-  if (result === 'n/a' || result === 'block' || result === '#n/a') {
+  if (result === 'block') {
+    return 'block';
+  }
+
+  if (result === 'n/a' || result === '#n/a') {
     return 'n/a';
   }
 

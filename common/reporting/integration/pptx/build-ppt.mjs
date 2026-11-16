@@ -1,4 +1,4 @@
-// 통합 결과서(PPT, 증적) 생성 — 제품별 템플릿 pptx 하나씩
+// 통합 결과서(PPT, 증적) 생성 — 제품별 1개, 망이 2개 이상이면 망마다 1개
 // 외부 프로그램·npm 모듈 없이 Node 내장 모듈만 사용 (별도 설치 없이 동작)
 import {
   mkdir,
@@ -22,13 +22,18 @@ import {
   collectEvidenceImages,
 } from '../evidence-images.mjs';
 import {
+  networksMatch,
+} from '../run-sources.mjs';
+import {
+  sanitizeReportNameSegment,
+} from '../../report-names.mjs';
+import {
   shrinkEvidenceImage,
 } from '../image_xlsx/resize.mjs';
 import {
   reportTimestamp,
 } from '../../run-stamp.mjs';
 import {
-  isFailureShot,
   layoutEvidencePages,
 } from './evidence-layout.mjs';
 import {
@@ -69,9 +74,10 @@ const IMAGE_MAX_WIDTH = 1600;
 const RESULT_COLOR = {
   FAIL: 'D93025',
   BLOCK: 'E37400',
+  'N/A': '808080',
 };
 
-/** 결과서 xlsx 값(PASS | FAIL | N/A) → PPT 표기. N/A는 계획됐으나 수행되지 못한 TC → BLOCK */
+/** 결과서 xlsx 값(PASS | FAIL | BLOCK | N/A) → PPT 표기 */
 export function toPptResult(templateResult) {
   if (templateResult === 'PASS') {
     return 'PASS';
@@ -81,13 +87,22 @@ export function toPptResult(templateResult) {
     return 'FAIL';
   }
 
+  if (templateResult === 'BLOCK') {
+    return 'BLOCK';
+  }
+
+  if (templateResult === 'N/A') {
+    return 'N/A';
+  }
+
   return 'BLOCK';
 }
 
 const RESULT_PRIORITY = {
-  FAIL: 3,
-  PASS: 2,
-  BLOCK: 1,
+  FAIL: 4,
+  PASS: 3,
+  BLOCK: 2,
+  'N/A': 1,
 };
 
 /**
@@ -116,10 +131,15 @@ export function countResults(results) {
     PASS: 0,
     FAIL: 0,
     BLOCK: 0,
+    'N/A': 0,
   };
 
   for (const result of results.values()) {
-    counts[result] += 1;
+    if (result in counts) {
+      counts[result] += 1;
+    } else {
+      counts.BLOCK += 1;
+    }
   }
 
   return counts;
@@ -138,8 +158,34 @@ function performDateRange(model) {
   return dates[0] === dates.at(-1) ? dates[0] : `${dates[0]} ~ ${dates.at(-1)}`;
 }
 
-export function resolvePptOutputPath(rootDir, product, stamp = reportTimestamp()) {
-  return join(rootDir, RESULT_DIR_REL, `${PPT_OUTPUT_BASENAME[product]}-${stamp}.pptx`);
+export function resolvePptOutputPath(
+  rootDir,
+  product,
+  stamp = reportTimestamp(),
+  network,
+) {
+  const base = PPT_OUTPUT_BASENAME[product];
+  const net = network
+    ? `${sanitizeReportNameSegment(network)}-`
+    : '';
+
+  return join(rootDir, RESULT_DIR_REL, `${base}-${net}${stamp}.pptx`);
+}
+
+/**
+ * 생성할 PPT 파일 단위 — 망이 2개 이상이면 제품×망, 아니면 제품만
+ * @returns {{ product: string, network?: string }[]}
+ */
+export function pptGenerationJobs(productMode, selectedMeta, networkOrder) {
+  const products = pptProducts(productMode, selectedMeta);
+
+  if (networkOrder.length <= 1) {
+    return products.map(product => ({ product }));
+  }
+
+  return products.flatMap(product => (
+    networkOrder.map(network => ({ product, network }))
+  ));
 }
 
 // --- 슬라이드 분류 ---
@@ -169,7 +215,7 @@ function fillSummarySlide(slide, { counts, total, networks, dateRange }) {
   xml = setCellAfterLabel(xml, 'PASS', String(counts.PASS));
   xml = setCellAfterLabel(xml, 'FAIL', String(counts.FAIL));
   xml = setCellAfterLabel(xml, 'BLOCK', String(counts.BLOCK));
-  xml = setCellAfterLabel(xml, 'N/A', '0');
+  xml = setCellAfterLabel(xml, 'N/A', String(counts['N/A']));
 
   if (networks.length > 0 && cellAfterLabel(xml, '검증 환경') === '기입') {
     xml = setCellAfterLabel(xml, '검증 환경', networks.join(', '));
@@ -408,12 +454,6 @@ async function fillTcSlides(pkg, tcSlides, {
     const images = [];
 
     for (const image of imagesByTc.get(tcId) ?? []) {
-      // PASS TC의 실패 캡처는 같은 spec의 다른 TC 실패가 이 TC 이름으로 저장된 것 — 넣지 않음
-      if (result === 'PASS' && isFailureShot(image.name)) {
-        stats.skippedFailureOnPass.push(image.name);
-        continue;
-      }
-
       images.push(await loadImage(image, stats));
       onEvidenceImage?.(image);
     }
@@ -423,7 +463,7 @@ async function fillTcSlides(pkg, tcSlides, {
     imagesByTc.delete(tcId);
 
     const geometry = tcGeometry(slide.xml);
-    const pages = layoutEvidencePages(images, geometry, result);
+    const pages = layoutEvidencePages(images, geometry);
     const total = pages.length;
 
     slide.xml = setCellMatching(slide.xml, /^Playwright/, images.length > 0 ? '' : '증적 이미지 없음');
@@ -509,9 +549,14 @@ export async function buildProductPpt({
   selectedMeta,
   outputPath,
   onEvidenceImage,
+  networkScope,
 }) {
-  const metaForProduct = selectedMeta.filter(m => m.product === product);
-  const model = await buildProductMergeModel(metaForProduct, networkOrder);
+  const effectiveOrder = networkScope ? [networkScope] : networkOrder;
+  const metaForProduct = selectedMeta.filter(m => (
+    m.product === product
+    && effectiveOrder.some(n => networksMatch(n, m.network))
+  ));
+  const model = await buildProductMergeModel(metaForProduct, effectiveOrder);
   const results = combineResultsAcrossEnvs(model);
   const networks = model.envs
     .filter(env => Object.keys(env.rows).length > 0)
@@ -554,9 +599,9 @@ export async function buildProductPpt({
   const { byTc, unmatchedNoTc } = imagesByTcForProduct(
     collectEvidenceImages({
       selectedMeta: metaForProduct,
-      networkOrder,
+      networkOrder: effectiveOrder,
     }).get(product),
-    networkOrder,
+    effectiveOrder,
   );
 
   const stats = {
@@ -568,14 +613,13 @@ export async function buildProductPpt({
     finalBytes: 0,
     warnings: [],
     notInTemplate: [],
-    skippedFailureOnPass: [],
     unmatchedNoTc,
   };
 
   await fillTcSlides(pkg, byKind.tc, {
     results,
     imagesByTc: byTc,
-    showEnv: networks.length > 1,
+    showEnv: !networkScope && networks.length > 1,
     stats,
     onEvidenceImage,
   });
@@ -621,16 +665,17 @@ export async function generateIntegrationPpt({
   onEvidenceImage,
   stamp = reportTimestamp(),
 }) {
-  const products = pptProducts(productMode, selectedMeta);
+  const jobs = pptGenerationJobs(productMode, selectedMeta, networkOrder);
   const outputs = [];
 
-  for (const product of products) {
+  for (const { product, network } of jobs) {
     outputs.push(await buildProductPpt({
       rootDir,
       product,
       networkOrder,
       selectedMeta,
-      outputPath: resolvePptOutputPath(rootDir, product, stamp),
+      networkScope: network,
+      outputPath: resolvePptOutputPath(rootDir, product, stamp, network),
       onEvidenceImage,
     }));
   }

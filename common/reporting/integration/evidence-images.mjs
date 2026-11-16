@@ -24,27 +24,13 @@ import {
 import {
   networksMatch,
 } from './run-sources.mjs';
-// 마지막 결과 캡처 (…-success.png, …-delete-success.png, …-failure.png)
-const FINAL_SHOT = /[-_](success|failure|fail)$/i;
-
-export function isFinalShot(fileName) {
-  return FINAL_SHOT.test(basename(fileName).replace(IMAGE_EXT, ''));
-}
-
 /**
- * 한 TC 이미지 순서: run(수행 시각) 순 → 같은 run 안에서는 파일 수정 시각(촬영 순서) 순,
- * 최종 결과 캡처(-success / -failure)는 맨 뒤. 같으면 파일명 순.
+ * 한 TC 이미지 순서: run(수행 시각) 순 → 같은 run 안에서는 파일 수정 시각(촬영 순서) 순.
+ * 같으면 파일명 순.
  */
 export function compareEvidenceImages(a, b) {
   if (a.stamp !== b.stamp) {
     return a.stamp < b.stamp ? -1 : 1;
-  }
-
-  const fa = isFinalShot(a.name) ? 1 : 0;
-  const fb = isFinalShot(b.name) ? 1 : 0;
-
-  if (fa !== fb) {
-    return fa - fb;
   }
 
   if (a.mtimeMs !== b.mtimeMs) {

@@ -184,7 +184,6 @@ async function screenConfirm(
     selectedMeta,
     outputPath,
     outputPaths,
-    includeEvidenceImages,
     format = 'xlsx',
   },
 ) {
@@ -208,11 +207,9 @@ async function screenConfirm(
     }
 
     stdout.write(`  선택 xlsx: ${selectedMeta.length}개\n`);
-    const evidenceLabel = format === 'pptx'
-      ? '자동 삽입 (PPT는 항상 포함)'
-      : includeEvidenceImages ? '포함' : '미포함';
-
-    stdout.write(`  증적 이미지: ${evidenceLabel}\n\n`);
+    stdout.write(
+      `  증적 이미지: ${format === 'pptx' ? '포함' : '포함 (결과·증적 한 파일)'}\n\n`,
+    );
 
     opt(1, '생성');
     navBackMain();
@@ -244,7 +241,7 @@ const REPORT_FORMAT_CHOICES = [
   },
   {
     id: 'pptx',
-    label: 'PPT 증적 결과서 (pptx, 제품별 1개)',
+    label: 'PPT 증적 결과서 (pptx)',
   },
 ];
 
@@ -253,8 +250,8 @@ async function screenReportFormat(input, redraw) {
     redraw?.();
     screenOpen(
       '생성할 결과서 형식을 선택하세요.',
-      '엑셀: 템플릿 통합 결과서(xlsx)에 망별 결과를 채웁니다.',
-      'PPT: 제품별 캡처 템플릿에 집계·목차·TC별 증적 이미지를 넣습니다. 두 제품을 고르면 2개가 생성됩니다.',
+      '엑셀: 템플릿 통합 결과서(xlsx)에 망별 결과·증적 이미지를 한 파일에 채웁니다.',
+      'PPT: 제품별 캡처 템플릿에 집계·목차·TC별 증적 이미지를 넣습니다. 망이 여러 개면 망마다 pptx 1개, 두 제품이면 제품별로 생성됩니다.',
     );
 
     REPORT_FORMAT_CHOICES.forEach((item, index) => {
@@ -282,46 +279,10 @@ async function screenReportFormat(input, redraw) {
   }
 }
 
-async function screenEvidenceChoice(input, redraw) {
-  while (true) {
-    redraw?.();
-    screenOpen(
-      '증적 이미지를 결과서에 넣을지 선택하세요.',
-      '선택한 run 폴더의 TC 캡처(INT-…png)를 증적 시트의 해당 TC 행에 넣습니다.',
-      '한 TC에 이미지가 여러 장이면 오른쪽 열로 이어 붙이고, 망이 여러 개면 망별 증적 시트를 만듭니다.',
-    );
-
-    opt('y', '증적 이미지 포함');
-    opt('n', '증적 이미지 미포함');
-    navBackMain();
-
-    const choice = (await readChoice(input, '증적 이미지 포함 (y/n) > ')).toLowerCase();
-
-    if (choice === '0') {
-      return MAIN_MENU;
-    }
-
-    if (choice === 'b') {
-      return BACK;
-    }
-
-    if (choice === 'y') {
-      return true;
-    }
-
-    if (choice === 'n') {
-      return false;
-    }
-
-    await pauseInvalid(input);
-  }
-}
-
 export {
   formatPerformStamp,
   screenCombinedProductPick,
   screenConfirm,
-  screenEvidenceChoice,
   screenNetworks,
   screenProduct,
   screenReportFormat,

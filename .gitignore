@@ -16,6 +16,8 @@ node_modules/
 !/report/tc_template/**
 /log/
 ‎/common/reporting/integration/evidence.selftest.mjs
+/common/reporting/integration/pptx/pptx.selftest.mjs
+
 # Environment / secrets
 .env
 .env.*

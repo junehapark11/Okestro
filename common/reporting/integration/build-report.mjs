@@ -40,8 +40,9 @@ import {
 } from '../run-stamp.mjs';
 
 const RESULT_RANK = {
-  fail: 3,
-  pass: 2,
+  fail: 4,
+  pass: 3,
+  block: 2,
   'n/a': 1,
 };
 
@@ -226,7 +227,6 @@ export async function generateIntegrationReport({
   productMode,
   networkOrder,
   selectedMeta,
-  includeEvidenceImages = false,
   onEvidenceImage,
 }) {
   const sessionId = reportTimestamp();
@@ -298,25 +298,23 @@ export async function generateIntegrationReport({
 
   await workbook.xlsx.writeFile(outputPath);
 
-  // 증적 이미지는 기본 결과서를 먼저 저장한 뒤 덧붙임 — 실패해도 이미지 없는 결과서는 남김
+  // 증적 이미지는 결과 표 저장 후 같은 파일에 삽입 — 실패해도 이미지 없는 결과서는 남김
   let evidence = null;
 
-  if (includeEvidenceImages) {
-    try {
-      ({ evidence } = await attachEvidenceToReport({
-        reportPath: outputPath,
-        outputPath,
-        productMode,
-        networkOrder,
-        selectedMeta,
-        onEvidenceImage,
-      }));
-    } catch (error) {
-      evidence = {
-        ...summarizeEvidence([]),
-        error: `증적 이미지 삽입 실패(이미지 없이 저장됨): ${error?.message ?? error}`,
-      };
-    }
+  try {
+    ({ evidence } = await attachEvidenceToReport({
+      reportPath: outputPath,
+      outputPath,
+      productMode,
+      networkOrder,
+      selectedMeta,
+      onEvidenceImage,
+    }));
+  } catch (error) {
+    evidence = {
+      ...summarizeEvidence([]),
+      error: `증적 이미지 삽입 실패(이미지 없이 저장됨): ${error?.message ?? error}`,
+    };
   }
 
   return {

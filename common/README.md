@@ -119,7 +119,7 @@
 5. finalize-viola-report.mjs - Viola 시나리오 run 종료 후 모듈 통합 xlsx
 
 [common/reporting/wizard/]
-1. wizard-integration.mjs / wizard-attach.mjs — 통합 결과서·증적 첨부 흐름
+1. wizard-integration.mjs — 통합 결과서 생성 (엑셀·PPT, 엑셀은 증적 이미지 항상 포함)
 2. wizard-pick.mjs — 제품·망·확인 화면
 3. wizard-pick-run-select.mjs — merged xlsx 선택·합의
 4. wizard-pick-xlsx-ui.mjs — xlsx 목록·매트릭스 출력

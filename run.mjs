@@ -18,7 +18,6 @@ import {
 import {
   createRunner,
 } from './common/runner.mjs';
-import { runAttachEvidenceWizard } from './common/reporting/wizard/wizard-attach.mjs';
 import { MAIN_MENU as REPORT_MAIN_MENU } from './common/reporting/wizard/wizard-cli.mjs';
 import { runIntegrationReportWizard } from './common/reporting/wizard/wizard-integration.mjs';
 import {
@@ -68,7 +67,6 @@ const productDir = resolve(rootDir, 'product');
 
 const reportMenus = [
   '통합 결과서 생성',
-  '최종 결과서에 이미지 첨부',
 ];
 
 const productOrder = [
@@ -262,15 +260,6 @@ try {
           continue;
         }
 
-        continue;
-      }
-
-      if (product === '최종 결과서에 이미지 첨부') {
-        await runAttachEvidenceWizard({
-          input,
-          rootDir,
-          redraw: showTitle,
-        });
         continue;
       }
 

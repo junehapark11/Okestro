@@ -15,7 +15,7 @@ import {
 } from '../integration/build-report.mjs';
 import {
   generateIntegrationPpt,
-  pptProducts,
+  pptGenerationJobs,
   resolvePptOutputPath,
 } from '../integration/pptx/build-ppt.mjs';
 import {
@@ -30,7 +30,6 @@ import {
 import {
   screenCombinedProductPick,
   screenConfirm,
-  screenEvidenceChoice,
   screenNetworks,
   screenProduct,
   screenReportFormat,
@@ -44,9 +43,11 @@ function printPptSummary(outputs) {
   for (const out of outputs) {
     const ev = out.evidence;
 
-    stdout.write(`\n  ${color.white}${out.product.toUpperCase()}${color.reset}\n`);
+    const netLabel = out.networks?.length === 1 ? ` · ${out.networks[0]}` : '';
+
+    stdout.write(`\n  ${color.white}${out.product.toUpperCase()}${netLabel}${color.reset}\n`);
     stdout.write(
-      `  · TC ${out.tcCount}건 (PASS ${out.counts.PASS} / FAIL ${out.counts.FAIL} / BLOCK ${out.counts.BLOCK}), 슬라이드 ${out.slides}장\n`,
+      `  · TC ${out.tcCount}건 (PASS ${out.counts.PASS} / FAIL ${out.counts.FAIL} / BLOCK ${out.counts.BLOCK} / N/A ${out.counts['N/A']}), 슬라이드 ${out.slides}장\n`,
     );
     stdout.write(
       `  · 증적: TC ${ev.tcWithImages}개 / 이미지 ${ev.images}장, 추가 증적 페이지 ${ev.extraPages}장, 파일 ${formatMB(out.fileBytes)}\n`,
@@ -64,12 +65,6 @@ function printPptSummary(outputs) {
 
     if (ev.notInTemplate.length > 0) {
       stdout.write(`  ${color.yellow}· 수행 결과가 없거나 템플릿에 없는 TC 이미지는 넣지 않았습니다: ${ev.notInTemplate.slice(0, 5).join(', ')}${color.reset}\n`);
-    }
-
-    if (ev.skippedFailureOnPass.length > 0) {
-      stdout.write(
-        `  ${color.yellow}· PASS TC에 붙은 실패 캡처 ${ev.skippedFailureOnPass.length}장은 넣지 않았습니다(같은 spec의 다른 TC 실패 화면): ${ev.skippedFailureOnPass.slice(0, 3).join(', ')}${color.reset}\n`,
-      );
     }
 
     if (ev.unmatchedNoTc > 0) {
@@ -95,8 +90,8 @@ async function runPptReport({
   selectedMeta,
 }) {
   const stamp = reportTimestamp();
-  const outputPaths = pptProducts(productMode, selectedMeta)
-    .map(product => resolvePptOutputPath(rootDir, product, stamp));
+  const outputPaths = pptGenerationJobs(productMode, selectedMeta, networks)
+    .map(({ product, network }) => resolvePptOutputPath(rootDir, product, stamp, network));
 
   const confirmed = await screenConfirm(
     input,
@@ -106,7 +101,6 @@ async function runPptReport({
       networks,
       selectedMeta,
       outputPaths,
-      includeEvidenceImages: true,
       format: 'pptx',
     },
   );
@@ -203,12 +197,6 @@ export async function runIntegrationReportWizard({
     });
   }
 
-  const includeEvidenceImages = await screenEvidenceChoice(input, redraw);
-
-  if (isExit(includeEvidenceImages)) {
-    return includeEvidenceImages;
-  }
-
   const outputPath = await resolveUniqueOutputPath(
     rootDir,
     productMode,
@@ -222,7 +210,6 @@ export async function runIntegrationReportWizard({
       networks,
       selectedMeta,
       outputPath,
-      includeEvidenceImages,
     },
   );
 
@@ -241,15 +228,11 @@ export async function runIntegrationReportWizard({
     productMode,
     networkOrder: networks,
     selectedMeta,
-    includeEvidenceImages,
     onEvidenceImage: progress.onImage,
   });
 
   progress.done();
-
-  if (includeEvidenceImages) {
-    printEvidenceSummary(result.evidence);
-  }
+  printEvidenceSummary(result.evidence);
 
   stdout.write(
     `\n${color.green}✅ 저장: ${result.outputPath}${color.reset}\n\n`,
