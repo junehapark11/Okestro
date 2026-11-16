@@ -58,7 +58,7 @@ function runDirMatchesMergedXlsx(dirName, meta) {
 
   const expected = runReportFolderName(meta.stamp, network);
 
-  if (dirName === expected) {
+  if (dirName.normalize('NFC') === expected.normalize('NFC')) {
     return true;
   }
 

@@ -60,8 +60,8 @@ function networksMatch(
   a: string,
   b: string,
 ): boolean {
-  return sanitizeReportNameSegment(a)
-    === sanitizeReportNameSegment(b);
+  return sanitizeReportNameSegment(a).normalize('NFC')
+    === sanitizeReportNameSegment(b).normalize('NFC');
 }
 
 function tcIdFromMergeTarget(
@@ -274,23 +274,16 @@ function renameIntegratedStampArtifacts({
   moduleReportDir,
   scenarioName,
   network,
-  oldStamp,
+  previousRun,
   newStamp,
 }: {
   moduleReportDir: string;
   scenarioName: string;
   network: string;
-  oldStamp: string;
+  previousRun: ContrabassIntegratedReportMeta;
   newStamp: string;
 }) {
-  const oldXlsx = join(
-    moduleReportDir,
-    mergedScenarioReportFileName(
-      scenarioName,
-      network,
-      oldStamp,
-    ),
-  );
+  const oldXlsx = join(moduleReportDir, previousRun.fileName);
   const newXlsx = join(
     moduleReportDir,
     mergedScenarioReportFileName(
@@ -306,7 +299,7 @@ function renameIntegratedStampArtifacts({
 
   const oldDir = join(
     moduleReportDir,
-    runReportFolderName(oldStamp, network),
+    runReportFolderName(previousRun.stamp, previousRun.network),
   );
   const newDir = join(
     moduleReportDir,
@@ -512,7 +505,6 @@ async function patchLatestIntegratedFromIndividual({
     return false;
   }
 
-  const oldStamp = latest.stamp;
   const integratedPath = join(
     moduleReportDir,
     latest.fileName,
@@ -532,7 +524,7 @@ async function patchLatestIntegratedFromIndividual({
     moduleReportDir,
     scenarioName,
     network,
-    oldStamp,
+    previousRun: latest,
     newStamp,
   });
 

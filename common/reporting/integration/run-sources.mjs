@@ -31,6 +31,7 @@ export {
 
 export function canonicalNetwork(label) {
   return String(label ?? '')
+    .normalize('NFC')
     .trim()
     .replace(/\s+/g, ' ');
 }
