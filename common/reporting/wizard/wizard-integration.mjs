@@ -14,10 +14,18 @@ import {
   resolveUniqueOutputPath,
 } from '../integration/build-report.mjs';
 import {
+  generateIntegrationPpt,
+  pptProducts,
+  resolvePptOutputPath,
+} from '../integration/pptx/build-ppt.mjs';
+import {
+  reportTimestamp,
+} from '../run-stamp.mjs';
+import {
   MAIN_MENU,
   evidenceProgressPrinter,
+  formatMB,
   printEvidenceSummary,
-  readChoice,
 } from './wizard-cli.mjs';
 import {
   screenCombinedProductPick,
@@ -25,16 +33,133 @@ import {
   screenEvidenceChoice,
   screenNetworks,
   screenProduct,
+  screenReportFormat,
 } from './wizard-pick.mjs';
+
+function isExit(value) {
+  return value === BACK || value === MAIN_MENU;
+}
+
+function printPptSummary(outputs) {
+  for (const out of outputs) {
+    const ev = out.evidence;
+
+    stdout.write(`\n  ${color.white}${out.product.toUpperCase()}${color.reset}\n`);
+    stdout.write(
+      `  · TC ${out.tcCount}건 (PASS ${out.counts.PASS} / FAIL ${out.counts.FAIL} / BLOCK ${out.counts.BLOCK}), 슬라이드 ${out.slides}장\n`,
+    );
+    stdout.write(
+      `  · 증적: TC ${ev.tcWithImages}개 / 이미지 ${ev.images}장, 추가 증적 페이지 ${ev.extraPages}장, 파일 ${formatMB(out.fileBytes)}\n`,
+    );
+
+    if (out.tcCount === 0) {
+      stdout.write(`  ${color.yellow}· 선택한 run에 템플릿과 일치하는 TC가 없어 목차·증적 페이지가 비어 있습니다.${color.reset}\n`);
+    }
+
+    if (out.notInTemplateResults.length > 0) {
+      stdout.write(
+        `  ${color.yellow}· 템플릿에 페이지가 없는 TC ${out.notInTemplateResults.length}건은 넣지 않았습니다: ${out.notInTemplateResults.slice(0, 5).join(', ')}${out.notInTemplateResults.length > 5 ? ' …' : ''}${color.reset}\n`,
+      );
+    }
+
+    if (ev.notInTemplate.length > 0) {
+      stdout.write(`  ${color.yellow}· 수행 결과가 없거나 템플릿에 없는 TC 이미지는 넣지 않았습니다: ${ev.notInTemplate.slice(0, 5).join(', ')}${color.reset}\n`);
+    }
+
+    if (ev.skippedFailureOnPass.length > 0) {
+      stdout.write(
+        `  ${color.yellow}· PASS TC에 붙은 실패 캡처 ${ev.skippedFailureOnPass.length}장은 넣지 않았습니다(같은 spec의 다른 TC 실패 화면): ${ev.skippedFailureOnPass.slice(0, 3).join(', ')}${color.reset}\n`,
+      );
+    }
+
+    if (ev.unmatchedNoTc > 0) {
+      stdout.write(`  ${color.yellow}· TC ID가 없는 이미지 ${ev.unmatchedNoTc}장은 넣지 않았습니다.${color.reset}\n`);
+    }
+
+    for (const warning of ev.warnings.slice(0, 5)) {
+      stdout.write(`  ${color.yellow}· ${warning}${color.reset}\n`);
+    }
+
+    stdout.write(`  ${color.green}✅ 저장: ${out.outputPath}${color.reset}\n`);
+  }
+
+  stdout.write('\n');
+}
+
+async function runPptReport({
+  input,
+  redraw,
+  rootDir,
+  productMode,
+  networks,
+  selectedMeta,
+}) {
+  const stamp = reportTimestamp();
+  const outputPaths = pptProducts(productMode, selectedMeta)
+    .map(product => resolvePptOutputPath(rootDir, product, stamp));
+
+  const confirmed = await screenConfirm(
+    input,
+    redraw,
+    {
+      productMode,
+      networks,
+      selectedMeta,
+      outputPaths,
+      includeEvidenceImages: true,
+      format: 'pptx',
+    },
+  );
+
+  if (isExit(confirmed)) {
+    return confirmed;
+  }
+
+  stdout.write(
+    `\n${color.dim}PPT 증적 결과서 생성 중…${color.reset}\n`,
+  );
+
+  const progress = evidenceProgressPrinter();
+  let result;
+
+  try {
+    result = await generateIntegrationPpt({
+      rootDir,
+      productMode,
+      networkOrder: networks,
+      selectedMeta,
+      stamp,
+      onEvidenceImage: progress.onImage,
+    });
+  } catch (error) {
+    progress.done();
+    stdout.write(`\n${color.red}❌ PPT 결과서 생성 실패: ${error?.message ?? error}${color.reset}\n\n`);
+    await input.question('[Enter] 계속');
+    return null;
+  }
+
+  progress.done();
+  printPptSummary(result.outputs);
+
+  await input.question('[Enter] 계속');
+
+  return null;
+}
 
 export async function runIntegrationReportWizard({
   input,
   rootDir,
   redraw,
 }) {
+  const format = await screenReportFormat(input, redraw);
+
+  if (isExit(format)) {
+    return format;
+  }
+
   const productMode = await screenProduct(input, redraw);
 
-  if (productMode === BACK || productMode === MAIN_MENU) {
+  if (isExit(productMode)) {
     return productMode;
   }
 
@@ -44,7 +169,7 @@ export async function runIntegrationReportWizard({
   while (true) {
     networks = await screenNetworks(input, redraw);
 
-    if (networks === BACK || networks === MAIN_MENU) {
+    if (isExit(networks)) {
       return networks;
     }
 
@@ -67,9 +192,20 @@ export async function runIntegrationReportWizard({
     break;
   }
 
+  if (format === 'pptx') {
+    return runPptReport({
+      input,
+      redraw,
+      rootDir,
+      productMode,
+      networks,
+      selectedMeta,
+    });
+  }
+
   const includeEvidenceImages = await screenEvidenceChoice(input, redraw);
 
-  if (includeEvidenceImages === BACK || includeEvidenceImages === MAIN_MENU) {
+  if (isExit(includeEvidenceImages)) {
     return includeEvidenceImages;
   }
 
@@ -90,7 +226,7 @@ export async function runIntegrationReportWizard({
     },
   );
 
-  if (confirmed === BACK || confirmed === MAIN_MENU) {
+  if (isExit(confirmed)) {
     return confirmed;
   }
 

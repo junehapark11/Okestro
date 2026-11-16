@@ -24,3 +24,13 @@ export const OUTPUT_BASENAME = {
   viola: 'VIOLA_통합테스트결과서_최종',
   both: 'CONTRABASS_VIOLA_통합테스트결과서_최종',
 };
+
+export const PPT_TEMPLATE_REL = {
+  contrabass: 'report/tc_template/QA_Contrabass_Test_Capture_Template.pptx',
+  viola: 'report/tc_template/QA_Viola_Test_Capture_Template.pptx',
+};
+
+export const PPT_OUTPUT_BASENAME = {
+  contrabass: 'CONTRABASS_통합테스트결과서_증적',
+  viola: 'VIOLA_통합테스트결과서_증적',
+};

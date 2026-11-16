@@ -22,6 +22,9 @@ import {
   pushCurrentTcId,
 } from './current-tc';
 import {
+  captureStepFailure,
+} from './failure-capture';
+import {
   takeScreenshot,
 } from './screenshot';
 
@@ -308,6 +311,9 @@ export async function runStep(
     console.log(
       `FAILED_STEP\t${failedStep.tcId}\t${failedStep.tcName}\t${failedReason}`,
     );
+
+    // 다음 단계가 화면을 바꾸기 전에, 실패한 TC 이름으로 실패 화면을 남깁니다.
+    await captureStepFailure(testInfo, failedStep.tcId);
 
     recordScenarioStep(testInfo, {
       ...failedStep,

@@ -38,6 +38,11 @@ import {
   reportArtifactPath,
   takeScreenshot,
 } from '../../common/utils/screenshot';
+import {
+  hasStepFailureCapture,
+  registerFailureCapturePage,
+  releaseFailureCapturePage,
+} from '../../common/utils/failure-capture';
 import { performLogin } from './support/auth';
 import {
   CONTRABASS_SESSION_KEEPALIVE_INTERVAL_MS,
@@ -232,6 +237,7 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       const startedAt = Date.now();
       let executionError: unknown;
       resetScenarioSteps(testInfo);
+      registerFailureCapturePage(testInfo, page);
       await prepareContrabassSessionBeforeTest(page).catch(error => {
         console.warn('[Contrabass] TC 시작 전 세션 준비 실패:', error);
       });
@@ -253,7 +259,11 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
       const browserCloseReason = endBrowserCloseMonitoring(page);
 
       try {
-        if (!page.isClosed() && (testInfo.errors.length > 0 || executionError)) {
+        // runStep 실패는 실패 순간 해당 TC 이름으로 이미 캡처함 — runStep 밖 에러만 여기서 캡처
+        const needsTeardownCapture = executionError
+          || (testInfo.errors.length > 0 && !hasStepFailureCapture(testInfo));
+
+        if (!page.isClosed() && needsTeardownCapture) {
           await takeScreenshot(
             page,
             testInfo,
@@ -262,6 +272,8 @@ export const test = base.extend<ContrabassFixtures, ContrabassWorkerFixtures>({
         }
       } catch (error) {
         console.error('[Contrabass] 실패 스크린샷 저장 실패:', error);
+      } finally {
+        releaseFailureCapturePage(testInfo);
       }
 
       queueSharedScenarioVideo(page, testInfo.file);

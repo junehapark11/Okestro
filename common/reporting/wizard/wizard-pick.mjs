@@ -183,7 +183,9 @@ async function screenConfirm(
     networks,
     selectedMeta,
     outputPath,
+    outputPaths,
     includeEvidenceImages,
+    format = 'xlsx',
   },
 ) {
   while (true) {
@@ -192,12 +194,25 @@ async function screenConfirm(
       '아래 설정으로 통합 결과서를 생성합니다.',
     );
 
+    stdout.write(`  형식     : ${format === 'pptx' ? 'PPT 증적 결과서' : '엑셀 결과서'}\n`);
     stdout.write(`  제품     : ${productMode}\n`);
     stdout.write(`  망       : ${networks.join(', ')}\n`);
-    stdout.write(`  L열      : 선택 run 중 최신 수행일\n`);
-    stdout.write(`  출력     : ${outputPath}\n`);
+
+    if (format === 'pptx') {
+      for (const path of outputPaths ?? []) {
+        stdout.write(`  출력     : ${path}\n`);
+      }
+    } else {
+      stdout.write(`  L열      : 선택 run 중 최신 수행일\n`);
+      stdout.write(`  출력     : ${outputPath}\n`);
+    }
+
     stdout.write(`  선택 xlsx: ${selectedMeta.length}개\n`);
-    stdout.write(`  증적 이미지: ${includeEvidenceImages ? '포함' : '미포함'}\n\n`);
+    const evidenceLabel = format === 'pptx'
+      ? '자동 삽입 (PPT는 항상 포함)'
+      : includeEvidenceImages ? '포함' : '미포함';
+
+    stdout.write(`  증적 이미지: ${evidenceLabel}\n\n`);
 
     opt(1, '생성');
     navBackMain();
@@ -214,6 +229,53 @@ async function screenConfirm(
 
     if (choice === '1') {
       return true;
+    }
+
+    await pauseInvalid(input);
+  }
+}
+
+// --- 결과서 형식 ---
+
+const REPORT_FORMAT_CHOICES = [
+  {
+    id: 'xlsx',
+    label: '엑셀 결과서 (xlsx)',
+  },
+  {
+    id: 'pptx',
+    label: 'PPT 증적 결과서 (pptx, 제품별 1개)',
+  },
+];
+
+async function screenReportFormat(input, redraw) {
+  while (true) {
+    redraw?.();
+    screenOpen(
+      '생성할 결과서 형식을 선택하세요.',
+      '엑셀: 템플릿 통합 결과서(xlsx)에 망별 결과를 채웁니다.',
+      'PPT: 제품별 캡처 템플릿에 집계·목차·TC별 증적 이미지를 넣습니다. 두 제품을 고르면 2개가 생성됩니다.',
+    );
+
+    REPORT_FORMAT_CHOICES.forEach((item, index) => {
+      opt(index + 1, item.label);
+    });
+    navBackMain();
+
+    const choice = await readChoice(input);
+
+    if (choice === '0') {
+      return MAIN_MENU;
+    }
+
+    if (choice === 'b') {
+      return BACK;
+    }
+
+    const picked = REPORT_FORMAT_CHOICES[Number(choice) - 1];
+
+    if (picked) {
+      return picked.id;
     }
 
     await pauseInvalid(input);
@@ -262,4 +324,5 @@ export {
   screenEvidenceChoice,
   screenNetworks,
   screenProduct,
+  screenReportFormat,
 };

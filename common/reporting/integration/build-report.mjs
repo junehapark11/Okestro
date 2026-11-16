@@ -108,7 +108,7 @@ function missingNetworkSummaryLines(missing) {
 
 // --- merge selected run xlsx ---
 
-async function buildProductMergeModel(
+export async function buildProductMergeModel(
   selectedMeta,
   networkOrder,
 ) {
