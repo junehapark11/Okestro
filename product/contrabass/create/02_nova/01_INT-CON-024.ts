@@ -133,14 +133,22 @@ async function selectCloneSecurityGroup(page: Page, securityGroupName: string): 
   await expect(picker, '보안 그룹 설정 창').toBeVisible({ timeout: 15_000 });
 
   const row = picker.getByRole('row').filter({ has: page.getByText(securityGroupName, { exact: true }) }).first();
+  // 이 창의 페이지 이동 버튼은 ant 페이지네이션이 아니라 아이콘 이름("keyboard_arrow_right") 버튼이다(2026-11-17 확인).
+  // .or(.ant-pagination-next)로 묶으면 숨은 ant 요소가 먼저 잡혀 넘기지 못했다(2026-11-17 17:10) → 아이콘 버튼만 쓴다.
+  const next = picker.getByRole('button', { name: 'keyboard_arrow_right', exact: true }).first();
+  const currentPage = picker.getByRole('spinbutton').first();
   for (let pageIndex = 1; pageIndex <= 20; pageIndex += 1) {
     if (await row.isVisible().catch(() => false)) break;
-    const next = picker.locator('.ant-pagination-next').first();
-    const disabled = await next.getAttribute('aria-disabled').catch(() => 'true') === 'true'
-      || /disabled/.test(await next.getAttribute('class').catch(() => '') ?? '');
-    if (disabled) break;
+    if (!await next.isVisible().catch(() => false)) {
+      console.log(`[INT-CON-024] 보안 그룹 창 다음 페이지 버튼이 보이지 않습니다(${pageIndex}페이지).`);
+      break;
+    }
+    if (await next.isDisabled().catch(() => true)) break;
+    const before = await currentPage.inputValue().catch(() => '');
     await next.click();
-    await page.waitForTimeout(500);
+    // 페이지 번호가 바뀌고 표가 다시 그려질 때까지 기다린다.
+    await expect.poll(() => currentPage.inputValue().catch(() => ''), { timeout: 5_000 }).not.toBe(before).catch(() => undefined);
+    await page.waitForTimeout(300);
   }
   await expect(row, `보안 그룹 ${securityGroupName}이 목록에 있어야 합니다.`).toBeVisible({ timeout: 5_000 });
   await setTableRowChecked(row, true);
