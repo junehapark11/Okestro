@@ -5,7 +5,8 @@ import { captureStep, runStep } from '../../../../common/utils/actions';
 import { generateResourceName, getIdsEnv, IDS_KEYS, requireIdsEnv, saveIdsEnv, TEST_ENV } from '../../support/env';
 import { openInstanceNetworkPicker, selectInstanceSegment } from '../../support/instance-create';
 import { findInstanceRow, openInstanceListByMenu } from '../../support/nova-instance';
-import { clickListRefresh } from '../../ui/menu';
+import { clickListRefresh, CONTRABASS_MENU, openContrabassMenuList } from '../../ui/menu';
+import { waitForContrabassListReady } from '../../ui/screen';
 import { applySearch, openRowAction, setTableRowChecked } from '../../ui/table';
 
 /*
@@ -74,21 +75,33 @@ function cloneItem(page: Page, label: string): Locator {
 
 /** 이름 옆 "설정" → "복제 인스턴스 설정" 창의 이름 입력 → "수정". */
 async function renameClone(page: Page, name: string): Promise<void> {
-  const nameItem = cloneItem(page, '이름');
-  await nameItem.getByRole('button', { name: '설정', exact: true }).click();
+  await editCloneField(page, '이름', name);
+}
+
+/**
+ * 복제 화면의 항목(이름·설명) 옆 "설정" → "복제 인스턴스 설정" 창 입력 → "수정".
+ * 설명 기본값 "{원본}의 복제 인스턴스"도 원본 이름을 포함해서, 원본을 이름으로 찾는 목록 검색(포함 일치)에
+ * 복제본 행이 같이 걸린다(2026-11-17 024 6단계·다른 Nova TC 영향). 그래서 설명도 원본 이름 없이 바꾼다.
+ */
+async function editCloneField(page: Page, label: '이름' | '설명', value: string): Promise<void> {
+  const item = cloneItem(page, label);
+  await item.getByRole('button', { name: '설정', exact: true }).click();
   const editor = page.locator('.ant-modal, [role="dialog"]')
     .filter({ visible: true })
     .filter({ has: page.getByRole('button', { name: '수정', exact: true }) })
     .last();
-  await expect(editor, '복제 이름 설정 창').toBeVisible({ timeout: 15_000 });
+  await expect(editor, `복제 ${label} 설정 창`).toBeVisible({ timeout: 15_000 });
   const input = editor.getByRole('textbox').first();
-  await input.fill(name);
-  await expect(input).toHaveValue(name);
+  await input.fill(value);
+  await expect(input).toHaveValue(value);
   await editor.getByRole('button', { name: '수정', exact: true }).click();
   await expect(editor).toBeHidden({ timeout: 15_000 });
-  await expect(nameItem.getByText(name, { exact: true }).first(), '복제 이름이 바뀌어야 합니다.')
+  await expect(item.getByText(value, { exact: true }).first(), `복제 ${label}이(가) 바뀌어야 합니다.`)
     .toBeVisible({ timeout: 10_000 });
 }
+
+/** 원본 이름이 들어가지 않는 복제본 설명. */
+const CLONE_DESCRIPTION = 'INT-CON-024 복제 인스턴스';
 
 async function addCloneSegment(page: Page, networkName: string): Promise<void> {
   await openInstanceNetworkPicker(page);
@@ -137,14 +150,235 @@ async function selectCloneSecurityGroup(page: Page, securityGroupName: string): 
     .toBeVisible({ timeout: 10_000 });
 }
 
-/** 복제 요청. 복제본 이름을 ids.env에 저장하고 돌려준다. */
+/*
+ * 복제 작업용 임시 볼륨 그룹(사용자 확인 2026-11-17).
+ * 요청하면 스토리지 > 볼륨 그룹에 "VG-REPL-{원본 VM ID 앞 8자리}-…"(설명 "{원본 VM ID}-Replicate")가 생기고,
+ * 그 안에 볼륨 그룹 스냅샷 "VGS-REPL-…"이 만들어진다. 복제본이 생기면 스냅샷 → 그룹 순서로 지워진다.
+ * 스냅샷을 먼저 지워야 그룹을 지울 수 있으므로, 그룹이 사라졌는지만 보면 정리 완료로 본다.
+ */
+const REPLICATION_GROUP_APPEAR_TIMEOUT_MS = 3 * 60_000;
+/** 복제본 ACTIVE 뒤 정리 확인 전 유예 시간, 그 뒤 최대 대기 시간. */
+const REPLICATION_GROUP_CLEANUP_GRACE_MS = 60_000;
+const REPLICATION_GROUP_CLEANUP_TIMEOUT_MS = 10 * 60_000;
+const REPLICATION_GROUP_CLEANUP_POLL_INTERVAL_MS = 20_000;
+const REPLICATION_GROUP_POLL_INTERVAL_MS = 10_000;
+
+/** 원본 VM 상세 주소(/contrabass/compute/instance/{ID})에서 VM ID를 읽는다. 끝나면 목록 화면에 있지 않을 수 있다. */
+async function readSourceInstanceId(page: Page, sourceName: string): Promise<string> {
+  await findInstanceRow(page, sourceName);
+  // 검색 결과에 이름이 비슷한 다른 행이 섞여도, 이름 칸이 정확히 같은 행만 고른다.
+  const row = page.locator('tbody tr')
+    .filter({ has: page.getByText(sourceName, { exact: true }) })
+    .first();
+  await expect(row, `원본 인스턴스 ${sourceName} 행`).toBeVisible({ timeout: 15_000 });
+  await row.getByText(sourceName, { exact: true }).first().click();
+  await page.waitForURL(/\/contrabass\/compute\/instance\/[0-9a-f-]{36}/i, { timeout: 30_000 });
+  const id = new URL(page.url()).pathname.match(/\/instance\/([0-9a-f-]{36})/i)?.[1];
+  if (!id) throw new Error(`원본 인스턴스 ${sourceName}의 ID를 상세 주소에서 읽지 못했습니다: ${page.url()}`);
+  return id.toLowerCase();
+}
+
+function replicationGroupPrefix(sourceId: string): string {
+  return `VG-REPL-${sourceId.slice(0, 8)}`;
+}
+
+/** 볼륨 그룹 목록에서 이 원본 VM의 복제용 그룹 행(이름 앞부분 + 설명의 VM ID). 없으면 undefined. */
+async function readReplicationGroupRow(page: Page, sourceId: string, searched: boolean): Promise<Locator | undefined> {
+  if (!searched || !new URL(page.url()).pathname.endsWith(CONTRABASS_MENU.volumeGroup.pathPrefix)) {
+    await openContrabassMenuList(page, CONTRABASS_MENU.volumeGroup);
+    await applySearch(page, replicationGroupPrefix(sourceId));
+  } else {
+    await clickListRefresh(page).catch(() => false);
+    // 새로고침으로 검색 조건이 풀렸을 때만 다시 검색된다.
+    await applySearch(page, replicationGroupPrefix(sourceId));
+  }
+  const row = page.locator('tbody tr')
+    .filter({ hasText: replicationGroupPrefix(sourceId) })
+    .filter({ hasText: `${sourceId}-Replicate` })
+    .first();
+  return await row.waitFor({ state: 'visible', timeout: 5_000 }).then(() => row, () => undefined);
+}
+
+/** 복제 요청 직후: 복제용 볼륨 그룹이 생겼는지 확인(복제 작업 시작 증거). */
+async function expectReplicationGroupCreated(page: Page, testInfo: TestInfo, sourceId: string): Promise<void> {
+  const deadline = Date.now() + REPLICATION_GROUP_APPEAR_TIMEOUT_MS;
+  for (let attempt = 0; ; attempt += 1) {
+    const row = await readReplicationGroupRow(page, sourceId, attempt > 0);
+    if (row) {
+      const text = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      detail({ volumeGroup: text.split(' ')[0], sourceId });
+      console.log(`[INT-CON-024] 복제용 볼륨 그룹: ${text.slice(0, 160)}`);
+      await captureStep(page, testInfo, 'INT-CON-024-replication-group');
+      return;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `복제 요청 후 ${REPLICATION_GROUP_APPEAR_TIMEOUT_MS / 60_000}분 안에 볼륨 그룹 ${replicationGroupPrefix(sourceId)}-…(설명 ${sourceId}-Replicate)이 생기지 않았습니다.\n`
+        + '[복제 단계 점검] 안 된 항목\n - 1단계 볼륨 그룹 생성: 안 됨 (이후 단계 진행 안 됨)',
+      );
+    }
+    await page.waitForTimeout(REPLICATION_GROUP_POLL_INTERVAL_MS);
+  }
+}
+
+/**
+ * 볼륨 그룹 목록을 페이지 새로고침으로 다시 불러와 검색한 뒤 복제용 그룹 행을 본다.
+ * 목록 위 새로고침 버튼만으로는 삭제된 그룹이 계속 보이는 경우가 있었다(2026-11-17, 실제로는 삭제됨).
+ */
+async function readReplicationGroupRowFresh(page: Page, sourceId: string): Promise<Locator | undefined> {
+  if (new URL(page.url()).pathname.endsWith(CONTRABASS_MENU.volumeGroup.pathPrefix)) {
+    await page.reload();
+    await waitForContrabassListReady(page).catch(() => undefined);
+  }
+  return readReplicationGroupRow(page, sourceId, false);
+}
+
+/** 복제본 생성 뒤: 복제용 볼륨 그룹이 지워졌는지 확인(그룹 스냅샷 → 그룹 순서로 정리됨). */
+async function expectReplicationGroupCleaned(page: Page, testInfo: TestInfo, sourceId: string): Promise<void> {
+  // 정리는 복제본이 ACTIVE가 된 뒤 조금 지나서 시작되므로 바로 보지 않고 유예 시간을 둔다.
+  await page.waitForTimeout(REPLICATION_GROUP_CLEANUP_GRACE_MS);
+  const deadline = Date.now() + REPLICATION_GROUP_CLEANUP_TIMEOUT_MS;
+  let lastText = '';
+  for (;;) {
+    const row = await readReplicationGroupRowFresh(page, sourceId);
+    if (!row) {
+      detail({ volumeGroup: `${replicationGroupPrefix(sourceId)}-…`, result: '정리됨(목록에 없음)' });
+      await captureStep(page, testInfo, 'INT-CON-024-replication-cleaned');
+      return;
+    }
+    const text = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    if (text !== lastText) console.log(`[INT-CON-024] 복제용 볼륨 그룹 정리 대기: ${text.slice(0, 160)}`);
+    lastText = text;
+    if (Date.now() >= deadline) {
+      // 그룹 상세의 볼륨 그룹 스냅샷 탭까지 보고 무엇이 남았는지 함께 남긴다.
+      const summary = await describeReplicationFailure(page, testInfo, sourceId, 'cleanup');
+      console.log(`[INT-CON-024]\n${summary}`);
+      detail({ replicationCheck: summary.split('\n').slice(1).join(' / ') || summary });
+      throw new Error(
+        `복제본 생성 후 ${(REPLICATION_GROUP_CLEANUP_GRACE_MS + REPLICATION_GROUP_CLEANUP_TIMEOUT_MS) / 60_000}분 안에 복제 임시 자원이 정리되지 않았습니다.\n${summary}`,
+      );
+    }
+    await page.waitForTimeout(REPLICATION_GROUP_CLEANUP_POLL_INTERVAL_MS);
+  }
+}
+
+type ReplicationResource = { name: string; status: string };
+type ReplicationState = { group?: ReplicationResource; snapshots: ReplicationResource[] };
+
+const RESOURCE_STATUS = /\b(AVAILABLE|CREATING|DELETING|ERROR[_A-Z]*|IN-USE|UPDATING)\b/i;
+
+function readResource(text: string, pattern: RegExp): ReplicationResource {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return {
+    name: clean.match(pattern)?.[0] ?? clean.slice(0, 40),
+    status: clean.match(RESOURCE_STATUS)?.[0]?.toUpperCase() ?? '상태 미확인',
+  };
+}
+
+/** 복제용 볼륨 그룹과 그 상세의 "볼륨 그룹 스냅샷" 탭을 읽는다(캡처 포함). */
+async function readReplicationState(page: Page, testInfo: TestInfo, sourceId: string): Promise<ReplicationState> {
+  const row = await readReplicationGroupRow(page, sourceId, false);
+  if (!row) return { snapshots: [] };
+  const group = readResource(await row.innerText().catch(() => ''), /VG-REPL-[\w-]+/);
+  await captureStep(page, testInfo, 'INT-CON-024-leftover-volume-group');
+
+  await row.getByText(group.name, { exact: true }).first().click();
+  const snapshotTab = page.getByRole('tab', { name: '볼륨 그룹 스냅샷', exact: true }).first();
+  await expect(snapshotTab).toBeVisible({ timeout: 20_000 });
+  await snapshotTab.click();
+  await waitForContrabassListReady(page).catch(() => undefined);
+  const snapshots = (await page.locator('tbody tr').filter({ hasText: 'VGS-REPL-' }).allInnerTexts())
+    .map(text => readResource(text, /VGS-REPL-[\w-]+/));
+  await captureStep(page, testInfo, 'INT-CON-024-leftover-group-snapshot');
+  return { group, snapshots };
+}
+
+/**
+ * 복제 순서도 기준으로 "안 된 항목"만 정리한다(포탈에서 보이는 1·3·7단계와 정리 단계).
+ * failedAt: 'clone' = 복제본이 ACTIVE가 안 됨, 'cleanup' = 복제본은 됐는데 임시 자원이 안 지워짐.
+ * 조사 자체가 실패해도 예외는 내지 않고 그 사실을 적는다.
+ */
+async function describeReplicationFailure(
+  page: Page,
+  testInfo: TestInfo,
+  sourceId: string,
+  failedAt: 'clone' | 'cleanup',
+): Promise<string> {
+  let state: ReplicationState;
+  try {
+    state = await readReplicationState(page, testInfo, sourceId);
+  } catch (error) {
+    return `[복제 단계 점검] 임시 자원 조사 실패: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`;
+  }
+  return formatReplicationFailure(state, sourceId, failedAt);
+}
+
+/** 조사 결과를 "안 된 항목" 목록 문장으로 만든다(화면 조작 없음). */
+export function formatReplicationFailure(
+  state: ReplicationState,
+  sourceId: string,
+  failedAt: 'clone' | 'cleanup',
+): string {
+  const { group, snapshots } = state;
+  const snapshot = snapshots[0];
+  const lines: string[] = [];
+
+  if (failedAt === 'clone') {
+    if (!group) {
+      lines.push(`1단계 볼륨 그룹 생성: 안 됨 (${replicationGroupPrefix(sourceId)}-… 없음)`);
+      lines.push('3단계 볼륨 그룹 스냅샷 생성: 안 됨');
+    } else if (!snapshot) {
+      lines.push(`3단계 볼륨 그룹 스냅샷 생성: 안 됨 (볼륨 그룹 ${group.name} ${group.status}, 스냅샷 없음)`);
+    } else if (snapshot.status !== 'AVAILABLE') {
+      lines.push(`3단계 볼륨 그룹 스냅샷 생성: 완료 안 됨 (${snapshot.name} ${snapshot.status})`);
+    }
+    if (snapshot?.status === 'AVAILABLE') {
+      lines.push('4~6단계 볼륨 스냅샷·볼륨 생성·타입 변경: 확인 필요 (그룹 스냅샷까지는 완료)');
+    }
+    lines.push('7단계 복제본 인스턴스 생성: 안 됨 (위 오류 참고)');
+    if (group) {
+      const leftover = [`볼륨 그룹 ${group.name} ${group.status}`, ...snapshots.map(item => `볼륨 그룹 스냅샷 ${item.name} ${item.status}`)];
+      lines.push(`정리: 안 됨 (남은 임시 자원: ${leftover.join(', ')})`);
+    }
+  } else {
+    const leftover = [
+      ...(group ? [`볼륨 그룹 ${group.name} ${group.status}`] : []),
+      ...snapshots.map(item => `볼륨 그룹 스냅샷 ${item.name} ${item.status}`),
+    ];
+    lines.push(`정리: 안 됨 (남은 임시 자원: ${leftover.join(', ') || '없음'})`);
+  }
+  return ['[복제 단계 점검] 안 된 항목', ...lines.map(line => ` - ${line}`)].join('\n');
+}
+
+/** 복제본 확인이 실패하면 남은 임시 자원을 조사해 오류 메시지에 붙인다. */
+async function withLeftoverReport<T>(page: Page, testInfo: TestInfo, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    let summary = '';
+    try {
+      const sourceId = await readSourceInstanceId(page, requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME));
+      summary = await describeReplicationFailure(page, testInfo, sourceId, 'clone');
+    } catch (reportError) {
+      summary = `[복제 단계 점검] 임시 자원 조사 실패: ${reportError instanceof Error ? reportError.message.split('\n')[0] : String(reportError)}`;
+    }
+    console.log(`[INT-CON-024]\n${summary}`);
+    detail({ replicationCheck: summary.split('\n').slice(1).join(' / ') || summary });
+    throw new Error(`${message}\n${summary}`, { cause: error });
+  }
+}
+
+/** 복제 요청. 복제본 이름을 ids.env에 저장하고 돌려준다. 복제용 볼륨 그룹 생성 확인까지 4단계. */
 export async function requestInstanceClone(page: Page, testInfo: TestInfo, total: number): Promise<string> {
   const sourceName = requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
   const networkName = requireIdsEnv(IDS_KEYS.DHCP_NETWORK_NAME);
   const securityGroupName = requireIdsEnv(IDS_KEYS.SG_NAME);
+  let sourceId = '';
 
   await step(1, total, '복제 화면 열기', async () => {
-    detail({ source: sourceName, project: TEST_ENV.projectName });
+    sourceId = await readSourceInstanceId(page, sourceName);
+    detail({ source: sourceName, sourceId, project: TEST_ENV.projectName });
     const row = await findInstanceRow(page, sourceName);
     await expect(row).toContainText(/ACTIVE|활성/i);
     await openRowAction(page, row, /^복제$/);
@@ -155,12 +389,14 @@ export async function requestInstanceClone(page: Page, testInfo: TestInfo, total
   const cloneName = await step(2, total, '복제 설정 입력', async () => {
     const name = generateResourceName('vm-clone');
     await renameClone(page, name);
+    await editCloneField(page, '설명', CLONE_DESCRIPTION);
     await addCloneSegment(page, networkName);
     await selectCloneSecurityGroup(page, securityGroupName);
     const consistent = wantsConsistentSnapshot();
     await setConsistentSnapshot(page, consistent);
     detail({
       name,
+      description: CLONE_DESCRIPTION,
       network: networkName,
       securityGroup: securityGroupName,
       consistentSnapshot: consistent ? 'ON' : 'OFF',
@@ -178,6 +414,10 @@ export async function requestInstanceClone(page: Page, testInfo: TestInfo, total
     await expect(clonePageHeading(page), '복제 요청 후 인스턴스 복제 화면을 벗어나야 합니다.').toBeHidden({ timeout: 60_000 });
     saveIdsEnv(IDS_KEYS.CLONE_INSTANCE_NAME, cloneName);
     detail({ requested: cloneName });
+  });
+
+  await step(4, total, '복제 작업 시작 확인(볼륨 그룹)', async () => {
+    await expectReplicationGroupCreated(page, testInfo, sourceId);
   });
 
   return cloneName;
@@ -244,17 +484,21 @@ async function waitForCloneActive(
 
 /** 개별 실행: 요청 후 그 자리에서 복제본 ACTIVE까지 확인. */
 export async function verifyInstanceCloneNow(page: Page, testInfo: TestInfo): Promise<void> {
-  const cloneName = await requestInstanceClone(page, testInfo, 4);
-  await step(4, 4, '복제본 생성 확인', async () => {
-    await waitForCloneActive(page, cloneName, CLONE_WAIT_TIMEOUT_MS, false);
+  const cloneName = await requestInstanceClone(page, testInfo, 6);
+  await step(5, 6, '복제본 생성 확인', async () => {
+    await withLeftoverReport(page, testInfo, () => waitForCloneActive(page, cloneName, CLONE_WAIT_TIMEOUT_MS, false));
     detail({ clone: cloneName, result: 'ACTIVE' });
     await captureStep(page, testInfo, 'INT-CON-024-clone-active');
   });
+  await step(6, 6, '복제 임시 자원 정리 확인', async () => {
+    const sourceId = await readSourceInstanceId(page, requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME));
+    await expectReplicationGroupCleaned(page, testInfo, sourceId);
+  });
 }
 
-/** Nova 마지막 확인: 목록에 복제본이 없으면 실패, 있으면 ACTIVE 확인. */
+/** Nova 마지막 확인: 목록에 복제본이 없으면 실패, 있으면 ACTIVE 확인 → 복제용 볼륨 그룹 정리 확인. */
 export async function verifyRequestedInstanceClone(page: Page, testInfo: TestInfo): Promise<void> {
-  await step(1, 1, '복제본 생성 확인', async () => {
+  await step(1, 2, '복제본 생성 확인', async () => {
     const cloneName = getIdsEnv(IDS_KEYS.CLONE_INSTANCE_NAME);
     if (!cloneName) {
       throw new Error('복제 요청 기록이 없습니다. 앞선 INT-CON-024 복제 요청이 실패했는지 확인하세요.');
@@ -266,8 +510,12 @@ export async function verifyRequestedInstanceClone(page: Page, testInfo: TestInf
         `이번 실행의 복제 요청 기록이 없습니다(기록: ${cloneName}, 기대: ${expected}). 앞선 INT-CON-024 복제 요청을 확인하세요.`,
       );
     }
-    await waitForCloneActive(page, cloneName, CLONE_FINAL_WAIT_TIMEOUT_MS, true);
+    await withLeftoverReport(page, testInfo, () => waitForCloneActive(page, cloneName, CLONE_FINAL_WAIT_TIMEOUT_MS, true));
     detail({ clone: cloneName, result: 'ACTIVE' });
     await captureStep(page, testInfo, 'INT-CON-024-clone-active');
+  });
+  await step(2, 2, '복제 임시 자원 정리 확인', async () => {
+    const sourceId = await readSourceInstanceId(page, requireIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME));
+    await expectReplicationGroupCleaned(page, testInfo, sourceId);
   });
 }

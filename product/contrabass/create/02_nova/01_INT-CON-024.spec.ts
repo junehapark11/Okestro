@@ -11,10 +11,10 @@ const TC_TITLE = 'INT-CON-024 | 인스턴스 복제 및 복제본 생성 확인'
  */
 test(TC_TITLE, async ({ page }, testInfo) => {
   if (isIndividualCloneRun()) {
-    test.setTimeout(25 * 60_000);
+    test.setTimeout(35 * 60_000);
     await runInstanceCloneTc(page, testInfo, TC_TITLE);
     return;
   }
   test.setTimeout(10 * 60_000);
-  await requestInstanceClone(page, testInfo, 3);
+  await requestInstanceClone(page, testInfo, 4);
 });
