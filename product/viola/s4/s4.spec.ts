@@ -113,7 +113,7 @@ test(
             'stress-ng --cpu 2 --vm 1 --vm-bytes 600M --timeout 180s',
             /dispatching hogs/, { retry: true },
           );
-          console.log('\n  >> stress-ng 2분 대기중...');
+          console.log('\n  >> stress-ng 3분 대기중...');
           await page.waitForTimeout(100_000);
         });
         await step(2, 2, 'HPA scale up 확인', async () => {

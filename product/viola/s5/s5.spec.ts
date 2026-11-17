@@ -303,7 +303,7 @@ test(
             /dispatching hogs/,{ retry: true },
           );
           await captureStep(page, testInfo, '68-pod-overload-initial');
-          console.log('\n  >> stress-ng 2분 대기...');
+          console.log('\n  >> stress-ng 3분 대기...');
           await page.waitForTimeout(120_000); //stress-ng 2분동안 대기
         });
       },
