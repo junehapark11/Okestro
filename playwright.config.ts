@@ -107,6 +107,7 @@ export default defineConfig({
         '**/node_modules/**',
         '**/contrabass/**/*.spec.ts',
         '**/report/**',
+        '**/packaging/**',
       ],
 
       use: {
