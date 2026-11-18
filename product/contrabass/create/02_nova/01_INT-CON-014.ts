@@ -46,7 +46,8 @@ export async function createDhcpNovaInstance(
     await expect(page.locator('.ant-spin-spinning').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 })
       .catch(() => undefined);
     await expect(
-      page.getByRole('row').filter({ hasText: requireIdsEnv(IDS_KEYS.SG_NAME) }).first(),
+      // 보안 그룹 탭은 표가 아니라 펼침 목록이라 row가 아닌 이름 글자로 찾는다(2026-11-18 실행 실패).
+      page.getByText(requireIdsEnv(IDS_KEYS.SG_NAME), { exact: true }).filter({ visible: true }).first(),
       '보안 그룹 탭에 적용된 보안 그룹이 보여야 합니다.',
     ).toBeVisible({ timeout: 30_000 });
     await captureStep(page, testInfo, 'INT-CON-014-success');
