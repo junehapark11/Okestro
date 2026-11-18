@@ -332,7 +332,7 @@ function deleteScreenLabel(
   return screen.item;
 }
 
-/* 화면별 DEL-xx 제목입니다. 실제 TC 집계는 삭제 1건 이상인 화면만 포함합니다. */
+/* 화면별 DEL-xx 제목입니다. 집계는 이 29개 전부이고, 지울 대상이 없는 화면은 BLOCK 입니다. */
 export function getDeleteStepTitles() {
   return deleteScreens.map((screen, index) => (
     `DEL-${String(index + 1).padStart(2, '0')} | ${deleteScreenLabel(screen)}`
@@ -371,7 +371,7 @@ function writeDeleteScreenBlock(
   total: number,
   title: string,
   lines: string[],
-  outcome: 'PASS' | 'FAIL' | 'SKIP',
+  outcome: 'PASS' | 'FAIL' | 'BLOCK',
   durationMs: number,
 ) {
   const separator = title.indexOf('|');
@@ -389,7 +389,7 @@ function writeDeleteScreenBlock(
     : (id || name);
   const mark = outcome === 'PASS'
     ? '✅'
-    : outcome === 'SKIP'
+    : outcome === 'BLOCK'
       ? '⚠️'
       : '❌';
   const body = lines
@@ -489,12 +489,14 @@ function resourceRows(
   });
 }
 
+const TABLE_SETTLE_TIMEOUT = 100_000;
+
 async function waitForTableSettled(page: Page) {
   const spinning = page.locator('.ant-spin-spinning');
 
   if (await spinning.count() > 0) {
     await expect(spinning.first()).toBeHidden({
-      timeout: UI_TIMEOUT,
+      timeout: TABLE_SETTLE_TIMEOUT,
     });
   }
 }
@@ -969,8 +971,8 @@ export async function deleteBqaResources(
       const lines = deleteScreenLines ?? [];
 
       /*
-       * 삭제한 리소스가 1개 이상일 때만 TC로 집계합니다.
-       * 지울 대상이 없는 화면은 로그만 SKIP으로 남기고 COUNT에 넣지 않습니다.
+       * 지운 화면만 runStep으로 PASS를 남깁니다.
+       * 지울 대상이 없는 화면은 BLOCK이고, 집계에서 29개 중 나머지로 셉니다.
        */
       if (deleted > 0) {
         writeDeleteScreenBlock(
@@ -988,7 +990,7 @@ export async function deleteBqaResources(
           total,
           title,
           ['- 삭제할 리소스 없음'],
-          'SKIP',
+          'BLOCK',
           elapsed,
         );
       }

@@ -16,6 +16,7 @@ import {
 import { mergeFailureReportLines } from '../reporting/delete-failure-report';
 import { isContrabassImageUploadSpecFile } from '../reporting/paths';
 import { contrabassCreateSummaryTitle } from './contrabass-run-log';
+import { getDeleteStepTitles } from '../../product/viola/viola-common/delete/delete';
 
 /** common/utils/ui.mjs · log-shared.mts LINE_WIDTH 와 동일 값 유지. */
 const LINE_WIDTH = 110;
@@ -561,8 +562,8 @@ function buildTcRows(
     const viola = isViolaSpec(test.location.file);
 
     /*
-     * 전체 삭제는 삭제 1건 이상인 화면만 runStep으로 남기므로
-     * 고정 화면 목록이 아니라 실행된 DEL 스텝만 TC로 집계합니다.
+     * 전체 삭제는 화면 29개를 모두 TC로 셉니다.
+     * 지운 화면은 PASS, 실패한 화면은 FAIL, 지울 대상이 없는 화면은 BLOCK 입니다.
      */
     if (isViolaDeleteSpec(test.location.file)) {
       rows.push(
@@ -694,20 +695,17 @@ function buildDeleteTcRows(
   const testDurationMs = result?.duration ?? 0;
   const executed = executedRunSteps(result);
   const softReasons = softFailureReasons(result);
-  const tcIds = [...new Set([
-    ...executed.keys(),
-    ...softReasons.keys(),
-  ])].sort((left, right) => left.localeCompare(right, undefined, {
-    numeric: true,
-  }));
 
-  return tcIds.map((tcId) => {
-    const step = executed.get(tcId);
+  return getDeleteStepTitles().map((title) => {
     const {
+      tcId,
       tcName,
-    } = parseStepTitle(step?.title ?? tcId);
+    } = parseStepTitle(title);
+    const id = normalizeTcId(tcId);
+    const step = executed.get(id);
+    const reason = softReasons.get(id);
 
-    if (!step || step.error || softReasons.has(tcId)) {
+    if (step?.error || reason) {
       return {
         testTitle,
         testDurationMs,
@@ -715,8 +713,19 @@ function buildDeleteTcRows(
         tcName,
         outcome: 'fail' as const,
         durationMs: step?.duration ?? 0,
-        reason: softReasons.get(tcId)
+        reason: reason
           ?? reasonFromError(tcId, step?.error?.message ?? ''),
+      };
+    }
+
+    if (!step) {
+      return {
+        testTitle,
+        testDurationMs,
+        tcId,
+        tcName,
+        outcome: 'pending' as const,
+        durationMs: 0,
       };
     }
 
