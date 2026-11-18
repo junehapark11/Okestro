@@ -626,7 +626,7 @@ pipeline_prompt_select_tc_report_folder() {
 	_pl_tc_report_filter_by_scenario "$scen_filter" dirs
 
 	_pipeline_ui_section "TC 리포트 동기화 설정"
-	echo "   ℹ️ Post 검증 결과를 동기화할 TC 리포트를 선택하세요."
+	echo "   ℹ️ K8S 클러스터 내 검증 결과를 동기화할 TC 리포트를 선택하세요."
 	echo ""
 
 	for ((i = 0; i < ${#dirs[@]}; i++)); do

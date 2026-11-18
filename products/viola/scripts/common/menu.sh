@@ -260,7 +260,7 @@ show_menu() {
 	echo ""
 	show_test_scenarios
 	echo "🚀 일괄 실행"
-	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → Post → Delete"
+	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → K8S 클러스터 내 검증 → Delete"
 	echo ""
 	show_admin_tools
 	echo "🔙 이동"
@@ -288,7 +288,7 @@ show_test_scenarios() {
 		_vl_menu_print_scenario_item "$n"
 	done
 	echo ""
-	echo -e "  ${CYAN}[p]${NC}  Post 검증 - 시나리오 Create 후 실행"
+	echo -e "  ${CYAN}[p]${NC}  K8S 클러스터 내 검증 - 시나리오 Create 후 실행"
 	echo -e "  ${CYAN}[a]${NC}  $(vl_menu_scenario_title abn)"
 	echo ""
 	vl_menu_print_manual_scenarios_notice
@@ -321,7 +321,7 @@ select_scenario_action() {
 		echo "▶  실행할 작업을 선택하세요."
 		ui_divider thin
 		echo ""
-		echo -e "  ${CYAN}[1]${NC} 리소스 생성 + Post 검증"
+		echo -e "  ${CYAN}[1]${NC} 리소스 생성 + K8S 클러스터 내 검증"
 		echo -e "  ${CYAN}[2]${NC} 리소스 삭제"
 		echo ""
 		echo -e "  ${CYAN}[0]${NC} 뒤로가기"
@@ -343,7 +343,7 @@ select_scenario_action() {
 	done
 }
 
-# Create 직후 Post 검증 (post 지원 시나리오만)
+# Create 직후 K8S 클러스터 내 검증 (post 지원 시나리오만)
 _vl_run_scenario_post_after_create() {
 	local scenario_number="$1"
 	local root="${PROJECT_ROOT:-$__MENU_ROOT}" _tc_leaf _post_rc=0 _ssh_rc=0
@@ -352,14 +352,14 @@ _vl_run_scenario_post_after_create() {
 	viola_batch_has_post "$scenario_number" || return 0
 
 	echo ""
-	echo -e "${CYAN}━━ 시나리오 #${scenario_number} — Post 검증 ━━${NC}"
+	echo -e "${CYAN}━━ 시나리오 #${scenario_number} — K8S 클러스터 내 검증 ━━${NC}"
 	echo ""
 
 	viola_batch_ensure_pipeline || return 1
 	_ssh_rc=0
 	while true; do
 		_ssh_rc=0
-		pipeline_prompt_biz_ssh_settings "$root" "" "" "Post 검증 건너뛰기" "skip" || _ssh_rc=$?
+		pipeline_prompt_biz_ssh_settings "$root" "" "" "K8S 클러스터 내 검증 건너뛰기" "skip" || _ssh_rc=$?
 		[[ "$_ssh_rc" -eq 3 ]] && break
 		[[ "$_ssh_rc" -eq 2 ]] && break
 		[[ "$_ssh_rc" -eq 0 ]] && break
@@ -367,15 +367,15 @@ _vl_run_scenario_post_after_create() {
 		_pipeline_pause 2>/dev/null || read -rp "계속하려면 Enter... " _
 	done
 	if [[ "$_ssh_rc" -eq 3 ]]; then
-		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다.${NC}"
+		echo -e "${YELLOW}⚠️ K8S 클러스터 내 검증을 건너뜁니다.${NC}"
 		return 0
 	fi
 	if [[ "$_ssh_rc" -eq 2 ]]; then
-		echo -e "${YELLOW}⚠️ Post 검증을 취소합니다.${NC}"
+		echo -e "${YELLOW}⚠️ K8S 클러스터 내 검증을 취소합니다.${NC}"
 		return 2
 	fi
 	if [[ "$_ssh_rc" -ne 0 ]]; then
-		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다 — SSH 연결 실패.${NC}"
+		echo -e "${YELLOW}⚠️ K8S 클러스터 내 검증을 건너뜁니다 — SSH 연결 실패.${NC}"
 		return 0
 	fi
 
@@ -384,7 +384,7 @@ _vl_run_scenario_post_after_create() {
 	[[ -n "${VIOLA_TC_REPORT_ENVIRONMENT:-}" ]] && export TC_REPORT_ENVIRONMENT="$VIOLA_TC_REPORT_ENVIRONMENT"
 
 	if ! viola_batch_select_tc_leaf_for_post "$scenario_number" _tc_leaf; then
-		echo -e "${YELLOW}⚠️ Post 검증을 건너뜁니다 — create TC run 폴더를 찾을 수 없습니다.${NC}"
+		echo -e "${YELLOW}⚠️ K8S 클러스터 내 검증을 건너뜁니다 — create TC run 폴더를 찾을 수 없습니다.${NC}"
 		return 0
 	fi
 
@@ -510,7 +510,7 @@ menu_loop() {
 			i) _vl_menu_invoke_wizard run_repo_wizard \
 				"Docker/Helm Push를 로드할 수 없습니다. scripts/common/pipeline/repo/repo.sh 를 확인하세요." ;;
 			p) _vl_menu_invoke_wizard run_post_wizard \
-				"Post 검증을 로드할 수 없습니다. scripts/common/pipeline/post/post.sh 를 확인하세요." ;;
+				"K8S 클러스터 내 검증을 로드할 수 없습니다. scripts/common/pipeline/post/post.sh 를 확인하세요." ;;
 			0)
 				echo -e "${GREEN}🔙 제품 선택 메뉴로 돌아갑니다.${NC}"
 				export SUPPRESS_CLEANUP_MESSAGE=1

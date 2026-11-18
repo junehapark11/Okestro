@@ -131,7 +131,7 @@ if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/repo/repo.sh" ]]; then
     source "$SCRIPT_DIR/scripts/common/pipeline/repo/repo.sh"
 fi
 
-## 시나리오 실행 후 Post 검증 (메뉴 [p] run_post_wizard)
+## 시나리오 실행 후 K8S 클러스터 내 검증 (메뉴 [p] run_post_wizard)
 if [[ -f "$SCRIPT_DIR/scripts/common/pipeline/post/post.sh" ]]; then
     # shellcheck disable=SC1091
     source "$SCRIPT_DIR/scripts/common/pipeline/post/post.sh"

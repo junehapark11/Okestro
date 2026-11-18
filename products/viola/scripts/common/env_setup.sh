@@ -243,6 +243,18 @@ _vl_redraw_domain_wizard_screen() {
     _vl_env_print_domain_fields "$total_steps"
 }
 
+# /etc/hosts에 한 줄 추가 (쓰기 권한 없으면 sudo 사용)
+_vl_hosts_append() {
+    local line="$1"
+    if [[ -w /etc/hosts ]]; then
+        echo "$line" >> /etc/hosts
+    elif command -v sudo >/dev/null 2>&1; then
+        echo "$line" | sudo tee -a /etc/hosts >/dev/null
+    else
+        return 1
+    fi
+}
+
 # DOMAIN 변경·검증·hosts 선택 반영
 change_domain() {
     local sdir="$1"
@@ -283,8 +295,9 @@ change_domain() {
         domain_host="${domain_host%%/*}"
         domain_host="${domain_host%%:*}"
         if [[ -z "$domain_host" ]]; then
-            echo -e "   ${YELLOW}⚠️ DOMAIN 호스트명을 파싱하지 못했습니다. (/etc/hosts 추가 건너뜀)${NC}"
+            echo -e "\n   ${YELLOW}⚠️ DOMAIN 호스트명을 파싱하지 못했습니다. (/etc/hosts 추가 건너뜀)${NC}"
         else
+            echo ""
             read -r -p "   ✏️ VIP 또는 Master Node IP 입력 (ex: 10.0.0.10) > " host_ip
             if [[ -z "$host_ip" ]]; then
                 echo -e "   ${YELLOW}⚠️ IP가 비어 있습니다. (/etc/hosts 추가 건너뜀)${NC}"
@@ -296,10 +309,10 @@ change_domain() {
                     if grep -qE "^[[:space:]]*[^#].*[[:space:]]${domain_host}(\\s|$)" /etc/hosts 2>/dev/null; then
                         echo -e "   ${YELLOW}⚠️ /etc/hosts에 ${domain_host}가 다른 IP로 이미 존재합니다. 새 항목을 추가합니다.${NC}"
                     fi
-                    if [[ -w "/etc/hosts" ]]; then
-                        echo "$entry" >> /etc/hosts && echo "✅ /etc/hosts에 추가됨: $entry" || echo -e "   ${RED}❌ /etc/hosts 추가 실패${NC}"
+                    if _vl_hosts_append "$entry"; then
+                        echo "✅ /etc/hosts에 추가됨: $entry"
                     else
-                        echo "$entry" | tee -a /etc/hosts >/dev/null && echo "✅ /etc/hosts에 추가됨: $entry" || echo -e "   ${RED}❌ /etc/hosts 추가 실패 (sudo 권한 필요)${NC}"
+                        echo -e "   ${RED}❌ /etc/hosts 추가 실패 (sudo 권한 필요)${NC}"
                     fi
                     log_execution "/etc/hosts 추가" "$entry 추가"
                 fi

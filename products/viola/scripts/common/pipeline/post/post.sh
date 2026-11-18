@@ -1,5 +1,5 @@
 #!/bin/bash
-# 시나리오 실행 후 Post 검증 위자드 (메뉴 [p]) — Biz post · TC 리포트 동기화
+# 시나리오 실행 후 K8S 클러스터 내 검증 위자드 (메뉴 [p]) — Biz post · TC 리포트 동기화
 
 __POST_THIS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 __PIPELINE_DIR="$(cd "${__POST_THIS}/.." && pwd)"
@@ -168,7 +168,7 @@ pipeline_step_post_script() {
 
 	local post_rc=0
 	_post_begin_logging "$post_script" "$ns"
-	_pipeline_ui_section "Biz-cluster Post 검증"
+	_pipeline_ui_section "Biz-cluster K8S 클러스터 내 검증"
 	echo "   실행: $post_script $ns"
 	if ! pipeline_biz_ssh_bash_tty "$remote_line"; then
 		post_rc=1
@@ -178,7 +178,7 @@ pipeline_step_post_script() {
 	# Biz post 가 CSV 를 갱신하므로 성공/실패와 무관하게 Deploy 로 pull
 	[[ "${TC_REPORT_DISABLE:-0}" != "1" && -n "$tc_leaf" && "$post_rc" -eq 0 ]] \
 		&& echo "TC 리포트 CSV 갱신 완료"
-	[[ "$post_rc" -eq 0 ]] && echo -e "${GREEN}✅ $(_post_done_label "$post_script") Post 검증 완료${NC}"
+	[[ "$post_rc" -eq 0 ]] && echo -e "${GREEN}✅ $(_post_done_label "$post_script") K8S 클러스터 내 검증 완료${NC}"
 	echo ""
 	_post_pull_tc_from_biz "$local_reports" "$tc_leaf" "$remote_reports"
 	_pipeline_ssh_session_end
@@ -191,7 +191,7 @@ _post_print_run_summary() {
 	local post_script="$1" ns="$2" tc_leaf="$3"
 	local tc_env="${TC_REPORT_ENVIRONMENT:-${VIOLA_TC_REPORT_ENVIRONMENT:-내부망}}"
 	echo ""
-	echo -e "   ${CYAN:-}🔹 Post 검증 실행 정보${NC:-}"
+	echo -e "   ${CYAN:-}🔹 K8S 클러스터 내 검증 실행 정보${NC:-}"
 	echo ""
 	printf "   Script       : %s\n" "$post_script"
 	printf "   Namespace    : %s\n" "$ns"
@@ -201,9 +201,9 @@ _post_print_run_summary() {
 }
 
 _post_wizard_draw_common_header() {
-	local _dest="/dev/tty" _crumb="VIOLA ｜ 메인 메뉴 ｜ Post 검증"
+	local _dest="/dev/tty" _crumb="VIOLA ｜ 메인 메뉴 ｜ K8S 클러스터 내 검증"
 	[[ -w /dev/tty ]] || _dest="/dev/stdout"
-	declare -f vl_auth_kind_label &>/dev/null && _crumb="VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴 ｜ Post 검증"
+	declare -f vl_auth_kind_label &>/dev/null && _crumb="VIOLA ｜ 환경: $(vl_auth_kind_label) ｜ 메인 메뉴 ｜ K8S 클러스터 내 검증"
 	{
 		clear
 		declare -f print_header &>/dev/null 2>&1 && print_header
@@ -222,14 +222,14 @@ _post_wizard_draw_screen() {
 	local id
 	_post_wizard_draw_common_header
 	echo "ℹ️ 테스트 가이드"
-	echo -e "   • ${YELLOW}Post 검증은 메인 메뉴에서 해당 API 시나리오를 수행한 후 실행해야 합니다.${NC}"
-	echo -e "   • ${YELLOW}목록에 없는 시나리오는 Post 검증을 지원하지 않습니다.${NC}"
+	echo -e "   • ${YELLOW}K8S 클러스터 내 검증은 메인 메뉴에서 해당 API 시나리오를 수행한 후 실행해야 합니다.${NC}"
+	echo -e "   • ${YELLOW}목록에 없는 시나리오는 K8S 클러스터 내 검증을 지원하지 않습니다.${NC}"
 	echo ""
 	ui_divider thin
 	echo "▶  실행할 작업을 선택하세요."
 	ui_divider thin
 	echo ""
-	echo "📋 Post 검증 실행"
+	echo "📋 K8S 클러스터 내 검증 실행"
 	for id in 1 2 3 4 5 6 9 11; do
 		_post_menu_item "$id" "$(_post_scenario_meta "$id" label)"
 	done

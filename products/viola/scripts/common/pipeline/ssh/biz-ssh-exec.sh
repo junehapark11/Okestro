@@ -161,7 +161,7 @@ pipeline_biz_scp_deploy_ids_env() {
 	local line key val leaf stamp rewritten=0
 
 	if ! ids_file="$(pipeline_biz_resolve_deploy_ids_file "$root")"; then
-		echo -e "   ${YELLOW:-}⚠️ Deploy 측 리소스 ID 파일 없음 — Post 검증은 kubectl 탐색으로 진행합니다.${NC:-}" >&2
+		echo -e "   ${YELLOW:-}⚠️ Deploy 측 리소스 ID 파일 없음 — K8S 클러스터 내 검증은 kubectl 탐색으로 진행합니다.${NC:-}" >&2
 		return 0
 	fi
 	ids_base="$(basename "$ids_file")"

@@ -207,7 +207,7 @@ biz_common_post_has_create_run() {
   ' "$ids_file"
 }
 
-# Post 검증 공통 key-value 출력
+# K8S 클러스터 내 검증 공통 key-value 출력
 # $3=omit 이면 빈 값/null 줄을 생략하고, 그 외에는 "-" 로 표시
 biz_common_post_kv() {
   local label="$1" value="${2:-}" empty_policy="${3:-dash}"
@@ -234,7 +234,7 @@ biz_common_post_record_tc() {
     && record_failure "$step_label" "-" "$fail_msg"
 }
 
-# Post 검증 결과 출력 후 종료
+# K8S 클러스터 내 검증 결과 출력 후 종료
 biz_common_post_exit() {
   local scenario_name="$1" rc="${2:-0}" duration
   duration=$(end_scenario_timer "$scenario_name")
@@ -244,7 +244,7 @@ biz_common_post_exit() {
   exit "$rc"
 }
 
-# 공통 환경 비정상으로 Post 검증을 진행할 수 없을 때 중단 (TC FAIL 아님)
+# 공통 환경 비정상으로 K8S 클러스터 내 검증을 진행할 수 없을 때 중단 (TC FAIL 아님)
 # $3 이 있으면 원인/조치 아래에 ❌ 라벨을 추가로 출력
 biz_common_post_abort() {
   local cause="$1" action="$2" fail_label="${3:-}"

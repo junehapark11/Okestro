@@ -24,7 +24,7 @@ run_all_scenarios_create() {
 	ui_divider thick 2>/dev/null || true
 	echo "▶ 일괄 생성: $(viola_batch_scope_order_label)"
 	echo "   범위: ${VIOLA_BATCH_SCOPE_LABEL:-}"
-	echo "   (각 시나리오: create → post → delete)"
+	echo "   (각 시나리오: Create → K8S 클러스터 내 검증 → Delete)"
 	ui_divider thick 2>/dev/null || true
 	echo ""
 
