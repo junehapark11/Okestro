@@ -42,6 +42,13 @@ export async function createDhcpNovaInstance(
     await expect(page.getByText(
       /(?:인스턴스 생성 시,\s*)?인스턴스에 설정한 보안\s*그룹보다 포트에 지정한 보안\s*그룹이 우선으로 적용됩니다/,
     ).first()).toBeVisible();
+    // 보안 그룹 표가 로딩 중인 채로 찍히던 문제(2026-11-18 결과서 점검): 로딩 표시가 사라지고 적용된 보안 그룹 행이 보일 때 찍는다.
+    await expect(page.locator('.ant-spin-spinning').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 })
+      .catch(() => undefined);
+    await expect(
+      page.getByRole('row').filter({ hasText: requireIdsEnv(IDS_KEYS.SG_NAME) }).first(),
+      '보안 그룹 탭에 적용된 보안 그룹이 보여야 합니다.',
+    ).toBeVisible({ timeout: 30_000 });
     await captureStep(page, testInfo, 'INT-CON-014-success');
   });
 }

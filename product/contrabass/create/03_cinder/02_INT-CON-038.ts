@@ -110,6 +110,9 @@ export async function createMultiAttachResources(
       'cat /mnt/mydata/mat.txt',
     ], 'INT-CON-038-02-read');
     detail({ instance: instanceB, volume: volumeName });
+    // 마지막 증적은 볼륨 목록에서 볼륨 하나가 두 인스턴스에 연결(IN_USE)된 행으로 남긴다(인스턴스 목록만 찍히던 문제, 2026-11-17).
+    await page.bringToFront();
+    await cinder.expectVolumeAttachedToInstances(volumeName, instanceNames);
     await captureStep(page, testInfo, 'INT-CON-038-success');
   });
 }

@@ -98,6 +98,7 @@ TC별 xlsx·스크린샷·영상은 `report/contrabass/{create|delete}/03_cinder
 - `create/08_management/11_INT-CON-047.ts` `hostAvailabilityZone`: 관리 > 호스트 > 컴퓨트 표에서 출발 호스트의 가용성 존을 읽어 호스트 지정 생성에 넘깁니다(환경마다 nova·internal 등 존 이름이 달라 고정값 미사용).
 - `create/02_nova/01_INT-CON-024.ts`: DHCP VM 행 작업 "복제" → 고정 IP 추가(DHCP 세그먼트)·보안 그룹(사전조건 SG) → 복제. 개별 실행은 `verifyInstanceCloneNow`로 바로 ACTIVE까지 확인, 전체·Nova 전체는 `requestInstanceClone`(요청만) 후 Nova 마지막 `16_INT-CON-024.spec.ts` `verifyRequestedInstanceClone`에서 목록 확인(없으면 FAIL). 복제본은 이름 설정 창에서 `{prefix}vm-clone-{시각}`으로 바꿔 만들고(기본값 `{원본}_copy`는 원본 이름을 포함해 다른 TC가 행을 잘못 잡음) `CLONE_INSTANCE_NAME`에 저장, Nova 삭제가 VM만 지움.
 - `launcher/clone-config.mjs`: 시나리오 선택 > 02_nova > 「복제 관련 설정」에서 024 일관성 보장 스냅샷 허용(`CLONE_CONSISTENT_SNAPSHOT`, 기본 ON)을 고름(이번 실행에만 / .env 저장). 미설정이면 ON으로 실행하고 생성을 막지 않음(`launcher/index.mjs` MODULE_OPTIONAL_SETTINGS).
+- `create/03_cinder/05_INT-CON-041.ts`: 전체·개별 실행 모두 4단계(VM·QoS 볼륨 연결 → 웹콘솔 fio)까지 진행하고, 3단계 끝에 `captureQosSpecsSetting`으로 볼륨 타입 > QoS Specs 탭 설정 화면(행에 IOPS가 없으면 QoS Specs 관리 창)을 캡처.
 - `create/02_nova/09_INT-CON-027.ts` `createPlacementGroupInstanceSafely`: 배치 그룹 VM 생성 중 세션 만료로 생성 화면이 사라져 실패해도, 인스턴스가 목록에 이미 있으면 생성된 것으로 보고 계속 진행합니다.
 - `support/cinder.ts` `configureQosMetadata`: QoS Specs 관리 창이 입력 중 사라지면 다시 열어 최대 3번 입력하고 로그를 남깁니다. 확인 후 저장 요청(`volume-type-qos-meta`) 응답까지 기다린 뒤 목록을 엽니다(INT-CON-041).
 - `support/api-response.mts` `listComputeHosts`·`listServersOnHost`·`listHostGroups`·`listMasakariSegments`: 런처 선택지용 호스트·인스턴스·호스트 그룹·HA 설정 목록 API 조회.

@@ -51,8 +51,8 @@ export async function createMultipleAttachedVolumes(
     detail({ name, flavor: data.flavorName, network: data.networkName });
     return name;
   });
+  const volumes: { name: string; sizeGiB: string }[] = [];
   await step(2, 3, '데이터 볼륨 생성 및 연결', async () => {
-    const volumes: { name: string; sizeGiB: string }[] = [];
     for (const [key, resourceType] of [
       [IDS_KEYS.CINDER_DATA_VOLUME_1_NAME, 'vol-data1'],
       [IDS_KEYS.CINDER_DATA_VOLUME_2_NAME, 'vol-data2'],
@@ -74,6 +74,9 @@ export async function createMultipleAttachedVolumes(
   });
   await step(3, 3, '웹콘솔 디스크 확인', async () => {
     await captureAttachedVolumesOnConsole(page, context, testInfo, instanceName);
+    // 마지막 증적은 인스턴스 상세 > 볼륨 탭에 데이터 볼륨 2개가 IN_USE로 붙은 화면으로 남긴다(인스턴스 목록만 찍히던 문제, 2026-11-17).
+    await page.bringToFront();
+    await cinder.expectInstanceAttachedVolumes(instanceName, volumes);
     await captureStep(page, testInfo, 'INT-CON-039-success');
   });
 }
