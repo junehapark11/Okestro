@@ -24,6 +24,8 @@ jobs:
           python3 <<'PY'
           import json
           import os
+          import sys
+          import urllib.error
           import urllib.request
           from datetime import datetime
 
@@ -48,6 +50,41 @@ jobs:
               with urllib.request.urlopen(req, timeout=30) as res:
                   return json.load(res)
 
+          # 메일 제목 접두어: [저장소명][브랜치명]
+          repo_name = repo.split("/")[-1]
+          ref_name = branch
+          for prefix in ("refs/heads/", "refs/tags/"):
+              if ref_name.startswith(prefix):
+                  ref_name = ref_name[len(prefix):]
+                  break
+          subject_prefix = f"[{repo_name}][{ref_name}]"
+
+          def write_mail(subject, lines):
+              with open("mail-body.txt", "w", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+
+              with open(
+                  os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8"
+              ) as f:
+                  f.write(f"subject={subject}\n")
+
+          # Branch/Tag 삭제 Push는 조회할 Commit이 없으므로 별도 메일 생성
+          if event.get("deleted") or event.get("after") == "0" * 40:
+              pusher = (event.get("pusher") or {}).get("name", "")
+              write_mail(
+                  f"{subject_prefix} deleted",
+                  [
+                      f"Repository: {repo}",
+                      f"Branch: {branch}",
+                      f"Home: https://github.com/{repo}",
+                      f"Deleted by: {pusher}",
+                      f"Last commit: {before}",
+                      "",
+                      "This ref was deleted.",
+                  ],
+              )
+              sys.exit(0)
+
           # Push에 포함된 Commit 목록 조회
           if before == "0" * 40:
               commits = event.get("commits", [])
@@ -57,10 +94,18 @@ jobs:
               commits = []
               page = 1
               while True:
-                  data = api(
-                      f"compare/{before}...{after}"
-                      f"?per_page=100&page={page}"
-                  )
+                  try:
+                      data = api(
+                          f"compare/{before}...{after}"
+                          f"?per_page=100&page={page}"
+                      )
+                  except urllib.error.HTTPError:
+                      # force push 등으로 이전 Commit 비교가 불가능한 경우
+                      if not commits:
+                          commits = event.get("commits", [])
+                          if not commits:
+                              commits = [{"id": after}]
+                      break
                   batch = data.get("commits", [])
                   commits.extend(batch)
                   if len(batch) < 100:
@@ -71,7 +116,7 @@ jobs:
           head = api(f"commits/{after}")
           head_title = head["commit"]["message"].splitlines()[0]
           short_sha = after[:6]
-          subject = f"[{repo}] {short_sha}: {head_title}"
+          subject = f"{subject_prefix} {short_sha}: {head_title}"
 
           lines = [
               f"Repository: {repo}",
@@ -144,11 +189,7 @@ jobs:
                   "=" * 70,
               ])
 
-          with open("mail-body.txt", "w", encoding="utf-8") as f:
-              f.write("\n".join(lines) + "\n")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"subject={subject}\n")
+          write_mail(subject, lines)
           PY
 
       - name: Send push notification

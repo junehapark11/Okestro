@@ -2,3 +2,4 @@ packaging/**/*.sh text eol=lf
 packaging/launcher/ui-test text eol=lf
 packaging/launcher/run text eol=lf
 packaging/deps/*.txt text eol=lf
+*.sh text eol=lf
