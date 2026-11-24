@@ -202,5 +202,5 @@ jobs:
           secure: true
           subject: ${{ steps.mail.outputs.subject }}
           to: "bqa@okestro.com"
-          from: ${{ secrets.SMTP_USERNAME }}
+          from: "GitHub Push <${{ secrets.SMTP_USERNAME }}>"
           body: file://mail-body.txt
