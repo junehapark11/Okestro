@@ -4,10 +4,194 @@ name: Push Email Notification
 on:
   push:
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-latest
+
     steps:
+      - name: Build email content
+        id: mail
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          python3 <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+          from datetime import datetime
+
+          repo = os.environ["REPOSITORY"]
+          branch = os.environ["BRANCH"]
+          before = os.environ["BEFORE"]
+          after = os.environ["AFTER"]
+          token = os.environ["GH_TOKEN"]
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+
+          def api(path):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/{path}",
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  return json.load(res)
+
+          # 메일 제목 접두어: [저장소명][브랜치명]
+          repo_name = repo.split("/")[-1]
+          ref_name = branch
+          for prefix in ("refs/heads/", "refs/tags/"):
+              if ref_name.startswith(prefix):
+                  ref_name = ref_name[len(prefix):]
+                  break
+          subject_prefix = f"[{repo_name}][{ref_name}]"
+
+          def write_mail(subject, lines):
+              with open("mail-body.txt", "w", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+
+              with open(
+                  os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8"
+              ) as f:
+                  f.write(f"subject={subject}\n")
+
+          # Branch/Tag 삭제 Push는 조회할 Commit이 없으므로 별도 메일 생성
+          if event.get("deleted") or event.get("after") == "0" * 40:
+              pusher = (event.get("pusher") or {}).get("name", "")
+              write_mail(
+                  f"{subject_prefix} deleted",
+                  [
+                      f"Repository: {repo}",
+                      f"Branch: {branch}",
+                      f"Home: https://github.com/{repo}",
+                      f"Deleted by: {pusher}",
+                      f"Last commit: {before}",
+                      "",
+                      "This ref was deleted.",
+                  ],
+              )
+              sys.exit(0)
+
+          # Push에 포함된 Commit 목록 조회
+          if before == "0" * 40:
+              commits = event.get("commits", [])
+              if not commits:
+                  commits = [{"id": after}]
+          else:
+              commits = []
+              page = 1
+              while True:
+                  try:
+                      data = api(
+                          f"compare/{before}...{after}"
+                          f"?per_page=100&page={page}"
+                      )
+                  except urllib.error.HTTPError:
+                      # force push 등으로 이전 Commit 비교가 불가능한 경우
+                      if not commits:
+                          commits = event.get("commits", [])
+                          if not commits:
+                              commits = [{"id": after}]
+                      break
+                  batch = data.get("commits", [])
+                  commits.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+
+          # 최신 Commit 기준 메일 제목 생성
+          head = api(f"commits/{after}")
+          head_title = head["commit"]["message"].splitlines()[0]
+          short_sha = after[:6]
+          subject = f"{subject_prefix} {short_sha}: {head_title}"
+
+          lines = [
+              f"Repository: {repo}",
+              f"Branch: {branch}",
+              f"Home: https://github.com/{repo}",
+              f"Push: {event.get('compare', '')}",
+              f"Commits: {len(commits)}",
+              "",
+              "=" * 70,
+          ]
+
+          # Commit별 상세 정보 생성
+          for index, item in enumerate(commits, 1):
+              sha = item.get("sha") or item.get("id")
+              commit = api(f"commits/{sha}")
+              info = commit["commit"]
+              author = info.get("author") or {}
+              date = author.get("date", "")
+
+              if date:
+                  dt = datetime.fromisoformat(
+                      date.replace("Z", "+00:00")
+                  )
+                  date = dt.strftime("%Y-%m-%d %H:%M:%S %z")
+
+              lines.extend([
+                  "",
+                  f"[{index}/{len(commits)}]",
+                  f"Commit: {sha}",
+                  f"URL: {commit['html_url']}",
+                  f"Author: {author.get('name', '')}"
+                  f" <{author.get('email', '')}>",
+                  f"Date: {date}",
+                  "",
+                  "Changed paths:",
+              ])
+
+              status_map = {
+                  "added": "A",
+                  "modified": "M",
+                  "removed": "D",
+                  "renamed": "R",
+                  "copied": "C",
+              }
+
+              files = commit.get("files", [])
+              for file in files:
+                  status = status_map.get(
+                      file.get("status"), "M"
+                  )
+                  path = file["filename"]
+
+                  if status == "R":
+                      path = (
+                          f"{file.get('previous_filename', '')}"
+                          f" -> {path}"
+                      )
+
+                  lines.append(f"  {status} {path}")
+
+              if not files:
+                  lines.append("  (변경 파일 없음)")
+
+              lines.extend([
+                  "",
+                  "Log Message:",
+                  "-----------",
+                  info["message"],
+                  "",
+                  "=" * 70,
+              ])
+
+          write_mail(subject, lines)
+          PY
+
       - name: Send push notification
         uses: dawidd6/action-send-mail@v3
         with:
@@ -16,13 +200,7 @@ jobs:
           username: ${{ secrets.SMTP_USERNAME }}
           password: ${{ secrets.SMTP_PASSWORD }}
           secure: true
-          subject: "[GitHub] ${{ github.repository }} / ${{ github.ref_name }} | Push 알림"
+          subject: ${{ steps.mail.outputs.subject }}
           to: "bqa@okestro.com"
           from: ${{ secrets.SMTP_USERNAME }}
-          body: |
-            Repository: ${{ github.repository }}
-            Branch: ${{ github.ref_name }}
-            Pushed by: ${{ github.actor }}
-            Commit: ${{ github.event.head_commit.message }}
-            Link: ${{ github.event.head_commit.url }}
-
+          body: file://mail-body.txt
