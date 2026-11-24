@@ -405,14 +405,14 @@ while IFS=$'\t' read -r name gw hosts; do
   [[ "$name" == "$_EXPECT_VS" ]] && _found_vs=1
 done < <(
   if command -v jq >/dev/null 2>&1; then
-    kubectl get virtualservice -n "$NAMESPACE" -o json 2>/dev/null | jq -r '
+    kubectl get virtualservices.networking.istio.io -n "$NAMESPACE" -o json 2>/dev/null | jq -r '
       .items[]? | [
         .metadata.name,
         ((.spec.gateways // []) | join(", ")),
         ((.spec.hosts // []) | join(", "))
       ] | @tsv' || true
   else
-    kubectl get virtualservice -n "$NAMESPACE" \
+    kubectl get virtualservices.networking.istio.io -n "$NAMESPACE" \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.gateways[0]}{"\t"}{.spec.hosts[0]}{"\n"}{end}' \
       2>/dev/null
   fi
@@ -429,7 +429,7 @@ while read -r name _; do
   printf '     %s\n' "$name"
   _gw_printed=1
   [[ "$name" == "$_EXPECT_GW" ]] && _found_gw=1
-done < <(kubectl get gateway -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+done < <(kubectl get gateways.networking.istio.io -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
 [[ "$_gw_printed" -eq 0 ]] && printf '     %s\n' "-"
 echo ""
 [[ "$_found_gw" -eq 0 ]] && _s6p_res_fails+=("Gateway 미존재")
@@ -443,7 +443,7 @@ while IFS=$'\t' read -r name host; do
   _dr_printed=1
   [[ "$name" == "$_EXPECT_DR" ]] && _found_dr=1
 done < <(
-  kubectl get destinationrule -n "$NAMESPACE" \
+  kubectl get destinationrules.networking.istio.io -n "$NAMESPACE" \
     -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.host}{"\n"}{end}' \
     2>/dev/null
 )

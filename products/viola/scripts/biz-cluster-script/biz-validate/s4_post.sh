@@ -305,11 +305,11 @@ _s4p_query_scale_in() {
   return 0
 }
 
-# Scale-in 재조회: Running·Desired 가 [min, min+1] 될 때까지 (10초마다 확인, 최대 8분)
+# Scale-in 재조회: Running·Desired 가 [min, min+1] 될 때까지 (10초마다 확인, 최대 10분)
 # 전역: S04_PODS_IN, S04_DESIRED_IN, S04_SCALE_IN_HAVE_SAMPLE, running_pods
 _s4p_wait_scale_in() {
   local namespace="$1" selector="$2" hpa="$3" min_r="$4"
-  local retry_sec=480 tick=0 remaining MIN SEC
+  local retry_sec=600 tick=0 remaining MIN SEC
 
   S04_SCALE_IN_HAVE_SAMPLE=0
   S04_PODS_IN=""
