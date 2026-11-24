@@ -252,6 +252,124 @@ viola_batch_init_run_state() {
 	printf '%s\n' "batch_scope	${VIOLA_BATCH_SCOPE_KEY:-base}" >>"$manifest"
 	printf '%s\n' "batch_scope_label	${VIOLA_BATCH_SCOPE_LABEL:-}" >>"$manifest"
 	printf '%s\n' "phase	scenario	status	reason	tc_leaf	ids_snapshot" >>"$manifest"
+	viola_batch_result_reset
+}
+
+# --- 시나리오별 결과 취합 (최종 요약 화면용) ---
+# 시나리오 단위로 create/delete API TC 집계 + post/cleanup 각 1건을 합산한다.
+
+declare -gA VL_BR_TOTAL=() VL_BR_PASS=() VL_BR_FAIL=() VL_BR_SKIP=() VL_BR_FAILED=() VL_BR_RAN=()
+VL_BR_START_EPOCH=""
+VL_BR_STARTED_AT=""
+VL_BR_CUR_SCEN=""
+VL_BR_CUR_PHASE=""
+VL_BR_PHASE_RECORDED=0
+
+# 취합 초기화
+viola_batch_result_reset() {
+	VL_BR_TOTAL=()
+	VL_BR_PASS=()
+	VL_BR_FAIL=()
+	VL_BR_SKIP=()
+	VL_BR_FAILED=()
+	VL_BR_RAN=()
+	VL_BR_CUR_SCEN=""
+	VL_BR_CUR_PHASE=""
+	VL_BR_PHASE_RECORDED=0
+	VL_BR_START_EPOCH="$(date +%s)"
+	VL_BR_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
+}
+
+# 실행 시작 시각 기록 (사전 확인·입력 대기 시간 제외)
+viola_batch_result_mark_start() {
+	VL_BR_START_EPOCH="$(date +%s)"
+	VL_BR_STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
+}
+
+# 시나리오 집계 누적 ($1=scen $2=total $3=pass $4=fail $5=skip)
+viola_batch_result_add() {
+	local s="$1" t="${2:-0}" p="${3:-0}" f="${4:-0}" k="${5:-0}"
+	[[ "$t" =~ ^[0-9]+$ ]] || t=0
+	[[ "$p" =~ ^[0-9]+$ ]] || p=0
+	[[ "$f" =~ ^[0-9]+$ ]] || f=0
+	[[ "$k" =~ ^[0-9]+$ ]] || k=0
+	VL_BR_TOTAL[$s]=$(( ${VL_BR_TOTAL[$s]:-0} + t ))
+	VL_BR_PASS[$s]=$(( ${VL_BR_PASS[$s]:-0} + p ))
+	VL_BR_FAIL[$s]=$(( ${VL_BR_FAIL[$s]:-0} + f ))
+	VL_BR_SKIP[$s]=$(( ${VL_BR_SKIP[$s]:-0} + k ))
+	VL_BR_RAN[$s]=1
+}
+
+# 실패 항목 추가 ($1=scen $2=표시 문자열)
+viola_batch_result_add_failed() {
+	local s="$1" text="$2" sep=$'\x1e'
+	[[ -n "$text" ]] || return 0
+	if [[ -n "${VL_BR_FAILED[$s]:-}" ]]; then
+		VL_BR_FAILED[$s]+="${sep}${text}"
+	else
+		VL_BR_FAILED[$s]="$text"
+	fi
+}
+
+# print_scenario_result 훅 — 일괄 실행 중 create/delete 시나리오 결과 취합
+# ($1=total $2=pass $3=fail $4=skip). failed_steps 등은 호출 시점 전역 사용.
+viola_batch_result_record_from_scenario() {
+	[[ "${VIOLA_BATCH_CREATE:-}" == "1" && -n "${VL_BR_CUR_SCEN:-}" ]] || return 0
+	local scen="$VL_BR_CUR_SCEN" phase="${VL_BR_CUR_PHASE:-create}"
+	local total="${1:-0}" pass="${2:-0}" fail="${3:-0}" skip="${4:-0}"
+	local prefix="" i step http msg shown=0
+
+	VL_BR_PHASE_RECORDED=1
+	viola_batch_result_add "$scen" "$total" "$pass" "$fail" "$skip"
+
+	[[ "$phase" == "delete" ]] && prefix="(delete) "
+	if declare -p failed_steps >/dev/null 2>&1; then
+		for i in "${!failed_steps[@]}"; do
+			step="${failed_steps[$i]}"
+			http="${failed_http_codes[$i]:-}"
+			[[ "$http" == "SKIP" ]] && continue
+			if [[ "${VL_LOG_ENABLED:-}" == "1" ]] \
+				&& declare -f _vl_log_should_skip_failed_summary_step >/dev/null 2>&1; then
+				_vl_log_should_skip_failed_summary_step "$step" && continue
+			fi
+			viola_batch_result_add_failed "$scen" "${prefix}${step}"
+			shown=$((shown + 1))
+		done
+	fi
+	if [[ "$fail" =~ ^[0-9]+$ && "$fail" -gt 0 && "$shown" -eq 0 ]]; then
+		viola_batch_result_add_failed "$scen" "${prefix}${phase} 실패 ${fail}건 (상세는 ${phase} 로그 참조)"
+	fi
+	return 0
+}
+
+# manifest 기록(post/cleanup)을 시나리오 집계에 반영
+viola_batch_result_on_manifest() {
+	local phase="$1" scen="$2" status="$3" reason="${4:-}"
+	case "$phase" in
+		post)
+			case "$status" in
+				OK) viola_batch_result_add "$scen" 1 1 0 0 ;;
+				FAIL)
+					viola_batch_result_add "$scen" 1 0 1 0
+					viola_batch_result_add_failed "$scen" "(post) K8S 클러스터 내 검증 실패"
+					;;
+				SKIP)
+					# 검증 스크립트가 없는 시나리오는 집계 제외
+					[[ "$reason" == "post 없음" ]] && return 0
+					viola_batch_result_add "$scen" 1 0 0 1
+					;;
+			esac
+			;;
+		cleanup)
+			case "$status" in
+				OK) viola_batch_result_add "$scen" 1 1 0 0 ;;
+				FAIL)
+					viola_batch_result_add "$scen" 1 0 1 0
+					viola_batch_result_add_failed "$scen" "(cleanup) 생성 리소스 정리 실패"
+					;;
+			esac
+			;;
+	esac
 }
 
 # manifest 한 줄 추가
@@ -265,6 +383,7 @@ viola_batch_manifest_append() {
 	leaf="$(printf '%s' "${5:-}" | tr '\t' ' ')"
 	snap="$(printf '%s' "${6:-}" | tr '\t' ' ')"
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$phase" "$scen" "$status" "$reason" "$leaf" "$snap" >>"$manifest"
+	viola_batch_result_on_manifest "$phase" "$scen" "$status" "$reason"
 }
 
 # 시나리오 ID 파일 → 배치 스냅샷 (일괄 실행 [20]에서 init 한 뒤에만)
@@ -535,8 +654,12 @@ viola_batch_invoke_scenario() {
 
 	export VIOLA_BATCH_MODE=1
 	declare -f viola_ids_use_scenario >/dev/null 2>&1 && viola_ids_use_scenario "$scenario_number"
+	VL_BR_CUR_SCEN="$scenario_number"
+	VL_BR_CUR_PHASE="$mode"
 	"$func_name"
 	_rc=$?
+	VL_BR_CUR_SCEN=""
+	VL_BR_CUR_PHASE=""
 	unset VIOLA_BATCH_MODE
 
 	[[ "$scenario_number" == "10" ]] && viola_batch_restore_base_ctx
@@ -720,8 +843,14 @@ viola_batch_run_micro_cycle() {
 	echo -e "${CYAN:-}━━ ${_scen_ref} — create ━━${NC:-}"
 	echo "  $(viola_batch_scenario_label "$scen")"
 	_rc=0
+	VL_BR_PHASE_RECORDED=0
 	viola_batch_invoke_scenario "$scen" create || _rc=$?
 	[[ "$_rc" -eq 2 ]] && return 2
+	# 결과 요약(print_scenario_result)에 도달하지 못한 create 실패도 집계
+	if [[ "$_rc" -ne 0 && "${VL_BR_PHASE_RECORDED:-0}" -eq 0 ]]; then
+		viola_batch_result_add "$scen" 1 0 1 0
+		viola_batch_result_add_failed "$scen" "create 실행 실패 (rc=${_rc})"
+	fi
 
 	leaf=""
 	snap=""
@@ -765,8 +894,13 @@ viola_batch_run_micro_cycle() {
 	echo -e "${CYAN:-}━━ ${_scen_ref} — delete ━━${NC:-}"
 	viola_batch_restore_ids "$scen" 2>/dev/null || true
 	_del_rc=0
+	VL_BR_PHASE_RECORDED=0
 	viola_batch_invoke_scenario "$scen" delete || _del_rc=$?
 	[[ "$_del_rc" -eq 2 ]] && return 2
+	if [[ "$_del_rc" -ne 0 && "${VL_BR_PHASE_RECORDED:-0}" -eq 0 ]]; then
+		viola_batch_result_add "$scen" 1 0 1 0
+		viola_batch_result_add_failed "$scen" "(delete) delete 실행 실패 (rc=${_del_rc})"
+	fi
 	if [[ "$_del_rc" -eq 0 ]]; then
 		viola_batch_manifest_append "delete" "$scen" "OK" "" "" ""
 	else
@@ -817,34 +951,147 @@ viola_batch_run_post() {
 }
 
 # 일괄 실행 요약 출력
+_viola_batch_result_scen_key() {
+	case "$1" in
+		abn) printf '%s' "abn" ;;
+		*[!0-9]* | "") printf '%s' "$1" ;;
+		*) printf 'S%02d' "$((10#$1))" ;;
+	esac
+}
+
+_viola_batch_result_status_color() {
+	case "$1" in
+		PASS) printf '%s' "${GREEN:-}" ;;
+		FAIL) printf '%s' "${RED:-}" ;;
+		SKIP) printf '%s' "${YELLOW:-}" ;;
+		*) printf '%s' "${NC:-}" ;;
+	esac
+}
+
+# 시나리오 결과 표 한 행
+_viola_batch_result_print_row() {
+	local name="$1" total="$2" pass="$3" fail="$4" skip="$5" status="$6"
+	local kw="$7" nw="$8" sw="$9"
+	printf '   %-*s  %*s  %*s  %*s  %*s  %b%*s%b\n' \
+		"$kw" "$name" \
+		"$nw" "$total" "$nw" "$pass" "$nw" "$fail" "$nw" "$skip" \
+		"$(_viola_batch_result_status_color "$status")" "$sw" "$status" "${NC:-}"
+}
+
+# 일괄 실행 최종 결과 (Contrabass 배치 테스트 결과와 동일 레이아웃, 시나리오 단위)
 viola_batch_print_summary() {
-	local manifest phase scen status reason _scope_label="" ok=0 fail=0 skip=0
-	manifest="$(viola_batch_manifest_path)"
-	[[ -f "$manifest" ]] || return 0
+	local scen key status blob step i
+	local -i sum_t=0 sum_p=0 sum_f=0 sum_s=0 kw=18 nw=8 sw=10 ran_count=0
+	local overall="PASS" services_line="" fs=""
+	local -a _keys=() _status=()
+
+	((${#VL_BATCH_CREATE_ORDER[@]} > 0)) || return 0
+
+	for scen in "${VL_BATCH_CREATE_ORDER[@]}"; do
+		key="$(_viola_batch_result_scen_key "$scen")"
+		_keys+=("$key")
+		services_line+="${fs}${key}"
+		fs=" → "
+		((${#key} > kw)) && kw=${#key}
+
+		if [[ "${VL_BR_RAN[$scen]:-}" != "1" ]]; then
+			status="SKIP"
+		elif ((${VL_BR_FAIL[$scen]:-0} > 0)); then
+			status="FAIL"
+		else
+			status="PASS"
+		fi
+		_status+=("$status")
+		[[ "${VL_BR_RAN[$scen]:-}" == "1" ]] && ran_count=$((ran_count + 1))
+		sum_t+=${VL_BR_TOTAL[$scen]:-0}
+		sum_p+=${VL_BR_PASS[$scen]:-0}
+		sum_f+=${VL_BR_FAIL[$scen]:-0}
+		sum_s+=${VL_BR_SKIP[$scen]:-0}
+	done
+
+	# 전체 상태: FAIL 있으면 FAIL, 실행된 시나리오가 하나도 없으면 SKIP, 그 외 OK
+	if ((sum_f > 0)); then
+		overall="FAIL"
+	elif ((ran_count == 0)); then
+		overall="SKIP"
+	else
+		overall="PASS"
+	fi
+
+	local end_time elapsed hours minutes seconds
+	end_time=$(date +%s)
+	elapsed=$((end_time - ${VL_BR_START_EPOCH:-end_time}))
+	((elapsed < 0)) && elapsed=0
+	hours=$((elapsed / 3600))
+	minutes=$(((elapsed % 3600) / 60))
+	seconds=$((elapsed % 60))
+
+	: "${GREEN:=}" "${RED:=}" "${YELLOW:=}" "${BLUE:=}" "${NC:=}"
+	local -i table_w=$((kw + nw * 4 + sw + 10))
+	local rule
+	rule="$(ui_divider thin "$table_w" 2>/dev/null || printf '%*s' "$table_w" '' | tr ' ' '-')"
+
+	echo
+	ui_divider thick --color cyan 2>/dev/null || true
+	echo "📚 VIOLA 배치 테스트 결과"
+	ui_divider thick --color cyan 2>/dev/null || true
+	echo ""
+	echo "📋 테스트 정보"
+	printf '   %-11s : %b%s%b\n' "Mode" "$BLUE" "CREATE → 검증 → DELETE (일괄)" "$NC"
+	printf '   %-11s : %s\n' "Started at" "${VL_BR_STARTED_AT:-}"
+	printf '   %-11s : %02d:%02d:%02d\n' "Duration" "$hours" "$minutes" "$seconds"
+	printf '   %-11s : %s\n' "Scenarios" "$services_line"
+	local _scope_label="" _k _v _mf
+	_mf="$(viola_batch_manifest_path)"
+	if [[ -f "$_mf" ]]; then
+		while IFS=$'\t' read -r _k _v; do
+			[[ "$_k" == "batch_scope_label" ]] && _scope_label="$_v"
+		done <"$_mf"
+	fi
+	[[ -n "$_scope_label" ]] && printf '   %-11s : %s\n' "Scope" "$_scope_label"
+	echo ""
+	echo "📈 시나리오별 결과"
+	_viola_batch_result_print_row "Scenario" "Total" "PASS" "FAIL" "SKIP" "Status" "$kw" "$nw" "$sw"
+	printf '   %s\n' "$rule"
+
+	i=0
+	for scen in "${VL_BATCH_CREATE_ORDER[@]}"; do
+		_viola_batch_result_print_row \
+			"${_keys[$i]}" \
+			"${VL_BR_TOTAL[$scen]:-0}" \
+			"${VL_BR_PASS[$scen]:-0}" \
+			"${VL_BR_FAIL[$scen]:-0}" \
+			"${VL_BR_SKIP[$scen]:-0}" \
+			"${_status[$i]}" \
+			"$kw" "$nw" "$sw"
+		i=$((i + 1))
+	done
+
+	printf '   %s\n' "$rule"
+	_viola_batch_result_print_row "TOTAL" "$sum_t" "$sum_p" "$sum_f" "$sum_s" "$overall" "$kw" "$nw" "$sw"
+
+	# 시나리오별 실패 항목
+	local any_fail=0
+	local -a _steps=()
+	i=0
+	for scen in "${VL_BATCH_CREATE_ORDER[@]}"; do
+		blob="${VL_BR_FAILED[$scen]:-}"
+		if [[ -n "$blob" ]]; then
+			if ((any_fail == 0)); then
+				echo ""
+				echo "❌ 실패 항목"
+				any_fail=1
+			fi
+			IFS=$'\x1e' read -r -a _steps <<<"$blob"
+			for step in "${_steps[@]}"; do
+				[[ -n "$step" ]] || continue
+				printf '   [%s] %s\n' "${_keys[$i]}" "$step"
+			done
+		fi
+		i=$((i + 1))
+	done
 
 	echo ""
-	ui_divider thick 2>/dev/null || echo "======================================================================"
-	echo "📋 일괄 실행 요약 (manifest: config/ids/batch/manifest.tsv)"
-	while IFS=$'\t' read -r _k _v; do
-		[[ "$_k" == "batch_scope_label" ]] && _scope_label="$_v"
-	done <"$manifest"
-	[[ -n "$_scope_label" ]] && echo "   범위: ${_scope_label}"
-	ui_divider thin 2>/dev/null || true
-	echo ""
-
-	while IFS=$'\t' read -r phase scen status reason _rest; do
-		[[ "$phase" == "phase" || "$phase" == "batch_run_id" || "$phase" == "batch_scope" || "$phase" == "batch_scope_label" ]] && continue
-		[[ -z "$phase" ]] && continue
-		case "$status" in
-			OK) ((ok++)) ;;
-			FAIL) ((fail++)) ;;
-			SKIP) ((skip++)) ;;
-		esac
-		printf '  %-8s S%-4s %-6s %s\n' "$phase" "$scen" "$status" "${reason:-}"
-	done <"$manifest"
-
-	echo ""
-	echo "  합계: OK=${ok}  FAIL=${fail}  SKIP=${skip}"
-	ui_divider thick 2>/dev/null || true
+	echo "📄 단계별 상세: $(viola_batch_manifest_path)"
 	echo ""
 }

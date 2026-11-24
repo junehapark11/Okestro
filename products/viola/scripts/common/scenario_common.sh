@@ -323,6 +323,11 @@ print_scenario_result() {
     local skip_disp="${6-}"
     [[ -z "$skip_disp" ]] && skip_disp="${skip_count:-0}"
 
+    # 일괄 실행([20]) 중이면 시나리오별 최종 결과 표용으로 집계 전달
+    if [[ "${VIOLA_BATCH_CREATE:-}" == "1" ]] && declare -F viola_batch_result_record_from_scenario >/dev/null 2>&1; then
+        viola_batch_result_record_from_scenario "${step_count:-0}" "${success_count:-0}" "${failure_count:-0}" "${skip_disp:-0}"
+    fi
+
     local duration_int=${duration%.*}
     [[ -z "$duration_int" || ! "$duration_int" =~ ^[0-9]+$ ]] && duration_int=0
     local hours=$((duration_int / 3600))

@@ -67,6 +67,7 @@ run_all_scenarios_create() {
 	viola_batch_restore_base_ctx
 
 	export VIOLA_BATCH_CREATE=1
+	viola_batch_result_mark_start
 
 	for scen in "${VL_BATCH_CREATE_ORDER[@]}"; do
 		_rc=0
