@@ -1,5 +1,5 @@
 #!/bin/bash
-# Viola 일괄 실행 공통 — create→post→(S1 쿼터/S6 Istio 정리)→delete · manifest · ids · pipeline
+# Viola 일괄 실행 공통 — create→post→(S1 쿼터/S6 Istio 정리) · manifest · ids · pipeline
 
 __VL_BATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VL_BATCH_PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${__VL_BATCH_DIR}/../../.." && pwd)}"
@@ -256,10 +256,10 @@ viola_batch_init_run_state() {
 }
 
 # --- 시나리오별 결과 취합 (최종 요약 화면용) ---
-# 단계(create / post / delete)별로 시나리오 집계와 실패 항목을 따로 보관한다.
+# 단계(create / post)별로 시나리오 집계와 실패 항목을 따로 보관한다.
 #   create : create API TC
 #   post   : K8S 클러스터 내 검증 (post_result CSV 기준, 읽지 못하면 실행 결과 1건)
-#   delete : delete API TC + post 후 생성 리소스 정리(cleanup) 1건
+#            + post 후 부작용 정리(cleanup) 1건
 # 키 형식: "<phase>|<scenario>"
 
 declare -gA VL_BR_TOTAL=() VL_BR_PASS=() VL_BR_FAIL=() VL_BR_SKIP=() VL_BR_FAILED=() VL_BR_RAN=()
@@ -317,7 +317,7 @@ viola_batch_result_add_failed() {
 	fi
 }
 
-# print_scenario_result 훅 — 일괄 실행 중 create/delete 시나리오 결과 취합
+# print_scenario_result 훅 — 일괄 실행 중 create 시나리오 결과 취합
 # ($1=total $2=pass $3=fail $4=skip). failed_steps 등은 호출 시점 전역 사용.
 viola_batch_result_record_from_scenario() {
 	[[ "${VIOLA_BATCH_CREATE:-}" == "1" && -n "${VL_BR_CUR_SCEN:-}" ]] || return 0
@@ -442,10 +442,10 @@ viola_batch_result_on_manifest() {
 			;;
 		cleanup)
 			case "$status" in
-				OK) viola_batch_result_add delete "$scen" 1 1 0 0 ;;
+				OK) viola_batch_result_add post "$scen" 1 1 0 0 ;;
 				FAIL)
-					viola_batch_result_add delete "$scen" 1 0 1 0
-					viola_batch_result_add_failed delete "$scen" "(cleanup) 생성 리소스 정리 실패"
+					viola_batch_result_add post "$scen" 1 0 1 0
+					viola_batch_result_add_failed post "$scen" "(cleanup) 생성 리소스 정리 실패"
 					;;
 			esac
 			;;
@@ -912,10 +912,10 @@ viola_post_cleanup_after_create() {
 	return 0
 }
 
-# 시나리오 1건 create → post → delete (0=완료, 2=취소)
+# 시나리오 1건 create → post (0=완료, 2=취소)
 viola_batch_run_micro_cycle() {
 	local scen="$1"
-	local leaf snap _rc _post_rc _del_rc _tc_leaf _scen_ref
+	local leaf snap _rc _post_rc _tc_leaf _scen_ref
 
 	_scen_ref="$(viola_batch_scenario_display_ref "$scen")"
 
@@ -942,8 +942,8 @@ viola_batch_run_micro_cycle() {
 	if [[ "$_rc" -eq 0 ]]; then
 		viola_batch_manifest_append "create" "$scen" "OK" "" "$leaf" "$snap"
 	else
-		viola_batch_manifest_append "create" "$scen" "FAIL" "rc=${_rc} (post/delete 계속)" "$leaf" "$snap"
-		echo -e "${YELLOW:-}⚠️ ${_scen_ref} create 일부 API 실패(rc=${_rc}) — post·delete 는 계속 수행합니다.${NC:-}"
+		viola_batch_manifest_append "create" "$scen" "FAIL" "rc=${_rc} (post 계속)" "$leaf" "$snap"
+		echo -e "${YELLOW:-}⚠️ ${_scen_ref} create 일부 API 실패(rc=${_rc}) — post 는 계속 수행합니다.${NC:-}"
 	fi
 
 	echo ""
@@ -971,30 +971,11 @@ viola_batch_run_micro_cycle() {
 		viola_batch_manifest_append "post" "$scen" "SKIP" "post 없음" "" ""
 	fi
 
+	# 다음 시나리오에 영향을 주는 부작용만 정리 (S1 ResourceQuota / S6 Istio). 생성 리소스 delete 는 수행하지 않음.
 	viola_post_cleanup_after_create "$scen"
-	if viola_batch_snapshot_ids "$scen"; then
-		snap="$(viola_batch_ids_snapshot_path "$scen")"
-	fi
 
-	echo ""
-	echo -e "${CYAN:-}━━ ${_scen_ref} — delete ━━${NC:-}"
-	viola_batch_restore_ids "$scen" 2>/dev/null || true
-	_del_rc=0
-	VL_BR_PHASE_RECORDED=0
-	viola_batch_invoke_scenario "$scen" delete || _del_rc=$?
-	[[ "$_del_rc" -eq 2 ]] && return 2
-	if [[ "$_del_rc" -ne 0 && "${VL_BR_PHASE_RECORDED:-0}" -eq 0 ]]; then
-		viola_batch_result_add delete "$scen" 1 0 1 0
-		viola_batch_result_add_failed delete "$scen" "delete 실행 실패 (rc=${_del_rc})"
-	fi
-	if [[ "$_del_rc" -eq 0 ]]; then
-		viola_batch_manifest_append "delete" "$scen" "OK" "" "" ""
-	else
-		viola_batch_manifest_append "delete" "$scen" "FAIL" "scenario_${scen}_delete" "" ""
-	fi
-
-	[[ "$_post_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} post 실패 — delete 는 수행함${NC:-}"
-	[[ "$_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} create API 실패 있음 — post·delete 단계는 완료했습니다.${NC:-}"
+	[[ "$_post_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} post 실패${NC:-}"
+	[[ "$_rc" -ne 0 ]] && echo -e "${YELLOW:-}⚠️ ${_scen_ref} create API 실패 있음 — post 단계는 완료했습니다.${NC:-}"
 	return 0
 }
 
@@ -1069,7 +1050,6 @@ _viola_batch_result_phase_title() {
 	case "$1" in
 		create) printf '%s' "CREATE" ;;
 		post) printf '%s' "K8S 클러스터 검증" ;;
-		delete) printf '%s' "DELETE" ;;
 		*) printf '%s' "$1" ;;
 	esac
 }
@@ -1141,7 +1121,7 @@ _viola_batch_result_print_phase() {
 	done
 }
 
-# 일괄 실행 최종 결과 (시나리오 × 단계별: CREATE / K8S 클러스터 검증 / DELETE)
+# 일괄 실행 최종 결과 (시나리오 × 단계별: CREATE / K8S 클러스터 검증)
 viola_batch_print_summary() {
 	local scen key services_line="" fs=""
 	local -i kw=18 nw=8 sw=10
@@ -1171,7 +1151,7 @@ viola_batch_print_summary() {
 	ui_divider thick --color cyan 2>/dev/null || true
 	echo ""
 	echo "📋 테스트 정보"
-	printf '   %-11s : %b%s%b\n' "Mode" "$BLUE" "CREATE → K8S 클러스터 검증 → DELETE (일괄)" "$NC"
+	printf '   %-11s : %b%s%b\n' "Mode" "$BLUE" "CREATE → K8S 클러스터 검증 (일괄)" "$NC"
 	printf '   %-11s : %s\n' "Started at" "${VL_BR_STARTED_AT:-}"
 	printf '   %-11s : %02d:%02d:%02d\n' "Duration" "$hours" "$minutes" "$seconds"
 	printf '   %-11s : %s\n' "Scenarios" "$services_line"
@@ -1188,7 +1168,6 @@ viola_batch_print_summary() {
 
 	_viola_batch_result_print_phase create 1 "$kw" "$nw" "$sw"
 	_viola_batch_result_print_phase post 2 "$kw" "$nw" "$sw"
-	_viola_batch_result_print_phase delete 3 "$kw" "$nw" "$sw"
 
 	echo ""
 	echo "📄 단계별 상세: $(viola_batch_manifest_path)"

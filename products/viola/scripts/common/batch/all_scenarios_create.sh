@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Viola 일괄 생성 — 범위 선택 후 시나리오마다 create → post → delete
+# Viola 일괄 생성 — 범위 선택 후 시나리오마다 create → post
 # =============================================================================
 
 __VL_BATCH_CREATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,7 +24,7 @@ run_all_scenarios_create() {
 	ui_divider thick 2>/dev/null || true
 	echo "▶ 일괄 생성: $(viola_batch_scope_order_label)"
 	echo "   범위: ${VIOLA_BATCH_SCOPE_LABEL:-}"
-	echo "   (각 시나리오: Create → K8S 클러스터 내 검증 → Delete)"
+	echo "   (각 시나리오: Create → K8S 클러스터 내 검증)"
 	ui_divider thick 2>/dev/null || true
 	echo ""
 

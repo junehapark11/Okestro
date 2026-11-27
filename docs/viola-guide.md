@@ -131,7 +131,7 @@ Deploy 서버에서 시나리오 Create·Delete를 수행하고, Biz 클러스�
 
 ```text
 [i] Docker/Helm 이미지 Push
-→ [20] 시나리오 전체 일괄 실행 (Create → K8S 클러스터 내 검증 → Delete)
+→ [20] 시나리오 전체 일괄 실행 (Create → K8S 클러스터 내 검증)
 → [103] 잔여 리소스 확인
 → [102] 로그 확인
 ```
@@ -341,7 +341,7 @@ Create가 끝난 뒤 Biz 클러스터에서 실제 리소스 상태를 검증합
 | 지원 | 시나리오 |
 | --- | --- |
 | 있음 | S01~S06, S09, S11, abn |
-| 없음 | S10 (GPU) — Create/Delete만 수행, 일괄 실행 시 K8S 클러스터 내 검증은 SKIP |
+| 없음 | S10 (GPU) — Create만 수행, 일괄 실행 시 K8S 클러스터 내 검증은 SKIP |
 
 abn 검증도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`).
 
@@ -356,7 +356,7 @@ abn 검증도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`)
 → [2] 리소스 삭제
 ```
 
-`[20]` 일괄 실행은 시나리오마다 Create → K8S 클러스터 내 검증 → Delete를 연속으로 수행합니다.
+`[20]` 일괄 실행은 시나리오마다 Create → K8S 클러스터 내 검증을 연속으로 수행합니다. Delete는 수행하지 않으므로, 테스트 후 각 시나리오의 `[2]` 삭제 또는 `[103]` 잔여 리소스 삭제로 정리하세요.
 
 삭제가 실패한 경우 다음 순서로 확인하세요.
 
@@ -398,8 +398,8 @@ abn 검증도 파이프라인에서 실행할 수 있습니다 (`s_abn_post.sh`)
 | OK / FAIL / SKIP (일괄) | `[20]` manifest 요약 상태 | `config/viola/ids/batch/manifest.tsv` 확인 |
 
 시나리오 단계 로그에는 `✅ PASS` / `❌ FAIL` 형식으로 표시됩니다.  
-일괄 실행(`[20]`)은 시나리오별 create·K8S 클러스터 내 검증·delete 결과를 OK / FAIL / SKIP으로 집계합니다.  
-create 일부 실패가 있어도 K8S 클러스터 내 검증·delete는 계속 진행될 수 있습니다.
+일괄 실행(`[20]`)은 시나리오별 create·K8S 클러스터 내 검증 결과를 OK / FAIL / SKIP으로 집계합니다.  
+create 일부 실패가 있어도 K8S 클러스터 내 검증은 계속 진행될 수 있습니다.
 
 ## FAIL 발생 시 확인 순서
 
@@ -489,7 +489,7 @@ create 일부 실패가 있어도 K8S 클러스터 내 검증·delete는 계속 
 | `[p]` | K8S 클러스터 내 검증 |
 | `[a]` | 비정상 dataset TC |
 | S07, S08, S12 | 선택 메뉴 아님. UI 수동 확인 안내 |
-| `[20]` | 시나리오 전체 일괄 실행 (Create → K8S 클러스터 내 검증 → Delete) |
+| `[20]` | 시나리오 전체 일괄 실행 (Create → K8S 클러스터 내 검증) |
 | `[100]` | 환경 재선택 (Auth / Bearer) |
 | `[101]` | 환경 설정 |
 | `[102]` | 로그 조회 |
@@ -556,7 +556,7 @@ K8S 클러스터 내 검증만 다시 실행할 때는 `[p]`를 사용합니다.
 ```text
 요구사항 선택
 → Biz SSH 확인
-→ 시나리오마다 Create → K8S 클러스터 내 검증 → Delete
+→ 시나리오마다 Create → K8S 클러스터 내 검증
 → manifest 요약 (config/viola/ids/batch/manifest.tsv)
 ```
 

@@ -260,7 +260,7 @@ show_menu() {
 	echo ""
 	show_test_scenarios
 	echo "🚀 일괄 실행"
-	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → K8S 클러스터 내 검증 → Delete"
+	echo -e "  ${CYAN}[20]${NC} 시나리오 전체 일괄 실행 - Create → K8S 클러스터 내 검증"
 	echo ""
 	show_admin_tools
 	echo "🔙 이동"
