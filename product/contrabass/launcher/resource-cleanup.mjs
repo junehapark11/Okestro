@@ -737,7 +737,12 @@ export async function promptContrabassResourceCleanup(input, showTitle, env, roo
     if (message) stdout.write(`${color.red}${message}${color.reset}\n\n`);
     message = '';
 
-    const answer = (await input.question(`이름 시작 값 [${defaultPrefix}] (b: 뒤로): `)).trim();
+    // "[bqajh]"가 입력값처럼 보여 헷갈린다는 의견(2026-11-30) → 선택지를 표처럼 한눈에 보이게 안내.
+    const keys = defaultPrefix ? 'Enter: 셋팅값 사용 · b: 뒤로' : 'b: 뒤로';
+    stdout.write(defaultPrefix
+      ? `현재 셋팅되어 있는 값: ${color.magenta}${defaultPrefix}${color.reset}  ${color.dim}(${keys})${color.reset}\n`
+      : `${color.dim}(${keys})${color.reset}\n`);
+    const answer = (await input.question(`${color.cyan}수동 입력 ›${color.reset} `)).trim();
     if (answer.toLowerCase() === 'b') return;
     const prefix = answer || defaultPrefix;
     // 글자 수 제한은 없다. 빈 값은 프로젝트의 모든 자원이 후보가 되므로 막는다.
