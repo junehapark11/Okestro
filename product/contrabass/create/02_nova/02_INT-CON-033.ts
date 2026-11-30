@@ -12,6 +12,7 @@ import { captureStep } from '../../../../common/utils/actions';
 import {
   getIdsEnv,
   IDS_KEYS,
+  requireIdsEnv,
   TEST_ENV,
 } from '../../support/env';
 import { findTableRow } from '../../ui/table';
@@ -23,6 +24,16 @@ import {
 } from '../../support/console';
 
 const LOGIN_PROMPT_TIMEOUT_MS = 30_000;
+/** 사전조건 INT-CON-032 정적 경로의 다음 경로(Next hop) 호스트 번호 */
+const STATIC_ROUTE_HOST = 20;
+
+function hostInCidr(cidr: string, host: number): string {
+  const [address] = cidr.split('/');
+  const octets = address.split('.');
+  if (octets.length !== 4) throw new Error(`STATIC 서브넷 CIDR이 올바르지 않습니다: ${cidr}`);
+  octets[3] = String(host);
+  return octets.join('.');
+}
 
 function paethPredictor(left: number, up: number, upLeft: number): number {
   const estimate = left + up - upLeft;
@@ -192,7 +203,9 @@ export async function runDhcpAndStaticWebConsoles(
   }
 
   const dhcpName = getIdsEnv(IDS_KEYS.DHCP_INSTANCE_NAME);
-  const staticName = getIdsEnv(IDS_KEYS.MANUAL_INSTANCE_NAME);
+  // 정적 경로의 다음 경로(.20)에 있는 VM. 015가 빈 IP로 만들었으면 .20을 쓰던 이전 회차 VM이다.
+  const staticName = getIdsEnv(IDS_KEYS.STATIC_ROUTE_INSTANCE_NAME)
+    ?? getIdsEnv(IDS_KEYS.MANUAL_INSTANCE_NAME);
   if (!dhcpName || !staticName) {
     throw new Error(
       'DHCP VM과 STATIC VM이 모두 생성된 뒤에만 웹콘솔을 실행합니다. INT-CON-014와 INT-CON-015를 먼저 성공시키세요.',
@@ -207,7 +220,12 @@ export async function runDhcpAndStaticWebConsoles(
         `${instanceName} ACTIVE`,
       ).toContainText(/ACTIVE|활성/i);
     }
-    detail({ project: TEST_ENV.projectName, dhcp: dhcpName, static: staticName });
+    const routeIp = hostInCidr(requireIdsEnv(IDS_KEYS.SUBNET_CIDR), STATIC_ROUTE_HOST);
+    await expect(
+      await findTableRow(page, staticName),
+      `${staticName}의 IP가 정적 경로 다음 경로(${routeIp})여야 합니다`,
+    ).toContainText(routeIp);
+    detail({ project: TEST_ENV.projectName, dhcp: dhcpName, static: staticName, routeIp });
   });
 
   const staticConsole = await step(2, 4, 'STATIC 웹콘솔 진입', async () => {

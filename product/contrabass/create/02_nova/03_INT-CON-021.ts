@@ -299,7 +299,16 @@ export async function verifyNonstopInstance(
     await expect(row).toContainText(/ACTIVE|활성/i);
     await expect(row.getByText(finalFlavor, { exact: false }).first()).toBeVisible();
     await row.getByRole('link', { name: instanceName, exact: true }).click();
-    await expect(page.getByText(finalFlavor, { exact: true }).first()).toBeVisible();
+    // 상세 화면 세부 정보가 비어 있는 채로 남는 경우가 있음(2026-11-30, 새로고침하면 보임) → 안 보이면 새로고침 후 재확인(최대 3회).
+    const flavorText = page.getByText(finalFlavor, { exact: true }).first();
+    for (let attempt = 1; ; attempt += 1) {
+      const visible = await flavorText.waitFor({ state: 'visible', timeout: 15_000 })
+        .then(() => true, () => false);
+      if (visible || attempt > 3) break;
+      console.log(`INT-CON-021 | 상세 화면 세부 정보가 비어 있어 새로고침합니다 (${attempt}/3).`);
+      await page.reload();
+    }
+    await expect(flavorText).toBeVisible();
     await expect(page.getByText(/ACTIVE|활성/i).first()).toBeVisible();
     await expect(page.getByText(/RUNNING|실행/i).first()).toBeVisible();
     await captureStep(page, testInfo, 'INT-CON-021-success');

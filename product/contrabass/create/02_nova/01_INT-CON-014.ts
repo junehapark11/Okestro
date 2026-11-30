@@ -9,6 +9,7 @@ import {
 } from '../../support/env';
 import { createReadyInstance, presetInstanceOptions } from '../../support/instance-create';
 import { findTableRow } from '../../ui/table';
+import { markDhcpInstanceFailed } from './dhcp-dependency';
 
 export async function createDhcpNovaInstance(
   page: Page,
@@ -26,6 +27,10 @@ export async function createDhcpNovaInstance(
     });
     detail({ name: instanceName, keypair: toggleKeypairName });
     return findTableRow(page, instanceName);
+  }).catch(error => {
+    // DHCP VM이 없거나 ERROR면 이 VM을 쓰는 뒤 TC는 의미가 없으므로 이번 실행에 기록한다(dhcp-dependency.ts).
+    markDhcpInstanceFailed();
+    throw error;
   });
 
   await step(2, 3, 'DHCP IP 할당 확인', async () => {

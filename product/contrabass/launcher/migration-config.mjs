@@ -26,10 +26,8 @@ export const SHARED_STORAGE_MIGRATION_LABEL = '공유 스토리지 환경 - 블�
 export const LOCAL_DISK_MIGRATION_LABEL = '로컬 디스크 환경 - 블록 이동 사용';
 
 const STORAGE_NOTICE = '  - 공유 스토리지(Ceph, NFS 등): 블록 마이그레이션 사용 안 함 / 호스트 로컬 디스크: 사용';
-const STEP_TOTAL = 3;
+const STEP_TOTAL = 2;
 
-export const MIGRATION_SAVE_ONCE_LABEL = '이번 실행에만 사용 (.env에 저장 안 함)';
-export const MIGRATION_SAVE_ENV_LABEL = '.env에 저장해 계속 사용';
 
 /*
  * "이번 실행에만 사용"으로 고른 값. 런처 세션 메모리에만 두고,
@@ -92,10 +90,9 @@ export function printNovaMigrationSettings(values) {
 }
 
 /**
- * 047 이동 호스트 → 028·047 블록 마이그레이션 → 저장 방식 순서로 고른다.
+ * 047 이동 호스트 → 028·047 블록 마이그레이션 순서로 고르고 항상 .env에 저장한다(2026-11-27 사용자 요청: 저장 방식 단계 제거).
  * 블록 값은 스토리지 환경에 따르므로 하나로 쓴다(028은 Live에만 적용).
- * - .env에 저장: env.values에도 반영해 같은 런처 세션의 다음 실행부터 계속 쓴다.
- * - 이번 실행에만 사용: .env는 그대로 두고 028·047이 들어간 다음 실행 한 번에만 쓴다.
+ * env.values에도 반영해 같은 런처 세션의 다음 실행부터 계속 쓴다.
  * 반환: 저장했으면 true, 취소(뒤로)면 BACK.
  */
 export async function configureNovaMigration(input, showTitle, env, rootDir) {
@@ -145,19 +142,10 @@ export async function configureNovaMigration(input, showTitle, env, rootDir) {
         backPosition: 'top',
         redraw: () => printHeader(2, '028·047 블록 마이그레이션'),
       });
-      step = block === BACK ? 1 : 3;
-      continue;
-    }
-
-    const saveMode = await select(input, [MIGRATION_SAVE_ONCE_LABEL, MIGRATION_SAVE_ENV_LABEL], {
-      showDivider: false,
-      backLabel: '블록 마이그레이션 선택으로 돌아가기',
-      backPosition: 'top',
-      redraw: () => printHeader(3, '저장 방식'),
-    });
-    if (saveMode === BACK) {
-      step = 2;
-      continue;
+      if (block === BACK) {
+        step = 1;
+        continue;
+      }
     }
 
     const updates = {
@@ -165,15 +153,10 @@ export async function configureNovaMigration(input, showTitle, env, rootDir) {
       BLOCK_MIGRATION: block === LOCAL_DISK_MIGRATION_LABEL ? 'true' : 'false',
     };
     showTitle();
-    if (saveMode === MIGRATION_SAVE_ENV_LABEL) {
-      createEnvironmentManager(rootDir).updateEnv(updates, ['contrabass']);
-      Object.assign(env.values, updates);
-      oneTimeMigration = undefined;
-      stdout.write(`\n${color.green}✅ 마이그레이션 설정을 .env에 저장했습니다.${color.reset}\n`);
-    } else {
-      oneTimeMigration = updates;
-      stdout.write(`\n${color.green}✅ 마이그레이션 설정을 이번 실행에만 사용합니다. (.env는 바뀌지 않습니다)${color.reset}\n`);
-    }
+    createEnvironmentManager(rootDir).updateEnv(updates, ['contrabass']);
+    Object.assign(env.values, updates);
+    oneTimeMigration = undefined;
+    stdout.write(`\n${color.green}✅ 마이그레이션 설정을 .env에 저장했습니다.${color.reset}\n`);
     printNovaMigrationSettings(env.values);
     await input.question('\n[Enter] 계속 진행');
     return true;

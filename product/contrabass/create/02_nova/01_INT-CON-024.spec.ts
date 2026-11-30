@@ -1,5 +1,6 @@
 import { test } from '../../fixtures';
 import { requestInstanceClone, runInstanceCloneTc, isIndividualCloneRun } from './01_INT-CON-024';
+import { assertDhcpInstanceUsable } from './dhcp-dependency';
 
 const TC_TITLE = 'INT-CON-024 | 인스턴스 복제 및 복제본 생성 확인';
 
@@ -10,6 +11,7 @@ const TC_TITLE = 'INT-CON-024 | 인스턴스 복제 및 복제본 생성 확인'
  * 실행되지 않으면 BLOCK으로 남긴다. 전체 실행에서 건너뛰는 개별용 TC 단계는 그래서 .ts(runInstanceCloneTc) 안에 둔다.
  */
 test(TC_TITLE, async ({ page }, testInfo) => {
+  assertDhcpInstanceUsable();
   if (isIndividualCloneRun()) {
     test.setTimeout(35 * 60_000);
     await runInstanceCloneTc(page, testInfo, TC_TITLE);

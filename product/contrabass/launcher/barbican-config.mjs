@@ -21,15 +21,10 @@ import {
 import {
   color,
 } from '../../../common/utils/ui.mjs';
-import {
-  MIGRATION_SAVE_ENV_LABEL as SAVE_ENV_LABEL,
-  MIGRATION_SAVE_ONCE_LABEL as SAVE_ONCE_LABEL,
-} from './migration-config.mjs';
 
 /*
  * 06_barbican SSL 설정(SSL_CERT_PATH: SSL 인증서 파일 경로).
- * 시나리오 선택 > 06_barbican > "SSL 관련 설정"에서 입력하고,
- * 이번 실행에만 쓰거나 .env(contrabass 구역)에 저장한다. 02_nova 마이그레이션 설정과 같은 방식.
+ * 시나리오 선택 > 06_barbican > "SSL 관련 설정"에서 고르고 .env(contrabass 구역)에 저장한다.
  */
 
 export const BARBICAN_SSL_SETTING_LABEL = 'SSL 관련 설정';
@@ -52,9 +47,9 @@ function listCertFiles(rootDir) {
   });
   return walk(base).sort((a, b) => a.localeCompare(b));
 }
-const STEP_TOTAL = 2;
+const STEP_TOTAL = 1;
 
-/** "이번 실행에만 사용"으로 고른 값. 06_barbican이 들어간 다음 실행 한 번에 쓰고 비운다. */
+/** 예전 "이번 실행에만 사용" 값. 저장 방식 단계를 없애 항상 비어 있다(index.mjs 호환용으로 함수만 남김). */
 let oneTimeSsl;
 
 export function effectiveBarbicanSslValues(values) {
@@ -82,14 +77,12 @@ export function includesBarbican(targets) {
 
 export function printBarbicanSslSettings(values) {
   const sslPath = effectiveBarbicanSslValues(values).SSL_CERT_PATH?.trim();
-  stdout.write(oneTimeSsl
-    ? '\n 📌 현재 SSL 설정 (이번 실행에만 사용 - .env에 저장 안 됨)\n'
-    : '\n 📌 현재 SSL 설정\n');
+  stdout.write('\n 📌 현재 SSL 설정\n');
   stdout.write(`   • SSL 인증서 경로(SSL_CERT_PATH) : ${color.magenta}${sslPath || NOT_CONFIGURED_LABEL}${color.reset}\n`);
 }
 
 /**
- * SSL 인증서 경로 입력 → 저장 방식 선택.
+ * SSL 인증서를 고르거나 경로를 입력하고 항상 .env에 저장한다(2026-11-27 사용자 요청: 저장 방식 단계 제거).
  * 반환: 저장했으면 true, 취소(뒤로)면 BACK.
  */
 export async function configureBarbicanSsl(input, showTitle, env, rootDir) {
@@ -141,35 +134,14 @@ export async function configureBarbicanSsl(input, showTitle, env, rootDir) {
       } else {
         sslPath = choice;
       }
-      step = 2;
-      continue;
-    }
-
-    const saveMode = await select(input, [SAVE_ONCE_LABEL, SAVE_ENV_LABEL], {
-      showDivider: false,
-      backLabel: 'SSL 인증서 경로 입력으로 돌아가기',
-      backPosition: 'top',
-      redraw: () => {
-        printHeader(2, '저장 방식');
-        stdout.write(`\n입력한 경로: ${sslPath}\n`);
-      },
-    });
-    if (saveMode === BACK) {
-      step = 1;
-      continue;
     }
 
     const updates = { SSL_CERT_PATH: sslPath };
     showTitle();
-    if (saveMode === SAVE_ENV_LABEL) {
-      createEnvironmentManager(rootDir).updateEnv(updates, ['contrabass']);
-      Object.assign(env.values, updates);
-      oneTimeSsl = undefined;
-      stdout.write(`\n${color.green}✅ SSL 설정을 .env에 저장했습니다.${color.reset}\n`);
-    } else {
-      oneTimeSsl = updates;
-      stdout.write(`\n${color.green}✅ SSL 설정을 이번 실행에만 사용합니다. (.env는 바뀌지 않습니다)${color.reset}\n`);
-    }
+    createEnvironmentManager(rootDir).updateEnv(updates, ['contrabass']);
+    Object.assign(env.values, updates);
+    oneTimeSsl = undefined;
+    stdout.write(`\n${color.green}✅ SSL 설정을 .env에 저장했습니다.${color.reset}\n`);
     printBarbicanSslSettings(env.values);
     await input.question('\n[Enter] 계속 진행');
     return true;

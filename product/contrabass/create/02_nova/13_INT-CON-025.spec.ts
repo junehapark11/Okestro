@@ -6,6 +6,7 @@ import {
   verifyDashboardCpuResourceChange,
   verifyInstanceMonitoringChange,
 } from './13_INT-CON-025';
+import { assertDhcpInstanceUsable } from './dhcp-dependency';
 
 // 025에서 건 부하를 026이 이어서 확인하므로 한 시나리오에서 TC 두 개를 차례로 실행한다(결과서·캡처는 TC별로 분리).
 const TC_025_TITLE = 'INT-CON-025 | 대시보드 CPU 자원 변동 확인';
@@ -18,9 +19,11 @@ test(TC_TITLE, async ({ page, context }, testInfo) => {
   const session = createDashboardLoadSession();
   try {
     await runStep(TC_025_TITLE, async () => {
+      assertDhcpInstanceUsable();
       await verifyDashboardCpuResourceChange(page, context, testInfo, session);
     });
     await runStep(TC_026_TITLE, async () => {
+      assertDhcpInstanceUsable();
       await verifyInstanceMonitoringChange(page, testInfo, session);
     });
   } finally {
