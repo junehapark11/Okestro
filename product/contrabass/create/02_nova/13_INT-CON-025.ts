@@ -575,7 +575,7 @@ async function startCpuLoad(
     await runGuestConsoleCommands(consolePage, ['8']);
     await runGuestConsoleCommands(consolePage, ['2']);
     await captureStep(consolePage, testInfo, `${tcId}-load-command`);
-  }, session.consolePage);
+  });
 }
 
 /**
