@@ -4,6 +4,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { loginWithCredentials } from '../../../common/login/login';
 import { trackContrabassReads } from './api-activity';
 import { TEST_ENV } from './env';
+import { switchContrabassProject } from './project';
 import {
   disableCloudViewAutoPopup,
   isSuccessfulReturnCode,
@@ -200,6 +201,40 @@ async function selectProviderAllProjects(modal: Locator, option: ProviderOption)
   await expect(allProjectsRow.locator('input[type="radio"]').first()).toBeChecked({ timeout: 5000 });
 }
 
+/**
+ * 로그인 직후 상단 프로젝트를 PROJECT_NAME으로 맞춘다. 스크립트는 이 프로젝트 화면을 전제로 한다
+ * (보안 그룹·포트 생성 폼의 프로젝트 자동 입력, 프로젝트 대시보드 등).
+ * 저장된 시작 화면이 「전체 프로젝트」나 다른 프로젝트여도 바로잡는다. 이미 같으면 이름만 읽고 끝난다.
+ * 프로젝트가 아직 없으면(INT-CON-001이 만들기 전) 로그만 남기고 현재 프로젝트로 진행한다.
+ */
+async function ensureDefaultProject(page: Page): Promise<void> {
+  if (!TEST_ENV.projectName) return;
+  const header = page.locator('.btn-navigator .name-sub').first();
+  const before = (await header.innerText({ timeout: 2_000 }).catch(() => '')).trim();
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      await switchContrabassProject(page, TEST_ENV.projectName);
+      // 전환 함수의 준비 확인은 「전체 프로젝트」도 통과시키므로 상단 이름이 실제로 바뀌었는지 따로 본다.
+      await expect(header, `상단 프로젝트가 ${TEST_ENV.projectName}(으)로 바뀌지 않았습니다.`)
+        .toHaveText(TEST_ENV.projectName, { timeout: 10_000 });
+      const after = (await header.innerText({ timeout: 5_000 }).catch(() => '')).trim();
+      if (before !== after) {
+        console.log(` >> 상단 프로젝트를 ${before || '(확인 전)'}에서 ${after}(으)로 맞췄습니다.`);
+      }
+      return;
+    } catch (error) {
+      await page.keyboard.press('Escape').catch(() => undefined);
+      if (attempt === 1) {
+        // 프로젝트 선택 창 클릭이 가끔 막힌다(2026-12-02 1회). 대시보드에서 한 번 더 시도한다.
+        await page.goto('/contrabass/dashboard', { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        continue;
+      }
+      const reason = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+      console.log(` >> 상단 프로젝트를 ${TEST_ENV.projectName}(으)로 바꾸지 못해 현재 프로젝트로 진행합니다: ${reason}`);
+    }
+  }
+}
+
 /** ID / 비밀번호 / OTP 로그인 */
 export async function performLogin(page: Page, options: LoginOptions = {}): Promise<void> {
   const allowStartScreenReset = options.allowStartScreenReset ?? false;
@@ -213,6 +248,7 @@ export async function performLogin(page: Page, options: LoginOptions = {}): Prom
   }
 
   await openContrabassDashboard(page, allowStartScreenReset);
+  await ensureDefaultProject(page);
 }
 
 /** 만료 안내 모달이 떠 있으면 [연장]을 눌러 UI 세션을 이어간다. */
@@ -293,10 +329,17 @@ export async function recoverContrabassSession(
 
   await loginWithCredentials(page);
   if (resumeAt) {
+    // 프로젝트를 바꾸면 화면이 이동할 수 있으므로 먼저 맞춘 뒤 원래 화면으로 돌아간다.
+    // 재설정 창·로그인 화면이면 맞추지 않는다(기존처럼 원래 화면 이동·준비 확인에서 드러나게 둔다).
+    if (await page.locator(AUTHENTICATED_UI_SELECTOR).first().isVisible().catch(() => false)
+      && !await getStartScreenResetDialog(page).isVisible().catch(() => false)) {
+      await ensureDefaultProject(page);
+    }
     await page.goto(resumeAt, { waitUntil: 'load' });
     await waitForContrabassReady(page);
   } else {
     await openContrabassDashboard(page, false);
+    await ensureDefaultProject(page);
   }
   await disableCloudViewAutoPopup(page).catch(() => undefined);
 }
