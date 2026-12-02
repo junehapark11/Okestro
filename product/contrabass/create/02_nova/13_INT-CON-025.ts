@@ -45,7 +45,7 @@ async function waitForDashboardCardsIdle(
   ), {
     timeout: timeoutMs,
     intervals: [500, 1_000, 2_000],
-    message: 'INT-CON-025 | 대시보드가 표시될 때까지 기다리는 중(카드·자리표시 로딩)…',
+    message: `대시보드 카드 로딩이 ${timeoutMs / 1000}초 안에 끝나지 않았습니다.`,
   }).toBe(0);
 }
 
@@ -75,7 +75,7 @@ async function waitForDashboardInstanceRankingReady(
   }, {
     timeout: DASHBOARD_READY_TIMEOUT_MS,
     intervals: [2_000, 3_000, 5_000],
-    message: `INT-CON-025 | 대시보드 순위 표에 ${instanceName} 지표가 표시될 때까지 기다립니다.`,
+    message: `대시보드 순위 표에 ${instanceName} 지표가 ${DASHBOARD_READY_TIMEOUT_MS / 1000}초 안에 표시되지 않았습니다.`,
   }).toBe(true);
 }
 
@@ -83,11 +83,16 @@ async function waitForMetricCardsIdle(page: Page, timeoutMs = 60_000): Promise<v
   await expect.poll(async () => page.locator('.ant-card-loading:visible').count(), {
     timeout: timeoutMs,
     intervals: [250, 500, 1_000],
-    message: '지표 카드 로딩(ant-card-loading)이 끝나야 새로고침할 수 있습니다.',
+    message: `지표 카드 로딩이 ${timeoutMs / 1000}초 안에 끝나지 않아 새로고침할 수 없습니다.`,
   }).toBe(0);
 }
 
-async function clickMetricRefresh(page: Page): Promise<void> {
+const REFRESH_DISABLED_MESSAGE = (seconds: number) =>
+  `지표 새로고침 버튼이 ${seconds}초 동안 비활성 상태여서 누르지 못했습니다(지표 로딩이 끝나지 않음).`;
+const REFRESH_NOT_REENABLED_MESSAGE =
+  '지표 새로고침 후 버튼이 60초 안에 다시 활성화되지 않았습니다(지표 로딩이 끝나지 않음).';
+
+async function clickMetricRefresh(page: Page, { waitAfterClick = true } = {}): Promise<void> {
   const semanticRefresh = page
     .getByRole('button', { name: /refresh.*기준|기준.*refresh|기준/i })
     .filter({ visible: true })
@@ -110,29 +115,29 @@ async function clickMetricRefresh(page: Page): Promise<void> {
     refresh = iconRefresh;
   }
 
-  await expect(refresh).toBeVisible({ timeout: 30_000 });
+  await expect(refresh, '지표 새로고침 버튼이 30초 안에 표시되지 않았습니다.').toBeVisible({ timeout: 30_000 });
   await waitForMetricCardsIdle(page);
-  await expect(refresh).toBeEnabled({ timeout: 60_000 });
-  await refresh.scrollIntoViewIfNeeded();
+  await expect(refresh, REFRESH_DISABLED_MESSAGE(60)).toBeEnabled({ timeout: 60_000 });
+  await refresh.scrollIntoViewIfNeeded().catch((error: unknown) => {
+    throw new Error('지표 새로고침 버튼으로 화면을 이동하지 못했습니다.', { cause: error });
+  });
 
-  let clicked = false;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       await refresh.click({ timeout: 15_000, force: attempt > 1 });
-      clicked = true;
       break;
     } catch (error) {
-      if (attempt >= 3) throw error;
+      if (attempt >= 3) {
+        throw new Error('지표 새로고침 버튼을 3번 눌렀지만 클릭되지 않았습니다.', { cause: error });
+      }
       await page.waitForTimeout(1_000);
       await waitForMetricCardsIdle(page, 30_000).catch(() => undefined);
-      await expect(refresh).toBeEnabled({ timeout: 30_000 });
+      await expect(refresh, REFRESH_DISABLED_MESSAGE(30)).toBeEnabled({ timeout: 30_000 });
     }
   }
-  if (!clicked) {
-    throw new Error('INT-CON-025 | 지표 새로고침 버튼을 클릭하지 못했습니다.');
-  }
 
-  await expect(refresh).toBeEnabled({ timeout: 60_000 });
+  if (!waitAfterClick) return;
+  await expect(refresh, REFRESH_NOT_REENABLED_MESSAGE).toBeEnabled({ timeout: 60_000 });
   await waitForMetricCardsIdle(page);
 }
 
@@ -195,6 +200,13 @@ async function showMetricWaitOverlay(page: Page, message: string): Promise<() =>
   };
 }
 
+/** 모니터링 CPU 카드에 「데이터가 없습니다」만 표시될 때. */
+class MonitoringNoDataError extends Error {
+  constructor() {
+    super('CPU 모니터링 카드에 수집된 지표가 없습니다(「데이터가 없습니다」).');
+  }
+}
+
 async function readCurrentCpuUsage(page: Page): Promise<number> {
   const label = page
     .getByText(/^현재 가상 CPU 사용률$|^Current Virtual CPU Usage$/i)
@@ -207,65 +219,162 @@ async function readCurrentCpuUsage(page: Page): Promise<number> {
     const onMonitoring = await monitoringTab.getAttribute('aria-selected').catch(() => null);
     throw new Error(
       onMonitoring === 'true'
-        ? 'INT-CON-025 | 모니터링 탭은 열려 있으나 「현재 가상 CPU 사용률」 영역이 1분 안에 나타나지 않았습니다. UI/버전 차이 또는 탭 로딩 실패를 확인하세요.'
-        : 'INT-CON-025 | 인스턴스 모니터링 탭 또는 CPU 사용률 영역이 1분 안에 보이지 않았습니다.',
+        ? '모니터링 탭은 열려 있으나 「현재 가상 CPU 사용률」 영역이 1분 안에 나타나지 않았습니다. UI/버전 차이 또는 탭 로딩 실패를 확인하세요.'
+        : '인스턴스 모니터링 탭 또는 CPU 사용률 영역이 1분 안에 보이지 않았습니다.',
     );
   }
   const card = label.locator(
     'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-card ")][1]',
   );
   await expect(card).toBeVisible({ timeout: METRIC_UI_MAX_MS });
-  const cardText = (await card.innerText()).replace(/\s+/g, ' ').trim();
-  if (/데이터가 없습니다|no data/i.test(cardText) && !/(\d+(?:\.\d+)?)\s*%/.test(cardText)) {
-    throw new Error(
-      'INT-CON-025 | CPU 모니터링 카드는 있으나 아직 수집된 지표가 없습니다(「데이터가 없습니다」). 에이전트/수집 주기 또는 VM 부하 스크립트를 확인하세요.',
-    );
-  }
   try {
     await expect(card).not.toHaveClass(/ant-card-loading/, { timeout: METRIC_UI_MAX_MS });
   } catch {
     throw new Error(
-      'INT-CON-025 | CPU 모니터링 카드 로딩(ant-card-loading)이 1분 안에 끝나지 않았습니다.',
+      'CPU 모니터링 카드 로딩이 1분 안에 끝나지 않았습니다.',
     );
   }
 
   let usage: number | undefined;
   await expect.poll(async () => {
     const text = (await card.innerText()).replace(/\s+/g, ' ').trim();
-    if (/데이터가 없습니다|no data/i.test(text)) return false;
+    // 로딩이 끝난 뒤 언제든 「데이터가 없습니다」가 보이면 바로 알린다(기준값은 새로고침 1회 후 30초까지 다시 보고 FAIL 판정).
+    if (/데이터가 없습니다|no data/i.test(text) && !/(\d+(?:\.\d+)?)\s*%/.test(text)) {
+      throw new MonitoringNoDataError();
+    }
     const match = text.match(/(\d+(?:\.\d+)?)\s*%/);
     usage = match ? Number.parseFloat(match[1]) : undefined;
     return usage !== undefined;
   }, {
     timeout: METRIC_POLL_MAX_MS,
     intervals: [2_000, 3_000, 5_000],
-    message: 'INT-CON-025 | 5분 안에 현재 가상 CPU 사용률(%)을 읽지 못했습니다.',
+    message: '5분 안에 현재 가상 CPU 사용률(%)을 읽지 못했습니다.',
   }).toBe(true);
   return usage as number;
 }
 
+/** 「가상 CPU 사용률」 그래프 카드(헤더 제목 정확 일치). 「현재 가상 CPU 사용률」 카드와 구분한다. */
+function cpuUsageChartCard(page: Page): Locator {
+  return page
+    .locator('.ant-card')
+    .filter({ has: page.locator('.ant-card-head-title').getByText(/^가상 CPU 사용률$|^Virtual CPU Usage$/i) })
+    .filter({ visible: true })
+    .first();
+}
+
+/** 지표 카드 상태: 로딩 중 / 빈 상태(「데이터가 없습니다」) / 데이터 있음. */
+type MetricState = 'loading' | 'empty' | 'data';
+
+/** 「가상 CPU 사용률」 그래프 카드 상태. 그래프(본문의 큰 canvas/svg)가 그려져야 데이터 있음으로 본다. */
+async function cpuUsageChartState(page: Page, timeout: number): Promise<MetricState> {
+  const card = cpuUsageChartCard(page);
+  await expect(card, '모니터링 탭에 「가상 CPU 사용률」 그래프가 나타나지 않았습니다.').toBeVisible({ timeout });
+  if (await card.evaluate(element => element.classList.contains('ant-card-loading'), undefined, { timeout })) return 'loading';
+  if (await card.locator('.ant-skeleton, .ant-spin-spinning').filter({ visible: true }).count() > 0) return 'loading';
+  const emptyTitles = card.locator('.ant-empty-title').filter({ hasText: /데이터가 없습니다|no data/i });
+  if (await emptyTitles.filter({ visible: true }).count() > 0) return 'empty';
+  const hasGraph = await card.evaluate(element => Array.from(element.querySelectorAll('.ant-card-body canvas, .ant-card-body svg'))
+    .some(graph => graph.getBoundingClientRect().width > 100 && graph.getBoundingClientRect().height > 50), undefined, { timeout });
+  return hasGraph ? 'data' : 'loading';
+}
+
+/** 로딩이 끝날 때까지(빈 상태 또는 데이터) 기다린다. 기한까지 로딩이면 실패. */
+async function waitForMetricState(
+  page: Page,
+  readState: (timeout: number) => Promise<MetricState>,
+  deadline: number,
+  label: string,
+): Promise<'empty' | 'data'> {
+  for (;;) {
+    const remaining = deadline - Date.now();
+    const state = await readState(Math.max(1_000, remaining));
+    if (state !== 'loading') return state;
+    if (remaining <= 0) throw new Error(`${label} 로딩이 끝나지 않았습니다.`);
+    await page.waitForTimeout(Math.min(1_000, remaining));
+  }
+}
+
+/** 새로고침 뒤 재조회가 늦게 끝나도 이전 빈 상태를 확정하지 않도록, 데이터가 채워지기를 잠시 기다린다. */
+const NO_DATA_RECHECK_MS = 30_000;
+
+/**
+ * 빈 상태(「데이터가 없습니다」)면 지표 새로고침 1회 후, 클릭 시점부터 30초까지 다시 보고 그래도 비어 있으면 true.
+ * 처음부터 데이터가 있으면 새로고침하지 않고 false. 로딩 중은 데이터 있음으로 보지 않는다.
+ */
+async function stillNoDataAfterRefresh(
+  page: Page,
+  readState: (timeout: number) => Promise<MetricState>,
+  label: string,
+): Promise<boolean> {
+  if (await waitForMetricState(page, readState, Date.now() + METRIC_UI_MAX_MS, label) === 'data') return false;
+  // 30초는 실제 클릭 직후부터 센다. 클릭 뒤 버튼 재활성화·카드 로딩 대기도 이 30초 안에서 상태 확인으로 처리한다.
+  await clickMetricRefresh(page, { waitAfterClick: false });
+  const deadline = Date.now() + NO_DATA_RECHECK_MS;
+  let lastState: MetricState | undefined;
+  for (;;) {
+    // 기한까지(기한 시각 포함) 시작한 조회만 판정에 쓴다. 기한 직전에 쉬었다면 기한 시각에 한 번 더 읽는다.
+    const startedAt = Date.now();
+    if (startedAt > deadline) break;
+    lastState = await readState(Math.max(1_000, deadline - startedAt));
+    if (lastState === 'data') return false;
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(Math.min(3_000, deadline - Date.now()));
+  }
+  if (lastState === 'empty') return true;
+  throw new Error(`${label} 로딩이 새로고침 후 ${NO_DATA_RECHECK_MS / 1000}초 안에 끝나지 않았습니다.`);
+}
+
+/**
+ * 부하 전 모니터링 기준값을 읽는다. 「현재 가상 CPU 사용률」은 지표가 없어도 0%로 보이므로,
+ * 「가상 CPU 사용률」 그래프가 새로고침 1회 후 30초까지 「데이터가 없습니다」면 FAIL 사유로 던진다.
+ */
+async function readBaselineCpuUsage(page: Page): Promise<number> {
+  if (await stillNoDataAfterRefresh(page, timeout => cpuUsageChartState(page, timeout), '「가상 CPU 사용률」 그래프')) {
+    throw new Error(
+      '인스턴스 모니터링 「가상 CPU 사용률」에 새로고침 후에도 데이터가 없습니다(Prometheus 지표 수집 확인 필요).',
+    );
+  }
+  return readCurrentCpuUsage(page);
+}
+
+/** 마지막으로 읽은 값을 실패 문장에 붙인다. */
+function lastValueText(value: number | undefined): string {
+  return value === undefined ? '값을 읽지 못함' : `마지막 값 ${value}%`;
+}
+
 async function waitForCpuUsage(
   page: Page,
-  message: string,
+  waitMessage: string,
+  failureMessage: string,
   predicate: (usage: number) => boolean,
   timeout = METRIC_POLL_MAX_MS,
 ): Promise<number> {
-  const removeOverlay = await showMetricWaitOverlay(page, message);
-  let usage = 0;
+  const removeOverlay = await showMetricWaitOverlay(page, waitMessage);
+  let usage: number | undefined;
+  let readError: unknown;
   try {
     await expect.poll(async () => {
-      await refreshInstanceMonitoring(page);
-      usage = await readCurrentCpuUsage(page);
+      readError = undefined;
+      try {
+        await refreshInstanceMonitoring(page);
+        usage = await readCurrentCpuUsage(page);
+      } catch (error) {
+        readError = error;
+        throw error;
+      }
       return predicate(usage);
     }, {
       timeout,
       intervals: [5_000],
-      message,
     }).toBe(true);
+  } catch (error) {
+    // 새로고침·조회 자체가 실패했으면 그 사유를 그대로 남기고, 목표 미달일 때만 시간·마지막 값 문구를 쓴다.
+    if (readError !== undefined) throw readError;
+    throw new Error(`${failureMessage}(${lastValueText(usage)}).`, { cause: error });
   } finally {
     await removeOverlay();
   }
-  return usage;
+  return usage as number;
 }
 
 async function visibleMetricSurface(page: Page): Promise<Locator> {
@@ -278,6 +387,31 @@ async function verifyDashboard(page: Page, instanceName: string): Promise<void> 
   await openContrabassDashboardByMenu(page);
   await waitForContrabassDashboardSurface(page);
   await waitForDashboardInstanceRankingReady(page, instanceName);
+}
+
+function rankingTitle(title: RegExp): string {
+  return title.source.replace(/^\^|\$$/g, '');
+}
+
+/**
+ * 대시보드 「프로젝트 가상 CPU 할당량」 카드의 Top 10 표 상태.
+ * 표 placeholder(「데이터가 없습니다」, 아이콘 글자 포함)면 빈 상태, VM 행이 있으면 데이터 있음.
+ * 다른 VM은 있는데 내 VM만 Top 10 밖인 경우는 데이터 있음이다(부하 전 0%로 보고 진행).
+ */
+async function dashboardCpuRankingState(page: Page, timeout: number): Promise<MetricState> {
+  const heading = page.getByText(DASHBOARD_CPU_RANKING_TITLE).filter({ visible: true }).first();
+  await expect(heading, `대시보드 「${rankingTitle(DASHBOARD_CPU_RANKING_TITLE)}」 카드가 나타나지 않았습니다.`)
+    .toBeVisible({ timeout });
+  const panel = heading.locator(
+    'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-col ")][1]',
+  );
+  if (await panel.locator('.ant-card-loading, .ant-skeleton, .ant-spin-spinning').filter({ visible: true }).count() > 0) {
+    return 'loading';
+  }
+  const placeholder = panel.locator('.ant-table-placeholder').filter({ hasText: /데이터가 없습니다/ });
+  if (await placeholder.filter({ visible: true }).count() > 0) return 'empty';
+  if (await panel.locator('tbody tr:not(.ant-table-placeholder)').filter({ visible: true }).count() > 0) return 'data';
+  return 'loading';
 }
 
 async function readDashboardRankingUsage(
@@ -302,13 +436,13 @@ async function readDashboardRankingUsage(
   const rowText = (await row.innerText()).replace(/\s+/g, ' ').trim();
   if (/데이터가 없습니다|no data/i.test(rowText)) {
     throw new Error(
-      `INT-CON-025 | 대시보드 ${String(title)}에 ${instanceName}은 있으나 수집 데이터가 없습니다.`,
+      `대시보드 「${rankingTitle(title)}」 순위에 ${instanceName}은 있으나 수집 데이터가 없습니다(「데이터가 없습니다」).`,
     );
   }
   const match = rowText.match(/(\d+(?:\.\d+)?)\s*%/);
   if (!match) {
     throw new Error(
-      `INT-CON-025 | ${String(title)} 순위에서 ${instanceName}의 % 값을 읽지 못했습니다: ${rowText}`,
+      `대시보드 「${rankingTitle(title)}」 순위에서 ${instanceName}의 % 값을 읽지 못했습니다(행 내용: ${rowText}).`,
     );
   }
   return Number.parseFloat(match[1]);
@@ -321,28 +455,39 @@ async function readDashboardCpuRanking(page: Page, instanceName: string): Promis
 async function waitForDashboardCpuRanking(
   page: Page,
   instanceName: string,
-  message: string,
+  waitMessage: string,
+  failureMessage: string,
   predicate: (cpu: number) => boolean,
 ): Promise<number> {
   const removeOverlay = await showMetricWaitOverlay(
     page,
-    message,
+    waitMessage,
   );
-  let cpu = 0;
+  let cpu: number | undefined;
+  let readError: unknown;
   try {
     await expect.poll(async () => {
-      await refreshContrabassDashboard(page);
-      cpu = await readDashboardCpuRanking(page, instanceName);
+      readError = undefined;
+      try {
+        await refreshContrabassDashboard(page);
+        cpu = await readDashboardCpuRanking(page, instanceName);
+      } catch (error) {
+        readError = error;
+        throw error;
+      }
       return predicate(cpu);
     }, {
       timeout: METRIC_POLL_MAX_MS,
       intervals: [5_000],
-      message,
     }).toBe(true);
+  } catch (error) {
+    // 새로고침·조회 자체가 실패했으면 그 사유를 그대로 남기고, 목표 미달일 때만 시간·마지막 값 문구를 쓴다.
+    if (readError !== undefined) throw readError;
+    throw new Error(`${failureMessage}(${lastValueText(cpu)}).`, { cause: error });
   } finally {
     await removeOverlay();
   }
-  return cpu;
+  return cpu as number;
 }
 
 async function verifyInstanceMonitoring(page: Page, instanceName: string): Promise<void> {
@@ -350,13 +495,22 @@ async function verifyInstanceMonitoring(page: Page, instanceName: string): Promi
   await visibleMetricSurface(page);
 }
 
-/** 025 → 026 사이에 이어지는 부하 상태. 두 TC가 같은 부하를 보고 판정한다. */
+/**
+ * 025·026이 함께 쓰는 부하 상태. 부하는 한 번만 건다(025가 걸었으면 026이 이어받고, 아니면 026이 직접 건다).
+ * 판정은 TC별로 따로 한다: 025는 대시보드, 026은 인스턴스 모니터링 탭.
+ */
 export type DashboardLoadSession = {
   instanceName: string;
   consolePage?: Page;
+  /**
+   * 부하 명령 입력을 시작했다. 정리 리부트와 026 이어받기 기준이다.
+   * 입력 중 실패해도 VM에서 부하가 돌 수 있으므로, 026은 다시 걸지 않고 이어받는다(이중 부하 방지).
+   */
   loadStarted: boolean;
   rebooted: boolean;
   baselineMonitoringCpu?: number;
+  /** 025 1단계에서 모니터링 기준값을 읽다 난 오류. 025 판정에는 쓰지 않고 026 1단계에서 FAIL 사유로 쓴다. */
+  monitoringBaselineError?: unknown;
   baselineDashboardCpu?: number;
   loadedDashboardCpu?: number;
 };
@@ -381,44 +535,28 @@ async function softRebootFromList(page: Page, instanceName: string): Promise<voi
   await performInstancePowerAction(page, instanceName, SOFT_REBOOT_ACTION, SOFT_REBOOT_PATH, /ACTIVE|활성/i);
 }
 
-/**
- * INT-CON-025 대시보드 CPU 자원 변동 확인.
- * 부하 전 사용량 → 웹콘솔에서 main.sh 8→2(CPU 부하) → 대시보드 「프로젝트 가상 CPU 할당량」 순위에 반영될 때까지 확인.
- * 부하 전 모니터링 탭 CPU 값은 026이 쓰도록 같이 기록해 둔다.
- * 부하는 끄지 않고 026으로 넘긴다(리부트는 026, 중간 실패 시 정리는 cleanupDashboardLoad).
- */
-export async function verifyDashboardCpuResourceChange(
+function requireGuestAccount(tcId: string): { guestUsername: string; guestPassword: string } {
+  const { guestUsername, guestPassword } = TEST_ENV;
+  if (!guestUsername || !guestPassword) {
+    throw new Error(`${tcId} 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.`);
+  }
+  return { guestUsername, guestPassword };
+}
+
+/** 웹콘솔에 들어가 main.sh 8→2로 CPU 부하를 건다(단계 2개). */
+async function startCpuLoad(
   page: Page,
   context: BrowserContext,
   testInfo: TestInfo,
   session: DashboardLoadSession,
+  tcId: string,
+  stepNumber: () => number,
+  total: number,
 ): Promise<void> {
-  const { guestUsername, guestPassword } = TEST_ENV;
-  if (!guestUsername || !guestPassword) {
-    throw new Error('INT-CON-025 실행에는 VM_TEST_USERNAME과 VM_TEST_PW가 필요합니다.');
-  }
+  const { guestUsername, guestPassword } = requireGuestAccount(tcId);
   const { instanceName } = session;
-
-  await step(1, 4, '부하 전 자원 사용량 확인', async () => {
-    const instanceRow = await findInstanceRow(page, instanceName);
-    await expect(instanceRow).toContainText(/ACTIVE|활성/i);
-    await expect(instanceRow).toContainText(/RUNNING|실행|가동/i);
-
-    await verifyInstanceMonitoring(page, instanceName);
-    session.baselineMonitoringCpu = await readCurrentCpuUsage(page);
-    await verifyDashboard(page, instanceName);
-    await refreshContrabassDashboard(page);
-    session.baselineDashboardCpu = await readDashboardCpuRanking(page, instanceName);
-    detail({
-      instance: instanceName,
-      project: TEST_ENV.projectName,
-      monitoringCpu: `${session.baselineMonitoringCpu}%`,
-      dashboardCpu: `${session.baselineDashboardCpu}%`,
-    });
-    await captureStep(page, testInfo, 'INT-CON-025-before-load');
-  });
-
-  session.consolePage = await step(2, 4, '인스턴스 웹콘솔 진입', async () => {
+  await session.consolePage?.close().catch(() => undefined);
+  session.consolePage = await step(stepNumber(), total, '인스턴스 웹콘솔 진입', async () => {
     const currentRow = await findInstanceRow(page, instanceName);
     return openPreparedGuestConsole(
       page,
@@ -430,14 +568,69 @@ export async function verifyDashboardCpuResourceChange(
     );
   });
 
-  await step(3, 4, 'CPU 부하 실행', async () => {
+  await step(stepNumber(), total, 'CPU 부하 실행', async () => {
     const consolePage = session.consolePage as Page;
     session.loadStarted = true;
     await runGuestConsoleCommands(consolePage, ['bash main.sh']);
     await runGuestConsoleCommands(consolePage, ['8']);
     await runGuestConsoleCommands(consolePage, ['2']);
-    await captureStep(consolePage, testInfo, 'INT-CON-025-load-command');
+    await captureStep(consolePage, testInfo, `${tcId}-load-command`);
+  }, session.consolePage);
+}
+
+/**
+ * INT-CON-025 대시보드 CPU 자원 변동 확인.
+ * 부하 전 사용량 → 웹콘솔에서 main.sh 8→2(CPU 부하) → 대시보드 「프로젝트 가상 CPU 할당량」 순위에 반영될 때까지 확인.
+ * 부하 전 모니터링 탭 CPU 값은 026이 쓰도록 같이 기록해 둔다(읽지 못해도 025 판정에는 쓰지 않는다).
+ * 대시보드 Top 10이 새로고침 후에도 비어 있으면 부하 없이 1단계에서 FAIL한다(026은 필요하면 직접 부하를 건다).
+ * 부하는 끄지 않고 026으로 넘긴다(리부트는 026, 중간 실패 시 정리는 cleanupDashboardLoad).
+ */
+export async function verifyDashboardCpuResourceChange(
+  page: Page,
+  context: BrowserContext,
+  testInfo: TestInfo,
+  session: DashboardLoadSession,
+): Promise<void> {
+  requireGuestAccount('INT-CON-025');
+  const { instanceName } = session;
+
+  await step(1, 4, '부하 전 자원 사용량 확인', async () => {
+    const instanceRow = await findInstanceRow(page, instanceName);
+    await expect(instanceRow).toContainText(/ACTIVE|활성/i);
+    await expect(instanceRow).toContainText(/RUNNING|실행|가동/i);
+
+    // 026용 기준값. 부하를 걸기 전에만 읽을 수 있어 여기서 읽되, 실패해도 025는 계속하고 026에서 FAIL 사유로 쓴다.
+    try {
+      await verifyInstanceMonitoring(page, instanceName);
+      session.baselineMonitoringCpu = await readBaselineCpuUsage(page);
+    } catch (error) {
+      session.monitoringBaselineError = error;
+    }
+
+    const dashboardLabel = `대시보드 「${rankingTitle(DASHBOARD_CPU_RANKING_TITLE)}」 Top 10`;
+    const dashboardNoData = new Error(
+      `${dashboardLabel}에 새로고침 후에도 데이터가 없습니다(Prometheus 지표 수집 확인 필요).`,
+    );
+    const readDashboardState = (timeout: number) => dashboardCpuRankingState(page, timeout);
+    await openContrabassDashboardByMenu(page);
+    await waitForContrabassDashboardSurface(page);
+    if (await stillNoDataAfterRefresh(page, readDashboardState, dashboardLabel)) throw dashboardNoData;
+    // 데이터를 확인한 화면에서 바로 기준값을 읽는다(추가 새로고침이 임시 빈 상태를 만들어 오판하지 않게).
+    await waitForDashboardInstanceRankingReady(page, instanceName);
+    session.baselineDashboardCpu = await readDashboardCpuRanking(page, instanceName);
+    detail({
+      instance: instanceName,
+      project: TEST_ENV.projectName,
+      monitoringCpu: session.baselineMonitoringCpu === undefined
+        ? '확인 실패(INT-CON-026에서 판정)'
+        : `${session.baselineMonitoringCpu}%`,
+      dashboardCpu: `${session.baselineDashboardCpu}%`,
+    });
+    await captureStep(page, testInfo, 'INT-CON-025-before-load');
   });
+
+  let stepNo = 1;
+  await startCpuLoad(page, context, testInfo, session, 'INT-CON-025', () => ++stepNo, 4);
 
   await step(4, 4, '부하 반영 확인', async () => {
     await page.bringToFront();
@@ -447,6 +640,8 @@ export async function verifyDashboardCpuResourceChange(
       page,
       instanceName,
       'CPU 부하가 대시보드 「프로젝트 가상 CPU 할당량」에 반영되기를 기다리고 있습니다.',
+      `5분 안에 대시보드 「프로젝트 가상 CPU 할당량」 순위의 CPU 사용률이 부하 전(${baselineCpu}%)보다 `
+        + `${DASHBOARD_CPU_RISE_PERCENT_POINTS}%p 이상 오르지 않았습니다`,
       current => current >= baselineCpu + DASHBOARD_CPU_RISE_PERCENT_POINTS,
     );
     detail({
@@ -471,25 +666,56 @@ async function captureMonitoringBelow(page: Page, testInfo: TestInfo, name: stri
 
 /**
  * INT-CON-026 인스턴스 모니터링 정보 조회 및 연동 정합성 검증.
- * 025가 건 부하(main.sh 8→2)로 인스턴스 상세 > 모니터링 탭 값이 실제로 오르고,
- * 소프트 리부트로 부하를 끈 뒤 다시 내려가는지(정상 변동) 확인한다.
+ * 모니터링 탭 데이터·부하 전 값 확인 → (025 부하가 없으면 직접 웹콘솔에서 main.sh 8→2) →
+ * 모니터링 탭 값 상승 → 소프트 리부트로 부하 종료 → 값 감소(정상 변동) 확인.
+ * 모니터링 탭이 새로고침 후에도 비어 있으면 부하 없이 1단계에서 FAIL한다.
  */
 export async function verifyInstanceMonitoringChange(
   page: Page,
+  context: BrowserContext,
   testInfo: TestInfo,
   session: DashboardLoadSession,
 ): Promise<void> {
-  const { instanceName, baselineMonitoringCpu } = session;
-  if (!session.loadStarted || baselineMonitoringCpu === undefined) {
-    throw new Error('INT-CON-025에서 부하 전 모니터링 값을 확보하지 못했거나 부하를 걸지 못했습니다. 025 실패 원인을 먼저 확인하세요.');
+  const { instanceName } = session;
+  const reuseLoad = session.loadStarted;
+  const total = reuseLoad ? 5 : 7;
+  let stepNo = 0;
+  const next = () => ++stepNo;
+
+  const baselineMonitoringCpu = await step(next(), total, '모니터링 데이터·부하 전 값 확인', async () => {
+    if (session.monitoringBaselineError !== undefined) {
+      // 026 실패 증적이 모니터링 탭을 담도록 화면을 옮긴 뒤, 025 1단계에서 본 실패 사유로 FAIL한다.
+      // 화면 이동이 실패해도 원래 실패 사유를 유지한다.
+      await page.bringToFront()
+        .then(() => verifyInstanceMonitoring(page, instanceName))
+        .catch(() => undefined);
+      throw session.monitoringBaselineError;
+    }
+    if (session.baselineMonitoringCpu === undefined) {
+      // 025가 모니터링 확인 전에 멈췄다(부하도 아직 없음). 지금 직접 읽는다.
+      await page.bringToFront();
+      await verifyInstanceMonitoring(page, instanceName);
+      session.baselineMonitoringCpu = await readBaselineCpuUsage(page);
+    }
+    detail({
+      instance: instanceName,
+      monitoringCpu: `${session.baselineMonitoringCpu}%`,
+      load: reuseLoad ? 'INT-CON-025 부하 이어받음' : 'INT-CON-026에서 직접 실행',
+    });
+    return session.baselineMonitoringCpu;
+  });
+
+  if (!reuseLoad) {
+    await startCpuLoad(page, context, testInfo, session, 'INT-CON-026', next, total);
   }
 
-  const loadedCpu = await step(1, 4, '부하 중 모니터링 값 상승 확인', async () => {
+  const loadedCpu = await step(next(), total, '부하 중 모니터링 값 상승 확인', async () => {
     await page.bringToFront();
     await verifyInstanceMonitoring(page, instanceName);
     const usage = await waitForCpuUsage(
       page,
       'CPU 부하가 모니터링 지표에 반영되기를 기다리고 있습니다.',
+      '5분 안에 모니터링 CPU 사용률이 90% 이상으로 오르지 않았습니다',
       current => current >= 90,
     );
     await captureStep(page, testInfo, 'INT-CON-026-monitoring-under-load');
@@ -498,18 +724,19 @@ export async function verifyInstanceMonitoringChange(
     return usage;
   });
 
-  await step(2, 4, '소프트 리부트로 부하 종료', async () => {
+  await step(next(), total, '소프트 리부트로 부하 종료', async () => {
     await session.consolePage?.close().catch(() => undefined);
     session.consolePage = undefined;
     await softRebootFromList(page, instanceName);
     session.rebooted = true;
   });
 
-  const recoveredCpu = await step(3, 4, '리부트 후 모니터링 값 감소 확인', async () => {
+  const recoveredCpu = await step(next(), total, '리부트 후 모니터링 값 감소 확인', async () => {
     await verifyInstanceMonitoring(page, instanceName);
     const usage = await waitForCpuUsage(
       page,
       '소프트 리부트 후 CPU 지표가 정상화되기를 기다리고 있습니다.',
+      '소프트 리부트 후 5분 안에 모니터링 CPU 사용률이 30% 이하로 내려가지 않았습니다',
       current => current <= 30,
     );
     await captureStep(page, testInfo, 'INT-CON-026-monitoring-after-reboot');
@@ -517,7 +744,7 @@ export async function verifyInstanceMonitoringChange(
     return usage;
   });
 
-  await step(4, 4, '모니터링 변동 판정', async () => {
+  await step(next(), total, '모니터링 변동 판정', async () => {
     const trend = `${baselineMonitoringCpu}% → ${loadedCpu}% → ${recoveredCpu}%`;
     detail({ cpu: trend });
     expect(
