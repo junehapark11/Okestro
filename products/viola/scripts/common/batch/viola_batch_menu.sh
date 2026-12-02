@@ -100,7 +100,7 @@ viola_batch_show_requirements_header() {
 			_vl_print_test_env_info
 		else
 			echo "📌 테스트 환경 정보"
-			echo "  • DOMAIN      : ${DOMAIN:-}"
+			echo "  • DOMAIN      : ${DOMAIN%%/v1/viola*}"
 			echo "  • CLUSTER     : ${X_PROVIDER_NAME:-}"
 			echo "  • NAMESPACE   : ${NAMESPACE:-}"
 			echo ""
@@ -418,7 +418,7 @@ viola_batch_ensure_api_helpers() {
 	fi
 	local _root="${VL_BATCH_PROJECT_ROOT}"
 	# shellcheck disable=SC1091
-	[[ -f "${_root}/scripts/common/vl_http.sh" ]] && source "${_root}/scripts/common/vl_http.sh"
+	[[ -f "${_root}/scripts/common/viola-http/vl_http.sh" ]] && source "${_root}/scripts/common/viola-http/vl_http.sh"
 	# shellcheck disable=SC1091
 	[[ -f "${_root}/scripts/common/vl_get_resource_details.sh" ]] && source "${_root}/scripts/common/vl_get_resource_details.sh"
 	declare -f api_get_with_status >/dev/null 2>&1
@@ -695,7 +695,7 @@ viola_batch_preflight_s10_load_helpers() {
 	viola_batch_ensure_api_helpers || return 1
 	if ! declare -f call_api_get_v2_with_parsing >/dev/null 2>&1; then
 		# shellcheck disable=SC1091
-		[[ -f "${_root}/scripts/common/vl_http.sh" ]] && source "${_root}/scripts/common/vl_http.sh"
+		[[ -f "${_root}/scripts/common/viola-http/vl_http.sh" ]] && source "${_root}/scripts/common/viola-http/vl_http.sh"
 	fi
 	# shellcheck disable=SC1091
 	[[ -f "${_root}/scripts/common/scenario_common.sh" ]] && source "${_root}/scripts/common/scenario_common.sh"

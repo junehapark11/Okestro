@@ -1,8 +1,10 @@
 #!/bin/bash
 # Viola Auth/Bearer 선택·준비 흐름 (lib/ui.sh · token.sh)
+# main.sh 가 source 한다 (순서: flow → ui → store → steps → wizard). 직접 실행하지 않는다.
 
 _DEPS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_DEPS_PROJECT_ROOT="$(cd "${_DEPS_SCRIPT_DIR}/../.." && pwd)"
+# 이 파일은 products/viola/scripts/common/env/ 에 있으므로 viola 루트는 세 단계 위
+_DEPS_PROJECT_ROOT="$(cd "${_DEPS_SCRIPT_DIR}/../../.." && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT:-$_DEPS_PROJECT_ROOT}"
 
 # --- 공통 ---
@@ -33,7 +35,7 @@ _vl_flow_sync_domain() {
 	if [[ "$DOMAIN" == "$DOMAIN_AUTH" || -z "$DOMAIN" ]]; then
 		export DOMAIN="$DOMAIN_AUTH"
 	else
-		echo "   - 사용자 설정 DOMAIN 유지: $DOMAIN"
+		echo "   - 사용자 설정 DOMAIN 유지: ${DOMAIN%%/v1/viola*}"
 	fi
 }
 
@@ -253,6 +255,13 @@ setup_auth_environment() {
 		_vl_flow_keep_settings_menu "Auth" "AUTH_COOKIE" || return 0
 	fi
 
+	if [[ -z "${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}" ]] \
+		&& declare -f _vl_capture_solution_version >/dev/null 2>&1; then
+		_vl_capture_solution_version || true
+	fi
+
+	declare -f _vl_apply_domain_for_version >/dev/null 2>&1 && _vl_apply_domain_for_version
+
 	echo -e "\n${GREEN}✅ Auth 환경 준비 완료${NC}"
 	sleep 3
 }
@@ -267,6 +276,13 @@ setup_bearer_environment() {
 	else
 		_vl_flow_keep_settings_menu "Bearer" "ACCESS_TOKEN" || return 0
 	fi
+
+	if [[ -z "${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}" ]] \
+		&& declare -f _vl_capture_solution_version >/dev/null 2>&1; then
+		_vl_capture_solution_version || true
+	fi
+
+	declare -f _vl_apply_domain_for_version >/dev/null 2>&1 && _vl_apply_domain_for_version
 
 	echo -e "\n${GREEN}✅ Bearer 환경 준비 완료${NC}"
 	sleep 3

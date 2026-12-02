@@ -1079,6 +1079,38 @@ _cb_contrabass_finalize_connection_env() {
     "$1" "${2:-}" "${3:-}" "${4:-}" "${5:-}" 1
 }
 
+_cb_ensure_solution_version_lib() {
+  declare -f sv_capture_installed_version >/dev/null 2>&1 && return 0
+  local _lib="${LIB_ROOT:-}"
+  if [[ -z "$_lib" && -n "${PROJECT_ROOT:-}" ]]; then
+    _lib="$(cd "$PROJECT_ROOT/../../lib" 2>/dev/null && pwd)"
+  fi
+  [[ -n "$_lib" && -f "$_lib/solution_version.sh" ]] && source "$_lib/solution_version.sh"
+}
+
+# [1] 연결/인증 저장 후 설치 솔루션 버전을 env.sh에 보관
+_cb_capture_solution_version_after_connection() {
+  local product="${1:-CONTRABASS}"
+  local st="CONTRABASS"
+  local env_file ver=""
+  [[ "$product" == "CEPH (SDS+)" ]] && st="OKESTRO_CEPH"
+  _cb_ensure_solution_version_lib
+  declare -f sv_capture_installed_version >/dev/null 2>&1 || return 1
+  env_file=$(get_env_file_path)
+  [[ -n "$env_file" && -f "$env_file" ]] && source "$env_file" 2>/dev/null || true
+  echo ""
+  echo "🔍 솔루션 버전을 확인합니다..."
+  ver="$(TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-$env_file}" ENV_FILE="${ENV_FILE:-$env_file}" \
+    sv_capture_installed_version "$st" "$env_file" 2>/dev/null || true)"
+  if declare -f sv_print_captured_version >/dev/null 2>&1; then
+    sv_print_captured_version "$ver"
+  else
+    echo "✅ 솔루션 버전: ${ver:-"(조회 실패)"}"
+  fi
+  echo ""
+  sleep 2
+}
+
 # 연결/인증(Tier-1) 필수값 검증, 누락 항목은 CB_VALIDATE_MISSING
 validate_contrabass_connection_env() {
   CB_VALIDATE_MISSING=()
@@ -1402,7 +1434,7 @@ _show_current_env_contrabass_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE AVAILABILITY_ZONE STORAGE_BACKEND PREFIX; do
+  for _lbl in SOLUTION_VERSION_CONTRABASS SOLUTION_VERSION PROVIDER PROJECT IMAGE CUSTOMER_VOL_TYPE AVAILABILITY_ZONE STORAGE_BACKEND PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1422,6 +1454,15 @@ _show_current_env_contrabass_tiered() {
       for var in "${_conn_vars[@]}"; do
         _show_env_var_line "$max_var_len" "$var"
       done
+      local _svp="${SOLUTION_VERSION_CONTRABASS:-}" _svg="${SOLUTION_VERSION:-}"
+      if [[ -n "$_svp" && "$_svp" != v* ]]; then
+        _svp="v${_svp}"
+      fi
+      if [[ -n "$_svg" && "$_svg" != v* ]]; then
+        _svg="v${_svg}"
+      fi
+      _show_env_resource_name_line "$max_var_len" "SOLUTION_VERSION_CONTRABASS" "$_svp"
+      _show_env_resource_name_line "$max_var_len" "SOLUTION_VERSION" "$_svg"
     fi
     echo ""
     echo "⚙️ 테스트 환경"
@@ -1462,7 +1503,7 @@ _show_current_env_ceph_tiered() {
     [[ -z "$var" ]] && continue
     ((${#var} > max_var_len)) && max_var_len=${#var}
   done
-  for _lbl in PROVIDER PREFIX; do
+  for _lbl in SOLUTION_VERSION_OKESTRO_CEPH SOLUTION_VERSION PROVIDER PREFIX; do
     ((${#_lbl} > max_var_len)) && max_var_len=${#_lbl}
   done
 
@@ -1482,6 +1523,15 @@ _show_current_env_ceph_tiered() {
       for var in "${_conn_vars[@]}"; do
         _show_env_var_line "$max_var_len" "$var"
       done
+      local _svp="${SOLUTION_VERSION_OKESTRO_CEPH:-}" _svg="${SOLUTION_VERSION:-}"
+      if [[ -n "$_svp" && "$_svp" != v* ]]; then
+        _svp="v${_svp}"
+      fi
+      if [[ -n "$_svg" && "$_svg" != v* ]]; then
+        _svg="v${_svg}"
+      fi
+      _show_env_resource_name_line "$max_var_len" "SOLUTION_VERSION_OKESTRO_CEPH" "$_svp"
+      _show_env_resource_name_line "$max_var_len" "SOLUTION_VERSION" "$_svg"
     fi
     echo ""
     echo "⚙️ 테스트 환경"
@@ -1835,6 +1885,8 @@ input_env_values() {
   if [[ $confirm_result -eq 99 ]]; then
     return 99
   fi
+
+  _cb_capture_solution_version_after_connection "$product"
 
   break
   done

@@ -56,7 +56,7 @@ _logger_print_env_snapshot_if_any() {
     if [[ "${UI_TARGET_PRODUCT:-}" == "VIOLA" ]] || [[ "${LOG_VIEW_PRODUCT:-viola}" == "viola" ]]; then
         if [[ -n "${DOMAIN:-}" ]]; then
             printf '  • %-12s : ' "DOMAIN"
-            echo -e "${PURPLE}${DOMAIN}${NC}"
+            echo -e "${PURPLE}${DOMAIN%%/v1/viola*}${NC}"
             printed=true
         fi
         if [[ -n "${NAMESPACE:-}" ]]; then

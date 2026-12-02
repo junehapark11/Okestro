@@ -3,7 +3,7 @@
 # K8s API 자동화 테스트 시스템 - 메인 스크립트
 # =============================================================================
 # - automation-unified/lib (ui.sh, env_check.sh) 공통 사용
-# - setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit → scripts/common/vl_env_flow.sh
+# - setup_auth_environment, setup_bearer_environment, select_environment, cleanup_on_exit → scripts/common/env/flow.sh
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -63,6 +63,9 @@ fi
 if [[ -f "$LIB_ROOT/token.sh" ]]; then
     source "$LIB_ROOT/token.sh"
 fi
+if [[ -f "$LIB_ROOT/solution_version.sh" ]]; then
+    source "$LIB_ROOT/solution_version.sh"
+fi
 
 # run.sh에서 JQ_PATH/CURL_PATH를 넘겼으면 재검사 생략
 if [[ -z "${JQ_PATH:-}" || -z "${CURL_PATH:-}" ]]; then
@@ -107,13 +110,15 @@ fi
 # -----------------------------------------------------------------------------
 # 3. VL 전용 스크립트 로드
 # -----------------------------------------------------------------------------
-## vl_normalize_portal_auth_env 등 — env_setup보다 먼저 (구 TOKEN → AUTH_COOKIE 승격)
-if [[ -f "$SCRIPT_DIR/scripts/common/vl_env_flow.sh" ]]; then
-    source "$SCRIPT_DIR/scripts/common/vl_env_flow.sh"
-fi
-if [[ -f "$PROJECT_ROOT/scripts/common/env_setup.sh" ]]; then
-    source "$PROJECT_ROOT/scripts/common/env_setup.sh"
-fi
+# 환경 설정 마법사 및 Auth/Bearer 흐름 (env_settings_menu, vl_normalize_portal_auth_env 등)
+# 순서: flow → ui → store → steps → wizard  (flow 의 vl_normalize_portal_auth_env 가 먼저 정의되도록)
+export SCRIPT_DIR
+for _vl_env_part in flow ui store steps wizard; do
+    if [[ -f "$SCRIPT_DIR/scripts/common/env/${_vl_env_part}.sh" ]]; then
+        source "$SCRIPT_DIR/scripts/common/env/${_vl_env_part}.sh"
+    fi
+done
+unset _vl_env_part
 
 # 로거 공용 함수 로드
 if [[ -f "$LIB_ROOT/logger.sh" ]]; then

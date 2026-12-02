@@ -8,7 +8,7 @@
 [[ -z "${LIB_ROOT:-}" && -n "${PROJECT_ROOT:-}" ]] && _SC_REPO="$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)" && [[ -n "$_SC_REPO" ]] && export LIB_ROOT="${_SC_REPO}/lib" && unset _SC_REPO
 
 # 공통 스크립트 로드
-source "$PROJECT_ROOT/scripts/common/vl_http.sh"
+source "$PROJECT_ROOT/scripts/common/viola-http/vl_http.sh"
 source "$PROJECT_ROOT/scripts/common/timing.sh"
 source "$PROJECT_ROOT/scripts/common/resource_ids.sh"
 [[ -n "${LIB_ROOT:-}" && -f "${LIB_ROOT}/logger.sh" ]] && source "${LIB_ROOT}/logger.sh"

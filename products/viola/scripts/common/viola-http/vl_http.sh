@@ -5,14 +5,14 @@
 
 # PROJECT_ROOT: 이미 설정돼 있으면 유지, 없을 때만 계산
 _VH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_VH_DIR}/../.." && pwd)}"
+PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${_VH_DIR}/../../.." && pwd)}"
 unset _VH_DIR
 
 # 환경 변수 로드 (경로가 현재 셸에서 접근 불가 시 스크립트 기준 경로로 재시도, WSL/Windows 불일치 대응)
 if [[ -f "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh" ]]; then
     source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
 else
-    _vh_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    _vh_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
     if [[ -f "$_vh_root/config/env.sh" ]]; then
         PROJECT_ROOT="$_vh_root"
         source "${VL_CONFIG_DIR:-$PROJECT_ROOT/config}/env.sh"
@@ -24,11 +24,11 @@ else
 fi
 
 # lib 경로: vl_http.sh 자신 위치 기준으로 고정 (호출 경로/환경 변수 무관)
-# vl_http.sh = products/viola/scripts/common → ../../../../lib = automation-unified/lib
+# vl_http.sh = products/viola/scripts/common/viola-http → ../../../../../lib = automation-unified/lib
 _VH_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 _VH_LIB_ROOT=""
-if [[ -n "$_VH_SELF_DIR" && -f "${_VH_SELF_DIR}/../../../../lib/http.sh" ]]; then
-    _VH_LIB_ROOT="$(cd "${_VH_SELF_DIR}/../../../../lib" 2>/dev/null && pwd)"
+    if [[ -n "$_VH_SELF_DIR" && -f "${_VH_SELF_DIR}/../../../../../lib/http.sh" ]]; then
+    _VH_LIB_ROOT="$(cd "${_VH_SELF_DIR}/../../../../../lib" 2>/dev/null && pwd)"
 fi
 if [[ -z "$_VH_LIB_ROOT" ]]; then
     _VH_LIB_ROOT="${LIB_ROOT:-}"
@@ -494,10 +494,12 @@ viola_domain_v2() {
     fi
 }
 
-_vl_http_with_v2_base() {
+# 지정한 base URL로 일시 전환해 명령 실행 ($1=base, 나머지=실행할 명령)
+_vl_http_with_base() {
+    local base="$1"; shift
     local saved_base="${VL_HTTP_BASE_URL:-}"
     local rc=0
-    export VL_HTTP_BASE_URL="$(viola_domain_v2)"
+    export VL_HTTP_BASE_URL="$base"
     "$@" || rc=$?
     if [[ -n "$saved_base" ]]; then
         export VL_HTTP_BASE_URL="$saved_base"
@@ -507,10 +509,96 @@ _vl_http_with_v2_base() {
     return "$rc"
 }
 
+_vl_http_with_v2_base() {
+    _vl_http_with_base "$(viola_domain_v2)" "$@"
+}
+
 # v2 base로 GET (상태 코드·본문 반환) — /management/clusters 등. DOMAIN(v1)은 그대로 둠.
 api_get_v2_with_status() {
     local endpoint="$1" description="$2"
     _vl_http_with_v2_base api_get_with_status "$endpoint" "$description"
+}
+
+# 설치 솔루션 버전이 4.x.x 인지 (v 접두사 무시)
+# 4.x.x 는 DOMAIN 이 vl_api_v4.sh 의 VL_API_V4_BASE_PATH 로 설정된다.
+viola_is_v4_solution() {
+    local v="${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}"
+    v="${v#[vV]}"
+    [[ "$v" == 4.* ]]
+}
+
+# 4.x 파일 로드. HTTP(version4/vl_http_v4.sh)와 API(version4/vl_api_v4.sh)를 각각 확인한다.
+# API 만 먼저 읽힌 경우(도메인 설정)에도 HTTP 를 빠뜨리지 않는다.
+_VL_HTTP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_vl_http_v4_load() {
+    if ! declare -f http_v4_get_with_status >/dev/null 2>&1; then
+        [[ -r "${_VL_HTTP_DIR}/version4/vl_http_v4.sh" ]] && source "${_VL_HTTP_DIR}/version4/vl_http_v4.sh"
+    fi
+    if ! declare -f api_v4_get_clusters_with_status >/dev/null 2>&1; then
+        [[ -r "${_VL_HTTP_DIR}/version4/vl_api_v4.sh" ]] && source "${_VL_HTTP_DIR}/version4/vl_api_v4.sh"
+    fi
+    declare -f http_v4_get_with_status >/dev/null 2>&1 \
+        && declare -f api_v4_get_clusters_with_status >/dev/null 2>&1
+}
+
+# ---- 환경 설정 조회 API 디스패처 ----
+# 4.x.x : vl_api_v4.sh 의 api_v4_* (요청은 vl_http_v4.sh)
+# 3.x.x : 아래 기존 구현 그대로 사용 (버전 미확인 시도 3.x 와 동일)
+
+# 클러스터 목록
+#   3.x : GET {DOMAIN(v2)}/management/clusters
+api_get_clusters_with_status() {
+    local description="${1:-클러스터 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_get_clusters_with_status "$description"
+    else
+        api_get_v2_with_status "/management/clusters" "$description"
+    fi
+}
+
+# 네임스페이스 목록
+#   3.x : GET {DOMAIN}/multi-cluster/namespaces
+api_get_namespaces_with_status() {
+    local description="${1:-NAMESPACE 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_get_namespaces_with_status "$description"
+    else
+        api_get_with_status "/multi-cluster/namespaces" "$description"
+    fi
+}
+
+# 노드 목록
+#   3.x : GET {DOMAIN}/multi-cluster/nodes
+api_get_nodes_with_status() {
+    local description="${1:-노드 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_get_nodes_with_status "$description"
+    else
+        api_get_with_status "/multi-cluster/nodes" "$description"
+    fi
+}
+
+# 노드 상세 ($1=노드명)
+#   3.x : GET {DOMAIN}/nodes/{name}
+api_get_node_detail_with_status() {
+    local node_name="$1" description="${2:-노드 상세 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_get_node_detail_with_status "$node_name" "$description"
+    else
+        api_get_with_status "/nodes/${node_name}" "$description"
+    fi
+}
+
+# 이미지 저장소 목록 (환경 설정의 목록 선택용)
+#   4.x : POST {DOMAIN}/image-registry/list
+#   3.x : 목록 조회 미지원(return 1) — 호출부가 직접 입력으로 처리
+api_get_image_registries_with_status() {
+    local description="${1:-이미지 저장소 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_get_image_registries_with_status "$description"
+    else
+        return 1
+    fi
 }
 
 # v2 base로 GET + 결과 파싱·화면 출력

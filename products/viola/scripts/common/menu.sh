@@ -190,27 +190,24 @@ _vl_menu_invoke_wizard() {
 	fi
 }
 
-# 솔루션 버전 조회
+# 솔루션 버전 (환경설정에서 보관한 SOLUTION_VERSION 우선)
 _vl_fetch_solution_version_string() {
-	local v="" _lib="${LIB_ROOT:-$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)}"
-	if ! declare -f fetch_installed_solution_version >/dev/null 2>&1; then
-		[[ -f "${_lib}/solution_version.sh" ]] && source "${_lib}/solution_version.sh"
-	fi
-	[[ -z "${ACCESS_TOKEN:-}" && -n "${BEARER_TOKEN:-}" ]] && export ACCESS_TOKEN="$BEARER_TOKEN"
-	declare -f vl_normalize_portal_auth_env >/dev/null 2>&1 && vl_normalize_portal_auth_env
-	if declare -f fetch_installed_solution_version >/dev/null 2>&1; then
-		v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
-		if [[ -z "$v" && -n "${ACCESS_TOKEN:-}" ]] \
-			&& ! { declare -f portal_cookie_auth_active >/dev/null 2>&1 && portal_cookie_auth_active; }; then
-			local _vl_token_cli="${TOKEN_CLI:-${_lib}/token_cli.sh}"
-			if [[ -f "$_vl_token_cli" ]]; then
-				TOKEN_QUIET=1 TOKEN_ENV_FILE="${TOKEN_ENV_FILE:-${VL_CONFIG_DIR:-${__MENU_ROOT}/config}/env.sh}" \
-					TOKEN_LOG_FILE="${TOKEN_LOG_FILE:-/dev/null}" TOKEN_BEARER_MODE="${TOKEN_BEARER_MODE:-true}" \
-					bash "$_vl_token_cli" ensure_valid_token >/dev/null 2>&1 || true
-				declare -f reload_token_env >/dev/null 2>&1 && reload_token_env 2>/dev/null || true
-				v="$(fetch_installed_solution_version VIOLA 2>/dev/null || true)"
-			fi
+	local v="${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}"
+	local _lib="${LIB_ROOT:-$(cd "${__MENU_ROOT}/../../lib" 2>/dev/null && pwd)}"
+	if [[ -z "$v" ]]; then
+		if ! declare -f sv_capture_installed_version >/dev/null 2>&1; then
+			[[ -f "${_lib}/solution_version.sh" ]] && source "${_lib}/solution_version.sh"
 		fi
+		[[ -z "${ACCESS_TOKEN:-}" && -n "${BEARER_TOKEN:-}" ]] && export ACCESS_TOKEN="$BEARER_TOKEN"
+		declare -f vl_normalize_portal_auth_env >/dev/null 2>&1 && vl_normalize_portal_auth_env
+		if declare -f sv_capture_installed_version >/dev/null 2>&1; then
+			v="$(sv_capture_installed_version VIOLA "${TOKEN_ENV_FILE:-${VL_CONFIG_DIR:-${__MENU_ROOT}/config}/env.sh}" 2>/dev/null || true)"
+			[[ -z "$v" ]] && v="${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}"
+		fi
+	fi
+	if declare -f sv_format_version_display >/dev/null 2>&1; then
+		sv_format_version_display "$v"
+		return
 	fi
 	[[ -z "$v" ]] && v="(조회 실패)"
 	[[ "$v" != "(조회 실패)" && "$v" != v* ]] && v="v${v}"
@@ -219,15 +216,23 @@ _vl_fetch_solution_version_string() {
 
 # 테스트 환경 정보 한 줄 출력
 _vl_print_env_line() {
-	printf '  • %-11s : ' "$1"
+	printf '  • %-22s : ' "$1"
 	echo -e "${PURPLE}${2:-}${NC}"
 }
 
 # 테스트 환경 정보 블록 (메인·시나리오·일괄 공통)
 _vl_print_test_env_info() {
+	local _gen="${SOLUTION_VERSION:-}"
+	if [[ -z "$_gen" ]]; then
+		_gen="(조회 실패)"
+	elif [[ "$_gen" != v* ]]; then
+		_gen="v${_gen}"
+	fi
 	echo "📌 테스트 환경 정보"
-	_vl_print_env_line "VERSION" "$(_vl_fetch_solution_version_string)"
-	_vl_print_env_line "DOMAIN" "${DOMAIN:-}"
+	_vl_print_env_line "SOLUTION_VERSION_VIOLA" "$(_vl_fetch_solution_version_string)"
+	_vl_print_env_line "SOLUTION_VERSION" "$_gen"
+	echo ""
+	_vl_print_env_line "DOMAIN" "${DOMAIN%%/v1/viola*}"
 	_vl_print_env_line "CLUSTER" "${X_PROVIDER_NAME:-}"
 	_vl_print_env_line "NAMESPACE" "${NAMESPACE:-}"
 	echo ""

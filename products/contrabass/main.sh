@@ -67,6 +67,9 @@ unset _LOAD_ENV_SETUP
 if [[ -f "$LIB_ROOT/token.sh" ]]; then
   source "$LIB_ROOT/token.sh"
 fi
+if [[ -f "$LIB_ROOT/solution_version.sh" ]]; then
+  source "$LIB_ROOT/solution_version.sh"
+fi
 
 # 종료 시 토큰 데몬 정리(중복 실행 방지). Cookie 인증 모드는 데몬 미사용.
 cleanup_on_exit() {

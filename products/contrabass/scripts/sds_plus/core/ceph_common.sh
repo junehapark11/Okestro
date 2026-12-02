@@ -322,17 +322,22 @@ ceph_json_service_name_in_list_response() {
   esac
 }
 
-# BootFactory installed solution API
+# BootFactory installed solution API (연결/인증 시 보관한 SOLUTION_VERSION_OKESTRO_CEPH 우선)
 _ceph_fetch_solution_version() {
-  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+  local sv="${SOLUTION_VERSION_OKESTRO_CEPH:-}"
+  if [[ -n "$sv" ]]; then
+    printf '%s' "$sv"
+    return 0
+  fi
+  if ! declare -f sv_capture_installed_version &>/dev/null; then
     local _ver_lib
     _ver_lib="${LIB_ROOT:-$(cd "${CEPH_ROOT:-${PROJECT_ROOT:-}}/../.." 2>/dev/null && pwd)/lib}"
     # shellcheck source=/dev/null
     [[ -f "$_ver_lib/solution_version.sh" ]] && source "$_ver_lib/solution_version.sh"
   fi
-  declare -f fetch_installed_solution_version &>/dev/null || return 1
-  local sv=""
-  sv="$(fetch_installed_solution_version OKESTRO_CEPH 2>/dev/null || true)"
+  declare -f sv_capture_installed_version &>/dev/null || return 1
+  sv="$(sv_capture_installed_version OKESTRO_CEPH "${TOKEN_ENV_FILE:-${ENV_FILE:-}}" 2>/dev/null || true)"
+  [[ -z "$sv" ]] && sv="${SOLUTION_VERSION_OKESTRO_CEPH:-${SOLUTION_VERSION:-}}"
   [[ -n "$sv" ]] && printf '%s' "$sv"
 }
 

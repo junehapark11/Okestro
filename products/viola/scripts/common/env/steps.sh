@@ -1,205 +1,6 @@
 #!/bin/bash
-# Viola 환경변수 순차 마법사 — config/env.sh 반영
-
-# --- 경로 ---
-
-if [[ -z "${PROJECT_ROOT:-}" ]]; then
-    _BOOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    export PROJECT_ROOT="$(cd "${_BOOT_DIR}/../.." && pwd)"
-    unset _BOOT_DIR
-fi
-SCRIPT_DIR="${SCRIPT_DIR:-$PROJECT_ROOT}"
-export SCRIPT_DIR
-
-# --- 마법사 UI ---
-
-# 화면 clear·스크롤백 정리
-_vl_env_wizard_clear() {
-    clear 2>/dev/null || true
-    printf '\033[3J\033[H\033[2J' 2>/dev/null || true
-}
-
-# 공통 헤더 출력
-_vl_env_print_header() {
-    declare -f print_header &>/dev/null 2>&1 && print_header
-}
-
-# 단계 입력 옵션 안내
-_print_step_options() {
-    echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지
-      ${CYAN}[입력]${NC}: 새값 변경
-      ${CYAN}[b]${NC}: 이전 항목으로
-      ${CYAN}[q]${NC}: 취소"
-}
-
-# 단계 옵션·배너 안내
-_print_env_wizard_preamble() {
-    _print_step_options
-    echo ""
-    echo "❯❯❯❯ VIOLA 환경변수를 설정합니다"
-    echo ""
-}
-
-# 단계 입력 메타키 (b=이전, q=취소)
-_step_input_handle() {
-    local input="${1:-}"
-    [[ "$input" == "b" || "$input" == "B" ]] && return 2
-    [[ "$input" == "q" || "$input" == "Q" ]] && return 3
-    return 0
-}
-
-# env.sh 저장 완료 안내
-_print_env_saved_message() {
-    echo -e "\n✅ config/env.sh 저장 완료"
-}
-
-# 현재값 유지 안내
-_print_keep_message() {
-    local label="$1"
-    local suffix="${2:-}"
-    echo -e "\n✅ 현재 ${label} 유지합니다.${suffix}"
-}
-
-# 요약 키·값 한 줄
-_vl_env_print_kv_line() {
-    local _k="$1" _v="${2:-}"
-    if [[ -z "$_v" ]]; then
-        printf '   %-20s: %b%s%b\n' "$_k" "${YELLOW}" "(not set)" "${NC}"
-    else
-        printf '   %-20s: %b%s%b\n' "$_k" "${LIGHT_MAGENTA}" "$_v" "${NC}"
-    fi
-}
-
-# 조회된 사용자 정보 블록
-_vl_env_print_user_info_block() {
-    echo "🔎 사용자 정보"
-    local _k
-    for _k in USER_ID USER_EMAIL USER_NAME; do
-        _vl_env_print_kv_line "$_k" "${!_k:-}"
-    done
-}
-
-# 요약 키 폭 (• 불릿 라인)
-_VL_ENV_SUMMARY_KEY_WIDTH=17
-
-# 요약 한 줄 (빈 값=(not set))
-_vl_env_summary_line() {
-    local _key="$1"
-    local _val="${2:-}"
-    if [[ -z "$_val" ]]; then
-        printf '   • %-*s: %b%s%b\n' "$_VL_ENV_SUMMARY_KEY_WIDTH" "$_key" "${YELLOW}" "(not set)" "${NC}"
-    else
-        printf '   • %-*s: %b%s%b\n' "$_VL_ENV_SUMMARY_KEY_WIDTH" "$_key" "${LIGHT_MAGENTA}" "$_val" "${NC}"
-    fi
-}
-
-# 현재 환경변수 요약 블록
-_print_current_env_block() {
-    declare -f vl_normalize_portal_auth_env &>/dev/null && vl_normalize_portal_auth_env
-    echo "📍 제품: VIOLA ｜ 인증 방식: $(vl_auth_kind_label "${ENVIRONMENT:-}") ｜ 환경 설정"
-    echo ""
-    echo "📌 현재 설정된 환경변수"
-    echo ""
-
-    _vl_env_summary_line "DOMAIN" "${DOMAIN:-}"
-    _vl_env_summary_line "USER_ID" "${USER_ID:-}"
-    _vl_env_summary_line "USER_EMAIL" "${USER_EMAIL:-}"
-    local _cluster_disp=""
-    if [[ -n "${X_PROVIDER_NAME:-}" && -n "${X_PROVIDER_ID:-}" ]]; then
-        _cluster_disp="${X_PROVIDER_NAME} (${X_PROVIDER_ID})"
-    elif [[ -n "${X_PROVIDER_NAME:-}" ]]; then
-        _cluster_disp="${X_PROVIDER_NAME}"
-    elif [[ -n "${X_PROVIDER_ID:-}" ]]; then
-        _cluster_disp="(${X_PROVIDER_ID})"
-    fi
-    _vl_env_summary_line "CLUSTER" "$_cluster_disp"
-    _vl_env_summary_line "NAMESPACE" "${NAMESPACE:-}"
-    _vl_env_summary_line "IMAGE_A" "${IMAGE_A:-}"
-
-    if [[ "${ENVIRONMENT:-}" == "Bearer" ]]; then
-        local _jwt="${ACCESS_TOKEN:-$BEARER_TOKEN}"
-        [[ -n "$_jwt" ]] && _jwt="$(preview_secret "$_jwt")"
-        _vl_env_summary_line "ACCESS_TOKEN" "$_jwt"
-    else
-        local _ac="${AUTH_COOKIE:-${TOKEN:-}}"
-        [[ -n "$_ac" ]] && _ac="$(preview_secret "$_ac")"
-        _vl_env_summary_line "AUTH_COOKIE" "$_ac"
-    fi
-    echo ""
-    ui_divider thin
-    echo ""
-}
-
-# --- env 저장 ---
-
-# env.sh export 갱신·추가
-_vl_env_upsert() {
-    local key="$1" value="$2" env_file="$3"
-    if grep -qE "^[[:space:]]*export[[:space:]]+${key}=" "$env_file"; then
-        update_env_var_impl "$key" "$value" "$env_file"
-    else
-        echo "export ${key}=\"$value\"" >> "$env_file"
-    fi
-}
-
-# export 후 env.sh 반영
-_vl_env_set() {
-    local sdir="$1" key="$2" value="$3"
-    export "${key}=${value}"
-    _vl_env_upsert "$key" "$value" "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
-}
-
-# 접미사 없으면 붙임 (끝 슬래시 제거)
-_vl_env_with_suffix() {
-    local value="${1%/}" suffix="$2"
-    [[ "$value" == *"$suffix"* ]] || value="${value}${suffix}"
-    printf '%s' "$value"
-}
-
-# vl_http.sh 로드
-_vl_env_ensure_http() {
-    local sdir="$1"
-    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
-        echo -e "   ${RED}❌ vl_http.sh 파일을 찾을 수 없습니다.${NC}"
-        return 1
-    fi
-    if ! command -v jq >/dev/null 2>&1; then
-        echo -e "   ${RED}❌ jq 명령어를 찾을 수 없습니다.${NC}"
-        return 1
-    fi
-    local __pr_mark="${PROJECT_ROOT+x}"
-    local __saved_PROJECT_ROOT="${PROJECT_ROOT:-}"
-    export PROJECT_ROOT="$sdir"
-    # shellcheck source=/dev/null
-    source "$sdir/scripts/common/vl_http.sh"
-    if [[ -n "$__pr_mark" ]]; then
-        export PROJECT_ROOT="$__saved_PROJECT_ROOT"
-    else
-        unset PROJECT_ROOT
-    fi
-    if [[ "$ENVIRONMENT" == "Auth" ]]; then
-        export BEARER_TOKEN=""
-    fi
-    return 0
-}
-
-# NAMESPACE env.sh 저장
-_vl_env_save_namespace() {
-    local sdir="$1"
-    local ns="$2"
-    _vl_env_set "$sdir" "NAMESPACE" "$ns"
-    log_execution "NAMESPACE 설정" "NAMESPACE=$ns"
-    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
-}
-
-# X_PROVIDER_* env.sh 저장
-_vl_env_save_provider() {
-    local sdir="$1"
-    local pid="$2"
-    local pname="$3"
-    _vl_env_set "$sdir" "X_PROVIDER_ID" "$pid"
-    _vl_env_set "$sdir" "X_PROVIDER_NAME" "$pname"
-}
+# Viola 환경 설정 마법사 — 단계별 변경 (DOMAIN · 토큰 · 사용자 · 클러스터 · 네임스페이스 · HARBOR REPO)
+# main.sh 가 source 한다 (순서: ui → store → steps → wizard). 직접 실행하지 않는다.
 
 # --- 마법사 단계 ---
 
@@ -207,12 +8,14 @@ _vl_env_save_provider() {
 _vl_env_print_domain_fields() {
     local total_steps="${1:-}"
     if [[ -n "$total_steps" ]]; then
-        echo -e "📝 [1/$total_steps] ${BLUE}DOMAIN${NC}"
+        echo -e "📝 [1/$total_steps] ${BLUE}포탈 주소${NC}"
     else
-        echo -e "📝 ${BLUE}DOMAIN${NC}"
+        echo -e "📝 ${BLUE}포탈 주소${NC}"
     fi
     echo ""
-    printf '현재 DOMAIN: %b%s%b\n' "${LIGHT_MAGENTA}" "${DOMAIN:-설정값 없음}" "${NC}"
+    local _dh
+    _dh="$(_vl_domain_host)"
+    printf '현재 DOMAIN: %b%s%b\n' "${LIGHT_MAGENTA}" "${_dh:-설정값 없음}" "${NC}"
     echo ""
 }
 
@@ -277,12 +80,17 @@ change_domain() {
         fi
         break
     done
-    local processed_domain
-    processed_domain="$(_vl_env_with_suffix "$new_domain" "/v1/viola/admin/v1/k8s")"
+    # 입력값은 호스트만 사용 (/v1/viola... 경로를 붙여 입력해도 제거).
+    # 버전 확인 전이므로 기존 버전 값이 있으면 그에 맞게, 없으면 admin 경로로 임시 설정하고
+    # 버전 확인 직후 _vl_apply_domain_for_version 에서 확정한다.
+    local domain_host_only processed_domain
+    domain_host_only="$(_vl_domain_host "$new_domain")"
+    domain_host_only="${domain_host_only%/}"
+    processed_domain="$(_vl_domain_with_version "$domain_host_only" "${SOLUTION_VERSION_VIOLA:-${SOLUTION_VERSION:-}}")"
 
     _vl_env_set "$sdir" "DOMAIN_AUTH" "$processed_domain"
     _vl_env_set "$sdir" "DOMAIN" "$processed_domain"
-    echo -e "\n✅ DOMAIN이 변경되었습니다: $DOMAIN"
+    echo -e "\n✅ DOMAIN이 변경되었습니다: $(_vl_domain_host)"
     log_execution "DOMAIN 변경" "DOMAIN을 $processed_domain으로 변경"
     _print_env_saved_message
     source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
@@ -472,8 +280,8 @@ change_user_and_password() {
     fi
 
     echo ""
-    if [[ "$user_typed_new_value" -eq 1 ]] && [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
-        source "$sdir/scripts/common/vl_http.sh"
+    if [[ "$user_typed_new_value" -eq 1 ]] && [[ -f "$sdir/scripts/common/viola-http/vl_http.sh" ]]; then
+        source "$sdir/scripts/common/viola-http/vl_http.sh"
         local original_DOMAIN="$DOMAIN"
         local suffix_user
         if [[ "$ENVIRONMENT" == "Bearer" ]]; then
@@ -533,7 +341,7 @@ change_user_and_password() {
             export BEARER_TOKEN="$__saved_jwt"
         fi
         export DOMAIN="$original_DOMAIN"
-    elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+    elif [[ "$user_typed_new_value" -eq 1 ]] && [[ ! -f "$sdir/scripts/common/viola-http/vl_http.sh" ]]; then
         echo -e "   ${YELLOW}⚠️ vl_http.sh 파일을 찾을 수 없어 사용자 조회를 생략합니다.${NC}"
     fi
     source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
@@ -544,7 +352,7 @@ change_user_and_password() {
 _change_provider_from_cluster_list() {
     local sdir="$1"
 
-    if [[ ! -f "$sdir/scripts/common/vl_http.sh" ]]; then
+    if [[ ! -f "$sdir/scripts/common/viola-http/vl_http.sh" ]]; then
         echo -e "   ${YELLOW}⚠️ 클러스터 목록을 조회할 수 없습니다.${NC}"
         return 1
     fi
@@ -562,7 +370,7 @@ _change_provider_from_cluster_list() {
     echo -e "   ${CYAN}⏳ 클러스터 목록 조회 중...${NC}\n"
     export VL_HTTP_OMIT_PROVIDER_HEADERS=1
     local resp
-    resp=$(api_get_v2_with_status "/management/clusters" "클러스터 목록 조회 (환경 설정)") || true
+    resp=$(api_get_clusters_with_status "클러스터 목록 조회 (환경 설정)") || true
     unset VL_HTTP_OMIT_PROVIDER_HEADERS
     parse_api_response "$resp"
 
@@ -707,11 +515,11 @@ change_provider_id() {
             _print_keep_message "X_PROVIDER_NAME을"
         fi
     fi
-    if [[ -f "$sdir/scripts/common/vl_http.sh" ]]; then
+    if [[ -f "$sdir/scripts/common/viola-http/vl_http.sh" ]]; then
         local __saved_BEARER_TOKEN="${BEARER_TOKEN:-}"
         _vl_env_ensure_http "$sdir" || true
         local resp
-        resp=$(api_get_with_status "/multi-cluster/nodes" "4-1. worker_node_name (get)")
+        resp=$(api_get_nodes_with_status "4-1. worker_node_name (get)")
         parse_api_response "$resp"
         if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]] && command -v jq >/dev/null 2>&1 && echo "$API_PARSE_RESPONSE_BODY" | jq -e . >/dev/null 2>&1; then
             local nodes_json
@@ -731,7 +539,7 @@ change_provider_id() {
             while IFS= read -r nname; do
                 [[ -z "$nname" ]] && continue
                 local detail_resp has_noschedule
-                detail_resp=$(api_get_with_status "/nodes/${nname}" "NODE_NUM: node detail ($nname)" 2>/dev/null) || true
+                detail_resp=$(api_get_node_detail_with_status "$nname" "NODE_NUM: node detail ($nname)" 2>/dev/null) || true
                 parse_api_response "$detail_resp"
                 if [[ ! "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ ]]; then
                     echo -e "   ${YELLOW}⚠️ 노드 상세 조회 실패: $nname (HTTP ${API_PARSE_HTTP_CODE:-?}) → taint 미검사, 스케줄 가능으로 간주${NC}" >&2
@@ -902,7 +710,7 @@ _change_namespace_select_from_list() {
 
     echo -e "   ${CYAN}⏳ NAMESPACE 목록 조회 중...${NC}\n"
     local resp http_code body
-    resp=$(api_get_with_status "/multi-cluster/namespaces" "NAMESPACE 목록 조회 (환경 설정)") || true
+    resp=$(api_get_namespaces_with_status "NAMESPACE 목록 조회 (환경 설정)") || true
     parse_api_response "$resp"
     http_code="${API_PARSE_HTTP_CODE:-}"
     body="${API_PARSE_RESPONSE_BODY:-}"
@@ -931,6 +739,7 @@ _change_namespace_select_from_list() {
         (if (.data | type) == "array" then .data
          elif (.data.list | type) == "array" then .data.list
          elif (.data.data | type) == "array" then .data.data
+         elif (.data.items | type) == "array" then .data.items
          elif (.data.content | type) == "array" then .data.content
          elif (.data | type) == "object" then (.data | to_entries | map(.value))
          else [] end)
@@ -1040,126 +849,149 @@ change_namespace() {
     sleep 2
 }
 
-# IMAGE_REPO(IMAGE_A) 변경
-change_image_repo() {
-    local sdir="$1"
-    printf '현재 IMAGE_REPO: %b%s%b\n' "${LIGHT_MAGENTA}" "${IMAGE_A:-설정값 없음}" "${NC}"
-    echo ""
+# IMAGE_REPO 호스트 정규화: 스킴·끝 슬래시 제거 (IMAGE_A 는 "<호스트>/library/..." 형식)
+_vl_image_repo_host() {
+    local v="${1:-}"
+    v="${v#http://}"
+    v="${v#https://}"
+    printf '%s' "${v%/}"
+}
+
+# IMAGE_REPO(IMAGE_A) 저장 ($2=호스트)
+_vl_env_save_image_repo() {
+    local sdir="$1" host
+    host="$(_vl_image_repo_host "$2")"
+    local processed_image_name
+    processed_image_name="$(_vl_env_with_suffix "$host" "/library/nginx-golden:v1.2")"
+    _vl_env_set "$sdir" "IMAGE_A" "$processed_image_name"
+    echo -e "\n✅ IMAGE_REPO 변경 완료"
+    _print_env_saved_message
+    log_execution "IMAGE_REPO 변경" "IMAGE_REPO를 $host(으)로 변경"
+    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
+}
+
+# IMAGE_REPO 직접 입력
+_change_image_repo_manual() {
+    local sdir="$1" new_image_name
     read -r -p "   ✏️ 새로운 IMAGE_REPO 입력(ex: bqa.harbor.okestro.cloud) > " new_image_name
     _step_input_handle "$new_image_name" || return $?
     if [[ -n "$new_image_name" ]]; then
-        local processed_image_name
-        processed_image_name="$(_vl_env_with_suffix "$new_image_name" "/library/nginx-golden:v1.2")"
-        _vl_env_set "$sdir" "IMAGE_A" "$processed_image_name"
-        echo -e "\n✅ IMAGE_REPO 변경 완료"
-        _print_env_saved_message
-        log_execution "IMAGE_REPO 변경" "IMAGE_REPO를 $new_image_name으로 변경"
-        source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
+        _vl_env_save_image_repo "$sdir" "$new_image_name"
     else
         _print_keep_message "IMAGE_REPO를"
     fi
-    sleep 3
+    return 0
 }
 
-# --- 마법사 실행 ---
+# IMAGE_REPO 목록 선택 (4.x). 반환: 0=완료/유지, 2=이전, 3=취소, 9=직접 입력으로 전환
+_change_image_repo_select_from_list() {
+    local sdir="$1"
+    _vl_env_ensure_http "$sdir" || return 9
 
-# 마법사 단계 제목
-_vl_env_step_title() {
-    case "$1" in
-        token)    echo "AUTH_COOKIE (Auth)" ;;
-        user)     echo "USER_ID / USER_EMAIL / Password" ;;
-        provider) echo "클러스터 선택" ;;
-        namespace) echo "NAMESPACE" ;;
-        image)    echo "IMAGE_REPO" ;;
-    esac
-}
-
-# 마법사 단계 1건 실행
-_vl_env_run_wizard_step() {
-    local sdir="$1" total_steps="$2" step_num="$3" step_key="$4"
-    local step_ret=0
-
-    case "$step_key" in
-        domain)
-            change_domain "$sdir" "$total_steps" || step_ret=$?
-            ;;
-        token|user|provider|namespace|image)
-            echo -e "📝 [${step_num}/${total_steps}] ${BLUE}$(_vl_env_step_title "$step_key")${NC}"
-            echo ""
-            case "$step_key" in
-                token)     change_token "$sdir" || step_ret=$? ;;
-                user)      change_user_and_password "$sdir" || step_ret=$? ;;
-                provider)  change_provider_id "$sdir" || step_ret=$? ;;
-                namespace) change_namespace "$sdir" || step_ret=$? ;;
-                image)     change_image_repo "$sdir" || step_ret=$? ;;
-            esac
-            ;;
-    esac
-    return "$step_ret"
-}
-
-# DOMAIN부터 순차 환경 설정 마법사
-env_settings_menu() {
-    local sdir="${PROJECT_ROOT:-$SCRIPT_DIR}"
-    if [[ -z "$sdir" ]]; then
-        _BOOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-        sdir="$(cd "${_BOOT_DIR}/../.." && pwd)"
-        unset _BOOT_DIR
+    echo -e "   ${CYAN}⏳ 이미지 저장소 목록 조회 중...${NC}\n"
+    local resp http_code body ok
+    resp=$(api_get_image_registries_with_status "이미지 저장소 목록 조회 (환경 설정)") || true
+    parse_api_response "$resp"
+    http_code="${API_PARSE_HTTP_CODE:-}"
+    body="${API_PARSE_RESPONSE_BODY:-}"
+    ok=$(printf '%s' "$body" | tr -d '\r' | jq -r '.success // empty' 2>/dev/null)
+    if [[ ! "$http_code" =~ ^(200|201|202)$ || "$ok" != "true" ]]; then
+        echo -e "   ${YELLOW}⚠️ 이미지 저장소 목록 조회 실패 (HTTP ${http_code:-?}) — 직접 입력으로 진행합니다.${NC}"
+        printf '%s\n' "$body" | head -c 300
+        echo ""
+        return 9
     fi
-    _ENV_LOGGER_LIB="${LIB_ROOT:-$(cd "$sdir/../../lib" 2>/dev/null && pwd)}"
-    if [[ -n "$_ENV_LOGGER_LIB" && -f "${_ENV_LOGGER_LIB}/logger.sh" ]]; then
-        source "${_ENV_LOGGER_LIB}/logger.sh"
+
+    local -a reg_names=() reg_hosts=() reg_types=() reg_projects=()
+    local rec rname rhost rtype rproj
+    while IFS= read -r rec; do
+        [[ -z "$rec" ]] && continue
+        IFS=$'\x1f' read -r rname rhost rtype rproj <<< "$rec"
+        [[ -z "$rhost" || "$rhost" == "null" ]] && continue
+        reg_names+=("$rname")
+        reg_hosts+=("$rhost")
+        reg_types+=("$rtype")
+        reg_projects+=("$rproj")
+    done < <(printf '%s' "$body" | tr -d '\r' | jq -r '
+        (if (.data | type) == "array" then .data
+         elif (.data.list | type) == "array" then .data.list
+         elif (.data.items | type) == "array" then .data.items
+         else [] end)
+        | .[]
+        | [
+            (.imageRegistryName // "-" | tostring),
+            (.imageRegistryHost // "" | tostring),
+            (.imageRegistryType // "-" | tostring),
+            (.imageRegistryProjectCount // "-" | tostring)
+          ]
+        | join("\u001f")
+    ' 2>/dev/null)
+
+    local count=${#reg_hosts[@]}
+    if [[ "$count" -eq 0 ]]; then
+        echo -e "   ${YELLOW}⚠️ 조회된 이미지 저장소가 없습니다 — 직접 입력으로 진행합니다.${NC}\n"
+        return 9
     fi
-    unset _ENV_LOGGER_LIB
 
-    if [[ ! -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]]; then
-        echo "❌ 환경 설정 파일을 찾을 수 없습니다: $sdir/config/env.sh" 1>&2
-        return 1
-    fi
-    source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
-
-    log_execution "환경 설정 변경" "환경 설정 순차 진행 (Domain부터)"
-
-    local -a step_keys
-    if [[ "$ENVIRONMENT" == "Auth" ]]; then
-        step_keys=(domain token user provider namespace image)
-    else
-        step_keys=(domain user provider namespace image)
-    fi
-    local total_steps=${#step_keys[@]}
-    local current_step=1
-
-    while [[ "$current_step" -le "$total_steps" ]]; do
-        [[ -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
-        _vl_env_wizard_clear
-        _vl_env_print_header
-        _print_current_env_block
-        _print_env_wizard_preamble
-
-        local step_ret=0
-        _vl_env_run_wizard_step "$sdir" "$total_steps" "$current_step" "${step_keys[$((current_step - 1))]}" || step_ret=$?
-
-        [[ -f "${VL_CONFIG_DIR:-$sdir/config}/env.sh" ]] && source "${VL_CONFIG_DIR:-$sdir/config}/env.sh"
-
-        if [[ "$step_ret" -eq 2 ]]; then
-            if [[ "$current_step" -gt 1 ]]; then
-                current_step=$((current_step - 1))
-            else
-                _vl_env_wizard_clear
-                return 2
-            fi
-        elif [[ "$step_ret" -eq 3 ]]; then
-            echo -e "\n   ${YELLOW}⚠️ 환경 설정을 취소하고 이전 화면으로 돌아갑니다.${NC}"
-            sleep 2
-            return 2
-        else
-            current_step=$((current_step + 1))
-        fi
+    local manual_no=$((count + 1))
+    echo -e "   📊 총 ${count}개 이미지 저장소\n"
+    printf "      %-4s  %-28s  %-36s  %-8s  %s\n" "#" "NAME" "HOST" "TYPE" "PROJECTS"
+    printf "      %-4s  %-28s  %-36s  %-8s  %s\n" "----" "----------------------------" "------------------------------------" "--------" "--------"
+    local i
+    for i in "${!reg_hosts[@]}"; do
+        printf "      %-4s  %-28s  %-36s  %-8s  %s\n" "$((i + 1))" "${reg_names[$i]}" "${reg_hosts[$i]}" "${reg_types[$i]}" "${reg_projects[$i]}"
     done
+    printf "      %-4s  %s\n" "$manual_no" "(직접 입력)"
+    echo ""
+    echo -e "   💡 ${CYAN}[Enter]${NC}: 현재값 유지  ·  ${CYAN}[번호]${NC}: 이미지 저장소 선택  ·  ${CYAN}[b]${NC}: 이전  ·  ${CYAN}[q]${NC}: 취소"
+    echo ""
 
-    _vl_env_wizard_clear
-    _vl_env_print_header
-    _print_current_env_block
-    echo "✅ 환경 설정이 완료되었습니다."
+    local sel
+    while true; do
+        read -r -p "   ✏️ 이미지 저장소 번호 선택 > " sel
+        _step_input_handle "$sel" || return $?
+        if [[ -z "$sel" ]]; then
+            _print_keep_message "IMAGE_REPO를"
+            return 0
+        fi
+        if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > manual_no)); then
+            echo -e "   ${RED}❌ 1~${manual_no} 번호를 입력하세요.${NC}"
+            sleep 1
+            printf '\033[1A\033[2K\033[1A\033[2K'
+            continue
+        fi
+        if ((sel == manual_no)); then
+            echo ""
+            return 9
+        fi
+        i=$((sel - 1))
+        echo ""
+        echo "✅ 이미지 저장소 선택 완료"
+        printf '      %-20s: %s\n' "NAME" "${reg_names[$i]}"
+        printf '      %-20s: %s\n' "HOST" "${reg_hosts[$i]}"
+        _vl_env_save_image_repo "$sdir" "${reg_hosts[$i]}"
+        return 0
+    done
+}
+
+# IMAGE_REPO(IMAGE_A) 변경 — 4.x: 목록 선택 + 직접 입력 / 3.x: 직접 입력
+change_image_repo() {
+    local sdir="$1" rc=0
+    printf '현재 IMAGE_REPO: %b%s%b\n' "${LIGHT_MAGENTA}" "${IMAGE_A:-설정값 없음}" "${NC}"
+    echo ""
+
+    _vl_env_ensure_http "$sdir" >/dev/null 2>&1 || true
+    if declare -f viola_is_v4_solution >/dev/null 2>&1 && viola_is_v4_solution \
+        && [[ -n "${X_PROVIDER_ID:-}" ]]; then
+        _change_image_repo_select_from_list "$sdir" || rc=$?
+        if [[ "$rc" -eq 9 ]]; then
+            rc=0
+            _change_image_repo_manual "$sdir" || rc=$?
+        fi
+    else
+        _change_image_repo_manual "$sdir" || rc=$?
+    fi
+    [[ "$rc" -ne 0 ]] && return "$rc"
     sleep 3
 }
+

@@ -75,18 +75,26 @@ _ceph_print_current_env() {
     fi
   fi
   echo ""
+  local _gen_ver="${SOLUTION_VERSION:-}"
+  if [[ -z "$_gen_ver" ]]; then
+    _gen_ver="(조회 실패)"
+  elif [[ "$_gen_ver" != v* ]]; then
+    _gen_ver="v${_gen_ver}"
+  fi
   echo "📌 테스트 환경 정보"
-  printf '  • %-10s : ' "VERSION"
+  printf '  • %-29s : ' "SOLUTION_VERSION_OKESTRO_CEPH"
   echo -e "${PURPLE}${_ver_disp}${NC}"
-  printf '  • %-10s : ' "DOMAIN"
+  printf '  • %-29s : ' "SOLUTION_VERSION"
+  echo -e "${PURPLE}${_gen_ver}${NC}"
+  printf '  • %-29s : ' "DOMAIN"
   echo -e "${PURPLE}${CEPH_DOMAIN:-${DOMAIN:-}}${NC}"
-  printf '  • %-10s : ' "PROVIDER"
+  printf '  • %-29s : ' "PROVIDER"
   if [[ -n "$_prov_disp" ]]; then
     echo -e "${PURPLE}${_prov_disp}${NC}"
   else
     echo -e "${YELLOW:-}(not set)${NC}"
   fi
-  printf '  • %-10s : ' "PREFIX"
+  printf '  • %-29s : ' "PREFIX"
   echo -e "${PURPLE}$(cb_res_prefix)${NC}"
   echo ""
 }

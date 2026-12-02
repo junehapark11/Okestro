@@ -26,21 +26,26 @@ fi
 unset _CBLIB
 
 _cb_fetch_contrabass_solution_version() {
-  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+  local sv="${SOLUTION_VERSION_CONTRABASS:-${SOLUTION_VERSION:-}}"
+  if [[ -n "$sv" ]]; then
+    printf '%s' "$sv"
+    return 0
+  fi
+  if ! declare -f sv_capture_installed_version &>/dev/null; then
     _CB_LIB="${LIB_ROOT:-$(cd "$CB_ROOT/../../lib" 2>/dev/null && pwd)}"
     [[ -f "$_CB_LIB/solution_version.sh" ]] && source "$_CB_LIB/solution_version.sh"
   fi
-  if ! declare -f fetch_installed_solution_version &>/dev/null; then
+  if ! declare -f sv_capture_installed_version &>/dev/null; then
     return 1
   fi
-  local sv=""
-  sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+  sv="$(sv_capture_installed_version CONTRABASS "${TOKEN_ENV_FILE:-}" 2>/dev/null || true)"
   if [[ -z "$sv" ]] && { [[ "${CONTRABASS_AUTH_MODE:-}" == "token" ]] || [[ -n "${ACCESS_TOKEN:-}" ]]; }; then
     if declare -f cb_ensure_token_and_curl_opts &>/dev/null; then
       TOKEN_QUIET=1 CB_COMMON_QUIET=1 cb_ensure_token_and_curl_opts ensure_valid_token 2>/dev/null || true
-      sv="$(fetch_installed_solution_version CONTRABASS 2>/dev/null || true)"
+      sv="$(sv_capture_installed_version CONTRABASS "${TOKEN_ENV_FILE:-}" 2>/dev/null || true)"
     fi
   fi
+  [[ -z "$sv" ]] && sv="${SOLUTION_VERSION_CONTRABASS:-${SOLUTION_VERSION:-}}"
   [[ -n "$sv" ]] && printf '%s' "$sv"
 }
 
@@ -53,10 +58,18 @@ _cb_print_current_env_contrabass() {
     _ver_disp="v${sv}"
   fi
   echo ""
+  local _gen_ver="${SOLUTION_VERSION:-}"
+  if [[ -z "$_gen_ver" ]]; then
+    _gen_ver="(조회 실패)"
+  elif [[ "$_gen_ver" != v* ]]; then
+    _gen_ver="v${_gen_ver}"
+  fi
   echo "📌 테스트 환경 정보"
-  printf '  • %-10s : ' "VERSION"
+  printf '  • %-29s : ' "SOLUTION_VERSION_CONTRABASS"
   echo -e "${PURPLE}${_ver_disp}${NC}"
-  printf '  • %-10s : ' "DOMAIN"
+  printf '  • %-29s : ' "SOLUTION_VERSION"
+  echo -e "${PURPLE}${_gen_ver}${NC}"
+  printf '  • %-29s : ' "DOMAIN"
   echo -e "${PURPLE}${DOMAIN:-}${NC}"
   local _proj_disp=""
   if [[ -n "${PROJECT_ID:-}" ]]; then
@@ -66,19 +79,19 @@ _cb_print_current_env_contrabass() {
       _proj_disp="${PROJECT_ID}"
     fi
   fi
-  printf '  • %-10s : ' "PROJECT"
+  printf '  • %-29s : ' "PROJECT"
   echo -e "${PURPLE}${_proj_disp}${NC}"
   if declare -f _cb_profile_format_enabled_for_menu &>/dev/null; then
     local _cb_svc_disp
     _cb_svc_disp="$(_cb_profile_format_enabled_for_menu)"
-    printf '  • %-10s : ' "SERVICES"
+    printf '  • %-29s : ' "SERVICES"
     if [[ -n "$_cb_svc_disp" ]]; then
       echo -e "${PURPLE}${_cb_svc_disp}${NC}"
     else
       echo -e "${YELLOW:-}(활성 서비스 없음)${NC}"
     fi
   fi
-  printf '  • %-10s : ' "PREFIX"
+  printf '  • %-29s : ' "PREFIX"
   echo -e "${PURPLE}$(cb_res_prefix)${NC}"
   echo ""
 }

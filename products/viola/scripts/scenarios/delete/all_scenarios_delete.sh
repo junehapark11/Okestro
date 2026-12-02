@@ -59,7 +59,7 @@ _all_delete_print_viola_header() {
     echo ""
     echo "📌 현재 환경"
     printf '  • %-11s : ' "DOMAIN"
-    echo -e "${PURPLE}${DOMAIN:-}${NC}"
+    echo -e "${PURPLE}${DOMAIN%%/v1/viola*}${NC}"
     printf '  • %-11s : ' "NAMESPACE"
     echo -e "${PURPLE}${NAMESPACE:-}${NC}"
     echo ""
