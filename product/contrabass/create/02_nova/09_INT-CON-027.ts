@@ -140,12 +140,26 @@ export async function createAntiAffinityServerGroup(
     }
 
     await selectPlacementPolicy(form);
-    const projectRow = form.locator('tbody tr').filter({ hasText: projectName }).first();
-    if (await projectRow.isVisible().catch(() => false)) {
-      const projectRadio = projectRow.getByRole('radio').first();
-      await projectRadio.check();
-      await expect(projectRadio).toBeChecked();
-    }
+    // 프로젝트 표는 늦게 채워진다. 선택하지 않고 생성하면 project 없는 요청이 나가 HTTP 500이 난다.
+    // BQA-DEV 같은 이름이나 설명 열의 같은 글자에 걸리지 않도록 「프로젝트」 열 셀이 정확히 같은 행만 고른다.
+    const projectTable = form
+      .locator('table')
+      .filter({ has: page.locator('thead th').filter({ hasText: /^\s*프로젝트\s*$/ }) })
+      .first();
+    await expect(projectTable, '배치 그룹 생성 화면에 프로젝트 표가 나타나지 않았습니다.')
+      .toBeVisible({ timeout: 30_000 });
+    const headers = await projectTable.locator('thead th').allInnerTexts();
+    const projectColumn = headers.findIndex(header => header.trim() === '프로젝트') + 1;
+    const exactName = new RegExp(`^\\s*${projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`);
+    const projectRow = projectTable
+      .locator('tbody tr')
+      .filter({ has: page.locator(`td:nth-child(${projectColumn})`).filter({ hasText: exactName }) })
+      .first();
+    await expect(projectRow, `프로젝트 목록에 ${projectName}이 30초 안에 나타나지 않았습니다.`)
+      .toBeVisible({ timeout: 30_000 });
+    const projectRadio = projectRow.getByRole('radio').first();
+    await projectRadio.check();
+    await expect(projectRadio).toBeChecked();
 
     await submitCreateForm(
       page,
