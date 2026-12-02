@@ -5,6 +5,7 @@ import {
   type Response,
 } from '@playwright/test';
 import { debugApi } from '../../../common/logging/contrabass-run-log';
+import { waitForContrabassReads } from '../support/api-activity';
 import { withContrabassAuthRetry } from '../support/session-retry';
 import { assertContrabassResponse } from './screen';
 
@@ -221,8 +222,15 @@ async function isAntModalSurface(surface: Locator): Promise<boolean> {
   }).catch(() => false);
 }
 
-/** surface 안의 제출 `생성`/`Create`/`확인`만 클릭한다. 목록 `+ 생성`은 제외. */
-export async function clickCreateSubmitInSurface(surface: Locator): Promise<void> {
+/**
+ * surface 안의 제출 `생성`/`Create`/`확인`만 클릭한다. 목록 `+ 생성`은 제외.
+ * waitForReads: 제출 직전 조회 대기. 응답 감시를 먼저 등록하는 호출부는 감시 전에 직접 기다리고 false로 넘긴다
+ * (같은 조회를 두 번 기다려 응답 제한 시간을 쓰지 않게).
+ */
+export async function clickCreateSubmitInSurface(
+  surface: Locator,
+  { waitForReads = true }: { waitForReads?: boolean } = {},
+): Promise<void> {
   const exactCreate = surface.getByRole('button', { name: '생성', exact: true });
   const exactCreateEn = surface.getByRole('button', { name: 'Create', exact: true });
   const confirm = surface.getByRole('button', { name: '확인', exact: true });
@@ -238,6 +246,8 @@ export async function clickCreateSubmitInSurface(surface: Locator): Promise<void
 
   await expect(button).toBeVisible({ timeout: 15_000 });
   await expect(button).toBeEnabled();
+  // 폼이 필수 항목(프로젝트 등)을 채우는 조회가 끝나기 전에 누르지 않는다.
+  if (waitForReads) await waitForContrabassReads(surface.page());
   await button.scrollIntoViewIfNeeded().catch(() => undefined);
   const force = await isAntModalSurface(surface);
   await button.click(force ? { force: true } : undefined);
@@ -255,13 +265,15 @@ export async function submitCreateForm(
   timeout = 30_000,
 ): Promise<Response> {
   return withContrabassAuthRetry(page, async () => {
+    // 조회 대기를 응답 감시보다 먼저 끝낸다. 그래야 POST 응답 제한 시간이 조회 대기에 쓰이지 않는다.
+    await waitForContrabassReads(page);
     const responsePromise = page.waitForResponse(
       response => matcher(response.url(), response.request().method()),
       { timeout },
     );
     const [response] = await Promise.all([
       responsePromise,
-      clickCreateSubmitInSurface(surface),
+      clickCreateSubmitInSurface(surface, { waitForReads: false }),
     ]);
     const payload = await assertContrabassResponse(response, label);
     debugApi(response.request().method(), response.url(), response.status(), payload);

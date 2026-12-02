@@ -2,6 +2,7 @@ import { createReadStream, createWriteStream, openSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { loginWithCredentials } from '../../../common/login/login';
+import { trackContrabassReads } from './api-activity';
 import { TEST_ENV } from './env';
 import {
   disableCloudViewAutoPopup,
@@ -202,6 +203,7 @@ async function selectProviderAllProjects(modal: Locator, option: ProviderOption)
 /** ID / 비밀번호 / OTP 로그인 */
 export async function performLogin(page: Page, options: LoginOptions = {}): Promise<void> {
   const allowStartScreenReset = options.allowStartScreenReset ?? false;
+  trackContrabassReads(page);
   await loginWithCredentials(page);
 
   const mandatoryResetModal = getStartScreenResetDialog(page);

@@ -20,6 +20,7 @@ import {
   submitCreateForm,
   pageCreateSurface,
 } from '../ui/form';
+import { waitForContrabassReads } from './api-activity';
 import { openDeleteModal, confirmDelete, deleteRow } from './delete';
 
 const ROUTER_IP_TAB = /IP 대역|IP Range|인터페이스|Interface/;
@@ -300,13 +301,15 @@ export async function createSubnet(
     await expect(dnsInput).toBeVisible({ timeout: 10_000 });
     await dnsInput.fill(configuration.dnsNameservers[0]);
   }
-  const subnetResponsePromise = page.waitForResponse(response => response.request().method() === 'POST'
-    && /\/network\/subnets(?:\?|$)/.test(response.url()),
-  { timeout: 30_000 });
   // 서브넷 생성은 모달이 아닌 페이지 하단 고정 버튼으로 제출된다.
   // DNS 입력 포커스를 해제한 뒤 버튼이 실제로 동작 가능한 위치에 있는지 확인한다.
   await page.keyboard.press('Tab');
-  await clickCreateSubmitInSurface(form);
+  // 조회 대기를 응답 감시보다 먼저 한 번만 끝낸다(POST 응답 제한 시간 보호).
+  await waitForContrabassReads(page);
+  const subnetResponsePromise = page.waitForResponse(response => response.request().method() === 'POST'
+    && /\/network\/subnets(?:\?|$)/.test(response.url()),
+  { timeout: 30_000 });
+  await clickCreateSubmitInSurface(form, { waitForReads: false });
   await assertContrabassResponse(await subnetResponsePromise, `서브넷 ${subnetName} 생성`);
   // 생성 완료 후 상세 화면은 기본 탭으로 복귀하므로 서브넷 탭을 다시 연다.
   const updatedSubnetPanel = page.getByRole('tabpanel', { name: /서브넷|Subnet/ });
