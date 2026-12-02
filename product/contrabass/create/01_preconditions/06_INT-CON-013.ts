@@ -67,6 +67,14 @@ export async function createSecurityGroupWithIngress(
     form = await waitForCreateSurface(page, /보안 그룹 생성|Create Security Group/);
     await fillPlaceholder(form, /이름을 입력해 주세요/, targetSgName);
     await form.getByPlaceholder(/설명을 입력해 주세요/).fill('BQA Test Security Group');
+    // 프로젝트는 화면이 현재 프로젝트로 늦게 채운다. 비어 있을 때 생성을 누르면 필수값 검증에 막혀 요청이 나가지 않는다.
+    const projectValue = form
+      .locator('.ant-form-item, .form-item')
+      .filter({ hasText: /프로젝트|Project/ })
+      .first()
+      .locator('.ant-select-selection-item');
+    await expect(projectValue, `프로젝트 항목에 ${targetProject}가 30초 안에 채워지지 않았습니다.`)
+      .toHaveText(targetProject, { timeout: 30_000 });
     await captureStep(page, testInfo, 'security_group_filled_form');
     detail({ name: targetSgName, project: targetProject });
   });
