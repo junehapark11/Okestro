@@ -548,7 +548,12 @@ async function readNamedListRecord(
       throw new Error('목록 API 네트워크 요청이 실패했습니다.', { cause: error });
     }
     try {
-      return (await namedListRecords(response)).find(item => item.name === name);
+      const records = await namedListRecords(response);
+      const record = records.find(item => item.name === name);
+      if (!record && records.length >= 2000) {
+        throw new Error(`${apiPath} 목록이 한 페이지(2000건)를 채워 "${name}"가 없는지 판단할 수 없습니다.`);
+      }
+      return record;
     } catch (error) {
       if (authAttempt === 0 && isContrabassAuthError(error)) {
         await softenContrabassAuthDuringTest(page, baseHeaders);
@@ -670,31 +675,94 @@ export async function deleteListResource(
   return true;
 }
 
+/** 상세 화면을 여는 동안 나간 Contrabass GET 요청에서 인증·프로젝트·프로바이더 헤더를 잡는다. */
+async function openDetailTabWithHeaders(
+  page: Page,
+  listPath: string,
+  parentName: string,
+  tabName: RegExp,
+): Promise<{ panel: Locator | undefined; headers: Record<string, string> | undefined }> {
+  let headers: Record<string, string> | undefined;
+  const capture = (request: Request) => {
+    if (request.method() !== 'GET') return;
+    try {
+      if (!new URL(request.url()).pathname.startsWith('/v1/contrabass/')) return;
+    } catch {
+      return;
+    }
+    const candidate = namedListHeaders(request);
+    if (candidate.authorization && candidate['x-provider-id'] && candidate['x-project-id']) headers = candidate;
+  };
+  page.on('request', capture);
+  try {
+    const panel = await openParentDetailTab(page, listPath, parentName, tabName, true);
+    return { panel, headers };
+  } finally {
+    page.off('request', capture);
+  }
+}
+
+/**
+ * 부모 상세 탭에서 하위 자원을 화면 클릭으로 삭제한다. 삭제했으면 true, 대상이 없어 건너뛰면 false.
+ * absenceApiPath가 있으면 존재 여부는 그 목록 API(GET)로만 판단하고, 화면에 행이 없다고 건너뛰지 않는다.
+ */
 export async function deleteDetailTabResource(
   page: Page,
   listPath: string,
   parentName: string,
   tabName: RegExp,
   resourceName: string,
-): Promise<void> {
+  absenceApiPath?: string,
+): Promise<boolean> {
+  const tab = page.getByRole('tab', { name: tabName }).first();
+  const refreshTab = async (message: string) => {
+    await selectDetailTab(page, tab, tabName);
+    if (await clickListRefresh(page)) return;
+    if (!await openParentDetailTab(page, listPath, parentName, tabName, true)) {
+      throw new Error(message);
+    }
+  };
+
+  if (absenceApiPath) {
+    const { panel, headers } = await openDetailTabWithHeaders(page, listPath, parentName, tabName);
+    if (!headers) {
+      throw new Error(`요청 헤더를 잡지 못해 "${resourceName}"가 ${absenceApiPath}에 있는지 판단할 수 없습니다.`);
+    }
+    const record = await readNamedListRecord(page, headers, absenceApiPath, resourceName);
+    if (!record) return false;
+    if (!panel) {
+      throw new Error(`"${resourceName}"가 목록 API에 남아 있지만 상위 자원 "${parentName}" 상세 화면을 열지 못했습니다.`);
+    }
+    const row = panel.getByRole('row')
+      .filter({ has: page.getByRole('cell').getByText(resourceName, { exact: true }) });
+    // 상세 화면이 늦게 그려지며 첫 탭으로 돌아가는 경우가 있어, 탭을 다시 고르고 한 번 더 찾는다.
+    const findRow = async () => {
+      await selectDetailTab(page, tab, tabName);
+      await applySearch(page, resourceName);
+      return row.first().waitFor({ state: 'visible', timeout: 15_000 })
+        .then(() => true).catch(() => false);
+    };
+    if (!await findRow() && !await findRow()) {
+      throw new Error(`"${resourceName}"가 목록 API에 남아 있지만 화면에서 행을 찾지 못했습니다.`);
+    }
+    const rowCount = await row.count();
+    if (rowCount !== 1) {
+      throw new Error(`"${resourceName}" 이름이 정확히 같은 행이 ${rowCount}개라 삭제할 행을 정할 수 없습니다.`);
+    }
+    await deleteRow(page, row, resourceName, {});
+    await assertAbsentFromListApi(page, headers, absenceApiPath, resourceName, 5 * 60_000);
+    await warnIfUiRowRemains(row, resourceName, () => refreshTab(`"${resourceName}" 화면 갱신에 실패했습니다`));
+    return true;
+  }
+
   const panel = await openParentDetailTab(page, listPath, parentName, tabName);
-  if (!panel) return;
+  if (!panel) return false;
   await applySearch(page, resourceName);
   const row = panel.getByRole('row', { name: resourceName });
-  if (await row.count() === 0) return;
+  if (await row.count() === 0) return false;
   await deleteRow(page, row.first(), resourceName, {});
 
   const message = `"${resourceName}" 삭제 후 화면에서 행이 사라지지 않았습니다`;
-  await expectUiRowGone(
-    row,
-    message,
-    async () => {
-      await selectDetailTab(page, page.getByRole('tab', { name: tabName }).first(), tabName);
-      if (await clickListRefresh(page)) return;
-      if (!await openParentDetailTab(page, listPath, parentName, tabName, true)) {
-        throw new Error(message);
-      }
-    },
-    5 * 60_000,
-  );
+  await expectUiRowGone(row, message, () => refreshTab(message), 5 * 60_000);
+  return true;
 }

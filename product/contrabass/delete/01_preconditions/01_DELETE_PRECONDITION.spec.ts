@@ -93,14 +93,15 @@ function deletionTracker(page: Page) {
     tabName: RegExp,
     name: string | undefined,
     keys: readonly IdKey[],
+    absenceApiPath: string,
   ): Promise<boolean> => {
     if (!parentName || !name) return true;
     return cleanup(name, async () => {
       try {
         preconditionDeleteStep += 1;
         await step(preconditionDeleteStep, 0, `${label} 삭제`, async () => {
-          await deleteDetailTabResource(page, path, parentName, tabName, name);
-          detail({ name });
+          const deleted = await deleteDetailTabResource(page, path, parentName, tabName, name, absenceApiPath);
+          detail({ name, result: deleted ? undefined : '목록 API에 없어 삭제 생략' });
         });
         removeKeys(keys);
         deletedResource(keys[0], name);
@@ -165,6 +166,9 @@ async function deleteRouterResources(page: Page): Promise<boolean> {
   return !getIdsEnv(IDS_KEYS.ROUTER_NAME);
 }
 
+const PORT_LIST_API = '/v1/contrabass/admin/network/ports';
+const SUBNET_LIST_API = '/v1/contrabass/admin/network/subnets';
+
 /** INT-CON-006. 라우터가 남아 있으면 세그먼트 삭제를 시도하지 않는다. */
 async function deleteNetworkResources(page: Page, routerDeleted: boolean): Promise<void> {
   const { cleanupList, cleanupDetail, skipForDependency, finish } = deletionTracker(page);
@@ -177,11 +181,11 @@ async function deleteNetworkResources(page: Page, routerDeleted: boolean): Promi
     finish();
     return;
   }
-  const staticPortDeleted = await cleanupDetail('STATIC 세그먼트 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.STATIC_PORT_NAME), [IDS_KEYS.STATIC_PORT_NAME]);
-  const additionalPortDeleted = await cleanupDetail('STATIC 세그먼트 추가 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.ADDITIONAL_PORT_NAME), [IDS_KEYS.ADDITIONAL_PORT_NAME]);
+  const staticPortDeleted = await cleanupDetail('STATIC 세그먼트 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.STATIC_PORT_NAME), [IDS_KEYS.STATIC_PORT_NAME], PORT_LIST_API);
+  const additionalPortDeleted = await cleanupDetail('STATIC 세그먼트 추가 포트', '/contrabass/network/network', staticNetworkName, /포트|Port/, getIdsEnv(IDS_KEYS.ADDITIONAL_PORT_NAME), [IDS_KEYS.ADDITIONAL_PORT_NAME], PORT_LIST_API);
   let staticSubnetDeleted = false;
   if (staticPortDeleted && additionalPortDeleted) {
-    staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR]);
+    staticSubnetDeleted = await cleanupDetail('STATIC 세그먼트 서브넷', '/contrabass/network/network', staticNetworkName, /서브넷|Subnet/, staticSubnetName, [IDS_KEYS.STATIC_SUBNET_NAME, IDS_KEYS.SUBNET_NAME, IDS_KEYS.SUBNET_CIDR], SUBNET_LIST_API);
   } else if (staticSubnetName) {
     skipForDependency(staticSubnetName, 'STATIC 세그먼트 포트');
   }
@@ -190,7 +194,7 @@ async function deleteNetworkResources(page: Page, routerDeleted: boolean): Promi
   } else if (staticNetworkName) {
     skipForDependency(staticNetworkName, 'STATIC 세그먼트 하위 자원');
   }
-  const dhcpSubnetDeleted = await cleanupDetail('DHCP 세그먼트 서브넷', '/contrabass/network/network', dhcpNetworkName, /서브넷|Subnet/, getIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME), [IDS_KEYS.DHCP_SUBNET_NAME]);
+  const dhcpSubnetDeleted = await cleanupDetail('DHCP 세그먼트 서브넷', '/contrabass/network/network', dhcpNetworkName, /서브넷|Subnet/, getIdsEnv(IDS_KEYS.DHCP_SUBNET_NAME), [IDS_KEYS.DHCP_SUBNET_NAME], SUBNET_LIST_API);
   if (dhcpSubnetDeleted) {
     await cleanupList('DHCP 세그먼트', '/contrabass/network/network', dhcpNetworkName, [IDS_KEYS.DHCP_NETWORK_NAME], { continueWhenRowGone: true });
   } else if (dhcpNetworkName) {
