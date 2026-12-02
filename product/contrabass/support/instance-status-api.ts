@@ -116,18 +116,20 @@ export async function waitForInstancesMigratedByApi(
       if (status === 'ACTIVE' && power === 'RUNNING' && hostChanged && (!targetHost || host === targetHost)) {
         readyHosts.set(id, host);
       }
-      return `${name}: ${status || '—'} / ${power || '—'}, host=${host || '—'}, task=${task || '—'}`;
+      return `${name}: 현재 호스트 ${host || '—'}, 상태 ${status || '—'} / ${power || '—'}, 진행 중 작업 ${task || '없음'}`;
     });
     const nextSummary = lines.join('\n');
     if (nextSummary !== summary) {
       progress(`인스턴스 마이그레이션 확인: ${readyHosts.size}/${instances.length} 완료`, lines);
       summary = nextSummary;
     }
-    if (hasFailedInstance) throw new Error(`인스턴스 마이그레이션 실패\n${summary}`);
+    if (hasFailedInstance) throw new Error(`인스턴스 마이그레이션 중 오류 상태가 되었습니다.\n${summary}`);
     if (readyHosts.size === instances.length) return readyHosts;
     const remaining = deadline - Date.now();
     if (remaining > 0) await page.waitForTimeout(Math.min(30_000, remaining));
   }
   const destination = targetHost ?? `${sourceHost} 이외의 호스트`;
-  throw new Error(`인스턴스가 ${Math.round(timeout / 60_000)}분 안에 ${destination}에서 ACTIVE / RUNNING에 도달하지 못했습니다.\n${summary}`);
+  throw new Error(
+    `인스턴스가 ${Math.round(timeout / 60_000)}분 안에 마이그레이션을 마치지 못했습니다(목표: ${destination}에서 ACTIVE / RUNNING).\n${summary}`,
+  );
 }
