@@ -220,12 +220,12 @@ cb_ids_env_clear() {
   echo ""
 
   while true; do
-    read -rp "🧹 초기화하시겠습니까? (y/n): " confirm
+    read -rp "🧹 초기화하시겠습니까? (y/n, Enter=y): " confirm
     confirm="${confirm//$'\r'/}"
     confirm="${confirm#"${confirm%%[![:space:]]*}"}"
     confirm="${confirm%"${confirm##*[![:space:]]}"}"
 
-    if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+    if [[ -z "$confirm" || "$confirm" == "y" || "$confirm" == "Y" ]]; then
       _cb_ids_env_write_empty "$path" || return 1
       # shellcheck source=/dev/null
       source "$path"

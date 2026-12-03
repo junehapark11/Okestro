@@ -418,6 +418,9 @@ _cb_delete_all_emit_batch_outcome() {
   if [[ "$result" == "pass" ]]; then
     _cb_delete_all_emit_batch_result_kv "$label" "$count" "$code" "$note" "$targets" "$http"
     _cb_delete_all_emit_batch_pass_line "$label" "$count" "$targets"
+  elif [[ "${CB_DELETE_ALL_ATTEMPT_NONFINAL:-}" == "1" ]]; then
+    # 재시도가 남은 중간 실패: FAIL 블록 대신 한 줄만 (delete_batch가 남은 것만 다시 지움)
+    echo "⚠️ ${label} 삭제 실패 (${note:-삭제 실패}) — 남은 것만 다시 시도합니다"
   else
     # Message KV 없음: errorMessageList HTML 원문은 콘솔 출력에서 제외
     export CB_STEP_LAST_FAIL_NOTE="${note:-삭제 실패}"
@@ -488,7 +491,7 @@ _cb_delete_all_confirm_async_deleted() {
       "라우터") check_url="$DOMAIN/network/routers/$id_to_check" ;;
       "세그먼트") check_url="$DOMAIN/network/networks/$id_to_check" ;;
       "세그먼트 서브넷") check_url="$DOMAIN/network/subnets/$id_to_check" ;;
-      "static 포트") check_url="$DOMAIN/network/ports/$id_to_check" ;;
+      "static 포트"|"연결 없는 포트") check_url="$DOMAIN/network/ports/$id_to_check" ;;
       "보안그룹") check_url="$DOMAIN/network/security-groups/$id_to_check" ;;
       "키페어") check_url="$DOMAIN/compute/keypairs/$id_to_check" ;;
       "인스턴스 유형") check_url="$DOMAIN/compute/flavors/$id_to_check" ;;
@@ -712,6 +715,8 @@ collect_by_name() {
 
   resp=$(api_get_list "$label" "$list_endpoint") || return 0
 
+  # 이름이 prefix로 "시작"할 때만 대상 (이름 중간에 prefix가 들어간 다른 사람 자원 제외)
+  # 인스턴스 스냅샷이 만드는 볼륨 스냅샷은 "snapshot for {이름}" 형식이라 함께 허용
   rows=$(printf "%s" "$resp" | $JQ_CMD -r --arg needle "$match" --arg label "$label" '
     def values:
       [
@@ -810,7 +815,8 @@ collect_by_name() {
       ) as $item_status
     | select(
         ($needle == "") or
-        (($name | tostring) | contains($needle)) or
+        (($name | tostring) | startswith($needle)) or
+        (($name | tostring) | startswith("snapshot for " + $needle)) or
         (
           ($needle | contains("-static")) and (($name | tostring) | (contains($needle | split("-static")[0]) and contains("static")))
         ) or
@@ -1115,7 +1121,7 @@ collect_backups_with_incremental_dependents() {
     backup_rows as $all
     | (
         if $needle == "" then ($all | map(.id))
-        else ($all | map(select((.name | contains($needle))) | .id))
+        else ($all | map(select((.name | startswith($needle))) | .id))
         end
       ) as $seed
     | ($all | map(select(. as $b | ($seed | index($b.id)) != null and $b.volumeId != "") | .volumeId) | unique) as $seed_vids
@@ -1636,6 +1642,10 @@ delete_payload_for() {
     keypairNames)
       printf '{"keypairNames":%s}' "$ids_json"
       ;;
+    thresholdIds)
+      # 임계치 알람: DELETE /threshold body {"ids":[숫자]}
+      printf '{"ids":%s}' "$($JQ_CMD -c 'map(tonumber? // .)' <<<"$ids_json")"
+      ;;
     *)
       printf '{"%s":%s}' "$payload_key" "$ids_json"
       ;;
@@ -1693,8 +1703,45 @@ get_failed_targets_joined() {
   fi
 }
 
-# 라벨·payload 단위 배치 DELETE (성공/실패 집계·로그·비동기 대기)
+# 라벨·payload 단위 배치 DELETE — 실패하면 다시 조회해서 남은 것만 최대 CB_DELETE_ALL_MAX_ATTEMPTS번
+# (VM 삭제 직후 볼륨 분리 중 "in use" 등 잠깐 막히는 경우 대응, UI 잔여 리소스 삭제와 같은 방식)
 delete_batch() {
+  local label="$1" delete_url="$2" payload_key="$3" delay="${4:-3}"
+  local max="$CB_DELETE_ALL_MAX_ATTEMPTS" attempt left
+
+  [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+  # try_step 밖(카운터를 직접 올리는 경로)·quiet wave는 중복 집계를 피하려고 1번만
+  _cb_delete_all_in_try_step || max=1
+  [[ "${CB_DELETE_ALL_QUIET:-}" == "1" ]] && max=1
+
+  for ((attempt = 1; attempt <= max; attempt++)); do
+    if (( attempt > 1 )); then
+      _cb_delete_all_drop_gone_candidates "$label" "$payload_key"
+      left=$($JQ_CMD 'length' <<<"$(json_array_for_indices "$label" "$payload_key")")
+      if [[ "${left:-0}" -eq 0 ]]; then
+        echo "✔ 다시 조회해 보니 남은 ${label} 없음 — 삭제 완료"
+        unset CB_STEP_LAST_FAIL_NOTE 2>/dev/null || true
+        _cb_delete_all_emit_batch_pass_line "$label" 0 ""
+        return 0
+      fi
+      echo "🔁 남은 ${label} ${left}개 다시 삭제 (${attempt}/${max}) — ${CB_DELETE_ALL_RETRY_DELAY}초 후"
+      sleep "$CB_DELETE_ALL_RETRY_DELAY"
+    fi
+    if (( attempt < max )); then
+      if CB_DELETE_ALL_ATTEMPT_NONFINAL=1 _cb_delete_all_delete_batch_once "$label" "$delete_url" "$payload_key" "$delay"; then
+        unset CB_STEP_LAST_FAIL_NOTE 2>/dev/null || true
+        return 0
+      fi
+    else
+      _cb_delete_all_delete_batch_once "$label" "$delete_url" "$payload_key" "$delay"
+      return $?
+    fi
+  done
+  return 1
+}
+
+# 배치 DELETE 1회 (성공/실패 집계·로그·비동기 대기)
+_cb_delete_all_delete_batch_once() {
   local label="$1"
   local delete_url="$2"
   local payload_key="$3"
@@ -1727,7 +1774,7 @@ delete_batch() {
   if [[ "$label" == "인스턴스" || "$label" == "볼륨" || "$label" == "로드밸런서" \
       || "$label" == "이미지" || "$label" == "인스턴스 스냅샷" || "$label" == "볼륨 스냅샷" \
       || "$label" == "라우터" || "$label" == "세그먼트" || "$label" == "세그먼트 서브넷" \
-      || "$label" == "static 포트" || "$label" == "보안그룹" || "$label" == "키페어" \
+      || "$label" == "static 포트" || "$label" == "연결 없는 포트" || "$label" == "보안그룹" || "$label" == "키페어" \
       || "$label" == "인스턴스 유형" || "$label" == "배치 그룹" \
       || "$label" == "볼륨 타입" || "$label" == "볼륨 그룹" || "$label" == "볼륨 그룹 타입" \
       || "$label" == "볼륨 QoS" || "$label" == "볼륨 백업 스케줄" ]]; then
@@ -2071,8 +2118,436 @@ _cb_delete_all_try_router_interfaces() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# UI 자동화 잔여 리소스 삭제(resource-cleanup.mjs) 방식 이식 (2026-12-03)
+# - 임계치 알람 삭제, 삭제 대상 VM에 연결된 볼륨·그 볼륨의 스냅샷/백업 스케줄 자동 포함
+# - 실패 시 남은 것만 다시 조회해서 최대 CB_DELETE_ALL_MAX_ATTEMPTS번 삭제
+# - 그래도 남으면 무엇이 쓰고 있어서 남았는지 사후 점검 출력
+# ---------------------------------------------------------------------------
+CB_DELETE_ALL_MAX_ATTEMPTS="${CB_DELETE_ALL_MAX_ATTEMPTS:-3}"
+CB_DELETE_ALL_RETRY_DELAY="${CB_DELETE_ALL_RETRY_DELAY:-15}"
+
+# 목록 응답에서 항목 꺼내기 (data 배열, 또는 data 객체 안 첫 배열)
+_CB_DA_JQ_ITEMS='def items:
+  (if (.data? // null) == null then . else .data end) as $d
+  | if ($d | type) == "array" then $d[]
+    elif ($d | type) == "object" then ((([$d[] | arrays] | .[0]) // [])[])
+    else empty end;
+'
+
+# 후보에 같은 라벨·ID가 이미 있는지
+_cb_delete_all_has_candidate() {
+  local label="$1" id="$2" i
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    [[ "${candidate_labels[$i]}" == "$label" && "${candidate_ids[$i]}" == "$id" ]] && return 0
+  done
+  return 1
+}
+
+# 후보 배열에서 라벨·ID 하나 제거
+_cb_delete_all_remove_candidate() {
+  local label="$1" id="$2"
+  local -a nl=() ni=() nn=() ns=() nu=() nk=() nd=() ne=()
+  local i
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    [[ "${candidate_labels[$i]}" == "$label" && "${candidate_ids[$i]}" == "$id" ]] && continue
+    nl+=("${candidate_labels[$i]}")
+    ni+=("${candidate_ids[$i]}")
+    nn+=("${candidate_names[$i]}")
+    ns+=("${candidate_statuses[$i]}")
+    nu+=("${candidate_delete_urls[$i]}")
+    nk+=("${candidate_payload_keys[$i]}")
+    nd+=("${candidate_delays[$i]}")
+    ne+=("${candidate_extras[$i]}")
+  done
+  candidate_labels=("${nl[@]}")
+  candidate_ids=("${ni[@]}")
+  candidate_names=("${nn[@]}")
+  candidate_statuses=("${ns[@]}")
+  candidate_delete_urls=("${nu[@]}")
+  candidate_payload_keys=("${nk[@]}")
+  candidate_delays=("${nd[@]}")
+  candidate_extras=("${ne[@]}")
+}
+
+# 후보를 라벨 첫 등장 순서로 묶어 다시 정렬 (나중에 추가한 연결 볼륨 등이 번호 순서대로 보이게)
+_cb_delete_all_sort_candidates_by_label() {
+  local -a order=() nl=() ni=() nn=() ns=() nu=() nk=() nd=() ne=()
+  local i g seen label
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    seen=0
+    for label in "${order[@]}"; do
+      [[ "$label" == "${candidate_labels[$i]}" ]] && { seen=1; break; }
+    done
+    (( seen == 0 )) && order+=("${candidate_labels[$i]}")
+  done
+  for label in "${order[@]}"; do
+    for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+      [[ "${candidate_labels[$i]}" == "$label" ]] || continue
+      nl+=("${candidate_labels[$i]}")
+      ni+=("${candidate_ids[$i]}")
+      nn+=("${candidate_names[$i]}")
+      ns+=("${candidate_statuses[$i]}")
+      nu+=("${candidate_delete_urls[$i]}")
+      nk+=("${candidate_payload_keys[$i]}")
+      nd+=("${candidate_delays[$i]}")
+      ne+=("${candidate_extras[$i]}")
+    done
+  done
+  candidate_labels=("${nl[@]}")
+  candidate_ids=("${ni[@]}")
+  candidate_names=("${nn[@]}")
+  candidate_statuses=("${ns[@]}")
+  candidate_delete_urls=("${nu[@]}")
+  candidate_payload_keys=("${nk[@]}")
+  candidate_delays=("${nd[@]}")
+  candidate_extras=("${ne[@]}")
+}
+
+# 임계치 알람 후보 (ID는 policyId, 삭제 body는 숫자 배열)
+collect_threshold_alarms() {
+  local resp rows id name status
+  resp=$(api_get_list "임계치 알람" "$(list_url "$DOMAIN/threshold")") || return 0
+  rows=$(printf '%s' "$resp" | $JQ_CMD -r --arg needle "$DELETE_NAME_MATCH" "$_CB_DA_JQ_ITEMS"'
+    items | . as $a
+    | (($a.name // $a.policyName // $a.alarmName // "") | tostring) as $n
+    | (($a.policyId // $a.id // "") | tostring) as $id
+    | select($id != "" and $id != "null" and $n != "")
+    | select($needle == "" or ($n | startswith($needle)))
+    | [$id, $n, (($a.status // $a.state // "-") | tostring)] | @tsv
+  ' 2>/dev/null || true)
+  while IFS=$'\t' read -r id name status; do
+    [[ -z "$id" ]] && continue
+    append_candidate "임계치 알람" "$id" "$name" "$DOMAIN/threshold" "thresholdIds" 3 "" "$status"
+  done <<< "$rows"
+}
+
+# 볼륨 ID 목록에 속한 스냅샷·백업 스케줄을 이름과 상관없이 후보에 추가 (추가 개수 → _CB_DA_ADDED)
+_cb_delete_all_collect_by_volume() {
+  local label="$1" base="$2" payload_key="$3" delay="$4" vids="$5"
+  local resp rows id name status
+  _CB_DA_ADDED=0
+  resp=$(api_get_list "$label" "$(list_url "${base}?projectId=$PROJECT_ID")") || return 0
+  rows=$(printf '%s' "$resp" | $JQ_CMD -r --argjson vids "$vids" "$_CB_DA_JQ_ITEMS"'
+    items | . as $s
+    | (($s.volumeId // $s.volume_id // $s.volume.id // "") | tostring) as $vid
+    | select($vid != "" and ($vids | index($vid)) != null)
+    | (($s.id // $s.scheduleId // $s.uuid // "") | tostring) as $id
+    | select($id != "" and $id != "null")
+    | [$id,
+       (if (($s.name // "") | tostring) == "" then "(이름 없음 " + $id[0:8] + ")" else ($s.name | tostring) end),
+       (($s.status // "-") | tostring)] | @tsv
+  ' 2>/dev/null || true)
+  while IFS=$'\t' read -r id name status; do
+    [[ -z "$id" ]] && continue
+    _cb_delete_all_has_candidate "$label" "$id" && continue
+    append_candidate "$label" "$id" "$name" "$base" "$payload_key" "$delay" "" "$status"
+    ((_CB_DA_ADDED++))
+  done <<< "$rows"
+}
+
+# 삭제 대상 VM에 연결된 볼륨(부트 볼륨은 이름이 없거나 prefix와 다름)과
+# 삭제 대상 볼륨의 스냅샷·백업 스케줄을 이름과 상관없이 후보에 추가
+collect_related_candidates() {
+  local server_ids volume_ids resp rows id name status extra
+  local add_vol=0 add_snap=0 add_sched=0
+
+  server_ids=$(json_array_for_indices "인스턴스" "serverIds")
+  if [[ "$server_ids" != "[]" ]]; then
+    resp=$(api_get_list "볼륨" "$(list_url "$DOMAIN/block-storage/volumes?projectId=$PROJECT_ID")") || resp=""
+    if [[ -n "$resp" ]]; then
+      rows=$(printf '%s' "$resp" | $JQ_CMD -r --argjson sids "$server_ids" "$_CB_DA_JQ_ITEMS"'
+        items | . as $v
+        | (($v.id // "") | tostring) as $id
+        | select($id != "" and $id != "null")
+        | select([$v.attachments[]? | ((.serverId // .server_id // "") | tostring)]
+                 | any(. as $s | ($sids | index($s)) != null))
+        | [$id,
+           (if (($v.name // "") | tostring) == "" then "(이름 없음 " + $id[0:8] + ")" else ($v.name | tostring) end),
+           (($v.status // $v.volumeStatus // "-") | tostring),
+           ((if ($v.volumeType | type) == "object" then $v.volumeType.name
+             else ($v.volumeTypeName // $v.volumeType // "") end) // "" | tostring)] | @tsv
+      ' 2>/dev/null || true)
+      while IFS=$'\t' read -r id name status extra; do
+        [[ -z "$id" ]] && continue
+        _cb_delete_all_has_candidate "볼륨" "$id" && continue
+        append_candidate "볼륨" "$id" "$name" "$DOMAIN/block-storage/volumes" "volumeIds" 5 "$extra" "$status"
+        ((add_vol++))
+      done <<< "$rows"
+    fi
+  fi
+
+  volume_ids=$(json_array_for_indices "볼륨" "volumeIds")
+  if [[ "$volume_ids" != "[]" ]]; then
+    _cb_delete_all_collect_by_volume "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots" "snapshotIds" 8 "$volume_ids"
+    add_snap=$_CB_DA_ADDED
+    _cb_delete_all_collect_by_volume "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3 "$volume_ids"
+    add_sched=$_CB_DA_ADDED
+  fi
+
+  collect_subnet_ports
+  local add_port=$_CB_DA_ADDED
+
+  if (( add_vol + add_snap + add_sched + add_port > 0 )); then
+    echo "➕ 이름과 상관없이 같이 지울 자원 추가: VM 연결 볼륨 ${add_vol}개 · 볼륨 스냅샷 ${add_snap}개 · 백업 스케줄 ${add_sched}개 · 연결 없는 포트 ${add_port}개"
+  fi
+  _cb_delete_all_sort_candidates_by_label
+}
+
+# 삭제 대상 서브넷에 남아 서브넷 삭제를 막는 "연결 없는 포트"를 이름과 상관없이 후보에 추가 (2026-12-03 사용자 결정)
+# - 서브넷 삭제 409(One or more ports have an IP allocation from this subnet) 대응
+# - 대상: 아무 데도 안 붙은 포트, 삭제 대상 VM에 붙은 따로 만든 포트(VM 삭제 후에도 남음)
+# - 제외(남김): 남는 VM·LB 내부 VM에 붙은 포트, DHCP 포트(서브넷과 함께 자동 삭제),
+#               라우터 포트(라우터 인터페이스 제거 단계 담당), 그 밖의 장치 포트(LB VIP 등)
+collect_subnet_ports() {
+  local subnet_ids server_ids resp servers_resp rows id name status
+  _CB_DA_ADDED=0
+
+  subnet_ids=$(json_array_for_indices "세그먼트 서브넷" "subnetIds")
+  [[ "$subnet_ids" == "[]" ]] && return 0
+  server_ids=$(json_array_for_indices "인스턴스" "serverIds")
+
+  resp=$(api_get_list "포트" "$(list_url "$DOMAIN/network/ports?ownerProjectId=$PROJECT_ID")") || return 0
+  servers_resp=$(api_get_list "인스턴스" "$(list_url "$DOMAIN/compute/servers?projectId=$PROJECT_ID")" 2>/dev/null) || servers_resp='{}'
+  printf '%s' "$servers_resp" | $JQ_CMD -e . >/dev/null 2>&1 || servers_resp='{}'
+
+  rows=$(printf '%s' "$resp" | $JQ_CMD -r --argjson subs "$subnet_ids" --argjson sids "$server_ids" \
+    --argjson servers "$servers_resp" "$_CB_DA_JQ_ITEMS"'
+    ([$servers | items | {key: ((.id // "") | tostring), value: ((.name // "") | tostring)}] | from_entries) as $sname
+    | items | . as $p
+    | (($p.id // "") | tostring) as $id
+    | (($p.deviceOwner // "") | tostring) as $o
+    | (($p.deviceId // "") | tostring) as $d
+    | select($id != "" and $id != "null")
+    | select([$p.fixedIps[]? | ((.subnetId // .subnet_id // "") | tostring)] | any(. as $s | ($subs | index($s)) != null))
+    | select($o == "" or (($o | startswith("compute:")) and ($sids | index($d)) != null))
+    | [$id,
+       (if (($p.name // "") | tostring) == "" then "(이름 없음 " + $id[0:8] + ")" else ($p.name | tostring) end),
+       (if $o == "" then "연결 없음"
+        else "삭제 대상 VM " + ($sname[$d] // $d[0:8]) + " 연결 — VM 삭제 후 남으면 삭제" end)] | @tsv
+  ' 2>/dev/null || true)
+
+  while IFS=$'\t' read -r id name status; do
+    [[ -z "$id" ]] && continue
+    _cb_delete_all_has_candidate "static 포트" "$id" && continue
+    _cb_delete_all_has_candidate "연결 없는 포트" "$id" && continue
+    append_candidate "연결 없는 포트" "$id" "$name" "$DOMAIN/network/ports" "portIds" 3 "" "$status"
+    ((_CB_DA_ADDED++))
+  done <<< "$rows"
+}
+
+# 연결 없는 포트 삭제 — 앞 단계(VM·LB 삭제)에서 이미 사라진 포트는 빼고 남은 것만
+_cb_delete_all_try_subnet_ports() {
+  local at_id="$1"
+  [[ "$(json_array_for_indices "연결 없는 포트" "portIds")" == "[]" ]] && return 0
+  _cb_delete_all_drop_gone_candidates "연결 없는 포트" "portIds"
+
+  # 삭제 직전 다시 조회: 아직 VM에 붙어 있으면(VM 삭제 실패 등) 지우지 않고 남김
+  local resp attached pid
+  resp=$(api_get_list "포트" "$(list_url "$DOMAIN/network/ports?ownerProjectId=$PROJECT_ID")") || resp=""
+  if [[ -n "$resp" ]]; then
+    attached=$(printf '%s' "$resp" | $JQ_CMD -r --argjson ids "$(json_array_for_indices "연결 없는 포트" "portIds")" \
+      "$_CB_DA_JQ_ITEMS"'items | select(((.deviceOwner // "") | tostring | startswith("compute:"))
+        and (((.id // "") | tostring) as $i | ($ids | index($i)) != null)) | (.id | tostring)' 2>/dev/null || true)
+    while read -r pid; do
+      [[ -z "$pid" ]] && continue
+      echo "ℹ️ 포트 $pid 는 아직 VM에 붙어 있어 남깁니다"
+      _cb_delete_all_remove_candidate "연결 없는 포트" "$pid"
+    done <<< "$attached"
+  fi
+  _cb_delete_all_try_batch "$at_id" "연결 없는 포트" "$DOMAIN/network/ports" "portIds" 3
+}
+
+# 라벨·ID 단건 조회 URL (삭제 확인용)
+_cb_delete_all_check_url() {
+  local label="$1" id="$2"
+  case "$label" in
+    "인스턴스") printf '%s' "$DOMAIN/compute/servers/$id" ;;
+    "볼륨") printf '%s' "$DOMAIN/block-storage/volumes/$id" ;;
+    "로드밸런서") printf '%s' "$DOMAIN/load-balancer/loadbalancers/$id" ;;
+    "이미지"|"인스턴스 스냅샷") printf '%s' "$DOMAIN/compute/images/$id" ;;
+    "볼륨 스냅샷") printf '%s' "$DOMAIN/block-storage/volumes/snapshots/$id" ;;
+    "라우터") printf '%s' "$DOMAIN/network/routers/$id" ;;
+    "세그먼트") printf '%s' "$DOMAIN/network/networks/$id" ;;
+    "세그먼트 서브넷") printf '%s' "$DOMAIN/network/subnets/$id" ;;
+    "static 포트"|"연결 없는 포트") printf '%s' "$DOMAIN/network/ports/$id" ;;
+    "보안그룹") printf '%s' "$DOMAIN/network/security-groups/$id" ;;
+    "키페어") printf '%s' "$DOMAIN/compute/keypairs/$id" ;;
+    "인스턴스 유형") printf '%s' "$DOMAIN/compute/flavors/$id" ;;
+    "배치 그룹") printf '%s' "$DOMAIN/compute/server-groups/$id" ;;
+    "볼륨 타입") printf '%s' "$DOMAIN/block-storage/volumes/volume-type/$id" ;;
+    "볼륨 그룹") printf '%s' "$DOMAIN/block-storage/volume-groups/$id" ;;
+    "볼륨 그룹 타입") printf '%s' "$DOMAIN/block-storage/volume-group-types/$id" ;;
+    "볼륨 QoS") printf '%s' "$DOMAIN/block-storage/volumes/volume-type-qos/$id" ;;
+  esac
+}
+
+# 단건 조회가 없어 목록으로 확인하는 라벨
+_cb_delete_all_list_endpoint_for() {
+  case "$1" in
+    "볼륨 백업 스케줄") list_url "$DOMAIN/block-storage/volumes/backups-schedule?projectId=$PROJECT_ID" ;;
+    "볼륨 백업") list_url "$DOMAIN/block-storage/volumes/backups?projectId=$PROJECT_ID" ;;
+    "임계치 알람") list_url "$DOMAIN/threshold" ;;
+  esac
+}
+
+# $1=라벨 $2=ID → 0: 아직 있음 / 1: 없음. 조회 실패는 "있음"으로 본다(지운 것으로 착각하지 않게).
+_cb_delete_all_resource_exists() {
+  local label="$1" id="$2" list url resp http rc
+  local _prev_quiet="${CB_STEP_SERVER_POLL_QUIET:-}"
+
+  list=$(_cb_delete_all_list_endpoint_for "$label")
+  if [[ -n "$list" ]]; then
+    resp=$(api_get_list "$label" "$list" 2>/dev/null) || return 0
+    printf '%s' "$resp" | $JQ_CMD -e --arg id "$id" "$_CB_DA_JQ_ITEMS"'
+      [items | ((.policyId // .id // .uuid // "") | tostring)] | index($id) != null
+    ' >/dev/null 2>&1
+    rc=$?
+    [[ "$rc" -eq 1 ]] && return 1
+    return 0
+  fi
+
+  url=$(_cb_delete_all_check_url "$label" "$id")
+  [[ -z "$url" ]] && return 0
+  export CB_STEP_SERVER_POLL_QUIET=1
+  _cb_delete_all_http resp "$label 확인" "${CURL_OPTS[@]}" -X GET "$url"
+  [[ -n "$_prev_quiet" ]] && export CB_STEP_SERVER_POLL_QUIET="$_prev_quiet" || unset CB_STEP_SERVER_POLL_QUIET
+  http="${SAFE_CURL_HTTP_CODE:-?}"
+  if declare -F _cb_step_response_is_resource_not_found >/dev/null 2>&1 \
+     && _cb_step_response_is_resource_not_found "$http" "$resp"; then
+    return 1
+  fi
+  [[ "$http" == "404" ]] && return 1
+  return 0
+}
+
+# 라벨·payload 후보 중 이미 사라진 것은 후보에서 뺀다
+_cb_delete_all_drop_gone_candidates() {
+  local label="$1" payload_key="$2" i gid
+  local -a gone=()
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    [[ "${candidate_labels[$i]}" == "$label" && "${candidate_payload_keys[$i]}" == "$payload_key" ]] || continue
+    _cb_delete_all_resource_exists "$label" "${candidate_ids[$i]}" || gone+=("${candidate_ids[$i]}")
+  done
+  for gid in "${gone[@]}"; do
+    _cb_delete_all_remove_candidate "$label" "$gid"
+  done
+}
+
+# 삭제 후에도 남은 후보를 다시 조회하고, 무엇이 쓰고 있어서 남았는지 출력 (조회 전용, 삭제 안 함)
+diagnose_remaining_candidates() {
+  local i tmp rows label name id reason prev_id=""
+  local -a r_lines=()
+
+  for ((i = 0; i < ${#candidate_ids[@]}; i++)); do
+    _cb_delete_all_resource_exists "${candidate_labels[$i]}" "${candidate_ids[$i]}" || continue
+    r_lines+=("${candidate_labels[$i]}"$'\t'"${candidate_ids[$i]}"$'\t'"${candidate_names[$i]}")
+  done
+  (( ${#r_lines[@]} == 0 )) && return 0
+
+  tmp=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/cb_delete_all_diag_$$")
+  mkdir -p "$tmp"
+  printf '%s\n' "${r_lines[@]}" | $JQ_CMD -R -s -c \
+    'split("\n") | map(select(length > 0) | split("\t") | {label: .[0], id: .[1], name: .[2]})' >"$tmp/remaining.json"
+  _cb_delete_all_diag_fetch() {
+    local out="$1" label="$2" url="$3" body
+    body=$(api_get_list "$label" "$(list_url "$url")" 2>/dev/null) || body=""
+    printf '%s' "$body" | $JQ_CMD -c . >"$out" 2>/dev/null || echo '{}' >"$out"
+    [[ -s "$out" ]] || echo '{}' >"$out"
+  }
+  _cb_delete_all_diag_fetch "$tmp/ports.json" "포트" "$DOMAIN/network/ports?ownerProjectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/servers.json" "인스턴스" "$DOMAIN/compute/servers?projectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/volumes.json" "볼륨" "$DOMAIN/block-storage/volumes?projectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/lbs.json" "로드밸런서" "$DOMAIN/load-balancer/loadbalancers?projectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/routers.json" "라우터" "$DOMAIN/network/routers?ownerProjectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/subnets.json" "서브넷" "$DOMAIN/network/subnets?ownerProjectId=$PROJECT_ID"
+  _cb_delete_all_diag_fetch "$tmp/snaps.json" "볼륨 스냅샷" "$DOMAIN/block-storage/volumes/snapshots?projectId=$PROJECT_ID"
+
+  rows=$($JQ_CMD -n -r \
+    --slurpfile rem "$tmp/remaining.json" \
+    --slurpfile P "$tmp/ports.json" --slurpfile S "$tmp/servers.json" --slurpfile V "$tmp/volumes.json" \
+    --slurpfile L "$tmp/lbs.json" --slurpfile R "$tmp/routers.json" --slurpfile N "$tmp/subnets.json" \
+    --slurpfile X "$tmp/snaps.json" "$_CB_DA_JQ_ITEMS"'
+    def arr($r): [$r[0] | items];
+    def sid: (. // "") | tostring;
+    def nm($fallback): ((.name // "") | tostring) as $n | if $n == "" then $fallback else $n end;
+    def vtype: (if (.volumeType | type) == "object" then .volumeType.name
+                else (.volumeTypeName // .volume_type_name // .volumeType // "") end) // "" | tostring;
+    arr($P) as $ports | arr($S) as $servers | arr($V) as $volumes | arr($L) as $lbs
+    | arr($R) as $routers | arr($N) as $subnets | arr($X) as $snaps
+    | ($servers | map({key: (.id | sid), value: nm(.id | sid)}) | from_entries) as $sname
+    | ($routers | map({key: (.id | sid), value: nm(.id | sid)}) | from_entries) as $rname
+    | ($subnets | map({key: (.id | sid), value: nm(.id | sid)}) | from_entries) as $subname
+    | def port_user($pt):
+        ($pt.deviceOwner // "" | tostring) as $o | ($pt.deviceId | sid) as $d
+        | if ($o | startswith("compute:")) then
+            if $sname[$d] != null then "인스턴스 " + $sname[$d]
+            else ([$lbs[] | select((.vipNetworkId | sid) == ($pt.networkId | sid)) | nm(.id | sid)]) as $l
+              | if ($l | length) > 0 then "로드밸런서 내부 VM(amphora) — " + ($l | join(", "))
+                else "다른 프로젝트 인스턴스 " + $d[0:8] end
+            end
+          elif ($o | startswith("network:router_interface")) then "라우터 " + ($rname[$d] // $d[0:8]) + " 인터페이스"
+          elif $o == "network:router_gateway" then "라우터 " + ($rname[$d] // $d[0:8]) + " 게이트웨이"
+          elif $o == "network:dhcp" then empty
+          elif ($o | test("octavia|loadbalancer"; "i")) then "로드밸런서 포트 (" + $o + ")"
+          elif $o == "" then "연결 없는 포트 " + ($pt | nm($pt.id | sid))
+          else $o + " " + $d[0:8] end;
+      def attached_names($v):
+        [$v.attachments[]? | (.serverName // $sname[(.serverId | sid)] // ((.serverId | sid)[0:8]))];
+      $rem[0][] as $r
+      | (if $r.label == "볼륨" then
+           [$volumes[] | select((.id | sid) == $r.id) | attached_names(.)[] | "인스턴스 " + . + " 에 연결됨"]
+           + [$snaps[] | select(((.volumeId // .volume_id) | sid) == $r.id) | "볼륨 스냅샷 " + nm("(이름 없음)") + " 남음"]
+         elif $r.label == "볼륨 타입" then
+           [$volumes[] | select(vtype == $r.name or vtype == $r.id)
+             | "볼륨 " + nm("(이름 없음 " + ((.id | sid)[0:8]) + ")") + " 이 사용 중 ("
+               + (attached_names(.) | if length > 0 then "인스턴스 " + join(", ") + " 연결" else "연결 없음" end) + ")"]
+         elif $r.label == "세그먼트 서브넷" then
+           [$ports[] | select(any(.fixedIps[]?; ((.subnetId // .subnet_id) | sid) == $r.id)) | port_user(.)]
+         elif $r.label == "세그먼트" then
+           [$ports[] | select(((.networkId // .network_id) | sid) == $r.id) | port_user(.)]
+           + [$subnets[] | select((.networkId | sid) == $r.id) | "서브넷 " + nm(.id | sid) + " 남음"]
+         elif $r.label == "static 포트" or $r.label == "연결 없는 포트" then
+           [$ports[] | select((.id | sid) == $r.id) | port_user(.)]
+         elif $r.label == "보안그룹" then
+           [$ports[] | select(any(.securityGroups[]?; (if type == "object" then .id else . end | sid) == $r.id)) | port_user(.)]
+         elif $r.label == "라우터" then
+           [$ports[] | select((.deviceId | sid) == $r.id and ((.deviceOwner // "" | tostring) | startswith("network:router_interface")))
+             | .fixedIps[]? | "서브넷 " + ($subname[((.subnetId // .subnet_id) | sid)] // (((.subnetId // .subnet_id) | sid)[0:8])) + " 연결 남음"]
+         else [] end | unique) as $reasons
+      | if ($reasons | length) == 0 then [$r.label, $r.name, $r.id, "원인 자동 확인 불가 — 상태·서버 응답 확인 필요"]
+        else ($reasons[] | [$r.label, $r.name, $r.id, .]) end
+      | @tsv
+  ' 2>/dev/null || true)
+  rm -rf "$tmp" 2>/dev/null || true
+  unset -f _cb_delete_all_diag_fetch
+
+  echo ""
+  echo "🔎 남은 자원 원인 점검 (${#r_lines[@]}개) — 아래 자원이 쓰고 있어서 삭제되지 않았습니다"
+  declare -f ui_divider >/dev/null 2>&1 && ui_divider thin
+  if [[ -z "$rows" ]]; then
+    local line
+    for line in "${r_lines[@]}"; do
+      IFS=$'\t' read -r label id name <<<"$line"
+      printf '   [%s] %s (%s)\n      → 원인 조회 실패 — 상태·서버 응답 확인 필요\n' "$label" "$name" "$id"
+    done
+  else
+    while IFS=$'\t' read -r label name id reason; do
+      [[ -z "$id" ]] && continue
+      if [[ "$id" != "$prev_id" ]]; then
+        printf '   [%s] %s (%s)\n' "$label" "$name" "$id"
+        prev_id="$id"
+      fi
+      printf '      → %s\n' "$reason"
+    done <<< "$rows"
+  fi
+  declare -f ui_divider >/dev/null 2>&1 && ui_divider thin
+  echo ""
+}
+
 # 서비스별 이름 매칭 후보 수집
 collect_delete_candidates() {
+  collect_threshold_alarms
   collect_by_name "인스턴스" "$(list_url "$DOMAIN/compute/servers?projectId=$PROJECT_ID")" "$DOMAIN/compute/servers" "serverIds" 10
   collect_by_name "로드밸런서" "$(list_url "$DOMAIN/load-balancer/loadbalancers?projectId=$PROJECT_ID")" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
   collect_by_name "이미지" "$(list_url "$DOMAIN/compute/images")" "$DOMAIN/compute/images" "imageIds" 5
@@ -2093,6 +2568,7 @@ collect_delete_candidates() {
   collect_by_name "보안그룹" "$(list_url "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID")" "$DOMAIN/network/security-groups?ownerProjectId=$PROJECT_ID" "securityGroupIds" 3
   collect_by_name "키페어" "$(list_url "$DOMAIN/compute/keypairs")" "$DOMAIN/compute/keypairs" "keypairNames" 3 "name"
   collect_by_name "인스턴스 유형" "$(list_url "$DOMAIN/compute/flavors")" "$DOMAIN/compute/flavors" "flavorIds" 3
+  collect_related_candidates
 }
 
 # 원래 프로젝트 범위로 Cinder 잔여 재조회·삭제
@@ -2362,14 +2838,14 @@ delete_all_resources() {
   if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" ]]; then
     _cb_delete_all_prompt_block "이름 매칭" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
-    _cb_delete_all_opt_line 1 "그대로 진행"
+    _cb_delete_all_opt_line 1 "그대로 진행 (Enter)"
     _cb_delete_all_opt_line 2 "새 이름 입력"
     _cb_delete_all_ui_echo ""
     while true; do
       _cb_delete_all_prompt_read nm_choice
       nm_choice="${nm_choice//[[:space:]]/}"
       case "$nm_choice" in
-        1)
+        1|"")
           break
           ;;
         2)
@@ -2628,13 +3104,13 @@ delete_all_resources() {
   if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${do_exclude:-0}" -eq 1 ]]; then
     _cb_delete_all_prompt_block "삭제 확인" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")"
-    _cb_delete_all_opt_line y "삭제 실행"
+    _cb_delete_all_opt_line y "삭제 실행 (Enter)"
     _cb_delete_all_opt_line n "제외할 번호 선택으로 돌아가기"
     _cb_delete_all_ui_echo ""
     while true; do
       _cb_delete_all_prompt_read answer
       case "$answer" in
-        y|Y|yes|YES) break ;;
+        y|Y|yes|YES|"") break ;;
         n|N|no|NO)
           candidate_labels=("${base_labels[@]}")
           candidate_ids=("${base_ids[@]}")
@@ -2664,8 +3140,11 @@ delete_all_resources() {
 
   echo ""
   echo "▶ 의존성 순서 기반 삭제 실행"
-  _cb_delete_all_try_batch "AT-CON-DELALL-001" "인스턴스" "$DOMAIN/compute/servers" "serverIds" 10
+  # 알람이 LB·VM을 물고 있으면 삭제가 막히므로 먼저 지움.
+  # LB를 VM보다 먼저 지워 오토스케일 VM이 다시 만들어지지 않게 함 (UI 잔여 리소스 삭제와 같은 순서)
+  _cb_delete_all_try_batch "AT-CON-DELALL-027" "임계치 알람" "$DOMAIN/threshold" "thresholdIds" 3
   _cb_delete_all_try_batch "AT-CON-DELALL-002" "로드밸런서" "$DOMAIN/load-balancer/loadbalancers" "loadbalancerIds" 10
+  _cb_delete_all_try_batch "AT-CON-DELALL-001" "인스턴스" "$DOMAIN/compute/servers" "serverIds" 10
   _cb_delete_all_try_batch "AT-CON-DELALL-003" "인스턴스 스냅샷" "$DOMAIN/compute/images" "imageIds" 5
   _cb_delete_all_try_batch "AT-CON-DELALL-004" "볼륨 백업 스케줄" "$DOMAIN/block-storage/volumes/backups-schedule" "scheduleIds" 3
   _cb_delete_all_try_backups "AT-CON-DELALL-005" "$DOMAIN/block-storage/volumes/backups" 3
@@ -2677,6 +3156,7 @@ delete_all_resources() {
   _cb_delete_all_try_router_interfaces "AT-CON-DELALL-011"
   _cb_delete_all_try_batch "AT-CON-DELALL-012" "라우터" "$DOMAIN/network/routers" "routerIds" 3
   _cb_delete_all_try_batch "AT-CON-DELALL-013" "static 포트" "$DOMAIN/network/ports" "portIds" 3
+  _cb_delete_all_try_subnet_ports "AT-CON-DELALL-028"
   _cb_delete_all_try_batch "AT-CON-DELALL-014" "세그먼트 서브넷" "$DOMAIN/network/subnets" "subnetIds" 3
   _cb_delete_all_try_batch "AT-CON-DELALL-015" "세그먼트" "$DOMAIN/network/networks" "networkIds" 3
   _cb_delete_all_try_batch "AT-CON-DELALL-016" "볼륨 그룹" "$DOMAIN/block-storage/volume-groups" "volumeGroupIds" 3
@@ -2688,6 +3168,11 @@ delete_all_resources() {
   _cb_delete_all_try_batch "AT-CON-DELALL-022" "인스턴스 유형" "$DOMAIN/compute/flavors" "flavorIds" 3
   if declare -f ui_divider >/dev/null 2>&1; then
     ui_divider thin
+  fi
+
+  # 실패가 있었으면 남은 자원을 다시 조회해 무엇이 쓰고 있는지 표시 (조회 전용)
+  if (( fail > 0 )); then
+    diagnose_remaining_candidates
   fi
 
   if [[ "${CB_DELETE_ALL_ASSUME_YES:-false}" != "true" && "${CB_DELETE_ALL_DRY_RUN:-false}" != "true" ]]; then

@@ -63,6 +63,7 @@ create_octavia_resources() {
   OCTAVIA_LISTENER2_NAME="${prefix}lb-listener-threshold-$TS"
   OCTAVIA_POOL2_NAME="${prefix}lb-pool-threshold-$TS"
   OCTAVIA_HEALTH_MONITOR2_NAME="${prefix}lb-health-threshold-$TS"
+  OCTAVIA_PROM_LISTENER_NAME="${prefix}lb-listener-prom-$TS"
 
   cb_reload_precondition_shared_ids
   cb_resolve_volume_type_from_precondition
@@ -663,7 +664,50 @@ create_octavia_resources() {
     return 0
   }
 
-  # INT-CON-035/036 — try_step 실행 (순서·의존성 고정)
+  # 10. INT-CON-064 — 임계치 LB에 Prometheus 리스너 추가 (LB 삭제 시 같이 삭제됨)
+  create_threshold_prometheus_listener() {
+    if [[ -z "${THRESHOLD_LOAD_BALANCER_ID:-}" || "$THRESHOLD_LOAD_BALANCER_ID" == "null" ]]; then
+      cb_step_skip_missing_id_here THRESHOLD_LOAD_BALANCER_ID "Prometheus 리스너 생성 생략" "임계치 LB 생성(INT-CON-036) 실패"
+      return 0
+    fi
+
+    local resp listener_id rc
+
+    cb_step_safe_curl_into resp "임계치 LB Prometheus 리스너 생성" "${CURL_OPTS[@]}" \
+      -X POST "$DOMAIN/load-balancer/listeners?projectId=$PROJECT_ID" -d '{
+      "listenerCreateRequest": {
+        "listener": {
+          "name": "'"$OCTAVIA_PROM_LISTENER_NAME"'",
+          "description": "",
+          "protocol": "PROMETHEUS",
+          "adminStateUp": true,
+          "protocolPort": 9102,
+          "connectionLimit": -1,
+          "loadbalancerId": "'"$THRESHOLD_LOAD_BALANCER_ID"'"
+        }
+      }
+    }' || { cb_step_fail_after_safe_curl "$resp"; return 1; }
+
+    _octavia_check_post_return_code "$resp" || return 1
+    listener_id=$(safe_jq '.data.listener.id // .data.id // .listener.id // .id' "$resp")
+    if [[ -z "$listener_id" || "$listener_id" == "null" ]]; then
+      cb_step_fail_validate_here "Prometheus 리스너 ID 없음 또는 null" \
+        "HTTP: ${SAFE_CURL_HTTP_CODE:-?}" "Name: $OCTAVIA_PROM_LISTENER_NAME"
+      return 1
+    fi
+
+    _octavia_wait_lb_active "$THRESHOLD_LOAD_BALANCER_ID" "임계치 LB ACTIVE (Prometheus 리스너 생성 후)" 0 || return 1
+
+    OCTAVIA_PROM_LISTENER_ID="$listener_id"
+    rc=$(safe_jq '.returnCode // empty' "$resp")
+    cb_step_emit_create_result_pass "${CB_TRY_STEP_TC_ID:-}" "${CB_TRY_STEP_TITLE:-}" \
+      "HTTP" "${SAFE_CURL_HTTP_CODE:-?}" "returnCode" "${rc:-200}" \
+      "Name" "$OCTAVIA_PROM_LISTENER_NAME" "ID" "$listener_id" "Port" "9102"
+    _cb_octavia_append_ids_exports OCTAVIA_PROM_LISTENER_ID OCTAVIA_PROM_LISTENER_NAME
+    return 0
+  }
+
+  # INT-CON-035/036/064 — try_step 실행 (순서·의존성 고정)
   echo "▶ ${CB_BATCH_CREATE_RESOURCES:+[배치] }Octavia 리소스 생성 실행 중 — cb_create_octavia.sh"
   ui_divider thick
   echo ""
@@ -696,6 +740,7 @@ create_octavia_resources() {
   _octavia_resolve_instance_ips || return 1
   try_step "INT-CON-035" "로드밸런서 생성 (분산처리 LB)" create_load_balancer
   try_step "INT-CON-036" "임계치용 로드밸런서 생성 (LB 2)" create_threshold_load_balancer
+  try_step "INT-CON-064" "임계치 LB Prometheus 리스너 생성" create_threshold_prometheus_listener
 
   if declare -F cb_tc_report_finish >/dev/null 2>&1; then
     cb_tc_report_finish

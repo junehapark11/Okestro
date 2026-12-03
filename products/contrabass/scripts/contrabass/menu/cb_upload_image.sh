@@ -222,11 +222,11 @@ _cb_ask_register_uploaded_image() {
   echo -e "  ID   : ${CYAN}${id}${NC}"
   echo ""
   while true; do
-    cb_step_read_prompt "등록할까요? (y/n) > " ans
+    cb_step_read_prompt "등록할까요? (y/n, Enter=y) > " ans
     ans="${ans//[[:space:]]/}"
     ans="${ans,,}"
     case "$ans" in
-      y|yes)
+      y|yes|"")
         _cb_register_image_to_env "$id" "$name"
         local _reg_rc=$?
         sleep 1
