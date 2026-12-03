@@ -435,6 +435,13 @@ scenario_6_service_mesh_create() {
 	export WEIGHT_1=50
 	export WEIGHT_2=50
 
+	# Istio API 버전: 4.x 는 networking.istio.io/v1, 그 외(3.x 및 버전 미확인)는 v1beta1 유지
+	if declare -f viola_is_v4_solution >/dev/null 2>&1 && viola_is_v4_solution; then
+		export ISTIO_API_VERSION="networking.istio.io/v1"
+	else
+		export ISTIO_API_VERSION="networking.istio.io/v1beta1"
+	fi
+
 	local stage1_ok=false stage2_ok=false stage3_ok=false stage4_ok=false
 	local stage5_ok=false stage6_ok=false stage7_ok=false
 	local istio_post=false istio_get=false

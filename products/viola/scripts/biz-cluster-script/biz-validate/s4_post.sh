@@ -395,12 +395,15 @@ if [[ -n "$DEPLOYMENT_NAME_ARG" ]]; then
   LABEL_SELECTOR="$label_key=$label_value"
 elif [[ -n "$LABEL_SELECTOR_ARG" ]]; then
   LABEL_SELECTOR="$LABEL_SELECTOR_ARG"
+elif [[ "$_s4p_has_create_run" -eq 1 && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  DEPLOYMENT_NAME="${DEPLOYMENT_NAME:-${RESOURCE_PREFIX_NAME}-hpa-deploy}"
+  label_key=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.selector.matchLabels}' | grep -o '"[^"]*"' | head -n 1 | tr -d '"')
+  label_value=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath="{.spec.selector.matchLabels.$label_key}")
+  LABEL_SELECTOR="$label_key=$label_value"
 elif [[ "$_s4p_has_create_run" -eq 1 && -n "${DEPLOYMENT_NAME:-}" ]]; then
   label_key=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath='{.spec.selector.matchLabels}' | grep -o '"[^"]*"' | head -n 1 | tr -d '"')
   label_value=$(kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o jsonpath="{.spec.selector.matchLabels.$label_key}")
   LABEL_SELECTOR="$label_key=$label_value"
-elif [[ "$_s4p_has_create_run" -eq 1 ]]; then
-  LABEL_SELECTOR="app=autoscale"
 else
   LABEL_SELECTOR=""
 fi
@@ -409,10 +412,10 @@ POD_TARGET=""
 [[ -n "$LABEL_SELECTOR" ]] && POD_TARGET=$(kubectl get pod -n "$NAMESPACE" -l "$LABEL_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
 
 # HPA 대상 결정
-if [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 && -n "${HPA_NAME:-}" ]]; then
+if [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  HPA_NAME_ARG="${RESOURCE_PREFIX_NAME}-autoscale"
+elif [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 && -n "${HPA_NAME:-}" ]]; then
   HPA_NAME_ARG="$HPA_NAME"
-elif [[ -z "$HPA_NAME_ARG" && "$_s4p_has_create_run" -eq 1 ]]; then
-  HPA_NAME_ARG=$(kubectl get hpa -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n1)
 fi
 
 echo "  📄 검증 대상"

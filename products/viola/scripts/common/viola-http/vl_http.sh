@@ -601,6 +601,54 @@ api_get_image_registries_with_status() {
     fi
 }
 
+# Pod 목록 (시나리오 Pod 확인용)
+#   4.x : POST {DOMAIN}/multi-cluster/pods/list (body: targets + scope ALL)
+#   3.x : GET {DOMAIN}/multi-cluster/pods
+api_list_pods_with_status() {
+    local description="${1:-Pod 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_list_pods_with_status "$description"
+    else
+        api_get_with_status "/multi-cluster/pods" "$description"
+    fi
+}
+
+# 스케줄 백업 목록
+#   4.x : POST {DOMAIN}/multi-cluster/backup-schedules/list
+#   3.x : GET  {DOMAIN}/management/backup-schedules
+api_list_backup_schedules_with_status() {
+    local description="${1:-스케줄 백업 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_list_backup_schedules_with_status "$description"
+    else
+        api_get_with_status "/management/backup-schedules" "$description"
+    fi
+}
+
+# 백업 목록
+#   4.x : POST {DOMAIN}/multi-cluster/backups/list
+#   3.x : GET  {DOMAIN}/management/backups
+api_list_backups_with_status() {
+    local description="${1:-백업 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_list_backups_with_status "$description"
+    else
+        api_get_with_status "/management/backups" "$description"
+    fi
+}
+
+# 복원 이력 목록
+#   4.x : POST {DOMAIN}/multi-cluster/restore-history/list
+#   3.x : GET  {DOMAIN}/management/restores
+api_list_restores_with_status() {
+    local description="${1:-복원 이력 목록 조회}"
+    if viola_is_v4_solution && _vl_http_v4_load; then
+        api_v4_list_restores_with_status "$description"
+    else
+        api_get_with_status "/management/restores" "$description"
+    fi
+}
+
 # v2 base로 GET + 결과 파싱·화면 출력
 call_api_get_v2_with_parsing() {
     local endpoint="$1" step_name="$2"

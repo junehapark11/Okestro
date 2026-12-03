@@ -791,18 +791,20 @@ if [[ "$_s5p_has_create_run" -eq 1 ]] \
   VPA_LINES=$(kubectl get vpa -n "$NAMESPACE" -o custom-columns=NAME:.metadata.name,MODE:.spec.updatePolicy.updateMode --no-headers 2>/dev/null | sed '/^$/d')
 fi
 
-if [[ -n "$S5_POST_RUN_STAMP_FILTER" && -n "$VPA_LINES" ]]; then
+_s5p_vpa_by_prefix() {
+  local mode="$1" prefix="${RESOURCE_PREFIX_NAME:-}"
+  [[ -n "$prefix" && -n "$VPA_LINES" ]] || return 0
+  echo "$VPA_LINES" | awk -v mode="$mode" '$2==mode {print $1}' | grep -F "$prefix" | head -n1
+}
+
+if [[ -n "${RESOURCE_PREFIX_NAME:-}" && -n "$VPA_LINES" ]]; then
+  [[ -z "$AUTO_NAME" ]] && AUTO_NAME=$(_s5p_vpa_by_prefix Auto)
+  [[ -z "$INIT_NAME" ]] && INIT_NAME=$(_s5p_vpa_by_prefix Initial)
+  [[ -z "$OFF_NAME" ]] && OFF_NAME=$(_s5p_vpa_by_prefix Off)
+elif [[ -n "$S5_POST_RUN_STAMP_FILTER" && -n "$VPA_LINES" ]]; then
   [[ -z "$AUTO_NAME" ]] && AUTO_NAME=$(echo "$VPA_LINES" | awk '$2=="Auto"{print $1}' | grep -F "$S5_POST_RUN_STAMP_FILTER" | head -n1)
   [[ -z "$INIT_NAME" ]] && INIT_NAME=$(echo "$VPA_LINES" | awk '$2=="Initial"{print $1}' | grep -F "$S5_POST_RUN_STAMP_FILTER" | head -n1)
   [[ -z "$OFF_NAME" ]] && OFF_NAME=$(echo "$VPA_LINES" | awk '$2=="Off"{print $1}' | grep -F "$S5_POST_RUN_STAMP_FILTER" | head -n1)
-fi
-
-if [[ "$_s5p_has_create_run" -eq 1 ]] \
-  && { [[ -z "$AUTO_NAME" ]] || [[ -z "$INIT_NAME" ]] || [[ -z "$OFF_NAME" ]]; }; then
-  [[ -z "$VPA_LINES" ]] && VPA_LINES=$(kubectl get vpa -n "$NAMESPACE" -o custom-columns=NAME:.metadata.name,MODE:.spec.updatePolicy.updateMode --no-headers 2>/dev/null | sed '/^$/d')
-  AUTO_NAME=${AUTO_NAME:-$(echo "$VPA_LINES" | awk '$2=="Auto"{print $1}' | head -n1)}
-  INIT_NAME=${INIT_NAME:-$(echo "$VPA_LINES" | awk '$2=="Initial"{print $1}' | head -n1)}
-  OFF_NAME=${OFF_NAME:-$(echo "$VPA_LINES" | awk '$2=="Off"{print $1}' | head -n1)}
 fi
 
 # 정상/VPA 미발견 공통: 확정(또는 조회 결과) 대상을 한 번만 출력

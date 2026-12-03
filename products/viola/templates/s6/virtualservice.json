@@ -1,6 +1,6 @@
 {
     "value": {
-        "apiVersion": "networking.istio.io/v1beta1",
+        "apiVersion": "$ISTIO_API_VERSION",
         "kind": "VirtualService",
         "metadata": {
             "name": "$VIRTUAL_SERVICE_NAME",

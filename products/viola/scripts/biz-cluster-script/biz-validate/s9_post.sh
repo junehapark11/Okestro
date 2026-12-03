@@ -76,7 +76,7 @@ declare -F start_scenario_timer >/dev/null 2>&1 && start_scenario_timer "$SCENAR
 # insert Job 이름 (ids.env가 이전 실행이면 NotFound — 클러스터 Job 사용)
 s9_resolve_insert_job_name() {
   local ns="$1"
-  local candidate _found
+  local candidate
 
   for candidate in \
     "${RESOURCE_PREFIX_NAME:+$RESOURCE_PREFIX_NAME-mariadb-insert-job}" \
@@ -89,12 +89,6 @@ s9_resolve_insert_job_name() {
     fi
   done
 
-  _found=$(kubectl get jobs -n "$ns" --no-headers -o custom-columns=NAME:.metadata.name 2>/dev/null \
-    | grep -E '^bqa-s9-[0-9]+-mariadb-insert-job$' | sort -r | head -n 1 || true)
-  if [[ -n "$_found" ]]; then
-    echo "$_found"
-    return 0
-  fi
   return 1
 }
 
@@ -113,10 +107,6 @@ s9_resolve_mariadb_pod() {
     pod=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=mariadb --field-selector=status.phase=Running \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
       | grep "${RESOURCE_PREFIX_NAME}" | head -n 1 || true)
-  fi
-  if [[ -z "$pod" ]]; then
-    pod=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=mariadb --field-selector=status.phase=Running \
-      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
   fi
   echo "$pod"
 }

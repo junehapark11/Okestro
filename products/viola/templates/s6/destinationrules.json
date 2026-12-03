@@ -1,6 +1,6 @@
 {
     "value": {
-        "apiVersion": "networking.istio.io/v1beta1",
+        "apiVersion": "$ISTIO_API_VERSION",
         "kind": "DestinationRule",
         "metadata": {
             "name": "$DESTINATION_RULE_NAME",

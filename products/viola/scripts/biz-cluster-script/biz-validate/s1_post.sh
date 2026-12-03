@@ -356,14 +356,8 @@ elif [[ -n "$PREFIX_ARG" ]]; then
   LABEL_VALUE="$DEPLOYMENT_NAME"
 elif [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
   PREFIX_ARG="$RESOURCE_PREFIX_NAME"
-  DEPLOYMENT_NAME="${DEPLOYMENT_NAME:-${DEPLOYMENT_NAME_ARG}}"
-  [[ -z "$DEPLOYMENT_NAME" ]] && DEPLOYMENT_NAME="${RESOURCE_PREFIX_NAME}-deployment"
+  DEPLOYMENT_NAME="${RESOURCE_PREFIX_NAME}-deployment"
   LABEL_VALUE="$DEPLOYMENT_NAME"
-else
-  DEPLOYMENT_NAME=$(kubectl get deploy -n "$NAMESPACE" \
-    --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' 2>/dev/null)
-  LABEL_VALUE=$(kubectl get deploy "$DEPLOYMENT_NAME" -n "$NAMESPACE" \
-    -o jsonpath='{.spec.template.metadata.labels.app}' 2>/dev/null)
 fi
 
 if [[ -n "$PREFIX_ARG" ]]; then
@@ -604,7 +598,7 @@ else
   kubectl delete ns "$NAMESPACE2" &>/dev/null || true
 fi
 
-# 8. 백업 파일 확인 및 복원 후 PV(PVC) 데이터 및 env 확인 (create 16단계 이후 post 검증) — AT-VLA-S01-037
+# 8. 백업 파일 확인 및 복원 후 PV(PVC) 데이터 및 env 확인 (create 15단계 이후 post 검증) — AT-VLA-S01-037
 
 vl_log_phase_header "8. (INT-VLA-081) 백업 파일 확인 및 복원 확인"
 echo ""

@@ -319,8 +319,12 @@ if [[ "$_s2p_has_create_run" -eq 1 ]]; then
   DAEMONSET_NAME="${DAEMONSET_ARG:-${DAEMONSET_NAME:-}}"
   JOB_SUCCESS_NAME="${JOB_SUCCESS_ARG:-${JOB1_NAME:-}}"
   JOB_FAIL_NAME="${JOB_FAIL_ARG:-${JOB2_NAME:-}}"
-  [[ -z "$CRONJOB_NAME" ]] && CRONJOB_NAME=$(get_first_cronjob "$NAMESPACE")
-  [[ -z "$DAEMONSET_NAME" ]] && DAEMONSET_NAME=$(get_first_daemonset "$NAMESPACE")
+  if [[ -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+    [[ -z "$CRONJOB_NAME" ]] && CRONJOB_NAME="${RESOURCE_PREFIX_NAME}-cronjob"
+    [[ -z "$DAEMONSET_NAME" ]] && DAEMONSET_NAME="${RESOURCE_PREFIX_NAME}-daemonset"
+    [[ -z "$JOB_SUCCESS_NAME" ]] && JOB_SUCCESS_NAME="${RESOURCE_PREFIX_NAME}-job-success"
+    [[ -z "$JOB_FAIL_NAME" ]] && JOB_FAIL_NAME="${RESOURCE_PREFIX_NAME}-job-fail"
+  fi
 else
   CRONJOB_NAME="$CRONJOB_ARG"
   DAEMONSET_NAME="$DAEMONSET_ARG"
@@ -335,8 +339,8 @@ elif [[ -n "$STATEFUL_LABEL_ARG" ]]; then
     --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}' 2>/dev/null)
 elif [[ "$_s2p_has_create_run" -eq 1 && -n "${STATEFULSET_NAME:-}" ]]; then
   SS_NAME="$STATEFULSET_NAME"
-elif [[ "$_s2p_has_create_run" -eq 1 ]]; then
-  SS_NAME=$(get_first_statefulset "$NAMESPACE")
+elif [[ "$_s2p_has_create_run" -eq 1 && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  SS_NAME="${RESOURCE_PREFIX_NAME}-statefulset"
 else
   SS_NAME=""
 fi

@@ -1,7 +1,8 @@
 #!/bin/bash
 # =============================================================================
 # 시나리오 1: 기본 리소스 생성·배포 및 스케줄 백업/복원
-# 실행 순서: 1~13(리소스) → 14(INT-VLA-080 백업) → 15(삭제) → 16(INT-VLA-081 복원)
+# 실행 순서: 1~13(리소스) → 14(INT-VLA-080 백업) → 15(INT-VLA-081 백업파일 확인·삭제·복원, 15-1~15-5)
+# INT-VLA-081 은 15단계 1건으로 집계: 14 실패 → SKIP, 081 내부 스텝 실패 → FAIL(이후 스텝은 SKIP 표시)
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,21 +62,23 @@ _s1_finish_phase() {
     vl_log_phase_sep
 }
 
-_s1_skip_phase() {
-    local num="$1" title="$2" msg="$3"
-    ((skip_count++))
-    record_failure "$title" "SKIP" "$msg"
-    _s1_record_silent "$title" "false" "0" "SKIP" "$msg"
-    if declare -f _vl_log_api_emit_failure_block >/dev/null 2>&1; then
-        _vl_log_api_emit_failure_block "SKIP" "" "" "$msg"
-    else
-        echo "  📄 실패 결과"
-        printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "HTTP" "SKIP"
-        printf '     %-*s : %s\n' "${VIOLA_API_KV_LABEL_WIDTH:-20}" "message" "$msg"
-        echo ""
-    fi
-    unset -v phase_no message
-    _vl_log_emit_phase_fail_line "${VL_LOG_CURRENT_PHASE_TITLE:-}"
+# INT-VLA-081(15단계) 스텝 헤더 + SKIP 한 줄. TC 에는 SKIP 으로 기록한다.
+_s1_int081_skip_step() {
+    local name="$1" msg="$2"
+    vl_log_step_begin "$name"
+    _s1_record_silent "$name" "false" "0" "SKIP" "$msg"
+    vl_log_step_skip "$name"
+}
+
+# INT-VLA-081 결과 줄 1개 (state: pass|fail|skip). 15단계 끝에서 한 번만 출력한다.
+_s1_int081_result() {
+    local state="$1" title="15.(INT-VLA-081) 백업파일 확인 및 복원 확인"
+    echo ""
+    case "$state" in
+        pass) _vl_log_emit_phase_pass_line "$title" ;;
+        skip) _vl_log_emit_phase_skip_line "$title" ;;
+        *)    _vl_log_emit_phase_fail_line "$title" ;;
+    esac
     vl_log_phase_sep
 }
 
@@ -230,7 +233,6 @@ _s1_bk_print_backup_detail_from_body() {
 
 s1_run_schedule_backup_flow() {
     local schedule_name="$1"
-    local wait_secs="${2:-180}"
 
     ((step_count++))
     local step_name="14-1. [AT-VLA-S01-030] 스케줄 백업 생성 (POST)"
@@ -262,11 +264,15 @@ s1_run_schedule_backup_flow() {
     vl_log_step_begin "$step_name"
     sleep 3
     local sch_resp sch_item f_status status_lc
-    sch_resp=$(api_get_with_status "/management/backup-schedules" "$step_name")
+    sch_resp=$(api_list_backup_schedules_with_status "$step_name")
     parse_api_response "$sch_resp"
     sch_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg n "$schedule_name" '.data.scheduleList[]? | select(.name==$n)' 2>/dev/null)
     [[ -z "$sch_item" || "$sch_item" == "null" ]] && \
         sch_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg n "$schedule_name" '.data[]? | select(.name==$n)' 2>/dev/null)
+    # 4.x multi-cluster 목록 응답은 구조가 달라질 수 있어, 위 두 형태로 못 찾으면 name 이 일치하는 첫 객체를 사용
+    [[ -z "$sch_item" || "$sch_item" == "null" ]] && \
+        sch_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg n "$schedule_name" \
+            '[.data? // empty | .. | objects | select(.name? == $n)] | first // empty' 2>/dev/null)
     f_status=$(echo "$sch_item" | jq -r '.status // "-"' 2>/dev/null)
     status_lc=$(echo "$f_status" | tr '[:upper:]' '[:lower:]')
     if [[ "$API_PARSE_HTTP_CODE" =~ ^(200|201|202)$ && -n "$sch_item" && "$status_lc" == "enabled" ]]; then
@@ -283,9 +289,15 @@ s1_run_schedule_backup_flow() {
         return 1
     fi
 
-    echo ""
+    return 0
+}
+
+# 15-1. 백업파일 확인 (AT-VLA-S01-032, INT-VLA-081) — 백업 완료 대기 후 백업 파일명 확보
+s1_run_backup_file_check_flow() {
+    local wait_secs="${1:-180}"
+
     ((step_count++))
-    step_name="14-3. [AT-VLA-S01-032] 백업파일 확인 및 복원 확인 (GET)"
+    local step_name="15-1. [AT-VLA-S01-032] 백업파일 확인 및 복원 확인 (GET)"
     vl_log_step_begin "$step_name"
 
     local interval=30
@@ -296,10 +308,16 @@ s1_run_schedule_backup_flow() {
     wait_start=$(date +%s)
 
     while true; do
-        list_resp=$(api_get_with_status "/management/backups" "$step_name")
+        list_resp=$(api_list_backups_with_status "$step_name")
         parse_api_response "$list_resp"
         found_name=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r --arg p "$resource_prefix" \
             '((.data // []) | map(select(.name?|startswith($p+"-schedule-"))) | sort_by(.creationDateTime // .startTimestamp // "") | last | .name) // empty' 2>/dev/null)
+        # 4.x multi-cluster 목록 응답 구조가 다를 수 있어, 위 형태로 못 찾으면 중첩 객체까지 탐색
+        if [[ -z "$found_name" || "$found_name" == "null" ]]; then
+            found_name=$(echo "$API_PARSE_RESPONSE_BODY" | jq -r --arg p "$resource_prefix" \
+                '[.data? // empty | .. | objects | select((.name? | type) == "string" and (.name | startswith($p + "-schedule-")))]
+                 | sort_by(.creationDateTime // .startTimestamp // "") | last | .name // empty' 2>/dev/null)
+        fi
         if [[ -n "$found_name" && "$found_name" != "null" ]]; then
             clean_name=$(echo "$found_name" | tr -d '\r')
             resp=$(api_get_with_status "/management/backups/${clean_name}?backupType=Namespace" "$step_name")
@@ -415,13 +433,13 @@ s1_run_delete_k8s_after_backup_stage() {
 
     _s1_resource_table_header "🗑️ 삭제 진행 (의존성 역순)" "$total"
     export VL_DELETE_QUIET=1
-    # 클러스터 리소스만 삭제. s1_id.env·이름 변수는 16-3 복원 확인용으로 유지
+    # 클러스터 리소스만 삭제. s1_id.env·이름 변수는 15-5 복원 확인용으로 유지
     export VIOLA_IDS_SKIP_DROP=1
 
     for resource_info in "${resources[@]}"; do
         local resource_type="${resource_info%%:*}" resource_name="${resource_info##*:}"
         ((sub++)); ((step_count++))
-        local step_name="15-${sub}. ${resource_type} 삭제 (delete)"
+        local step_name="15-2-${sub}. ${resource_type} 삭제 (delete)"
         local row_http="-" row_result="FAIL"
         _s1_delete_one_resource "$step_name" "$resource_type" "$resource_name" row_http row_result || ok=false
         _s1_resource_table_row "$sub" "$resource_type" "${resource_name:--}" "$row_http" "$row_result"
@@ -434,7 +452,7 @@ s1_run_delete_k8s_after_backup_stage() {
 }
 
 # -----------------------------------------------------------------------------
-# 16. 복원
+# 15-3 ~ 15-5. 복원
 # -----------------------------------------------------------------------------
 _s1_bk_print_restore_list_item_detail() {
     local item_json="$1"
@@ -497,7 +515,8 @@ s1_run_schedule_restore_flow() {
     local backup_file_name="$1"
 
     ((step_count++))
-    local step_name="16-1. [AT-VLA-S01-034] 백업파일 확인 및 복원 확인 (POST)"
+    local step_name="15-3. [AT-VLA-S01-034] 백업파일 확인 및 복원 확인 (POST)"
+    S1_RESTORE_STEP_REACHED=3
     vl_log_step_begin "$step_name"
     local body_restore
     body_restore=$(SCHEDULE_BACKUP_RESTORE_NAME="$backup_file_name" USER_ID="$USER_ID" USER_EMAIL="$USER_EMAIL" \
@@ -517,17 +536,21 @@ s1_run_schedule_restore_flow() {
 
     echo ""
     ((step_count++))
-    step_name="16-2. [AT-VLA-S01-035] 백업파일 확인 및 복원 확인 (GET)"
+    step_name="15-4. [AT-VLA-S01-035] 백업파일 확인 및 복원 확인 (GET)"
+    S1_RESTORE_STEP_REACHED=4
     vl_log_step_begin "$step_name"
     sleep 5
     local max_retries=3 attempt=0 was_completed=false last_code="" g_status="" waited=false
     while :; do
         local g_resp matched_item="" g_status_lower
-        g_resp=$(api_get_with_status "/management/restores" "$step_name")
+        g_resp=$(api_list_restores_with_status "$step_name")
         parse_api_response "$g_resp"
         last_code="$API_PARSE_HTTP_CODE"
         if command -v jq >/dev/null 2>&1; then
             matched_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg rn "$RESTORE_NAME" '.data[]? | select(.restoreName==$rn)' 2>/dev/null)
+            # 4.x multi-cluster 이력 응답 구조가 다를 수 있어, 위 형태로 못 찾으면 중첩 객체까지 탐색
+            [[ -z "$matched_item" ]] && matched_item=$(echo "$API_PARSE_RESPONSE_BODY" | jq -c --arg rn "$RESTORE_NAME" \
+                '[.data? // empty | .. | objects | select(.restoreName? == $rn)] | first // empty' 2>/dev/null)
         fi
         g_status=""
         [[ -n "$matched_item" ]] && g_status=$(echo "$matched_item" | jq -r '.status // ""' 2>/dev/null)
@@ -558,7 +581,8 @@ s1_run_schedule_restore_flow() {
 
     echo ""
     ((step_count++))
-    step_name="16-3. [AT-VLA-S01-036] 백업파일 확인 및 복원 확인 (GET)"
+    step_name="15-5. [AT-VLA-S01-036] 백업파일 확인 및 복원 확인 (GET)"
+    S1_RESTORE_STEP_REACHED=5
     vl_log_step_begin "$step_name"
     echo "  ⏳ 복원 리소스(PV/RBAC/Deployment 등) 기동 대기 (20초)..."
     sleep 20
@@ -650,7 +674,8 @@ scenario_1_basic_resources_create() {
     export RESOURCEQUOTA_NAME="$resource_prefix-quota"
     export POD_LIMIT="4"
 
-    local stage_count=16
+    # 1~15단계 (15단계 = INT-VLA-081: 15-1~15-5 를 하나로 집계)
+    local stage_count=15
     local stage_success_count=0
 
     # 1. (INT-VLA-001) ConfigMap
@@ -807,7 +832,7 @@ scenario_1_basic_resources_create() {
     local get11_resp pods deployment_pods deployment_pod_count expected_pod_count="$POD_LIMIT"
     local running_count=0 all_running=true
     local -a pod11_names=() pod11_nodes=() pod11_statuses=()
-    get11_resp=$(api_get_with_status "/multi-cluster/pods" "$step11_name")
+    get11_resp=$(api_list_pods_with_status "$step11_name")
     parse_api_response "$get11_resp"
     http11="$API_PARSE_HTTP_CODE"
     body11="$API_PARSE_RESPONSE_BODY"
@@ -895,51 +920,71 @@ scenario_1_basic_resources_create() {
     export S1_SCHEDULE_WAIT_SECS="${S1_SCHEDULE_WAIT_SECS:-240}"
     s1_freeze_k8s_resource_ids
     local stage14_ok=false
-    if s1_run_schedule_backup_flow "$S1_SCHEDULE_BACKUP_NAME" "$S1_SCHEDULE_WAIT_SECS"; then
+    if s1_run_schedule_backup_flow "$S1_SCHEDULE_BACKUP_NAME"; then
         stage14_ok=true
     else
         ((failure_count++))
     fi
     _s1_finish_phase stage_success_count "14" "$stage14_ok" "스케줄 백업 생성 및 파일 확인 성공!" "스케줄 백업 생성 또는 파일 확인 실패"
 
-    # 15. (INT-VLA-081) 복원 전 K8s 삭제 — AT-VLA-S01-033 (서브삭제는 AT 없음)
-    vl_log_phase_header "15.(INT-VLA-081) 백업파일 확인 및 복원 확인 삭제"
-    local stage15_ok=false
-    local step15_name="15. [AT-VLA-S01-033] 백업파일 확인 및 복원 확인 삭제 (DELETE)"
-    if [[ "$stage14_ok" == true ]]; then
-        if s1_run_delete_k8s_after_backup_stage; then
-            stage15_ok=true
-            _s1_record "$step15_name" "true" "0" "200" ""
-        else
-            ((failure_count++))
-            _s1_record "$step15_name" "false" "0" "500" "기존 K8s 리소스 삭제 실패"
-        fi
-        _s1_finish_phase stage_success_count "15" "$stage15_ok" "기존 K8s 리소스 삭제 성공!" "기존 K8s 리소스 삭제 실패"
+    # 15. (INT-VLA-081) 백업파일 확인 및 복원 확인 — 15-1~15-5 를 한 단계로 출력하고 INT-VLA-081 결과는 마지막에 한 번만 출력한다.
+    #       15-1 백업파일 확인(AT-VLA-S01-032) → 15-2 복원 전 K8s 삭제(AT-VLA-S01-033)
+    #       → 15-3 복원 요청(AT-VLA-S01-034) → 15-4 복원 확인(AT-VLA-S01-035) → 15-5 복원 리소스 확인(AT-VLA-S01-036)
+    #     - 14단계 실패   → 15-1~15-5 SKIP, INT-VLA-081 SKIP
+    #     - 선행 스텝 실패 → 이후 스텝 SKIP, INT-VLA-081 FAIL
+    vl_log_phase_header "15.(INT-VLA-081) 백업파일 확인 및 복원 확인"
+    local -a int081_steps=(
+        "15-1. [AT-VLA-S01-032] 백업파일 확인 및 복원 확인 (GET)"
+        "15-2. [AT-VLA-S01-033] 백업파일 확인 및 복원 확인 삭제 (DELETE)"
+        "15-3. [AT-VLA-S01-034] 백업파일 확인 및 복원 확인 (POST)"
+        "15-4. [AT-VLA-S01-035] 백업파일 확인 및 복원 확인 (GET)"
+        "15-5. [AT-VLA-S01-036] 백업파일 확인 및 복원 확인 (GET)"
+    )
+    local int081_state="" int081_skip_from=5 int081_skip_why="" _i
+    if [[ "$stage14_ok" != true ]]; then
+        int081_state="skip"
+        int081_skip_from=0
+        int081_skip_why="14단계 실패로 건너뜀"
+    elif ! s1_run_backup_file_check_flow "$S1_SCHEDULE_WAIT_SECS"; then
+        ((failure_count++))
+        int081_state="fail"
+        int081_skip_from=1
+        int081_skip_why="15-1 AT-VLA-S01-032 실패로 건너뜀"
     else
-        _s1_skip_phase "15" "$step15_name" "14단계 실패로 건너뜀"
-    fi
-
-    # 16. (INT-VLA-081) 복원
-    vl_log_phase_header "16.(INT-VLA-081) 백업파일 확인 및 복원 확인"
-    if [[ "$stage14_ok" == true && "$stage15_ok" == true && -n "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
-        local stage16_ok=false
-        if s1_run_schedule_restore_flow "$S1_SCHEDULE_BACKUP_FILE_NAME"; then
-            stage16_ok=true
-        else
+        vl_log_step_begin "${int081_steps[1]}"
+        if ! s1_run_delete_k8s_after_backup_stage; then
             ((failure_count++))
+            _s1_record "${int081_steps[1]}" "false" "0" "500" "기존 K8s 리소스 삭제 실패"
+            int081_state="fail"
+            int081_skip_from=2
+            int081_skip_why="15-2 실패로 건너뜀"
+        else
+            _s1_record "${int081_steps[1]}" "true" "0" "200" ""
+            if [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
+                ((failure_count++))
+                int081_state="fail"
+                int081_skip_from=2
+                int081_skip_why="백업 파일명 미확인으로 건너뜀"
+            else
+                S1_RESTORE_STEP_REACHED=2
+                if s1_run_schedule_restore_flow "$S1_SCHEDULE_BACKUP_FILE_NAME"; then
+                    int081_state="pass"
+                    ((stage_success_count++))
+                else
+                    # 복원 흐름이 실패한 스텝(15-3~15-5) 다음부터 SKIP 으로 표시
+                    ((failure_count++))
+                    int081_state="fail"
+                    int081_skip_from="${S1_RESTORE_STEP_REACHED:-5}"
+                    int081_skip_why="15-${int081_skip_from} 실패로 건너뜀"
+                fi
+            fi
         fi
-        _s1_finish_phase stage_success_count "16" "$stage16_ok" "백업파일 확인 및 복원 확인 성공!" "백업파일 확인 및 복원 확인 실패"
-    else
-        local step16_skip_msg="14·15단계 실패 또는 백업 파일 미확인"
-        if [[ "$stage14_ok" != true ]]; then
-            step16_skip_msg="14단계 실패로 건너뜀"
-        elif [[ "$stage15_ok" != true ]]; then
-            step16_skip_msg="15단계 실패로 건너뜀"
-        elif [[ -z "${S1_SCHEDULE_BACKUP_FILE_NAME:-}" ]]; then
-            step16_skip_msg="백업 파일 미확인"
-        fi
-        _s1_skip_phase "16" "16.(INT-VLA-081) 백업파일 확인 및 복원 확인" "$step16_skip_msg"
     fi
+    for ((_i = int081_skip_from; _i < ${#int081_steps[@]}; _i++)); do
+        _s1_int081_skip_step "${int081_steps[$_i]}" "$int081_skip_why"
+    done
+    [[ "$int081_state" == "skip" ]] && ((skip_count++))
+    _s1_int081_result "$int081_state"
 
     local duration
     duration=$(end_scenario_timer "$scenario_name")

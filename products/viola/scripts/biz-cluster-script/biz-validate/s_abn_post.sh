@@ -74,36 +74,40 @@ _abn_post_tc_append() {
 # 동일 패턴이 여러 개면 가장 최근 생성된 것(마지막 항목) 선택
 # =============================================================================
 
-pick_latest_svc() {
-  local pattern="$1"
-  kubectl get svc -n "$NAMESPACE" \
+# ids RESOURCE_PREFIX_NAME=abn-<suffix>. 리소스 이름은 bqa-...-<suffix> 이다.
+_ABN_RUN_SUFFIX=""
+if [[ "${RESOURCE_PREFIX_NAME:-}" == abn-* ]]; then
+  _ABN_RUN_SUFFIX="${RESOURCE_PREFIX_NAME#abn-}"
+fi
+
+_abn_pick_named() {
+  local kind="$1" pattern="$2" exclude="${3:-}"
+  local picked
+  picked=$(kubectl get "$kind" -n "$NAMESPACE" \
     --sort-by=.metadata.creationTimestamp \
     -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E "^${pattern}" | tail -n1
+    | grep -E "^${pattern}" || true)
+  if [[ -n "$exclude" ]]; then
+    picked=$(printf '%s\n' "$picked" | grep -vE "$exclude" || true)
+  fi
+  if [[ -n "$_ABN_RUN_SUFFIX" ]]; then
+    printf '%s\n' "$picked" | grep -E -- "-${_ABN_RUN_SUFFIX}$" | tail -n1
+  else
+    printf '%s\n' "$picked" | tail -n1
+  fi
 }
 
-pick_latest_pod() {
-  local pattern="$1"
-  kubectl get pod -n "$NAMESPACE" \
-    --sort-by=.metadata.creationTimestamp \
-    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E "^${pattern}" | tail -n1
-}
+pick_latest_svc() { _abn_pick_named svc "$1"; }
+pick_latest_pod() { _abn_pick_named pod "$1"; }
 
 # INT-002 / post AT-123: httpGet probe 서비스 (bqa-probe-svc-*, tcp/exec/host 제외)
-ABN_SVC_PROBE=$(kubectl get svc -n "$NAMESPACE" \
-  --sort-by=.metadata.creationTimestamp \
-  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-  | grep -E "^${PREFIX_ARG}-probe-svc-" | grep -vE "\-tcp-|\-exec|\-host" | tail -n1)
+ABN_SVC_PROBE=$(_abn_pick_named svc "${PREFIX_ARG}-probe-svc-" '\-tcp-|\-exec|\-host')
 
 # INT-005 / post AT-124: tcpSocket probe 서비스
 ABN_SVC_PROBE_TCP=$(pick_latest_svc "${PREFIX_ARG}-probe-svc-tcp-")
 
 # INT-007 / post AT-125: exec probe 서비스 (exec2 제외)
-ABN_SVC_PROBE_EXEC=$(kubectl get svc -n "$NAMESPACE" \
-  --sort-by=.metadata.creationTimestamp \
-  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-  | grep -E "^${PREFIX_ARG}-probe-svc-exec-" | grep -v "exec2" | tail -n1)
+ABN_SVC_PROBE_EXEC=$(_abn_pick_named svc "${PREFIX_ARG}-probe-svc-exec-" 'exec2')
 
 # INT-009 / post AT-126: exec2 probe 서비스
 ABN_SVC_PROBE_EXEC2=$(pick_latest_svc "${PREFIX_ARG}-probe-svc-exec2-")

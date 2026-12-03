@@ -77,7 +77,12 @@ _s3_api_get() {
 	local endpoint="$1" label="$2"
 	local resp saved_quiet="${VL_API_PRINT_QUIET:-}"
 	VL_API_PRINT_QUIET=1
-	resp=$(api_get_with_status "$endpoint" "$label")
+	# Pod 목록은 4.x 에서 POST(/multi-cluster/pods/list)이므로 전용 디스패처 사용 (3.x 는 GET 유지)
+	if [[ "$endpoint" == "/multi-cluster/pods" ]]; then
+		resp=$(api_list_pods_with_status "$label")
+	else
+		resp=$(api_get_with_status "$endpoint" "$label")
+	fi
 	parse_api_response "$resp"
 	if [[ -n "$saved_quiet" ]]; then
 		VL_API_PRINT_QUIET="$saved_quiet"

@@ -60,15 +60,18 @@ if [[ -z "$NAMESPACE" ]]; then
   echo "❌ scen11. 고객사 csi 기반 MariaDB 서비스 배포 및 버전 업그레이드·롤백 사후 점검 Fail"; exit 1
 fi
 
-# 자동 탐색 (bqa-s11-*-mariadb 네이밍 기반)
-if [[ -z "$RELEASE_NAME" ]]; then
-  RELEASE_NAME="$(kubectl get sts -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E '^bqa-s11-.*-mariadb$' | head -n 1)"
+# 자동 탐색은 동기화된 ids 의 RESOURCE_PREFIX_NAME 만 사용한다.
+if [[ -z "$RELEASE_NAME" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  RELEASE_NAME="${RESOURCE_PREFIX_NAME}-mariadb"
 fi
-if [[ -z "$SECRET_NAME_EFF" ]]; then
-  SECRET_NAME_EFF="$(kubectl get secret -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -E '^bqa-s11-.*-mariadb-auth$' | head -n 1)"
+if [[ -z "$SECRET_NAME_EFF" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  SECRET_NAME_EFF="${RESOURCE_PREFIX_NAME}-mariadb-auth"
 fi
-if [[ -z "$STORAGE_CLASS_EFF" ]]; then
-  STORAGE_CLASS_EFF="$(kubectl get sc -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -n 1)"
+if [[ -z "$SVC_HEADLESS_EFF" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  SVC_HEADLESS_EFF="${RESOURCE_PREFIX_NAME}-mariadb-headless"
+fi
+if [[ -z "$SVC_PRIMARY_EFF" && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  SVC_PRIMARY_EFF="${RESOURCE_PREFIX_NAME}-mariadb-primary"
 fi
 if [[ -z "$SVC_HEADLESS_EFF" && -n "$RELEASE_NAME" ]]; then
   SVC_HEADLESS_EFF="$(kubectl get svc -n "$NAMESPACE" -l "app=$RELEASE_NAME,service-type=headless" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"

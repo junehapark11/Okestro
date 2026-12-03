@@ -155,7 +155,8 @@ _biz_common_export_run_stamp_filters() {
   export S5_POST_RUN_STAMP_FILTER="$stamp"
 }
 
-# TC run 폴더명 YYYYMMDD_HHMMSS → YYMMDDHHMMSS
+# 검증 대상 스탬프: 동기화된 ids 의 RESOURCE_PREFIX_NAME 우선.
+# prefix 에 12자리 스탬프가 없을 때만 TC run 폴더명 YYYYMMDD_HHMMSS 를 쓴다.
 biz_common_set_run_stamp_from_tc_report_dir() {
   if [[ "${BIZ_POST_SKIP_RUN_STAMP_FILTER:-0}" == "1" \
     || "${S3_POST_SKIP_RUN_STAMP_FILTER:-0}" == "1" \
@@ -164,15 +165,20 @@ biz_common_set_run_stamp_from_tc_report_dir() {
     return 0
   fi
 
-  local _leaf="" stamp=""
-  if [[ -n "${TC_REPORT_RUN_DIR:-}" ]]; then
-    _leaf="$(basename "$TC_REPORT_RUN_DIR")"
-  elif [[ -n "${TC_REPORT_RAW_TSV:-}" ]]; then
-    _leaf="$(basename "$(dirname "$TC_REPORT_RAW_TSV")")"
-  fi
-  if [[ "$_leaf" =~ ^([0-9]{8})_([0-9]{6}) ]]; then
-    local _ymd="${BASH_REMATCH[1]}" _hms="${BASH_REMATCH[2]}"
-    stamp="${_ymd:2:2}${_ymd:4:4}${_hms}"
+  local stamp=""
+  if [[ "${RESOURCE_PREFIX_NAME:-}" =~ ([0-9]{12})$ ]]; then
+    stamp="${BASH_REMATCH[1]}"
+  else
+    local _leaf=""
+    if [[ -n "${TC_REPORT_RUN_DIR:-}" ]]; then
+      _leaf="$(basename "$TC_REPORT_RUN_DIR")"
+    elif [[ -n "${TC_REPORT_RAW_TSV:-}" ]]; then
+      _leaf="$(basename "$(dirname "$TC_REPORT_RAW_TSV")")"
+    fi
+    if [[ "$_leaf" =~ ^([0-9]{8})_([0-9]{6}) ]]; then
+      local _ymd="${BASH_REMATCH[1]}" _hms="${BASH_REMATCH[2]}"
+      stamp="${_ymd:2:2}${_ymd:4:4}${_hms}"
+    fi
   fi
   _biz_common_export_run_stamp_filters "$stamp"
 }

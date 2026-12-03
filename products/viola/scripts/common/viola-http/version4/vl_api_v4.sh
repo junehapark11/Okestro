@@ -62,6 +62,86 @@ api_v4_get_image_registries_with_status() {
     http_v4_post_with_status "/image-registry/list" "$(_api_v4_targets_body)" "$description"
 }
 
+# Pod 목록: POST /multi-cluster/pods/list
+#   body: {"targets":[{"providerId":"<X_PROVIDER_ID>","scope":"ALL","namespaces":[]}]}
+#   (3.x 는 GET /multi-cluster/pods 를 그대로 사용 — vl_http.sh 의 api_list_pods_with_status 참고)
+_api_v4_pods_body() {
+    printf '{"targets":[{"providerId":"%s","scope":"ALL","namespaces":[]}]}' "${X_PROVIDER_ID:-}"
+}
+
+api_v4_list_pods_with_status() {
+    local description="${1:-Pod 목록 조회}"
+    _vl_api_v4_http || return 1
+    http_v4_post_with_status "/multi-cluster/pods/list" "$(_api_v4_pods_body)" "$description"
+}
+
+# multi-cluster list 계열 body (스케줄 백업·백업 목록)
+#   $1=includeManagement(true|false), $2=providerId 목록(줄바꿈 구분)
+#   → {"includeManagement":<$1>,"targets":[{"providerId":"..","scope":"ALL","namespaces":[]}, ...]}
+_api_v4_multi_list_body() {
+    local include_mgmt="${1:-false}" ids="${2:-}"
+    printf '%s\n' "$ids" | jq -Rnc --argjson inc "$include_mgmt" '
+        {includeManagement: $inc,
+         targets: [inputs | select(length > 0) | {providerId: ., scope: "ALL", namespaces: []}]}'
+}
+
+# 조회 대상 providerId 목록 (줄바꿈 구분, X_PROVIDER_ID 선두·중복 제거)
+#   VL_BACKUP_PROVIDER_IDS(공백 구분)가 있으면 그 값을 쓰고,
+#   없으면 GET /management/clusters 의 providerId 를 모두 모은다. 조회 실패 시 X_PROVIDER_ID 만 반환.
+_api_v4_all_provider_ids() {
+    local ids="" resp body saved_omit="${VL_HTTP_OMIT_PROVIDER_HEADERS:-}"
+    if [[ -n "${VL_BACKUP_PROVIDER_IDS:-}" ]]; then
+        # shellcheck disable=SC2086
+        ids=$(printf '%s\n' ${VL_BACKUP_PROVIDER_IDS})
+    elif _vl_api_v4_http && command -v jq >/dev/null 2>&1; then
+        export VL_HTTP_OMIT_PROVIDER_HEADERS=1
+        resp=$(http_v4_get_with_status "/management/clusters" "클러스터 providerId 조회" 2>/dev/null) || true
+        if [[ -n "$saved_omit" ]]; then
+            export VL_HTTP_OMIT_PROVIDER_HEADERS="$saved_omit"
+        else
+            unset VL_HTTP_OMIT_PROVIDER_HEADERS
+        fi
+        # api_get_with_status 출력: 1행 HTTP_CODE, 2행 TIME, 이후 본문
+        body=$(printf '%s\n' "$resp" | tail -n +3 | tr -d '\r')
+        ids=$(printf '%s' "$body" | jq -r '
+            (if (.data | type) == "array" then .data
+             elif (.data.list | type) == "array" then .data.list
+             elif (.data.content | type) == "array" then .data.content
+             else [] end) | .[] | .providerId // empty' 2>/dev/null)
+    fi
+    printf '%s\n%s\n' "${X_PROVIDER_ID:-}" "$ids" | awk 'NF && !seen[$0]++'
+}
+
+# 스케줄 백업 목록: POST /multi-cluster/backup-schedules/list
+#   body: {"includeManagement":false,"targets":[{"providerId":"<X_PROVIDER_ID>","scope":"ALL","namespaces":[]}]}
+#   (3.x 는 GET /management/backup-schedules — vl_http.sh 의 api_list_backup_schedules_with_status 참고)
+api_v4_list_backup_schedules_with_status() {
+    local description="${1:-스케줄 백업 목록 조회}"
+    _vl_api_v4_http || return 1
+    http_v4_post_with_status "/multi-cluster/backup-schedules/list" \
+        "$(_api_v4_multi_list_body false "${X_PROVIDER_ID:-}")" "$description"
+}
+
+# 백업 목록: POST /multi-cluster/backups/list
+#   body: {"includeManagement":false,"targets":[{"providerId":"<X_PROVIDER_ID>","scope":"ALL","namespaces":[]}]}
+#   (3.x 는 GET /management/backups — vl_http.sh 의 api_list_backups_with_status 참고)
+api_v4_list_backups_with_status() {
+    local description="${1:-백업 목록 조회}"
+    _vl_api_v4_http || return 1
+    http_v4_post_with_status "/multi-cluster/backups/list" \
+        "$(_api_v4_multi_list_body false "${X_PROVIDER_ID:-}")" "$description"
+}
+
+# 복원 이력 목록: POST /multi-cluster/restore-history/list
+#   body: {"includeManagement":true,"targets":[클러스터별 {"providerId":..,"scope":"ALL","namespaces":[]}]}
+#   (3.x 는 GET /management/restores — vl_http.sh 의 api_list_restores_with_status 참고)
+api_v4_list_restores_with_status() {
+    local description="${1:-복원 이력 목록 조회}"
+    _vl_api_v4_http || return 1
+    http_v4_post_with_status "/multi-cluster/restore-history/list" \
+        "$(_api_v4_multi_list_body true "$(_api_v4_all_provider_ids)")" "$description"
+}
+
 # 노드 상세: GET /nodes/{name}  ※ 4.x 경로 미검증
 api_v4_get_node_detail_with_status() {
     local node_name="$1" description="${2:-노드 상세 조회}"

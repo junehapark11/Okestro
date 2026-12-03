@@ -107,7 +107,15 @@ _s3p_finish_step() {
 
 # 라벨로 첫 파드명 조회
 _s3p_first_pod() {
-  kubectl get pod -n "$NAMESPACE" -l "$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
+  local _out _err_file _err
+  _err_file="$(mktemp 2>/dev/null || echo /tmp/_s3p_err.$$)"
+  _out=$(kubectl get pod -n "$NAMESPACE" -l "$1" -o jsonpath='{.items[0].metadata.name}' 2>"$_err_file")
+  if [[ -z "$_out" ]]; then
+    _err="$(tr '\n' ' ' < "$_err_file" 2>/dev/null)"
+    echo "   DEBUG: pod 조회 실패 (-l $1) : ${_err:-(stderr 없음, 결과 0건)}" >&2
+  fi
+  rm -f "$_err_file" 2>/dev/null
+  printf '%s' "$_out"
 }
 
 # 라벨로 Service NodePort 조회
@@ -178,42 +186,23 @@ if [[ "$_s3p_has_create_run" -eq 0 && "$_s3p_cli_target" -eq 0 ]]; then
     "해당 시나리오의 리소스 생성을 먼저 실행하세요."
 fi
 
-if [[ "$_s3p_has_create_run" -eq 1 && -z "$PREFIX_ARG" ]]; then
-  PREFIX_ARG="${RESOURCE_PREFIX_NAME:-}"
+# 검증 대상은 동기화된 ids 의 RESOURCE_PREFIX_NAME. CLI 로 이름을 넘긴 경우에만 그 값을 쓴다.
+if [[ "$_s3p_cli_target" -eq 0 && -n "${RESOURCE_PREFIX_NAME:-}" ]]; then
+  PREFIX_ARG="$RESOURCE_PREFIX_NAME"
 fi
 
-# A=deploy-1, B=deploy-2, C=deploy-3 (ids 이름 우선, 없으면 prefix 접미사)
-APP_A="${APP_A:-${DEPLOYMENT_1_NAME:-}}"
-APP_B="${APP_B:-${DEPLOYMENT_2_NAME:-}}"
-APP_C="${APP_C:-${DEPLOYMENT_3_NAME:-}}"
 if [[ -n "$PREFIX_ARG" ]]; then
   APP_A="${APP_A:-${PREFIX_ARG}-deploy-1}"
   APP_B="${APP_B:-${PREFIX_ARG}-deploy-2}"
   APP_C="${APP_C:-${PREFIX_ARG}-deploy-3}"
+else
+  APP_A="${APP_A:-${DEPLOYMENT_1_NAME:-}}"
+  APP_B="${APP_B:-${DEPLOYMENT_2_NAME:-}}"
+  APP_C="${APP_C:-${DEPLOYMENT_3_NAME:-}}"
 fi
 [[ -n "$APP_A" && -z "$LABEL_A" ]] && LABEL_A="app=$APP_A"
 [[ -n "$APP_B" && -z "$LABEL_B" ]] && LABEL_B="app=$APP_B"
 [[ -n "$APP_C" && -z "$LABEL_C" ]] && LABEL_C="app=$APP_C"
-
-# ids run이 있을 때만 네임스페이스 app 라벨 자동 탐색(스탬프·deploy-1..3 우선)
-if [[ "$_s3p_has_create_run" -eq 1 ]] \
-  && { [[ -z "$LABEL_A" ]] || [[ -z "$LABEL_B" ]] || [[ -z "$LABEL_C" ]]; }; then
-  mapfile -t UNIQUE_APPS < <(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.labels.app}{"\n"}{end}' | sed '/^$/d' | sort -u)
-  if [[ -n "$S3_POST_RUN_STAMP_FILTER" ]]; then
-    mapfile -t _S3_FILTERED_APPS < <(printf '%s\n' "${UNIQUE_APPS[@]}" | grep -F "$S3_POST_RUN_STAMP_FILTER" | grep -E -- '-deploy-[123]$' | LC_ALL=C sort -u)
-    if (( ${#_S3_FILTERED_APPS[@]} >= 3 )); then
-      UNIQUE_APPS=("${_S3_FILTERED_APPS[@]}")
-    elif (( ${#UNIQUE_APPS[@]} >= 3 )); then
-      echo "   WARN: fewer than 3 app labels for stamp ${S3_POST_RUN_STAMP_FILTER}; using first 3 from namespace (sorted)." >&2
-    fi
-    unset _S3_FILTERED_APPS
-  fi
-  if (( ${#UNIQUE_APPS[@]} >= 3 )); then
-    LABEL_A="${LABEL_A:-app=${UNIQUE_APPS[0]}}"
-    LABEL_B="${LABEL_B:-app=${UNIQUE_APPS[1]}}"
-    LABEL_C="${LABEL_C:-app=${UNIQUE_APPS[2]}}"
-  fi
-fi
 
 POD_A=$(_s3p_first_pod "$LABEL_A")
 POD_B=$(_s3p_first_pod "$LABEL_B")
@@ -223,10 +212,9 @@ _s3p_resolve_pod_meta POD_B POD_B_IP NODE_B NODE_B_IP
 _s3p_resolve_pod_meta POD_C POD_C_IP NODE_C NODE_C_IP
 
 # 검증 대상 파드 표 출력
-RUN_DISP="${S3_POST_RUN_STAMP_FILTER:-${BIZ_POST_RUN_STAMP_FILTER:-N/A}}"
 echo "🌐 실행 환경: ${TC_REPORT_ENVIRONMENT:-내부망}"
 echo ""
-echo "📋 검증 대상 파드 (Run: ${RUN_DISP})"
+echo "📋 검증 대상 파드 (prefix: ${PREFIX_ARG:-N/A})"
 printf '   %-5s  %-49s  %-14s  %s\n' "Pod" "Pod Name" "Pod IP" "Node"
 printf '   %-5s  %-49s  %-14s  %s\n' "-----" "-------------------------------------------------" "--------------" "-----------------------------------"
 printf '   %-5s  %-49s  %-14s  %s\n' "A" "${POD_A:-N/A}" "${POD_A_IP:-N/A}" "${NODE_A:-N/A} (${NODE_A_IP:-N/A})"
@@ -235,7 +223,7 @@ printf '   %-5s  %-49s  %-14s  %s\n' "C" "${POD_C:-N/A}" "${POD_C_IP:-N/A}" "${N
 echo ""
 
 if [[ -z "$POD_A" || -z "$POD_B" || -z "$POD_C" ]]; then
-  echo "❌ 필요한 파드를 찾지 못했습니다. (A=$POD_A, B=$POD_B, C=$POD_C)"
+  echo "❌ 필요한 파드를 찾지 못했습니다. (prefix=${PREFIX_ARG:-N/A}, A=$POD_A, B=$POD_B, C=$POD_C)"
   echo ""
   _s3p_any_fail=1
 fi
@@ -276,8 +264,13 @@ fi
 S03_STEP2_TITLE="2. (INT-VLA-037) 적용된 Ingress 테스트를 위한 curl 명령 실행 1"
 S03_STEP2_PASS_TITLE="${S03_STEP2_TITLE#*. }"
 
-[[ -z "$INGRESS_HOST" ]] \
-  && INGRESS_HOST=$(kubectl get ingress -n "$NAMESPACE" -o jsonpath='{.items[0].spec.rules[0].host}' 2>/dev/null)
+if [[ -z "$INGRESS_HOST" && -n "${INGRESS_NAME:-}" ]]; then
+  INGRESS_HOST=$(kubectl get ingress -n "$NAMESPACE" "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].host}' 2>/dev/null)
+fi
+if [[ -z "$INGRESS_HOST" && -n "$PREFIX_ARG" ]]; then
+  INGRESS_HOST=$(kubectl get ingress -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.rules[0].host}{"\n"}{end}' 2>/dev/null \
+    | awk -v p="$PREFIX_ARG" 'index($1, p)==1 { print $2; exit }')
+fi
 
 _s3p_phase_header "$S03_STEP2_TITLE"
 
