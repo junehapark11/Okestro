@@ -2973,7 +2973,7 @@ delete_all_resources() {
     _cb_delete_all_prompt_block "제외할 번호 선택" \
       "$(printf '   %-20s : %s' "Name match" "$DELETE_NAME_MATCH")" \
       "$(printf '   %-20s : %s' "Delete Targets" "$count")"
-    _cb_delete_all_opt_line 1 "모두 삭제"
+    _cb_delete_all_opt_line 1 "모두 삭제 (Enter)"
     _cb_delete_all_opt_line 2 "번호로 제외"
     _cb_delete_all_opt_line c "취소"
     _cb_delete_all_ui_echo ""
@@ -2981,7 +2981,7 @@ delete_all_resources() {
       _cb_delete_all_prompt_read ex_choice
       ex_choice="${ex_choice//[[:space:]]/}"
       case "$ex_choice" in
-        1)
+        1|"")
           break
           ;;
         2)

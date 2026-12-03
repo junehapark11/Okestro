@@ -20,13 +20,16 @@ select_ceph_provider() {
   local provider_url="${CEPH_DOMAIN%/}/provider"
 
   local provider_list_resp
+  # Ceph API는 X-User-Id 헤더가 없으면 401 CMM-401-001(RBAC role information is invalid)
+  local -a _user_hdr=()
+  [[ -n "${USER_ID:-}" ]] && _user_hdr=(-H "X-User-Id: $USER_ID")
   if declare -f contrabass_use_bearer_auth &>/dev/null && contrabass_use_bearer_auth; then
     provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
-      -H "Content-Type: application/json" \
+      -H "Content-Type: application/json" "${_user_hdr[@]}" \
       -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1)
   else
     provider_list_resp=$(curl -ks -w "\n%{http_code}" -X GET "$provider_url" \
-      -H "Content-Type: application/json" \
+      -H "Content-Type: application/json" "${_user_hdr[@]}" \
       -H "Cookie: ${AUTH_COOKIE:-}" 2>&1)
   fi
 
